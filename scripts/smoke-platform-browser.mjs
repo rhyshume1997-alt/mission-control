@@ -150,7 +150,7 @@ try {
       .getByText("Reported online by Tailscale (passive)", { exact: false })
       .first()
       .waitFor();
-    await page.getByLabel("Question").selectOption("path");
+    await page.getByLabel("Question", { exact: true }).selectOption("path");
     await page.getByText(/The recorded Tailscale path is relay/).waitFor();
     await page.locator("time[datetime]").first().waitFor();
     assert.equal(
@@ -208,14 +208,20 @@ try {
   await page.getByRole("heading", { name: "Ozo recommendations" }).waitFor();
   await page.getByRole("button", { name: "Demo", exact: true }).click();
   await page.getByText("Demonstration · synthetic evidence").waitFor();
-  await page.getByLabel("Question").selectOption("last");
+  await page.getByLabel("Question", { exact: true }).selectOption("last");
   await page.getByText(/Last successful active device response/).waitFor();
-  await page.getByLabel("Question").selectOption("lastOnline");
+  await page.getByLabel("Question", { exact: true }).selectOption("lastOnline");
   await page
     .getByText(/Last reported Tailscale online status \(passive\) in retained history/)
     .waitFor();
   if (artifact)
     await page.screenshot({ path: join(artifact, "ozo-network-evidence.png"), fullPage: true });
+  await page.getByRole("heading", { name: "Ozo hardware evidence" }).waitFor();
+  await page.getByText("Demonstration · synthetic hardware").waitFor();
+  await page.getByLabel("Hardware question").selectOption("thermal");
+  await page.getByText(/The measurements do not establish GPU overheating/).waitFor();
+  if (artifact)
+    await page.screenshot({ path: join(artifact, "ozo-hardware-evidence.png"), fullPage: true });
   const portrait = page.locator("main picture img");
   await portrait.waitFor();
   await portrait.evaluate((element) => element.decode());

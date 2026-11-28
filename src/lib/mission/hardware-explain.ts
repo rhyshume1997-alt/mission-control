@@ -191,15 +191,58 @@ export function explainHardware(
   if (question === "limits") {
     const rows = readings.filter(
       (row) =>
-        ["ramAvailable", "ramTotal", "diskFree"].includes(row.metric) &&
+        (["ramAvailable", "ramTotal", "ramUsed"].includes(row.metric) ||
+          (row.resource.startsWith("volume-") && ["diskFree", "diskTotal"].includes(row.metric))) &&
         typeof row.value === "number",
     );
-    return rows.length
-      ? answer(
-          "The measurements show current physical RAM and volume capacity. Volume readings are independent and do not establish growth or a time-to-full forecast.",
-          rows.map((row) => cite(row)),
-        )
-      : answer("Memory and storage headroom are unavailable.");
+    if (!rows.length) return answer("Memory and storage headroom are unavailable.");
+    const history: Citation[] = [];
+    const warnings = [];
+    const available = get("ramAvailable"),
+      total = get("ramTotal");
+    if (
+      available &&
+      total &&
+      Number(total.value) > 0 &&
+      Number(available.value) / Number(total.value) <= 0.1
+    ) {
+      warnings.push("Observed available physical RAM is at or below 10% of capacity.");
+    }
+    const used = get("ramUsed");
+    const peaks = device.history.filter(
+      (row) =>
+        used &&
+        row.metric === "ramUsed" &&
+        row.source === used.source &&
+        row.boot === fresh.sample.boot,
+    );
+    const peak = peaks.reduce<(typeof peaks)[number] | undefined>(
+      (max, row) => (!max || row.max > max.max ? row : max),
+      undefined,
+    );
+    if (peak) {
+      warnings.push(
+        `Historical sampled RAM peak in retained comparable buckets was ${(peak.max / gib).toFixed(2)} GiB.`,
+      );
+      history.push({
+        at: peak.hour,
+        label: `Hourly RAM peak · ${(peak.max / gib).toFixed(2)} GiB · ${peak.n} samples · ${peak.source}`,
+      });
+    }
+    for (const free of rows.filter((row) => row.metric === "diskFree")) {
+      const capacity = get("diskTotal", free.resource);
+      if (
+        capacity &&
+        capacity.source === free.source &&
+        Number(capacity.value) > 0 &&
+        Number(free.value) / Number(capacity.value) <= 0.1
+      )
+        warnings.push(`${free.resource} reported at most 10% free capacity.`);
+    }
+    return answer(
+      `Current memory and volume capacity are recorded separately. ${warnings.join(" ")} A time-to-full forecast requires comparable changes over a longer window.`,
+      [...rows.map((row) => cite(row)), ...history],
+    );
   }
   const cpu = get("cpuUtil", "cpu");
   const run = [];
