@@ -143,3 +143,18 @@ In Settings, enable Notifications and Approvals. Use Demo mode to see fixture
 buttons on those pages and in the integration register. Enable an individual
 fixture there before running it. Switch to Actual to
 hide simulation records. Treat this database as disposable.
+
+## Ozo
+
+Ozo is Mission Control’s personal assistant. The operator can rename it under
+**Settings → Modules → Assistant display name**. Saving a blank field
+restores Ozo. The navigation and assistant heading use the configured name.
+The platform name and the broken-ring icon stay consistent.
+
+Enable the Ozo module to show its navigation entry and offline landing page.
+Development users can preview listening, thinking, responding, and approved
+execution in Demo mode with fixture simulation enabled. The preview uses no
+microphone, model, or command execution. Reduced-motion settings keep the
+icon still and retain text status. Future implementations must derive motion
+from real activity and use the execution state only after permission and
+approval checks succeed.

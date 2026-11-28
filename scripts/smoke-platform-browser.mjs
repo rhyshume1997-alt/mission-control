@@ -125,6 +125,35 @@ try {
   await page.getByText("warning · read · 1 occurrence").waitFor();
   await page.getByRole("button", { name: "Actual", exact: true }).click();
   await page.getByText("No matching notifications.").waitFor();
+  await configure("assistant", true);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(origin + "/assistant");
+  await page.getByRole("heading", { name: "Ozo", exact: true }).waitFor();
+  await page.getByRole("link", { name: "Ozo", exact: true }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Motion preview" }).count(), 0);
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  for (const activity of ["Listening", "Thinking", "Responding", "Executing an approved task"]) {
+    await page.getByRole("button", { name: activity, exact: true }).click();
+    await page.getByText(`Simulated · ${activity}`, { exact: true }).waitFor();
+  }
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(
+    await page
+      .locator("main .ozo-ring")
+      .evaluate((element) => getComputedStyle(element).animationName),
+    "none",
+  );
+  await page.goto(origin + "/settings");
+  const nameInput = page.getByRole("textbox", { name: "Assistant display name" });
+  await nameInput.fill("Ozo Studio");
+  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("link", { name: "Ozo Studio", exact: true }).click();
+  await page.getByRole("heading", { name: "Ozo Studio", exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Ozo Studio", exact: true }).waitFor();
+  console.log(
+    "Ozo default, motion previews, reduced motion, and persistent navigation rename passed.",
+  );
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   console.log(

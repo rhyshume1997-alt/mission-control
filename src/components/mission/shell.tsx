@@ -23,14 +23,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { useMission } from "@/lib/mission/store";
 import { getSync, startSync, subscribeSync } from "@/lib/mission/sync-client";
-import { groups, modules, type ModuleId } from "@/lib/mission/platform/modules";
+import { OzoMark } from "@/components/mission/ozo";
+import { groups, moduleLabel, modules, type ModuleId } from "@/lib/mission/platform/modules";
 import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
 
-type NavItem = { to: string; label: string; icon: LucideIcon; group: string; module?: ModuleId };
+type NavItem = { to: string; label: string; icon: LucideIcon | typeof OzoMark; group: string; module?: ModuleId };
 
-const icons: Partial<Record<ModuleId, LucideIcon>> = {
-  overview: LayoutDashboard, notifications: Bell, approvals: ClipboardCheck, fleet: Server,
+const icons: Partial<Record<ModuleId, NavItem["icon"]>> = {
+  assistant: OzoMark, overview: LayoutDashboard, notifications: Bell, approvals: ClipboardCheck, fleet: Server,
   models: Cpu, agents: Bot, business: Briefcase, automations: Workflow, network: Network,
   backups: HardDrive, settings: Settings,
 };
@@ -127,7 +128,10 @@ export function Shell({ children }: { children: ReactNode }) {
   }, []);
 
   const session = usePlatformSession();
-  const visibleNav = nav.filter((item) => !item.module || moduleVisible(item.module, session.modules));
+  const visibleNav = nav.filter((item) => !item.module || moduleVisible(item.module, session.modules))
+    .map((item) => item.module === "assistant" ? {
+      ...item, label: moduleLabel("assistant", session.modules?.find((entry) => entry.id === "assistant")?.configuration),
+    } : item);
   const current = nav.find((item) => item.to === pathname)?.module;
   const visible = !current || moduleVisible(current, session.modules);
   const visibleGroups = groups.filter((group) => visibleNav.some((item) => item.group === group));

@@ -7,11 +7,13 @@ export const groups = [
   "System",
 ] as const;
 
+export const DEFAULT_ASSISTANT_NAME = "Ozo";
+
 export const modules = {
   overview: { label: "Overview", group: "Today", path: "/", legacy: true, fixed: true },
   notifications: { label: "Notifications", group: "Today", path: "/notifications" },
   approvals: { label: "Approvals", group: "Today", path: "/approvals" },
-  assistant: { label: "AI Assistant", group: "Intelligence" },
+  assistant: { label: DEFAULT_ASSISTANT_NAME, group: "Intelligence", path: "/assistant" },
   models: { label: "AI Models", group: "Intelligence", path: "/ai", legacy: true },
   agents: { label: "AI Agents", group: "Intelligence", path: "/agents", legacy: true },
   knowledge: { label: "Knowledge", group: "Intelligence" },
@@ -47,7 +49,7 @@ export type ModuleState = {
   viewerRead: boolean;
   canRead: boolean;
   canManage: boolean;
-  configuration: { defaultGroup?: "source" | "severity" };
+  configuration: { defaultGroup?: "source" | "severity"; displayName?: string };
 };
 
 export function isModuleId(value: unknown): value is ModuleId {
@@ -56,4 +58,8 @@ export function isModuleId(value: unknown): value is ModuleId {
 
 export function moduleDefault(id: ModuleId): boolean {
   return "legacy" in modules[id];
+}
+
+export function moduleLabel(id: ModuleId, configuration?: ModuleState["configuration"]): string {
+  return (id === "assistant" ? configuration?.displayName : undefined) ?? modules[id].label;
 }

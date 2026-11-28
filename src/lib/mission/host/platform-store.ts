@@ -120,7 +120,7 @@ export function moduleState(
     availability === "available" &&
     (role === "operator" || (role === "viewer" ? viewerRead : moduleDefault(id) && viewerRead));
   const config =
-    id === "notifications" && row
+    (id === "notifications" || id === "assistant") && row
       ? (JSON.parse(String(row.config_json)) as ModuleState["configuration"])
       : {};
   return {
@@ -295,7 +295,10 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
       configuration?: ModuleState["configuration"],
     ) {
       operator(user);
-      if (id !== "notifications" && configuration?.defaultGroup)
+      if (
+        (id !== "notifications" && configuration?.defaultGroup) ||
+        (id !== "assistant" && configuration?.displayName)
+      )
         throw new PlatformError(400, "unsupported_configuration");
       if (id === "approvals" && viewerRead) throw new PlatformError(403, "operator_only");
       if ("fixed" in modules[id] && (!enabled || !viewerRead))

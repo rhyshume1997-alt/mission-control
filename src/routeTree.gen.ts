@@ -14,6 +14,7 @@ import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as AiRouteImport } from './routes/ai'
 import { Route as ApprovalsRouteImport } from './routes/approvals'
+import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as AutomationsRouteImport } from './routes/automations'
 import { Route as BusinessesRouteImport } from './routes/businesses'
 import { Route as DevicesRouteImport } from './routes/devices'
@@ -50,6 +51,11 @@ const AiRoute = AiRouteImport.update({
 const ApprovalsRoute = ApprovalsRouteImport.update({
   id: '/approvals',
   path: '/approvals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AssistantRoute = AssistantRouteImport.update({
+  id: '/assistant',
+  path: '/assistant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AutomationsRoute = AutomationsRouteImport.update({
@@ -119,6 +125,7 @@ export interface FileRoutesByFullPath {
   '/agents': typeof AgentsRoute
   '/ai': typeof AiRoute
   '/approvals': typeof ApprovalsRoute
+  '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/devices': typeof DevicesRoute
@@ -138,6 +145,7 @@ export interface FileRoutesByTo {
   '/agents': typeof AgentsRoute
   '/ai': typeof AiRoute
   '/approvals': typeof ApprovalsRoute
+  '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/devices': typeof DevicesRoute
@@ -158,6 +166,7 @@ export interface FileRoutesById {
   '/agents': typeof AgentsRoute
   '/ai': typeof AiRoute
   '/approvals': typeof ApprovalsRoute
+  '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/devices': typeof DevicesRoute
@@ -179,6 +188,7 @@ export interface FileRouteTypes {
     | '/agents'
     | '/ai'
     | '/approvals'
+    | '/assistant'
     | '/automations'
     | '/businesses'
     | '/devices'
@@ -198,6 +208,7 @@ export interface FileRouteTypes {
     | '/agents'
     | '/ai'
     | '/approvals'
+    | '/assistant'
     | '/automations'
     | '/businesses'
     | '/devices'
@@ -217,6 +228,7 @@ export interface FileRouteTypes {
     | '/agents'
     | '/ai'
     | '/approvals'
+    | '/assistant'
     | '/automations'
     | '/businesses'
     | '/devices'
@@ -237,6 +249,7 @@ export interface RootRouteChildren {
   AgentsRoute: typeof AgentsRoute
   AiRoute: typeof AiRoute
   ApprovalsRoute: typeof ApprovalsRoute
+  AssistantRoute: typeof AssistantRoute
   AutomationsRoute: typeof AutomationsRoute
   BusinessesRoute: typeof BusinessesRoute
   DevicesRoute: typeof DevicesRoute
@@ -286,6 +299,13 @@ declare module '@tanstack/react-router' {
       path: '/approvals'
       fullPath: '/approvals'
       preLoaderRoute: typeof ApprovalsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/assistant': {
+      id: '/assistant'
+      path: '/assistant'
+      fullPath: '/assistant'
+      preLoaderRoute: typeof AssistantRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/automations': {
@@ -381,6 +401,7 @@ const rootRouteChildren: RootRouteChildren = {
   AgentsRoute: AgentsRoute,
   AiRoute: AiRoute,
   ApprovalsRoute: ApprovalsRoute,
+  AssistantRoute: AssistantRoute,
   AutomationsRoute: AutomationsRoute,
   BusinessesRoute: BusinessesRoute,
   DevicesRoute: DevicesRoute,

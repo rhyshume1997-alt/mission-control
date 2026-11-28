@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
 import { pageQuery, platformRequest, usePlatformSession } from "@/lib/mission/platform/client";
-import { modules } from "@/lib/mission/platform/modules";
+import { DEFAULT_ASSISTANT_NAME, moduleLabel, modules } from "@/lib/mission/platform/modules";
 import { useMission } from "@/lib/mission/store";
 import { refreshSession } from "@/lib/mission/sync-client";
 
@@ -425,10 +425,30 @@ export function PlatformSettings() {
               className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 text-sm"
             >
               <span>
-                {modules[state.id].label}{" "}
+                {moduleLabel(state.id, state.configuration)}{" "}
                 <span className="text-xs text-muted">· {state.availability}</span>
               </span>
               <div className="flex flex-wrap gap-3">
+                {state.id === "assistant" && (
+                  <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+                    event.preventDefault();
+                    const displayName = String(new FormData(event.currentTarget).get("displayName") ?? "").trim();
+                    void action.run(async () => {
+                      await platformRequest("modules/assistant", "PUT", {
+                        enabled: state.enabled, viewerRead: state.viewerRead,
+                        configuration: displayName ? { displayName } : {},
+                      });
+                      await refreshSession();
+                    }, () => {});
+                  }}>
+                    <label className="text-sm">Assistant display name
+                      <input className={selectClass} name="displayName" maxLength={32}
+                        key={state.configuration.displayName ?? ""} defaultValue={state.configuration.displayName}
+                        placeholder={DEFAULT_ASSISTANT_NAME} />
+                    </label>
+                    <Button type="submit" variant="secondary" disabled={action.pending}>Save name</Button>
+                  </form>
+                )}
                 {state.id === "notifications" && (
                   <label className="flex min-h-11 items-center gap-1.5">
                     Default grouping

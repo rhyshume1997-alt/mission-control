@@ -23,7 +23,16 @@ const settings = z.strictObject({
   enabled: z.boolean(),
   viewerRead: z.boolean(),
   configuration: z
-    .strictObject({ defaultGroup: z.enum(["source", "severity"]).optional() })
+    .strictObject({
+      defaultGroup: z.enum(["source", "severity"]).optional(),
+      displayName: z
+        .string()
+        .trim()
+        .min(1)
+        .max(32)
+        .regex(/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} _.'’-]*$/u)
+        .optional(),
+    })
     .optional(),
 });
 const fixedFixture = z.strictObject({ key: z.uuid(), severity: severitySchema });
