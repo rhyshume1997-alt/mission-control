@@ -1,0 +1,67 @@
+Continue developing Mission Control. Preserve the existing design and functionality.
+
+I now want to move beyond a browser based prototype and establish the application foundation for actual deployment.
+
+Complete the following:
+
+Application infrastructure
+
+• Implement a persistent SQLite database hosted on the server
+
+• Synchronise settings, widgets, device records and preferences across desktop, tablet and mobile
+
+• Implement secure authentication and session management
+
+• Create a proper backend API
+
+• Add database migrations, backup and restoration functionality
+
+• Provide Docker Compose configuration suitable for my Lenovo running Ubuntu Server with 8GB RAM
+
+Hardware monitoring preparation
+
+Build lightweight monitoring collectors for Windows 11 and Ubuntu.
+
+The Windows collector should support CPU, RAM, storage, network activity and NVIDIA RTX 5080 telemetry, including GPU temperature, utilisation, power consumption and VRAM.
+
+The Ubuntu collector should support CPU, RAM, storage, temperatures, uptime, network activity and Docker container health.
+
+Include secure device registration, authenticated telemetry submission, heartbeat monitoring and automatic detection of disconnected devices.
+
+Do not invent unavailable sensor readings.
+
+Tablet experience
+
+Retain the Samsung Galaxy Tab A8 optimised interface.
+
+Add persistent layout preferences, landscape mode, automatic reconnection, configurable refresh intervals and support for a display that remains available when the desktop is switched off.
+
+Testing and delivery
+
+• Run automated tests
+
+• Test responsive layouts at desktop, tablet and mobile resolutions
+
+• Test server restart persistence
+
+• Test disconnected devices and stale telemetry
+
+• Test authentication and unauthorised access
+
+• Scan dependencies for security vulnerabilities
+
+• Produce a complete README and deployment guide
+
+• Provide the complete application source code in an exportable format
+
+• Prepare the repository for private GitHub hosting
+
+Do not connect any actual hardware, customer systems or external accounts yet.
+
+Do not publicly deploy the application.
+
+Clearly distinguish implemented, tested, simulated and outstanding functionality.
+
+At completion, provide a detailed technical handover containing the architecture, repository structure, dependencies, test results, installation commands, known limitations and remaining work.
+
+The application must be independently deployable outside Grok’s environment and suitable for continued development using Claude Code or Codex.

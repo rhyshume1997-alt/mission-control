@@ -1,0 +1,168 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-500.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-500.css";
+
+@theme inline {
+  --font-sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --color-bg: var(--mc-bg);
+  --color-surface: var(--mc-surface);
+  --color-surface-2: var(--mc-surface-2);
+  --color-fg: var(--mc-fg);
+  --color-muted: var(--mc-muted);
+  --color-subtle: var(--mc-subtle);
+  --color-border: var(--mc-border);
+  --color-accent: var(--mc-accent);
+  --color-accent-fill: var(--mc-accent-fill);
+  --color-accent-fg: var(--mc-accent-fg);
+  --color-ok: var(--mc-ok);
+  --color-warn: var(--mc-warn);
+  --color-bad: var(--mc-bad);
+  --color-sim: var(--mc-sim);
+}
+
+:root {
+  color-scheme: dark;
+  --mc-bg: #0b1018;
+  --mc-surface: #121924;
+  --mc-surface-2: #182232;
+  --mc-fg: #e7edf4;
+  --mc-muted: #93a0b3;
+  --mc-subtle: #7d8ba0;
+  --mc-border: color-mix(in oklab, #e7edf4 12%, transparent);
+  --mc-accent: #8fb4d4;
+  --mc-accent-fill: #d7e3ee;
+  --mc-accent-fg: #101820;
+  --mc-ok: #7dba9e;
+  --mc-warn: #c6a36a;
+  --mc-bad: #d08a8a;
+  --mc-sim: #8fb4d4;
+  --motion-quick: 150ms;
+  --motion-fast: 250ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --mc-bg: #eef1f5;
+  --mc-surface: #f7f8fa;
+  --mc-surface-2: #ffffff;
+  --mc-fg: #15202c;
+  --mc-muted: #4d5d70;
+  --mc-subtle: #5c6d80;
+  --mc-border: color-mix(in oklab, #15202c 12%, transparent);
+  --mc-accent: #2c5274;
+  --mc-accent-fill: #1b3348;
+  --mc-accent-fg: #f4f7fb;
+  --mc-ok: #1f7a52;
+  --mc-warn: #8a5a20;
+  --mc-bad: #9a3e3e;
+  --mc-sim: #2c5274;
+}
+
+@layer base {
+  html,
+  body {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--mc-bg);
+    color: var(--mc-fg);
+    font-family: var(--font-sans);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    text-rendering: optimizeLegibility;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--mc-accent) 35%, transparent);
+  }
+}
+
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--mc-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.source-dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 999px;
+  background: var(--mc-subtle);
+}
+
+.source[data-kind="simulated"] .source-dot,
+.source[data-kind="live"] .source-dot {
+  background: var(--mc-ok);
+}
+
+.source[data-kind="simulated"] .source-dot {
+  background: var(--mc-sim);
+}
+
+.source[data-kind="stale"] .source-dot {
+  background: var(--mc-warn);
+}
+
+.source[data-kind="recorded"] .source-dot {
+  background: var(--mc-accent);
+}
+
+.mc-bar > span {
+  transition: width var(--motion-fast) var(--ease-out);
+}
+
+.mc-fade {
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-bar > span,
+  .mc-fade {
+    transition: none;
+  }
+}
+
+.safe-bottom {
+  padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
+}
+
+.mc-overlay {
+  background: color-mix(in oklab, var(--mc-bg) 78%, transparent);
+}
+
+.mc-dialog {
+  width: min(36rem, calc(100% - 2rem));
+  max-height: 85dvh;
+}

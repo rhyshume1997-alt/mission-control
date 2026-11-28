@@ -1,0 +1,61 @@
+# Installed dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Live databases
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Credentials, tokens, and environment secrets
+.env
+.env.*
+!.env.example
+collector.json
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+credentials/
+secrets/
+*.secret
+*.session
+session.json
+id_rsa
+id_ed25519
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Build output
+.output/
+.vercel/
+dist/
+.nitro/
+.tanstack/
+
+# Logs and OS junk
+*.log
+.DS_Store
+Thumbs.db
+
+# Local sandbox and preview artefacts
+.grok/skills/
+.grok/references/
+.grok/preview.pid
+.grok/preview.log
+.grok/og-pending
+.grok/status
+screenshots/
+artifacts/

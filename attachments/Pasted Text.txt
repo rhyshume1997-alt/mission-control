@@ -1,0 +1,389 @@
+Mission Control | Personal Homelab and AI Command Centre
+
+Act as my lead software architect, full stack developer, infrastructure engineer and UI designer.
+
+I want you to design and build a custom personal command centre that connects my computers, local AI models, AI agents, businesses, automations and development infrastructure.
+
+This must become a genuinely functional application rather than just a dashboard concept.
+
+1. My existing hardware
+
+Main workstation:
+• AMD Ryzen processor
+• NVIDIA RTX 5080 with 16GB VRAM
+• Windows 11
+• Two 4K monitors
+• Used for gaming, video editing, software development and local AI
+
+Dedicated server:
+• Lenovo IdeaPad 3 15IAU7
+• Intel Core i5 1235U
+• 8GB DDR4 RAM
+• 256GB SSD
+• Planned Ubuntu Server installation
+• Potential future RAM and storage upgrades
+
+Control panel:
+• Samsung Galaxy Tab A8
+• 10.5 inch display
+• 1920 × 1200 resolution
+• Landscape orientation
+• Dedicated touchscreen dashboard
+
+Additional access:
+• iPhone
+• Remote access through Tailscale
+• Potential future NAS and additional servers
+
+2. Design direction
+
+Create a premium, modern control centre that feels like a combination of:
+
+• Apple system interfaces
+• Linear
+• Vercel
+• F1 telemetry dashboards
+• Modern AI application interfaces
+
+Avoid generic admin dashboard templates, excessive gradients, oversized icons and unnecessary visual clutter.
+
+Use a refined dark interface with navy, charcoal, muted blue and subtle status indicators.
+
+Include light mode as an option.
+
+Use smooth, restrained animations and clear typography.
+
+The tablet experience is particularly important. Everything must be readable and usable on a Samsung Galaxy Tab A8 without requiring excessive scrolling.
+
+Design responsive layouts for desktop, tablet and mobile.
+
+3. Main dashboard
+
+Build an overview displaying:
+
+• Desktop online status
+• Lenovo server online status
+• CPU utilisation and temperature
+• GPU utilisation and temperature
+• GPU VRAM allocation
+• System RAM allocation
+• Storage capacity
+• Network activity
+• Running AI models
+• Active automations
+• Website availability
+• GitHub activity
+• Recent deployments
+• Important notifications
+• System health history
+
+Include customisable widgets, adjustable layouts and a compact full screen display mode.
+
+Clearly distinguish live data, simulated data, unavailable information and stale readings.
+
+4. Local AI centre
+
+Prepare integrations for:
+
+• Ollama
+• LM Studio
+• Open WebUI
+• ComfyUI
+• Whisper
+• LiteLLM
+
+Include:
+
+• Installed models
+• Model sizes
+• Quantisation
+• GPU memory requirements
+• Active inference
+• Tokens per second where available
+• Model availability
+• GPU resource usage
+• Local AI chat interface
+• Model comparison
+• Image generation history
+• Transcription history
+
+Allow me to access local AI running on the RTX 5080 from my tablet and phone through a secure private connection.
+
+The dashboard must remain accessible when the main desktop is switched off.
+
+5. AI agent command centre
+
+Prepare modular integrations for:
+
+• Claude Code
+• OpenAI Codex
+• ChatGPT
+• Grok
+• Gemini
+• n8n
+• Custom local agents
+
+Where supported through official APIs or local telemetry, display:
+
+• Running tasks
+• Completed tasks
+• Failed tasks
+• Agent activity
+• Token consumption
+• Usage limits
+• API costs
+• Execution history
+• Connected repositories
+• Pending approvals
+
+Never fabricate integration capabilities.
+
+Where an API isn’t available, provide a documented manual integration, local logging option or clearly labelled placeholder.
+
+6. Business command centre
+
+I operate several businesses and projects:
+
+• RDH Coaching
+• Build AI Here
+• Tolra
+• JNR Engineering
+• Marpet Fabrications
+• Other client website projects
+
+Create configurable business workspaces with:
+
+• Website uptime
+• Domain expiry dates
+• SSL certificate expiry
+• GitHub repository activity
+• Open pull requests
+• Failed CI checks
+• Vercel deployments
+• Scheduled automations
+• API usage
+• Business application shortcuts
+• Important notifications
+• Infrastructure costs where accessible
+
+Prepare optional integrations for GitHub, Vercel, Cloudflare, Supabase, Neon, Google Analytics and Stripe.
+
+Each integration must be independently configurable.
+
+Keep customer production infrastructure separate from the homelab. Monitoring must default to read only access.
+
+7. Automation centre
+
+Prepare an n8n integration displaying:
+
+• Available workflows
+• Running workflows
+• Execution history
+• Last successful execution
+• Failures
+• Upcoming schedules
+• Execution duration
+• Error logs
+
+Build the architecture for future manual execution and approval controls.
+
+All automation controls must be disabled by default until explicitly configured and authorised.
+
+8. Server management
+
+Support monitoring of the Ubuntu Lenovo server and Windows desktop.
+
+Include:
+
+• Device discovery through explicit registration
+• CPU statistics
+• RAM statistics
+• Disk usage
+• Temperatures where supported
+• Network traffic
+• System uptime
+• Docker container health
+• Service availability
+• System logs
+• Available updates
+• Backup status
+
+Prepare support for future NAS devices, additional computers and Raspberry Pi devices.
+
+Consider lightweight monitoring collectors using Python, psutil, NVIDIA SMI, LibreHardwareMonitor, Netdata and Docker APIs.
+
+Choose the most reliable and resource efficient approach.
+
+Do not give the dashboard unrestricted access to the Docker socket.
+
+9. Network and remote access
+
+Prepare support for:
+
+• Tailscale
+• Wake on LAN where hardware supports it
+• Remote desktop shortcuts
+• Device availability
+• Network latency
+• Local IP addresses
+• Connection history
+• Internet availability
+
+All infrastructure must remain private by default.
+
+No public port forwarding.
+
+No unauthenticated management endpoints.
+
+10. Storage and backups
+
+Include a dedicated storage page with:
+
+• Desktop SSD capacity
+• Lenovo SSD capacity
+• External storage
+• Future NAS integration
+• Backup history
+• Last successful backup
+• Backup failures
+• Storage usage trends
+• Configurable storage alerts
+
+Prepare support for automated backups and restoration testing.
+
+11. Tablet mode
+
+Create a dedicated Samsung Galaxy Tab A8 interface.
+
+Requirements:
+
+• Landscape full screen mode
+• Large touch targets
+• At a glance system statistics
+• Customisable widgets
+• Optional rotating dashboard views
+• Automatic reconnection
+• Low resource consumption
+• Screen dimming preferences
+• Minimal animations
+• PWA installation support
+• Compatibility with Fully Kiosk Browser
+• Useful offline and disconnected states
+
+The tablet is a display and control device. It shouldn’t be responsible for running heavy workloads.
+
+12. Security
+
+Treat security as a fundamental architectural requirement.
+
+Include:
+
+• Authentication
+• Secure sessions
+• Device registration
+• Role based permissions
+• Read only monitoring by default
+• Explicit approval for destructive actions
+• Audit logging
+• Encrypted secret storage
+• Least privilege API credentials
+• Rate limiting
+• Input validation
+• CSRF protection where applicable
+• Dependency scanning
+• Secure network boundaries
+• Configurable session expiry
+• Credential rotation documentation
+
+Never commit credentials or API keys to GitHub.
+
+Never expose local AI or infrastructure management APIs publicly.
+
+Separate monitoring functionality from administrative commands.
+
+Use simulated integrations until real connections are explicitly authorised.
+
+13. Suggested technology
+
+Evaluate:
+
+• Next.js
+• TypeScript
+• React
+• Tailwind CSS
+• shadcn/ui
+• SQLite
+• Docker Compose
+• Python monitoring collectors
+• Server Sent Events or WebSockets
+• Progressive Web App architecture
+• Tailscale
+
+The dashboard will eventually run on an 8GB RAM Lenovo server, so avoid unnecessary infrastructure overhead.
+
+Challenge any technology choice that adds complexity without providing meaningful benefits.
+
+14. Development phases
+
+Phase 1: Design and functional dashboard
+
+Build the responsive interface, navigation, reusable components, settings, tablet mode and realistic simulated data.
+
+Phase 2: Hardware monitoring
+
+Connect Windows and Ubuntu monitoring collectors with device authentication and live statistics.
+
+Phase 3: AI integrations
+
+Connect Ollama, NVIDIA GPU statistics, LM Studio and supported AI tools.
+
+Phase 4: Business integrations
+
+Connect GitHub, Vercel, website monitoring and n8n using read only credentials.
+
+Phase 5: Remote access and controls
+
+Configure Tailscale and introduce explicitly approved administrative actions.
+
+Phase 6: Storage and backups
+
+Implement storage monitoring, backup automation and restoration testing.
+
+Phase 7: Product readiness
+
+Make the application modular, configurable and suitable for potential distribution through Build AI Here.
+
+15. Your immediate task
+
+Start building Phase 1 now.
+
+First establish the architecture and create a clear implementation plan, then build the application.
+
+I want:
+
+• A working dashboard
+• All planned pages and navigation
+• Realistic simulated data that is explicitly labelled
+• Responsive desktop, tablet and mobile layouts
+• A reusable design system
+• Customisable widgets
+• Integration configuration screens
+• An onboarding wizard
+• Documentation
+• Automated tests
+• Docker deployment configuration
+• Windows and Ubuntu installation instructions
+• A development roadmap
+• An integration capability register identifying what is real, simulated or unsupported
+
+If you have access to a coding environment, create the actual files and implement the application rather than merely describing it.
+
+Use a new private repository named mission-control if repository creation is available and authorised. Never modify my existing repositories.
+
+Do not deploy anything publicly or connect live customer systems.
+
+Do not pretend that integrations are functioning if they’re simulated.
+
+Work autonomously within these boundaries and make sensible technical decisions.
+
+The objective is to create the foundation of my personal AI and infrastructure operating system.

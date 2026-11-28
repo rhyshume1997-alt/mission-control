@@ -1,0 +1,124 @@
+import { useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useMission } from "@/lib/mission/store";
+
+const steps = ["Scope", "Operator", "Hardware", "Display", "Lock"] as const;
+
+export function OnboardingPage() {
+  const navigate = useNavigate();
+  const devices = useMission((state) => state.devices);
+  const setOperatorName = useMission((state) => state.setOperatorName);
+  const setDataMode = useMission((state) => state.setDataMode);
+  const setTheme = useMission((state) => state.setTheme);
+  const setOnboarded = useMission((state) => state.setOnboarded);
+  const setTablet = useMission((state) => state.setTablet);
+  const pushAudit = useMission((state) => state.pushAudit);
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState("Operator");
+  const [mode, setMode] = useState<"demo" | "actual">("demo");
+  const [theme, setThemeChoice] = useState<"dark" | "light">("dark");
+  const [dim, setDim] = useState(0);
+
+  function finish(skipped: boolean) {
+    if (!skipped) {
+      setOperatorName(name);
+      setDataMode(mode);
+      setTheme(theme);
+      setTablet({ dim });
+    }
+    setOnboarded(true);
+    pushAudit(skipped ? "Setup skipped" : "Setup finished", skipped ? "Defaults kept" : name);
+    void navigate({ to: "/" });
+  }
+
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-xl flex-col justify-center px-4 py-10">
+      <p className="font-mono text-xs text-accent">MC-01 · setup {step + 1} / {steps.length}</p>
+      <h1 className="mt-2 text-2xl font-medium tracking-tight">{steps[step]}</h1>
+      <div className="mt-4 text-sm text-muted">
+        {step === 0 ? (
+          <p>
+            Phase 1 is a command centre you can use now: layout, records, and a labelled demonstration.
+            It does not talk to your workstation, the Lenovo, GitHub, Vercel, n8n, or any model.
+          </p>
+        ) : null}
+        {step === 1 ? (
+          <label className="grid gap-2">
+            <span>What should the panel call you? This is not a login.</span>
+            <Label className="sr-only">Operator name</Label>
+            <Input value={name} onChange={(event) => setName(event.target.value)} />
+          </label>
+        ) : null}
+        {step === 2 ? (
+          <ul className="grid gap-2">
+            {devices
+              .filter((device) => device.protected)
+              .map((device) => (
+                <li key={device.id} className="rounded-2xl border border-border px-3 py-2">
+                  <span className="text-fg">{device.name}</span>
+                  <span className="mt-1 block text-xs">{device.hardware}</span>
+                </li>
+              ))}
+            <li>You can edit these records after setup. Editing them still does not connect them.</li>
+          </ul>
+        ) : null}
+        {step === 3 ? (
+          <div className="grid gap-3">
+            <div className="flex gap-2">
+              <Button variant={mode === "demo" ? "default" : "secondary"} onClick={() => setMode("demo")}>
+                Demonstration
+              </Button>
+              <Button variant={mode === "actual" ? "default" : "secondary"} onClick={() => setMode("actual")}>
+                Actual only
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Button variant={theme === "dark" ? "default" : "secondary"} onClick={() => setThemeChoice("dark")}>
+                Dark
+              </Button>
+              <Button variant={theme === "light" ? "default" : "secondary"} onClick={() => setThemeChoice("light")}>
+                Light
+              </Button>
+            </div>
+            <label className="grid gap-1">
+              Tablet dimming
+              <input
+                type="range"
+                min={0}
+                max={70}
+                value={Math.round(dim * 100)}
+                onChange={(event) => setDim(Number(event.target.value) / 100)}
+              />
+            </label>
+          </div>
+        ) : null}
+        {step === 4 ? (
+          <ul className="grid gap-2">
+            <li>Secrets are not collected.</li>
+            <li>Wake-on-LAN, n8n runs, and deploys stay refused.</li>
+            <li>Monitoring, when it arrives, will default to read-only.</li>
+            <li>The dashboard is designed to keep running after the gaming PC is off, on the Lenovo. That install has not happened.</li>
+          </ul>
+        ) : null}
+      </div>
+      <div className="mt-8 flex flex-wrap gap-2">
+        {step > 0 ? (
+          <Button variant="secondary" onClick={() => setStep((value) => value - 1)}>
+            Back
+          </Button>
+        ) : null}
+        {step < steps.length - 1 ? (
+          <Button onClick={() => setStep((value) => value + 1)}>Continue</Button>
+        ) : (
+          <Button onClick={() => finish(false)}>Enter Mission Control</Button>
+        )}
+        <Button variant="ghost" onClick={() => finish(true)}>
+          Skip
+        </Button>
+      </div>
+    </main>
+  );
+}

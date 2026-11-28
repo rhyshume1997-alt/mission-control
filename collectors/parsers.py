@@ -1,0 +1,185 @@
+"""Pure parsers. They return None when the source text is not a real sensor reading."""
+
+from __future__ import annotations
+
+
+def _number(value: str) -> float | None:
+    text = value.strip()
+    if not text or text.upper() in {"N/A", "[N/A]", "NA", "[NOT SUPPORTED]"}:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def parse_nvidia_smi(text: str) -> dict | None:
+    """CSV from `nvidia-smi --format=csv,noheader,nounits`.
+
+    Columns: name, temperature.gpu, utilization.gpu, power.draw, memory.used, memory.total.
+    Memory values are MiB. None means the command did not return a GPU row.
+    """
+    line = ""
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.lower().startswith("nvidia-smi") or "failed" in stripped.lower() and "," not in stripped:
+            continue
+        line = stripped
+        break
+    if not line or "," not in line:
+        return None
+    parts = [part.strip() for part in line.split(",")]
+    if len(parts) < 6:
+        return None
+    used = _number(parts[4])
+    total = _number(parts[5])
+    return {
+        "name": parts[0] or None,
+        "tempC": _number(parts[1]),
+        "utilPercent": _number(parts[2]),
+        "powerW": _number(parts[3]),
+        "vramUsedBytes": None if used is None else int(used * 1024 * 1024),
+        "vramTotalBytes": None if total is None else int(total * 1024 * 1024),
+        "source": "nvidia-smi",
+    }
+
+
+def parse_meminfo(text: str) -> dict | None:
+    rows: dict[str, int] = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        number = rest.strip().split()
+        if not number:
+            continue
+        try:
+            rows[key] = int(number[0]) * 1024
+        except ValueError:
+            continue
+    total = rows.get("MemTotal")
+    available = rows.get("MemAvailable")
+    if total is None or available is None:
+        return None
+    return {"totalBytes": total, "usedBytes": max(0, total - available)}
+
+
+def parse_df(text: str) -> list[dict] | None:
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) < 2 or not lines[0].lower().startswith("filesystem"):
+        return None
+    disks = []
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) < 6:
+            continue
+        try:
+            total = int(parts[1])
+            used = int(parts[2])
+        except ValueError:
+            continue
+        disks.append({"mount": parts[5], "usedBytes": used, "totalBytes": total})
+    return disks
+
+
+def parse_thermal(text: str) -> float | None:
+    try:
+        raw = int(text.strip())
+    except ValueError:
+        return None
+    if raw < -40000 or raw > 125000:
+        return None
+    return raw / 1000
+
+
+def parse_uptime(text: str) -> float | None:
+    part = text.strip().split()
+    if not part:
+        return None
+    try:
+        return float(part[0])
+    except ValueError:
+        return None
+
+
+def cpu_percent(first: str, second: str) -> float | None:
+    def row(text: str) -> list[int] | None:
+        for line in text.splitlines():
+            if line.startswith("cpu "):
+                try:
+                    return [int(piece) for piece in line.split()[1:]]
+                except ValueError:
+                    return None
+        return None
+
+    a = row(first)
+    b = row(second)
+    if not a or not b or len(a) < 4 or len(b) < 4:
+        return None
+    idle_a = a[3] + (a[4] if len(a) > 4 else 0)
+    idle_b = b[3] + (b[4] if len(b) > 4 else 0)
+    total_a = sum(a)
+    total_b = sum(b)
+    delta_total = total_b - total_a
+    delta_idle = idle_b - idle_a
+    if delta_total <= 0:
+        return None
+    return round(max(0.0, min(100.0, (1 - delta_idle / delta_total) * 100)), 1)
+
+
+def parse_net_delta(first: str, second: str, elapsed: float) -> dict | None:
+    def totals(text: str) -> tuple[int, int] | None:
+        rx = 0
+        tx = 0
+        seen = False
+        for line in text.splitlines():
+            if ":" not in line:
+                continue
+            name, rest = line.split(":", 1)
+            if name.strip() == "lo":
+                continue
+            parts = rest.split()
+            if len(parts) < 9:
+                continue
+            try:
+                rx += int(parts[0])
+                tx += int(parts[8])
+            except ValueError:
+                return None
+            seen = True
+        return (rx, tx) if seen else None
+
+    a = totals(first)
+    b = totals(second)
+    if not a or not b or elapsed <= 0:
+        return None
+    return {
+        "rxBytesPerSec": max(0, (b[0] - a[0]) / elapsed),
+        "txBytesPerSec": max(0, (b[1] - a[1]) / elapsed),
+    }
+
+
+def parse_docker_ps(text: str) -> list[dict] | None:
+    stripped = text.strip()
+    if not stripped:
+        return []
+    if stripped.lower().startswith("failed") or "cannot connect" in stripped.lower():
+        return None
+    rows = []
+    for line in stripped.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            return None
+        import json
+
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        name = str(item.get("Names") or item.get("Name") or "").strip()
+        status = str(item.get("Status") or item.get("State") or "").strip()
+        if not name or not status:
+            continue
+        health = item.get("Health")
+        rows.append({"name": name[:80], "status": status[:40], "health": None if health is None else str(health)[:40]})
+    return rows
