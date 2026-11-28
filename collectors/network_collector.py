@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import errno
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 import http.client
 import ipaddress
 import json
@@ -21,7 +19,7 @@ import threading
 import time
 import uuid
 
-from transport import TemporaryTransportError, exchange, load_config
+from transport import TemporaryTransportError, exchange, load_config, run_lock
 
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,31}")
 HOST = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}")
@@ -223,25 +221,6 @@ def probe(spec, timeout):
         return {"status": "unavailable", "reason": "permission"}
     except OSError:
         return {"status": "failed", "reason": "connection_failed"}
-
-
-@contextmanager
-def run_lock(state):
-    lock = state.with_suffix(".lock")
-    # Lock a stable file. The OS releases the lock on process exit or restart.
-    with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR, 0o600), "r+b") as handle:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
-                raise FileExistsError("collector is already running") from None
-            raise
-        yield
 
 
 def reserve(state, amount, budget, now):

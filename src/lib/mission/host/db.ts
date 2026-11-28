@@ -208,6 +208,21 @@ const MIGRATIONS: { name: string; sql: string }[] = [
       create index network_outages_time on network_outages(started desc);
     `,
   },
+  {
+    name: "0005_hardware.sql",
+    sql: `
+      create table hardware_samples (
+        collector text not null references collectors(id), id text not null, at integer not null,
+        received integer not null, payload text not null, primary key(collector,id)
+      ) strict, without rowid;
+      create table hardware_hourly (
+        collector text not null references collectors(id), resource text not null, metric text not null,
+        source text not null, boot text not null, hour integer not null, n integer not null,
+        total real not null, maximum real not null,
+        primary key(collector,resource,metric,source,boot,hour)
+      ) strict, without rowid;
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

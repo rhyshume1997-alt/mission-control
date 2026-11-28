@@ -22,6 +22,8 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 
 import { createPlatform } from "./platform-router.ts";
+import { acceptHardware, hardwareDevices } from "./hardware.ts";
+import { hardwareDemo } from "../hardware-demo.ts";
 import { createNetwork } from "./network-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 
@@ -152,6 +154,20 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    if (path === "/api/v1/hardware-policy" && method === "GET") {
+      const collector = collectorFromBearer(ctx, request);
+      if (!collector) return json({error:"unauthorized"},401);
+      if (collector.revoked_at !== null) return json({error:"revoked"},403);
+      return json({enabled: hardwareAllowed(ctx,collector.id)});
+    }
+    if (path === "/api/v1/hardware" && method === "GET") {
+      const user = userFromRequest(ctx,request);
+      if (user?.role !== "operator" || !ctx.platform.allowed("fleet",user)) return json({error:"not_found"},404);
+      const selected = url.searchParams.get("device") ?? undefined;
+      const demo = ctx.config.platformSimulation === true && url.searchParams.get("mode") === "demo";
+      return json({ mode:demo ? "demo" : "actual", devices: demo ? hardwareDemo(Date.now()) :
+        hardwareDevices(ctx.db,(id)=>hardwareAllowed(ctx,id),Date.now(),selected) });
+    }
     if (path.startsWith("/api/v1/network/")) {
       return await ctx.network({
         request, path, url, json, read: () => readJson(request, 16 * 1024),
@@ -454,6 +470,11 @@ function collectorFromBearer(ctx: Ctx, request: Request): Collector | undefined 
     .get(hashToken(token)) as Collector | undefined;
 }
 
+function hardwareAllowed(ctx: Ctx, id: string) {
+  return !ctx.config.previewSession && !ctx.config.platformSimulation &&
+    ctx.platform.enabled("fleet") && ctx.config.hardwareGrants?.has(id) === true;
+}
+
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
   const initial = collectorFromBearer(ctx, request);
   if (!initial) return json({ error: "unauthorized" }, 401);
@@ -471,6 +492,15 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   }
   ctx.db.exec("begin immediate");
   try {
+    if (body && Object.hasOwn(body, "hardware") && hardwareAllowed(ctx,collector.id)) {
+      const measured = typeof body.collectedAt === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(body.collectedAt)
+        ? Date.parse(body.collectedAt) : NaN;
+      const problem = Number.isFinite(measured) ? acceptHardware(ctx.db,ctx.config.dataDir,collector.id,body.hardware,measured,now) : "hardware_time";
+      if (problem) {
+        ctx.db.exec("rollback");
+        return json({error:problem},problem === "hardware_storage" ? 507 : problem === "hardware_cadence" ? 429 : 400);
+      }
+    }
     ctx.db.prepare("update collectors set last_heartbeat_at = ? where id = ?").run(now, collector.id);
     if (normalized) {
       ctx.db.prepare(

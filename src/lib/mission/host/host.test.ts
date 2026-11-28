@@ -361,7 +361,15 @@ describe("deployment safeguards", () => {
     const sample = host.db.prepare("select collected_at, received_at from telemetry").get();
     assert.equal(sample?.collected_at, sample?.received_at);
     const resetHeartbeat = host.db.prepare("update collectors set last_heartbeat_at = null where id = ?");
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count);
+    // The inactive extension allocates exactly two empty root pages. Keep the
+    // original page budget for the legacy test workload after accounting for these.
+    const emptyHardwareRoots = Number(host.db.prepare(
+      "select count(*) as n from sqlite_schema where name in ('hardware_samples','hardware_hourly') and rootpage>0",
+    ).get()?.n);
+    assert.equal(emptyHardwareRoots, 2);
+    assert.equal(host.db.prepare("select count(*) as n from hardware_samples").get()?.n, 0);
+    assert.equal(host.db.prepare("select count(*) as n from hardware_hourly").get()?.n, 0);
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);

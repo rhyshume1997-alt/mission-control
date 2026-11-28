@@ -8,7 +8,7 @@ def _number(value: str) -> float | None:
     if not text or text.upper() in {"N/A", "[N/A]", "NA", "[NOT SUPPORTED]"}:
         return None
     try:
-        return float(text)
+        return bounded_number(text)
     except ValueError:
         return None
 
@@ -122,7 +122,7 @@ def cpu_percent(first: str, second: str) -> float | None:
     total_b = sum(b)
     delta_total = total_b - total_a
     delta_idle = idle_b - idle_a
-    if delta_total <= 0:
+    if delta_total <= 0 or any(new < old for old,new in zip(a,b)) or not 0 <= delta_idle <= delta_total:
         return None
     return round(max(0.0, min(100.0, (1 - delta_idle / delta_total) * 100)), 1)
 
@@ -182,4 +182,80 @@ def parse_docker_ps(text: str) -> list[dict] | None:
             continue
         health = item.get("Health")
         rows.append({"name": name[:80], "status": status[:40], "health": None if health is None else str(health)[:40]})
+    return rows
+
+
+def bounded_number(value, maximum=2**53 - 1):
+    import math
+
+    try:
+        number = float(value) if not isinstance(value, bool) else float("nan")
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and 0 <= number <= maximum else None
+
+
+def counter_rate(before, after, elapsed):
+    if before is None or after is None or elapsed <= 0 or after < before:
+        return None
+    return bounded_number((after - before) / elapsed)
+
+
+def hardware_row(metric, resource, source, value, missing="unavailable"):
+    return {"metric": metric, "resource": resource, "source": source,
+            "state": "measured" if value is not None else missing, "value": value}
+
+
+def opaque_id(value):
+    import hashlib
+    return hashlib.sha256(str(value).encode()).hexdigest()[:16]
+
+
+def hardware_envelope(rows, boot, elapsed):
+    import json
+    import uuid
+
+    report = {"version": 1, "id": str(uuid.uuid4()), "boot": opaque_id(boot) if boot else None,
+              "windowMs": max(0, min(8000, round(elapsed * 1000))), "readings": rows[:180]}
+    while len(json.dumps(report).encode()) > 15500:
+        report["readings"].pop()
+    return report
+
+
+NVIDIA_FIELDS = (
+    ("index", None), ("name", "gpuModel"), ("driver_version", "gpuDriver"),
+    ("temperature.gpu", "gpuTemp"), ("utilization.gpu", "gpuUtil"), ("power.draw", "gpuPower"),
+    ("memory.used", "vramUsed"), ("memory.total", "vramTotal"),
+    ("clocks.current.graphics", "gpuClock"), ("clocks.current.memory", "gpuMemClock"),
+    ("clocks_event_reasons.hw_thermal_slowdown", "gpuThermalLimit"),
+    ("clocks_event_reasons.sw_power_cap", "gpuPowerLimit"),
+)
+
+
+def parse_nvidia_hardware(text):
+    import csv
+    import re
+
+    rows = []
+    for parts in csv.reader((text or "").splitlines()):
+        if len(parts) != len(NVIDIA_FIELDS) or not re.fullmatch(r"[0-9]{1,3}", parts[0].strip()):
+            continue
+        gpu = f"gpu-{int(parts[0]):x}"
+        if any(row["resource"] == gpu for row in rows):
+            continue
+        for (_, metric), raw in zip(NVIDIA_FIELDS[1:], parts[1:]):
+            value = raw.strip()
+            if metric in ("gpuModel", "gpuDriver"):
+                value = value if re.fullmatch(r"[a-zA-Z0-9 ._()+-]{1,80}", value) else None
+            elif metric.endswith("Limit"):
+                value = {"Active": 1, "Not Active": 0}.get(value)
+            else:
+                value = bounded_number(value, 100 if metric == "gpuUtil" else 200 if metric == "gpuTemp" else 10**8)
+                if value is not None and metric in ("vramUsed", "vramTotal"):
+                    value *= 1024**2
+            rows.append(hardware_row(metric, gpu, "nvidia_smi", value,
+                                     "unsupported" if "supported" in raw.lower() or "n/a" in raw.lower() else "unavailable"))
+        rows.append(hardware_row("gpuShared", gpu, "nvidia_smi", None, "unsupported"))
+        if len(rows) >= 48:
+            break
     return rows

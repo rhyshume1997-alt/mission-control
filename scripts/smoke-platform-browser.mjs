@@ -165,6 +165,42 @@ try {
   }
   await page.getByLabel("Show demonstration data").uncheck();
   await page.getByText(/Broadband · unavailable. Collection · disabled/).waitFor();
+  await configure("fleet", true);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(origin + "/devices");
+  await page.getByRole("heading", { name: "Hardware intelligence" }).waitFor();
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  await page.getByText("Demonstration · synthetic hardware").waitFor();
+  await page.getByRole("button", { name: "GPU", exact: true }).click();
+  await page.getByLabel("Hardware question").selectOption("vram");
+  await page.getByText(/7.00 GiB free dedicated VRAM/).waitFor();
+  for (const [name, width, height] of [
+    ["desktop", 1920, 1080],
+    ["tablet", 800, 1280],
+    ["phone", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole("heading", { name: "Historical hardware readings" }).waitFor();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),
+      false,
+      `Hardware viewport ${name}`,
+    );
+    if (artifact)
+      await page.screenshot({ path: join(artifact, "hardware-" + name + ".png"), fullPage: true });
+  }
+  await page.getByLabel("Hardware device").selectOption("demo-laptop");
+  await page
+    .getByText(
+      /Dedicated VRAM capacity or usage are unavailable|Dedicated VRAM capacity or usage is unavailable/,
+    )
+    .waitFor();
+  await page.getByRole("button", { name: "Actual", exact: true }).click();
+  await page.getByText("No enrolled collectors have hardware observations.").waitFor();
+  assert.equal(await page.getByText("Demonstration · synthetic hardware").count(), 0);
+  console.log(
+    "Hardware desktop, tablet and phone passed, including GPU headroom, laptop fallback and actual isolation.",
+  );
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");

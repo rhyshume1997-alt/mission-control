@@ -1,3 +1,4 @@
+import { HardwareIntelligence } from "@/components/mission/hardware-intelligence";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
@@ -187,6 +188,7 @@ export function OzoPage() {
       {session.role === "operator" && moduleVisible("network", session.modules) && (
         <NetworkRecommendations key={String(preview)} demo={preview} />
       )}
+      <HardwareIntelligence assistant />
       {session.role === "operator" && (
         <OzoWorkspace
           key={session.email}
