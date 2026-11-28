@@ -147,7 +147,7 @@ try {
   await page.goto(origin + "/settings");
   const nameInput = page.getByRole("textbox", { name: "Assistant display name" });
   await nameInput.fill("Ozo Studio");
-  await page.getByRole("button", { name: "Save name" }).click();
+  await page.getByRole("button", { name: "Save assistant name" }).click();
   await page.getByRole("link", { name: "Ozo Studio", exact: true }).click();
   await page.getByRole("heading", { name: "Ozo Studio", exact: true }).waitFor();
   await page.reload();

@@ -446,7 +446,7 @@ export function PlatformSettings() {
                         key={state.configuration.displayName ?? ""} defaultValue={state.configuration.displayName}
                         placeholder={DEFAULT_ASSISTANT_NAME} />
                     </label>
-                    <Button type="submit" variant="secondary" disabled={action.pending}>Save name</Button>
+                    <Button type="submit" variant="secondary" disabled={action.pending}>Save assistant name</Button>
                   </form>
                 )}
                 {state.id === "notifications" && (
