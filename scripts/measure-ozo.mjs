@@ -72,7 +72,7 @@ try {
     requestKey: crypto.randomUUID(),
     prompt: "p".repeat(4096),
     critical: false,
-    memoryIds: [],
+    memories: [],
   });
   assert.equal(response.status, 200);
   await sample("maximum-sized prompt with an output reservation");

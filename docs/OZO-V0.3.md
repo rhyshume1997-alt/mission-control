@@ -127,7 +127,8 @@ approved model explicitly. There is no substitute or automatic failover.
 
 Personal memory starts off. Enabling it globally and for a conversation leaves
 individual entries unselected by default. Show the exact selected text before
-send. Add memories manually or by reviewing selected turn text, then confirm.
+send. A changed entry invalidates the selection and requires review before
+it can be sent. Add memories manually or by reviewing selected turn text, then confirm.
 Historical provenance stores entry identifiers without duplicating private
 text. Its current content may have changed. Memories are untrusted user
 context and cannot grant authority or change system policy.

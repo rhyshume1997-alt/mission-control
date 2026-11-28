@@ -51,10 +51,10 @@ export const turnInput = z
     requestKey: idSchema,
     prompt: text(inferenceLimits.userBytes).optional(),
     retryOf: idSchema.optional(),
-    memoryIds: z
-      .array(idSchema)
+    memories: z
+      .array(z.strictObject({ id: idSchema, version: z.number().int().positive() }))
       .max(5)
-      .refine((ids) => new Set(ids).size === ids.length),
+      .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
     critical: z.boolean(),
   })
   .refine((input) => Boolean(input.prompt) !== Boolean(input.retryOf));
@@ -323,7 +323,7 @@ export function createOzoStore(
           if (!row) throw new PlatformError(404, "ozo_not_found");
           requireSpace(owner, size(input.text) - size(String(row.text)));
           db.prepare(
-            "update ozo_memories set text = ?, category = ?, updated_at = ? where owner = ? and workspace = ? and id = ?",
+            "update ozo_memories set text = ?, category = ?, updated_at = max(updated_at + 1, ?) where owner = ? and workspace = ? and id = ?",
           ).run(input.text, input.category, Date.now(), owner, workspace, id);
         } else {
           const row = db
@@ -343,7 +343,12 @@ export function createOzoStore(
             input.sourceTurn ?? null,
           );
         }
-        return { id };
+        return {
+          id,
+          version: Number(
+            db.prepare("select updated_at from ozo_memories where id = ?").get(id)?.updated_at,
+          ),
+        };
       });
     },
     deleteMemory(owner: string, id?: string) {
@@ -374,15 +379,16 @@ export function createOzoStore(
           throw new PlatformError(409, "ozo_retry_unavailable");
         }
         const prompt = input.prompt ?? String(original?.prompt ?? "");
-        if (input.memoryIds.length && (!conversation.use_memory || !memoryEnabled(owner))) {
+        if (input.memories.length && (!conversation.use_memory || !memoryEnabled(owner))) {
           throw new PlatformError(409, "ozo_memory_disabled");
         }
         const find = db.prepare(
-          "select id,text from ozo_memories where owner = ? and workspace = ? and id = ?",
+          "select text,updated_at from ozo_memories where owner = ? and workspace = ? and id = ?",
         );
-        const memories = input.memoryIds.map((memoryId) => {
+        const memories = input.memories.map(({ id: memoryId, version }) => {
           const item = find.get(owner, workspace, memoryId);
           if (!item) throw new PlatformError(404, "ozo_not_found");
+          if (item.updated_at !== version) throw new PlatformError(409, "ozo_memory_changed");
           return String(item.text);
         });
         const memoryContext = memories.length ? JSON.stringify(memories) : "";
@@ -425,7 +431,7 @@ export function createOzoStore(
         const messages = [...start, ...history, turn];
         if (size(JSON.stringify(messages)) > inferenceLimits.inputBytes)
           throw new PlatformError(413, "ozo_context_limit");
-        const encodedIds = JSON.stringify(input.memoryIds);
+        const encodedIds = JSON.stringify(input.memories.map((memory) => memory.id));
         requireSpace(
           owner,
           size(input.prompt ?? "") + size(encodedIds) + 512 + inferenceLimits.outputBytes,

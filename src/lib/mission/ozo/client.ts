@@ -9,6 +9,14 @@ export const ozoActivity = {
 } as const;
 export type OzoActivity = keyof typeof ozoActivity;
 
+export class OzoRequestError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 export async function ozoRequest(
   path: string,
   method = "GET",
@@ -34,11 +42,15 @@ export async function ozoRequest(
       ozo_model_unavailable: "Choose an available approved model.",
       ozo_storage_full:
         "Storage limit reached. Review or delete history before starting another turn.",
+      ozo_memory_changed: "A selected memory changed. Review and select the entries again.",
       ozo_memory_context_limit: "The selected memories exceed the context budget.",
       ozo_invalid_input: "Check the fields and message size.",
       unauthorized: "Your session has ended.",
     };
-    throw new Error(messages[error ?? ""] ?? "Ozo could not complete this request.");
+    throw new OzoRequestError(
+      error ?? "",
+      messages[error ?? ""] ?? "Ozo could not complete this request.",
+    );
   }
   return response;
 }

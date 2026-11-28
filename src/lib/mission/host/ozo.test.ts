@@ -25,7 +25,7 @@ const input = (prompt = "fixture question") => ({
   requestKey: crypto.randomUUID(),
   prompt,
   critical: false,
-  memoryIds: [] as string[],
+  memories: [] as { id: string; version: number }[],
 });
 const defaults = {
   title: "Fixture conversation",
@@ -355,7 +355,7 @@ describe("Ozo private host", () => {
     assert.equal((await call("ozo/memories", "POST", { ...item, confirmed: false })).status, 400);
     const selected = await (await call("ozo/memories", "POST", item)).json();
     await call("ozo/memories", "POST", { ...item, text: "different private memory" });
-    const reader = await begin(id, { ...input(), memoryIds: [selected.id] });
+    const reader = await begin(id, { ...input(), memories: [selected] });
     assert.ok(sent.some((entry) => entry.role === "user" && entry.content.includes(secret)));
     assert.ok(!JSON.stringify(sent).includes("different private memory"));
     fixture.hooks.delta("before forget");
@@ -366,10 +366,30 @@ describe("Ozo private host", () => {
     assert.deepEqual(JSON.parse(response.rows[0].memories), [selected.id]);
     fixture.ack();
     assert.equal(
-      (await call(resource(id, "/generate"), "POST", { ...input(), memoryIds: [selected.id] }))
-        .status,
+      (await call(resource(id, "/generate"), "POST", { ...input(), memories: [selected] })).status,
       404,
     );
+  });
+
+  it("rejects a stale memory version before dispatch or persistence", async () => {
+    const fixture = controlledProvider();
+    await provision({ provider: fixture.provider });
+    const id = await createChat({ useMemory: true });
+    await call("ozo/memory-settings", "PUT", { enabled: true });
+    const item = { text: "Original", category: "fact", confirmed: true };
+    const original = await (await call("ozo/memories", "POST", item)).json();
+    const edit = await (
+      await call(`ozo/memories/${original.id}`, "PUT", { ...item, text: "Updated" })
+    ).json();
+    assert.ok(edit.version > original.version);
+    const response = await call(resource(id, "/generate"), "POST", {
+      ...input(),
+      memories: [original],
+    });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error, "ozo_memory_changed");
+    assert.equal(fixture.calls, 0);
+    assert.equal((await (await call(resource(id))).json()).rows.length, 0);
   });
 
   it("quarantines an interrupted generation on module revocation", async () => {

@@ -361,7 +361,7 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
                 ctx,
                 owner,
                 id,
-                input.memoryIds,
+                input.memories.map((memory) => memory.id),
                 run,
                 provider,
                 selected.name,

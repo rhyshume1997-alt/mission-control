@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/mission/bits";
-import { ozoJson, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
+import { OzoRequestError, ozoJson, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
 import {
   details,
   inferenceLimits,
@@ -31,7 +31,7 @@ type Turn = {
   memories: string;
   retry_of: string | null;
 };
-type Memory = { id: string; text: string; category: "fact" | "preference" };
+type Memory = { id: string; text: string; category: "fact" | "preference"; updated_at: number };
 type Page<T> = { rows: T[]; next: boolean };
 type Status = {
   inferenceConfigured: boolean;
@@ -118,7 +118,12 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
     const result = await ozoJson<{ rows: Memory[] }>("memories");
     if (!mounted.current) return;
     setMemory(result.rows);
-    setSelection((ids) => ids.filter((id) => result.rows.some((entry) => entry.id === id)));
+    setSelection((ids) =>
+      ids.filter((id) => {
+        const version = memory.find((entry) => entry.id === id)?.updated_at;
+        return result.rows.some((entry) => entry.id === id && entry.updated_at === version);
+      }),
+    );
   }
 
   useEffect(() => {
@@ -185,7 +190,10 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
     const request = {
       ...(retryOf ? { retryOf } : { prompt: prompt.trim() }),
       critical,
-      memoryIds: status?.memoryEnabled && chat.use_memory ? selection : [],
+      memories:
+        status?.memoryEnabled && chat.use_memory
+          ? effectiveMemories.map((item) => ({ id: item.id, version: item.updated_at }))
+          : [],
     };
     const encoded = JSON.stringify(request);
     if (pendingRequest.current?.chatId !== chat.id || pendingRequest.current.input !== encoded) {
@@ -253,6 +261,11 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
     } catch (failure) {
       if (mounted.current) onActivity(abort.signal.aborted ? "cancelled" : "error");
       showError(failure);
+      // Reload on a stale version without silently retrying or including changed text.
+      if (failure instanceof OzoRequestError && failure.code === "ozo_memory_changed") {
+        setSelection([]);
+        await refreshMemories().catch(showError);
+      }
     } finally {
       if (mounted.current) {
         await Promise.allSettled([open(chat.id), refreshStatus(), refreshList()]);
