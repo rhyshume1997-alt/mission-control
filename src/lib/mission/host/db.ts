@@ -57,6 +57,78 @@ const MIGRATIONS: { name: string; sql: string }[] = [
       );
     `,
   },
+  {
+    name: "0002_platform.sql",
+    sql: `
+      create table platform_modules (
+        workspace text not null check (workspace = 'home'),
+        module text not null,
+        enabled integer not null check (enabled in (0, 1)),
+        viewer_read integer not null check (viewer_read in (0, 1)),
+        config_json text not null,
+        primary key (workspace, module)
+      ) strict;
+      create table platform_adapter_flags (
+        workspace text not null check (workspace = 'home'),
+        adapter text not null,
+        enabled integer not null check (enabled in (0, 1)),
+        primary key (workspace, adapter)
+      ) strict;
+      create table platform_events (
+        id text primary key,
+        workspace text not null check (workspace = 'home'),
+        type text not null,
+        source text not null,
+        severity text not null check (severity in ('info', 'warning', 'critical')),
+        observed_at integer not null,
+        received_at integer not null,
+        correlation_id text not null,
+        dedup_key text not null,
+        payload_version integer not null check (payload_version = 1),
+        payload text not null,
+        unique (workspace, source, type, dedup_key)
+      ) strict;
+      create index platform_events_retention on platform_events (received_at, id);
+      create table platform_notifications (
+        id text primary key,
+        workspace text not null check (workspace = 'home'),
+        source text not null,
+        subject text not null,
+        severity text not null check (severity in ('info', 'warning', 'critical')),
+        title text not null,
+        message text not null,
+        device_id text,
+        integration_id text,
+        project_id text,
+        simulated integer not null check (simulated in (0, 1)),
+        updated_at integer not null,
+        occurrences integer not null default 1,
+        unique (workspace, source, subject)
+      ) strict;
+      create index platform_notifications_recent on platform_notifications (workspace, updated_at desc, id desc);
+      create table platform_inbox_state (
+        notification_id text not null references platform_notifications(id) on delete cascade,
+        user_id text not null references users(id),
+        state text not null check (state in ('read', 'acknowledged', 'dismissed')),
+        primary key (notification_id, user_id)
+      ) strict;
+      create table platform_approvals (
+        id text primary key,
+        workspace text not null check (workspace = 'home'),
+        requester text not null references users(id),
+        request_key text not null,
+        action_json text not null,
+        action_hash text not null,
+        expires_at integer not null,
+        created_at integer not null,
+        status text not null check (status in ('pending', 'simulated', 'rejected', 'expired')),
+        decided_by text references users(id),
+        decided_at integer,
+        unique (workspace, requester, request_key)
+      ) strict;
+      create index platform_approvals_retention on platform_approvals (created_at, id);
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

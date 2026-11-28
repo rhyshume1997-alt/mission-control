@@ -13,12 +13,15 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as AiRouteImport } from './routes/ai'
+import { Route as ApprovalsRouteImport } from './routes/approvals'
+import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as AutomationsRouteImport } from './routes/automations'
 import { Route as BusinessesRouteImport } from './routes/businesses'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
 import { Route as NetworkRouteImport } from './routes/network'
+import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
@@ -43,6 +46,16 @@ const AgentsRoute = AgentsRouteImport.update({
 const AiRoute = AiRouteImport.update({
   id: '/ai',
   path: '/ai',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApprovalsRoute = ApprovalsRouteImport.update({
+  id: '/approvals',
+  path: '/approvals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AssistantRoute = AssistantRouteImport.update({
+  id: '/assistant',
+  path: '/assistant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AutomationsRoute = AutomationsRouteImport.update({
@@ -73,6 +86,11 @@ const IntegrationsRoute = IntegrationsRouteImport.update({
 const NetworkRoute = NetworkRouteImport.update({
   id: '/network',
   path: '/network',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotificationsRoute = NotificationsRouteImport.update({
+  id: '/notifications',
+  path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OnboardingRoute = OnboardingRouteImport.update({
@@ -106,12 +124,15 @@ export interface FileRoutesByFullPath {
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/ai': typeof AiRoute
+  '/approvals': typeof ApprovalsRoute
+  '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
   '/network': typeof NetworkRoute
+  '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
@@ -123,12 +144,15 @@ export interface FileRoutesByTo {
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/ai': typeof AiRoute
+  '/approvals': typeof ApprovalsRoute
+  '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
   '/network': typeof NetworkRoute
+  '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
@@ -141,12 +165,15 @@ export interface FileRoutesById {
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/ai': typeof AiRoute
+  '/approvals': typeof ApprovalsRoute
+  '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
   '/network': typeof NetworkRoute
+  '/notifications': typeof NotificationsRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
@@ -160,12 +187,15 @@ export interface FileRouteTypes {
     | '/activity'
     | '/agents'
     | '/ai'
+    | '/approvals'
+    | '/assistant'
     | '/automations'
     | '/businesses'
     | '/devices'
     | '/docs'
     | '/integrations'
     | '/network'
+    | '/notifications'
     | '/onboarding'
     | '/settings'
     | '/storage'
@@ -177,12 +207,15 @@ export interface FileRouteTypes {
     | '/activity'
     | '/agents'
     | '/ai'
+    | '/approvals'
+    | '/assistant'
     | '/automations'
     | '/businesses'
     | '/devices'
     | '/docs'
     | '/integrations'
     | '/network'
+    | '/notifications'
     | '/onboarding'
     | '/settings'
     | '/storage'
@@ -194,12 +227,15 @@ export interface FileRouteTypes {
     | '/activity'
     | '/agents'
     | '/ai'
+    | '/approvals'
+    | '/assistant'
     | '/automations'
     | '/businesses'
     | '/devices'
     | '/docs'
     | '/integrations'
     | '/network'
+    | '/notifications'
     | '/onboarding'
     | '/settings'
     | '/storage'
@@ -212,12 +248,15 @@ export interface RootRouteChildren {
   ActivityRoute: typeof ActivityRoute
   AgentsRoute: typeof AgentsRoute
   AiRoute: typeof AiRoute
+  ApprovalsRoute: typeof ApprovalsRoute
+  AssistantRoute: typeof AssistantRoute
   AutomationsRoute: typeof AutomationsRoute
   BusinessesRoute: typeof BusinessesRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
   IntegrationsRoute: typeof IntegrationsRoute
   NetworkRoute: typeof NetworkRoute
+  NotificationsRoute: typeof NotificationsRoute
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
@@ -253,6 +292,20 @@ declare module '@tanstack/react-router' {
       path: '/ai'
       fullPath: '/ai'
       preLoaderRoute: typeof AiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/approvals': {
+      id: '/approvals'
+      path: '/approvals'
+      fullPath: '/approvals'
+      preLoaderRoute: typeof ApprovalsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/assistant': {
+      id: '/assistant'
+      path: '/assistant'
+      fullPath: '/assistant'
+      preLoaderRoute: typeof AssistantRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/automations': {
@@ -295,6 +348,13 @@ declare module '@tanstack/react-router' {
       path: '/network'
       fullPath: '/network'
       preLoaderRoute: typeof NetworkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/notifications': {
+      id: '/notifications'
+      path: '/notifications'
+      fullPath: '/notifications'
+      preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/onboarding': {
@@ -340,12 +400,15 @@ const rootRouteChildren: RootRouteChildren = {
   ActivityRoute: ActivityRoute,
   AgentsRoute: AgentsRoute,
   AiRoute: AiRoute,
+  ApprovalsRoute: ApprovalsRoute,
+  AssistantRoute: AssistantRoute,
   AutomationsRoute: AutomationsRoute,
   BusinessesRoute: BusinessesRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
   IntegrationsRoute: IntegrationsRoute,
   NetworkRoute: NetworkRoute,
+  NotificationsRoute: NotificationsRoute,
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,

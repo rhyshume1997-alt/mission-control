@@ -9,6 +9,7 @@ export type HostConfig = {
   operatorEmail: string;
   operatorPassword: string | null;
   publicOrigin?: string;
+  platformSimulation?: boolean;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
@@ -35,6 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     operatorEmail: (env.MC_OPERATOR_EMAIL?.trim() || "operator@localhost").toLowerCase(),
     operatorPassword: password,
     publicOrigin: origin?.origin,
+    platformSimulation: env.NODE_ENV !== "production" && env.MC_PLATFORM_SIMULATION === "1",
   };
 }
 

@@ -1,3 +1,4 @@
+import type { ModuleState } from "./platform/modules";
 import { sanitizeDocument, type MissionDocument } from "./snapshot.ts";
 import { useMission } from "./store.ts";
 import { useFleet, type FleetCollector } from "./fleet.ts";
@@ -8,6 +9,8 @@ export type SessionInfo = {
   role?: "operator" | "viewer";
   expiresAt?: number;
   preview?: boolean;
+  modules?: ModuleState[];
+  platformSimulation?: boolean;
 };
 
 type SyncState = {
@@ -97,8 +100,8 @@ export async function refreshSession(): Promise<SessionInfo> {
   }
   const body = (await response.json()) as SessionInfo;
   if (!body.authenticated) {
-    setSync({ session: { authenticated: false }, phase: "signed-out", detail: "Signed out" });
-    return { authenticated: false };
+    setSync({ session: body, phase: "signed-out", detail: "Signed out" });
+    return body;
   }
   setSync({
     session: body,
@@ -125,6 +128,7 @@ export async function login(email: string, password: string): Promise<string | n
 export async function logout(): Promise<void> {
   await request("/api/v1/auth/logout", { method: "POST", body: "{}" });
   setSync({ session: { authenticated: false }, phase: "signed-out", detail: "Signed out" });
+  await refreshSession().catch(() => undefined);
 }
 
 async function ensureSession(): Promise<boolean> {
@@ -206,6 +210,10 @@ export async function pushState(): Promise<void> {
 }
 
 export async function refreshFleet(): Promise<void> {
+  if (sync.session.modules && !sync.session.modules.some((module) => module.id === "fleet" && module.canRead)) {
+    useFleet.getState().setFleet([], Date.now());
+    return;
+  }
   const response = await request("/api/v1/fleet");
   if (!response.ok) return;
   const body = (await response.json()) as { now: number; collectors: FleetCollector[] };

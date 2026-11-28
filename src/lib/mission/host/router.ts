@@ -21,10 +21,12 @@ import { openDatabase, restoreData, writeBackupFile } from "./db.ts";
 import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 
+import { createPlatform } from "./platform-router.ts";
+
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform> };
 
 export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
@@ -32,20 +34,23 @@ export type MissionHost = Pick<Ctx, "db" | "config"> & {
 };
 
 export function createMissionHost(config: HostConfig = loadConfig()): MissionHost {
-  const ctx: Ctx = { db: openDatabase(config), config, allowLogin: createLoginLimiter(), backupRunning: false };
+  const db = openDatabase(config);
+  let platform: ReturnType<typeof createPlatform>;
   try {
-    ensureOperator(ctx.db, config);
+    ensureOperator(db, config);
+    platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
   } catch (error) {
-    ctx.db.close();
+    db.close();
     throw error;
   }
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform };
   return {
     get db() {
       return ctx.db;
     },
     config,
     handle: (request) => dispatch(ctx, request),
-    close: () => ctx.db.close(),
+    close: () => { ctx.platform.close(); ctx.db.close(); },
   };
 }
 
@@ -136,6 +141,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    if (path.startsWith("/api/v1/platform/")) {
+      return await ctx.platform.handle({ request, path, url, json,
+        user: () => userFromRequest(ctx, request), read: () => readJson(request, 4096) });
+    }
+    if (path === "/api/v1/fleet" && method === "GET") {
+      const user = userFromRequest(ctx, request);
+      if (user && !ctx.platform.allowed("fleet", user)) return json({ error: "not_found" }, 404);
+    }
+    if ((path === "/api/v1/collectors" || path === "/api/v1/telemetry" || path === "/api/v1/heartbeat") &&
+        !ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
     if (method === "GET" && path === "/api/v1/health") return health(ctx);
     if (method === "POST" && path === "/api/v1/auth/login") return await login(ctx, request);
     if (method === "POST" && path === "/api/v1/auth/logout") return logout(ctx, request);
@@ -237,9 +252,11 @@ function logout(ctx: Ctx, request: Request): Response {
 
 function session(ctx: Ctx, request: Request): Response {
   const user = userFromRequest(ctx, request);
-  if (!user) return json({ authenticated: false });
+  if (!user) return json({ authenticated: false, modules: ctx.platform.manifest(null).filter((module) => module.canRead) });
   return json({
     authenticated: true,
+    modules: ctx.platform.manifest(user),
+    platformSimulation: ctx.config.platformSimulation === true,
     email: user.email,
     role: user.role,
     expiresAt: user.expiresAt,
@@ -365,6 +382,7 @@ async function registerCollector(ctx: Ctx, request: Request): Promise<Response> 
     intervalSec?: unknown;
   };
   if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (!ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
   const platform = body.platform === "windows" || body.platform === "ubuntu" ? body.platform : null;
   const interval = typeof body.intervalSec === "number" ? Math.round(body.intervalSec) : 30;
@@ -415,6 +433,7 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   if (!initial) return json({ error: "unauthorized" }, 401);
   if (initial.revoked_at != null) return json({ error: "revoked" }, 403);
   const body = heartbeatOnly ? null : await readJson(request);
+  if (!ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
   if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
   const now = Date.now();
