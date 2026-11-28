@@ -16,11 +16,11 @@ The flow is a diagram, not a decoration. Unavailable stays unavailable. Battery 
 
 ![Example solar](concepts/solar.jpg)
 
-## Assistant
+## Ozo
 
-Offline local inference is a first-class state. The privacy chip is `local only` unless you change it for that conversation.
+The default label is Ozo. Offline local inference is a first-class state. The privacy chip is `local only` unless you change it for that conversation. The mark and its four motions are in [design/ozo.md](design/ozo.md).
 
-![Example assistant](concepts/assistant.jpg)
+![Example Ozo conversation](concepts/assistant.jpg)
 
 ## Tablet
 

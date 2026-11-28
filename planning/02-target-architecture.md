@@ -73,7 +73,7 @@ Simulated status is only for development fixtures. The Actual view never treats 
 The rail groups pages. A disabled module disappears from its group. Empty groups disappear.
 
 - Today: Overview, Notifications, Approvals, Activity
-- Intelligence: Assistant, Models, Agents, Knowledge
+- Intelligence: Ozo, Models, Agents, Knowledge
 - Infrastructure: Fleet, Network, Security, Backups, Gaming
 - Home: Energy, Solar, Smart Home
 - Work: Automations, Business, Cloud

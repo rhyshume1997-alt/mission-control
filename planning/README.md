@@ -34,5 +34,6 @@ Nothing in this plan is installed, connected, or measured on the Lenovo, the Win
 | [13-testing.md](13-testing.md) | Acceptance and what a simulation does not prove |
 | [14-commissioning.md](14-commissioning.md) | Hardware questionnaire |
 | [15-questions.md](15-questions.md) | Blockers and questions |
+| [design/ozo.md](design/ozo.md) | Ozo name, mark, and motion |
 
 Concept images in [concepts/](concepts/) use example layout only. They are not screenshots of v0.1.0 and they are not live telemetry.

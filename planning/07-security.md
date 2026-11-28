@@ -16,7 +16,7 @@ Workspace grants stop the RDH Coaching document index from being retrieved in a 
 - Rotation and revocation are operator actions and write an audit row.
 - Backups that contain hashes are still confidential. Off-host copies are encrypted. Keys are not stored only on the machine being backed up.
 
-## Assistant boundary
+## Ozo boundary
 
 The model sees the current conversation, the selected knowledge chunks, and tool results. Tool results are data. They cannot change the system policy. Documents and web pages are untrusted. The tool runner is deterministic code: it checks the user, the grant, the privacy class, and the approval hash before any side effect. Read tools come first. Write tools do not exist until the approval queue does.
 

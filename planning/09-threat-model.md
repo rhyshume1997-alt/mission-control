@@ -11,7 +11,7 @@ The SQLite file, password and token hashes, integration secrets, conversations, 
 - You, the operator, on a trusted device.
 - A viewer on a shared tablet.
 - A stolen phone that is still on the tailnet.
-- A malicious document or web page placed in front of the assistant.
+- A malicious document or web page placed in front of Ozo.
 - A compromised collector host.
 - A bug that treats simulated data as live.
 

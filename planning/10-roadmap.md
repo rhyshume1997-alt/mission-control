@@ -20,9 +20,9 @@ Depends on 0.2 and on the Lenovo being on the tailnet. Tasks: availability check
 
 Depends on an external disk or another repository you name. Tasks: Restic schedule for the SQLite snapshot and host config, UI for last success and last `check`, a written restore rehearsal. Complexity: medium. Security: encryption and an off-host key. Tests: `check` does not count as a restore; a rehearsal is recorded separately. Rollback: stop the timer; do not `forget`. Limitation: desktop documents are a later job.
 
-## 0.5 — local assistant, no tools
+## 0.5 — Ozo, local chat, no tools
 
-Depends on the desktop being available for a test, not for uptime. Tasks: Ollama reachability, model list, streaming chat, `local_only` default, explicit offline state. Complexity: medium. Security: no tool runner yet, no cloud fallback. Tests: desktop off, bad TLS, huge prompt rejected. Rollback: disable the flag. Limitation: no memory across a cloud provider, no speech.
+Depends on the desktop being available for a test, not for uptime. Tasks: Ollama reachability, model list, streaming chat, display name defaulting to Ozo, `local_only` default, explicit offline state. Complexity: medium. Security: no tool runner yet, no cloud fallback. Tests: desktop off, bad TLS, huge prompt rejected, a renamed label does not rename the platform. Rollback: disable the flag. Limitation: no memory across a cloud provider, no speech.
 
 ## 0.6 — Home Assistant and house energy
 

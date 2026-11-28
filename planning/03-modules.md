@@ -35,9 +35,9 @@ Existing audit page, extended later with the shared event type. It is not a seco
 
 ## Intelligence
 
-### Assistant
+### Ozo
 
-Working name JARVIS, stored as a setting. Conversations, search, favourites, model choice, streaming, Markdown, attachments, and deletion live in Mission Control. Speech in or out is a later flag.
+Ozo is the assistant. The display name is a setting and defaults to Ozo, spelled with a capital O and lowercase zo. Renaming it does not rename Mission Control, and it does not change the mark. Conversations, search, favourites, model choice, streaming, Markdown, attachments, and deletion live in Mission Control. Speech in or out is a later flag. The mark and the listening, thinking, responding, and approved-execution motions are specified in [design/ozo.md](design/ozo.md).
 
 Providers to evaluate, not enable: Ollama on the desktop (`POST /api/chat`, `POST /api/embed`, `GET /api/tags`, `GET /api/ps` as documented by Ollama), LM Studio's local server, llama.cpp's server, and optional OpenAI, Anthropic, xAI, and Gemini APIs. A consumer chat subscription is not accepted as an API credential.
 

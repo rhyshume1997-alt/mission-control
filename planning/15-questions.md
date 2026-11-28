@@ -21,7 +21,7 @@
 7. Which websites are in the first uptime list?
 8. Is the tablet allowed to stay awake on a schedule, or must it sleep overnight?
 9. Where does the off-site backup copy go?
-10. Confirm the assistant's default: local only, no cloud fallback. The plan assumes yes.
+10. The assistant's privacy default is local only, with no cloud fallback. The plan assumes yes. The display name is already decided: Ozo, unless you change that setting.
 
 ## Not questions
 
