@@ -109,7 +109,7 @@ HARDWARE_DEADLINE_SECONDS = 8.0
 MAX_REPORT_BYTES = 16 * 1024          # The server's hard report cap.
 SEND_OVERHEAD_BYTES = 1024            # Conservative allowance for headers and framing.
 REJECTION_CODES = {"invalid_hardware", "hardware_time", "hardware_size", "hardware_cadence",
-                   "hardware_storage", "hardware_internal"}
+                   "hardware_storage", "hardware_identity", "hardware_internal"}
 
 
 class Deadline:
@@ -320,7 +320,7 @@ class HardwareCycle:
         code = outcome.get("error")
         if code in REJECTION_CODES:
             print(f"Hardware report not stored: {code}", file=sys.stderr)
-            if code in ("hardware_storage", "hardware_internal"):
+            if code in ("hardware_storage", "hardware_identity", "hardware_internal"):
                 self.next_due = self.clock() + max(300, self.config["hardwareIntervalSec"])
 
 

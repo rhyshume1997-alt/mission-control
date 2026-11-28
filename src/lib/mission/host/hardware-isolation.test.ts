@@ -171,7 +171,7 @@ it("an invalid collection timestamp rejects only the hardware section", async ()
 });
 
 it("storage exhaustion rejects hardware without losing legacy data, then recovers after retention frees space", async () => {
-  const f = await fixture({ logicalBytes: 524_288 + 40_000 });
+  const f = await fixture({ logicalBytes: 524_288 + 20_000 });
   try {
     let rejected = 0;
     for (let i = 0; i < 40; i++) {

@@ -1,5 +1,6 @@
 import type { DatabaseSync, StatementSync } from "node:sqlite";
 import { statSync } from "node:fs";
+import { deflateSync, inflateSync } from "node:zlib";
 import { join } from "node:path";
 import {
   hardwareReport,
@@ -29,19 +30,27 @@ export type HardwareLimits = {
   rawRetentionMs: number;
   hourlyRetentionMs: number;
   eventRows: number;
+  /** Distinct resources one collector may keep. A collector cannot inflate the shared tables. */
+  resourcesPerCollector: number;
+  /** New identity epochs one resource may start per 24 hours. */
+  epochsPerResourceDay: number;
 };
 export const defaultHardwareLimits: HardwareLimits = {
   rawReports: 6000,
-  hourlyRows: 60_000,
+  // The specification's initial 60,000 cap cannot hold 90 days of hourly summaries for two machines at
+  // representative cardinality (about 32 series per hour, 69,120 rows). Measured in scripts/measure-hardware.mjs.
+  hourlyRows: 100_000,
   logicalBytes: 48 * 1024 * 1024,
   hostBytes: 256 * 1024 * 1024,
   reportBytes: 16_384,
   rawRetentionMs: 48 * hour,
   hourlyRetentionMs: 90 * day,
   eventRows: 1000,
+  resourcesPerCollector: 128,
+  epochsPerResourceDay: 8,
 };
 /** Conservative estimates of stored row cost, used only for the logical guard. */
-const rollupRowBytes = 240;
+const rollupRowBytes = 192; // Measured 160 bytes per rollup row including b-tree overhead.
 /** Coverage buckets, events, epochs and state are bounded (about 4,320 + 1,000 + 100 rows). */
 export const sidecarBytes = 512 * 1024;
 
@@ -51,6 +60,7 @@ export type HardwareError =
   | "hardware_size"
   | "hardware_cadence"
   | "hardware_storage"
+  | "hardware_identity"
   | "hardware_internal";
 export type HardwareOutcome = { stored: boolean; duplicate?: boolean; error?: HardwareError };
 
@@ -79,30 +89,33 @@ function prepare(db: DatabaseSync) {
   return {
     duplicate: p("select 1 as x from hardware_samples where collector=? and id=?"),
     state: p("select at,received,boot,run,cadence from hardware_state where collector=?"),
-    putState: p(`insert into hardware_state values(?,?,?,?,?,?) on conflict(collector) do update set
+    putState: p(`insert into hardware_state(collector,at,received,boot,run,cadence) values(?,?,?,?,?,?) on conflict(collector) do update set
       at=excluded.at,received=excluded.received,boot=excluded.boot,run=excluded.run,cadence=excluded.cadence`),
     expired: p("select count(*) as n,coalesce(sum(size),0) as bytes from hardware_samples where collector=? and at<?"),
     dropExpired: p("delete from hardware_samples where collector=? and at<?"),
     oldest: p("select collector,id,size from hardware_samples order by at limit ?"),
     dropOne: p("delete from hardware_samples where collector=? and id=?"),
-    insertRaw: p("insert into hardware_samples(collector,id,at,received,payload,size) values(?,?,?,?,?,?)"),
-    meta: p("select raw_count,raw_bytes,hourly_rows,maintained,cap_cut from hardware_meta where id=1"),
+    insertRaw: p("insert into hardware_samples(collector,id,at,received,payload,size,packed) values(?,?,?,?,'',?,?)"),
+    meta: p("select raw_count,raw_bytes,hourly_rows,maintained from hardware_meta where id=1"),
+    recentEpochs: p("select count(*) as n from hardware_epochs where collector=? and resource=? and started>=? and epoch>1"),
     addRaw: p("update hardware_meta set raw_count=raw_count+?,raw_bytes=raw_bytes+? where id=1"),
     epochs: p(`select e.resource,e.epoch,e.basis,e.capacity from hardware_epochs e
       where e.collector=? and e.epoch=(select max(epoch) from hardware_epochs
         where collector=e.collector and resource=e.resource)`),
-    putEpoch: p("insert into hardware_epochs values(?,?,?,?,?,?)"),
+    putEpoch: p("insert into hardware_epochs(collector,resource,epoch,basis,capacity,started,seen) values(?,?,?,?,?,?,?)"),
+    seenEpoch: p("update hardware_epochs set seen=? where collector=? and resource=? and epoch=?"),
+    expireEpochs: p("delete from hardware_epochs where collector=? and seen>0 and seen<?"),
     updateEpoch: p("update hardware_epochs set capacity=? where collector=? and resource=? and epoch=?"),
     event: p("insert or ignore into hardware_events values(?,?,?,?,?,?)"),
     bucket: p(`insert into hardware_buckets values(?,?,1,?,?,?,?) on conflict(collector,hour) do update set
       samples=samples+1,covered=covered+excluded.covered,gaps=gaps+excluded.gaps,
       restarts=restarts+excluded.restarts,boots=boots+excluded.boots returning samples`),
     roll: p(`insert into hardware_hourly(collector,resource,metric,source,epoch,boot,hour,n,missing,total,minimum,maximum)
-      values(?,?,?,?,?,?,?,1,0,?,?,?) on conflict(collector,resource,metric,source,epoch,boot,hour) do update set
+      values(?,?,?,?,?,?,?,1,0,?,?,?) on conflict(collector,metric,hour,resource,source,epoch,boot) do update set
       n=n+1,total=total+excluded.total,minimum=min(coalesce(minimum,excluded.minimum),excluded.minimum),
       maximum=max(maximum,excluded.maximum)`),
     miss: p(`insert into hardware_hourly(collector,resource,metric,source,epoch,boot,hour,n,missing,total,minimum,maximum)
-      values(?,?,?,?,?,?,?,0,1,0,null,0) on conflict(collector,resource,metric,source,epoch,boot,hour) do update set
+      values(?,?,?,?,?,?,?,0,1,0,null,0) on conflict(collector,metric,hour,resource,source,epoch,boot) do update set
       missing=missing+1`),
     maintained: p("update hardware_meta set maintained=?,hourly_rows=(select count(*) from hardware_hourly) where id=1"),
   };
@@ -207,13 +220,13 @@ function persist(
     raw_bytes: number;
     hourly_rows: number;
     maintained: number;
-    cap_cut: number;
   };
+  const packed = deflateSync(Buffer.from(payload), { level: 6 });
   const logical =
     Number(meta.raw_bytes) + Number(meta.hourly_rows) * rollupRowBytes + sidecarBytes;
   if (
     hostBytes(directory) >= limits.hostBytes ||
-    logical + size + 128 + sample.readings.length * rollupRowBytes >= limits.logicalBytes
+    logical + packed.length + 128 + sample.readings.length * rollupRowBytes >= limits.logicalBytes
   )
     return { stored: false, error: "hardware_storage" };
 
@@ -229,6 +242,8 @@ function persist(
 
   // Identity and capacity epochs. A resource that changes identity basis or capacity starts a new
   // epoch so that observations of different hardware are never combined in one series.
+  // A resource unseen for the whole retention window frees its slot before the bounds are checked.
+  q.expireEpochs.run(collector, Math.floor((now - limits.hourlyRetentionMs) / hour) * hour);
   const known = new Map<string, { epoch: number; basis: string; capacity: number | null }>();
   for (const row of q.epochs.all(collector) as any[])
     known.set(String(row.resource), {
@@ -246,34 +261,52 @@ function persist(
     )
       capacities.set(row.resource, row.value);
   }
-  const epochOf = new Map<string, number>();
-  const resources = new Set([...sample.readings.map((row) => row.resource), ...basis.keys()]);
+  // Plan first, validate against the per-collector bounds, then write. A collector that invents
+  // resources or churns identities is refused before it can inflate the shared tables.
+  type Step = { resource: string; kind: "new" | "bump" | "adopt" | "keep"; epoch: number; basis: string; capacity: number | null; cause?: "identity" | "capacity" };
+  const plan: Step[] = [];
+  // Per-core series carry no identity or capacity and keep no hourly rollup, so they need no epoch.
+  const resources = new Set(
+    [...sample.readings.map((row) => row.resource), ...basis.keys()].filter((resource) => !/^cpu-[0-9]/.test(resource)),
+  );
   for (const resource of resources) {
     const capacity = capacities.get(resource) ?? null;
-    const declared = basis.get(resource) ?? known.get(resource)?.basis ?? "slot";
     const current = known.get(resource);
+    const declared = basis.get(resource) ?? current?.basis ?? "slot";
     if (!current) {
-      q.putEpoch.run(collector, resource, 1, declared, capacity, at);
-      epochOf.set(resource, 1);
+      plan.push({ resource, kind: "new", epoch: 1, basis: declared, capacity });
       continue;
     }
-    const capacityChanged =
-      capacity !== null && current.capacity !== null && capacity !== current.capacity;
+    const capacityChanged = capacity !== null && current.capacity !== null && capacity !== current.capacity;
     const basisChanged = basis.has(resource) && declared !== current.basis;
-    if (capacityChanged || basisChanged) {
-      const epoch = current.epoch + 1;
-      q.putEpoch.run(collector, resource, epoch, declared, capacity ?? current.capacity, at);
-      q.event.run(collector, at, basisChanged ? "identity" : "capacity", resource, 0, epoch);
-      epochOf.set(resource, epoch);
-    } else {
-      if (current.capacity === null && capacity !== null)
-        q.updateEpoch.run(capacity, collector, resource, current.epoch);
-      epochOf.set(resource, current.epoch);
-    }
+    if (capacityChanged || basisChanged)
+      plan.push({ resource, kind: "bump", epoch: current.epoch + 1, basis: declared, capacity: capacity ?? current.capacity, cause: basisChanged ? "identity" : "capacity" });
+    else if (current.capacity === null && capacity !== null)
+      plan.push({ resource, kind: "adopt", epoch: current.epoch, basis: current.basis, capacity });
+    else plan.push({ resource, kind: "keep", epoch: current.epoch, basis: current.basis, capacity: current.capacity });
+  }
+  if (known.size + plan.filter((step) => step.kind === "new").length > limits.resourcesPerCollector)
+    return { stored: false, error: "hardware_identity" };
+  for (const step of plan)
+    if (
+      step.kind === "bump" &&
+      Number((q.recentEpochs.get(collector, step.resource, at - day) as { n: number }).n) >= limits.epochsPerResourceDay
+    )
+      return { stored: false, error: "hardware_identity" };
+  const epochOf = new Map<string, number>();
+  for (const step of plan) {
+    epochOf.set(step.resource, step.epoch);
+    if (step.kind === "new") q.putEpoch.run(collector, step.resource, 1, step.basis, step.capacity, at, at);
+    else if (step.kind === "bump") {
+      q.putEpoch.run(collector, step.resource, step.epoch, step.basis, step.capacity, at, at);
+      q.event.run(collector, at, step.cause!, step.resource, 0, step.epoch);
+    } else if (step.kind === "adopt") q.updateEpoch.run(step.capacity, collector, step.resource, step.epoch);
   }
 
-  q.insertRaw.run(collector, sample.id, at, now, payload, size + 128);
-  q.addRaw.run(1, size + 128);
+  // Lossless deflate: representative reports shrink 6 to 9 times, which is what lets 48 hours of two
+  // devices sit inside the logical storage guard beside 90 days of hourly summaries.
+  q.insertRaw.run(collector, sample.id, at, now, packed.length + 128, packed);
+  q.addRaw.run(1, packed.length + 128);
   for (const row of sample.readings) {
     if (/^cpu-[0-9]/.test(row.resource) || staticMetrics.has(row.metric)) continue;
     const epoch = epochOf.get(row.resource) ?? 1;
@@ -309,7 +342,10 @@ function persist(
     q.addRaw.run(-removed, -bytes);
   }
   // Hourly work happens once per collector-hour, not on every report.
-  if (Number(bucket.samples) === 1) maintain(db, q, now, limits);
+  if (Number(bucket.samples) === 1) {
+    for (const [resource, epoch] of epochOf) q.seenEpoch.run(at, collector, resource, epoch);
+    maintain(db, q, now, limits);
+  }
   return { stored: true };
 }
 
@@ -322,22 +358,34 @@ function maintain(db: DatabaseSync, q: Statements, now: number, limits: Hardware
   q.maintained.run(Math.floor(now / hour) * hour);
   let rows = Number((q.meta.get() as { hourly_rows: number }).hourly_rows);
   if (rows > limits.hourlyRows) {
-    let removedBefore = 0;
-    const perHour = db
-      .prepare("select hour,count(*) as n from hardware_hourly group by hour order by hour")
-      .all() as { hour: number; n: number }[];
-    for (const entry of perHour) {
-      if (rows <= limits.hourlyRows) break;
-      rows -= Number(entry.n);
-      removedBefore = Number(entry.hour) + hour;
+    // Fair eviction: the collector holding the most rows loses its oldest whole hour first, so one
+    // collector flooding the shared table can only erase its own history, never another device's.
+    const perHour = new Map<string, { hour: number; n: number }[]>();
+    for (const row of db
+      .prepare("select collector,hour,count(*) as n from hardware_hourly group by collector,hour order by hour")
+      .all() as { collector: string; hour: number; n: number }[])
+      (perHour.get(String(row.collector)) ?? perHour.set(String(row.collector), []).get(String(row.collector))!).push({ hour: Number(row.hour), n: Number(row.n) });
+    const held = new Map([...perHour].map(([id, list]) => [id, list.reduce((total, entry) => total + entry.n, 0)]));
+    const cut = new Map<string, number>();
+    while (rows > limits.hourlyRows && held.size) {
+      const [victim] = [...held].sort((a, b) => b[1] - a[1])[0]!;
+      const oldest = perHour.get(victim)!.shift();
+      if (!oldest) {
+        held.delete(victim);
+        continue;
+      }
+      held.set(victim, held.get(victim)! - oldest.n);
+      rows -= oldest.n;
+      cut.set(victim, oldest.hour + hour);
     }
-    if (removedBefore) {
-      db.prepare("delete from hardware_hourly where hour<?").run(removedBefore);
-      db.prepare("delete from hardware_buckets where hour<?").run(removedBefore);
-      db.prepare("update hardware_meta set cap_cut=max(cap_cut,?) where id=1").run(removedBefore);
-      q.maintained.run(Math.floor(now / hour) * hour);
+    for (const [victim, before] of cut) {
+      db.prepare("delete from hardware_hourly where collector=? and hour<?").run(victim, before);
+      db.prepare("delete from hardware_buckets where collector=? and hour<?").run(victim, before);
+      db.prepare("update hardware_state set cap_cut=max(cap_cut,?) where collector=?").run(before, victim);
     }
+    if (cut.size) q.maintained.run(Math.floor(now / hour) * hour);
   }
+  // Superseded epochs go once no retained rollup refers to them.
   db.prepare(`delete from hardware_epochs where epoch<(select max(epoch) from hardware_epochs x
       where x.collector=hardware_epochs.collector and x.resource=hardware_epochs.resource)
     and not exists(select 1 from hardware_hourly h where h.collector=hardware_epochs.collector
@@ -498,7 +546,11 @@ export function hardwareHistory(
   if (state && to - Number(state.at) > 2.5 * Number(state.cadence) * 1000 && Number(state.at) >= from)
     gaps.unshift({ from: Number(state.at), to, kind: "silent" });
   const cut = Number(
-    (db.prepare("select cap_cut from hardware_meta where id=1").get() as { cap_cut: number }).cap_cut,
+    (
+      db.prepare("select cap_cut from hardware_state where collector=?").get(query.collector) as
+        | { cap_cut: number }
+        | undefined
+    )?.cap_cut ?? 0,
   );
   return {
     range: query.range,
@@ -544,14 +596,18 @@ export function hardwareDevices(
     const detail = selected === id;
     const observations: Observation[] = db
       .prepare(
-        `select at,received,payload from hardware_samples
+        `select at,received,payload,packed from hardware_samples
       where collector=? and at>=? order by at desc limit ?`,
       )
       .all(id, now - limits.rawRetentionMs, detail ? 32 : 1)
       .map((row) => ({
         at: Number(row.at),
         received: Number(row.received),
-        sample: JSON.parse(String(row.payload)),
+        sample: JSON.parse(
+          row.packed
+            ? inflateSync(row.packed as Uint8Array, { maxOutputLength: 65_536 }).toString("utf8")
+            : String(row.payload),
+        ),
       }));
     const latest = observations[0] ?? null;
     const comparison = (entry: Observation, detailed: boolean): Observation => ({

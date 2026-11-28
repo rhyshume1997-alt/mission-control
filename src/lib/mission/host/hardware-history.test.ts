@@ -288,7 +288,8 @@ it("retention removes whole hours, preserves enforcement bounds and declares row
     const rows = Number(s.db.prepare("select count(*) as n from hardware_hourly").get()?.n);
     assert.ok(rows <= 120, `rows ${rows}`);
     // Samples an hour apart: the 48 hour detail window, not the report cap, bounds raw history.
-    const meta = s.db.prepare("select raw_count,hourly_rows,cap_cut from hardware_meta").get()!;
+    const counts = s.db.prepare("select raw_count,hourly_rows from hardware_meta").get()!;
+    const meta = { raw_count: counts.raw_count, hourly_rows: counts.hourly_rows, cap_cut: s.db.prepare("select cap_cut from hardware_state").get()!.cap_cut };
     assert.equal(Number(s.db.prepare("select count(*) as n from hardware_samples").get()?.n), 49);
     assert.equal(meta.raw_count, 49);
     assert.ok(Number(meta.cap_cut) > T0);
@@ -356,6 +357,81 @@ it("invalid ranges are rejected rather than clamped", () => {
         hardwareHistory(s.db, { collector: s.ids[0]!, range: "custom", metrics: ["cpuUtil"], ...range }, T0 + 200 * 24 * hour),
         { error: "invalid_range" },
       );
+  } finally {
+    s.close();
+  }
+});
+
+it("a collector cannot inflate the shared tables with invented resources or identity churn", () => {
+  const s = store({ resourcesPerCollector: 12, epochsPerResourceDay: 3 });
+  try {
+    const system = [reading("ramTotal", "system", 8 * gib, "procfs"), reading("ramUsed", "system", 2 * gib, "procfs")];
+    // Epoch churn: the same resource flips capacity on every report.
+    const outcomes = [];
+    for (let i = 0; i < 8; i++)
+      outcomes.push(s.put(s.ids[0]!, { readings: [reading("ramTotal", "system", (i % 2 ? 8 : 32) * gib, "procfs"), reading("ramUsed", "system", gib, "procfs")] }));
+    // Four stored (three epoch changes), then each report that would start a fifth epoch is refused.
+    // A report that matches the current epoch's capacity is not a change and is still stored.
+    assert.deepEqual(outcomes.map((row) => row.error ?? "stored"), [
+      "stored", "stored", "stored", "stored", "hardware_identity", "stored", "hardware_identity", "stored",
+    ]);
+    assert.equal(Number(s.db.prepare("select count(*) as n from hardware_epochs where resource='system'").get()?.n), 4);
+    // Resource invention: new drive ids on every report stop at the per-collector bound.
+    const flood = [];
+    for (let i = 0; i < 20; i++)
+      flood.push(s.put(s.ids[1]!, { readings: [...system, reading("diskFree", "drive-" + (i + 16).toString(16), 5)] }));
+    assert.equal(flood.filter((row) => row.stored).length, 12 - 1, "system plus eleven drives");
+    assert.equal(flood.at(-1)!.error, "hardware_identity");
+    const rejectedWrites = s.db.prepare("select count(*) as n from hardware_epochs where collector=?").get(s.ids[1]!)!.n;
+    assert.equal(rejectedWrites, 12, "rejected reports wrote nothing");
+  } finally {
+    s.close();
+  }
+});
+
+it("under the row cap a flooding collector loses only its own history", () => {
+  const s = store({ hourlyRows: 400 });
+  try {
+    const honest = () => [reading("cpuUtil", "cpu", 20), reading("ramUsed", "system", gib), reading("diskFree", "volume-a", 9)];
+    for (let i = 0; i < 40; i++) s.put(s.ids[0]!, { at: T0 + i * hour, cadenceSec: 300, readings: honest() });
+    const before = Number(s.db.prepare("select count(*) as n from hardware_hourly where collector=?").get(s.ids[0]!)?.n);
+    assert.equal(before, 120);
+    // The other collector reports fifty new series every hour, far beyond the shared cap.
+    for (let i = 0; i < 60; i++)
+      s.put(s.ids[1]!, {
+        at: T0 + i * hour + minute,
+        cadenceSec: 300,
+        readings: Array.from({ length: 50 }, (_, k) => reading("diskFree", "volume-" + (k + 1).toString(16), 5)),
+      });
+    const mine = Number(s.db.prepare("select count(*) as n from hardware_hourly where collector=?").get(s.ids[0]!)?.n);
+    const theirs = Number(s.db.prepare("select count(*) as n from hardware_hourly where collector=?").get(s.ids[1]!)?.n);
+    assert.equal(mine, 120, "the honest device kept every row");
+    assert.ok(mine + theirs <= 400);
+    const cut = s.db.prepare("select collector,cap_cut from hardware_state order by collector").all();
+    assert.equal(cut[0]!.cap_cut, 0);
+    assert.ok(Number(cut[1]!.cap_cut) > T0);
+    const view = hardwareHistory(s.db, { collector: s.ids[0]!, range: "custom", from: T0, to: T0 + 40 * hour, metrics: ["cpuUtil"] }, T0 + 40 * hour) as any;
+    assert.equal(view.retention.rowCap, false, "the honest device was not truncated");
+    assert.equal(view.series[0].points.length, 40);
+  } finally {
+    s.close();
+  }
+});
+
+it("per-core series take no epochs and a resource unseen for the retention window frees its slot", () => {
+  const s = store({ resourcesPerCollector: 6 });
+  try {
+    const cores = Array.from({ length: 40 }, (_, i) => reading("cpuUtil", "cpu-" + i, 10));
+    assert.equal(s.put(s.ids[0]!, { at: T0, readings: [reading("cpuUtil", "cpu", 10), ...cores] }).stored, true);
+    assert.equal(Number(s.db.prepare("select count(*) as n from hardware_epochs").get()?.n), 1, "only the aggregate has an epoch");
+    // Five removable drives fill the six slots, and a sixth is refused.
+    for (let i = 0; i < 5; i++) s.put(s.ids[0]!, { at: T0 + (i + 1) * hour, readings: [reading("diskFree", "drive-a" + i, 5)] });
+    assert.equal(s.put(s.ids[0]!, { at: T0 + 7 * hour, readings: [reading("diskFree", "drive-ffff", 5)] }).error, "hardware_identity");
+    // Ninety-one days later the old drives have aged out, so a new one is accepted.
+    const later = T0 + 91 * 24 * hour;
+    assert.equal(s.put(s.ids[0]!, { at: later, readings: [reading("cpuUtil", "cpu", 10), reading("diskFree", "drive-ffff", 5)] }).stored, true);
+    const left = s.db.prepare("select resource from hardware_epochs order by resource").all().map((row) => row.resource);
+    assert.deepEqual(left, ["cpu", "drive-ffff"]);
   } finally {
     s.close();
   }

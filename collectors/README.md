@@ -17,3 +17,40 @@ python3 -m unittest discover -s collectors
 The suite uses temporary sensor fixtures and a loopback receiver. Windows
 PowerShell and NVIDIA output, Linux procfs and thermal readings, and Docker
 CLI results are simulated.
+
+## Optional hardware collection (v0.5, uncommissioned)
+
+Hardware collection is off unless the host policy allows it **and** the local environment sets
+`MC_HARDWARE_COLLECTOR=1`. Nothing below runs for a collector that is not both granted and opted in,
+and no probe is launched from a disabled collector. Real commissioning is a separate approval.
+
+- **Legacy monitoring is untouched.** The legacy envelope is collected and posted every
+  `intervalSec`, with Docker health on Ubuntu, whether or not hardware is enabled. Hardware is added to
+  the same request only when `hardwareIntervalSec` (30 to 300, default 60) has elapsed on a monotonic
+  clock. The reported `cadenceSec` is the effective spacing, for example 90 for a 45 s legacy interval and
+  a 60 s hardware interval.
+- **Budget is checked before any probe.** `hardwareDailyBytes` (64 KiB to 32 MiB, default 10 MiB) is a
+  durable UTC-day payload guard in `hardware-usage.json`. A cycle starts only if the remaining budget can
+  hold a worst-case 16 KiB report plus 1 KiB framing, then charges the actual compact JSON before it
+  sends. Corrupt state or a rewound clock fails closed until the next UTC day, and a far-future record is
+  replaced rather than locking hardware out for years. Exhaustion is reported in the legacy `errors`
+  list, never silently.
+- **A real deadline.** Each cycle receives an eight second monotonic deadline. Every subprocess is given a
+  slice of the time that remains, is killed at its slice, and is not started when too little time is left.
+  `windowMs` is the measured window and `collection.elapsedMs` is the true duration, never clamped.
+- **Nothing optional is dropped silently.** `collection.skipped` (budget, deadline, overlap, cached),
+  `collection.timeouts` and `collection.truncated` (cores, volumes, drives, GPUs, readings) describe what
+  the cycle did not do. A lost reading is `unavailable`, never zero.
+- **No overlap or backlog.** An OS file lock excludes a second cycle. A slow cycle starts the next one
+  immediately, once, and never queues catch-up cycles.
+- **Private identities.** Volume, drive and GPU ids are truncated SHA-256 tokens over a per-installation
+  salt (`hardware-identity.key`, mode 0600, never transmitted) and a local identifier such as a serial
+  number, filesystem UUID or GPU UUID. A raw identifier is never sent or logged. When no identifier or
+  salt is available the id is slot-based and the report says `slot`, which cannot detect replacement by
+  identical hardware.
+- **Local storage only.** The Ubuntu `df` is local filesystems only and excludes tmpfs, devtmpfs,
+  squashfs, overlay and efivarfs. Docker is never opened for hardware.
+
+```sh
+python3 -m unittest discover -s collectors   # includes test_cycle.py and test_hardware.py
+```

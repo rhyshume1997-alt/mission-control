@@ -369,8 +369,8 @@ describe("deployment safeguards", () => {
     assert.equal(emptyHardwareRoots, 11); // 7 tables and 4 indexes
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
-    assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows,cap_cut from hardware_meta").get() },
-      { raw_count: 0, raw_bytes: 0, hourly_rows: 0, cap_cut: 0 });
+    assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
+      { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
     const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
