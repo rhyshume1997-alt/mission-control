@@ -11,7 +11,12 @@ import {
   type Settings,
   type Snapshot,
 } from "@/lib/mission/network/contracts";
-import type { Explanation, broadband } from "@/lib/mission/network/explain";
+import {
+  evidenceStatus,
+  stopReason,
+  type Explanation,
+  type broadband,
+} from "@/lib/mission/network/explain";
 
 const timestamp = (at: number) => new Date(at).toLocaleString();
 const field = "w-full rounded border border-border bg-background px-2 py-1.5 text-sm";
@@ -44,13 +49,13 @@ const labels: Record<Evidence["kind"], string> = {
 
 function reading(row: Evidence) {
   return [
-    row.status === "ok" ? "Successful" : row.status === "failed" ? "Failed" : "Unavailable",
+    evidenceStatus(row),
     row.reason?.replaceAll("_", " "),
     row.rttMs === undefined ? null : `${row.rttMs} ms RTT`,
     row.packet && `${row.packet.sent - row.packet.received}/${row.packet.sent} missed`,
     row.packet?.jitterMs === undefined ? null : `${row.packet.jitterMs} ms jitter`,
     row.wifiPercent === undefined ? null : `${row.wifiPercent}% signal`,
-    row.path,
+    row.path && `Reported path · ${row.path}`,
     row.downloadBps === undefined ? null : `${(row.downloadBps / 1e6).toFixed(1)} Mb/s down`,
     row.uploadBps === undefined ? null : `${(row.uploadBps / 1e6).toFixed(1)} Mb/s up`,
   ]
@@ -76,8 +81,12 @@ function Samples({
             {labels[row.kind]} · {row.target}
           </div>
           <div className="text-muted">
+            {stopReason(row, snapshot)
+              ? `Monitoring stopped (${stopReason(row, snapshot)}) · Historical · `
+              : snapshot.now - row.at > snapshot.staleAfter
+                ? "No recent report · Historical · "
+                : null}
             {reading(row)}
-            {snapshot.now - row.at > snapshot.staleAfter && " · Historical"}
           </div>
           <time className="text-xs text-muted" dateTime={new Date(row.at).toISOString()}>
             {timestamp(row.at)} · {row.source.slice(0, 8)}
@@ -203,7 +212,13 @@ export function NetworkRecommendations({ demo }: { demo: boolean }) {
     setTarget("");
     setSubjects([]);
     request<Report>(`snapshot?mode=${demo ? "demo" : "actual"}`, cancel.signal)
-      .then((data) => setSubjects([...new Set(data.latest.map((row) => row.target))].sort()))
+      .then((data) =>
+        setSubjects(
+          [
+            ...new Set([...data.latest, ...data.recent, ...data.history].map((row) => row.target)),
+          ].sort(),
+        ),
+      )
       .catch(() => {});
     return () => cancel.abort();
   }, [demo]);
@@ -242,7 +257,9 @@ export function NetworkRecommendations({ demo }: { demo: boolean }) {
             ))}
           </select>
         </label>
-        {["last", "remote", "path", "trend"].includes(question) && (
+        {["last", "lastOnline", "lastService", "lastPath", "remote", "path", "trend"].includes(
+          question,
+        ) && (
           <label className="min-w-0 text-sm">
             Target
             <select
@@ -250,7 +267,7 @@ export function NetworkRecommendations({ demo }: { demo: boolean }) {
               value={target}
               onChange={(event) => setTarget(event.target.value)}
             >
-              <option value="">All approved targets</option>
+              <option value="">All recorded targets</option>
               {subjects.map((id) => (
                 <option key={id} value={id}>
                   {id}
@@ -367,16 +384,17 @@ export function NetworkIntelligence() {
         {report && (
           <Samples
             snapshot={report}
-            records={report.latest.filter((r) =>
-              ["gateway", "internet", "dns", "wifi"].includes(r.kind),
+            records={report.latest.filter(
+              (r) =>
+                ["gateway", "internet", "dns", "wifi"].includes(r.kind) && !stopReason(r, report),
             )}
-            empty="No gateway, internet, DNS or Wi-Fi measurements are recorded."
+            empty="No gateway, internet, DNS or Wi-Fi measurements from approved monitoring paths."
           />
         )}
       </Panel>
       {report && (
         <div className="grid min-w-0 gap-3 lg:grid-cols-2">
-          <Panel title="Latest measured speeds">
+          <Panel title="Latest measured speeds (recorded history)">
             <Samples
               snapshot={report}
               records={[
@@ -390,34 +408,41 @@ export function NetworkIntelligence() {
               empty="No speed tests are recorded. Speed tests are disabled by default."
             />
           </Panel>
-          <Panel title="Device availability and Tailscale">
-            {report.latest.some(
-              (r) => ["device", "tailscale"].includes(r.kind) && r.status !== "ok",
-            ) && (
-              <details className="my-2 text-sm">
-                <summary>Last successful device observations</summary>
-                <Samples
-                  snapshot={report}
-                  records={[
-                    ...new Map(
-                      report.recent
-                        .filter(
-                          (r) => ["device", "tailscale"].includes(r.kind) && r.status === "ok",
-                        )
-                        .reverse()
-                        .map((r) => [`${r.source}:${r.target}`, r]),
-                    ).values(),
-                  ]}
-                  empty="No successful device checks remain in detailed history."
-                />
-              </details>
-            )}
+          <Panel title="Active device and remote service checks">
             <Samples
               snapshot={report}
-              records={report.latest.filter((r) => ["device", "tailscale"].includes(r.kind))}
-              empty="No device or Tailscale observations are recorded."
+              records={report.latest.filter(
+                (row) => row.kind === "device" && !stopReason(row, report),
+              )}
+              empty="No active device or remote service checks are recorded."
             />
+            <p className="text-xs text-muted">
+              An ICMP reply confirms device reachability. A TCP handshake confirms the configured
+              port from its collector.
+            </p>
           </Panel>
+          <Panel title="Passive Tailscale status">
+            <Samples
+              snapshot={report}
+              records={report.latest.filter(
+                (row) => row.kind === "tailscale" && !stopReason(row, report),
+              )}
+              empty="No Tailscale status is recorded."
+            />
+            <p className="text-xs text-muted">
+              Control-plane status and reported path leave device and service reachability
+              unconfirmed.
+            </p>
+          </Panel>
+          {report.latest.some((row) => stopReason(row, report)) && (
+            <Panel title="Stopped monitoring">
+              <Samples
+                snapshot={report}
+                records={report.latest.filter((row) => stopReason(row, report))}
+                empty=""
+              />
+            </Panel>
+          )}
           <History points={report.history} now={report.now} />
           <Panel title="Recent outages">
             {!report.outages.length ? (
@@ -427,11 +452,16 @@ export function NetworkIntelligence() {
                 {report.outages.map((row) => (
                   <li key={`${row.source}:${row.target}:${row.started}`}>
                     <p className="break-all">
-                      {labels[row.kind]} · {row.target} · {row.source.slice(0, 8)}
+                      {row.kind === "tailscale"
+                        ? "Tailscale status history (passive)"
+                        : labels[row.kind]}{" "}
+                      · {row.target} · {row.source.slice(0, 8)}
                     </p>
                     <p className="text-muted">
                       {timestamp(row.started)} →{" "}
                       {row.ended ? timestamp(row.ended) : "No recovery recorded"}
+                      {stopReason(row, report) &&
+                        ` · Monitoring stopped (${stopReason(row, report)})`}
                     </p>
                   </li>
                 ))}
@@ -448,7 +478,7 @@ export function NetworkIntelligence() {
           <NetworkRecommendations key={`${actualDemo}:${revision}`} demo={actualDemo} />
         </div>
       )}
-      <NetworkSettings />
+      <NetworkSettings onSaved={() => setRevision((n) => n + 1)} />
     </div>
   );
 }
@@ -464,7 +494,7 @@ const numbers: [keyof Omit<Settings, "enabled" | "speedEnabled" | "grants">, str
   ["summaryDays", "Summary retention (days)"],
 ];
 
-function NetworkSettings() {
+function NetworkSettings({ onSaved }: { onSaved: () => void }) {
   const [settings, setSettings] = useState<Settings>();
   const [grants, setGrants] = useState("");
   const [notice, setNotice] = useState("");
@@ -502,6 +532,7 @@ function NetworkSettings() {
               .then((value) => {
                 setSettings(value);
                 setNotice("Collection settings saved.");
+                onSaved();
               })
               .catch(() =>
                 setNotice(

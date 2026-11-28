@@ -85,3 +85,18 @@ The v0.3.0 tag’s own migrator created an isolated database with a seeded profi
 A synthetic seven-day workload replayed 2,016 reports from one collector with eight five-minute ICMP paths. It retained 16,128 detailed and 1,344 hourly rows. After WAL checkpoint the database was 10,190,848 bytes. Ingestion took about 27 seconds and process RSS was 148,811,776 bytes at the end. This single-process run used a disposable development environment. It supplies no hardware latency, CPU, memory or disk measurement for the Lenovo. The global row ceiling shortens effective retention when several paths or collectors report more frequently.
 
 The browser CI job uploads desktop, tablet, phone and Ozo captures from its isolated, explicitly labelled demonstration.
+
+## Desktop reporting gaps and independent verification
+
+A desktop that loses its route to Mission Control may still be running. If its internet goes down but the host is reachable over an approved local path, it can still report bounded failed internet checks. If the desktop also loses the reporting path, Mission Control receives no new samples from it. Existing observations retain their timestamps and age into **No recent report** after three configured intervals. Silence creates no failed probe or outage. If collection is explicitly disabled, the token revoked or the target grant removed, the dashboard labels that path **Monitoring stopped**. The next snapshot and active Ozo diagnosis exclude that path from current health calculations. Historical views and retrospective questions keep the observations within their existing retention limits.
+
+After separate commissioning approval, an independent Lenovo collector can use its own enrolled credential and approved targets for the desktop and its remote service, plus gateway and internet checks for context.
+
+| Lenovo evidence | Interpretation |
+| --- | --- |
+| Lenovo reports fresh successful desktop ICMP and TCP service probes while desktop telemetry is stale | The tested desktop and service port responded from the Lenovo. Investigate the desktop collector, reporting path or token. |
+| Lenovo is reporting, its gateway check succeeds, and its desktop or remote-service check fails | The tested path or service is unreachable from the Lenovo. Sleep, service availability, firewall policy or a path problem remain possible. |
+| Lenovo reports local checks but its approved internet checks fail | Compare the desktop's LAN and remote paths separately. A local desktop probe can still succeed during an internet outage. |
+| Both collectors are silent, or independent checks are unavailable | Mission Control lacks a current vantage point. Check collector and host reachability before diagnosing the desktop. |
+
+Tailscale online and offline are passive control-plane reports. The reported direct or relayed path is a separate observation. An active ICMP reply confirms device reachability from its collector. A separate successful TCP handshake confirms reachability of the configured service port from that vantage point. The handshake does not establish that an application session succeeded. Ozo exposes four distinct historical lookups for these evidence classes. Reviewing this procedure does not authorise any real collection or setup.

@@ -228,11 +228,16 @@ export type Point = {
   jitterMs: number | null;
   jitterPairs: number;
 };
+export type MonitoringStop =
+  "collection disabled" | "collector revoked" | "grant removed" | "speed tests disabled";
+export const monitoringKey = (row: { source: string; target: string; kind: Kind }) =>
+  `${row.source}:${row.target}:${row.kind}`;
 export type Snapshot = {
   now: number;
   staleAfter: number;
   mode: "actual" | "demo";
   collection: "disabled" | "enabled";
+  stopped: Record<string, MonitoringStop>;
   latest: Evidence[];
   recent: Evidence[];
   history: Point[];
@@ -242,8 +247,11 @@ export const questions = {
   slow: "Why is my internet slow?",
   provider: "Is the issue with Hyperoptic or my WiFi?",
   remote: "Why can’t I connect to my desktop remotely?",
-  trend: "Has my network performance deteriorated?",
+  trend: "How did network latency change in retained history?",
   path: "Is Tailscale using a direct or relayed connection?",
-  last: "When did a device last respond?",
+  last: "When did a device last respond to ICMP?",
+  lastOnline: "When was Tailscale last reported online?",
+  lastService: "When did the remote service last accept a TCP connection?",
+  lastPath: "When was a direct or relay connection last observed?",
 } as const;
 export type Question = keyof typeof questions;

@@ -1,4 +1,4 @@
-import type { Evidence, Question, Snapshot } from "./contracts.ts";
+import { monitoringKey, type Evidence, type Question, type Snapshot } from "./contracts.ts";
 
 export type EvidenceRef = { id: string; at: number; label: string };
 export type Explanation = {
@@ -12,9 +12,37 @@ export type Explanation = {
 export const fresh = (entry: Evidence, snapshot: Snapshot) =>
   snapshot.now - entry.at <= snapshot.staleAfter;
 
-function finding(entry: Evidence): EvidenceRef {
+export const stopReason = (entry: Parameters<typeof monitoringKey>[0], snapshot: Snapshot) =>
+  snapshot.stopped[monitoringKey(entry)];
+
+const currentEvidence = (entry: Evidence, snapshot: Snapshot) =>
+  (snapshot.mode === "demo" || snapshot.collection === "enabled") &&
+  fresh(entry, snapshot) &&
+  !stopReason(entry, snapshot);
+
+export function evidenceStatus(entry: Evidence) {
+  if (entry.kind === "tailscale") {
+    return entry.status === "ok"
+      ? "Reported online by Tailscale (passive)"
+      : entry.status === "failed"
+        ? "Reported offline by Tailscale (passive)"
+        : "Tailscale status unavailable";
+  }
+  if (entry.kind === "device") {
+    const probe = entry.method === "tcp" ? "Remote service TCP connection" : "Active device probe";
+    return `${probe} ${entry.status === "ok" ? "succeeded" : entry.status === "failed" ? "failed" : "unavailable"}`;
+  }
+  return entry.status === "ok" ? "Succeeded" : entry.status === "failed" ? "Failed" : "Unavailable";
+}
+
+function finding(entry: Evidence, snapshot: Snapshot): EvidenceRef {
   const details = [
-    entry.status === "ok" ? "succeeded" : entry.status,
+    evidenceStatus(entry),
+    stopReason(entry, snapshot)
+      ? `historical · monitoring stopped (${stopReason(entry, snapshot)})`
+      : !fresh(entry, snapshot)
+        ? "historical · stale"
+        : null,
     entry.reason?.replaceAll("_", " "),
     entry.rttMs === undefined ? null : `${entry.rttMs} ms`,
     entry.packet
@@ -37,7 +65,7 @@ export function broadband(
   snapshot: Snapshot,
 ): "reachable" | "checks failed" | "mixed" | "unavailable" {
   const observations = snapshot.latest.filter(
-    (entry) => entry.kind === "internet" && fresh(entry, snapshot),
+    (entry) => entry.kind === "internet" && currentEvidence(entry, snapshot),
   );
   const bySource = new Map<string, Evidence[]>();
   for (const row of observations) {
@@ -60,7 +88,7 @@ export function explainNetwork(
   question: Question,
   subject?: string,
 ): Explanation {
-  const current = snapshot.latest.filter((entry) => fresh(entry, snapshot));
+  const current = snapshot.latest.filter((entry) => currentEvidence(entry, snapshot));
   const scope = subject ? current.filter((entry) => entry.target === subject) : current;
   const result = (
     confidence: Explanation["confidence"],
@@ -73,12 +101,17 @@ export function explainNetwork(
     observation,
     hypothesis,
     recommendation,
-    evidence: rows.map(finding),
+    evidence: rows.map((entry) => finding(entry, snapshot)),
   });
-  const insufficient = (rows: Evidence[] = []) =>
+  const insufficient = (rows: Evidence[] = [], relevant = snapshot.latest) =>
     result(
       "low",
-      "There is not enough current evidence for this question.",
+      (snapshot.mode === "actual" && snapshot.collection === "disabled") ||
+        relevant.some(
+          (entry) => (!subject || entry.target === subject) && stopReason(entry, snapshot),
+        )
+        ? "There is not enough current evidence. Monitoring has stopped for some or all relevant sources."
+        : "There is not enough current evidence for this question.",
       null,
       "Check whether the approved collector is reporting and compare the same path again.",
       rows,
@@ -91,7 +124,7 @@ export function explainNetwork(
     if (peers.length && new Set(peers.map((entry) => entry.path)).size === 1) {
       return result(
         "high",
-        `The recorded Tailscale path is ${peers[0]!.path} for the observations shown.`,
+        `The recorded Tailscale path is ${peers[0]!.path} in the passive status shown.`,
         null,
         "Compare the same peer from the same vantage point before drawing a performance conclusion.",
         peers,
@@ -100,67 +133,114 @@ export function explainNetwork(
     if (peers.length)
       return result(
         "low",
-        "The reported Tailscale paths differ.",
+        "The passive Tailscale path observations differ.",
         null,
         "Select a single target and compare records from the same collector.",
         peers,
       );
     return insufficient(
-      snapshot.latest.filter(
-        (entry) => entry.kind === "tailscale" && (!subject || entry.target === subject),
-      ),
+      scope.filter((entry) => entry.kind === "tailscale"),
+      snapshot.latest.filter((entry) => entry.kind === "tailscale"),
     );
   }
 
-  if (question === "last") {
+  if (
+    question === "last" ||
+    question === "lastOnline" ||
+    question === "lastService" ||
+    question === "lastPath"
+  ) {
+    const definitions = {
+      last: [
+        "Last successful active device response (ICMP)",
+        (entry: Evidence) => entry.kind === "device" && entry.method === "icmp",
+      ],
+      lastOnline: [
+        "Last reported Tailscale online status (passive)",
+        (entry: Evidence) => entry.kind === "tailscale",
+      ],
+      lastService: [
+        "Last confirmed remote service response (TCP handshake)",
+        (entry: Evidence) => entry.kind === "device" && entry.method === "tcp",
+      ],
+      lastPath: [
+        "Last observed direct or relay connection (passive Tailscale status)",
+        (entry: Evidence) =>
+          entry.kind === "tailscale" && (entry.path === "direct" || entry.path === "relay"),
+      ],
+    } as const;
+    const [label, matches] = definitions[question];
     const last = [...snapshot.recent, ...snapshot.latest]
       .filter(
         (entry) =>
-          (entry.kind === "device" || entry.kind === "tailscale") &&
-          entry.status === "ok" &&
-          (!subject || entry.target === subject),
+          matches(entry) && entry.status === "ok" && (!subject || entry.target === subject),
       )
       .sort((a, b) => b.at - a.at)[0];
     return last
       ? result(
           "high",
-          "This is the most recent successful response in the displayed evidence.",
+          `${label} in retained history.`,
           null,
-          "An older response does not establish current availability.",
+          "This timestamp records a past observation. Current reachability requires a fresh active check.",
           [last],
         )
-      : insufficient();
+      : result(
+          "low",
+          `No matching observation in retained history. ${label} is unavailable.`,
+          null,
+          "Check the selected target and the type of monitoring configured.",
+        );
   }
 
   if (question === "remote") {
-    const peers = scope.filter((entry) => entry.kind === "device" || entry.kind === "tailscale");
-    const failed = peers.filter((entry) => entry.status === "failed");
-    const reachable = peers.filter((entry) => entry.status === "ok");
+    const active = scope.filter(
+      (entry) => entry.kind === "device" && entry.status !== "unavailable",
+    );
+    const passive = scope.filter((entry) => entry.kind === "tailscale");
+    const service = active.filter((entry) => entry.method === "tcp");
+    const device = active.filter((entry) => entry.method === "icmp");
+    const checks = service.length ? service : device;
+    const failed = checks.filter((entry) => entry.status === "failed");
+    const reachable = checks.filter((entry) => entry.status === "ok");
+    const label = service.length ? "remote service TCP" : "active device ICMP";
     if (failed.length && reachable.length)
       return result(
         "low",
-        "The recorded device and peer checks have mixed results.",
+        `The ${label} checks disagree across vantage points or targets.`,
         null,
-        "Compare the intended device and service from the same collector before changing anything.",
-        peers,
+        "Compare the intended target and service from the same vantage point.",
+        [...active, ...passive],
       );
     if (failed.length)
       return result(
         "moderate",
-        "An approved device or peer check failed.",
-        "The device could be asleep, offline or unreachable from the collector.",
-        "Check the desktop locally, then check whether its remote service is available.",
-        failed,
+        `An approved ${label} check failed.`,
+        "The checked path or endpoint could be unreachable from that collector.",
+        "Check the desktop locally and verify the intended remote service separately.",
+        [...active, ...passive],
       );
     if (reachable.length)
       return result(
         "moderate",
-        "At least one approved device or peer check succeeded.",
+        `At least one approved ${label} check succeeded.`,
         null,
-        "Confirm the specific remote service is reachable from the device you are using.",
-        reachable,
+        service.length
+          ? "The TCP handshake verifies the configured port from that collector. Check the remote application session separately."
+          : "An ICMP reply verifies the device path. Check the intended remote service separately.",
+        [...active, ...passive],
       );
-    return insufficient(peers);
+    if (passive.length)
+      return result(
+        "low",
+        "Only passive Tailscale status is available. Device and service reachability are unconfirmed.",
+        null,
+        "Check the configured device path or remote service from an approved vantage point.",
+        passive,
+      );
+    return insufficient(
+      [],
+      snapshot.latest.filter((entry) => entry.kind === "device" || entry.kind === "tailscale"),
+    );
   }
 
   if (question === "trend") {
@@ -190,7 +270,7 @@ export function explainNetwork(
         b = weighted(baseline);
       return {
         confidence: "moderate",
-        observation: `Mean RTT on a single comparable path was ${a.toFixed(1)} ms in the recent window and ${b.toFixed(1)} ms in its baseline.`,
+        observation: `Retrospective comparison of retained history. Mean RTT on a single comparable path was ${a.toFixed(1)} ms in the recent window and ${b.toFixed(1)} ms in its baseline.`,
         hypothesis:
           a - b >= 20 && a > b * 1.3
             ? "This path shows elevated latency relative to its baseline. The cause is unknown."
@@ -199,7 +279,7 @@ export function explainNetwork(
         evidence: [...recent, ...baseline].slice(0, 200).map((row) => ({
           id: `hour:${row.source}:${row.target}:${row.method}:${row.hour}`,
           at: row.hour,
-          label: `${row.source} · ${row.target} · ${row.method} · ${row.rttMs!.toFixed(1)} ms · ${row.latencyCount} samples`,
+          label: `${row.source} · ${row.target} · ${row.method} · ${row.rttMs!.toFixed(1)} ms · ${row.latencyCount} samples${stopReason(row, snapshot) ? ` · monitoring stopped (${stopReason(row, snapshot)})` : ""}`,
         })),
       };
     }
@@ -301,7 +381,7 @@ export function explainNetwork(
       "Compare tests from the same collector and endpoint. A single transfer does not establish the cause.",
       speeds,
     );
-  return insufficient(
-    snapshot.latest.filter((entry) => ["internet", "gateway", "dns", "wifi"].includes(entry.kind)),
-  );
+  const relevant = (entry: Evidence) =>
+    ["internet", "gateway", "dns", "wifi", "speed"].includes(entry.kind);
+  return insufficient(current.filter(relevant), snapshot.latest.filter(relevant));
 }

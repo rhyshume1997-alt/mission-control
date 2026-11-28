@@ -88,3 +88,7 @@ The draft uses passive Windows Tailscale status and fixed probes, with local add
 The first release candidate has no speed scheduler. A separate manual opt-in, per-directory lock, durable workspace-wide admission with a rolling 24-hour budget, and fixed HTTPS contract govern speed attempts. Manual operators check workload and connection suitability. The ordinary collector finishes an already-started bounded cycle when policy is disabled and its pending report is refused. Subsequent cycles make no approved-target requests. Chart windows and storage are bounded, and all inference remains disabled.
 
 The [implementation and commissioning notes](../docs/NETWORK-V0.4.md) specify the actual contracts, limits, threat model and rollback procedure. Separate approval still applies to live endpoints and Windows commissioning.
+
+## PM review evidence rules
+
+Separate active ICMP device replies, configured TCP service handshakes, passive Tailscale control-plane presence and passive direct or relay observations. Keep each historical lookup and its original timestamp distinct. Changes to grants, tokens or collection gates remove affected evidence from current diagnosis. Retained history continues to support retrospective questions. A reporting gap is stale evidence and starts no outage by itself. Compare against an independently enrolled Lenovo vantage point after separate commissioning approval.

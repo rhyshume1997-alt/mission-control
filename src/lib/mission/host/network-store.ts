@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   defaults,
+  monitoringKey,
+  type MonitoringStop,
   reportSchema,
   settingsSchema,
   speedRequest,
@@ -265,6 +267,7 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
           if (row.kind === "speed") continue;
           if (
             row.kind !== "wifi" &&
+            row.kind !== "tailscale" &&
             row.status === "failed" &&
             previous?.status === "failed" &&
             at - Number(previous.at) <= config.intervalSec * 3000
@@ -332,9 +335,12 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
       // Keep successful device records visible when many newer probes failed or another path is chatty.
       const lastSeen = db
         .prepare(
-          `select * from (select *,row_number() over(partition by source,target,kind order by at desc,id desc) as rank
+          `select * from (select *,row_number() over(partition by source,target,kind,
+          case when kind='device' then json_extract(payload,'$.method')
+               when kind='tailscale' then json_extract(payload,'$.path') end
+          order by at desc,id desc) as rank
         from network_samples where status='ok' and ((kind in ('device','tailscale') and at>=?) or (kind='speed' and at>=?)))
-        where rank=1 order by at desc limit 128`,
+        where rank=1 order by at desc limit 384`,
         )
         .all(detailCut, summaryCut)
         .map(evidence);
@@ -356,8 +362,37 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
       const dedup = [
         ...new Map([...recent, ...lastSeen].map((row) => [row.id, row])).values(),
       ].sort((a, b) => b.at - a.at);
+      const enabled = live && current.enabled;
+      const revoked = new Set(
+        db
+          .prepare("select id from collectors where revoked_at is not null")
+          .all()
+          .map((row) => row.id),
+      );
+      const granted = new Set(
+        current.grants.flatMap((grant) =>
+          grant.targets.map((target) =>
+            monitoringKey({ source: grant.collector, target: target.id, kind: target.kind }),
+          ),
+        ),
+      );
+      const stopped: Snapshot["stopped"] = {};
+      for (const row of [...latest, ...dedup, ...history, ...outages]) {
+        const key = monitoringKey(row);
+        const reason: MonitoringStop | undefined = revoked.has(row.source)
+          ? "collector revoked"
+          : !granted.has(key)
+            ? "grant removed"
+            : !enabled
+              ? "collection disabled"
+              : row.kind === "speed" && !current.speedEnabled
+                ? "speed tests disabled"
+                : undefined;
+        if (reason) stopped[key] = reason;
+      }
       return {
         now,
+        stopped,
         staleAfter: current.intervalSec * 3000,
         mode: "actual",
         collection: live && current.enabled ? "enabled" : "disabled",

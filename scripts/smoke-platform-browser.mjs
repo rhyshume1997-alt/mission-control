@@ -144,6 +144,12 @@ try {
     await page.getByText("Demonstration · synthetic measurements").waitFor();
     await page.getByRole("heading", { name: "Latency and packet loss history" }).waitFor();
     await page.getByText("172.2 Mb/s down", { exact: false }).first().waitFor();
+    await page.getByRole("heading", { name: "Active device and remote service checks" }).waitFor();
+    await page.getByRole("heading", { name: "Passive Tailscale status" }).waitFor();
+    await page
+      .getByText("Reported online by Tailscale (passive)", { exact: false })
+      .first()
+      .waitFor();
     await page.getByLabel("Question").selectOption("path");
     await page.getByText(/The recorded Tailscale path is relay/).waitFor();
     await page.locator("time[datetime]").first().waitFor();
@@ -167,7 +173,11 @@ try {
   await page.getByRole("button", { name: "Demo", exact: true }).click();
   await page.getByText("Demonstration · synthetic evidence").waitFor();
   await page.getByLabel("Question").selectOption("last");
-  await page.getByText(/This is the most recent successful response/).waitFor();
+  await page.getByText(/Last successful active device response/).waitFor();
+  await page.getByLabel("Question").selectOption("lastOnline");
+  await page
+    .getByText(/Last reported Tailscale online status \(passive\) in retained history/)
+    .waitFor();
   if (artifact)
     await page.screenshot({ path: join(artifact, "ozo-network-evidence.png"), fullPage: true });
   const portrait = page.locator("main picture img");

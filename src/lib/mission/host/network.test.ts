@@ -66,7 +66,7 @@ describe("Ozo network evidence", () => {
 
   it("distinguishes device failure, past success and active relay observations", () => {
     const input = fixture();
-    assert.match(explainNetwork(input, "remote", "desktop").observation, /check failed/);
+    assert.match(explainNetwork(input, "remote").observation, /remote service TCP check failed/);
     assert.equal(
       explainNetwork(input, "last", "desktop").evidence[0]?.id,
       "fixture-previous-device",
@@ -75,6 +75,53 @@ describe("Ozo network evidence", () => {
     const missing = explainNetwork(input, "last", "absent");
     assert.deepEqual(missing.evidence, []);
     assert.equal(missing.hypothesis, null);
+  });
+
+  it("keeps active device replies, TCP service responses, passive online status and known paths separate", () => {
+    const input = fixture();
+    const passive = input.latest.find((row) => row.kind === "tailscale")!;
+    const device = input.recent.find((row) => row.id === "fixture-previous-device")!;
+    const service = { ...device, id: "previous-tcp", method: "tcp" as const, at: device.at - 1 };
+    input.recent.push(service);
+    input.latest.push({ ...passive, id: "other-path", source: "second", path: "direct" });
+    assert.equal(explainNetwork(input, "last").evidence[0]?.id, device.id);
+    assert.equal(explainNetwork(input, "lastService").evidence[0]?.id, service.id);
+    assert.match(explainNetwork(input, "lastOnline").evidence[0]!.label, /online.*passive/i);
+    assert.match(explainNetwork(input, "lastPath").observation, /Last observed direct or relay/);
+    assert.equal(explainNetwork(input, "path").confidence, "low");
+
+    input.latest = [passive];
+    const remote = explainNetwork(input, "remote");
+    assert.match(remote.observation, /Only passive Tailscale status/);
+    assert.equal(remote.hypothesis, null);
+    assert.equal(explainNetwork(input, "last", passive.target).evidence.length, 0);
+
+    input.latest = [{ ...passive, id: "latest-status", path: "unknown", at: passive.at + 1 }];
+    assert.equal(explainNetwork(input, "lastOnline").evidence[0]?.id, "latest-status");
+    assert.equal(explainNetwork(input, "lastPath").evidence[0]?.id, passive.id);
+    assert.equal(explainNetwork(input, "path").confidence, "low");
+  });
+
+  it("ignores stopped observations when deciding current conflicts and preserves retrospective trends", () => {
+    const input = fixture();
+    const row = input.latest.find((entry) => entry.kind === "internet")!;
+    const stopped = { ...row, id: "stopped-failure", source: "retired", ...failed };
+    input.latest.push(stopped);
+    assert.equal(broadband(input), "mixed");
+    input.stopped[`${stopped.source}:${stopped.target}:${stopped.kind}`] = "collector revoked";
+    assert.equal(broadband(input), "reachable");
+    assert.equal(
+      explainNetwork(input, "slow").evidence.some((ref) => ref.id === stopped.id),
+      false,
+    );
+    input.mode = "actual";
+    input.collection = "disabled";
+    for (const entry of input.latest)
+      input.stopped[`${entry.source}:${entry.target}:${entry.kind}`] = "collection disabled";
+    assert.equal(broadband(input), "unavailable");
+    assert.equal(explainNetwork(input, "slow").evidence.length, 0);
+    assert.match(explainNetwork(input, "trend").observation, /Retrospective/);
+    assert.ok(explainNetwork(input, "trend").evidence.every((ref) => ref.at <= input.now));
   });
 
   it("declines diagnosis when vantage points conflict or a single target fails", () => {
@@ -397,15 +444,58 @@ describe("Network storage and HTTP boundaries", () => {
       assert.equal((await call("network/reports", "POST", data, auth)).status, 200);
       const stored = (await (await call("network/snapshot")).json()) as Snapshot;
       assert.equal(stored.latest[0]?.rttMs, 3);
+      const activeSettings = { ...defaults, enabled: true, grants: [grant] };
+      async function assertStopped(reason: string) {
+        const snapshot = (await (await call("network/snapshot")).json()) as Snapshot;
+        assert.equal(snapshot.stopped[`${id}:desktop:device`], reason);
+        assert.equal(snapshot.latest[0]?.at, stored.latest[0]?.at);
+        const explanation = await (
+          await call("network/explain?question=remote&target=desktop")
+        ).json();
+        assert.match(explanation.observation, /Monitoring has stopped/);
+        assert.deepEqual(explanation.evidence, []);
+        assert.equal(explanation.hypothesis, null);
+        const historical = await (
+          await call("network/explain?question=lastService&target=desktop")
+        ).json();
+        assert.equal(historical.evidence[0]?.at, stored.latest[0]?.at);
+        assert.match(historical.evidence[0]?.label, /monitoring stopped/);
+      }
+      assert.equal(
+        (await call("network/settings", "PUT", { ...activeSettings, grants: [] })).status,
+        200,
+      );
+      await assertStopped("grant removed");
+      assert.equal(
+        (await call("network/settings", "PUT", { ...activeSettings, enabled: false })).status,
+        200,
+      );
+      await assertStopped("collection disabled");
+      assert.equal((await call("network/settings", "PUT", activeSettings)).status, 200);
+      assert.match(
+        (await (await call("network/explain?question=remote&target=desktop")).json()).observation,
+        /TCP check succeeded/,
+      );
+      assert.equal(
+        (await call("platform/modules/fleet", "PUT", { enabled: false, viewerRead: false })).status,
+        200,
+      );
+      await assertStopped("collection disabled");
+      assert.equal(
+        (await call("platform/modules/fleet", "PUT", { enabled: true, viewerRead: false })).status,
+        200,
+      );
+      assert.equal((await call("collectors/revoke", "POST", { id })).status, 200);
+      await assertStopped("collector revoked");
+      assert.equal((await policy()).status, 403);
+
       assert.equal(
         (await call("platform/modules/network", "PUT", { enabled: false, viewerRead: false }))
           .status,
         200,
       );
-      assert.equal((await (await policy()).json()).enabled, false);
-      assert.equal((await call("network/snapshot")).status, 404);
-      assert.equal((await call("collectors/revoke", "POST", { id })).status, 200);
       assert.equal((await policy()).status, 403);
+      assert.equal((await call("network/snapshot")).status, 404);
     } finally {
       host.close();
       rmSync(dataDir, { force: true, recursive: true });

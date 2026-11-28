@@ -75,6 +75,7 @@ export function networkFixture(now = Date.now()): Snapshot {
     staleAfter: 900_000,
     mode: "demo",
     collection: "disabled",
+    stopped: {},
     latest,
     history,
     recent: [
@@ -85,7 +86,7 @@ export function networkFixture(now = Date.now()): Snapshot {
         target: "desktop",
         kind: "device",
         status: "ok",
-        method: "tcp",
+        method: "icmp",
         rttMs: 19,
         at: now - 12 * 60_000,
         receivedAt: now - 12 * 60_000,
