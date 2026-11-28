@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from parsers import cpu_percent, parse_df, parse_docker_ps, parse_meminfo, parse_net_delta, parse_thermal, parse_uptime
-from transport import load_config, post
+from transport import run_collector
 
 
 def _read(path: str) -> str | None:
@@ -139,12 +139,7 @@ def main() -> int:
         json.dump(collect(), sys.stdout, indent=2)
         sys.stdout.write("\n")
         return 0
-    config = load_config()
-    while True:
-        post(config, "/api/v1/telemetry", collect())
-        if args.once:
-            return 0
-        time.sleep(config["intervalSec"])
+    return run_collector(collect, args.once)
 
 
 if __name__ == "__main__":

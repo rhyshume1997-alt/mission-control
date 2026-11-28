@@ -28,11 +28,21 @@ function dummyPasswordHash(): string {
 }
 
 export function ensureOperator(db: DatabaseSync, config: HostConfig): void {
-  if (!config.operatorPassword) return;
-  const existing = db.prepare("select id from users where email = ?").get(config.operatorEmail) as
-    | { id: string }
+  if (!config.operatorPassword) {
+    if (!config.previewSession && !db.prepare("select 1 from users where role = 'operator' and email <> 'preview@localhost'").get()) {
+      throw new Error("Set a bootstrap password on a new Mission Control database");
+    }
+    return;
+  }
+  if (config.operatorEmail === "preview@localhost" ||
+      !/^[^\s@]+@[^\s@]+$/.test(config.operatorEmail) || config.operatorEmail.length > 120) {
+    throw new Error("Invalid operator email");
+  }
+  const existing = db.prepare("select role from users where email = ?").get(config.operatorEmail) as
+    | { role: Role }
     | undefined;
-  if (existing) return;
+  if (existing?.role === "operator") return;
+  if (existing) throw new Error("Bootstrap email already belongs to a viewer");
   db.prepare(
     "insert into users (id, email, password_hash, role, created_at) values (?, ?, ?, 'operator', ?)",
   ).run(crypto.randomUUID(), config.operatorEmail, hashPassword(config.operatorPassword), Date.now());
@@ -40,6 +50,7 @@ export function ensureOperator(db: DatabaseSync, config: HostConfig): void {
 }
 
 export function writeAudit(db: DatabaseSync, actor: string, action: string, detail: string): void {
+  db.prepare("delete from audit_log where id <= (select max(id) - 5000 from audit_log)").run();
   db.prepare("insert into audit_log (at, actor, action, detail) values (?, ?, ?, ?)").run(
     Date.now(),
     actor.slice(0, 120),
@@ -69,6 +80,7 @@ export function openSession(
   sessionMs: number,
   userAgent: string,
 ): { token: string; expiresAt: number } {
+  db.prepare("delete from sessions where expires_at <= ? or id in (select id from sessions where user_id = ? order by created_at desc, id desc limit -1 offset 19)").run(Date.now(), userId);
   const token = newToken();
   const expiresAt = Date.now() + sessionMs;
   db.prepare(
@@ -114,7 +126,7 @@ export function createUser(
   role: Role,
 ): { ok: true; id: string } | { ok: false; error: string } {
   const normalized = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+$/.test(normalized) || normalized.length > 120) {
+  if (normalized === "preview@localhost" || !/^[^\s@]+@[^\s@]+$/.test(normalized) || normalized.length > 120) {
     return { ok: false, error: "Email is not valid" };
   }
   if (password.length < 10 || password.length > 200) {
@@ -144,25 +156,22 @@ export function ensurePreviewUser(db: DatabaseSync): UserRow {
   return { id, email: "preview@localhost", password_hash: passwordHash, role: "operator" };
 }
 
-const attempts = new Map<string, { hits: number; start: number }>();
-
-export function loginAllowed(bucket: string, now = Date.now()): boolean {
+export function createLoginLimiter() {
   const windowMs = 15 * 60 * 1000;
-  const row = attempts.get(bucket);
-  if (!row || now - row.start > windowMs) return true;
-  return row.hits < 8;
-}
-
-export function recordLoginFailure(bucket: string, now = Date.now()): void {
-  const windowMs = 15 * 60 * 1000;
-  const row = attempts.get(bucket);
-  if (!row || now - row.start > windowMs) {
-    attempts.set(bucket, { hits: 1, start: now });
-    return;
-  }
-  row.hits += 1;
-}
-
-export function clearLoginFailures(bucket: string): void {
-  attempts.delete(bucket);
+  const accounts = new Map<string, number>();
+  let start = Date.now();
+  let total = 0;
+  return (email: string): boolean => {
+    const now = Date.now();
+    if (now - start >= windowMs) {
+      accounts.clear();
+      start = now;
+      total = 0;
+    }
+    const hits = accounts.get(email) ?? 0;
+    if (total >= 60 || hits >= 8) return false;
+    total += 1;
+    accounts.set(email, hits + 1);
+    return true;
+  };
 }

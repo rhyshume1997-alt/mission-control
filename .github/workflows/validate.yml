@@ -1,0 +1,38 @@
+name: Validate Mission Control
+on:
+  pull_request:
+  push:
+    branches: [main, audit/deployment-readiness]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [test:template, test:mission, test:collectors, typecheck, audit, build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+          cache: npm
+      - uses: actions/setup-python@v5
+        if: matrix.check == 'test:collectors'
+        with:
+          python-version: '3.12'
+      - run: npm ci --no-audit
+        if: matrix.check != 'test:collectors'
+      - run: npm audit --audit-level=low
+        if: matrix.check == 'audit'
+      - run: npm run "$MC_CHECK"
+        if: matrix.check != 'audit'
+        env:
+          MC_CHECK: ${{ matrix.check }}
+      - run: node scripts/smoke-production.mjs
+        if: matrix.check == 'build'

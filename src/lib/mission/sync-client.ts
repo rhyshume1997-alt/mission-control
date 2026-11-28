@@ -290,7 +290,6 @@ export async function restoreBackup(file: File): Promise<string | null> {
     body: await file.arrayBuffer(),
   });
   if (!response.ok) return "Restore was refused. The file must be a Mission Control backup.";
-  await pullState(true);
-  await refreshFleet();
+  await refreshSession();
   return null;
 }

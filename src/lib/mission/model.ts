@@ -381,7 +381,7 @@ export function endpointReminderOk(value: string): boolean {
   if (trimmed.length === 0) return true;
   if (trimmed.length > 160) return false;
   if (/[@\s]|token|key=|secret|bearer|password/i.test(trimmed)) return false;
-  return /^(https?:\/\/)?[a-z0-9.-]+(:\d+)?(\/[a-z0-9._~:/?#\[\]@!$&'()*+,;=%-]*)?$/i.test(
+  return /^(https?:\/\/)?[a-z0-9.-]+(:\d+)?(\/[a-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/i.test(
     trimmed,
   );
 }
@@ -875,7 +875,7 @@ export const capabilityRegister: Capability[] = [
     phase: 5,
     status: "unavailable",
     control: "none",
-    summary: "No tailnet status, MagicDNS name, or peer list is available.",
+    summary: "Private HTTPS setup through Tailscale Serve is documented. Tailnet access is pending on the Lenovo.",
   },
   {
     id: "wol",
@@ -940,7 +940,7 @@ export const capabilityRegister: Capability[] = [
     status: "implemented",
     control: "none",
     summary:
-      "An operator can download the SQLite file and restore it after sending the confirmation word. This is the app database only, not a disk image.",
+      "An operator can download a SQLite snapshot or restore the profile and telemetry for enrolled collectors. Restore signs out all sessions and keeps current accounts and collector permissions.",
   },
 ];
 

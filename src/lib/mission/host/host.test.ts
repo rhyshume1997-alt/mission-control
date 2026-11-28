@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 import { createMissionHost, type MissionHost } from "./router.ts";
 import { normalizeTelemetry, linkState, readingFreshness } from "./telemetry.ts";
 import { hashPassword, verifyPassword } from "./crypto.ts";
@@ -15,7 +16,6 @@ function config(dataDir: string, patch: Partial<HostConfig> = {}): HostConfig {
     sessionMs: 60 * 60 * 1000,
     operatorEmail: "operator@localhost",
     operatorPassword: "correct-horse",
-    staleAfterMs: 10 * 60 * 1000,
     ...patch,
   };
 }
@@ -268,5 +268,159 @@ describe("telemetry normalisation", () => {
     assert.equal(linkState(null, 1_000, 90_000), "never");
     assert.equal(linkState(1_000, 1_000 + 120_000, 90_000), "disconnected");
     assert.equal(readingFreshness(null, 1), "none");
+  });
+});
+
+describe("deployment safeguards", () => {
+  let dir = "";
+  let host: MissionHost;
+
+  function fixture(patch: Partial<HostConfig> = {}) {
+    dir = mkdtempSync(join(tmpdir(), "mc-audit-"));
+    host = createMissionHost(config(dir, patch));
+  }
+
+  afterEach(() => {
+    host.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const credentials = JSON.stringify({ email: "operator@localhost", password: "correct-horse" });
+  async function signIn() {
+    return api(host, "/api/v1/auth/login", { method: "POST", body: credentials });
+  }
+
+  it("rejects foreign origins and applies Secure from the configured origin", async () => {
+    fixture({ publicOrigin: "https://mission.test" });
+    for (const headers of [
+      { authorization: "Bearer fixture" },
+      { "x-mc-request": "1", origin: "https://foreign.test" },
+    ]) {
+      const response = await host.handle(new Request("http://127.0.0.1/api/v1/auth/login", {
+        method: "POST",
+        headers: new Headers(Object.entries(headers)),
+        body: credentials,
+      }));
+      assert.equal(response.status, 403);
+    }
+    const good = await api(host, "/api/v1/auth/login", {
+      method: "POST",
+      headers: { origin: "https://mission.test", "x-forwarded-proto": "http" },
+      body: credentials,
+    });
+    assert.equal(good.status, 200);
+    assert.match(good.headers.get("set-cookie") ?? "", /; Secure$/);
+    assert.equal((await api(host, "/api/v1/state", { cookie: "mc_session=%" })).status, 401);
+    const initial = await (await api(host, "/api/v1/state", { cookie: cookieFrom(good) })).json();
+    assert.equal(initial.revision, 0);
+    assert.equal(initial.unchanged, false);
+    assert.ok(initial.document);
+  });
+
+  it("limits logins independently of caller-supplied forwarded headers", async () => {
+    fixture();
+    for (let attempt = 0; attempt < 9; attempt += 1) {
+      const response = await api(host, "/api/v1/auth/login", {
+        method: "POST",
+        headers: { "x-forwarded-for": `192.0.2.${attempt + 1}` },
+        body: JSON.stringify({ email: "operator@localhost", password: "incorrect" }),
+      });
+      assert.equal(response.status, attempt < 8 ? 401 : 429);
+    }
+  });
+
+  it("rejects oversized streamed JSON and missing credentials without throwing", async () => {
+    fixture();
+    const response = await api(host, "/api/v1/auth/login", { method: "POST", body: " ".repeat(33_000) });
+    assert.equal(response.status, 413);
+    const malformed = await api(host, "/api/v1/auth/login", { method: "POST", body: "null" });
+    assert.equal(malformed.status, 400);
+  });
+
+  async function enroll(cookie: string) {
+    const response = await api(host, "/api/v1/collectors", {
+      method: "POST",
+      cookie,
+      body: JSON.stringify({ name: "Fixture", platform: "ubuntu" }),
+    });
+    assert.equal(response.status, 200);
+    return response.json() as Promise<{ token: string; id: string }>;
+  }
+
+  it("bounds collector history and reuses SQLite pages during fixed-size churn", async () => {
+    fixture();
+    const cookie = cookieFrom(await signIn());
+    const collector = await enroll(cookie);
+    const post = () => api(host, "/api/v1/telemetry", {
+      method: "POST",
+      headers: { authorization: `Bearer ${collector.token}` },
+      body: JSON.stringify({ collectedAt: Number.MAX_SAFE_INTEGER, cpu: { percent: 40 }, errors: ["a".repeat(190)] }),
+    });
+    assert.equal((await post()).status, 200);
+    assert.equal((await post()).status, 429);
+    const sample = host.db.prepare("select collected_at, received_at from telemetry").get();
+    assert.equal(sample?.collected_at, sample?.received_at);
+    const resetHeartbeat = host.db.prepare("update collectors set last_heartbeat_at = null where id = ?");
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count);
+    for (let i = 0; i < 500; i += 1) {
+      resetHeartbeat.run(collector.id);
+      assert.equal((await post()).status, 200);
+      if (i === 249) assert.ok(pages() < 100);
+    }
+    assert.equal(host.db.prepare("select count(*) as count from telemetry").get()?.count, 200);
+    assert.ok(pages() < 100);
+  });
+
+  it("verifies WAL snapshots and restores profile data without reviving credentials", async () => {
+    fixture();
+    const cookie = cookieFrom(await signIn());
+    const collector = await enroll(cookie);
+    const sample = await api(host, "/api/v1/telemetry", {
+      method: "POST",
+      headers: { authorization: `Bearer ${collector.token}` },
+      body: JSON.stringify({ cpu: { percent: 7 } }),
+    });
+    assert.equal(sample.status, 200);
+    const backup = await api(host, "/api/v1/admin/backup", { cookie });
+    assert.equal(backup.status, 200);
+    const bytes = await backup.arrayBuffer();
+    const snapshot = join(dir, "test-backup.sqlite");
+    writeFileSync(snapshot, new Uint8Array(bytes));
+    const check = new DatabaseSync(snapshot, { readOnly: true });
+    try {
+      assert.equal(check.prepare("pragma integrity_check").get()?.integrity_check, "ok");
+      assert.equal(check.prepare("select count(*) as count from telemetry").get()?.count, 1);
+    } finally {
+      check.close();
+    }
+    const revoked = await api(host, "/api/v1/collectors/revoke", {
+      method: "POST",
+      cookie,
+      body: JSON.stringify({ id: collector.id }),
+    });
+    assert.equal(revoked.status, 200);
+    const restore = (body: ArrayBuffer | string) => api(host, "/api/v1/admin/restore", {
+      method: "POST",
+      headers: { "x-mc-confirm": "RESTORE" },
+      cookie,
+      body,
+    });
+    assert.equal((await restore("SQLite format 3\0corrupt")).status, 400);
+    assert.equal((await api(host, "/api/v1/state", { cookie })).status, 200);
+    assert.equal((await restore(bytes)).status, 200);
+    assert.equal((await api(host, "/api/v1/state", { cookie })).status, 401);
+    assert.equal((await api(host, "/api/v1/heartbeat", {
+      method: "POST",
+      headers: { authorization: `Bearer ${collector.token}` },
+    })).status, 403);
+    const previous = join(dir, "pre-restore.sqlite");
+    assert.equal(statSync(previous).mode & 0o777, 0o600);
+    const previousDb = new DatabaseSync(previous, { readOnly: true });
+    try {
+      assert.equal(previousDb.prepare("pragma integrity_check").get()?.integrity_check, "ok");
+      assert.ok(previousDb.prepare("select revoked_at from collectors where id = ?").get(collector.id)?.revoked_at);
+    } finally {
+      previousDb.close();
+    }
   });
 });

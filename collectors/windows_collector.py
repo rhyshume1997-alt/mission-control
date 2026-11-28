@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 import time
 
 from parsers import parse_nvidia_smi
-from transport import load_config, post
+from transport import run_collector
 
 
 def _powershell(script: str) -> str | None:
@@ -59,7 +60,7 @@ def _bytes(script: str) -> int | None:
         return None
     try:
         return int(float(text.strip()))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -90,7 +91,10 @@ def collect() -> dict:
         errors.append("CPU utilisation unavailable")
     else:
         try:
-            cpu_value = float(cpu_text.strip())
+            candidate = float(cpu_text.strip())
+            if not math.isfinite(candidate):
+                raise ValueError("CPU counter is not finite")
+            cpu_value = candidate
         except ValueError:
             errors.append("CPU utilisation unavailable")
     memory = {"usedBytes": None, "totalBytes": None}
@@ -100,6 +104,8 @@ def collect() -> dict:
     if memory_text and not memory_text.startswith("failed"):
         try:
             row = json.loads(memory_text)
+            if not isinstance(row, dict):
+                raise ValueError("Invalid memory response")
             total_kb = row.get("TotalVisibleMemorySize")
             free_kb = row.get("FreePhysicalMemory")
             if isinstance(total_kb, (int, float)) and isinstance(free_kb, (int, float)):
@@ -109,7 +115,7 @@ def collect() -> dict:
                 }
             else:
                 errors.append("Memory counters unavailable")
-        except json.JSONDecodeError:
+        except (ValueError, OverflowError):
             errors.append("Memory counters unavailable")
     else:
         errors.append("Memory counters unavailable")
@@ -122,8 +128,12 @@ def collect() -> dict:
             rows = json.loads(disk_text)
             if isinstance(rows, dict):
                 rows = [rows]
+            if not isinstance(rows, list):
+                raise ValueError("Invalid storage response")
             storage = []
             for row in rows:
+                if not isinstance(row, dict):
+                    continue
                 size = row.get("Size")
                 free = row.get("FreeSpace")
                 name = row.get("DeviceID")
@@ -136,7 +146,7 @@ def collect() -> dict:
                         "usedBytes": max(0, int(size - free)),
                     }
                 )
-        except json.JSONDecodeError:
+        except (ValueError, OverflowError):
             errors.append("Storage counters unavailable")
             storage = None
     else:
@@ -180,12 +190,7 @@ def main() -> int:
         json.dump(collect(), sys.stdout, indent=2)
         sys.stdout.write("\n")
         return 0
-    config = load_config()
-    while True:
-        post(config, "/api/v1/telemetry", collect())
-        if args.once:
-            return 0
-        time.sleep(config["intervalSec"])
+    return run_collector(collect, args.once)
 
 
 if __name__ == "__main__":

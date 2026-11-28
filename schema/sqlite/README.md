@@ -1,11 +1,8 @@
-# SQLite schema
+# SQLite migrations
 
-`0001_init.sql` is the schema the host applies on an empty database.
-The running copy is the `0001_init.sql` string in
-`src/lib/mission/host/db.ts`. The migrator records applied names in
-`schema_migrations`.
+The authoritative ordered migrations are embedded in `src/lib/mission/host/db.ts`.
+The Node host applies them when opening the application database. It records
+migration names in `schema_migrations` under a SQLite write transaction.
+Keep existing migrations immutable and append new numbered entries.
 
-`migrations/auth/` belongs to the unused template broker. Mission Control
-does not apply those statements to `mission.sqlite`.
-
-Live database files (`data/`, `*.sqlite`, WAL, and SHM) are gitignored.
+Grok's legacy Postgres tooling has no application startup or build entry point.

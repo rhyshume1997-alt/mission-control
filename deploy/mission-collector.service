@@ -1,0 +1,22 @@
+[Unit]
+Description=Mission Control Ubuntu telemetry
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=mission-collector
+Group=mission-collector
+Environment=MC_COLLECTOR_CONFIG=/etc/mission-collector/collector.json
+ExecStart=/usr/bin/python3 /opt/mission-collector/ubuntu_collector.py
+Restart=on-failure
+RestartSec=60
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

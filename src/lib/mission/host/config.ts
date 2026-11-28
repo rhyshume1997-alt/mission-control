@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type HostConfig = {
@@ -8,23 +8,36 @@ export type HostConfig = {
   sessionMs: number;
   operatorEmail: string;
   operatorPassword: string | null;
-  staleAfterMs: number;
+  publicOrigin?: string;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
   const hours = Number(env.MC_SESSION_HOURS ?? 12);
   const sessionHours = Number.isFinite(hours) ? Math.min(168, Math.max(1, hours)) : 12;
-  const password = env.MC_OPERATOR_PASSWORD?.trim() || null;
+  const password = (env.MC_OPERATOR_PASSWORD_FILE
+    ? readFileSync(env.MC_OPERATOR_PASSWORD_FILE, "utf8").replace(/\r?\n$/, "")
+    : env.MC_OPERATOR_PASSWORD) || null;
+  const previewSession = env.MC_PREVIEW_SESSION === "1";
+  if (previewSession && env.NODE_ENV === "production") {
+    throw new Error("Preview sessions are disabled in production");
+  }
+  if (password && (password.length < 10 || password.length > 200)) {
+    throw new Error("Bootstrap password must be 10 to 200 characters");
+  }
+  const origin = env.MC_PUBLIC_ORIGIN ? new URL(env.MC_PUBLIC_ORIGIN) : undefined;
+  if (origin && (origin.protocol !== "https:" || origin.origin !== env.MC_PUBLIC_ORIGIN)) {
+    throw new Error("MC_PUBLIC_ORIGIN must be an HTTPS origin without a trailing slash");
+  }
   return {
     dataDir: env.MC_DATA_DIR?.trim() || join(process.cwd(), "data"),
-    previewSession: env.MC_PREVIEW_SESSION === "1",
+    previewSession,
     sessionMs: sessionHours * 60 * 60 * 1000,
     operatorEmail: (env.MC_OPERATOR_EMAIL?.trim() || "operator@localhost").toLowerCase(),
     operatorPassword: password,
-    staleAfterMs: 10 * 60 * 1000,
+    publicOrigin: origin?.origin,
   };
 }
 
 export function ensureDataDir(config: HostConfig): void {
-  mkdirSync(config.dataDir, { recursive: true });
+  mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 }

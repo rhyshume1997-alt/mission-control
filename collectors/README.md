@@ -1,32 +1,19 @@
-# Collectors
+# Mission Control collectors
 
-These programs run on the computer they measure. Mission Control does not start them.
+Use the [equipment guide](../docs/INSTALL.md) to enrol, verify, and schedule a
+collector for Windows 11 or Ubuntu. Install Python 3.11 or later. The collectors
+use the standard library and run directly on the monitored machine.
 
-1. Sign in as the operator.
-2. On Fleet, issue a token for Windows or Ubuntu and link it to the workstation or Lenovo record.
-3. Copy `collector.json.example` to `collector.json` on that machine. Put the token in it. Do not commit that file.
-4. Run once, then leave it in a loop.
-
-Windows:
-
-```sh
-python windows_collector.py --dry-run
-python windows_collector.py --once
-```
-
-Reports CPU load, RAM, fixed disks, and network rates when Windows PowerShell returns them. GPU temperature, utilisation, power, and VRAM come from `nvidia-smi` when it succeeds. CPU temperature is always omitted. A failed sensor is an error string and a null field, not a zero invented to fill the card.
-
-Ubuntu, on the host rather than inside the dashboard container:
+Supply a protected `collector.json` using the example in this directory.
+Use the exact private HTTPS origin and the one-time device token. Cleartext
+HTTP is accepted only on loopback for tests. A redirect is rejected. A temporary
+transport failure retries at the configured interval. For enrollment checks,
+use `--once`. For sensor output without a network call, use `--dry-run`.
 
 ```sh
-python3 ubuntu_collector.py --dry-run
-python3 ubuntu_collector.py --once
+python3 -m unittest discover -s collectors
 ```
 
-Reports CPU from `/proc/stat`, RAM from `/proc/meminfo`, disks from `df`, temperatures from `/sys/class/thermal` when those files exist, uptime, and network rates. `docker ps` is attempted. If the CLI is missing or refused, container health is null. The script does not open `/var/run/docker.sock` itself.
-
-`reference_agent.py` is the earlier stdout-only sketch. Use the collectors above.
-
-```sh
-python3 test_parsers.py
-```
+The suite uses temporary sensor fixtures and a loopback receiver. Windows
+PowerShell and NVIDIA output, Linux procfs and thermal readings, and Docker
+CLI results are simulated.

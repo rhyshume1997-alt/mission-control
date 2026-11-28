@@ -37,7 +37,7 @@ export function readCookie(header: string | null, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
     const [rawKey, ...rest] = part.trim().split("=");
-    if (rawKey === name) return decodeURIComponent(rest.join("="));
+    if (rawKey === name && /^[A-Za-z0-9_-]{43}$/.test(rest.join("="))) return rest.join("=");
   }
   return null;
 }

@@ -1,0 +1,9 @@
+services:
+  mission-control:
+    environment:
+      MC_OPERATOR_PASSWORD_FILE: /run/secrets/operator-password
+    secrets:
+      - operator-password
+secrets:
+  operator-password:
+    file: ${MC_OPERATOR_SECRET_PATH:?Set the path to the UID-1000-readable password file}

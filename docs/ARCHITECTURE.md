@@ -1,11 +1,20 @@
 # Architecture
 
-TanStack Start, React, TypeScript, and Tailwind are the application. SQLite through Node's built-in driver is the database. Postgres was not added. The Lenovo has 8GB of RAM.
+A single TanStack Start and Nitro Node process serves React and `/api/v1`.
+SQLite in WAL mode stores the shared profile, accounts, sessions, collector
+registry, readings, and audit log. The host applies its own transactional,
+versioned migrations. The production build targets Node and performs no
+database writes. Retained template tests exercise dormant Grok helpers without
+starting Postgres, PGLite, or broker routes.
 
-The browser keeps a Zustand cache. A signed-in session syncs one shared profile: layout, devices, businesses, and tablet preferences. Telemetry is stored only on the server.
+Browsers keep a Zustand cache and reconcile their shared document against a
+SQLite revision. Telemetry is read from SQLite. A missing sensor stays null.
+A device disconnects after three configured intervals, with a 15-second
+minimum, and its last sample becomes stale after ten minutes.
 
-Collectors are Python programs on the machine they measure. They post JSON with a bearer token. A missing sensor is null. The dashboard never mounts the Docker socket. The Ubuntu collector may call the `docker` CLI on the host and records an error when that fails.
+Collectors run on the machines they measure. Tailscale Serve forwards private
+HTTPS to a loopback Docker port. The container runs as UID 1000 with a read-only
+root filesystem and a writable data volume. The Ubuntu collector has a separate
+systemd account and reports Docker telemetry as unavailable without permissions.
 
-`MC_PREVIEW_SESSION=1` is a sandbox convenience. Production refuses it.
-
-See `docs/HANDOVER.md` for the API, file map, and what is still outstanding.
+See [technical handover](HANDOVER.md) for deployment limits and verification.
