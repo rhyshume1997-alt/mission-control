@@ -150,7 +150,11 @@ try {
       .getByText("Reported online by Tailscale (passive)", { exact: false })
       .first()
       .waitFor();
-    await page.getByLabel("Question", { exact: true }).selectOption("path");
+    await page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Ozo recommendations", exact: true }) })
+      .getByLabel("Question")
+      .selectOption("path");
     await page.getByText(/The recorded Tailscale path is relay/).waitFor();
     await page.locator("time[datetime]").first().waitFor();
     assert.equal(
@@ -208,9 +212,17 @@ try {
   await page.getByRole("heading", { name: "Ozo recommendations" }).waitFor();
   await page.getByRole("button", { name: "Demo", exact: true }).click();
   await page.getByText("Demonstration · synthetic evidence").waitFor();
-  await page.getByLabel("Question", { exact: true }).selectOption("last");
+  await page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Ozo recommendations", exact: true }) })
+    .getByLabel("Question")
+    .selectOption("last");
   await page.getByText(/Last successful active device response/).waitFor();
-  await page.getByLabel("Question", { exact: true }).selectOption("lastOnline");
+  await page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Ozo recommendations", exact: true }) })
+    .getByLabel("Question")
+    .selectOption("lastOnline");
   await page
     .getByText(/Last reported Tailscale online status \(passive\) in retained history/)
     .waitFor();
