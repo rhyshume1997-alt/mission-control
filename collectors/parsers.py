@@ -211,19 +211,76 @@ def opaque_id(value):
     return hashlib.sha256(str(value).encode()).hexdigest()[:16]
 
 
-def hardware_envelope(rows, boot, elapsed):
+def identity_token(salt, kind, *parts):
+    """Stable private identity for one hardware component.
+
+    The token is a truncated SHA-256 over a per-installation secret salt, the resource kind and the
+    supplied identifiers (serial number, UUID, model, size). The salt never leaves this machine, so a
+    token cannot be recomputed from a known serial and the raw identifier is never transmitted.
+    """
+    import hashlib
+    digest = hashlib.sha256()
+    digest.update(bytes(salt or b""))
+    for part in (kind, *parts):
+        digest.update(b"\0")
+        digest.update(str(part).encode("utf-8", "replace"))
+    return digest.hexdigest()[:16]
+
+
+def local_salt(directory):
+    """Per-installation salt, created once beside the collector configuration (mode 0600).
+
+    Returns None when it cannot be created or read, in which case callers fall back to slot-based
+    identities and say so. A random per-process salt would silently start a new epoch on every restart.
+    """
+    import os
+    import secrets
+    from pathlib import Path
+
+    path = Path(directory) / "hardware-identity.key"
+    try:
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            data = path.read_bytes()
+            return data if len(data) >= 32 else None
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(secrets.token_bytes(32))
+            handle.flush()
+            os.fsync(handle.fileno())
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def hardware_envelope(rows, boot, elapsed, collection=None, run=None, identities=None):
     import json
     import uuid
 
     report = {"version": 1, "id": str(uuid.uuid4()), "boot": opaque_id(boot) if boot else None,
               "windowMs": max(0, min(8000, round(elapsed * 1000))), "readings": rows[:180]}
-    while len(json.dumps(report).encode()) > 15500:
+    if run:
+        report["run"] = run
+    truncated = []
+    if len(rows) > 180:
+        truncated.append("readings")
+    kept = {row["resource"] for row in report["readings"]}
+    if identities:
+        report["identities"] = [{"resource": resource, "basis": basis}
+                                for resource, basis in list(identities.items())[:48] if resource in kept]
+    if collection is not None:
+        report["collection"] = collection
+    while len(json.dumps(report, separators=(",", ":")).encode()) > 15500 and len(report["readings"]) > 1:
         report["readings"].pop()
+        if "readings" not in truncated:
+            truncated.append("readings")
+    if collection is not None:
+        report["collection"]["truncated"] = sorted(set(report["collection"].get("truncated", [])) | set(truncated))[:8]
     return report
 
 
 NVIDIA_FIELDS = (
-    ("index", None), ("name", "gpuModel"), ("driver_version", "gpuDriver"),
+    ("index", None), ("uuid", None), ("name", "gpuModel"), ("driver_version", "gpuDriver"),
     ("temperature.gpu", "gpuTemp"), ("utilization.gpu", "gpuUtil"), ("power.draw", "gpuPower"),
     ("memory.used", "vramUsed"), ("memory.total", "vramTotal"),
     ("clocks.current.graphics", "gpuClock"), ("clocks.current.memory", "gpuMemClock"),
@@ -232,18 +289,39 @@ NVIDIA_FIELDS = (
 )
 
 
-def parse_nvidia_hardware(text):
+def parse_nvidia_hardware(text, salt=None, identities=None, notes=None):
+    """One row group per GPU. The resource id is a private identity token, never the raw UUID.
+
+    With a local salt and a driver-reported UUID, the id follows the physical GPU through index changes
+    (basis "hardware"). Otherwise the id is derived from index, model and dedicated capacity ("slot"):
+    replacement by an identical card in the same slot cannot be detected, and the report says so.
+    """
     import csv
     import re
 
     rows = []
+    seen = set()
     for parts in csv.reader((text or "").splitlines()):
         if len(parts) != len(NVIDIA_FIELDS) or not re.fullmatch(r"[0-9]{1,3}", parts[0].strip()):
             continue
-        gpu = f"gpu-{int(parts[0]):x}"
-        if any(row["resource"] == gpu for row in rows):
+        index, uuid = parts[0].strip(), parts[1].strip()
+        has_uuid = bool(re.fullmatch(r"GPU-[0-9a-fA-F-]{8,64}", uuid))
+        if salt is None:
+            gpu, basis = f"gpu-{int(index):x}", "slot"
+        elif has_uuid:
+            gpu, basis = "gpu-" + identity_token(salt, "gpu", uuid), "hardware"
+        else:
+            gpu, basis = "gpu-" + identity_token(salt, "gpu-slot", index, parts[2].strip(), parts[8].strip()), "slot"
+        if gpu in seen:
             continue
-        for (_, metric), raw in zip(NVIDIA_FIELDS[1:], parts[1:]):
+        if len(seen) >= 4:  # Specification cap: four GPUs. Report it rather than dropping silently.
+            if notes is not None:
+                notes.add("gpus")
+            break
+        seen.add(gpu)
+        if identities is not None:
+            identities[gpu] = basis
+        for (_, metric), raw in zip(NVIDIA_FIELDS[2:], parts[2:]):
             value = raw.strip()
             if metric in ("gpuModel", "gpuDriver"):
                 value = value if re.fullmatch(r"[a-zA-Z0-9 ._()+-]{1,80}", value) else None
@@ -256,6 +334,22 @@ def parse_nvidia_hardware(text):
             rows.append(hardware_row(metric, gpu, "nvidia_smi", value,
                                      "unsupported" if "supported" in raw.lower() or "n/a" in raw.lower() else "unavailable"))
         rows.append(hardware_row("gpuShared", gpu, "nvidia_smi", None, "unsupported"))
-        if len(rows) >= 48:
-            break
     return rows
+
+
+def parse_df_detail(text):
+    """Like parse_df but keeps the filesystem column, which identifies the volume locally only."""
+    lines = [line for line in (text or "").splitlines() if line.strip()]
+    if len(lines) < 2 or not lines[0].lower().startswith("filesystem"):
+        return None
+    disks = []
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) < 6:
+            continue
+        try:
+            total, used = int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        disks.append({"filesystem": parts[0], "mount": parts[5], "usedBytes": used, "totalBytes": total})
+    return disks

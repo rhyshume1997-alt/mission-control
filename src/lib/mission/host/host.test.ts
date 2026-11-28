@@ -361,14 +361,16 @@ describe("deployment safeguards", () => {
     const sample = host.db.prepare("select collected_at, received_at from telemetry").get();
     assert.equal(sample?.collected_at, sample?.received_at);
     const resetHeartbeat = host.db.prepare("update collectors set last_heartbeat_at = null where id = ?");
-    // The inactive extension allocates exactly two empty root pages. Keep the
+    // The inactive extension allocates empty root pages for its tables and indexes. Keep the
     // original page budget for the legacy test workload after accounting for these.
     const emptyHardwareRoots = Number(host.db.prepare(
-      "select count(*) as n from sqlite_schema where name in ('hardware_samples','hardware_hourly') and rootpage>0",
+      "select count(*) as n from sqlite_schema where name like 'hardware\\_%' escape '\\' and rootpage>0",
     ).get()?.n);
-    assert.equal(emptyHardwareRoots, 2);
-    assert.equal(host.db.prepare("select count(*) as n from hardware_samples").get()?.n, 0);
-    assert.equal(host.db.prepare("select count(*) as n from hardware_hourly").get()?.n, 0);
+    assert.equal(emptyHardwareRoots, 11); // 7 tables and 4 indexes
+    for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
+      assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
+    assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows,cap_cut from hardware_meta").get() },
+      { raw_count: 0, raw_bytes: 0, hourly_rows: 0, cap_cut: 0 });
     const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);

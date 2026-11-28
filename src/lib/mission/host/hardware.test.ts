@@ -114,16 +114,19 @@ it("hardware ingest is opt-in, legacy compatible and revoked evidence becomes hi
     assert.equal(host.db.prepare("select count(*) as n from hardware_samples").get()?.n, 0);
     host.db.prepare("update collectors set last_heartbeat_at=null where id=?").run(id);
     grants.add(id);
-    assert.equal(
-      (await call("telemetry", "POST", { ...reading, collectedAt: "invented" }, token)).status,
-      400,
-    );
+    // An invalid hardware timestamp rejects the optional section only. Legacy telemetry is kept.
+    const invented = await call("telemetry", "POST", { ...reading, collectedAt: "invented" }, token);
+    assert.equal(invented.status, 200);
+    assert.deepEqual((await invented.json()).hardware, { stored: false, error: "hardware_time" });
+    assert.equal(host.db.prepare("select count(*) as n from hardware_samples").get()?.n, 0);
+    host.db.prepare("update collectors set last_heartbeat_at=null where id=?").run(id);
     assert.equal((await call("telemetry", "POST", reading, token)).status, 200);
     const view = () => call("hardware?device=" + id).then((res) => res.json());
     const current = await view();
     assert.equal(current.devices[0].latest.at, now);
     assert.equal(current.devices[0].state, "current");
-    assert.ok(current.devices[0].history.length);
+    assert.ok(current.devices[0].history.series.length);
+    assert.equal(current.devices[0].history.coverage.reports, 1);
     grants.delete(id);
     assert.equal((await view()).devices[0].state, "disabled");
     grants.add(id);

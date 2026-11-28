@@ -1,4 +1,4 @@
-import type { HardwareDevice, Reading } from "./hardware.ts";
+import type { HardwareDevice, HistoryView, Reading } from "./hardware.ts";
 
 export function hardwareDemo(now: number): HardwareDevice[] {
   const gib = 1024 ** 3;
@@ -51,16 +51,35 @@ export function hardwareDemo(now: number): HardwareDevice[] {
       state: "current",
       latest: recent[0]!,
       recent,
-      history: Array.from({ length: 12 }, (_, i) => ({
-        hour: Math.floor(at / 3600000) * 3600000 - i * 3600000,
-        resource: "cpu",
-        metric: "cpuUtil",
-        source,
-        boot: "abcdef0123456789",
-        n: 60,
-        mean: 30 + ((i * 13) % 60),
-        max: 75 + ((i * 3) % 23),
-      })),
+      history: demoHistory(at, source),
     };
   });
+}
+
+/** Synthetic 7 day history. Always rendered under a demonstration label. */
+function demoHistory(at: number, source: string): HistoryView {
+  const hour = 3_600_000;
+  const to = Math.floor(at / hour) * hour + hour;
+  const from = to - 7 * 24 * hour;
+  const points = Array.from({ length: 168 }, (_, i) => ({
+    t: from + i * hour,
+    n: 60,
+    mean: 30 + ((i * 13) % 60),
+    min: 12 + ((i * 7) % 20),
+    max: 75 + ((i * 3) % 23),
+  }));
+  return {
+    range: "7d",
+    from,
+    to,
+    bucketMs: hour,
+    retainedFrom: from,
+    retention: { days: 90, rowCap: false },
+    coverage: { expectedMs: to - from, coveredMs: to - from, ratio: 1, reports: 168 * 60, restarts: 0, bootChanges: 0, gaps: [] },
+    seriesTruncated: false,
+    series: [
+      { resource: "cpu", metric: "cpuUtil", source, epoch: 1, boot: "abcdef0123456789", missing: 0, points },
+    ],
+    events: [],
+  };
 }

@@ -16,9 +16,9 @@ import subprocess
 import sys
 import time
 
-from parsers import (NVIDIA_FIELDS, bounded_number, counter_rate, hardware_envelope, hardware_row, opaque_id,
-                     parse_nvidia_smi, parse_nvidia_hardware)
-from transport import run_collector
+from parsers import (NVIDIA_FIELDS, bounded_number, counter_rate, hardware_envelope, hardware_row, identity_token,
+                     local_salt, opaque_id, parse_nvidia_smi, parse_nvidia_hardware)
+from transport import Collection, Deadline, run_collector
 
 
 def _powershell(script: str) -> str | None:
@@ -185,7 +185,8 @@ def collect() -> dict:
     }
 
 
-# Query only fixed native classes. All mappings and identifiers stay local.
+# Query only fixed native classes. All mappings and identifiers stay local. Lists select one more row
+# than the contract keeps so that overflow is detected and reported instead of silently dropped.
 HARDWARE_QUERY = r"""
 $ErrorActionPreference='Stop'
 $result=@{}
@@ -194,12 +195,12 @@ $result.boot=[string]$os.LastBootUpTime.ToUniversalTime().Ticks
 $result.uptime=([DateTime]::UtcNow-$os.LastBootUpTime.ToUniversalTime()).TotalSeconds
 $result.ramTotal=$os.TotalVisibleMemorySize
 $result.ramAvailable=$os.FreePhysicalMemory} catch {$result.osError=[string]$_.CategoryInfo.Category}
-try {$result.cpu=@(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor | Select-Object -First 65 Name,PercentProcessorTime)
+try {$result.cpu=@(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor | Select-Object -First 66 Name,PercentProcessorTime)
 $result.clock=(Get-CimInstance Win32_Processor | Select-Object -First 1).CurrentClockSpeed} catch {$result.cpuError=[string]$_.CategoryInfo.Category}
 try {$result.mem=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory | Select-Object PagesInputPersec,PagesOutputPersec,PercentCommittedBytesInUse} catch {}
-try {$result.volumes=@(Get-CimInstance Win32_LogicalDisk | Where-Object {$_.DriveType -in 2,3,4} | Select-Object -First 16 DeviceID,DriveType,Size,FreeSpace)} catch {}
-try {$result.io=@(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Select-Object -First 13 Name,DiskReadBytesPersec,DiskWriteBytesPersec)} catch {}
-try {$result.network=@(Get-NetAdapterStatistics | Select-Object -First 32 Name,ReceivedBytes,SentBytes)} catch {}
+try {$result.volumes=@(Get-CimInstance Win32_LogicalDisk | Where-Object {$_.DriveType -in 2,3,4} | Select-Object -First 17 DeviceID,DriveType,Size,FreeSpace,VolumeSerialNumber,FileSystem)} catch {}
+try {$result.io=@(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Select-Object -First 14 Name,DiskReadBytesPersec,DiskWriteBytesPersec)} catch {}
+try {$result.dfp=@(Get-CimInstance Win32_DiskDrive | Select-Object -First 13 Index,Size,PNPDeviceID)} catch {}
 if (__WORKLOAD__) {
 try {
 $result.engines=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine |
@@ -210,23 +211,35 @@ if($ids.Count -gt 0){$result.processes=@(Get-Process -Id $ids -ErrorAction Silen
 }
 try {$result.power=[string](Get-CimInstance Win32_Battery | Select-Object -First 1 -ExpandProperty BatteryStatus)} catch {}
 if (__INVENTORY__ -or ($result.boot -and $result.boot -ne '__LAST_BOOT__')) {
-try {$result.drives=@(Get-CimInstance Win32_DiskDrive | Select-Object -First 12 Index,Size,InterfaceType)} catch {}
-try {$result.video=@(Get-CimInstance Win32_VideoController | Select-Object -First 8 -ExpandProperty AdapterCompatibility)} catch {}
+__INVENTORY_BODY__
 }
 $result | ConvertTo-Json -Depth 4 -Compress
 """
+# Serial numbers are read here only to be hashed locally with a private salt. They are never sent.
+INVENTORY_BODY = r"""try {$result.drives=@(Get-CimInstance Win32_DiskDrive | Select-Object -First 13 Index,Size,InterfaceType,SerialNumber,Model,PNPDeviceID)} catch {}
+try {$result.video=@(Get-CimInstance Win32_VideoController | Select-Object -First 8 -ExpandProperty AdapterCompatibility)} catch {}"""
+INVENTORY_QUERY = "$ErrorActionPreference='Stop'\n$result=@{}\n" + INVENTORY_BODY + "\n$result | ConvertTo-Json -Depth 4 -Compress\n"
 
 
 def windows_read(argv, timeout, maximum=65536):
-    """Bounded output without exposing stderr or native error strings."""
+    """Bounded output without exposing stderr or native error strings.
+
+    Returns (text, state). The state is measured, unavailable, permission_denied, or timeout. A child
+    that outlives `timeout` is killed and reaped, so one slow native query cannot extend the cycle.
+    """
     import tempfile
     with tempfile.TemporaryFile() as output:
         try:
             with subprocess.Popen(argv, stdout=output, stderr=subprocess.DEVNULL, shell=False) as child:
                 deadline = time.monotonic() + timeout
                 while child.poll() is None:
-                    if time.monotonic() >= deadline or output.seek(0, 2) > maximum:
+                    if time.monotonic() >= deadline:
                         child.kill()
+                        child.wait()
+                        return None, "timeout"
+                    if output.seek(0, 2) > maximum:
+                        child.kill()
+                        child.wait()
                         return None, "unavailable"
                     time.sleep(0.015)
                 if child.returncode:
@@ -240,8 +253,18 @@ def windows_read(argv, timeout, maximum=65536):
             return None, "unavailable"
 
 
-_inventory = {"at": float("-inf"), "boot": None}
-_network_sample = {"at":None,"boot":None,"values":{}}
+_inventory = {"at": float("-inf"), "boot": None, "fp": None}
+_native = {"seconds": 0.0}
+_salt_cache = {}
+RUN_ID = opaque_id(__import__("uuid").uuid4())
+
+
+def _salt():
+    """Private identity salt. None means identities fall back to slot position and are labelled so."""
+    if "salt" not in _salt_cache:
+        directory = Path(os.environ.get("MC_COLLECTOR_CONFIG", "collector.json")).resolve().parent
+        _salt_cache["salt"] = local_salt(directory)
+    return _salt_cache["salt"]
 
 
 def workload_mapping(raw):
@@ -273,17 +296,67 @@ def workload_classification(engines, processes, mapping):
     return "ai" if "ai" in categories else "game" if "game" in categories else "other" if "other" in categories else None
 
 
-def collect_hardware():
+def fingerprint(rows):
+    """Local-only digest input for change detection. PNPDeviceID can embed a serial, so it never leaves here."""
+    return sorted((int(row.get("Index")), int(row.get("Size") or 0), str(row.get("PNPDeviceID") or ""))
+                  for row in rows if isinstance(row, dict) and isinstance(row.get("Index"), int))
+
+
+def drive_identity(drive, salt):
+    """(resource id, basis) for one physical drive without exposing the serial number."""
+    index = bounded_number(drive.get("Index"), 9999)
+    serial = str(drive.get("SerialNumber") or "").strip()
+    model = str(drive.get("Model") or "").strip()[:80]
+    if salt is not None and serial:
+        return "drive-" + identity_token(salt, "drive", serial, model), "hardware"
+    if salt is not None:
+        return "drive-" + identity_token(salt, "drive-slot", index, model, drive.get("Size"), drive.get("InterfaceType")), "slot"
+    return "drive-" + opaque_id(index), "slot"
+
+
+def volume_identity(volume, salt, taken):
+    """(resource id, basis). A drive letter alone is not an identity: letters are reused after remapping."""
+    letter = volume.get("DeviceID")
+    serial = str(volume.get("VolumeSerialNumber") or "").strip()
+    if salt is not None and serial:
+        resource = "volume-" + identity_token(salt, "volume", serial, volume.get("FileSystem") or "")
+        if resource not in taken:
+            return resource, "hardware"
+    if salt is not None:
+        return "volume-" + identity_token(salt, "volume-slot", letter, volume.get("Size")), "slot"
+    return "volume-" + opaque_id(letter), "slot"
+
+
+def collect_hardware(deadline=None):
+    """One bounded hardware cycle. Returns the hardware envelope only; legacy telemetry is separate."""
+    deadline = deadline or Deadline()
+    collection = Collection(deadline)
     started = time.monotonic()
+    salt = _salt()
+    identities = {}
     root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    powershell = str(root / "WindowsPowerShell/v1.0/powershell.exe")
     inventory_due = started - _inventory["at"] >= 21600
     old_boot = str(_inventory["boot"] or "")
     mapping = workload_mapping(os.environ.get("MC_HARDWARE_WORKLOADS",""))
-    text, native_state = windows_read(
-        [str(root / "WindowsPowerShell/v1.0/powershell.exe"), "-NoProfile", "-NonInteractive",
-         "-Command", HARDWARE_QUERY.replace("__INVENTORY__", "$true" if inventory_due else "$false")
-          .replace("__LAST_BOOT__", old_boot if old_boot.isascii() and old_boot.isdigit() else "")
-          .replace("__WORKLOAD__", "$true" if mapping else "$false")], 4)
+    # WDDM engine enumeration is the most expensive optional probe. A slow previous cycle drops it.
+    workload = bool(mapping) and _native["seconds"] < 3.0
+    if mapping and not workload:
+        collection.skip("workload", "deadline")
+    script = (HARDWARE_QUERY.replace("__INVENTORY_BODY__", INVENTORY_BODY)
+              .replace("__INVENTORY__", "$true" if inventory_due else "$false")
+              .replace("__LAST_BOOT__", old_boot if old_boot.isascii() and old_boot.isdigit() else "")
+              .replace("__WORKLOAD__", "$true" if workload else "$false"))
+    allowance = deadline.slice(4)
+    if allowance is None:
+        text, native_state = None, "timeout"
+        collection.skip("cpu", "deadline")
+    else:
+        native_started = time.monotonic()
+        text, native_state = windows_read([powershell, "-NoProfile", "-NonInteractive", "-Command", script], allowance)
+        _native["seconds"] = time.monotonic() - native_started
+    if native_state == "timeout":
+        collection.timeout("cpu", "memory", "storage", "power")
     try:
         data = json.loads(text or "{}")
         if not isinstance(data, dict):
@@ -292,26 +365,52 @@ def collect_hardware():
         data = {}
     boot = data.get("boot")
     if boot != _inventory["boot"]:
-        _inventory.clear()
-        _inventory.update(at=float("-inf"),boot=boot)
+        _inventory.update(at=float("-inf"), boot=boot, fp=None, drives=None, video=None)
     if "drives" in data or "video" in data:
-        _inventory.update(at=started,drives=data.get("drives"),video=data.get("video"))
+        _inventory.update(at=started, drives=data.get("drives"), video=data.get("video"),
+                          fp=fingerprint(data["drives"]) if isinstance(data.get("drives"), list) else None)
+    # Physical drives can be swapped or remapped between six-hourly inventories. A cheap fingerprint is
+    # read every cycle, and a change forces an immediate inventory so a cached index never names the wrong disk.
+    observed = fingerprint(data["dfp"]) if isinstance(data.get("dfp"), list) else None
+    drives_trusted = True
+    if observed is not None and _inventory.get("fp") != observed and "drives" not in data:
+        slot = deadline.slice(3, minimum=1.0)
+        refreshed = None
+        if slot is not None:
+            raw, state = windows_read([powershell, "-NoProfile", "-NonInteractive", "-Command", INVENTORY_QUERY], slot)
+            if state == "timeout":
+                collection.timeout("inventory")
+            try:
+                refreshed = json.loads(raw or "{}") if raw else None
+            except ValueError:
+                refreshed = None
+        else:
+            collection.skip("inventory", "deadline")
+        if isinstance(refreshed, dict) and isinstance(refreshed.get("drives"), list):
+            _inventory.update(at=started, drives=refreshed["drives"], video=refreshed.get("video", _inventory.get("video")),
+                              fp=fingerprint(refreshed["drives"]))
+        else:
+            drives_trusted = False  # Attribution to a physical drive is unknown this cycle.
     rows = []
 
     def add(metric, value=None, resource="system", source="windows_cim", missing=None):
         rows.append(hardware_row(metric, resource, source, value,
                                  missing or ("permission_denied" if native_state == "permission_denied" else "unavailable")))
 
-    def objects(key, limit):
+    def objects(key, limit, label=None):
         values = data.get(key)
-        return [row for row in values[:limit] if isinstance(row, dict)] if isinstance(values, list) else []
+        if not isinstance(values, list):
+            return []
+        if len(values) > limit and label:
+            collection.truncate(label)
+        return [row for row in values[:limit] if isinstance(row, dict)]
 
     def scaled(value, multiplier):
         number = bounded_number(value, (2**53 - 1) / multiplier)
         return number * multiplier if number is not None else None
 
     cpu = None
-    for counters in objects("cpu",65):
+    for counters in objects("cpu", 65, "cores"):
         name = str(counters.get("Name"))
         value = bounded_number(counters.get("PercentProcessorTime"),100)
         if name == "_Total":
@@ -328,7 +427,7 @@ def collect_hardware():
     power = {"1":"battery","2":"ac","3":"charged","6":"charging","7":"charging",
              "8":"charging","9":"charging"}.get(str(data.get("power")))
     add("power",power)
-    add("workload",workload_classification(objects("engines",128),objects("processes",128),mapping),
+    add("workload",workload_classification(objects("engines",128),objects("processes",128),mapping) if workload else None,
         source="windows_counters",missing="unsupported" if not mapping else "unavailable")
     total, available = (scaled(data.get(key),1024) for key in ("ramTotal","ramAvailable"))
     if total is not None and available is not None and available > total:
@@ -343,12 +442,14 @@ def collect_hardware():
     read, write = (bounded_number(memory.get(key)) for key in ("PagesInputPersec","PagesOutputPersec"))
     add("paging",read+write if read is not None and write is not None else None,source="windows_counters")
 
-    storage = []
-    for volume in objects("volumes",16):
-        identity = volume.get("DeviceID")
-        if not isinstance(identity,str) or len(identity) != 2 or identity[1] != ":":
+    taken = set()
+    for volume in objects("volumes", 16, "volumes"):
+        letter = volume.get("DeviceID")
+        if not isinstance(letter,str) or len(letter) != 2 or letter[1] != ":":
             continue
-        resource = "volume-" + opaque_id(identity)
+        resource, basis = volume_identity(volume, salt, taken)
+        taken.add(resource)
+        identities[resource] = basis
         size, free = (bounded_number(volume.get(key)) for key in ("Size","FreeSpace"))
         if size is not None and free is not None and free > size:
             free = None
@@ -356,66 +457,63 @@ def collect_hardware():
         add("diskFree",free,resource)
         classification = {"2":"removable","4":"network"}.get(str(volume.get("DriveType")),"unknown")
         add("storageClass",classification,resource)
-        if volume.get("DriveType") == 3 and size is not None and free is not None:
-            storage.append({"mount":identity,"totalBytes":size,"usedBytes":size-free})
     disk_io = {}
-    for item in objects("io",13):
+    for item in objects("io", 13, "drives"):
         name = str(item.get("Name")).split(maxsplit=1)
         if name and name[0].isascii() and name[0].isdigit():
             disk_io[int(name[0])] = item
-    data["drives"] = _inventory.get("drives")
-    for drive in objects("drives",12):
+    drives = _inventory.get("drives")
+    for drive in ([row for row in drives[:12] if isinstance(row, dict)] if isinstance(drives, list) and drives_trusted else []):
         index = bounded_number(drive.get("Index"),9999)
         if index is None:
             continue
-        resource = "drive-" + opaque_id(index)
+        resource, basis = drive_identity(drive, salt)
+        identities[resource] = basis
         add("diskTotal",bounded_number(drive.get("Size")),resource)
         add("storageClass","removable" if drive.get("InterfaceType") == "USB" else "unknown",resource)
         for metric in ("diskTemp","diskHealth"):
             add(metric,resource=resource,missing="unsupported")
         for metric,field in (("diskRead","DiskReadBytesPersec"),("diskWrite","DiskWriteBytesPersec")):
-            add(metric,bounded_number(disk_io.get(index,{}).get(field)),resource,"windows_counters")
+            add(metric,bounded_number(disk_io.get(int(index),{}).get(field)),resource,"windows_counters")
+    if isinstance(drives, list) and len(drives) > 12:
+        collection.truncate("drives")
+    if not drives_trusted:
+        collection.skip("storage", "cached")
 
     video = _inventory.get("video")
     no_nvidia = isinstance(video,list) and bool(video) and all(isinstance(item,str) for item in video) and not any(
         "nvidia" in item.lower() for item in video)
     gpu_rows = []
+    gpu_state = "unavailable"
+    notes = set()
     if not no_nvidia:
-        gpu_text, gpu_state = windows_read([str(root / "nvidia-smi.exe"),
-            "--query-gpu=" + ",".join(field for field,_ in NVIDIA_FIELDS), "--format=csv,noheader,nounits"], 3)
-        gpu_rows = parse_nvidia_hardware(gpu_text)
-        if not gpu_rows:
-            basic, _ = windows_read([str(root / "nvidia-smi.exe"),
-                "--query-gpu=" + ",".join(field for field,_ in NVIDIA_FIELDS[:8]), "--format=csv,noheader,nounits"],
-                max(0,min(2,7.6-(time.monotonic()-started))))
-            if basic:
-                gpu_rows = parse_nvidia_hardware("\n".join(line + ", N/A, N/A, N/A, N/A" for line in basic.splitlines()))
+        allowance = deadline.slice(3)
+        if allowance is None:
+            collection.skip("gpu", "deadline")
+            gpu_state = "unavailable"
+        else:
+            gpu_text, gpu_state = windows_read([str(root / "nvidia-smi.exe"),
+                "--query-gpu=" + ",".join(field for field,_ in NVIDIA_FIELDS), "--format=csv,noheader,nounits"], allowance)
+            if gpu_state == "timeout":
+                collection.timeout("gpu")
+            gpu_rows = parse_nvidia_hardware(gpu_text, salt, identities, notes)
+            fallback = deadline.slice(2, minimum=0.5) if not gpu_rows and gpu_state != "timeout" else None
+            if fallback is not None:
+                basic, _ = windows_read([str(root / "nvidia-smi.exe"),
+                    "--query-gpu=" + ",".join(field for field,_ in NVIDIA_FIELDS[:9]), "--format=csv,noheader,nounits"],
+                    fallback)
+                if basic:
+                    gpu_rows = parse_nvidia_hardware("\n".join(line + ", N/A, N/A, N/A, N/A" for line in basic.splitlines()),
+                                                     salt, identities, notes)
+    for note in notes:
+        collection.truncate(note)
     if not gpu_rows:
-        add("gpuUtil",resource="gpu-0",source="nvidia_smi",missing="unsupported" if no_nvidia else gpu_state)
-    rates = {"rxBytesPerSec":None,"txBytesPerSec":None}
-    adapters = {}
-    for item in objects("network",32):
-        name = item.get("Name")
-        rx,tx = (bounded_number(item.get(field)) for field in ("ReceivedBytes","SentBytes"))
-        if isinstance(name,str) and rx is not None and tx is not None:
-            adapters[name] = (rx,tx)
-    previous = _network_sample["values"]
-    if boot and boot == _network_sample["boot"] and adapters and adapters.keys() == previous.keys():
-        for i,key in enumerate(rates):
-            parts = [counter_rate(previous[name][i],row[i],started-_network_sample["at"]) for name,row in adapters.items()]
-            if all(part is not None for part in parts):
-                rates[key] = sum(parts)
-    _network_sample.update(at=started,boot=boot,values=adapters)
+        add("gpuUtil",resource="gpu-0",source="nvidia_smi",
+            missing="unsupported" if no_nvidia else "unavailable" if gpu_state in ("timeout", "unavailable") else gpu_state)
     priority = [row for row in rows if not row["resource"].startswith("cpu-")]
     cores = [row for row in rows if row["resource"].startswith("cpu-")]
     rows = [*gpu_rows,*priority,*cores]
-    first_gpu = {row["metric"]:row["value"] for row in gpu_rows if row["resource"] == gpu_rows[0]["resource"]}
-    return {"collectedAt":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"cpu":{"percent":cpu,"tempC":None},
-            "memory":{"totalBytes":total,"usedBytes":total-available if total is not None and available is not None else None},
-            "storage":storage,"network":rates,"uptimeSec":uptime,"gpu":({"name":first_gpu.get("gpuModel"),"tempC":first_gpu.get("gpuTemp"),
-              "vramUsedBytes":first_gpu.get("vramUsed"),"vramTotalBytes":first_gpu.get("vramTotal"),
-              "utilPercent":first_gpu.get("gpuUtil"),"powerW":first_gpu.get("gpuPower"),"source":"nvidia-smi"} if first_gpu else None),
-            "errors":[],"hardware":hardware_envelope(rows,data.get("boot"),time.monotonic()-started)}
+    return hardware_envelope(rows, data.get("boot"), time.monotonic() - started, collection.report(), RUN_ID, identities)
 
 
 def main() -> int:

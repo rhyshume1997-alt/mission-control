@@ -1,4 +1,11 @@
-import { metrics, type HardwareDevice, type Reading, type hardwareQuestions } from "./hardware.ts";
+import {
+  metrics,
+  type HardwareDevice,
+  type HistorySeries,
+  type Observation,
+  type Reading,
+  type hardwareQuestions,
+} from "./hardware.ts";
 
 type Question = keyof typeof hardwareQuestions;
 export type Workload = {
@@ -22,13 +29,91 @@ export const displayReading = (row: Reading) =>
         : `${row.value.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${metrics[row.metric]}`
     : (row.value ?? row.state.replaceAll("_", " "));
 
+/** Freshness is judged at question time from the reported cadence, not only when the snapshot was fetched. */
+export function currentObservation(device: HardwareDevice, now: number): Observation | null {
+  const latest = device.latest;
+  if (device.state !== "current" || !latest) return null;
+  const cadence = (latest.sample.cadenceSec ?? 60) * 1000;
+  return now - latest.at <= Math.max(180_000, cadence * 3) ? latest : null;
+}
+
+const percent = (value: number) => `${value.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
+
+/**
+ * Sustained CPU evidence over one comparable window. The window ends at the newest observation and
+ * walks back while every sample shares the boot, collector run and source, utilisation stays at or
+ * above the threshold, and no gap exceeds 2.5 reporting intervals. Coverage is reports received over
+ * the span, so missed reports lower it. A reboot, restart or gap resets the window.
+ */
+export function sustainedCpu(device: HardwareDevice, latest: Observation, threshold = 85) {
+  const cadence = (latest.sample.cadenceSec ?? 60) * 1000;
+  const first = latest.sample.readings.find(
+    (row) => row.metric === "cpuUtil" && row.resource === "cpu" && typeof row.value === "number",
+  );
+  const run: Citation[] = [];
+  let spanStart = latest.at;
+  let newer = latest;
+  let reason: string | null = null;
+  if (!first || !latest.sample.boot) reason = "boot identity or utilisation is unavailable";
+  else
+    for (const sample of device.recent) {
+      const row = sample.sample.readings.find(
+        (entry) => entry.metric === "cpuUtil" && entry.resource === "cpu" && typeof entry.value === "number",
+      );
+      if (sample.at > newer.at) continue;
+      if (sample.sample.boot !== latest.sample.boot) reason = "the device restarted inside the window";
+      else if (sample.sample.run !== undefined && latest.sample.run !== undefined && sample.sample.run !== latest.sample.run)
+        reason = "the collector restarted inside the window";
+      else if (newer.at - sample.at > 2.5 * cadence) reason = "a reporting gap interrupts the window";
+      else if (!row || row.source !== first.source) reason = "utilisation is missing or from another source";
+      else if (Number(row.value) < threshold) reason = `utilisation fell below ${threshold}%`;
+      if (reason) break;
+      run.push({ at: sample.at, label: `cpu · cpuUtil · ${percent(Number(row!.value))} · ${row!.source}` });
+      spanStart = sample.at;
+      newer = sample;
+    }
+  const span = latest.at - spanStart;
+  const coverage = run.length ? Math.min(1, (run.length * cadence) / (span + cadence)) : 0;
+  const sustained = !reason && span >= 600_000 && coverage >= 0.8;
+  return { sustained, span, coverage, samples: run.length, reason, run };
+}
+
+/** Memory readings keep their source semantics. They are never merged into one "memory usage" number. */
+function memoryContext(rows: Reading[]) {
+  const number = (metric: Reading["metric"], resource = "system") =>
+    rows.find((row) => row.metric === metric && row.resource === resource && typeof row.value === "number");
+  const parts: string[] = [];
+  const available = number("ramAvailable");
+  const total = number("ramTotal");
+  if (available)
+    parts.push(
+      `physical RAM available is ${displayReading(available)}${total ? ` of ${displayReading(total)}` : ""}`,
+    );
+  const pressure = number("memoryPressure");
+  if (pressure?.source === "windows_counters")
+    parts.push(
+      `Windows committed memory in use is ${percent(Number(pressure.value))} of the commit limit, which is a commit charge and not physical RAM utilisation`,
+    );
+  else if (pressure?.source === "procfs")
+    parts.push(
+      `Linux memory pressure (PSI) shows tasks stalled on memory for ${percent(Number(pressure.value))} of the last 10 seconds, which is stall time and not RAM utilisation`,
+    );
+  const paging = number("paging");
+  if (paging)
+    parts.push(
+      `paging is ${displayReading(paging)}${paging.source === "windows_counters" ? " (Windows hard paging can include file-backed reads)" : " (Linux swap-in and swap-out pages)"}`,
+    );
+  return { parts, rows: [available, total, pressure, paging].filter((row): row is Reading => !!row) };
+}
+
 export function explainHardware(
   device: HardwareDevice,
   question: Question,
   workload?: Workload,
   candidates: HardwareDevice[] = [],
+  now: number = Date.now(),
 ) {
-  const fresh = device.state === "current" ? device.latest : null;
+  const fresh = currentObservation(device, now);
   const readings = fresh?.sample.readings ?? [];
   const answer = (
     observation: string,
@@ -74,7 +159,7 @@ export function explainHardware(
     const notes: string[] = [],
       evidence: Citation[] = [];
     for (const candidate of candidates) {
-      const latest = candidate.state === "current" ? candidate.latest : null;
+      const latest = currentObservation(candidate, now);
       if (!latest) continue;
       const rows = latest.sample.readings;
       const ram = get("ramAvailable", "system", rows);
@@ -153,7 +238,8 @@ export function explainHardware(
               ({ total, used }) =>
                 `${total.resource} has ${((Number(total.value) - Number(used.value)) / gib).toFixed(2)} GiB free dedicated VRAM, derived from the same sample.`,
             )
-            .join(" "),
+            .join(" ") +
+            " Free dedicated VRAM alone does not establish that a model will run: weights, context, runtime overhead and other workloads also need memory.",
           pairs.flatMap(({ total, used }) => [cite(total), cite(used)]),
         )
       : answer("Dedicated VRAM capacity or usage is unavailable.");
@@ -209,26 +295,30 @@ export function explainHardware(
       warnings.push("Observed available physical RAM is at or below 10% of capacity.");
     }
     const used = get("ramUsed");
-    const peaks = device.history.filter(
-      (row) =>
-        used &&
-        row.metric === "ramUsed" &&
-        row.source === used.source &&
-        row.boot === fresh.sample.boot,
+    const peaks: HistorySeries[] = (device.history?.series ?? []).filter(
+      (row) => used && row.metric === "ramUsed" && row.source === used.source && row.boot === fresh.sample.boot,
     );
-    const peak = peaks.reduce<(typeof peaks)[number] | undefined>(
-      (max, row) => (!max || row.max > max.max ? row : max),
-      undefined,
-    );
+    // Only the newest identity epoch is comparable with the current sample.
+    const comparable = peaks.filter((row) => row.epoch === Math.max(...peaks.map((entry) => entry.epoch)));
+    const peak = comparable
+      .flatMap((row) => row.points.map((point) => ({ ...point, source: row.source })))
+      .reduce<{ t: number; max: number; n: number; source: string } | undefined>(
+        (max, row) => (!max || row.max > max.max ? row : max),
+        undefined,
+      );
     if (peak) {
+      const coverage = device.history?.coverage.ratio;
       warnings.push(
-        `Historical sampled RAM peak in retained comparable buckets was ${(peak.max / gib).toFixed(2)} GiB.`,
+        `Historical sampled RAM peak in retained comparable buckets was ${(peak.max / gib).toFixed(2)} GiB` +
+          (coverage === null || coverage === undefined ? "." : ` (${percent(coverage * 100)} of the ${device.history!.range} window was covered).`),
       );
       history.push({
-        at: peak.hour,
+        at: peak.t,
         label: `Hourly RAM peak · ${(peak.max / gib).toFixed(2)} GiB · ${peak.n} samples · ${peak.source}`,
       });
     }
+    const context = memoryContext(readings);
+    if (context.parts.length) warnings.push(`In the current sample ${context.parts.join("; ")}.`);
     for (const free of rows.filter((row) => row.metric === "diskFree")) {
       const capacity = get("diskTotal", free.resource);
       if (
@@ -245,40 +335,76 @@ export function explainHardware(
     );
   }
   const cpu = get("cpuUtil", "cpu");
-  const run = [];
-  let newer = fresh.at;
-  for (const sample of device.recent) {
-    if (
-      !cpu ||
-      !fresh.sample.boot ||
-      sample.sample.boot !== fresh.sample.boot ||
-      newer - sample.at > 90_000
-    )
-      break;
-    const row = get("cpuUtil", "cpu", sample.sample.readings);
-    if (!row || row.source !== cpu.source || Number(row.value) < 85) break;
-    run.push(cite(row, sample.at));
-    newer = sample.at;
-  }
-  const sustained = run.length >= 9 && fresh.at - newer >= 600_000;
-  if (question === "upgrade")
-    return sustained
-      ? answer(
-          "The comparable samples show sustained CPU load. Confirm that it repeats with the specific workload and investigate other resources before considering an upgrade.",
-          [run[0]!, run.at(-1)!],
-        )
-      : answer(
-          "There is insufficient comparable evidence to recommend a hardware purchase.",
-          cpu ? [cite(cpu)] : [],
-        );
-  return sustained
-    ? answer(
-        "CPU utilisation was sustained at or above 85% in the sampled window.",
-        [run[0]!, run.at(-1)!],
-        "CPU contention is a possible cause. Compare the affected workload with memory pressure, paging and storage activity.",
-      )
-    : answer(
-        "The available readings do not establish a sustained bottleneck.",
+  const episode = sustainedCpu(device, fresh);
+  const context = memoryContext(readings);
+  const gpu = readings.filter(
+    (row) => row.metric === "gpuUtil" && typeof row.value === "number",
+  );
+  const io = readings.filter(
+    (row) => ["diskRead", "diskWrite"].includes(row.metric) && typeof row.value === "number",
+  );
+  const cores = readings.filter(
+    (row) => row.metric === "cpuUtil" && /^cpu-\d+$/.test(row.resource) && typeof row.value === "number",
+  );
+  const saturated = cores.filter((row) => Number(row.value) >= 85);
+  const gaps = [
+    !gpu.length && "GPU activity",
+    !io.length && "storage activity",
+    !context.parts.length && "memory pressure",
+    !cores.length && "per-processor utilisation",
+  ].filter(Boolean);
+  const siblings = [
+    cores.length ? `${saturated.length} of ${cores.length} logical processors were at or above 85% in the latest sample` : null,
+    gpu.length ? `GPU utilisation was ${gpu.map((row) => percent(Number(row.value))).join(", ")}` : null,
+    io.length ? `storage activity was recorded on ${new Set(io.map((row) => row.resource)).size} drive(s)` : null,
+    ...context.parts,
+  ].filter(Boolean);
+  const evidence = [
+    ...(cpu ? [cite(cpu)] : []),
+    ...[...gpu, ...io.slice(0, 4), ...context.rows].map((row) => cite(row)),
+  ];
+  const span = `${Math.round(episode.span / 60_000)} minutes with ${percent(episode.coverage * 100)} report coverage`;
+  if (question === "upgrade") {
+    if (!episode.sustained)
+      return answer(
+        "There is insufficient comparable evidence to recommend a hardware purchase. A single busy moment, or a window interrupted by a restart or gap, does not establish a bottleneck.",
         cpu ? [cite(cpu)] : [],
       );
+    // Repeatability: several well covered hourly buckets at high mean utilisation on at least two days.
+    const buckets = (device.history?.series ?? [])
+      .filter((row) => row.metric === "cpuUtil" && row.resource === "cpu" && row.source === cpu?.source)
+      .flatMap((row) => row.points)
+      .filter((point) => point.mean >= 85 && point.n >= 30);
+    const days = new Set(buckets.map((point) => Math.floor(point.t / 86_400_000)));
+    if (buckets.length < 3 || days.size < 2)
+      return answer(
+        `Processor load was sustained for ${span}, but retained history does not show it repeating (${buckets.length} well covered hours at or above 85% on ${days.size} day(s) in the retained window). One episode is not evidence for a purchase. Record whether it recurs with the same workload.`,
+        [run0(episode), run1(episode)].filter((entry): entry is Citation => !!entry),
+      );
+    return answer(
+      `Processor load was sustained for ${span} and recurred in ${buckets.length} retained hours across ${days.size} days. Processor capacity is a candidate resource class only if the same workload is the cause, which these readings cannot confirm. ${
+        gaps.length ? `Evidence is missing for ${gaps.join(", ")}, so those alternatives are not rejected. ` : ""
+      }Storage latency and the workload's own scaling are not collected. Compatibility of any replacement (socket, cooling, firmware, power) must be checked before any purchase decision.`,
+      [run0(episode), run1(episode)].filter((entry): entry is Citation => !!entry),
+    );
+  }
+  return episode.sustained
+    ? answer(
+        `CPU utilisation was sustained at or above 85% for ${span}, measured at the reported cadence in one boot and collector run. ${
+          siblings.length ? `In the same sample: ${siblings.join("; ")}. ` : ""
+        }${gaps.length ? `Not measured or unavailable: ${gaps.join(", ")}. ` : ""}`,
+        [run0(episode), run1(episode), ...evidence].filter((entry): entry is Citation => !!entry),
+        "CPU contention is a possible cause. A busy resource alone does not establish why an application is slow; compare the affected workload with memory pressure, paging and storage activity.",
+      )
+    : answer(
+        `The available readings do not establish a sustained bottleneck${
+          episode.reason ? ` (${episode.reason})` : ""
+        }. ${siblings.length ? `Latest sample: ${siblings.join("; ")}. ` : ""}${
+          gaps.length ? `Not measured or unavailable: ${gaps.join(", ")}.` : ""
+        }`,
+        evidence,
+      );
 }
+
+const run0 = (episode: ReturnType<typeof sustainedCpu>) => episode.run[0];
+const run1 = (episode: ReturnType<typeof sustainedCpu>) => (episode.run.length > 1 ? episode.run.at(-1) : undefined);

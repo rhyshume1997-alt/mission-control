@@ -12,6 +12,9 @@ export type HostConfig = {
   platformSimulation?: boolean;
   networkLive?: boolean;
   hardwareGrants?: ReadonlySet<string>;
+  /** Test and replay hooks only. Production leaves both unset. */
+  hardwareLimits?: Partial<import("./hardware.ts").HardwareLimits>;
+  now?: () => number;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {

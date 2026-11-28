@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 
-const MIGRATIONS: { name: string; sql: string }[] = [
+export const MIGRATIONS: { name: string; sql: string }[] = [
   {
     name: "0001_init.sql",
     sql: `
@@ -221,6 +221,60 @@ const MIGRATIONS: { name: string; sql: string }[] = [
         total real not null, maximum real not null,
         primary key(collector,resource,metric,source,boot,hour)
       ) strict, without rowid;
+    `,
+  },
+  {
+    // Additive over 0005. Rows written by the draft schema are kept under identity epoch 0, which
+    // means "continuity unverified", and are never compared with later epochs.
+    name: "0006_hardware_epochs.sql",
+    sql: `
+      alter table hardware_samples add column size integer not null default 0;
+      update hardware_samples set size = length(cast(payload as blob)) + 128;
+      create index hardware_samples_collector_at on hardware_samples(collector, at desc);
+      create index hardware_samples_at on hardware_samples(at);
+
+      create table hardware_rollup (
+        collector text not null references collectors(id), resource text not null, metric text not null,
+        source text not null, epoch integer not null, boot text not null, hour integer not null,
+        n integer not null, missing integer not null,
+        total real not null, minimum real, maximum real not null,
+        primary key(collector,resource,metric,source,epoch,boot,hour)
+      ) strict, without rowid;
+      insert into hardware_rollup
+        select collector,resource,metric,source,0,boot,hour,n,0,total,null,maximum from hardware_hourly;
+      drop table hardware_hourly;
+      alter table hardware_rollup rename to hardware_hourly;
+      create index hardware_hourly_query on hardware_hourly(collector, metric, hour);
+
+      create table hardware_state (
+        collector text primary key references collectors(id), at integer not null, received integer not null,
+        boot text not null, run text not null, cadence integer not null
+      ) strict, without rowid;
+      create table hardware_buckets (
+        collector text not null references collectors(id), hour integer not null,
+        samples integer not null, covered integer not null, gaps integer not null,
+        restarts integer not null, boots integer not null,
+        primary key(collector,hour)
+      ) strict, without rowid;
+      create table hardware_epochs (
+        collector text not null references collectors(id), resource text not null, epoch integer not null,
+        basis text not null, capacity integer, started integer not null,
+        primary key(collector,resource,epoch)
+      ) strict, without rowid;
+      create table hardware_events (
+        collector text not null references collectors(id), at integer not null, kind text not null,
+        resource text not null, until integer not null, epoch integer not null,
+        primary key(collector,at,kind,resource)
+      ) strict, without rowid;
+      create index hardware_events_at on hardware_events(at);
+      create table hardware_meta (
+        id integer primary key check (id = 1), raw_count integer not null, raw_bytes integer not null,
+        hourly_rows integer not null, maintained integer not null, cap_cut integer not null default 0
+      ) strict;
+      insert into hardware_meta
+        select 1, (select count(*) from hardware_samples),
+               (select coalesce(sum(size),0) from hardware_samples),
+               (select count(*) from hardware_hourly), 0, 0;
     `,
   },
 ];

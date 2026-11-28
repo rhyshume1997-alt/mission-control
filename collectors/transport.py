@@ -6,6 +6,7 @@ import errno
 from contextlib import contextmanager
 from pathlib import Path
 import json
+import math
 import os
 import sys
 import time
@@ -55,7 +56,7 @@ def post(config: dict, path: str, payload: dict) -> dict:
 
 
 def exchange(config: dict, path: str, payload: dict | None = None) -> dict:
-    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    body = None if payload is None else compact(payload)
     request = urllib.request.Request(
         f"{config['baseUrl']}{path}",
         data=body,
@@ -99,58 +100,248 @@ def run_lock(state):
         yield
 
 
-def charge_hardware_payload(state, payload, budget):
-    day = int(time.time() // 86400)
-    total = 0
-    if state.exists():
-        with state.open(encoding="utf-8") as handle:
+def compact(payload):
+    """The exact bytes sent. Budget accounting uses the same encoding, so the guard matches the wire."""
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+
+HARDWARE_DEADLINE_SECONDS = 8.0
+MAX_REPORT_BYTES = 16 * 1024          # The server's hard report cap.
+SEND_OVERHEAD_BYTES = 1024            # Conservative allowance for headers and framing.
+REJECTION_CODES = {"invalid_hardware", "hardware_time", "hardware_size", "hardware_cadence",
+                   "hardware_storage", "hardware_internal"}
+
+
+class Deadline:
+    """A real monotonic execution deadline for one hardware cycle.
+
+    Every optional probe asks for a slice of the remaining time. When too little remains the probe is
+    skipped and reported, and subprocesses are killed at their slice rather than after the whole cycle.
+    """
+
+    def __init__(self, seconds=HARDWARE_DEADLINE_SECONDS, clock=None):
+        self._clock = clock or time.monotonic
+        self.seconds = seconds
+        self.started = self._clock()
+
+    def elapsed(self):
+        return max(0.0, self._clock() - self.started)
+
+    def remaining(self):
+        return max(0.0, self.seconds - self.elapsed())
+
+    @property
+    def expired(self):
+        return self.remaining() <= 0.0
+
+    def slice(self, wanted, minimum=0.25):
+        """Seconds a probe may use, or None when too little time remains to start it."""
+        left = self.remaining()
+        return None if left < minimum else min(wanted, left)
+
+
+class Collection:
+    """What a cycle did not do. Nothing optional is dropped silently."""
+
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.skipped = []
+        self.timeouts = []
+        self.truncated = set()
+
+    def skip(self, probe, reason):
+        if {"probe": probe, "reason": reason} not in self.skipped and len(self.skipped) < 16:
+            self.skipped.append({"probe": probe, "reason": reason})
+
+    def timeout(self, *probes):
+        for probe in probes:
+            if probe not in self.timeouts and len(self.timeouts) < 16:
+                self.timeouts.append(probe)
+
+    def truncate(self, what):
+        self.truncated.add(what)
+
+    def report(self):
+        return {"deadlineMs": max(1, round(self.deadline.seconds * 1000)),
+                "elapsedMs": min(600_000, round(self.deadline.elapsed() * 1000)),
+                "skipped": list(self.skipped), "timeouts": list(self.timeouts),
+                "truncated": sorted(self.truncated)[:8]}
+
+
+class Budget:
+    """Durable UTC-day payload budget. Fails closed on corrupt state or a rewound clock."""
+
+    def __init__(self, path, daily, wall=None):
+        self.path = Path(path)
+        self.daily = daily
+        self._wall = wall
+
+    def _day(self):
+        return int((self._wall or time.time)() // 86400)
+
+    def _write(self, day, total):
+        pending = self.path.with_suffix(".pending")
+        with pending.open("w", encoding="utf-8") as handle:
+            json.dump({"day": day, "bytes": total}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(pending, self.path)
+
+    def _used(self):
+        """Bytes already spent today. Raises ValueError for state that must be treated as exhausted."""
+        day = self._day()
+        if not self.path.exists():
+            return 0
+        with self.path.open(encoding="utf-8") as handle:
             previous = json.loads(handle.read(256))
-        if not isinstance(previous, dict) or type(previous.get("day")) is not int or type(previous.get("bytes")) is not int:
+        if not isinstance(previous, dict) or type(previous.get("day")) is not int or type(previous.get("bytes")) is not int \
+                or previous["bytes"] < 0:
             raise ValueError("invalid hardware budget state")
-        if previous["day"] > day or previous["bytes"] < 0:
+        if previous["day"] > day:
+            raise ValueError("clock earlier than recorded budget day")
+        return previous["bytes"] if previous["day"] == day else 0
+
+    def remaining(self):
+        """Bytes still available today; zero when the state cannot be trusted."""
+        try:
+            return max(0, self.daily - self._used())
+        except (OSError, ValueError):
+            return 0
+
+    def can_afford(self, reserve):
+        return self.remaining() >= reserve
+
+    def charge(self, nbytes):
+        """Durably reserve nbytes before the payload is sent. False means nothing was reserved."""
+        try:
+            total = self._used() + nbytes
+        except (OSError, ValueError):
+            self._heal()
             return False
-        total = previous["bytes"] if previous["day"] == day else 0
-    total += len(json.dumps(payload).encode()) + 1024  # Conservative per-send overhead allowance.
-    if total > budget:
-        return False
-    pending = state.with_suffix(".pending")
-    with pending.open("w", encoding="utf-8") as handle:
-        json.dump({"day":day,"bytes":total}, handle)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(pending,state)
-    return True
+        if total > self.daily:
+            return False
+        try:
+            self._write(self._day(), total)
+        except OSError:
+            return False
+        return True
+
+    def _heal(self):
+        """Replace unreadable state with an exhausted record for today so it expires at the next UTC day."""
+        try:
+            previous = json.loads(self.path.read_text(encoding="utf-8")[:256])
+            if isinstance(previous, dict) and type(previous.get("day")) is int and previous["day"] - self._day() > 1:
+                self._write(self._day(), self.daily)  # A far-future day cannot be allowed to lock hardware out.
+            return
+        except (OSError, ValueError):
+            pass
+        try:
+            self._write(self._day(), self.daily)
+        except OSError:
+            pass
 
 
-def run_collector(collect, once: bool, hardware_collect=None) -> int:
+def charge_hardware_payload(state, payload, budget):
+    """Compatibility wrapper used by earlier tests and tooling."""
+    return Budget(state, budget).charge(len(compact(payload)) + SEND_OVERHEAD_BYTES)
+
+
+def _note(payload, text):
+    errors = payload.setdefault("errors", [])
+    if isinstance(errors, list) and len(errors) < 20 and text not in errors:
+        errors.append(text)
+
+
+class HardwareCycle:
+    """Attach the optional hardware section to the unchanged legacy cycle.
+
+    The legacy envelope is collected and posted every intervalSec regardless of anything here. Hardware
+    is added only when its own monotonic interval has elapsed, the server policy allows it, the daily
+    budget can afford a worst-case report, and no other cycle holds the lock. Each refusal is reported.
+    """
+
+    def __init__(self, config, directory, hardware_collect, clock=None, wall=None):
+        self.config = config
+        self.directory = Path(directory)
+        self.collect = hardware_collect
+        self.clock = clock or time.monotonic
+        self.wall = wall
+        self.next_due = self.clock()
+        self.reports = 0
+
+    def cadence(self):
+        """Effective spacing between hardware reports in seconds, as the server will observe it."""
+        legacy, wanted = self.config["intervalSec"], self.config["hardwareIntervalSec"]
+        return max(30, min(300, math.ceil(wanted / legacy) * legacy))
+
+    def attach(self, payload):
+        if not self.collect or os.environ.get("MC_HARDWARE_COLLECTOR") != "1" or self.clock() < self.next_due:
+            return False
+        self.next_due = self.clock() + self.config["hardwareIntervalSec"]
+        try:
+            if exchange(self.config, "/api/v1/hardware-policy").get("enabled") is not True:
+                return False
+        except (TemporaryTransportError, SystemExit):
+            self.next_due = self.clock()  # An older or unreachable host: retry on the next legacy cycle.
+            return False
+        state = self.directory / "hardware-usage.json"
+        budget = Budget(state, self.config["hardwareDailyBytes"], self.wall)
+        # Reserve against the worst case before any expensive probe runs.
+        if not budget.can_afford(MAX_REPORT_BYTES + SEND_OVERHEAD_BYTES):
+            _note(payload, "Hardware collection skipped: daily payload budget exhausted")
+            return False
+        try:
+            with run_lock(state):
+                try:
+                    report = self.collect(Deadline(HARDWARE_DEADLINE_SECONDS, self.clock))
+                except Exception as error:  # A failing optional probe set must never stop monitoring.
+                    print(f"Hardware collection failed: {type(error).__name__}", file=sys.stderr)
+                    _note(payload, "Hardware collection failed this cycle")
+                    return False
+                if not isinstance(report, dict):
+                    return False
+                report["cadenceSec"] = self.cadence()
+                size = len(compact(report)) + SEND_OVERHEAD_BYTES
+                if size > MAX_REPORT_BYTES + SEND_OVERHEAD_BYTES or not budget.charge(size):
+                    _note(payload, "Hardware report dropped: daily payload budget exhausted")
+                    return False
+        except FileExistsError:
+            _note(payload, "Hardware collection skipped: another cycle is running")
+            return False
+        payload["hardware"] = report
+        self.reports += 1
+        return True
+
+    def settle(self, result):
+        """Log a rejection by fixed code only, and back off when the host reports storage trouble."""
+        outcome = result.get("hardware") if isinstance(result, dict) else None
+        if not isinstance(outcome, dict) or outcome.get("stored") is not False or outcome.get("duplicate"):
+            return
+        code = outcome.get("error")
+        if code in REJECTION_CODES:
+            print(f"Hardware report not stored: {code}", file=sys.stderr)
+            if code in ("hardware_storage", "hardware_internal"):
+                self.next_due = self.clock() + max(300, self.config["hardwareIntervalSec"])
+
+
+def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=None) -> int:
     config = load_config()
+    clock = clock or time.monotonic
+    sleep = sleep or time.sleep
+    directory = Path(os.environ.get("MC_COLLECTOR_CONFIG", "collector.json")).resolve().parent
+    cycle = HardwareCycle(config, directory, hardware_collect, clock)
+    next_start = clock()
     while True:
         try:
-            enabled = False
-            if hardware_collect and os.environ.get("MC_HARDWARE_COLLECTOR") == "1":
-                try:
-                    enabled = exchange(config, "/api/v1/hardware-policy").get("enabled") is True
-                except (TemporaryTransportError, SystemExit):
-                    pass  # An older host can continue receiving the legacy envelope.
-            if enabled:
-                directory = Path(os.environ.get("MC_COLLECTOR_CONFIG", "collector.json")).resolve().parent
-                state = directory / "hardware-usage.json"
-                with run_lock(state):
-                    payload = hardware_collect()
-                    payload["hardware"]["cadenceSec"] = max(config["hardwareIntervalSec"],config["intervalSec"])
-                    try:
-                        funded = charge_hardware_payload(state,payload,config["hardwareDailyBytes"])
-                    except (OSError, ValueError):
-                        funded = False
-                    if not funded:
-                        payload.pop("hardware",None)
-                    post(config, "/api/v1/telemetry",payload)
-            else:
-                post(config, "/api/v1/telemetry",collect())
+            payload = collect()
+            cycle.attach(payload)
+            cycle.settle(post(config, "/api/v1/telemetry", payload))
         except (TemporaryTransportError, OSError, ValueError) as error:
             print(f"Telemetry unavailable: {type(error).__name__}", file=sys.stderr)
             if once:
                 return 1
         if once:
             return 0
-        time.sleep(max(config["hardwareIntervalSec"] if enabled else 5, config["intervalSec"]))
+        # Legacy cadence is fixed. A slow cycle starts the next one immediately but never queues extras.
+        next_start = max(next_start + config["intervalSec"], clock())
+        sleep(max(0.0, next_start - clock()))

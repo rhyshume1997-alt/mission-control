@@ -3,10 +3,17 @@ import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
 import { useMission } from "@/lib/mission/store";
-import { hardwareQuestions, type HardwareDevice, type Reading } from "@/lib/mission/hardware";
+import {
+  hardwareQuestions,
+  type HardwareDevice,
+  type HistoryRange,
+  type HistorySeries,
+  type HistoryView,
+  type Reading,
+} from "@/lib/mission/hardware";
 import { displayReading, explainHardware, type Workload } from "@/lib/mission/hardware-explain";
 
-type Snapshot = { mode: "actual" | "demo"; devices: HardwareDevice[] };
+type Snapshot = { mode: "actual" | "demo"; asOf?: number; devices: HardwareDevice[] };
 const input = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
 const gib = 1024 ** 3;
 const categories = {
@@ -98,15 +105,10 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
   const matching = rows.filter((row) =>
     categories[group].some((prefix) => row.metric.startsWith(prefix)),
   );
-  const epochs =
-    current?.recent.filter(
-      (sample, i, all) =>
-        sample.sample.boot &&
-        all[i + 1]?.sample.boot &&
-        sample.sample.boot !== all[i + 1]?.sample.boot,
-    ) ?? [];
+  // Restart rows come from the retained event log (up to 90 days), not only the 48 hour detail.
+  const epochs = (current?.history?.events ?? []).filter((event) => event.kind === "boot");
   const answers = current
-    ? explainHardware(current, question, requirements, snapshot?.devices)
+    ? explainHardware(current, question, requirements, snapshot?.devices, snapshot?.asOf ?? Date.now())
     : null;
   return (
     <div className="mb-3 min-w-0 space-y-3">
@@ -230,10 +232,13 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
                     Kernel boot change first observed {new Date(entry.at).toLocaleString()}
                   </li>
                 ))}
+                {!epochs.length && (
+                  <li className="text-muted">No kernel boot change in the retained 7 day view.</li>
+                )}
               </ul>
             )}
           </Panel>
-          <HardwareHistory key={device} history={current.history} />
+          <HardwareHistory key={device} device={device} initial={current.history} demo={snapshot?.mode === "demo"} />
         </>
       )}
       {current && answers && (
@@ -334,87 +339,207 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
   );
 }
 
-function HardwareHistory({ history }: { history: HardwareDevice["history"] }) {
-  const [series, setSeries] = useState("");
-  const [hours, setHours] = useState(24);
-  const keyFor = (row: HardwareDevice["history"][number]) =>
-    [row.resource, row.metric, row.source, row.boot].join(":");
-  const choices = [...new Map(history.map((row) => [keyFor(row), row])).values()];
-  const selected = choices.find((row) => keyFor(row) === series) ?? choices[0];
-  const latest = selected?.hour ?? 0;
-  const points = selected
-    ? history
-        .filter((row) => keyFor(row) === keyFor(selected) && row.hour > latest - hours * 3600000)
-        .reverse()
-    : [];
-  const max = Math.max(1, ...points.map((row) => row.max));
-  const width = Math.min(hours, 96);
-  const bins: (number | null)[] = Array.from({ length: width }, () => null);
-  for (const point of points) {
-    const index = width - 1 - Math.floor(((latest - point.hour) * width) / (hours * 3600000));
-    if (index >= 0 && index < width) bins[index] = Math.max(bins[index] ?? 0, point.mean);
-  }
+const chartMetrics = [
+  "cpuUtil",
+  "cpuClock",
+  "cpuTemp",
+  "ramUsed",
+  "ramAvailable",
+  "memoryPressure",
+  "paging",
+  "gpuUtil",
+  "gpuTemp",
+  "gpuPower",
+  "gpuClock",
+  "gpuMemClock",
+  "vramUsed",
+  "gpuThermalLimit",
+  "gpuPowerLimit",
+  "diskFree",
+  "diskRead",
+  "diskWrite",
+  "diskTemp",
+] as const;
+const ranges: { value: Exclude<HistoryRange, "custom">; label: string }[] = [
+  { value: "24h", label: "24 hours" },
+  { value: "7d", label: "7 days" },
+  { value: "90d", label: "90 days" },
+];
+const seriesKey = (row: HistorySeries) => [row.resource, row.source, row.epoch, row.boot].join(":");
+const when = (value: number) => new Date(value).toLocaleString();
+const span = (ms: number) =>
+  ms >= 86_400_000 ? `${(ms / 86_400_000).toFixed(1)} days` : `${Math.round(ms / 60_000)} minutes`;
 
+function HardwareHistory({
+  device,
+  initial,
+  demo,
+}: {
+  device: string;
+  initial: HistoryView | null;
+  demo: boolean;
+}) {
+  const [metric, setMetric] = useState<(typeof chartMetrics)[number]>("cpuUtil");
+  const [range, setRange] = useState<Exclude<HistoryRange, "custom">>("7d");
+  const [series, setSeries] = useState("");
+  const [view, setView] = useState<HistoryView | null>(demo ? initial : null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (demo) return;
+    const cancel = new AbortController();
+    setFailed(false);
+    setView(null);
+    const params = new URLSearchParams({ device, range, metric });
+    fetch(`/api/v1/hardware/history?${params}`, { credentials: "same-origin", signal: cancel.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Unavailable");
+        return response.json() as Promise<{ history: HistoryView }>;
+      })
+      .then((value) => !cancel.signal.aborted && setView(value.history))
+      .catch(() => !cancel.signal.aborted && setFailed(true));
+    return () => cancel.abort();
+  }, [device, range, metric, demo]);
+  const choices = view?.series.filter((row) => row.metric === metric) ?? [];
+  const selected = choices.find((row) => seriesKey(row) === series) ?? choices[0];
+  const buckets = view ? Math.max(1, Math.round((view.to - view.from) / view.bucketMs)) : 0;
+  const bins: (number | null)[] = Array.from({ length: buckets }, () => null);
+  if (view && selected)
+    for (const point of selected.points) {
+      const index = Math.floor((point.t - view.from) / view.bucketMs);
+      if (index >= 0 && index < buckets) bins[index] = point.mean;
+    }
+  const max = Math.max(1, ...(selected?.points.map((point) => point.max) ?? [1]));
+  const resourceEpochs = new Set(choices.filter((row) => selected && row.resource === selected.resource).map((row) => row.epoch));
   return (
     <Panel title="Historical hardware readings">
-      {selected ? (
-        <>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <label className="text-sm">
-              Series
-              <select
-                className={input}
-                value={keyFor(selected)}
-                onChange={(event) => setSeries(event.target.value)}
-              >
-                {choices.map((row) => (
-                  <option key={keyFor(row)} value={keyFor(row)}>
-                    {row.resource} · {names[row.metric] ?? row.metric} · {row.source} ·{" "}
-                    {row.boot || "unknown boot"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              Window
-              <select
-                className={input}
-                value={hours}
-                onChange={(event) => setHours(Number(event.target.value))}
-              >
-                <option value={24}>24 hours</option>
-                <option value={168}>7 days</option>
-                <option value={2160}>90 days</option>
-              </select>
-            </label>
-          </div>
-          <div
-            className="my-3 grid h-20 min-w-0 items-end border-b border-border"
-            aria-hidden="true"
-            style={{ gridTemplateColumns: `repeat(${width}, minmax(0, 1fr))` }}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="text-sm">
+          Metric
+          <select
+            className={input}
+            value={metric}
+            onChange={(event) => {
+              setMetric(event.target.value as typeof metric);
+              setSeries("");
+            }}
           >
-            {bins.map((value, index) => (
-              <span
-                key={index}
-                className={value === null ? "bg-transparent" : "border-r border-bg bg-accent"}
-                style={{ height: `${value === null ? 0 : Math.max(2, (100 * value) / max)}%` }}
-              />
+            {chartMetrics.map((name) => (
+              <option key={name} value={name}>
+                {names[name] ?? name}
+              </option>
             ))}
-          </div>
-          <details className="text-sm text-muted">
-            <summary>Hourly averages and observed peaks</summary>
-            <ul className="max-h-48 overflow-y-auto">
-              {[...points].reverse().map((row) => (
-                <li key={row.hour}>
-                  {new Date(row.hour).toLocaleString()} · mean {row.mean.toFixed(2)} · peak{" "}
-                  {row.max.toFixed(2)} · {row.n} samples
-                </li>
-              ))}
-            </ul>
-          </details>
-        </>
+          </select>
+        </label>
+        <label className="text-sm">
+          Window
+          <select
+            className={input}
+            value={range}
+            onChange={(event) => setRange(event.target.value as typeof range)}
+          >
+            {ranges.map((entry) => (
+              <option key={entry.value} value={entry.value}>
+                {entry.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="text-sm">
+          Series
+          <select
+            className={input}
+            value={selected ? seriesKey(selected) : ""}
+            disabled={!choices.length}
+            onChange={(event) => setSeries(event.target.value)}
+          >
+            {choices.map((row) => (
+              <option key={seriesKey(row)} value={seriesKey(row)}>
+                {row.resource} · {row.source.replaceAll("_", " ")} · identity epoch {row.epoch} ·{" "}
+                {row.boot ? `boot ${row.boot.slice(0, 6)}` : "unknown boot"}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {failed ? (
+        <p className="mt-2 text-sm">Historical readings are unavailable.</p>
+      ) : !view ? (
+        <p className="mt-2 text-sm text-muted">Loading retained readings…</p>
       ) : (
-        <p className="text-sm text-muted">No retained hourly measurements.</p>
+        <>
+          <p className="mt-2 text-xs text-muted" aria-live="polite">
+            {view.retainedFrom === null
+              ? "No hourly measurements are retained for this device."
+              : `Retained data begins ${when(view.retainedFrom)}. `}
+            {view.coverage.ratio !== null &&
+              `Coverage of this window: ${(view.coverage.ratio * 100).toFixed(1)}% (${view.coverage.reports.toLocaleString()} reports over ${span(view.coverage.expectedMs)}).`}
+            {view.retention.rowCap &&
+              ` Older data was removed to respect the ${view.retention.days} day hourly row cap.`}
+          </p>
+          {(view.coverage.gaps.length > 0 || view.coverage.restarts > 0 || view.coverage.bootChanges > 0) && (
+            <details className="mt-1 text-xs text-muted" open={view.coverage.gaps.length > 0}>
+              <summary>
+                {view.coverage.gaps.length} reporting gap(s) · {view.coverage.bootChanges} boot change(s) ·{" "}
+                {view.coverage.restarts} collector restart(s)
+              </summary>
+              <ul>
+                {view.coverage.gaps.map((gap) => (
+                  <li key={gap.from}>
+                    {gap.kind === "silent" ? "No reports since" : "No reports from"} {when(gap.from)}
+                    {gap.kind === "gap" ? ` to ${when(gap.to)}` : ""} · {span(gap.to - gap.from)}. Gaps are not
+                    interpolated.
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {view.seriesTruncated && (
+            <p className="mt-1 text-xs text-muted">
+              More series exist than are shown. Narrow the request by resource to see the rest.
+            </p>
+          )}
+          {resourceEpochs.size > 1 && (
+            <p className="mt-1 text-xs text-muted">
+              This resource changed identity or capacity. Each identity epoch is a separate series and
+              earlier epochs are never combined with later ones.
+            </p>
+          )}
+          {selected ? (
+            <>
+              <div
+                className="my-3 grid h-20 min-w-0 items-end border-b border-border"
+                aria-hidden="true"
+                style={{ gridTemplateColumns: `repeat(${buckets}, minmax(0, 1fr))` }}
+              >
+                {bins.map((value, index) => (
+                  <span
+                    key={index}
+                    className={value === null ? "bg-transparent" : "border-r border-bg bg-accent"}
+                    style={{ height: `${value === null ? 0 : Math.max(2, (100 * value) / max)}%` }}
+                  />
+                ))}
+              </div>
+              <p className="text-xs text-muted">
+                {selected.points.length} of {buckets} {view.bucketMs >= 86_400_000 ? "daily" : "hourly"} buckets
+                have data. Empty positions mean no report, not zero.
+                {selected.missing > 0 && ` ${selected.missing} reading(s) were unavailable (counter reset or first baseline).`}
+              </p>
+              <details className="text-sm text-muted">
+                <summary>{view.bucketMs >= 86_400_000 ? "Daily" : "Hourly"} averages and observed peaks</summary>
+                <ul className="max-h-48 overflow-y-auto">
+                  {[...selected.points].reverse().map((row) => (
+                    <li key={row.t}>
+                      {when(row.t)} · mean {row.mean.toFixed(2)} · min {row.min === null ? "not recorded" : row.min.toFixed(2)}{" "}
+                      · peak {row.max.toFixed(2)} · {row.n} samples
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </>
+          ) : (
+            <p className="mt-2 text-sm text-muted">No retained measurements for this metric in the window.</p>
+          )}
+        </>
       )}
     </Panel>
   );
