@@ -1,8 +1,10 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
   BookOpen,
+  Bell,
   Bot,
   Briefcase,
+  ClipboardCheck,
   Compass,
   Cpu,
   HardDrive,
@@ -21,25 +23,28 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { useMission } from "@/lib/mission/store";
 import { getSync, startSync, subscribeSync } from "@/lib/mission/sync-client";
+import { groups, modules, type ModuleId } from "@/lib/mission/platform/modules";
+import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
 
-type NavItem = { to: string; label: string; icon: LucideIcon; group: string };
+type NavItem = { to: string; label: string; icon: LucideIcon; group: string; module?: ModuleId };
 
+const icons: Partial<Record<ModuleId, LucideIcon>> = {
+  overview: LayoutDashboard, notifications: Bell, approvals: ClipboardCheck, fleet: Server,
+  models: Cpu, agents: Bot, business: Briefcase, automations: Workflow, network: Network,
+  backups: HardDrive, settings: Settings,
+};
 const nav: NavItem[] = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, group: "Observe" },
-  { to: "/devices", label: "Fleet", icon: Server, group: "Observe" },
-  { to: "/ai", label: "Local AI", icon: Cpu, group: "Observe" },
-  { to: "/agents", label: "Agents", icon: Bot, group: "Observe" },
-  { to: "/businesses", label: "Business", icon: Briefcase, group: "Operate" },
-  { to: "/automations", label: "Automations", icon: Workflow, group: "Operate" },
-  { to: "/network", label: "Network", icon: Network, group: "Operate" },
-  { to: "/storage", label: "Storage", icon: HardDrive, group: "Operate" },
+  ...Object.entries(modules).flatMap(([key, module]) => {
+    const id = key as ModuleId;
+    const icon = icons[id];
+    return "path" in module && icon ? [{ to: module.path, label: module.label, group: module.group, icon, module: id }] : [];
+  }),
+  { to: "/activity", label: "Activity", icon: ListTree, group: "Today" },
   { to: "/integrations", label: "Integrations", icon: Plug, group: "System" },
-  { to: "/activity", label: "Activity", icon: ListTree, group: "System" },
   { to: "/tablet", label: "Tablet", icon: MonitorSmartphone, group: "System" },
   { to: "/docs", label: "Docs", icon: BookOpen, group: "System" },
   { to: "/onboarding", label: "Setup", icon: Compass, group: "System" },
-  { to: "/settings", label: "Settings", icon: Settings, group: "System" },
 ];
 
 const primary = ["/", "/devices", "/ai", "/businesses"];
@@ -76,7 +81,7 @@ function NavLink({
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useRouterState({ select: (state) => state.location.pathname.replace(/\/+$/, "") || "/" });
   const theme = useMission((state) => state.theme);
   const setTheme = useMission((state) => state.setTheme);
   const dataMode = useMission((state) => state.dataMode);
@@ -121,7 +126,11 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, []);
 
-  const groups = ["Observe", "Operate", "System"];
+  const session = usePlatformSession();
+  const visibleNav = nav.filter((item) => !item.module || moduleVisible(item.module, session.modules));
+  const current = nav.find((item) => item.to === pathname)?.module;
+  const visible = !current || moduleVisible(current, session.modules);
+  const visibleGroups = groups.filter((group) => visibleNav.some((item) => item.group === group));
 
   return (
     <div className="min-h-dvh bg-bg text-fg">
@@ -174,10 +183,10 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex">
         {chrome === "standard" ? (
           <aside className="sticky top-16 hidden h-[calc(100dvh-4rem)] w-16 shrink-0 flex-col gap-4 overflow-auto border-r border-border px-2 py-4 md:flex xl:w-56">
-            {groups.map((group) => (
+            {visibleGroups.map((group) => (
               <div key={group} className="flex flex-col gap-1">
                 <p className="hidden px-3 font-mono text-xs text-subtle uppercase xl:block">{group}</p>
-                {nav
+                {visibleNav
                   .filter((item) => item.group === group)
                   .map((item) => (
                   <NavLink key={item.to} item={item} pathname={pathname} labeled={false} />
@@ -186,12 +195,12 @@ export function Shell({ children }: { children: ReactNode }) {
             ))}
           </aside>
         ) : null}
-        <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-6 md:pb-8">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-6 md:pb-8">{visible ? children : <p role="status" className="text-muted">This module is unavailable for this session.</p>}</main>
       </div>
       {chrome === "standard" ? (
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border bg-bg md:hidden">
-          <div className="grid grid-cols-5">
-            {nav
+          <div className="grid" style={{ gridTemplateColumns: `repeat(${visibleNav.filter((item) => primary.includes(item.to)).length + 1}, minmax(0, 1fr))` }}>
+            {visibleNav
               .filter((item) => primary.includes(item.to))
               .map((item) => {
                 const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
@@ -224,8 +233,13 @@ export function Shell({ children }: { children: ReactNode }) {
       ) : null}
       <Dialog open={more} onOpenChange={setMore} title="Navigate">
         <div className="flex flex-col gap-1">
-          {nav.map((item) => (
-            <NavLink key={item.to} item={item} pathname={pathname} labeled onClick={() => setMore(false)} />
+          {visibleGroups.map((group) => (
+            <section key={group} aria-label={group}>
+              <p className="px-3 pt-2 font-mono text-xs uppercase text-subtle">{group}</p>
+              {visibleNav.filter((item) => item.group === group).map((item) => (
+                <NavLink key={item.to} item={item} pathname={pathname} labeled onClick={() => setMore(false)} />
+              ))}
+            </section>
           ))}
         </div>
       </Dialog>

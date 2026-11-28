@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [test:template, test:mission, test:collectors, typecheck, audit, build]
+        check: [test:template, test:mission, test:collectors, typecheck, audit, build, browser]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -30,8 +30,12 @@ jobs:
         if: matrix.check != 'test:collectors'
       - run: npm audit --audit-level=low
         if: matrix.check == 'audit'
+      - run: npx playwright install --with-deps chromium
+        if: matrix.check == 'browser'
+      - run: node scripts/smoke-platform-browser.mjs
+        if: matrix.check == 'browser'
       - run: npm run "$MC_CHECK"
-        if: matrix.check != 'audit'
+        if: matrix.check != 'audit' && matrix.check != 'browser'
         env:
           MC_CHECK: ${{ matrix.check }}
       - run: node scripts/smoke-production.mjs
