@@ -35,5 +35,8 @@ Nothing in this plan is installed, connected, or measured on the Lenovo, the Win
 | [14-commissioning.md](14-commissioning.md) | Hardware questionnaire |
 | [15-questions.md](15-questions.md) | Blockers and questions |
 | [design/ozo.md](design/ozo.md) | Ozo name, mark, and motion |
+| [design/ozo-character.md](design/ozo-character.md) | Locked character, poses, and asset notes |
+| [design/ozo-personality.md](design/ozo-personality.md) | Official personality and modes |
+| [design/ozo-behaviour.md](design/ozo-behaviour.md) | When each animation is allowed |
 
 Concept images in [concepts/](concepts/) use example layout only. They are not screenshots of v0.1.0 and they are not live telemetry.

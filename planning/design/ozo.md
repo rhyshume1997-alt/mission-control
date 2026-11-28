@@ -11,6 +11,8 @@ local AI, personal knowledge, home energy, smart home controls, business
 operations, and automations. Each capability keeps its own permissions and
 availability. Motion communicates state and never grants permission.
 
+The broken ring is the navigation icon and the emblem on his chest. His permanent character is the approved ninja in [ozo/reference/ozo-approved.png](ozo/reference/ozo-approved.png). Personality, poses, and when they play are in [ozo-personality.md](ozo-personality.md), [ozo-character.md](ozo-character.md), and [ozo-behaviour.md](ozo-behaviour.md).
+
 ## Where the name appears
 
 Use the configured label, which defaults to Ozo, in the rail, the page title, the empty conversation, notifications that Ozo raised, and approval rows Ozo requested. Use "Mission Control" for the product, the database, the collector, and the host.

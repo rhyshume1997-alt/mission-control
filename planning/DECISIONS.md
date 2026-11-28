@@ -36,6 +36,8 @@ Revised: 2026-11-28. Planning branch only.
 17. The RTX desktop does not sit behind a consumer 13 A smart plug.
 18. Approvals bind to a hash of one exact action, expire, and cannot be replayed.
 19. The assistant's default name is Ozo. A setting may change the label. The platform name stays Mission Control. The mark is stable even if the label changes. Execution motion runs only after an approval.
+20. Ozo's permanent character is the approved ninja in `planning/design/ozo/reference/ozo-approved.png`. Pose art may change his stance, not his design. The broken ring stays the navigation icon and the chest emblem.
+21. Personality modes change wording and which gag may play. They never change permissions, approvals, or whether an action runs. Security, money, data loss, and critical infrastructure drop the gag immediately.
 
 ## Explicit assumptions
 
