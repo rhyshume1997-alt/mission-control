@@ -129,6 +129,10 @@ try {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");
   await page.getByRole("heading", { name: "Ozo", exact: true }).waitFor();
+  const portrait = page.locator("main picture img");
+  await portrait.waitFor();
+  await portrait.evaluate((element) => element.decode());
+  assert.equal(await portrait.evaluate((element) => element.naturalWidth), 1199);
   await page.getByRole("link", { name: "Ozo", exact: true }).waitFor();
   await page.getByRole("button", { name: "Actual", exact: true }).click();
   await page.getByRole("heading", { name: "Motion preview" }).waitFor({ state: "hidden" });

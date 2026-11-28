@@ -110,7 +110,10 @@ model. The application remains for private access only.
 2. For feature rollback within v0.2, disable the module flag. For a full binary
    rollback, stop v0.2, preserve its volume with WAL/SHM, and start v0.1.0
    against a fresh volume populated from the pre-upgrade v0.1.0 snapshot.
-   v0.1.0 rejects unknown migration versions. Avoid deleting migration
+   Before reopening access, clear restored sessions, revoke restored collector
+   credentials and verify which operator credentials and viewer accounts the
+   older snapshot would reinstate. Follow the offline procedure in
+   [Security and recovery](SECURITY.md). v0.1.0 rejects unknown migration versions. Avoid deleting migration
    markers or opening the upgraded file with the older binary.
 3. Routine restore accepts reviewed v0.1 or v0.2 snapshots for profile and
    telemetry. Auth, collector revocations, audit history, module grants,
@@ -158,3 +161,13 @@ microphone, model, or command execution. Reduced-motion settings keep the
 icon still and retain text status. Future implementations must derive motion
 from real activity and use the execution state only after permission and
 approval checks succeed.
+
+
+The assistant page uses the supplied approved Ozo character reference as its
+static portrait. The navigation retains the broken-ring mark. Future state
+illustrations and optional motion assets belong in the bundled character
+registry in `ozo.tsx`. Supply an approved still for each motion and keep
+sources local. A missing state uses the approved reference, a failed image
+leaves the activity mark and status visible, and reduced motion selects the
+still. Asset selection is presentation state and does not call platform APIs
+or authorize any action.

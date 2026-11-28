@@ -4,6 +4,7 @@ import { Panel } from "@/components/mission/bits";
 import { usePlatformSession } from "@/lib/mission/platform/client";
 import { moduleLabel } from "@/lib/mission/platform/modules";
 import { useMission } from "@/lib/mission/store";
+import reference from "./assets/ozo-reference.png";
 import "./ozo.css";
 
 const captions = {
@@ -14,6 +15,38 @@ const captions = {
   executing: "Executing an approved task",
 } as const;
 type Activity = keyof typeof captions;
+
+type CharacterAsset = { still: string; motion?: string };
+const character: {
+  idle: CharacterAsset;
+  activities: Partial<Record<Exclude<Activity, "idle">, CharacterAsset>>;
+} = {
+  idle: { still: reference },
+  activities: {},
+};
+
+function OzoCharacter({ activity }: { activity: Activity }) {
+  const asset =
+    (activity === "idle" ? undefined : character.activities[activity]) ?? character.idle;
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <picture className="block w-24 shrink-0 sm:w-32">
+      {asset.motion && (
+        <source media="(prefers-reduced-motion: no-preference)" srcSet={asset.motion} />
+      )}
+      <img
+        src={asset.still}
+        alt=""
+        width={1199}
+        height={1312}
+        decoding="async"
+        className="h-auto w-full rounded-2xl"
+        onError={() => setFailed(true)}
+      />
+    </picture>
+  );
+}
 
 export function OzoMark({
   className,
@@ -79,7 +112,8 @@ export function OzoPage() {
       <h1 className="text-2xl font-medium">{name}</h1>
       <Panel title="Assistant">
         <div className="flex items-center gap-4">
-          <OzoMark key={sample.revision} activity={activity} className="size-14 shrink-0" />
+          <OzoCharacter key={activity} activity={activity} />
+          <OzoMark key={sample.revision} activity={activity} className="size-10 shrink-0" />
           <div>
             <p role="status" className="font-medium">
               {preview && activity !== "idle"
