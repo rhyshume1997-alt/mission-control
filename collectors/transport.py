@@ -43,11 +43,15 @@ class TemporaryTransportError(Exception):
 
 
 def post(config: dict, path: str, payload: dict) -> dict:
-    body = json.dumps(payload).encode("utf-8")
+    return exchange(config, path, payload)
+
+
+def exchange(config: dict, path: str, payload: dict | None = None) -> dict:
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
     request = urllib.request.Request(
         f"{config['baseUrl']}{path}",
         data=body,
-        method="POST",
+        method="GET" if payload is None else "POST",
         headers={
             "authorization": f"Bearer {config['token']}",
             "content-type": "application/json",

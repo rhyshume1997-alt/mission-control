@@ -34,6 +34,15 @@ jobs:
         if: matrix.check == 'browser'
       - run: node scripts/smoke-platform-browser.mjs
         if: matrix.check == 'browser'
+        env:
+          MC_NETWORK_SCREENSHOTS: ${{ runner.temp }}/network-demo
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: matrix.check == 'browser'
+        with:
+          name: network-demo-screenshots
+          path: ${{ runner.temp }}/network-demo/*.png
+          if-no-files-found: error
+          retention-days: 14
       - run: npm run "$MC_CHECK"
         if: matrix.check != 'audit' && matrix.check != 'browser'
         env:

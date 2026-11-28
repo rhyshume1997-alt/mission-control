@@ -166,6 +166,48 @@ const MIGRATIONS: { name: string; sql: string }[] = [
       ) strict;
     `,
   },
+  {
+    name: "0004_network.sql",
+    sql: `
+      create table network_policy (
+        singleton integer primary key check(singleton = 1), settings text not null
+      ) strict;
+      create table network_reports (
+        source text not null references collectors(id), report text not null,
+        speed integer not null check(speed in (0,1)), received_at integer not null,
+        primary key(source, report)
+      ) strict;
+      create index network_reports_rate on network_reports(source,speed,received_at desc);
+      create index network_reports_time on network_reports(received_at);
+      create table network_speed_runs (
+        id text primary key, source text not null references collectors(id), target text not null,
+        started integer not null, expires integer not null, bytes integer not null check(bytes>0),
+        reported integer not null default 0 check(reported in (0,1))
+      ) strict;
+      create table network_samples (
+        id text primary key, source text not null references collectors(id), target text not null,
+        kind text not null, status text not null, at integer not null, received_at integer not null,
+        payload text not null
+      ) strict;
+      create index network_samples_time on network_samples(at desc);
+      create index network_samples_path on network_samples(source,target,kind,at desc);
+      create table network_hourly (
+        source text not null references collectors(id), target text not null, kind text not null, method text not null,
+        hour integer not null, samples integer not null, failures integer not null, unavailable integer not null,
+        sent integer not null, received integer not null,
+        lat_sum real not null, lat_count integer not null, jitter_sum real not null, jitter_pairs integer not null,
+        primary key(source,target,kind,method,hour)
+      ) strict;
+      create index network_hourly_time on network_hourly(hour desc);
+      create table network_outages (
+        source text not null references collectors(id), target text not null, kind text not null,
+        started integer not null, ended integer,
+        primary key(source,target,kind,started)
+      ) strict;
+      create unique index network_open_outage on network_outages(source,target,kind) where ended is null;
+      create index network_outages_time on network_outages(started desc);
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {
