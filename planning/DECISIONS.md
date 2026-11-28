@@ -35,7 +35,7 @@ Revised: 2026-11-28. Planning branch only.
 16. Example screens and demonstration mode stay labelled. A missing sensor remains null.
 17. The RTX desktop does not sit behind a consumer 13 A smart plug.
 18. Approvals bind to a hash of one exact action, expire, and cannot be replayed.
-19. The assistant's default name is Ozo. A setting may change the label. The platform name stays Mission Control. Do not use JARVIS. The mark is stable even if the label changes. Execution motion runs only after an approval.
+19. The assistant's default name is Ozo. A setting may change the label. The platform name stays Mission Control. The mark is stable even if the label changes. Execution motion runs only after an approval.
 
 ## Explicit assumptions
 

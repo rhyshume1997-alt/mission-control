@@ -2,9 +2,14 @@
 
 Mission Control is the platform. Ozo is the assistant inside it.
 
-The default display name is Ozo: capital O, lowercase zo. A setting may replace the label. The mark does not change with the label, and the platform name never follows it. JARVIS is not a name in this plan.
+The default display name is Ozo: capital O, lowercase zo. A setting may replace the label. The mark does not change with the label, and the platform name never follows it.
 
 Ozo is how you reach local models, the knowledge spaces, and, later, read-only answers about energy, the home, the businesses, and automations. It does not start those actions. An approved task is the only thing that may show the executing motion.
+
+Ozo brings the platform’s capabilities together as they become available:
+local AI, personal knowledge, home energy, smart home controls, business
+operations, and automations. Each capability keeps its own permissions and
+availability. Motion communicates state and never grants permission.
 
 ## Where the name appears
 
