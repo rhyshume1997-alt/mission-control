@@ -1,253 +1,86 @@
 # Technical handover
 
-Mission Control is a private homelab dashboard. This document is for continued
-work in Claude Code, Codex, or any other editor. It separates what was built
-and tested from what is only simulated or still outstanding.
+## Deployment readiness
 
-## Architecture
+**SAFE WITH CONDITIONS** for a private, single-replica Lenovo deployment.
+Commissioning requires tailnet access checks, verification on the real
+collectors and mobile browsers, and an encrypted off-host recovery rehearsal.
+See [installation](INSTALL.md) and [security and recovery](SECURITY.md).
 
-One Node process serves the TanStack Start UI and the `/api/v1` JSON API.
-State lives in a single SQLite file. There is no Postgres, Redis, or message
-bus. That is deliberate: the Lenovo IdeaPad 3 has 8GB of RAM, and a second
-database would spend memory the host does not have.
+Audited baseline: `424c903aaa2b754131d391d5785174454d085606`. The React layout,
+navigation, desktop and tablet views, styling, demonstration data, and
+control restrictions are preserved. The settings backup copy reflects the
+new restore behavior.
 
-Browsers keep a Zustand copy so the tablet still shows the last profile if the
-server is unreachable. When a session exists, that copy syncs to one shared
-`app_state` row. Desktop, tablet, and phone therefore see the same layout and
-records. Telemetry is not stored in the browser as a source of truth. It is
-fetched from SQLite and labelled collector, stale, or unavailable.
+## Changes and verification
 
-Collectors run on the machine they measure. They are not started by the
-dashboard and they are not containers in Compose. An Ubuntu collector inside a
-container would report the container's `/proc`, not the Lenovo's. Install it
-as a systemd unit on the host. The dashboard container does not receive
-`/var/run/docker.sock`.
-
-Authentication is an application session, not the Grok Google/X broker. The
-broker would require an external account and Postgres. Both were refused.
-Passwords are scrypt hashes. Session tokens are random and only their SHA-256
-is stored. The cookie is `mc_session`, HttpOnly, SameSite=Lax. Mutations that
-rely on the cookie require the header `X-MC-Request: 1`, which a cross-site
-form cannot set. Collector calls use `Authorization: Bearer` and do not use
-the cookie.
-
-`MC_PREVIEW_SESSION=1` exists only so the sandbox UI can open a local session.
-Docker Compose sets it to `0` and the container entrypoint exits if it is `1`.
-
-## Repository structure
-
-```text
-src/components/mission/     existing interface, plus session, collector, and tablet controls
-src/lib/mission/model.ts    capability register, demonstration samples, layout rules
-src/lib/mission/store.ts    browser cache
-src/lib/mission/snapshot.ts sanitises the synced document
-src/lib/mission/sync-client.ts
-src/lib/mission/host/       SQLite, sessions, telemetry, HTTP router
-src/routes/api/v1/$.ts      mounts the router
-collectors/                 windows_collector.py, ubuntu_collector.py, parsers.py
-deploy/                     Dockerfile, compose, entrypoint
-docs/                       this handover and the operator guides
-scripts/mc-maintenance.mjs  offline SQLite backup
-```
-
-Do not edit `src/lib/auth/*`. That tree is the unused Grok broker. Sign-in for
-this app is `src/lib/mission/host/`.
-
-Do not add SQL files under `migrations/`. Those files are applied to Postgres
-or PGLite by the template. Mission Control migrations are the SQL strings in
-`src/lib/mission/host/db.ts`, recorded in `schema_migrations`.
+| Area | Audit result |
+| --- | --- |
+| Architecture | Single TanStack/Nitro Node process and one SQLite WAL database. The production build has no migration side effect. The former broker, Postgres/PGLite runtime and Vercel target were removed. Legacy unit fixtures still run. |
+| Migrations | `src/lib/mission/host/db.ts` owns the ordered migration list and applies it in a write transaction. The recorded `0001_init.sql` identifier stays compatible with existing databases. Unknown versions are refused. |
+| Authentication | SQLite operator and viewer roles. A new production database requires a bootstrap password. Production refuses preview login and previously issued preview sessions. Cookies use HttpOnly, SameSite=Lax and Secure when the HTTPS origin is configured. |
+| CSRF and rate limits | Browser mutations require `X-MC-Request: 1` and check the Origin when supplied. Only bearer-only telemetry and heartbeat routes bypass the browser check. Login allows eight attempts per account and 60 globally per 15-minute process window. Forwarded IP headers play no role. |
+| Collector authorization | One random, hashed bearer credential per device. The API checks revocation immediately before telemetry writes. Requests can update telemetry and heartbeat only. Non-loopback collector transport requires HTTPS and rejects redirects. |
+| Telemetry | At most 200 samples per collector and 24 points in fleet history. New writes accept up to 8 KB of normalized data per sample, at least two seconds apart. The registry is capped at 16 entries, including revoked entries. Additional capacity requires a deliberate retention change. |
+| Growth | Fixed-size churn kept 200 samples after 501 accepted writes and stayed below 100 SQLite pages in the test. The live audit log is capped at 5,001 entries and sessions at 20 per account. SQLite reuses freed pages. File high-water size, local/off-host backups, WAL, container logs, and old installations still warrant disk monitoring. |
+| Disconnection | A collector disconnects after three configured intervals, with a 15-second minimum. Its last reading remains visible and becomes stale at ten minutes. Collector timestamps in the future are bounded at server receipt. |
+| Backup and restore | The SQLite backup API snapshots the WAL-backed database. Routine restore checks the input and imports profile plus telemetry for known collectors transactionally. Live account, audit, and revocation history stay in place. Restores sign out all sessions. The latest pre-restore snapshot is retained with mode 0600. |
+| Docker | The image runs as UID 1000. Compose uses a read-only root filesystem, dropped capabilities, no-new-privileges, bounded logs, 768 MiB memory, 1.5 CPU and 128 PID limits. The named volume holds application data. The only published port is IPv4 loopback. |
+| Private access | Tailscale Serve configuration and tailnet grants are documented. The service has no cloud deployment or public ingress configuration. |
 
 ## API
 
-| Method | Path | Auth |
+| Endpoint | Requirement |
+| --- | --- |
+| GET `/api/v1/health` | Readiness and preview status |
+| POST `/api/v1/auth/login`, `/auth/logout` | Browser mutation checks |
+| POST `/api/v1/auth/preview` | Browser mutation checks and development-only configuration |
+| GET `/api/v1/auth/session`, `/state`, `/fleet` | Session status and authorized data reads |
+| PUT `/api/v1/state` | Operator with a current revision |
+| POST `/api/v1/collectors`, `/collectors/revoke` | Operator |
+| POST `/api/v1/telemetry`, `/heartbeat` | Device bearer credential |
+| GET `/api/v1/admin/backup` | Operator |
+| POST `/api/v1/admin/restore` | Operator and `X-MC-Confirm: RESTORE` |
+| POST `/api/v1/admin/viewers` | Operator |
+
+All abbreviated paths in each row share the `/api/v1` prefix.
+
+## Test evidence
+
+| Check | Baseline | Remediated |
 | --- | --- | --- |
-| GET | `/api/v1/health` | public |
-| POST | `/api/v1/auth/login` | cookie CSRF header |
-| POST | `/api/v1/auth/logout` | session |
-| POST | `/api/v1/auth/preview` | only if `MC_PREVIEW_SESSION=1` |
-| GET | `/api/v1/auth/session` | session |
-| GET | `/api/v1/state` | session |
-| PUT | `/api/v1/state` | operator |
-| GET | `/api/v1/fleet` | session |
-| POST | `/api/v1/collectors` | operator, returns the token once |
-| POST | `/api/v1/collectors/revoke` | operator |
-| POST | `/api/v1/telemetry` | bearer token |
-| POST | `/api/v1/heartbeat` | bearer token |
-| GET | `/api/v1/admin/backup` | operator |
-| POST | `/api/v1/admin/restore` | operator and `X-MC-Confirm: RESTORE` |
-| POST | `/api/v1/admin/viewers` | operator |
+| Template | 187 scripts passed, 10 failed. Six shared the checkout's OG identity and four depended on missing Grok docs. | 256 passed, 0 failed, including the TypeScript template tests. The original assertions remain. |
+| TypeScript suites | 77 passed when run separately | 23 Mission Control tests passed, 0 failed. Template TypeScript tests are counted above. |
+| Python | 3 passed when run separately | 8 passed, 0 failed. Parsers plus simulated collector entry points and real loopback HTTP. |
+| npm audit | 12 findings, 2 low, 8 moderate, 1 high, 1 critical | 0 reported findings. Patched Zod, seroval, minimatch and the TypeScript ESLint dependency chain. Removed unused Better Auth and its adapters after tracing the runtime and test imports. |
 
-Out-of-range telemetry fields are dropped to null and named in `errors`. They
-are not clamped into a fake reading. `gpu: null` and `docker: null` mean "not
-read". An empty docker list means the CLI answered and no containers were
-running.
+Node 22.23.5 type checking, production build and HTTP smoke passed. Lint
+passed with two existing React Fast Refresh warnings. Chromium rendered the
+dev and production dashboard at 1280×800 and 390×844 without page overflow or
+console errors on the final runs. The smoke comparison flagged just the
+desktop status text because dev used the preview session and production
+started signed out. A separate production browser run verified sign-in and
+sign-out in Settings and renders at 3840×2160, tablet 1920×1200, and 390×844.
+That run made no external requests. The mobile Fleet table remains
+horizontally scrollable inside its panel.
 
-A collector is `online` when its last heartbeat is inside three intervals
-(minimum 15 seconds). Older than that is `disconnected`. The last payload is
-kept. It becomes `stale` after ten minutes. Disconnected devices are not
-deleted and their last numbers are not replaced with demonstration data.
+The collector simulations replace PowerShell, NVIDIA, procfs, sysfs and Docker
+sensor sources. They exercise JSON construction, credential handling, missing
+sensors, temporary server errors and redirect refusal over loopback. These
+results cannot establish actual NVIDIA, Windows task, thermal, or device
+compatibility.
 
-## Environment
+## Ownership and limits
 
-| Variable | Role |
-| --- | --- |
-| `MC_DATA_DIR` | directory for `mission.sqlite`. Default `./data` |
-| `MC_OPERATOR_EMAIL` | bootstrap email. Default `operator@localhost` |
-| `MC_OPERATOR_PASSWORD` | required on the Lenovo. Creates the operator if missing |
-| `MC_SESSION_HOURS` | 1 to 168, default 12 |
-| `MC_PREVIEW_SESSION` | `1` only in the sandbox |
-| `NITRO_PRESET` | `node-server` for Docker. Unset keeps the Vercel build used by the template |
-| `MC_COLLECTOR_CONFIG` | path to `collector.json` on the agent host |
-
-No `.env` file is committed. Placeholder names live in `.env.example`.
-Export the password in the shell, or in a root-only systemd EnvironmentFile
-that stays gitignored.
-
-## Dependencies
-
-Runtime already in `package.json`: React 19, TanStack Start, Tailwind 4,
-Zod, Zustand, `node:sqlite` from Node 22. No new npm packages were added.
-Python collectors use the standard library only. `psutil` is not required.
-`nvidia-smi` is used when it is on `PATH`.
-
-## Install
-
-Development, sandbox-style session:
-
-```sh
-npm install
-export MC_PREVIEW_SESSION=1
-export MC_DATA_DIR="$PWD/data"
-npm run dev
-```
-
-Lenovo with Docker, 768MB cap, loopback port:
-
-```sh
-export MC_OPERATOR_PASSWORD='choose-a-long-password'
-docker compose -f deploy/docker-compose.yml up -d --build
-```
-
-Lenovo without Docker, after `npm run build` with `NITRO_PRESET=node-server`:
-
-```sh
-export MC_OPERATOR_PASSWORD='choose-a-long-password'
-export MC_PREVIEW_SESSION=0
-export MC_DATA_DIR=/var/lib/mission-control
-export HOST=0.0.0.0
-export PORT=8080
-node .output/server/index.mjs
-```
-
-Run that as a dedicated user, not root. Bind the firewall to the Tailscale
-interface when it exists. Do not publish port 8080 on the router.
-
-Windows collector, after issuing a token in Fleet:
-
-```sh
-copy collectors\collector.json.example collector.json
-python collectors\windows_collector.py --once
-```
-
-Ubuntu collector, on the host, not in the dashboard container:
-
-```sh
-cp collectors/collector.json.example /etc/mission-control/collector.json
-chmod 600 /etc/mission-control/collector.json
-MC_COLLECTOR_CONFIG=/etc/mission-control/collector.json python3 collectors/ubuntu_collector.py --once
-```
-
-Offline database copy while the file is in place:
-
-```sh
-MC_DATA_DIR=/var/lib/mission-control node scripts/mc-maintenance.mjs backup
-```
-
-## Tests
-
-```sh
-npm test
-npm run typecheck
-npm audit --audit-level=moderate
-python3 collectors/test_parsers.py
-```
-
-`npm test` runs the template suite plus Mission Control. The host, model, and
-collector parser tests passed. Six template tests in `scripts/grok-pwa-plugin.test.mjs`
-fail because the share-card injector writes this app's name, Mission Control,
-where those fixtures still expect a placeholder title. They are not product
-failures. `npm run typecheck` passed. Browser checks at 1280×800, 390×844, and
-1920×1200 showed the interface with no console errors and no horizontal overflow.
-
-`npm audit --audit-level=moderate` reported 12 advisories already present in the
-template lockfile: 1 critical (`better-auth`, the unused Grok broker package),
-1 high (`zod`, memory use on oversized collections), and moderate findings in
-TypeScript ESLint, minimatch, and seroval. This change added no npm packages.
-The advisories were not patched here because `better-auth` is pre-wired template
-code and a blind upgrade can break the sandbox. Re-run the audit before the
-Lenovo install and upgrade only with a passing `npm test` and `npm run build`.
-
-Covered:
-
-- demonstration samples stay inside their published ranges
-- commands stay refused
-- password verify, CSRF header, unauthenticated 401, viewer cannot back up
-- preview session is 404 when the flag is off
-- state survives closing and reopening SQLite
-- invalid CPU percent is stored as null, not clamped
-- a silent collector is disconnected and its last GPU sample stays stale
-- backup then restore returns the previous operator name
-- an expired session is rejected
-- nvidia-smi, `/proc`, df, and docker parsers return null instead of inventing values
-
-Not covered by a browser in this environment: a real Windows host, a real
-RTX 5080, Ubuntu thermal zones, or a docker CLI. Those paths were not executed.
-
-## Security notes
-
-- Rate limit: 8 failed sign-ins per email and client IP per 15 minutes, in memory
-- Viewer role can read state and fleet. It cannot write state, register a collector, back up, or restore
-- Restore requires the header `X-MC-Confirm: RESTORE` and replaces the database file after `integrity_check`
-- A pre-restore copy is written beside the database as `pre-restore-<timestamp>.sqlite`
-- Tokens and passwords are not written to the audit detail
-- Customer APIs remain unconfigured and read-only by policy
-- Do not commit `collector.json`, `data/`, or a password
-
-## Known limitations
-
-- Node's `node:sqlite` is still marked experimental on Node 22.23. It works in
-  the tests. Pin Node 22 and retest before moving to a later major
-- Windows CPU temperature is always null. The collector says so. It does not
-  read LibreHardwareMonitor
-- Windows uptime is not reported
-- Network rates on Windows need `Get-NetAdapterStatistics`. If that cmdlet
-  fails, the fields are null
-- Sync is last-writer with a revision check. A 409 reloads the server copy
-- One shared profile, not a multi-tenant organisation
-- Session rate limits reset when the process restarts
-- The Grok template can still build with the Vercel Nitro preset. That build
-  does not provide a durable disk. Do not publish this app to the public
-  internet. Self-host it
-- Service worker offline caching of telemetry is not implemented. The tablet
-  keeps the Zustand profile only
-
-## Remaining work
-
-1. Install Ubuntu on the Lenovo and run Compose on loopback. Not done here
-2. Issue a workstation token and run `windows_collector.py` on Windows 11. Confirm nvidia-smi with the RTX 5080
-3. Run the Ubuntu collector under systemd once the host exists. Confirm thermal zones and, separately, whether the user may run `docker ps` without giving the dashboard the socket
-4. Put the dashboard on Tailscale. Still no router port forward
-5. Ollama and the other local AI tools, read-only, on the private network
-6. Business integrations with their own read-only credentials, kept off the homelab token
-7. Wake-on-LAN only after an explicit confirm path. The admin switch must stay unable to send it
-8. Disk backup of the Windows and Lenovo volumes. The SQLite backup is only the app database
-9. Create a private GitHub repository named `mission-control` and push this tree. No remote was created, and no existing repository was touched
-
-## Status labels
-
-| Label | Meaning in this tree |
-| --- | --- |
-| Implemented | Code is in the repo |
-| Tested | An automated test ran in this environment |
-| Simulated | Demonstration numbers, still labelled in the UI |
-| Outstanding | Not built, or built but not run against real hardware |
+- `src/lib/mission/model.ts` contains the in-app capability register.
+- `src/lib/mission/host/` owns API authorization, SQLite and retention.
+- `deploy/` contains Compose and equipment installation scripts.
+- `.github/workflows/validate.yml` reports suites, typecheck, audit and build independently.
+- Keep one app replica. Login state is in memory and the supported write path
+  assumes one app process. An allowed peer can exhaust the shared login limit.
+- The browser cache retains previously synced profile data. Clear site data
+  before handing a device to someone else.
+- Production uses community-maintained Node/Nitro dependencies and requires
+  periodic patching. Keep the image and OS current.
+- The collectors are telemetry-only. Wake-on-LAN, full host backup, local AI
+  endpoints, automations, and business-account integrations remain outstanding.

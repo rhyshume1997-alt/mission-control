@@ -144,11 +144,11 @@ export function normalizeTelemetry(input: unknown): NormalizedTelemetry | null {
 export function parseCollectedAt(input: unknown, receivedAt: number): number {
   if (!isRecord(input) || input.collectedAt == null) return receivedAt;
   if (typeof input.collectedAt === "number" && Number.isFinite(input.collectedAt)) {
-    return input.collectedAt;
+    return Math.min(input.collectedAt, receivedAt);
   }
   if (typeof input.collectedAt === "string") {
     const parsed = Date.parse(input.collectedAt);
-    if (Number.isFinite(parsed)) return parsed;
+    if (Number.isFinite(parsed)) return Math.min(parsed, receivedAt);
   }
   return receivedAt;
 }

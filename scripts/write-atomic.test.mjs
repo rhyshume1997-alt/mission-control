@@ -166,9 +166,9 @@ test("cli: relative paths follow the script's root, not the caller's cwd", () =>
 
 test("every hand-over the og skill prints is one this script accepts", () => {
   // The card and banner recipes live in the skill's references/, not SKILL.md.
-  const skillDir = join(TEMPLATE_ROOT, ".grok/skills/og");
+  const skillDir = join(TEMPLATE_ROOT, "docs/template");
   const docs = [
-    join(skillDir, "SKILL.md"),
+    join(skillDir, "OG.md"),
     ...readdirSync(join(skillDir, "references")).map((f) => join(skillDir, "references", f)),
   ];
   const invocations = docs.flatMap(

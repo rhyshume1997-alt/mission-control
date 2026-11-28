@@ -1,47 +1,47 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { sanitizeDocument } from "../snapshot.ts";
 import {
   authenticate,
-  clearLoginFailures,
+  createLoginLimiter,
   createUser,
   destroySession,
   ensureOperator,
   ensurePreviewUser,
-  loginAllowed,
   openSession,
-  recordLoginFailure,
   sessionFromToken,
   writeAudit,
   type SessionUser,
 } from "./auth.ts";
 import { clearSessionCookie, hashToken, newToken, readCookie, sessionCookie } from "./crypto.ts";
 import { loadConfig, type HostConfig } from "./config.ts";
-import { integrityOk, openDatabase, replaceDatabaseFile, writeBackupFile } from "./db.ts";
+import { openDatabase, restoreData, writeBackupFile } from "./db.ts";
 import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean };
 
-export type MissionHost = Ctx & {
+export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
   close: () => void;
 };
 
 export function createMissionHost(config: HostConfig = loadConfig()): MissionHost {
-  const ctx: Ctx = { db: openDatabase(config), config };
-  ensureOperator(ctx.db, config);
+  const ctx: Ctx = { db: openDatabase(config), config, allowLogin: createLoginLimiter(), backupRunning: false };
+  try {
+    ensureOperator(ctx.db, config);
+  } catch (error) {
+    ctx.db.close();
+    throw error;
+  }
   return {
     get db() {
       return ctx.db;
-    },
-    set db(value: DatabaseSync) {
-      ctx.db = value;
     },
     config,
     handle: (request) => dispatch(ctx, request),
@@ -66,10 +66,8 @@ export function resetMissionHostForTests(): void {
   singleton = null;
 }
 
-function secureRequest(request: Request): boolean {
-  const proto = request.headers.get("x-forwarded-proto");
-  if (proto) return proto.split(",")[0]?.trim() === "https";
-  return new URL(request.url).protocol === "https:";
+function secureRequest(request: Request, config: HostConfig): boolean {
+  return Boolean(config.publicOrigin) || new URL(request.url).protocol === "https:";
 }
 
 function json(body: unknown, status = 200, headers?: Headers): Response {
@@ -79,44 +77,56 @@ function json(body: unknown, status = 200, headers?: Headers): Response {
   return new Response(JSON.stringify(body), { status, headers: responseHeaders });
 }
 
-function clientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded?.split(",")[0]?.trim().slice(0, 80) || "local";
+const BACKUP_LIMIT = 32_000_000;
+
+function csrfOk(request: Request, path: string, config: HostConfig): boolean {
+  if (request.method === "GET" || request.method === "HEAD") return true;
+  if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry") return true;
+  const origin = request.headers.get("origin");
+  return request.headers.get(REQUEST_HEADER) === "1" &&
+    (!origin || origin === (config.publicOrigin ?? new URL(request.url).origin));
 }
 
-function wantsCookieMutation(request: Request): boolean {
-  const method = request.method.toUpperCase();
-  return method !== "GET" && method !== "HEAD";
+async function readBytes(request: Request, max: number): Promise<Buffer> {
+  if (Number(request.headers.get("content-length") ?? 0) > max) throw new PayloadError();
+  if (!request.body) return Buffer.alloc(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) return Buffer.concat(chunks, bytes);
+      bytes += chunk.value.byteLength;
+      if (bytes > max) {
+        void reader.cancel().catch(() => {});
+        throw new PayloadError();
+      }
+      chunks.push(chunk.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
-function csrfOk(request: Request): boolean {
-  if (!wantsCookieMutation(request)) return true;
-  const auth = request.headers.get("authorization");
-  if (auth?.toLowerCase().startsWith("bearer ")) return true;
-  return request.headers.get(REQUEST_HEADER) === "1";
-}
-
-async function readJson(request: Request, max = 256_000): Promise<unknown> {
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > max) throw new PayloadError();
-  const text = await request.text();
-  if (text.length > max) throw new PayloadError();
-  if (!text) return {};
-  return JSON.parse(text) as unknown;
+async function readJson(request: Request, max = 32_000): Promise<Record<string, unknown>> {
+  const bytes = await readBytes(request, max);
+  const value = bytes.length ? JSON.parse(bytes.toString("utf8")) : {};
+  if (value === null || typeof value !== "object" || Array.isArray(value)) throw new SyntaxError();
+  return value;
 }
 
 class PayloadError extends Error {}
 
 function userFromRequest(ctx: Ctx, request: Request): SessionUser | null {
-  return sessionFromToken(ctx.db, readCookie(request.headers.get("cookie"), COOKIE));
+  const user = sessionFromToken(ctx.db, readCookie(request.headers.get("cookie"), COOKIE));
+  return user?.preview && !ctx.config.previewSession ? null : user;
 }
 
 function bearer(request: Request): string | null {
   const header = request.headers.get("authorization");
   if (!header) return null;
-  const [scheme, token] = header.split(" ");
-  if (scheme?.toLowerCase() !== "bearer" || !token) return null;
-  return token.trim();
+  return /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header)?.[1] ?? null;
 }
 
 async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
@@ -124,23 +134,23 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const method = request.method.toUpperCase();
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
-  if (!csrfOk(request)) return json({ error: "csrf" }, 403);
+  if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
     if (method === "GET" && path === "/api/v1/health") return health(ctx);
-    if (method === "POST" && path === "/api/v1/auth/login") return login(ctx, request);
+    if (method === "POST" && path === "/api/v1/auth/login") return await login(ctx, request);
     if (method === "POST" && path === "/api/v1/auth/logout") return logout(ctx, request);
     if (method === "POST" && path === "/api/v1/auth/preview") return preview(ctx, request);
     if (method === "GET" && path === "/api/v1/auth/session") return session(ctx, request);
     if (method === "GET" && path === "/api/v1/state") return getState(ctx, request, url);
-    if (method === "PUT" && path === "/api/v1/state") return putState(ctx, request);
+    if (method === "PUT" && path === "/api/v1/state") return await putState(ctx, request);
     if (method === "GET" && path === "/api/v1/fleet") return fleet(ctx, request);
-    if (method === "POST" && path === "/api/v1/collectors") return registerCollector(ctx, request);
-    if (method === "POST" && path === "/api/v1/collectors/revoke") return revokeCollector(ctx, request);
-    if (method === "POST" && path === "/api/v1/telemetry") return ingest(ctx, request, false);
-    if (method === "POST" && path === "/api/v1/heartbeat") return ingest(ctx, request, true);
-    if (method === "GET" && path === "/api/v1/admin/backup") return downloadBackup(ctx, request);
-    if (method === "POST" && path === "/api/v1/admin/restore") return restoreBackup(ctx, request);
-    if (method === "POST" && path === "/api/v1/admin/viewers") return createViewer(ctx, request);
+    if (method === "POST" && path === "/api/v1/collectors") return await registerCollector(ctx, request);
+    if (method === "POST" && path === "/api/v1/collectors/revoke") return await revokeCollector(ctx, request);
+    if (method === "POST" && path === "/api/v1/telemetry") return await ingest(ctx, request, false);
+    if (method === "POST" && path === "/api/v1/heartbeat") return await ingest(ctx, request, true);
+    if (method === "GET" && path === "/api/v1/admin/backup") return await downloadBackup(ctx, request);
+    if (method === "POST" && path === "/api/v1/admin/restore") return await restoreBackup(ctx, request);
+    if (method === "POST" && path === "/api/v1/admin/viewers") return await createViewer(ctx, request);
     return json({ error: "not_found" }, 404);
   } catch (error) {
     if (error instanceof PayloadError) return json({ error: "payload_too_large" }, 413);
@@ -165,7 +175,7 @@ function attachSession(request: Request, token: string, config: HostConfig): Hea
   const headers = new Headers();
   headers.append(
     "set-cookie",
-    sessionCookie(token, Math.floor(config.sessionMs / 1000), secureRequest(request)),
+    sessionCookie(token, Math.floor(config.sessionMs / 1000), secureRequest(request, config)),
   );
   return headers;
 }
@@ -174,15 +184,15 @@ async function login(ctx: Ctx, request: Request): Promise<Response> {
   const body = (await readJson(request)) as { email?: unknown; password?: unknown };
   const email = typeof body.email === "string" ? body.email : "";
   const password = typeof body.password === "string" ? body.password : "";
-  const bucket = `${email.trim().toLowerCase()}|${clientIp(request)}`;
-  if (!loginAllowed(bucket)) return json({ error: "rate_limited" }, 429);
+  if (!email || email.length > 120 || !password || password.length > 200) {
+    return json({ error: "invalid" }, 400);
+  }
+  if (!ctx.allowLogin(email.trim().toLowerCase())) return json({ error: "rate_limited" }, 429);
   const result = authenticate(ctx.db, email, password);
   if (!result.ok) {
-    recordLoginFailure(bucket);
     writeAudit(ctx.db, email.trim().toLowerCase().slice(0, 120) || "unknown", "Sign-in failed", "Rejected");
     return json({ error: "unauthorized" }, 401);
   }
-  clearLoginFailures(bucket);
   const opened = openSession(ctx.db, result.user.id, ctx.config.sessionMs, request.headers.get("user-agent") ?? "");
   writeAudit(ctx.db, result.user.email, "Sign-in", result.user.role);
   return json(
@@ -221,7 +231,7 @@ function logout(ctx: Ctx, request: Request): Response {
     writeAudit(ctx.db, user.email, "Sign-out", "Session ended");
   }
   const headers = new Headers();
-  headers.append("set-cookie", clearSessionCookie(secureRequest(request)));
+  headers.append("set-cookie", clearSessionCookie(secureRequest(request, ctx.config)));
   return json({ ok: true }, 200, headers);
 }
 
@@ -251,7 +261,7 @@ function getState(ctx: Ctx, request: Request, url: URL): Response {
   const user = requireUser(ctx, request);
   if (isResponse(user)) return user;
   const state = readState(ctx.db);
-  const since = Number(url.searchParams.get("ifRevision") ?? "");
+  const since = Number(url.searchParams.get("ifRevision") ?? NaN);
   if (Number.isFinite(since) && since === state.revision) {
     return json({ revision: state.revision, unchanged: true });
   }
@@ -263,6 +273,7 @@ async function putState(ctx: Ctx, request: Request): Promise<Response> {
   if (isResponse(user)) return user;
   if (user.role !== "operator") return json({ error: "forbidden" }, 403);
   const body = (await readJson(request, 512_000)) as { baseRevision?: unknown; document?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   const baseRevision = typeof body.baseRevision === "number" ? body.baseRevision : -1;
   const document = sanitizeDocument(body.document);
   const result = writeState(ctx.db, baseRevision, document);
@@ -353,12 +364,15 @@ async function registerCollector(ctx: Ctx, request: Request): Promise<Response> 
     inventoryId?: unknown;
     intervalSec?: unknown;
   };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
   const platform = body.platform === "windows" || body.platform === "ubuntu" ? body.platform : null;
   const interval = typeof body.intervalSec === "number" ? Math.round(body.intervalSec) : 30;
   if (!name || !platform) return json({ error: "invalid" }, 400);
   if (interval < 5 || interval > 300) return json({ error: "invalid_interval" }, 400);
   const inventoryId = typeof body.inventoryId === "string" ? body.inventoryId.trim().slice(0, 80) : "";
+  const count = ctx.db.prepare("select count(*) as count from collectors").get();
+  if (Number(count?.count) >= 16) return json({ error: "collector_capacity" }, 409);
   const id = crypto.randomUUID();
   const token = newToken();
   ctx.db
@@ -377,6 +391,7 @@ async function revokeCollector(ctx: Ctx, request: Request): Promise<Response> {
   if (isResponse(user)) return user;
   if (user.role !== "operator") return json({ error: "forbidden" }, 403);
   const body = (await readJson(request)) as { id?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   if (typeof body.id !== "string") return json({ error: "invalid" }, 400);
   const result = ctx.db
     .prepare("update collectors set revoked_at = ? where id = ? and revoked_at is null")
@@ -386,52 +401,61 @@ async function revokeCollector(ctx: Ctx, request: Request): Promise<Response> {
   return json({ ok: true });
 }
 
-function collectorFromBearer(ctx: Ctx, request: Request): { id: string; revoked_at: number | null } | null {
+type Collector = { id: string; revoked_at: number | null; last_heartbeat_at: number | null };
+
+function collectorFromBearer(ctx: Ctx, request: Request): Collector | undefined {
   const token = bearer(request);
-  if (!token) return null;
-  return (
-    (ctx.db.prepare("select id, revoked_at from collectors where token_hash = ?").get(hashToken(token)) as
-      | { id: string; revoked_at: number | null }
-      | undefined) ?? null
-  );
+  if (!token) return undefined;
+  return ctx.db.prepare("select id, revoked_at, last_heartbeat_at from collectors where token_hash = ?")
+    .get(hashToken(token)) as Collector | undefined;
 }
 
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
-  const collector = collectorFromBearer(ctx, request);
-  if (!collector) return json({ error: "unauthorized" }, 401);
-  if (collector.revoked_at != null) return json({ error: "revoked" }, 403);
+  const initial = collectorFromBearer(ctx, request);
+  if (!initial) return json({ error: "unauthorized" }, 401);
+  if (initial.revoked_at != null) return json({ error: "revoked" }, 403);
+  const body = heartbeatOnly ? null : await readJson(request);
+  const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
+  if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
   const now = Date.now();
-  ctx.db.prepare("update collectors set last_heartbeat_at = ? where id = ?").run(now, collector.id);
-  if (heartbeatOnly) {
-    return json({ ok: true, stored: false });
+  const normalized = body ? normalizeTelemetry(body) : null;
+  const payload = JSON.stringify(normalized);
+  if (Buffer.byteLength(payload) > 8_000) return json({ error: "payload_too_large" }, 413);
+  if (collector.last_heartbeat_at != null && now - collector.last_heartbeat_at < 2_000) {
+    return json({ error: "rate_limited" }, 429);
   }
-  const body = await readJson(request);
-  const normalized = normalizeTelemetry(body);
-  if (!normalized) return json({ error: "invalid" }, 400);
-  const collectedAt = parseCollectedAt(body, now);
-  ctx.db
-    .prepare(
-      "insert into telemetry (collector_id, received_at, collected_at, payload) values (?, ?, ?, ?)",
-    )
-    .run(collector.id, now, collectedAt, JSON.stringify(normalized));
-  ctx.db
-    .prepare(
-      `delete from telemetry where collector_id = ? and id not in (
-         select id from telemetry where collector_id = ? order by received_at desc limit 200
-       )`,
-    )
-    .run(collector.id, collector.id);
-  return json({ ok: true, stored: true, errors: normalized.errors });
+  ctx.db.exec("begin immediate");
+  try {
+    ctx.db.prepare("update collectors set last_heartbeat_at = ? where id = ?").run(now, collector.id);
+    if (normalized) {
+      ctx.db.prepare(
+        "insert into telemetry (collector_id, received_at, collected_at, payload) values (?, ?, ?, ?)",
+      ).run(collector.id, now, parseCollectedAt(body, now), payload);
+      ctx.db.prepare(
+        `delete from telemetry where collector_id = ? and id in (
+           select id from telemetry where collector_id = ? order by received_at desc, id desc limit -1 offset 200
+         )`,
+      ).run(collector.id, collector.id);
+    }
+    ctx.db.exec("commit");
+  } catch (error) {
+    ctx.db.exec("rollback");
+    throw error;
+  }
+  return json({ ok: true, stored: Boolean(normalized), ...(normalized && { errors: normalized.errors }) });
 }
 
 async function downloadBackup(ctx: Ctx, request: Request): Promise<Response> {
   const user = requireUser(ctx, request);
   if (isResponse(user)) return user;
   if (user.role !== "operator") return json({ error: "forbidden" }, 403);
+  if (ctx.backupRunning) return json({ error: "backup_busy" }, 409);
   const dir = mkdtempSync(join(tmpdir(), "mc-backup-"));
+  ctx.backupRunning = true;
   const file = join(dir, "mission.sqlite");
   try {
     await writeBackupFile(ctx.db, file);
+    if (statSync(file).size > BACKUP_LIMIT) return json({ error: "backup_too_large" }, 413);
     const bytes = readFileSync(file);
     writeAudit(ctx.db, user.email, "Backup downloaded", `${bytes.length} bytes`);
     return new Response(bytes, {
@@ -443,6 +467,7 @@ async function downloadBackup(ctx: Ctx, request: Request): Promise<Response> {
       },
     });
   } finally {
+    ctx.backupRunning = false;
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -452,29 +477,24 @@ async function restoreBackup(ctx: Ctx, request: Request): Promise<Response> {
   if (isResponse(user)) return user;
   if (user.role !== "operator") return json({ error: "forbidden" }, 403);
   if (request.headers.get("x-mc-confirm") !== "RESTORE") return json({ error: "confirm" }, 400);
-  const length = Number(request.headers.get("content-length") ?? 0);
-  if (length > 32_000_000) return json({ error: "payload_too_large" }, 413);
-  const bytes = Buffer.from(await request.arrayBuffer());
-  if (bytes.length < 16 || bytes.length > 32_000_000) return json({ error: "invalid" }, 400);
+  const bytes = await readBytes(request, BACKUP_LIMIT);
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (bytes.subarray(0, 16).toString() !== "SQLite format 3\0") {
+    return json({ error: "invalid_database" }, 400);
+  }
+  if (ctx.backupRunning) return json({ error: "backup_busy" }, 409);
   const dir = mkdtempSync(join(tmpdir(), "mc-restore-"));
   const incoming = join(dir, "incoming.sqlite");
   try {
-    writeFileSync(incoming, bytes);
-    const probe = new DatabaseSync(incoming, { readOnly: true });
-    let ok = false;
+    writeFileSync(incoming, bytes, { mode: 0o600 });
     try {
-      ok = integrityOk(probe);
-      const migrated = probe.prepare("select name from schema_migrations where name = ?").get("0001_init.sql");
-      ok = ok && !!migrated;
-    } finally {
-      probe.close();
+      restoreData(ctx.db, incoming, ctx.config.dataDir);
+    } catch {
+      return json({ error: "invalid_database" }, 400);
     }
-    if (!ok) return json({ error: "invalid_database" }, 400);
-    ctx.db.close();
-    replaceDatabaseFile(ctx.config, incoming);
-    ctx.db = openDatabase(ctx.config);
-    writeAudit(ctx.db, user.email, "Database restored", "Operator confirmed RESTORE");
-    return json({ ok: true });
+    writeAudit(ctx.db, user.email, "Database restored", "Profile and telemetry imported");
+    const headers = new Headers({ "set-cookie": clearSessionCookie(secureRequest(request, ctx.config)) });
+    return json({ ok: true }, 200, headers);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -485,6 +505,7 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
   if (isResponse(user)) return user;
   if (user.role !== "operator") return json({ error: "forbidden" }, 403);
   const body = (await readJson(request)) as { email?: unknown; password?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   if (typeof body.email !== "string" || typeof body.password !== "string") {
     return json({ error: "invalid" }, 400);
   }

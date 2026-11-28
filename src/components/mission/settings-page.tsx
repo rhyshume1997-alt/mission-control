@@ -177,8 +177,7 @@ export function SettingsPage() {
         </Panel>
         <Panel title="Database">
           <p className="text-sm text-muted">
-            Download the SQLite file, or restore one. Restore replaces the server database after you type RESTORE.
-            It does not image a Windows disk or the Lenovo SSD.
+            Download a SQLite backup or restore profile and telemetry. Restore signs out all sessions and keeps current accounts and collector access.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
@@ -199,12 +198,12 @@ export function SettingsPage() {
                   const file = event.target.files?.[0];
                   event.target.value = "";
                   if (!file) return;
-                  const typed = window.prompt("Type RESTORE to replace the server database.");
+                  const typed = window.prompt("Type RESTORE to restore the profile and telemetry. All sessions will be signed out.");
                   if (typed !== "RESTORE") {
                     setRestoreError("Restore cancelled.");
                     return;
                   }
-                  void restoreBackup(file).then((message) => setRestoreError(message));
+                  void restoreBackup(file).then((message) => setRestoreError(message ?? "Restore complete. Sign in again."));
                 }}
               />
             </label>
