@@ -3,43 +3,54 @@ import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
 import { usePlatformSession } from "@/lib/mission/platform/client";
 import { moduleLabel } from "@/lib/mission/platform/modules";
+import { OzoWorkspace } from "@/components/mission/ozo-workspace";
+import { ozoActivity, type OzoActivity } from "@/lib/mission/ozo/client";
 import { useMission } from "@/lib/mission/store";
 import reference from "./assets/ozo-reference.png";
 import "./ozo.css";
 
 const captions = {
-  idle: "Idle",
+  ...ozoActivity,
   listening: "Listening",
-  thinking: "Thinking",
-  responding: "Responding",
   executing: "Executing an approved task",
 } as const;
 type Activity = keyof typeof captions;
 
-type CharacterAsset = { still: string; motion?: string };
+type CharacterAsset = { still: string; motion?: string; width?: number; height?: number };
+const gestures = {
+  blink: "Blink",
+  stretch: "Stretch",
+  sleep: "Fall asleep",
+  celebrate: "Celebrate",
+} as const;
+type Gesture = keyof typeof gestures;
 const character: {
   idle: CharacterAsset;
   activities: Partial<Record<Exclude<Activity, "idle">, CharacterAsset>>;
+  gestures: Partial<Record<Gesture, CharacterAsset>>;
 } = {
   idle: { still: reference },
   activities: {},
+  gestures: {},
 };
 
-function OzoCharacter({ activity }: { activity: Activity }) {
+function OzoCharacter({ activity, gesture }: { activity: Activity; gesture?: Gesture }) {
   const asset =
-    (activity === "idle" ? undefined : character.activities[activity]) ?? character.idle;
+    (gesture ? character.gestures[gesture] : undefined) ??
+    (activity === "idle" ? undefined : character.activities[activity]) ??
+    character.idle;
   const [failed, setFailed] = useState(false);
   if (failed) return null;
   return (
-    <picture className="block w-24 shrink-0 sm:w-32">
+    <picture className="ozo-character block w-24 shrink-0 sm:w-32" data-gesture={gesture}>
       {asset.motion && (
         <source media="(prefers-reduced-motion: no-preference)" srcSet={asset.motion} />
       )}
       <img
         src={asset.still}
         alt=""
-        width={1199}
-        height={1312}
+        width={asset.width ?? 1199}
+        height={asset.height ?? 1312}
         decoding="async"
         className="h-auto w-full rounded-2xl"
         onError={() => setFailed(true)}
@@ -106,21 +117,32 @@ export function OzoPage() {
     activity: "idle",
     revision: 0,
   });
-  const activity = preview ? sample.activity : "idle";
+  const [liveActivity, setLiveActivity] = useState<OzoActivity>("offline");
+  const [gesture, setGesture] = useState<{ kind: Gesture; revision: number }>();
+  const running = liveActivity === "thinking" || liveActivity === "responding";
+  const inPreview = preview && !running && sample.revision > 0;
+  const activity = inPreview ? sample.activity : liveActivity;
+  const cosmetic = preview && !running ? gesture : undefined;
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-2xl font-medium">{name}</h1>
       <Panel title="Assistant">
         <div className="flex items-center gap-4">
-          <OzoCharacter key={activity} activity={activity} />
+          <OzoCharacter
+            key={`${activity}:${cosmetic?.revision ?? 0}:${sample.revision}`}
+            activity={activity}
+            gesture={cosmetic?.kind}
+          />
           <OzoMark key={sample.revision} activity={activity} className="size-10 shrink-0" />
           <div>
             <p role="status" className="font-medium">
-              {preview && activity !== "idle"
+              {inPreview && activity !== "idle"
                 ? `Simulated · ${captions[activity]}`
                 : captions[activity]}
             </p>
-            <p className="text-sm text-muted">Local inference is offline.</p>
+            {activity === "offline" && (
+              <p className="text-sm text-muted">Local inference is offline.</p>
+            )}
           </div>
         </div>
         <p className="mt-4 text-sm text-muted">
@@ -128,23 +150,48 @@ export function OzoPage() {
           business operations, and automations as those capabilities become available.
         </p>
       </Panel>
-      {preview && (
+      {preview && !running && (
         <Panel title="Motion preview">
           <div className="flex flex-wrap gap-2">
-            {(Object.keys(captions) as Activity[]).map((state) => (
+            {(["idle", "listening", "thinking", "responding", "executing"] as const).map(
+              (state) => (
+                <Button
+                  key={state}
+                  variant="secondary"
+                  aria-pressed={activity === state}
+                  onClick={() =>
+                    setSample(({ revision }) => ({ activity: state, revision: revision + 1 }))
+                  }
+                >
+                  {captions[state]}
+                </Button>
+              ),
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {(Object.keys(gestures) as Gesture[]).map((key) => (
               <Button
-                key={state}
+                key={key}
                 variant="secondary"
-                aria-pressed={activity === state}
-                onClick={() =>
-                  setSample(({ revision }) => ({ activity: state, revision: revision + 1 }))
-                }
+                onClick={() => {
+                  setGesture((current) => ({ kind: key, revision: (current?.revision ?? 0) + 1 }));
+                }}
               >
-                {captions[state]}
+                {gestures[key]}
               </Button>
             ))}
           </div>
         </Panel>
+      )}
+      {session.role === "operator" && (
+        <OzoWorkspace
+          key={session.email}
+          onActivity={(next) => {
+            setSample({ activity: "idle", revision: 0 });
+            setGesture(undefined);
+            setLiveActivity(next);
+          }}
+        />
       )}
     </div>
   );

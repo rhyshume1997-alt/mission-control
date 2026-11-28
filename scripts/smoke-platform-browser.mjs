@@ -29,6 +29,7 @@ const child = spawn(
       ...process.env,
       NODE_ENV: "development",
       MC_DATA_DIR: directory,
+      MC_OZO_INFERENCE: "0",
       MC_PREVIEW_SESSION: "1",
       MC_PLATFORM_SIMULATION: "1",
       VITE_GROK_EXTENSIONS: "0",
@@ -158,6 +159,41 @@ try {
   await page.getByRole("heading", { name: "Ozo Studio", exact: true }).waitFor();
   console.log(
     "Ozo default, motion previews, reduced motion, and persistent navigation rename passed.",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "New conversation" }).click();
+  await page.getByRole("textbox", { name: "Conversation name" }).fill("Offline fixture history");
+  const voice = page.getByRole("combobox", { name: "Personality" });
+  assert.deepEqual(await voice.locator("option").allTextContents(), [
+    "Classic Ozo",
+    "Professional Ozo",
+    "Chaos Ozo",
+    "Silent Ninja",
+  ]);
+  await voice.selectOption("chaos");
+  await page.getByRole("combobox", { name: "Response detail" }).selectOption("brief");
+  await page.getByRole("button", { name: "Save conversation settings" }).click();
+  await page.getByRole("heading", { name: "Offline fixture history", exact: true }).waitFor();
+  await page.getByRole("textbox", { name: "Message", exact: true }).fill("A local-only example");
+  assert.ok(await page.getByRole("button", { name: "Send", exact: true }).isDisabled());
+  await page.getByRole("checkbox", { name: "Enable personal memory" }).click();
+  await page.getByRole("textbox", { name: "Memory text" }).fill("Fixture preference");
+  await page.getByRole("checkbox", { name: "Confirm the memory text above" }).check();
+  await page.getByRole("button", { name: "Save memory", exact: true }).click();
+  await page.getByText("Fixture preference", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),
+    false,
+  );
+  await page.reload();
+  await page.getByRole("button", { name: "Offline fixture history", exact: true }).click();
+  assert.equal(await page.getByRole("combobox", { name: "Personality" }).inputValue(), "chaos");
+  assert.equal(await page.getByRole("combobox", { name: "Response detail" }).inputValue(), "brief");
+  await page.getByRole("textbox", { name: "Search conversations" }).fill("Offline fixture");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("button", { name: "Offline fixture history", exact: true }).waitFor();
+  console.log(
+    "Ozo offline history, personality and detail, explicit memory, and phone layout passed.",
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);

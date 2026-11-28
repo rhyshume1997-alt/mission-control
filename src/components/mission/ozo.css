@@ -65,3 +65,42 @@
     color: var(--ozo-approved, #3d785f);
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ozo-character[data-gesture="blink"] {
+    animation: ozo-blink 550ms ease-in-out;
+  }
+  .ozo-character[data-gesture="stretch"] {
+    animation: ozo-stretch 1s ease-in-out;
+  }
+  .ozo-character[data-gesture="sleep"] {
+    animation: ozo-doze 1.8s ease-in-out;
+  }
+  .ozo-character[data-gesture="celebrate"] {
+    animation: ozo-celebrate 800ms ease-in-out;
+  }
+}
+@keyframes ozo-blink {
+  50% {
+    opacity: 0.72;
+  }
+}
+@keyframes ozo-stretch {
+  50% {
+    transform: scale(1.04, 0.97);
+  }
+}
+@keyframes ozo-doze {
+  50% {
+    transform: rotate(3deg);
+    opacity: 0.8;
+  }
+}
+@keyframes ozo-celebrate {
+  35% {
+    transform: rotate(-4deg);
+  }
+  65% {
+    transform: rotate(4deg);
+  }
+}

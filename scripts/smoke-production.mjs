@@ -21,6 +21,7 @@ const child = spawn(process.execPath, [".output/server/index.mjs"], {
     MC_OPERATOR_EMAIL: "operator@localhost",
     MC_OPERATOR_PASSWORD: password,
     MC_OPERATOR_PASSWORD_FILE: "",
+    MC_OZO_INFERENCE: "0",
     MC_PREVIEW_SESSION: "0",
     MC_PUBLIC_ORIGIN: origin,
   },
