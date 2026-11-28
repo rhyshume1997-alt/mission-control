@@ -29,7 +29,7 @@ command for a consistent SQLite backup even with WAL writes pending.
 
 ```sh
 docker compose -f deploy/docker-compose.yml exec -T mission-control \
-  node scripts/mc-maintenance.mjs backup
+  node /app/mc-maintenance.mjs backup
 ```
 
 Copy the resulting file to encrypted off-host storage before removing older
