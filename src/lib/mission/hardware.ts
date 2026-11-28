@@ -100,6 +100,7 @@ export const hardwareReport = z.strictObject({
     .regex(/^[a-f0-9]{16}$/)
     .nullable(),
   windowMs: z.number().int().min(0).max(8000),
+  cadenceSec: z.number().int().min(30).max(300).optional(),
   readings: z
     .array(reading)
     .min(1)

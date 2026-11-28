@@ -137,7 +137,12 @@ def run_collector(collect, once: bool, hardware_collect=None) -> int:
                 state = directory / "hardware-usage.json"
                 with run_lock(state):
                     payload = hardware_collect()
-                    if not charge_hardware_payload(state,payload,config["hardwareDailyBytes"]):
+                    payload["hardware"]["cadenceSec"] = max(config["hardwareIntervalSec"],config["intervalSec"])
+                    try:
+                        funded = charge_hardware_payload(state,payload,config["hardwareDailyBytes"])
+                    except (OSError, ValueError):
+                        funded = False
+                    if not funded:
                         payload.pop("hardware",None)
                     post(config, "/api/v1/telemetry",payload)
             else:

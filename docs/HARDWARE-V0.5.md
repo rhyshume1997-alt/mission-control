@@ -19,7 +19,7 @@ The draft grants no write controls over hardware, processes, drivers, fans or po
 
 ## Known commissioning limits
 
-- Validate CIM and NVIDIA query availability against the actual Windows build and installed RTX 5080 driver. CPU temperature and throttling have no authoritative source in this Windows draft. Dedicated VRAM is separate from shared system memory. Shared GPU memory and WDDM workload attribution remain unavailable pending validated sources.
+- Validate CIM and NVIDIA query availability against the actual Windows build and installed RTX 5080 driver. CPU temperature and throttling have no authoritative source in this Windows draft. Dedicated VRAM is separate from shared system memory. Shared GPU memory and WDDM workload attribution is optional and needs validation on the installed Windows build.
 - Windows disk I/O uses formatted counters and Ubuntu uses monotonic deltas. Physical and logical resources remain distinct. Linux temperatures depend on exposed sensors. SMART requires a separately validated safe source, and absence is explicitly shown as unavailable or unsupported. Unknown internal/removable mapping remains unknown. NAS is planning scope.
 - Kernel boot observation and uptime are supported. Reliable sleep-event history remains a commissioning gap. Reporting silence cannot establish sleep, shutdown or failure. Windows Fast Startup can preserve kernel boot state. Validate power and uptime around physical suspend/resume.
 - Physical resource targets remain commissioning gates. The synthetic replay reports host measurements and cannot establish Lenovo utilisation.

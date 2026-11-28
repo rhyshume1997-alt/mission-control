@@ -125,7 +125,8 @@ export function hardwareDevices(
         ? "disabled"
         : !latest
           ? "no_data"
-          : now - latest.at > Math.max(180_000, Number(device.interval_sec) * 3000)
+          : now - latest.at >
+              Math.max(180_000, (latest.sample.cadenceSec ?? Number(device.interval_sec)) * 3000)
             ? "stale"
             : "current",
       latest: latest && !detail ? comparison(latest, false) : latest,
