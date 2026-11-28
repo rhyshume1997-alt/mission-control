@@ -175,11 +175,15 @@ const MIGRATIONS: { name: string; sql: string }[] = [
       create table network_reports (
         source text not null references collectors(id), report text not null,
         speed integer not null check(speed in (0,1)), received_at integer not null,
-        bytes integer not null check(bytes>=0),
         primary key(source, report)
       ) strict;
       create index network_reports_rate on network_reports(source,speed,received_at desc);
       create index network_reports_time on network_reports(received_at);
+      create table network_speed_runs (
+        id text primary key, source text not null references collectors(id), target text not null,
+        started integer not null, expires integer not null, bytes integer not null check(bytes>0),
+        reported integer not null default 0 check(reported in (0,1))
+      ) strict;
       create table network_samples (
         id text primary key, source text not null references collectors(id), target text not null,
         kind text not null, status text not null, at integer not null, received_at integer not null,

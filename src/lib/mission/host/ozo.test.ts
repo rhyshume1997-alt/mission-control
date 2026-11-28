@@ -625,7 +625,7 @@ describe("Ozo private host", () => {
     try {
       db.exec(`drop table ozo_fence; drop table ozo_turns; drop table ozo_chats; drop table ozo_preferences; drop table ozo_memories;
         drop table network_policy; drop table network_outages; drop table network_hourly;
-      drop table network_samples; drop table network_reports;
+      drop table network_samples; drop table network_reports; drop table network_speed_runs;
       delete from schema_migrations where name='0004_network.sql';
       delete from schema_migrations where name = '0003_ozo.sql';`);
       assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql"]);

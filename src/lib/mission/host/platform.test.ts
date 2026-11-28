@@ -428,7 +428,7 @@ describe("v0.2 platform HTTP and storage", () => {
       drop table platform_modules; drop table platform_adapter_flags; drop table platform_events;
       drop table ozo_fence; drop table ozo_memories; drop table ozo_turns; drop table ozo_chats; drop table ozo_preferences;
       drop table network_policy; drop table network_outages; drop table network_hourly;
-      drop table network_samples; drop table network_reports;
+      drop table network_samples; drop table network_reports; drop table network_speed_runs;
       delete from schema_migrations where name='0004_network.sql';
       delete from schema_migrations where name in ('0002_platform.sql','0003_ozo.sql');`);
     fixture.close();

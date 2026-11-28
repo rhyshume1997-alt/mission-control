@@ -146,7 +146,21 @@ describe("Network storage and HTTP boundaries", () => {
     );
     const gateway = { id: "gateway", kind: "gateway" as const };
     const speed = { id: "speed", kind: "speed" as const };
-    const grants = [{ collector: source, targets: [gateway, speed] }];
+    const secondSource = randomUUID();
+    db.prepare("insert into collectors values (?,?,?,?,?,?,?,?,null,null)").run(
+      secondSource,
+      "second",
+      "windows",
+      "",
+      "other-hash",
+      30,
+      now,
+      config.operatorEmail,
+    );
+    const grants = [
+      { collector: source, targets: [gateway, speed] },
+      { collector: secondSource, targets: [speed] },
+    ];
     const settings = {
       ...defaults,
       enabled: true,
@@ -227,11 +241,37 @@ describe("Network storage and HTTP boundaries", () => {
         speedBytesPerDirection: 1024,
         speedDailyBytes: 2048,
       });
-      store.ingest(source, timeout, true);
+      assert.throws(() => store.ingest(source, timeout, true), /speed_ticket/);
+      const attempt = { id: timeout.id, target: speed.id, directionBytes: 1024, timeoutSec: 30 };
+      assert.deepEqual(store.reserveSpeed(source, attempt, true), {
+        id: timeout.id,
+        windowMs: 60_000,
+      });
+      assert.throws(() => store.ingest(secondSource, timeout, true), /speed_ticket/);
+      assert.throws(
+        () => store.reserveSpeed(secondSource, { ...attempt, id: randomUUID() }, true),
+        /speed_rate/,
+      );
+      const independent = new DatabaseSync(join(dataDir, "mission.sqlite"));
+      try {
+        assert.throws(
+          () =>
+            createNetworkStore(independent, dataDir, () => now).reserveSpeed(
+              secondSource,
+              { ...attempt, id: randomUUID() },
+              true,
+            ),
+          /speed_rate/,
+        );
+      } finally {
+        independent.close();
+      }
+      assert.equal(store.ingest(source, timeout, true).accepted, true);
+      assert.equal(store.ingest(source, timeout, true).duplicate, true);
       now += 6 * hour;
       assert.throws(
-        () => store.ingest(source, { ...timeout, id: randomUUID(), observedAt: now }, true),
-        /network_rate/,
+        () => store.reserveSpeed(secondSource, { ...attempt, id: randomUUID() }, true),
+        /speed_rate/,
       );
       const backup = join(dataDir, "test-backup.sqlite");
       await writeBackupFile(db, backup);
@@ -336,6 +376,15 @@ describe("Network storage and HTTP boundaries", () => {
         200,
       );
       assert.equal((await (await policy()).json()).enabled, true);
+      const admission = {
+        id: randomUUID(),
+        directionBytes: 1024,
+        timeoutSec: 30,
+        target: "desktop",
+      };
+      assert.equal((await call("network/speed-admission", "POST", admission)).status, 401);
+      assert.equal((await call("network/speed-admission", "POST", admission, auth)).status, 404);
+
       const data = {
         version: 1,
         id: randomUUID(),

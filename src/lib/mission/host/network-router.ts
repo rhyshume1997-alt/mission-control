@@ -7,6 +7,7 @@ import {
   targetId,
   reportSchema,
   settingsSchema,
+  speedRequest,
   type Question,
 } from "../network/contracts.ts";
 import { createNetworkStore } from "./network-store.ts";
@@ -32,7 +33,7 @@ export function createNetwork(db: DatabaseSync, dataDir: string, simulation: boo
     try {
       if (
         (route === "collector-policy" && request.method === "GET") ||
-        (route === "reports" && request.method === "POST")
+        (["reports", "speed-admission"].includes(route) && request.method === "POST")
       ) {
         const source = ctx.collector();
         if (!source) return json({ error: "unauthorized" }, 401);
@@ -40,11 +41,14 @@ export function createNetwork(db: DatabaseSync, dataDir: string, simulation: boo
         const policy = store.policy(source.id, ctx.live());
         if (route === "collector-policy") return json(policy);
         if (!policy.enabled) return json({ error: "collection_disabled" }, 404);
-        const report = reportSchema.parse(await ctx.read());
+        const body = await ctx.read();
         const current = ctx.collector();
         if (current?.id !== source.id || current.revoked_at !== null)
           return json({ error: "revoked" }, 403);
-        return json(store.ingest(source.id, report, ctx.live()));
+        if (route === "speed-admission") {
+          return json(store.reserveSpeed(source.id, speedRequest.parse(body), ctx.live()));
+        }
+        return json(store.ingest(source.id, reportSchema.parse(body), ctx.live()));
       }
       const user = ctx.operator();
       if (!user) return json({ error: "not_found" }, 404);

@@ -114,3 +114,30 @@ class NetworkCollectorTest(unittest.TestCase):
             samples = wire.call_args.args[2]["samples"]
             self.assertEqual(samples, [{"target": "listed", "kind": "device", "method": "tcp",
                                         "status": "failed", "reason": "timeout"}])
+
+    def test_speed_requires_matching_recent_server_admission(self):
+        targets = {"speed": {"kind": "speed", "method": "https_transfer", "ip": "8.8.8.8", "host": "example.com"}}
+        policy = {"enabled": True, "speedEnabled": True, "intervalSec": 300, "speedTimeoutSec": 5,
+                  "speedBytesPerDirection": 1024, "speedDailyBytes": 4096,
+                  "targets": [{"id": "speed", "kind": "speed"}]}
+        calls = []
+
+        def wire(_config, path, body=None):
+            calls.append((path, body))
+            if path.endswith("collector-policy"):
+                return policy
+            if path.endswith("speed-admission"):
+                return {"id": body["id"], "windowMs": 35000}
+            return {}
+
+        with patch.object(agent, "exchange", side_effect=[policy, {"id": "forged", "windowMs": 35000}]), patch.object(
+            agent, "transfer"
+        ) as transfer:
+            agent.cycle({}, targets, True, self.path.with_name("refused.json"))
+            transfer.assert_not_called()
+        with patch.object(agent, "exchange", side_effect=wire), patch.object(
+            agent, "transfer", return_value={"status": "failed", "reason": "timeout", "transferredBytes": 2048}
+        ) as transfer:
+            agent.cycle({}, targets, True, self.path.with_name("accepted.json"))
+            transfer.assert_called_once_with(targets["speed"], 1024, 5)
+        self.assertEqual(calls[1][1]["id"], calls[2][1]["id"])

@@ -177,6 +177,17 @@ const datum = z
   });
 export type Datum = z.infer<typeof datum>;
 
+export const speedRequest = z.strictObject({
+  id: z.uuid(),
+  target: targetId,
+  directionBytes: z
+    .number()
+    .int()
+    .min(1024)
+    .max(64 * 1024 * 1024),
+  timeoutSec: z.number().int().min(5).max(120),
+});
+
 export const reportSchema = z.strictObject({
   id: z.uuid(),
   version: z.literal(1),

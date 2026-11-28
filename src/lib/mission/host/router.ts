@@ -97,7 +97,7 @@ const BACKUP_LIMIT = 32_000_000;
 
 function csrfOk(request: Request, path: string, config: HostConfig): boolean {
   if (request.method === "GET" || request.method === "HEAD") return true;
-  if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry" || (path === "/api/v1/network/reports" && request.method === "POST")) return true;
+  if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry" || (request.method === "POST" && ["/api/v1/network/reports", "/api/v1/network/speed-admission"].includes(path))) return true;
   const origin = request.headers.get("origin");
   return request.headers.get(REQUEST_HEADER) === "1" &&
     (!origin || origin === (config.publicOrigin ?? new URL(request.url).origin));

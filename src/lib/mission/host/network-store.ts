@@ -6,6 +6,7 @@ import {
   defaults,
   reportSchema,
   settingsSchema,
+  speedRequest,
   type Evidence,
   type Settings,
   type Snapshot,
@@ -52,6 +53,7 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
     );
     db.prepare("delete from network_hourly where hour < ?").run(now - policy.summaryDays * day);
     db.prepare("delete from network_reports where received_at < ?").run(now - day);
+    db.prepare("delete from network_speed_runs where started < ?").run(now - day);
     db.prepare("delete from network_outages where started < ?").run(now - policy.summaryDays * day);
 
     db.prepare(
@@ -141,6 +143,46 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
         targets,
       };
     },
+    reserveSpeed(source: string, attempt: z.infer<typeof speedRequest>, live: boolean) {
+      const config = settings();
+      const targets = config.grants.find((grant) => grant.collector === source)?.targets;
+      if (!live || !config.enabled || !config.speedEnabled)
+        throw new PlatformError(404, "speed_disabled");
+      if (!targets?.some((item) => item.id === attempt.target && item.kind === "speed")) {
+        throw new PlatformError(403, "unapproved_target");
+      }
+      if (
+        attempt.directionBytes !== config.speedBytesPerDirection ||
+        attempt.timeoutSec !== config.speedTimeoutSec
+      ) {
+        throw new PlatformError(409, "speed_policy_changed");
+      }
+      const now = clock();
+      const bytes = attempt.directionBytes * 2;
+      return transaction(() => {
+        db.prepare("delete from network_speed_runs where started < ?").run(now - day);
+        const usage = db
+          .prepare(
+            `select count(*) as n, coalesce(sum(bytes),0) as bytes,
+          max(started) as last, max(expires) as active from network_speed_runs`,
+          )
+          .get();
+        if (
+          Number(usage?.active) > now ||
+          (usage?.last != null && now - Number(usage.last) < 6 * hourMs) ||
+          Number(usage?.n) >= 2 ||
+          Number(usage?.bytes) + bytes > config.speedDailyBytes
+        ) {
+          throw new PlatformError(429, "speed_rate");
+        }
+        requireStorage();
+        const windowMs = (attempt.timeoutSec + 30) * 1000;
+        db.prepare(
+          "insert into network_speed_runs (id,source,target,started,expires,bytes) values (?,?,?,?,?,?)",
+        ).run(attempt.id, source, attempt.target, now, now + windowMs, bytes);
+        return { id: attempt.id, windowMs };
+      });
+    },
     ingest(source: string, report: Report, live: boolean) {
       const config = settings();
       const permitted = config.grants.find((grant) => grant.collector === source)?.targets;
@@ -164,10 +206,6 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
       ) {
         throw new PlatformError(403, "unapproved_target");
       }
-      const bytes = speed ? (report.samples[0]?.transferredBytes ?? 0) : 0;
-      if (bytes > config.speedBytesPerDirection * 2) {
-        throw new PlatformError(400, "speed_budget");
-      }
       // Pruning is committed even when an otherwise valid report reaches the soft storage guard.
       transaction(() => prune(config, now));
       return transaction(() => {
@@ -178,31 +216,31 @@ export function createNetworkStore(db: DatabaseSync, dataDir: string, clock = Da
         ) {
           return { accepted: false, duplicate: true };
         }
-        const last = db
-          .prepare(
-            "select max(received_at) as at from network_reports where source = ? and speed = ?",
-          )
-          .get(source, Number(speed));
-        const interval = speed ? 6 * hourMs : config.intervalSec * 1000 - 1000;
-        if (last?.at != null && now - Number(last.at) < interval)
-          throw new PlatformError(429, "network_rate");
         if (speed) {
-          const count = db
+          const sample = report.samples[0]!;
+          const updated = db
             .prepare(
-              "select count(*) as n,coalesce(sum(bytes),0) as bytes from network_reports where source = ? and speed = 1 and received_at >= ?",
+              `update network_speed_runs set reported=1 where id=? and source=? and target=?
+            and reported=0 and expires>=? and bytes=?`,
             )
-            .get(source, now - day);
-          if (Number(count?.n) >= 2 || Number(count?.bytes) + bytes > config.speedDailyBytes) {
+            .run(report.id, source, sample.target, now, sample.transferredBytes ?? 0);
+          if (updated.changes !== 1) throw new PlatformError(409, "speed_ticket");
+        } else {
+          const last = db
+            .prepare(
+              "select max(received_at) as at from network_reports where source = ? and speed = 0",
+            )
+            .get(source);
+          if (last?.at != null && now - Number(last.at) < config.intervalSec * 1000 - 1000) {
             throw new PlatformError(429, "network_rate");
           }
         }
         requireStorage();
-        db.prepare("insert into network_reports values (?,?,?,?,?)").run(
+        db.prepare("insert into network_reports values (?,?,?,?)").run(
           source,
           report.id,
           Number(speed),
           now,
-          bytes,
         );
         for (const row of report.samples) {
           const previous = db

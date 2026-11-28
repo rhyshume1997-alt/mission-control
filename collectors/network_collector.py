@@ -291,7 +291,10 @@ def transfer(spec, size, timeout):
                 raise TimeoutError()
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
                 active.append(raw)
-                raw.settimeout(timeout)
+                remaining = timeout - (time.monotonic() - start)
+                if remaining <= 0 or expired.is_set():
+                    raise TimeoutError()
+                raw.settimeout(remaining)
                 raw.connect((spec["ip"], 443))
                 with context.wrap_socket(raw, server_hostname=spec["host"], do_handshake_on_connect=False) as tls:
                     active[:] = [tls]
@@ -345,6 +348,7 @@ def cycle(config, targets, speed, state):
                 if item["id"] in targets and targets[item["id"]]["kind"] == item["kind"]
                 and (item["kind"] == "speed") == speed]
     samples = []
+    report_id = str(uuid.uuid4())
 
     def measure(pair):
         key, spec = pair
@@ -357,14 +361,22 @@ def cycle(config, targets, speed, state):
     if speed and policy.get("speedEnabled") is True and len(selected) == 1:
         key, spec = selected[0]
         size = max(1024, min(64 * 1024 * 1024, int(policy["speedBytesPerDirection"])))
+        timeout = max(5, min(120, int(policy["speedTimeoutSec"])))
         with run_lock(state):
             if reserve(state, size * 2, min(256 * 1024 * 1024, int(policy["speedDailyBytes"])), time.time()):
-                samples = [{"target": key, "kind": "speed", "method": spec["method"], **transfer(spec, size, max(5, min(120, int(policy["speedTimeoutSec"]))))}]
+                requested = time.monotonic()
+                admission = exchange(config, "/api/v1/network/speed-admission", {
+                    "id": report_id, "target": key, "directionBytes": size, "timeoutSec": timeout,
+                })
+                if (admission.get("id") == report_id and admission.get("windowMs") == (timeout + 30) * 1000
+                        and time.monotonic() - requested < 15):
+                    samples = [{"target": key, "kind": "speed", "method": spec["method"],
+                                **transfer(spec, size, timeout)}]
     elif not speed and selected:
         with ThreadPoolExecutor(max_workers=max(1, min(4, int(policy["concurrency"])))) as workers:
             samples = list(workers.map(measure, selected))
     if samples:
-        exchange(config, "/api/v1/network/reports", {"id": str(uuid.uuid4()), "version": 1,
+        exchange(config, "/api/v1/network/reports", {"id": report_id, "version": 1,
                   "observedAt": int(time.time() * 1000), "samples": samples})
     return delay
 

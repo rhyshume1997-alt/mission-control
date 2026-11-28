@@ -126,7 +126,9 @@ try {
   await page.getByText("warning · read · 1 occurrence").waitFor();
   await page.getByRole("button", { name: "Actual", exact: true }).click();
   await page.getByText("No matching notifications.").waitFor();
-  await page.goto(origin + "/network");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.getByRole("link", { name: "Network", exact: true }).click();
+  await page.getByText(/^Broadband · /).waitFor();
   await page.getByRole("button", { name: "Actual", exact: true }).click();
   await page.getByText(/Broadband · unavailable. Collection · disabled/).waitFor();
   await page.getByText("Demonstration · synthetic measurements").waitFor({ state: "hidden" });
