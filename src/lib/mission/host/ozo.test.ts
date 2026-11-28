@@ -45,6 +45,23 @@ function fakeProvider(
   return { models: async () => [fixtureModel], chat };
 }
 
+const terminal = {
+  model: fixtureModel.name,
+  message: { role: "assistant", content: "Final text" },
+  done: true,
+  done_reason: "stop",
+  eval_count: 3,
+  prompt_eval_count: 7,
+};
+
+function ndjson(value: unknown) {
+  return JSON.stringify(value) + "\n";
+}
+
+async function* chunks(...pieces: string[]) {
+  for (const piece of pieces) yield Buffer.from(piece);
+}
+
 function controlledProvider() {
   let hooks: Parameters<OzoProvider["chat"]>[2] | undefined;
   let stop: (() => void) | undefined;
@@ -480,6 +497,70 @@ describe("Ozo private host", () => {
     assert.equal((await (await call(resource(id))).json()).rows.length, 0);
   });
 
+  it("retains the durable fence across restart after an ambiguous terminal stream", async () => {
+    await provision({
+      provider: fakeProvider(async (model, _messages, hooks) => {
+        hooks.started();
+        await readChat(chunks(ndjson(terminal), "{invalid}\n"), model, hooks);
+      }),
+    });
+    const id = await createChat();
+    const reader = await begin(id);
+    const body = await remaining(reader);
+    assert.match(body, /"type":"failed"/);
+    assert.doesNotMatch(body, /Final text/);
+    const fence = host.db.prepare("select generation from ozo_fence").get()?.generation;
+    assert.equal(typeof fence, "string");
+    host.close();
+    boot();
+    assert.equal(host.db.prepare("select generation from ozo_fence").get()?.generation, fence);
+    assert.equal((await (await call("ozo/status")).json()).generation, "quarantined");
+    assert.equal((await call(resource(id, "/generate"), "POST", input())).status, 409);
+  });
+
+  it("holds the fence until a valid terminal body ends and releases it exactly once", async () => {
+    let endBody = () => {};
+    let terminalRead = () => {};
+    const waitForEnd = new Promise<void>((resolve) => {
+      endBody = resolve;
+    });
+    const atTerminal = new Promise<void>((resolve) => {
+      terminalRead = resolve;
+    });
+    await provision({
+      provider: fakeProvider(async (model, _messages, hooks) => {
+        hooks.started();
+        async function* body() {
+          yield Buffer.from(ndjson(terminal));
+          terminalRead();
+          await waitForEnd;
+        }
+        await readChat(body(), model, hooks);
+      }),
+    });
+    host.db.exec(`create temp table fence_releases(id text);
+      create temp trigger count_fence_release after delete on main.ozo_fence
+      begin insert into fence_releases values (old.generation); end;`);
+    const id = await createChat();
+    const reader = await begin(id);
+    await atTerminal;
+    const fence = host.db.prepare("select generation from ozo_fence").get()?.generation;
+    assert.equal(typeof fence, "string");
+    assert.deepEqual(host.db.prepare("select id from fence_releases").all(), []);
+    endBody();
+    const body = await remaining(reader);
+    assert.match(body, /Final text/);
+    assert.match(body, /"type":"completed"/);
+    assert.equal(host.db.prepare("select generation from ozo_fence").get(), undefined);
+    assert.deepEqual(
+      host.db
+        .prepare("select id from fence_releases")
+        .all()
+        .map((row) => row.id),
+      [fence],
+    );
+  });
+
   it("recovers unfinished turns while retaining the durable provider fence", async () => {
     await provision();
     const id = await createChat();
@@ -630,6 +711,79 @@ it("validates deterministic NDJSON fixtures and rejects malformed, truncated, re
   );
   await assert.rejects(parse("x".repeat(70_000)), /frame_limit/);
   assert.equal(done, 1);
+});
+
+const rejectedTerminations = [
+  {
+    name: "malformed trailing bytes in the same chunk",
+    pieces: [ndjson(terminal) + "{invalid}\n"],
+    error: /provider_terminal/,
+  },
+  {
+    name: "additional data in a subsequent chunk",
+    pieces: [ndjson(terminal), "{invalid}\n"],
+    error: /provider_terminal/,
+  },
+  {
+    name: "a terminal delta exceeding the cumulative output budget",
+    pieces: [
+      ndjson({
+        ...terminal,
+        done: false,
+        message: { role: "assistant", content: "x".repeat(inferenceLimits.outputBytes) },
+      }),
+      ndjson(terminal),
+    ],
+    error: /provider_output_limit/,
+  },
+  {
+    name: "duplicate terminal frames",
+    pieces: [ndjson(terminal), ndjson(terminal)],
+    error: /provider_terminal/,
+  },
+];
+
+for (const { name, pieces, error } of rejectedTerminations) {
+  it(`does not acknowledge termination with ${name}`, async () => {
+    let acknowledgements = 0;
+    const output: string[] = [];
+    await assert.rejects(
+      readChat(chunks(...pieces), fixtureModel.name, {
+        signal: new AbortController().signal,
+        started() {},
+        activity() {},
+        delta(text) {
+          output.push(text);
+        },
+        terminated() {
+          acknowledgements += 1;
+        },
+      }),
+      error,
+    );
+    assert.equal(acknowledgements, 0);
+    assert.ok(!output.includes(terminal.message.content));
+  });
+}
+
+it("does not acknowledge an incomplete HTTP body after a valid terminal frame", async () => {
+  let acknowledgements = 0;
+  const body = Object.assign(chunks(ndjson(terminal)), { complete: false });
+  await assert.rejects(
+    readChat(body, fixtureModel.name, {
+      signal: new AbortController().signal,
+      started() {},
+      activity() {},
+      delta() {
+        assert.fail("terminal delta should be withheld");
+      },
+      terminated() {
+        acknowledgements += 1;
+      },
+    }),
+    /provider_incomplete/,
+  );
+  assert.equal(acknowledgements, 0);
 });
 
 it("refuses redirects, unexpected encodings, and mismatched peer identities before streaming", () => {

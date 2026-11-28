@@ -75,16 +75,19 @@ function parseJson(text: string): unknown {
 }
 
 export async function readChat(
-  res: AsyncIterable<Uint8Array>,
+  res: AsyncIterable<Uint8Array> & { readonly complete?: boolean },
   name: string,
   hooks: Parameters<OzoProvider["chat"]>[2],
 ) {
   let buffered = Buffer.alloc(0);
   let received = 0;
   let output = 0;
+  let terminalText: string | null = null;
   const decode = new TextDecoder("utf-8", { fatal: true });
   for await (const part of res) {
     hooks.signal.throwIfAborted();
+    if (part.byteLength === 0) continue;
+    if (terminalText !== null) throw new Error("provider_terminal");
     received += part.byteLength;
     if (received > limits.wireBytes) throw new Error("provider_wire_limit");
     buffered = Buffer.concat([buffered, part]);
@@ -94,17 +97,8 @@ export async function readChat(
       const parsed = frame.parse(parseJson(decode.decode(buffered.subarray(0, end))));
       buffered = buffered.subarray(end + 1);
       if (parsed.model !== name) throw new Error("provider_model_mismatch");
-      if (
-        parsed.done &&
-        parsed.done_reason &&
-        parsed.eval_count !== undefined &&
-        parsed.prompt_eval_count !== undefined
-      )
-        hooks.terminated();
-      hooks.activity();
       output += Buffer.byteLength(parsed.message.content);
       if (output > limits.outputBytes) throw new Error("provider_output_limit");
-      if (parsed.message.content) hooks.delta(parsed.message.content);
       if (parsed.done) {
         if (
           !parsed.done_reason ||
@@ -113,12 +107,21 @@ export async function readChat(
           buffered.length !== 0
         )
           throw new Error("provider_terminal");
-        return;
+        terminalText = parsed.message.content;
+        hooks.activity();
+        break;
       }
+      hooks.activity();
+      if (parsed.message.content) hooks.delta(parsed.message.content);
     }
     if (buffered.length > limits.frameBytes) throw new Error("provider_frame_limit");
   }
-  throw new Error("provider_incomplete");
+  hooks.signal.throwIfAborted();
+  if (terminalText === null || res.complete === false) throw new Error("provider_incomplete");
+  // A terminal frame is only evidence once the entire HTTP body has been validated.
+  if (terminalText) hooks.delta(terminalText);
+  hooks.signal.throwIfAborted();
+  hooks.terminated();
 }
 
 const metadataLimit = 128 * 1024;

@@ -11,9 +11,17 @@ was reviewed before implementing the adapter. It defines `GET /api/version`,
 `GET /api/tags`, `POST /api/show` and streamed `POST /api/chat`. The adapter
 expects bounded JSON from metadata routes and NDJSON from chat. It validates
 the installed model name and manifest digest, rejects remote model metadata,
-checks the model’s declared context and completion capability, and accepts a
-successful completion only on a valid terminal frame with bounded counts.
-Missing or incompatible metrics fail closed. Only text deltas reach the
+and checks the model’s declared context and completion capability. The
+version pin resolves to upstream commit
+`8ae8acb81afba9c3c67adf08190964eb7d1207ef`. The tagged `ChatRequest` defines
+`model`, `messages`, `stream`, `think`, `truncate`, `shift`, `keep_alive`
+and `options`. Ozo sends `stream: true`, `think: false`, `truncate: false`,
+`shift: false`, `keep_alive: 0`, `options.num_ctx: 8192` and
+`options.num_predict: 1024`. The tagged handler streams newline-delimited
+`ChatResponse` records with model and message fields, `done`, and terminal
+reason and usage metrics when supplied. Ozo accepts only `stop` or `length`
+with both prompt and output counts in bounds. Missing or incompatible
+metrics fail closed. Only text deltas reach the
 browser. [Tagged API types](https://github.com/ollama/ollama/blob/v0.40.19/api/types.go) ·
 [Tagged server routes](https://github.com/ollama/ollama/blob/v0.40.19/server/routes.go) ·
 [Tagged environment controls](https://github.com/ollama/ollama/blob/v0.40.19/envconfig/config.go)
@@ -77,7 +85,19 @@ or metadata preflight for generation is allowed per process.
 There is also a durable single upstream fence. Before an inference request
 is sent, assume the provider may start work. A closed socket, abort, timeout,
 malformed stream or unconfirmed upstream exit does not release the fence.
-Only a validated terminal acknowledgement releases it after dispatch.
+**Confirmed upstream termination** requires one fully validated terminal
+frame, all response budgets satisfied, and clean completion of the HTTP
+body. A terminal frame followed by extra bytes in any chunk, a duplicate
+terminal frame, an over-budget delta or incomplete HTTP framing never
+acknowledges termination. Ozo holds the terminal delta until it has checked
+the whole body. The existing inactivity and overall deadlines bound this
+wait.
+
+**Successful response completion** also requires current authorisation and
+durable recording of the completed turn. Confirmation is evidence about
+the upstream generation. It grants no permission and does not by itself
+mark the turn successful. If validation or cancellation leaves termination
+ambiguous, retain the durable fence.
 Ozo blocks further generations while quarantined, including after reboot.
 There is no runtime force-unlock or retry loop.
 
