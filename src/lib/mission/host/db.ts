@@ -129,6 +129,43 @@ const MIGRATIONS: { name: string; sql: string }[] = [
       create index platform_approvals_retention on platform_approvals (created_at, id);
     `,
   },
+  {
+    name: "0003_ozo.sql",
+    sql: `
+      create table ozo_chats (
+        id text primary key, workspace text not null check(workspace = 'home'),
+        owner text not null references users(id), title text not null,
+        model text not null, personality text not null, detail text not null,
+        use_memory integer not null check(use_memory in (0,1)), updated_at integer not null
+      ) strict;
+      create index ozo_chats_owner on ozo_chats (workspace, owner, updated_at desc, id desc);
+      create table ozo_turns (
+        seq integer primary key, id text not null unique,
+        chat_id text not null references ozo_chats(id) on delete cascade,
+        request_key text not null, request_hash text not null, prompt text not null,
+        retry_of text, reply text not null, reservation integer not null check(reservation >= 0),
+        model text not null, model_digest text not null, personality text not null, personality_version integer not null,
+        detail text not null, critical integer not null check(critical in (0,1)), memories text not null,
+        status text not null check(status in ('pending','completed','cancelled','failed','interrupted')),
+        created_at integer not null, unique(chat_id, request_key)
+      ) strict;
+      create index ozo_turns_chat on ozo_turns(chat_id, seq desc);
+      create table ozo_preferences (
+        owner text primary key references users(id),
+        memory_enabled integer not null check(memory_enabled in (0,1))
+      ) strict;
+      create table ozo_memories (
+        id text primary key, workspace text not null check(workspace = 'home'),
+        owner text not null references users(id), text text not null, category text not null,
+        updated_at integer not null, source_turn text references ozo_turns(id) on delete set null
+      ) strict;
+      create index ozo_memories_owner on ozo_memories(workspace,owner,updated_at desc,id desc);
+      create table ozo_fence (
+        singleton integer primary key check(singleton = 1),
+        generation text not null, created_at integer not null
+      ) strict;
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

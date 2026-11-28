@@ -22,42 +22,52 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 
 import { createPlatform } from "./platform-router.ts";
+import { configuredOllama } from "./ozo-provider.ts";
+import { createOzo, type OzoOptions } from "./ozo-router.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo> };
 
 export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
   close: () => void;
 };
 
-export function createMissionHost(config: HostConfig = loadConfig()): MissionHost {
+export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions: OzoOptions = {}): MissionHost {
   const db = openDatabase(config);
   let platform: ReturnType<typeof createPlatform>;
+  let ozo: ReturnType<typeof createOzo>;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
+    ozo = createOzo(db, config.dataDir, ozoOptions);
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo };
   return {
     get db() {
       return ctx.db;
     },
     config,
     handle: (request) => dispatch(ctx, request),
-    close: () => { ctx.platform.close(); ctx.db.close(); },
+    close: () => { ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
 let singleton: MissionHost | null = null;
 
 export function getMissionHost(): MissionHost {
-  singleton ??= createMissionHost();
+  if (!singleton) {
+    const config = loadConfig();
+    singleton = createMissionHost(config, {
+      provider: config.previewSession || config.platformSimulation ? undefined : configuredOllama(process.env),
+      admission: () => process.env.MC_OZO_PAUSED === "1" ? "manual_pause" : null,
+    });
+  }
   return singleton;
 }
 
@@ -141,6 +151,10 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    if (path.startsWith("/api/v1/ozo/")) {
+      return await ctx.ozo.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),
+        allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, 32768) });
+    }
     if (path.startsWith("/api/v1/platform/")) {
       return await ctx.platform.handle({ request, path, url, json,
         user: () => userFromRequest(ctx, request), read: () => readJson(request, 4096) });

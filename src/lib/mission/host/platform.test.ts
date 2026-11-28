@@ -425,7 +425,9 @@ describe("v0.2 platform HTTP and storage", () => {
     await writeBackupFile(host.db, old);
     const fixture = new DatabaseSync(old);
     fixture.exec(`drop table platform_inbox_state; drop table platform_notifications; drop table platform_approvals;
-      drop table platform_modules; drop table platform_adapter_flags; drop table platform_events; delete from schema_migrations where name = '0002_platform.sql';`);
+      drop table platform_modules; drop table platform_adapter_flags; drop table platform_events;
+      drop table ozo_fence; drop table ozo_memories; drop table ozo_turns; drop table ozo_chats; drop table ozo_preferences;
+      delete from schema_migrations where name in ('0002_platform.sql','0003_ozo.sql');`);
     fixture.close();
     restoreData(host.db, old, dir);
     assert.equal(
@@ -436,7 +438,7 @@ describe("v0.2 platform HTTP and storage", () => {
     assert.equal((await request("state")).status, 401);
     const oldDb = new DatabaseSync(old);
     try {
-      assert.deepEqual(applyMigrations(oldDb), ["0002_platform.sql"]);
+      assert.deepEqual(applyMigrations(oldDb), ["0002_platform.sql", "0003_ozo.sql"]);
       assert.deepEqual(applyMigrations(oldDb), []);
       assert.equal(oldDb.prepare("select count(*) as total from users").get()?.total, 1);
       oldDb.prepare("insert into schema_migrations values ('future', 0)").run();
