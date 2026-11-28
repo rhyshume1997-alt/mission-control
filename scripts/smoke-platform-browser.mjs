@@ -130,7 +130,8 @@ try {
   await page.goto(origin + "/assistant");
   await page.getByRole("heading", { name: "Ozo", exact: true }).waitFor();
   await page.getByRole("link", { name: "Ozo", exact: true }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Motion preview" }).count(), 0);
+  await page.getByRole("button", { name: "Actual", exact: true }).click();
+  await page.getByRole("heading", { name: "Motion preview" }).waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Demo", exact: true }).click();
   for (const activity of ["Listening", "Thinking", "Responding", "Executing an approved task"]) {
     await page.getByRole("button", { name: activity, exact: true }).click();
