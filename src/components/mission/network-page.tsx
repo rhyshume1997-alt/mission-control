@@ -1,3 +1,4 @@
+import { NetworkIntelligence } from "@/components/mission/network-intelligence";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
@@ -21,7 +22,11 @@ export function NetworkPage() {
       const next = navigator.onLine;
       setOnline(next);
       setHistory((items) => {
-        const at = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date());
+        const at = new Intl.DateTimeFormat(undefined, {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        }).format(new Date());
         if (items[0] && items[0].online === next) return items;
         return [{ at, online: next }, ...items].slice(0, 8);
       });
@@ -42,36 +47,41 @@ export function NetworkPage() {
       <PageIntro
         kicker="Network"
         title="Private by default"
-        lede="No port is forwarded from this app. Tailscale, local addresses, and homelab latency are not known yet. The only live signal is whether this browser can see a network."
+        lede="Review recorded connectivity, device availability and historical performance from approved collectors."
       />
+      <NetworkIntelligence />
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel
           title="This browser"
-          extra={<SourceMark origin={online == null ? "none" : "browser"} freshness={online == null ? "none" : "current"} />}
+          extra={
+            <SourceMark
+              origin={online == null ? "none" : "browser"}
+              freshness={online == null ? "none" : "current"}
+            />
+          }
         >
-          <p className="font-mono text-lg">{online == null ? "Checking" : online ? "Online" : "Offline"}</p>
-          <p className="mt-2 text-sm text-muted">This does not mean the workstation or the Lenovo is reachable.</p>
+          <p className="font-mono text-lg">
+            {online == null ? "Checking" : online ? "Online" : "Offline"}
+          </p>
+          <p className="mt-2 text-sm text-muted">
+            This does not mean the workstation or the Lenovo is reachable.
+          </p>
           <ul className="mt-3 grid gap-1 text-sm">
             {history.map((item) => (
-              <li key={`${item.at}-${item.online}`} className="flex justify-between font-mono text-xs text-muted">
+              <li
+                key={`${item.at}-${item.online}`}
+                className="flex justify-between font-mono text-xs text-muted"
+              >
                 <span>{item.at}</span>
                 <span>{item.online ? "online" : "offline"}</span>
               </li>
             ))}
           </ul>
         </Panel>
-        <Panel title="Homelab" extra={<SourceMark origin="none" freshness="none" />}>
-          <ul className="grid gap-2 text-sm text-muted">
-            <li>Tailscale — not connected</li>
-            <li>Local IP addresses — unreported</li>
-            <li>Latency to the workstation — unavailable</li>
-            <li>Latency to the Lenovo — unavailable</li>
-            <li>Internet at the site — unavailable</li>
-          </ul>
-        </Panel>
         <Panel title="Wake-on-LAN" extra={<SourceMark origin="none" freshness="none" />}>
           <p className="text-sm text-muted">
-            Hardware support is unknown. The control stays refused even if you unlock admin preferences.
+            Hardware support is unknown. The control stays refused even if you unlock admin
+            preferences.
           </p>
           <Button
             className="mt-3"
@@ -82,7 +92,9 @@ export function NetworkPage() {
                 integrationLive: PHASE1_INTEGRATION_LIVE,
                 explicitlyConfirmed: true,
               });
-              const message = allowed ? "Unexpectedly allowed." : "Refused. No magic packet was sent.";
+              const message = allowed
+                ? "Unexpectedly allowed."
+                : "Refused. No magic packet was sent.";
               setWol(message);
               pushAudit("Wake-on-LAN refused", message);
             }}
@@ -91,7 +103,10 @@ export function NetworkPage() {
           </Button>
           <p className="mt-3 text-sm">{wol}</p>
         </Panel>
-        <Panel title="Remote desktop reminder" extra={<SourceMark origin="record" freshness="current" />}>
+        <Panel
+          title="Remote desktop reminder"
+          extra={<SourceMark origin="record" freshness="current" />}
+        >
           <form
             className="grid gap-3"
             onSubmit={(event) => {

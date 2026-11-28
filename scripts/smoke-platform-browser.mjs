@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -126,10 +126,48 @@ try {
   await page.getByText("warning · read · 1 occurrence").waitFor();
   await page.getByRole("button", { name: "Actual", exact: true }).click();
   await page.getByText("No matching notifications.").waitFor();
+  await page.goto(origin + "/network");
+  await page.getByRole("button", { name: "Actual", exact: true }).click();
+  await page.getByText(/Broadband · unavailable. Collection · disabled/).waitFor();
+  await page.getByText("Demonstration · synthetic measurements").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  const artifact = process.env.MC_NETWORK_SCREENSHOTS;
+  if (artifact) await mkdir(artifact, { recursive: true });
+  for (const [name, width, height] of [
+    ["desktop", 1920, 1080],
+    ["tablet", 800, 1280],
+    ["phone", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.getByText("Demonstration · synthetic measurements").waitFor();
+    await page.getByRole("heading", { name: "Latency and packet loss history" }).waitFor();
+    await page.getByText("172.2 Mb/s down", { exact: false }).first().waitFor();
+    await page.getByLabel("Question").selectOption("path");
+    await page.getByText(/The recorded Tailscale path is relay/).waitFor();
+    await page.locator("time[datetime]").first().waitFor();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),
+      false,
+    );
+    if (artifact)
+      await page.screenshot({ path: join(artifact, "network-" + name + ".png"), fullPage: true });
+    console.log(
+      `network ${width}×${height}: measured fixture, evidence citations and responsive layout passed`,
+    );
+  }
+  await page.getByLabel("Show demonstration data").uncheck();
+  await page.getByText(/Broadband · unavailable. Collection · disabled/).waitFor();
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");
   await page.getByRole("heading", { name: "Ozo", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Ozo recommendations" }).waitFor();
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  await page.getByText("Demonstration · synthetic evidence").waitFor();
+  await page.getByLabel("Question").selectOption("last");
+  await page.getByText(/This is the most recent successful response/).waitFor();
+  if (artifact)
+    await page.screenshot({ path: join(artifact, "ozo-network-evidence.png"), fullPage: true });
   const portrait = page.locator("main picture img");
   await portrait.waitFor();
   await portrait.evaluate((element) => element.decode());

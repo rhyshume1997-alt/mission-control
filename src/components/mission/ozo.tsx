@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
-import { usePlatformSession } from "@/lib/mission/platform/client";
+import { NetworkRecommendations } from "@/components/mission/network-intelligence";
+import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { moduleLabel } from "@/lib/mission/platform/modules";
 import { OzoWorkspace } from "@/components/mission/ozo-workspace";
 import { ozoActivity, type OzoActivity } from "@/lib/mission/ozo/client";
@@ -182,6 +183,9 @@ export function OzoPage() {
             ))}
           </div>
         </Panel>
+      )}
+      {session.role === "operator" && moduleVisible("network", session.modules) && (
+        <NetworkRecommendations key={String(preview)} demo={preview} />
       )}
       {session.role === "operator" && (
         <OzoWorkspace
