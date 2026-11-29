@@ -8,14 +8,15 @@ const ok = (json: unknown, status = 200): Results[string] => ({ ok: true, status
 const bad = (code: string, status: number | null = null): Results[string] => ({ ok: false, status, code, ms: 50 });
 
 it("the seven adapters exist in the owner's priority order and every request is a documented read", () => {
-  assert.deepEqual(liveAdapters.map((a) => a.id), ["github", "vercel", "uptime", "n8n", "supabase", "google_workspace", "microsoft_365"]);
+  assert.deepEqual(liveAdapters.map((a) => a.id), ["github", "vercel", "uptime", "n8n", "supabase", "google_workspace", "microsoft_365", "public_web"]);
   const configs: Record<string, Record<string, unknown>> = {
     github: { repositories: ["octo/app", "octo/site"] }, vercel: { teamId: "team_abcdefgh1234" }, uptime: { sites: ["https://example.test", "https://example.test/health"] },
-    n8n: { baseUrl: "https://n8n.example.test" }, supabase: {}, google_workspace: { calendarIds: ["primary"] }, microsoft_365: {},
+    n8n: { baseUrl: "https://n8n.example.test" }, supabase: {}, google_workspace: { calendarIds: ["primary"] }, microsoft_365: {}, public_web: { hosts: ["example.test"] },
   };
   for (const a of liveAdapters) {
     const config = a.config.parse(configs[a.id]);
     const plan = a.plan(config, NOW);
+    if (a.id === "public_web") { assert.deepEqual(plan, [], "public web is read on demand by workflows, never refreshed"); continue; }
     assert.ok(plan.length >= 1 && plan.length <= a.limits.requests, `${a.id}: ${plan.length} requests within the cap ${a.limits.requests}`);
     for (const r of plan) {
       assert.ok(r.method === "GET" || r.form, `${a.id} ${r.id}`);

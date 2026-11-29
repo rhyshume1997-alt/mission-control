@@ -66,11 +66,13 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       clock: config.now,
     });
     const production = config.platformSimulation !== true && !config.previewSession;
+    business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
     agents = createAgents(db, {
       live: config.agentsLive === true && production,
       inferenceLive: config.agentsLive === true && config.aiRuntimeLive === true && config.aiActionsLive === true && production,
       clock: config.now,
       transport: config.aiTransport,
+      business: (business as unknown as { live: import("./business-live.ts").BusinessLive }).live,
       /**
        * Memory evidence for dispatch: the same-sample VRAM and RAM from a current, authorised hardware observation. If several
        * devices report VRAM and none is named in MC_AI_HARDWARE_DEVICE, the answer is ambiguous and evidence is withheld.
@@ -87,7 +89,6 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         return chosen?.memory ?? null;
       },
     });
-    business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
   } catch (error) {

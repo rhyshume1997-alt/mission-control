@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { liveAdapters, liveById } from "../business/live/adapters.ts";
-import type { LiveAdapter, Result, Results } from "../business/live/types.ts";
+import type { LiveAdapter, RequestSpec, Result, Results } from "../business/live/types.ts";
 import type { Fixture } from "../business/fixtures.ts";
 import { performanceSummary } from "../business/summaries.ts";
 import type { InterfaceKind } from "../business/adapters.ts";
@@ -144,6 +144,77 @@ export function createBusinessLive(db: DatabaseSync, store: BusinessStore, optio
       }
       db.prepare("update business_live set last_status=? where workspace_id=? and adapter=?").run(outcome, ws, adapterId);
       return { status: outcome, requests: plan.length, succeeded: okCount, kinds: Object.keys(normalized.rows), notes: normalized.notes };
+    },
+    /** The latest snapshots from approved integrations, keyed by interface kind, labelled live. */
+    liveFeeds(ws: string): Record<string, { asOf: number; source: "live"; rows: Record<string, string | number | boolean | null>[] }> {
+      const out: Record<string, { asOf: number; source: "live"; rows: Record<string, string | number | boolean | null>[] }> = {};
+      for (const s of db.prepare("select s.kind, s.fetched_at, s.rows from business_snapshots s join business_live l on l.workspace_id=s.workspace_id and l.adapter=s.adapter where s.workspace_id=? and l.approved_at is not null").all(ws)) out[String(s.kind)] = { asOf: Number(s.fetched_at), source: "live", rows: JSON.parse(String(s.rows)) };
+      return out;
+    },
+    /** The settings of an approved integration, or null. Used by workflows to learn which hosts and repositories the owner approved. */
+    approvedConfig(ws: string, adapterId: string): Record<string, unknown> | null {
+      const r = row(ws, adapterId);
+      return r && r.approved_at != null ? (JSON.parse(String(r.config)) as Record<string, unknown>) : null;
+    },
+    /** Scoped, audited reads for a workflow. Same gates as a refresh: host switch, enabled scopes, connection, approval, request cap. */
+    async readApproved(actor: string, ws: string, adapterId: string, specs: RequestSpec[]): Promise<Results> {
+      const a = liveById.get(adapterId) ?? fail(404, "unknown_adapter");
+      if (!options.live) fail(403, "live_flag_off");
+      const r = row(ws, adapterId);
+      if (!r || r.approved_at == null) fail(409, "not_approved");
+      const enabled = store.integrations(ws).find((i) => i.adapter === adapterId);
+      if (!enabled || !enabled.enabled) return fail(409, "not_enabled");
+      if (specs.length > a.limits.requests) fail(400, "too_many_requests");
+      for (const spec of specs) if (!enabled.scopes.includes(a.scopeFor(spec.id))) fail(409, "scope_not_granted");
+      const auth = await authFor(a, ws);
+      const results: Results = {};
+      const started = Date.now();
+      for (const spec of specs) {
+        const result: Result = Date.now() - started > liveLimits.totalMs ? { ok: false, status: null, code: "time_budget", ms: 0 } : await fetcher(spec, auth);
+        results[spec.id] = result;
+        const u = (() => { try { return new URL(spec.url); } catch { return null; } })();
+        store.audit(ws, adapterId, actor, "external read", result.ok ? String(result.status) : result.code, u ? `${u.hostname}${u.pathname}`.slice(0, 150) : "invalid");
+      }
+      return results;
+    },
+    /** Fetch public pages the owner has approved by hostname. Redirects are followed (up to 3) only to other approved hostnames. */
+    async fetchPages(actor: string, ws: string, urls: string[]) {
+      const config = this.approvedConfig(ws, "public_web");
+      if (!config) { if (!options.live) fail(403, "live_flag_off"); fail(409, "not_approved"); }
+      const hosts = new Set((config!.hosts as string[]).map((h) => h.toLowerCase()));
+      const out: { url: string; finalUrl: string; status: number; ms: number; sslDaysLeft: number | null; headers: Record<string, string>; redirects: string[]; redirectNote?: string; body: string; fetchedAt: number; failure?: string }[] = [];
+      let budget = 15;
+      for (const url of urls) {
+        let current = url;
+        const redirects: string[] = [];
+        let note: string | undefined;
+        let last: { ok: true; status: number; json: { headers: Record<string, string>; body: string }; ms: number; sslDaysLeft?: number | null } | null = null;
+        let failure: string | undefined;
+        for (let hop = 0; hop < 4 && budget > 0; hop++) {
+          let host = "";
+          try { const u = new URL(current); host = u.hostname.toLowerCase(); if (u.protocol !== "https:") throw new Error("scheme"); } catch { failure = "invalid_url"; break; }
+          if (!hosts.has(host)) { failure = "host_not_approved"; if (hop > 0) note = `Redirected to ${host}, which is not on the approved list.`; break; }
+          budget -= 1;
+          const results = await this.readApproved(actor, ws, "public_web", [{ id: `page${out.length}-${hop}`, method: "GET", url: current, rule: "public_site", page: true }]);
+          const res = Object.values(results)[0]!;
+          if (!res.ok) { failure = res.code; break; }
+          const j = res.json as { headers: Record<string, string>; body: string };
+          last = { ok: true, status: res.status, json: j, ms: res.ms, sslDaysLeft: res.sslDaysLeft };
+          if (res.status >= 300 && res.status < 400 && j.headers.location) {
+            let next = "";
+            try { next = new URL(j.headers.location, current).toString(); } catch { failure = "bad_redirect"; break; }
+            redirects.push(next);
+            if (hop === 3) { note = "Stopped after 3 redirects."; break; }
+            current = next;
+            continue;
+          }
+          break;
+        }
+        if (failure && !last) { out.push({ url, finalUrl: current, status: 0, ms: 0, sslDaysLeft: null, headers: {}, redirects, body: "", fetchedAt: clock(), failure, redirectNote: note }); continue; }
+        const l = last!;
+        out.push({ url, finalUrl: current, status: l.status, ms: l.ms, sslDaysLeft: l.sslDaysLeft ?? null, headers: l.json.headers, redirects, body: l.json.body, fetchedAt: clock(), redirectNote: note ?? (failure === "host_not_approved" ? "A redirect target is not on the approved list." : undefined), failure: failure && l.status >= 300 ? failure : undefined });
+      }
+      return out;
     },
     /** Replace fixture feeds with live snapshots from approved integrations, and recompute the summary from what is shown. */
     overlay(ws: string, base: { feeds: Partial<Record<InterfaceKind, Fixture>>; unavailable: InterfaceKind[]; summary: ReturnType<typeof performanceSummary> }) {

@@ -8,11 +8,11 @@ import { performanceSummary, staleAfterMs } from "./summaries.ts";
 const NOW = Date.UTC(2026, 5, 1, 12);
 
 it("every required adapter is declared with a documented API, official auth and read-only scopes", () => {
-  assert.deepEqual(adapters.map((a) => a.id).sort(), ["analytics", "calendars", "email", "github", "google_workspace", "microsoft_365", "n8n", "project_management", "supabase", "uptime", "vercel"]);
+  assert.deepEqual(adapters.map((a) => a.id).sort(), ["analytics", "calendars", "email", "github", "google_workspace", "microsoft_365", "n8n", "project_management", "public_web", "supabase", "uptime", "vercel"]);
   for (const a of adapters) {
     assert.ok(a.api && a.auth && a.scopes.length, a.id);
     for (const scope of a.scopes) assert.match(scope, /_(read|metadata_read)$/, `${a.id} scope ${scope} must be read-only`);
-    assert.ok(a.feeds.length > 0);
+    assert.ok(a.feeds.length > 0 || a.id === "public_web", `${a.id} feeds an interface (public web pages are read on demand by workflows)`);
     assert.ok(a.read.method === "GET" || a.id === "analytics", `${a.id} uses a read request`);
   }
   for (const kind of interfaceKinds) assert.ok(adapters.some((a) => a.feeds.includes(kind)), `${kind} has a supplier`);

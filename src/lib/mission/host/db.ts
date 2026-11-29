@@ -468,6 +468,20 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       ) strict;
     `,
   },
+  {
+    // Workflow task parameters and proposed actions. Additive. An action is a proposal the owner decides on; nothing here executes.
+    name: "0013_workflows.sql",
+    sql: `
+      alter table agent_tasks add column params text not null default '{}';
+      create table agent_actions (
+        id text primary key, run_id text not null references agent_runs(id) on delete cascade, seq integer not null,
+        priority integer not null check (priority between 1 and 3), title text not null, detail text not null, evidence text not null,
+        effort text not null, state text not null default 'proposed' check (state in ('proposed','accepted','dismissed','done')),
+        note text not null default '', updated_at integer not null, updated_by text
+      ) strict;
+      create index agent_actions_run on agent_actions(run_id, seq);
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

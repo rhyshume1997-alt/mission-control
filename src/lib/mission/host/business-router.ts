@@ -20,10 +20,11 @@ type Context = {
  * Business workspaces. There is no network client in this module: nothing it does can contact an external service.
  * Reads return labelled fixtures, and every outward action is refused and audited.
  */
+export type BusinessHandle = ((ctx: Context) => Promise<Response>) & { live: ReturnType<typeof createBusinessLive> };
 export function createBusiness(db: DatabaseSync, options: { clock?: () => number; live?: boolean; secretsDir?: string; fetcher?: Fetcher } = {}) {
   const store = createBusinessStore(db, options.clock ?? Date.now);
   const live = createBusinessLive(db, store, { live: options.live === true, secretsDir: options.secretsDir ?? "/nonexistent/integration-secrets", fetcher: options.fetcher, clock: options.clock });
-  return async function handle(ctx: Context): Promise<Response> {
+  const handle = async function handle(ctx: Context): Promise<Response> {
     const { request, json } = ctx;
     const route = ctx.path.slice("/api/v1/business/".length);
     const user = ctx.operator();
@@ -100,5 +101,6 @@ export function createBusiness(db: DatabaseSync, options: { clock?: () => number
       return json({ error: "internal" }, 500);
     }
   };
+  return Object.assign(handle, { live }) as BusinessHandle;
 }
 export type BusinessHandler = ReturnType<typeof createBusiness>;
