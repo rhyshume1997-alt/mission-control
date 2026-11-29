@@ -6,7 +6,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | None. Feature freeze in force; v1.4.1 hardening is on `main`. Next: owner-supervised installation (`docs/OWNER-CHECKLIST.md`) then `/commissioning`. |
+| Current version in progress | None. Feature freeze in force; v1.4.1 hardening and the v1.4.2 deployment handover are on `main` once merged. Next: owner-supervised installation (`docs/OWNER-CHECKLIST.md`) then `/commissioning`. |
 | Branch | none active (`main`) |
 | Stable release on `main` | v1.4.1 at `ffe5d6ccb54d74815816cfae4eeb000418555470` (squash of PR #18, tree equals reviewed head; CI 7/7 after one re-run of the browser job, whose first attempt failed in the runner's apt step `playwright install --with-deps`, exit 100, before any project code ran). Prior: v1.4 at `e605e4a33db7e7329987f1257c0de8849a122dce`, v1.3 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`, v1.2 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.1 at `f93cba3091972155d7b977d8d1bd3de92032d766`. Prior: v1.0 RC at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`; CI 7/7 on `0ef5bee` independently verified by the owner. |
 | Last tag present on the remote | `v0.4.0`. **No tag after v0.4.0 exists on the remote** (see Blockers). |
@@ -109,6 +109,18 @@ Feature freeze. Confirmed defects fixed, each with a regression test or a rehear
 6. The release archive could not build or run: `deploy/Dockerfile` needs sources the archive lacks, and the package filter removed `.output/server/node_modules` so the server failed to start (ERR_MODULE_NOT_FOUND). Added `deploy/Dockerfile.archive` and `deploy/compose.archive.yml` (selected by `install-host.sh` when `src/` is absent) and fixed the filter.
 
 Installation rehearsal: `npm run rehearse` (scripts/rehearse-install.mjs) builds the archive, unpacks it in a disposable directory, validates checksums, contents and shell syntax, validates compose configuration, starts the server with the container's exact command and environment, asserts every live capability is off by default, exercises backups, runs the collector files, then rehearses upgrade and rollback against the previous release (17 steps). Not rehearsable here: Docker image builds and volume commands (no Docker daemon), and Windows (no Windows or PowerShell); the owner checklist marks each command accordingly. Owner checklist: `docs/OWNER-CHECKLIST.md`.
+
+## Final deployment handover (v1.4.2, deployment-only)
+
+Feature freeze held. Only deployment gaps were closed; no product feature, migration or integration changed.
+1. `deploy/docker-compose.yml` passes every supported switch explicitly, default `0`: `MC_HARDWARE_LIVE`, `MC_AI_RUNTIME_LIVE`, `MC_AI_ACTIONS_LIVE`, `MC_AGENTS_LIVE`, `MC_BUSINESS_LIVE`, `MC_NETWORK_LIVE`, plus `MC_HARDWARE_COLLECTORS`, `MC_AI_HARDWARE_DEVICE` (empty), `MC_INTEGRATION_SECRET_DIR=/run/integration-secrets` and `MC_OZO_INFERENCE=0`. The project name is fixed (`mission-control`) and the data volume is the named `mission-control_mission-data`, selectable only through `MC_DATA_VOLUME`.
+2. Tests (`scripts/compose-stages.test.mjs`) render Compose for every commissioning stage from the dashboard's own generated environment (`envFor`), feed the rendered container environment to the application's `loadConfig`, and assert the exact switches and hardware grants; a revert to origin-only returns every switch and allowlist to off.
+3. `deploy/compose.secrets.yml` mounts a host credential directory read-only at `/run/integration-secrets`, only on request; `install-host.sh` refuses unsafe directories and files (mode 700/600, UID 1000, regular files, `<workspace>.<integration>` names).
+4. `install-host.sh` takes one settings file (`MC_ENV_FILE`, mode 0600, outside the checkout), refuses a conflicting exported variable, prints the effective switches and data volume, and `MC_DRY_RUN=1` validates without starting anything.
+5. `scripts/package-release.mjs` requires an explicit version label, refuses a dirty tree, records label and commit in `VERSION`, and is reproducible: two clean rebuilds of one commit give identical archive bytes (build timestamps and asset-table order, which the bundler varies, are normalised in the archive copy only).
+6. `deploy/volume-backup.sh` and `deploy/volume-restore.sh` replace the old `docker volume ls | grep` and `docker volume rm` commands: the volume is named explicitly, backups are verified and checksummed before they get their final name, and restore only writes to a new volume, never deleting or overwriting the upgraded one. Decision logic is tested against a stand-in `docker` (`scripts/volume-scripts.test.mjs`).
+7. `docs/OWNER-CHECKLIST.md` rewritten: source-checkout route, exact archive command (`node scripts/package-release.mjs v1.4.2`), settings file workflow, credential placement, per-stage validation and revert, safe upgrade and rollback including pre-handover releases.
+Not run, by design: any Docker image build or volume operation (no daemon here), Windows, any real account or device. Installation entry point: `deploy/install-host.sh`.
 
 ## Exact next action
 

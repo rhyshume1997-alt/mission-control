@@ -67,7 +67,7 @@ try {
 
   await step("build the release archive from the current tree", () => {
     check(run("npm", ["run", "build"], { cwd: repo }).status === 0, "npm run build failed");
-    const p = run("node", ["scripts/package-release.mjs", "rehearsal"], { cwd: repo });
+    const p = run("node", ["scripts/package-release.mjs", "v0.0.0-rehearsal", "--allow-dirty"], { cwd: repo });
     check(p.status === 0, `package failed: ${p.stderr.slice(-200)}`);
     cpSync(join(repo, "release"), join(work, "archive"), { recursive: true });
     rmSync(join(repo, "release"), { recursive: true, force: true });
@@ -75,14 +75,14 @@ try {
   });
   await step("the archive checksum verifies, then unpacks, and every file matches SHA256SUMS", () => {
     const a = join(work, "archive");
-    check(run("sha256sum", ["-c", "mission-control-rehearsal.tar.gz.sha256"], { cwd: a }).status === 0, "archive checksum mismatch");
-    check(run("tar", ["-xzf", "mission-control-rehearsal.tar.gz", "-C", work], { cwd: a }).status === 0, "unpack failed");
-    cpSync(join(work, "mission-control-rehearsal"), app, { recursive: true });
+    check(run("sha256sum", ["-c", "mission-control-v0.0.0-rehearsal.tar.gz.sha256"], { cwd: a }).status === 0, "archive checksum mismatch");
+    check(run("tar", ["-xzf", "mission-control-v0.0.0-rehearsal.tar.gz", "-C", work], { cwd: a }).status === 0, "unpack failed");
+    cpSync(join(work, "mission-control-v0.0.0-rehearsal"), app, { recursive: true });
     const v = run("sha256sum", ["-c", "SHA256SUMS", "--quiet"], { cwd: app });
     check(v.status === 0, `SHA256SUMS mismatch: ${v.stdout.slice(0, 200)}`);
   });
   await step("the archive holds what the guides name, and no secrets or databases", () => {
-    for (const f of [".output/server/index.mjs", "README-FIRST.txt", "SHA256SUMS", "deploy/Dockerfile.archive", "deploy/compose.archive.yml", "deploy/docker-compose.yml", "deploy/entrypoint.sh", "deploy/install-host.sh", "deploy/install-ubuntu-collector.sh", "deploy/install-windows-collector.ps1", "deploy/mission-collector.service", "collectors/ubuntu_collector.py", "collectors/windows_collector.py", "collectors/parsers.py", "collectors/transport.py", "collectors/collector.json.example", "scripts/mc-maintenance.mjs", "docs/OWNER-CHECKLIST.md", "docs/COMMISSIONING-V1.4.md", "docs/RECOVERY-V0.9.md"]) check(existsSync(join(app, f)), `missing ${f}`);
+    for (const f of [".output/server/index.mjs", "README-FIRST.txt", "SHA256SUMS", "deploy/Dockerfile.archive", "deploy/compose.archive.yml", "deploy/docker-compose.yml", "deploy/entrypoint.sh", "deploy/install-host.sh", "deploy/compose.secrets.yml", "deploy/volume-backup.sh", "deploy/volume-restore.sh", "VERSION", "deploy/install-ubuntu-collector.sh", "deploy/install-windows-collector.ps1", "deploy/mission-collector.service", "collectors/ubuntu_collector.py", "collectors/windows_collector.py", "collectors/parsers.py", "collectors/transport.py", "collectors/collector.json.example", "scripts/mc-maintenance.mjs", "docs/OWNER-CHECKLIST.md", "docs/COMMISSIONING-V1.4.md", "docs/RECOVERY-V0.9.md"]) check(existsSync(join(app, f)), `missing ${f}`);
     const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
     const files = walk(app);
     const bad = files.filter((f) => /\.(env|pem|key|sqlite|sqlite-wal|sqlite-shm|p12)$/i.test(f));
@@ -94,7 +94,7 @@ try {
   });
   await step("shell scripts parse and the collector installers reference only files the archive contains", () => {
     check(run("sh", ["-n", join(app, "deploy/entrypoint.sh")]).status === 0, "entrypoint.sh syntax");
-    for (const f of ["install-host.sh", "install-ubuntu-collector.sh"]) check(run("bash", ["-n", join(app, "deploy", f)]).status === 0, `${f} syntax`);
+    for (const f of ["install-host.sh", "volume-backup.sh", "volume-restore.sh", "install-ubuntu-collector.sh"]) check(run("bash", ["-n", join(app, "deploy", f)]).status === 0, `${f} syntax`);
     const ps = readFileSync(join(app, "deploy/install-windows-collector.ps1"), "utf8");
     for (const f of [...ps.matchAll(/"([a-z_]+\.py)"/g)].map((m) => m[1])) check(existsSync(join(app, "collectors", f)), `PowerShell installer needs collectors/${f}`);
     const sh = readFileSync(join(app, "deploy/install-ubuntu-collector.sh"), "utf8");
