@@ -6,8 +6,8 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | v0.7 Agent Orchestration. All slices implemented on the branch (libraries, routing corrections, policy engine, migration 0008, store, dispatcher, router, control room UI, Ozo recommendations). Final CI and merge pending. |
-| Branch | `implementation/v0.7-agents` |
+| Current version in progress | v0.8 Business Intelligence and Integrations (fixture-only, no network client). Branch `implementation/v0.8-business`, PR #9. |
+| Branch | `implementation/v0.8-business` |
 | Stable release on `main` | v0.6 at `c91713fa246ec03a9821121f150b92c04012db65` (squash of PR #7, reviewed head `8b8a66f`) |
 | Last tag present on the remote | `v0.4.0`. **`v0.5.0` and `v0.6.0` are not on the remote** (see Blockers). |
 
@@ -17,8 +17,8 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 | --- | --- | --- | --- | --- |
 | v0.5 | #6 | `931ffd4` | `v0.5.0` blocked | Merged. main CI 7/7. Merged tree equals the reviewed head tree (`0bb6eb3`). |
 | v0.6 | #7 | `c91713f` | `v0.6.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`1177788`). Local AI: 14 library + 12 host tests, migration 0007 rehearsed from v0.5. |
-| v0.7 | #8 (draft) | | | Implementation complete on branch; awaiting CI on the final head, ready-for-review, squash merge. |
-| v0.8 | | | | Not started |
+| v0.7 | #8 | `24f429d` | `v0.7.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`1c8eb14`). 217 mission tests. Migration 0008. |
+| v0.8 | #9 | | | In progress on `implementation/v0.8-business`: libs, migration 0009, router, UI, smoke done; PR, CI, merge pending. |
 | v0.9 | | | | Not started |
 | v1.0 RC | | | | Not started |
 
@@ -81,6 +81,14 @@ Binding specification: `planning/AGENT-ORCHESTRATION-V0.7.md`, including Amendme
 
 v0.7 remainder, v0.8 business intelligence and integrations, v0.9 resilience, security and recovery, v1.0 release candidate.
 
+## v0.8: Business Intelligence and Integrations
+
+Spec `planning/BUSINESS-INTELLIGENCE-V0.8.md`, docs `docs/BUSINESS-V0.8.md`. Migration 0009. No network client exists in the business module by design. Fixture feeds only.
+
 ## Exact next action
 
-Push, confirm CI 7/7 on PR #8, mark it ready via `POST /pulls/8/ccr/ready_for_review`, squash merge with the head SHA pinned, verify the merged tree equals the PR head and main CI passes, then record the SHA and tag command in the ledger and start v0.8 (business workspaces, integration adapters as disabled fixtures, audit trail, data separation).
+Push, confirm CI 7/7 on PR #9, mark ready, squash merge with pinned SHA, verify tree and main CI, record SHA in the ledger, then start v0.9 (resilience, security and recovery): backup planning and inventory, integrity verification, restore rehearsals, endpoint and adapter security review, config validation, incident management, Tailscale and Wake on LAN designs (documents and gated plans only).
+
+## Tag commands (blocked by egress policy, record only)
+
+`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`).

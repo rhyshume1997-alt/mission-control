@@ -9,7 +9,7 @@ const T0 = Date.UTC(2026, 5, 1, 12);
 function fixture() {
   const dataDir = mkdtempSync(join(tmpdir(), "business-host-"));
   const password = "isolated-business-test-pw";
-  const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: password, sessionMs: 3_600_000, now: () => T0 });
+  const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000, now: () => T0 });
   let cookie = "";
   const call = (path: string, method = "GET", body?: object, headers: Record<string, string> = {}) =>
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers: { "x-mc-request": "1", cookie, ...headers }, body: body ? JSON.stringify(body) : undefined }));
