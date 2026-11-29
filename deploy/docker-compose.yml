@@ -1,3 +1,5 @@
+# The project name is fixed so the data volume name never depends on the folder this is run from.
+name: mission-control
 services:
   mission-control:
     build:
@@ -9,6 +11,23 @@ services:
       MC_PUBLIC_ORIGIN: ${MC_PUBLIC_ORIGIN:?Set the private HTTPS origin}
       MC_OPERATOR_EMAIL: ${MC_OPERATOR_EMAIL:-operator@localhost}
       MC_SESSION_HOURS: ${MC_SESSION_HOURS:-12}
+      # Live switches. Every one is passed explicitly and defaults to off (0). Set them only in the environment file you pass to
+      # install-host.sh (MC_ENV_FILE), one commissioning stage at a time. Setting a switch commissions nothing by itself.
+      MC_HARDWARE_LIVE: ${MC_HARDWARE_LIVE:-0}
+      MC_AI_RUNTIME_LIVE: ${MC_AI_RUNTIME_LIVE:-0}
+      MC_AI_ACTIONS_LIVE: ${MC_AI_ACTIONS_LIVE:-0}
+      MC_AGENTS_LIVE: ${MC_AGENTS_LIVE:-0}
+      MC_BUSINESS_LIVE: ${MC_BUSINESS_LIVE:-0}
+      MC_NETWORK_LIVE: ${MC_NETWORK_LIVE:-0}
+      # Hardware allowlist: comma separated collector ids, honoured only while MC_HARDWARE_LIVE=1. Empty means none.
+      MC_HARDWARE_COLLECTORS: ${MC_HARDWARE_COLLECTORS:-}
+      # The device whose GPU memory model-fit checks trust (a collector id). Needed only if several devices report VRAM.
+      MC_AI_HARDWARE_DEVICE: ${MC_AI_HARDWARE_DEVICE:-}
+      # Credential files for read-only integrations are read from here. Without deploy/compose.secrets.yml nothing is mounted,
+      # so this directory is empty and no integration can connect.
+      MC_INTEGRATION_SECRET_DIR: /run/integration-secrets
+      # Model-backed Ozo replies need client certificates this deployment does not mount. Forced off.
+      MC_OZO_INFERENCE: "0"
     volumes:
       - mission-data:/data
     restart: unless-stopped
@@ -34,3 +53,5 @@ services:
       retries: 3
 volumes:
   mission-data:
+    # Fixed by default. Rollback restores a backup into a NEW volume and points MC_DATA_VOLUME at it, so upgraded data is never destroyed.
+    name: ${MC_DATA_VOLUME:-mission-control_mission-data}
