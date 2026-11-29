@@ -321,6 +321,81 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       create index ai_perf_at on ai_perf(at);
     `,
   },
+  {
+    // Agent orchestration. Additive. Every gate defaults closed and nothing here starts real work.
+    name: "0008_agents.sql",
+    sql: `
+      create table agent_gates (
+        gate text primary key check (gate in ('register','schedule','execute')),
+        enabled integer not null check (enabled in (0,1)), changed_at integer not null, changed_by text not null
+      ) strict;
+      insert into agent_gates values ('register',0,0,'default'),('schedule',0,0,'default'),('execute',0,0,'default');
+      create table agent_control (
+        key text primary key check (key in ('global_stop','mode')),
+        value text not null, changed_at integer not null, changed_by text not null, reason text not null
+      ) strict;
+      insert into agent_control values ('global_stop','0',0,'default',''),('mode','balanced',0,'default','');
+      create table agents (
+        id text primary key, template_id text not null, name text not null,
+        status text not null check (status in ('active','paused','retired')),
+        policy text not null, created_at integer not null, created_by text not null
+      ) strict;
+      create table agent_budgets (
+        id text not null, dimension text not null check (dimension in ('tokens','api_usd_micro','runtime_seconds')),
+        limit_amount integer not null check (limit_amount >= 0),
+        reserved integer not null default 0 check (reserved >= 0),
+        spent integer not null default 0 check (spent >= 0),
+        updated_at integer not null,
+        primary key (id, dimension),
+        check (reserved + spent <= limit_amount)
+      ) strict;
+      create table agent_tasks (
+        id text primary key, agent_id text not null references agents(id), title text not null, input text not null,
+        kind text not null, priority integer not null check (priority between 0 and 9),
+        state text not null check (state in ('queued','blocked','awaiting_approval','running','succeeded','failed','timed_out','cancelled')),
+        state_note text not null default '', attempt integer not null default 0, max_attempts integer not null,
+        base_delay_ms integer not null, timeout_ms integer not null, run_after integer not null,
+        budget_id text not null, budget_request text not null, route text not null,
+        started_at integer, finished_at integer, lease_until integer,
+        created_at integer not null, created_by text not null
+      ) strict;
+      create index agent_tasks_state on agent_tasks(state, priority desc, run_after);
+      create table agent_task_deps (
+        task_id text not null references agent_tasks(id) on delete cascade, depends_on text not null,
+        primary key (task_id, depends_on)
+      ) strict;
+      create table agent_reservations (
+        task_id text not null references agent_tasks(id) on delete cascade, budget_id text not null, dimension text not null,
+        amount integer not null check (amount >= 0), state text not null check (state in ('held','settled','released')),
+        primary key (task_id, budget_id, dimension)
+      ) strict;
+      create table agent_approvals (
+        id text primary key, task_id text not null references agent_tasks(id) on delete cascade, action text not null,
+        digest text not null, state text not null check (state in ('pending','granted','denied','used','expired')),
+        created_at integer not null, expires_at integer not null, decided_by text, decided_at integer
+      ) strict;
+      create table agent_events (
+        seq integer primary key, task_id text not null, at integer not null, kind text not null, detail text not null
+      ) strict;
+      create index agent_events_task on agent_events(task_id, seq);
+      create table agent_runs (
+        id text primary key, task_id text not null references agent_tasks(id) on delete cascade, attempt integer not null,
+        provider_id text not null, model_id text not null, locality text not null check (locality in ('local','cloud','fixture')),
+        started_at integer not null, finished_at integer not null, outcome text not null,
+        tokens integer, api_usd_micro integer, electricity_usd_micro integer, hardware_usd_micro integer,
+        energy_wh_milli integer, local_seconds integer, cost_basis text not null,
+        output text not null, review text not null default 'pending' check (review in ('pending','accepted','rejected')),
+        review_note text not null default '', reviewed_by text, human_corrections integer not null default 0, eval_set text
+      ) strict;
+      create index agent_runs_task on agent_runs(task_id);
+      create table agent_providers (id text primary key, payload text not null, updated_at integer not null, updated_by text not null) strict;
+      create table agent_roles (role text primary key, payload text not null, updated_at integer not null, updated_by text not null) strict;
+      create table agent_handovers (
+        id text primary key, task_id text not null, target text not null, digest text not null, created_at integer not null,
+        created_by text not null, report_digest text, report text
+      ) strict;
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

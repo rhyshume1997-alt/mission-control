@@ -4,6 +4,7 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FieldError, PageIntro, Panel, SourceMark, formatWhen } from "@/components/mission/bits";
 import { capabilityRegister } from "@/lib/mission/model";
+import { AgentControlRoom } from "@/components/mission/agent-control-room";
 import { useMission } from "@/lib/mission/store";
 
 const agents = capabilityRegister.filter((entry) => entry.area === "Agents");
@@ -20,10 +21,11 @@ export function AgentsPage() {
     <div>
       <PageIntro
         kicker="Agents"
-        title="No agents are running"
-        lede="Claude Code, Codex, ChatGPT, Grok, and Gemini do not publish a session feed this dashboard can read. The notes below are yours. They are not executions."
+        title="Agent control room"
+        lede="Plan, queue, approve and review agent work. Everything here is off until you open its gate, and only an offline fixture can run. Claude Code, Codex, ChatGPT, Grok and Gemini do not publish a session feed this dashboard can read, so the notes at the bottom are yours, not executions."
       />
-      <div className="grid gap-3 lg:grid-cols-2">
+      <AgentControlRoom />
+      <div className="mt-3 grid gap-3 lg:grid-cols-2">
         {agents.map((entry) => (
           <Panel
             key={entry.id}

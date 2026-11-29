@@ -19,6 +19,8 @@ export type HostConfig = {
   aiRuntimeLive?: boolean;
   aiActionsLive?: boolean;
   /** Test hook only: a local test double for the runtime transport. */
+  /** Non-fixture agent adapters. Default off and never on in preview or simulation. */
+  agentsLive?: boolean;
   aiTransport?: (endpoint: string, timeoutMs: number) => import("../ai/ollama.ts").Transport;
 };
 
@@ -50,6 +52,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     hardwareGrants: new Set(!previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_HARDWARE_LIVE === "1"
       ? (env.MC_HARDWARE_COLLECTORS ?? "").split(",").map((id) => id.trim()).filter((id) => /^[a-f0-9-]{36}$/.test(id)).slice(0,16)
       : []),
+    agentsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AGENTS_LIVE === "1",
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
