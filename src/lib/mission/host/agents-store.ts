@@ -237,7 +237,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
      * Atomically move one runnable task to running and reserve its budget. Everything, including the caller's dispatch-time
      * check, happens inside one immediate transaction, so two dispatchers can never both spend the same remaining budget.
      */
-    claim(check: (t: TaskRow) => { ok: boolean; reason: string }): { task: TaskRow } | { refused: string; taskId?: string } {
+    claim(check: (t: TaskRow) => { ok: boolean; reason: string; defer?: boolean }): { task: TaskRow } | { refused: string; taskId?: string } {
       return tx(() => {
         if (stopped()) return { refused: "global_stop" };
         if (!gates().execute) return { refused: "gate_closed" };
@@ -255,6 +255,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           if (deps.some((s) => s === "cancelled")) { setState(t, "blocked", "A dependency was cancelled."); continue; }
           if (!deps.every((s) => s === "succeeded")) continue;
           const verdict = check(t);
+          // A deferral is a transient condition such as the operating mode. The task stays queued untouched.
+          if (!verdict.ok && verdict.defer) continue;
           if (!verdict.ok) { setState(t, "blocked", `Dispatch refused: ${verdict.reason}`); continue; }
           let short: string | null = null;
           for (const dim of dimensions) {
