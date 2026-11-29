@@ -6,9 +6,9 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | v1.4 Commissioning and deployment (last item of the operational readiness directive; v1.1 to v1.3 merged). |
-| Branch | `implementation/v1.4-commissioning` |
-| Stable release on `main` | v1.3 at `3f25aaa0e5cce0387760d25cc54db8418bed251e` (squash of PR #15, tree equals reviewed head). Prior: v1.2 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.1 at `f93cba3091972155d7b977d8d1bd3de92032d766`. Prior: v1.0 RC at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`; CI 7/7 on `0ef5bee` independently verified by the owner. |
+| Current version in progress | None. The operational readiness directive (v1.1 to v1.4) is complete on `main`. Next: owner-supervised commissioning using `/commissioning`. |
+| Branch | none active (`main`) |
+| Stable release on `main` | v1.4 at `e605e4a33db7e7329987f1257c0de8849a122dce` (squash of PR #16, tree equals reviewed head). Prior: v1.3 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`, v1.2 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.1 at `f93cba3091972155d7b977d8d1bd3de92032d766`. Prior: v1.0 RC at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`; CI 7/7 on `0ef5bee` independently verified by the owner. |
 | Last tag present on the remote | `v0.4.0`. **No tag after v0.4.0 exists on the remote** (see Blockers). |
 
 ## Release ledger
@@ -20,6 +20,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 | v0.7 | #8 | `24f429d` | `v0.7.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`1c8eb14`). 217 mission tests. Migration 0008. |
 | v0.8 | #9 | `be81317` | `v0.8.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`014da03`). Migration 0009. No network client in the business module. |
 | v0.9 | #10 | `11167b4` | `v0.9.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`5e37f6b`). Migration 0010. |
+| v1.4 | #16 | `e605e4a` | `v1.4.0` blocked | Merged, CI 7/7, tree equals head. Supervised commissioning sequence, guided screens, stop drill, runbook. Migration 0014. 318 mission tests. |
 | v1.3 | #15 | `3f25aaa` | `v1.3.0` blocked | Merged, CI 7/7, tree equals head. Evidence-based workflows, proposed actions, run handovers, briefing. Migration 0013. |
 | v1.2 | #14 | `ee9a2d9` | `v1.2.0` blocked | Merged, CI 7/7, tree equals head. Seven live read-only integrations, guarded client, migration 0012. Tested with local doubles only. |
 | v1.1 | #13 | `f93cba3` | `v1.1.0` blocked | Merged. Real Ollama execution adapter (streamed, bounded, cancellable) behind every live control; tested against a local double only. No migration. |
@@ -98,8 +99,8 @@ Report `docs/RELEASE-V1.0-RC.md`, manual `docs/OPERATING-MANUAL.md`, installs `d
 
 ## Exact next action
 
-The roadmap is complete. After PR #11 merges: verify tree and main CI, record the SHA, and deliver the final report. Owner follow-ups: push the release tags with the commands below, install per the guides, commission capabilities one at a time.
+All development items are merged. The owner now: pushes the release tags (commands below), installs per `docs/INSTALL-UBUNTU.md` and `docs/INSTALL-WINDOWS.md`, then works through `/commissioning` (runbook `docs/COMMISSIONING-V1.4.md`), commissioning each capability only after its step. Known limits: only local doubles have exercised the Ollama adapter and the seven live integrations; no real account or device has been touched; electricity is not measured at the wall; no independent penetration test.
 
 ## Tag commands (blocked by egress policy, record only)
 
-`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`, v0.8.0 at `be813179c674f32a087aeed88f1dfb48bc79de83`, v0.9.0 at `11167b42d2c0bda2b6a9100a418efcd53c1b2083`, v1.1.0 at `f93cba3091972155d7b977d8d1bd3de92032d766`, v1.2.0 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.3.0 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`; v1.0.0-rc1 at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`).
+`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`, v0.8.0 at `be813179c674f32a087aeed88f1dfb48bc79de83`, v0.9.0 at `11167b42d2c0bda2b6a9100a418efcd53c1b2083`, v1.1.0 at `f93cba3091972155d7b977d8d1bd3de92032d766`, v1.2.0 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.3.0 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`, v1.4.0 at `e605e4a33db7e7329987f1257c0de8849a122dce`; v1.0.0-rc1 at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`).
