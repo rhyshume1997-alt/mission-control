@@ -316,6 +316,34 @@ try {
     if (artifact) await page.screenshot({ path: join(artifact, "agents-" + name + ".png"), fullPage: true });
   }
   console.log("Agent control room passed: closed gates, fixture workflow, review, modes, stop, providers, handover, usage and three viewports.");
+  // v0.8 Business intelligence: fixture-only, per-workspace integrations, separation, audit trail, three viewports.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/businesses");
+  const biz = page.locator('[data-testid="business-intelligence"]');
+  await biz.getByText(/No network client exists in this release/).waitFor();
+  assert.equal(await biz.getByRole("checkbox", { name: "GitHub pull requests read" }).isChecked(), false, "integrations default off");
+  await biz.getByText(/Unavailable\. No enabled integration supplies this/).first().waitFor();
+  await biz.getByRole("checkbox", { name: "GitHub pull requests read" }).click();
+  await biz.getByText("GitHub scopes updated.").waitFor();
+  await biz.getByRole("region", { name: "Repositories and pull requests" }).getByText(/Fixture · as of/).waitFor();
+  await biz.getByRole("button", { name: "Plan a read" }).first().click();
+  await biz.getByText(/read (planned|disabled|planned\. Nothing was sent)|integration disabled/i).first().waitFor();
+  await biz.getByLabel("Destination workspace").selectOption({ index: 1 });
+  await biz.getByLabel("Kind of data").selectOption("credentials");
+  await biz.getByRole("button", { name: "Check transfer" }).click();
+  await biz.getByText("Credentials are never transferred between workspaces.").waitFor();
+  await biz.getByText(/transfer decision/).first().waitFor();
+  await page.getByRole("button", { name: "Build AI Here", exact: true }).click();
+  await biz.getByText(/Nothing recorded for this workspace yet/).waitFor();
+  assert.equal(await biz.getByRole("checkbox", { name: "GitHub pull requests read" }).isChecked(), false, "another workspace is unaffected");
+  await page.getByRole("button", { name: "RDH Coaching", exact: true }).click();
+  for (const [name, width, height] of [["desktop", 1920, 1080], ["tablet", 800, 1280], ["phone", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await biz.getByText("Audit trail of external actions").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `Business viewport ${name}`);
+    if (artifact) await page.screenshot({ path: join(artifact, "business-" + name + ".png"), fullPage: true });
+  }
+  console.log("Business intelligence passed: integrations off by default, scoped fixture feeds, workspace separation, transfer refusal, audit trail and three viewports.");
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");

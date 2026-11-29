@@ -4,6 +4,7 @@ import { Input, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FieldError, PageIntro, Panel, SourceMark } from "@/components/mission/bits";
 import { useMission } from "@/lib/mission/store";
+import { BusinessIntelligence } from "@/components/mission/business-intelligence";
 
 const blanks = [
   ["Uptime", "No probe is running."],
@@ -149,6 +150,7 @@ export function BusinessPage() {
           </ul>
         </Panel>
       </div>
+      <BusinessIntelligence key={business.id} workspace={business.id} workspaceName={business.name} />
     </div>
   );
 }

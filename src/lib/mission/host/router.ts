@@ -28,12 +28,13 @@ import { hardwareDemo } from "../hardware-demo.ts";
 import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
+import { createBusiness } from "./business-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness> };
 
 export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
@@ -47,6 +48,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let network: ReturnType<typeof createNetwork>;
   let ai: ReturnType<typeof createAi>;
   let agents: ReturnType<typeof createAgents>;
+  let business: ReturnType<typeof createBusiness>;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -59,11 +61,12 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       clock: config.now,
     });
     agents = createAgents(db, { live: config.agentsLive === true && config.platformSimulation !== true && !config.previewSession, clock: config.now });
+    business = createBusiness(db, { clock: config.now });
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business };
   return {
     get db() {
       return ctx.db;
@@ -214,6 +217,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
           return session?.role === "operator" ? session : null;
         },
         moduleEnabled: () => ctx.platform.enabled("agents"),
+      });
+    }
+    if (path.startsWith("/api/v1/business/")) {
+      return await ctx.business({
+        request, path, json, read: () => readJson(request, 16 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+        moduleEnabled: () => ctx.platform.enabled("business"),
       });
     }
     if (path.startsWith("/api/v1/network/")) {
