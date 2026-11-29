@@ -53,6 +53,12 @@ Never automatically authorised: commissioning, installing on the owner's machine
 
 Physical Lenovo memory and CPU validation; Windows sensor validation; RTX 5080 driver and Ollama validation; every item in the owner's master directive that is marked never-automatic.
 
+## v0.6 progress (branch `implementation/v0.6-local-ai`)
+
+Done and tested: runtime contracts, Ollama adapter (documented API only), compatibility estimator, model catalogue, routing, Ozo explainer (`src/lib/mission/ai/*`), migration 0007, private transport, store, router with three independent gates and dry-run (`src/lib/mission/host/ai-*.ts`). Tests: `ai/ai.test.ts` (14) and `host/ai.test.ts` (12).
+
+Remaining for v0.6: UI (AI page panels and Ozo evidence panel), browser smoke for desktop, tablet and phone, release documentation (`docs/LOCAL-AI-V0.6.md`, roadmap), self review, CI, merge.
+
 ## Exact next action
 
-See the v0.6 section below once written.
+Build `src/components/mission/local-ai-intelligence.tsx`, embed it in `ai-page.tsx` and `ozo.tsx`, add its smoke check to `scripts/smoke-platform-browser.mjs`, then write docs and open the draft PR.

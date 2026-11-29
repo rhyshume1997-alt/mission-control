@@ -59,7 +59,7 @@ const frame = z.object({
   prompt_eval_count: z.number().int().min(0).max(limits.inputTokens).optional(),
 });
 
-function privateAddress(value: string): boolean {
+export function privateAddress(value: string): boolean {
   if (!isIPv4(value)) return false;
   const [a, b] = value.split(".").map(Number);
   return (
