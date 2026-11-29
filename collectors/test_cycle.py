@@ -238,6 +238,73 @@ class CycleTests(unittest.TestCase):
         self.loop(1, self.hardware())  # Lock released: the next cycle collects normally.
         self.assertEqual(len(self.collected), 1)
 
+    # --- DEF 006: optional failures never stop legacy telemetry ----------------------------
+    def assert_legacy_flows(self, cycles=4):
+        self.assertEqual(len(self.posts), cycles, "a legacy post was lost")
+        self.assertTrue(all(p.get("hostname") == "fixture" for _, p in self.posts))
+        self.assertTrue(all("hardware" not in p for _, p in self.posts))
+
+    def test_lock_file_permission_failure_does_not_stop_legacy_posts(self):
+        with patch.object(transport, "run_lock", side_effect=PermissionError(13, "denied")), redirect_stderr(io.StringIO()):
+            self.loop(4, self.hardware())
+        self.assert_legacy_flows()
+        self.assertEqual(self.collected, [])
+        self.assertIn("Hardware collection skipped: local storage or permission problem", self.posts[0][1]["errors"])
+
+    def test_missing_state_directory_does_not_stop_legacy_posts(self):
+        # The lock file lives beside the budget file. A vanished directory raises FileNotFoundError.
+        real = HardwareCycle.__init__
+
+        def vanished(this, config, directory, collector, clock=None, wall=None):
+            real(this, config, self.directory / "missing" / "deeper", collector, clock=clock, wall=wall)
+
+        with patch.object(HardwareCycle, "__init__", vanished), redirect_stderr(io.StringIO()):
+            self.loop(4, self.hardware())
+        self.assert_legacy_flows()
+
+    def test_unwritable_budget_state_does_not_stop_legacy_posts(self):
+        with patch.object(transport.os, "replace", side_effect=PermissionError(13, "read-only filesystem")), \
+                redirect_stderr(io.StringIO()):
+            self.loop(4, self.hardware())
+        self.assert_legacy_flows()
+        self.assertIn("Hardware report dropped: daily payload budget exhausted", self.posts[0][1]["errors"])
+
+    def test_budget_path_that_is_a_directory_does_not_stop_legacy_posts(self):
+        (self.directory / "hardware-usage.json").mkdir()
+        with redirect_stderr(io.StringIO()):
+            self.loop(4, self.hardware())
+        self.assert_legacy_flows()
+        self.assertEqual(self.collected, [])
+
+    def test_unexpected_policy_or_probe_faults_are_isolated(self):
+        self.policy = OSError("unexpected")
+        with redirect_stderr(io.StringIO()):
+            self.loop(4, self.hardware())
+        self.assert_legacy_flows()
+        self.policy = {"enabled": True}
+        self.posts.clear()
+        self.clock.now = 0
+
+        def broken(deadline):
+            raise PermissionError(13, "sensor denied")
+
+        with redirect_stderr(io.StringIO()):
+            self.loop(4, broken)
+        self.assert_legacy_flows()
+
+    def test_a_late_failure_never_leaves_a_half_built_hardware_section(self):
+        # The failure happens after collection succeeded, while charging the budget.
+        with patch.object(transport.Budget, "charge", side_effect=OSError("disk error")), redirect_stderr(io.StringIO()):
+            self.loop(4, self.hardware())
+        self.assert_legacy_flows()
+        self.assertGreaterEqual(len(self.collected), 1)
+
+    def test_a_settle_failure_is_ignored(self):
+        self.outcome = {"hardware": {"stored": False, "error": "hardware_cadence"}}
+        with patch.object(HardwareCycle, "_settle", side_effect=RuntimeError("log failure")):
+            self.loop(3, self.hardware())
+        self.assertEqual(len(self.posts), 3)
+
     # --- policy ----------------------------------------------------------------------------
     def test_disabled_grant_launches_no_probe_and_is_rechecked_each_hardware_interval(self):
         self.policy = {"enabled": False}

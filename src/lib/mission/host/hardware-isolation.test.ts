@@ -14,7 +14,8 @@ async function fixture(limits?: Partial<HardwareLimits>) {
   const dataDir = mkdtempSync(join(tmpdir(), "hardware-isolation-"));
   const grants = new Set<string>();
   const password = "isolated-hardware-test";
-  const clock = { t: Date.now() };
+  // Anchored to the start of an hour so a test never straddles an hourly bucket boundary at random.
+  const clock = { t: Math.floor(Date.now() / 3_600_000) * 3_600_000 + 60_000 };
   const host = createMissionHost({
     now: () => clock.t,
     dataDir,
@@ -326,11 +327,21 @@ it("the history endpoint is operator-only, strictly validated, bounded and keeps
     // Withdrawing the grant or revoking the token keeps observations readable and labels the source stopped.
     (f.host.config.hardwareGrants as Set<string>).delete(f.id);
     assert.equal((await get(`device=${f.id}&range=24h&metric=cpuUtil`)).body.active, false);
+    // A disabled grant keeps history readable and is reported as inactive.
+    assert.equal((await get(`device=${f.id}&range=24h&metric=cpuUtil&resource=cpu`)).body.history.series[0].points[0].n, 3);
     (f.host.config.hardwareGrants as Set<string>).add(f.id);
+    assert.equal((await get(`device=${f.id}&range=24h&metric=cpuUtil`)).body.active, true);
+    // Revocation: the grant is still on the allowlist, yet the source is no longer active.
     assert.equal((await f.call("collectors/revoke", "POST", { id: f.id })).status, 200);
+    assert.equal((f.host.config.hardwareGrants as Set<string>).has(f.id), true);
     const after = await get(`device=${f.id}&range=24h&metric=cpuUtil&resource=cpu`);
     assert.equal(after.status, 200);
-    assert.equal(after.body.history.series[0].points[0].n, 3);
+    assert.equal(after.body.active, false, "a revoked collector must not be reported active");
+    assert.equal(after.body.history.series[0].points[0].n, 3, "retained history stays readable");
+    // The snapshot agrees: revoked is disabled, never current, and its observations remain.
+    const snapshot = await (await f.call(`hardware?device=${f.id}`)).json();
+    assert.equal(snapshot.devices[0].state, "disabled");
+    assert.ok(snapshot.devices[0].latest);
   } finally {
     f.close();
   }

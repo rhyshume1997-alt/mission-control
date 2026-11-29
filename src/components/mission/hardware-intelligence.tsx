@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
@@ -11,7 +11,8 @@ import {
   type HistoryView,
   type Reading,
 } from "@/lib/mission/hardware";
-import { displayReading, explainHardware, type Workload } from "@/lib/mission/hardware-explain";
+import { currentObservation, displayReading, explainHardware, type Workload } from "@/lib/mission/hardware-explain";
+import { afterRefresh, revalidateEveryMs, snapshotNow, withVerifiedCurrency } from "@/lib/mission/hardware-clock";
 
 type Snapshot = { mode: "actual" | "demo"; asOf?: number; devices: HardwareDevice[] };
 const input = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
@@ -71,6 +72,10 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
   const mode = useMission((state) => state.dataMode);
   const demo = mode === "demo" && session.platformSimulation === true;
   const [revision, refresh] = useState(0);
+  // Background revalidation keeps the page's data until the new answer arrives, but a failure clears it.
+  const silent = useRef(false);
+  const fetchedAt = useRef(0);
+  const [tick, setTick] = useState(0);
   const [device, select] = useState("");
   const [group, setGroup] = useState<keyof typeof categories>("CPU");
   const [stored, setSnapshot] = useState<Snapshot>();
@@ -83,7 +88,8 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
     const cancel = new AbortController();
     const params = new URLSearchParams({ mode: demo ? "demo" : "actual", device });
     setError(false);
-    setSnapshot(undefined);
+    if (!silent.current) setSnapshot(undefined);
+    silent.current = false;
     fetch(`/api/v1/hardware?${params}`, { credentials: "same-origin", signal: cancel.signal })
       .then((response) => {
         if (!response.ok) throw new Error("Unavailable");
@@ -91,14 +97,31 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
       })
       .then((value) => {
         if (cancel.signal.aborted) return;
-        setSnapshot(value);
+        fetchedAt.current = performance.now();
+        setSnapshot((previous) => afterRefresh(previous, { ok: true, value }));
         if (!value.devices.some((entry) => entry.id === device)) select(value.devices[0]?.id ?? "");
       })
       .catch(() => {
-        if (!cancel.signal.aborted) setError(true);
+        // A failed refresh must not leave the previous diagnosis on screen as if it were current.
+        if (!cancel.signal.aborted) {
+          setSnapshot((previous) => afterRefresh(previous, { ok: false }));
+          setError(true);
+        }
       });
     return () => cancel.abort();
   }, [allowed, demo, device, revision]);
+  useEffect(() => {
+    if (!allowed || demo) return;
+    const timer = setInterval(() => {
+      silent.current = true;
+      refresh((n) => n + 1);
+    }, revalidateEveryMs);
+    const clock = setInterval(() => setTick((n) => n + 1), 15_000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(clock);
+    };
+  }, [allowed, demo]);
   if (!allowed) return null;
   const current = snapshot?.devices.find((entry) => entry.id === device);
   const rows = current?.latest?.sample.readings ?? [];
@@ -107,9 +130,18 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
   );
   // Restart rows come from the retained event log (up to 90 days), not only the 48 hour detail.
   const epochs = (current?.history?.events ?? []).filter((event) => event.kind === "boot");
-  const answers = current
-    ? explainHardware(current, question, requirements, snapshot?.devices, snapshot?.asOf ?? Date.now())
-    : null;
+  void tick;
+  const mono = performance.now();
+  const evidenceNow = snapshotNow(snapshot?.asOf, fetchedAt.current, mono);
+  const verified = demo || !snapshot ? snapshot?.devices : withVerifiedCurrency(snapshot.devices, mono - fetchedAt.current);
+  const judged = verified?.find((entry) => entry.id === device);
+  // The label follows the same judgement as Ozo: age at question time and last successful verification.
+  const shownState: HardwareDevice["state"] | undefined = judged
+    ? judged.state === "current" && !currentObservation(judged, evidenceNow)
+      ? "stale"
+      : judged.state
+    : current?.state;
+  const answers = judged ? explainHardware(judged, question, requirements, verified, evidenceNow) : null;
   return (
     <div className="mb-3 min-w-0 space-y-3">
       <Panel
@@ -152,7 +184,7 @@ export function HardwareIntelligence({ assistant = false }: { assistant?: boolea
         )}
         {current && (
           <p className="mt-2 text-sm text-muted">
-            {status(current.state)}
+            {status(shownState ?? current.state)}
             {current.latest && (
               <>
                 {" "}

@@ -9,7 +9,7 @@ The draft extends the Windows and Ubuntu collector entry points and the existing
 - The default host grants no hardware collection. Future approved use requires MC_HARDWARE_LIVE=1, an explicit comma-separated collector UUID allowlist in MC_HARDWARE_COLLECTORS, enabled Fleet, an unrevoked token, and local MC_HARDWARE_COLLECTOR=1. Configure the regular collector interval privately. Hardware cadence has a 30-second floor.
 - The collector checks policy via the existing private HTTPS transport. One authenticated telemetry request supplies the legacy summary and optional typed hardware report. Hardware identity comes from the bearer token. Only operators with Fleet access can read hardware snapshots, bounded history or populate Ozo's deterministic evidence view.
 - In Devices, use Hardware device and the CPU, GPU, Memory, Storage and Device details, plus a history panel with 24 hour, 7 day and 90 day windows. The Ozo page also offers hardware questions. Disabled and stale device records remain viewable within retention while Ozo excludes them from current explanations. Demo samples come from in-memory fixtures gated to non-production simulation and are visibly labelled.
-- Retention is 48 hours of detail and 90 days of hourly summaries, bounded by 6,000 raw reports, 100,000 hourly rows, a 48 MiB logical guard and a 256 MiB tracked host database guard. The hourly row cap differs from the specification's initial 60,000. See [Decisions for PM](#decisions-for-pm). Restart rows mean changes in reported kernel boot identity and are kept as events for the full 90 days.
+- Retention is 48 hours of detail and 90 days of hourly summaries, bounded by 6,000 raw reports, 100,000 hourly rows, a 48 MiB logical guard and a 256 MiB tracked host database guard. The hourly row cap differs from the specification's initial 60,000 and the difference is PM-approved. See [Approved PM decisions](#approved-pm-decisions). Restart rows mean changes in reported kernel boot identity and are kept as events for the full 90 days.
 
 ## Core monitoring is isolated from hardware (DEF 001)
 
@@ -25,9 +25,9 @@ See [collectors/README.md](../collectors/README.md). In short: the durable daily
 
 - **Private stable ids.** Volume, drive and GPU resource ids are tokens derived from a per-installation salt and a local identifier (disk serial, filesystem or volume serial, GPU UUID). The raw identifier and the salt never leave the machine, and a token cannot be recomputed from a known serial. Index remapping or a moved drive letter keeps the same id. A different disk in the same slot gets a new id.
 - **Honest fallbacks.** If no identifier or salt is available the id is slot-based and the report marks it `slot`. Replacement by identical hardware cannot be detected in that case, and the epoch table records it.
-- **Epochs.** Migration 0006 adds `hardware_epochs`. A resource starts a new identity epoch when its declared identity basis or its capacity changes (disk size, volume size, dedicated VRAM, RAM). Hourly rollups are keyed by epoch and boot, so observations of different hardware, capacities or boots are never combined. Boot and collector-run changes are recorded as events, and a rate that cannot be computed after a reset is stored as a missing reading, never a zero.
+- **Epochs.** Migration 0006 adds `hardware_epochs`. A resource starts a new identity epoch when its declared identity basis or its capacity changes (disk size, volume size, dedicated VRAM, RAM). Hourly rollups are keyed by epoch and boot, so observations with different detected identities, capacities or boots are not combined. A slot-based identity cannot detect replacement by identical hardware, so for those resources the partition is by slot, not by verified device. Boot and collector-run changes are recorded as events, and a rate that cannot be computed after a reset is stored as a missing reading, never a zero.
 - **Windows drive mapping.** Physical drive indices can be remapped between six-hourly inventories, so each cycle reads a cheap local fingerprint (index, size, PnP id). A change forces an immediate inventory. If that cannot be completed in time, drive attribution is withheld for the cycle and reported as `cached`, never guessed.
-- **Abuse bounds.** A collector may hold at most 128 resources and start at most 8 new epochs per resource per day. Violations are rejected with `hardware_identity` before any write. Resources unseen for the retention window free their slot. When the shared row cap is reached the collector holding the most rows loses its oldest whole hour first, so a flooding collector can only erase its own history.
+- **Abuse bounds.** A collector may hold at most 128 resources and start at most 8 new epochs per resource per day. Violations are rejected with `hardware_identity` before any write. Resources unseen for the retention window free their slot. When the shared row cap is reached the collector holding the most rows loses its oldest whole hour first. This reduces the ability of one collector to crowd out others, but shared capacity is not a reserved quota: no collector is guaranteed a fixed share, and a collector that legitimately becomes the largest holder is the one that is trimmed.
 - Rows written by the draft schema survive the upgrade as epoch 0, meaning continuity unverified, and Ozo never compares them with later epochs.
 
 ## Historical queries (DEF 004)
@@ -35,6 +35,13 @@ See [collectors/README.md](../collectors/README.md). In short: the durable daily
 `GET /api/v1/hardware/history?device=&range=24h|7d|90d|custom&metric=&resource=&source=&epoch=&from=&to=` returns one to four metrics for one device. Every parameter is validated and unknown parameters are rejected. A custom range needs both ends, must be positive and may not exceed the 90 day retention. Hourly buckets serve ranges up to eight days and daily buckets serve longer ones, so one series never exceeds 193 points. A response holds at most 16 series and declares truncation. No shared row limit exists: the range, not a row count, decides how much is returned, and a 90 day request returns 90 daily points per series for the whole retained period.
 
 Each response includes the actual retained start, the covered and expected time with a ratio, the number of reports, boot changes and collector restarts, and explicit gaps. A gap is an interval between consecutive reports of more than 2.5 reporting intervals. Silence after the latest report is a separate `silent` gap. Nothing is interpolated into a health claim. The UI shows these under the chart and states when older data was removed to honour the row cap.
+
+## Current evidence and collector failure isolation (DEF 005 and DEF 006)
+
+- **An open page ages.** Ozo's "now" is the host clock at the last fetch plus monotonic time elapsed locally, never the fetch time itself and never the browser wall clock. A page left open therefore stops presenting old samples as current, and the status label follows the same judgement.
+- **Authorisation is revalidated.** The page re-fetches every 60 seconds, which re-evaluates grants, revocation and module access on the host. A snapshot that has not been successfully revalidated for 150 seconds is treated as stale for diagnoses. A failed refresh (network, role or grant change, revoked session) discards the previous snapshot, so a misleading diagnosis is not kept on screen.
+- **`active` on the history endpoint** means granted and not revoked. Retained history stays readable whether or not the source is active.
+- **Optional collector work cannot stop monitoring.** The whole optional hardware boundary in `HardwareCycle.attach` is isolated. A lock-file, budget-file, permission or filesystem failure, an unexpected policy fault, or a late failure while charging the budget leaves the legacy payload untouched and still posted, with a short note in the legacy `errors` list.
 
 ## Ozo
 
@@ -44,11 +51,12 @@ All seven hardware questions were reviewed against the binding specification.
 - Windows committed memory, physical RAM and Linux memory pressure are described separately in every memory statement. A commit charge is never called RAM utilisation and Linux PSI is described as stall time.
 - Currency is judged at question time from the reported cadence, so a page left open cannot present stale data as current. Disabled, revoked, stale and stopped sources never produce current conclusions. They remain historical evidence.
 - An upgrade is never suggested from an isolated spike or one sustained episode. It needs the episode and a repeat across several well covered hours on at least two days, and even then it names only a candidate resource class, lists what is not rejected or not measured, and requires compatibility checks.
+- Where an answer depends on a GPU or volume whose identity is slot-based, it says that replacement by identical hardware cannot be detected and that the history is not verified as one device. Ozo never asserts verified continuity for such a resource.
 - Free VRAM is never presented as model compatibility. No unavailable reading is invented, and gaps are named.
 
 ## Security review
 
-Hardware extends the existing authenticated telemetry POST. The host validates report UUID, UTC timestamp, size, cadence, unique metric/resource pairs, type/value combinations, allowlisted source labels and the new `collection`, `run` and `identities` fields before storing, and rejects unknown keys. Protect collector files and executable paths. Native commands use fixed executable locations and read-only queries with real deadlines. Hardware data stores no process command lines, window titles, raw sensor output or external credentials, and, since this revision, no raw serial number, volume serial, GPU UUID, device path or PnP identifier: those exist only briefly in the collector and are reduced to salted hashes locally. A compromised authorised collector can submit false readings under its own identity, but cannot exceed its bounds on resources, epochs, report size, cadence, daily bytes, or evict another device's history. Ozo's deterministic rules interpret an authorised snapshot. Individual GPU activity cannot establish which workload ran or whether gaming performance changed.
+Hardware extends the existing authenticated telemetry POST. The host validates report UUID, UTC timestamp, size, cadence, unique metric/resource pairs, type/value combinations, allowlisted source labels and the new `collection`, `run` and `identities` fields before storing, and rejects unknown keys. Protect collector files and executable paths. Native commands use fixed executable locations and read-only queries with real deadlines. Hardware data stores no process command lines, window titles, raw sensor output or external credentials, and, since this revision, no raw serial number, volume serial, GPU UUID, device path or PnP identifier: those exist only briefly in the collector and are reduced to salted hashes locally. A compromised authorised collector can submit false readings under its own identity, but is held to bounds on resources, epochs, report size, cadence and daily bytes, and fair eviction limits how much it can crowd out other devices. Shared table capacity is not a reserved per-device quota, and no absolute cross-device retention guarantee is claimed. Ozo's deterministic rules interpret an authorised snapshot. Individual GPU activity cannot establish which workload ran or whether gaming performance changed.
 
 The history endpoint is operator-only behind the same Fleet module gate and CSRF header as the snapshot. Viewers, anonymous callers and collector tokens receive 404. The collector log prints only a fixed allowlist of rejection codes, never server text.
 
@@ -57,7 +65,7 @@ The draft grants no write controls over hardware, processes, drivers, fans or po
 ## Known commissioning limits
 
 - Validate CIM and NVIDIA query availability against the actual Windows build and installed RTX 5080 driver, including the new `uuid` field. CPU temperature and throttling have no authoritative source in this Windows draft. Dedicated VRAM is separate from shared system memory. Shared GPU memory and WDDM workload attribution is optional and needs validation on the installed Windows build.
-- Windows disk I/O uses formatted counters and Ubuntu uses monotonic deltas. Physical and logical resources remain distinct. Linux temperatures depend on exposed sensors. Drive serial and filesystem UUID availability to a standard account is untested on the physical machines, and when absent the id falls back to `slot`. SMART requires a separately validated safe source, and absence is explicitly shown as unavailable or unsupported. Unknown internal/removable mapping remains unknown. NAS is planning scope.
+- Windows disk I/O uses formatted counters and Ubuntu uses monotonic deltas. Physical and logical resources remain distinct. Linux temperatures depend on exposed sensors. Drive serial and filesystem UUID availability to a standard account is untested on the physical machines, and when absent the id falls back to `slot`, which cannot detect replacement by identical hardware. SMART requires a separately validated safe source, and absence is explicitly shown as unavailable or unsupported. Unknown internal/removable mapping remains unknown. NAS is planning scope.
 - Kernel boot observation and uptime are supported. Reliable sleep-event history remains a commissioning gap. Reporting silence cannot establish sleep, shutdown or failure. Windows Fast Startup can preserve kernel boot state. Validate power and uptime around physical suspend/resume.
 - Physical resource targets remain commissioning gates. The synthetic replay reports host measurements and cannot establish Lenovo utilisation or Windows subprocess cost.
 - Per-logical-processor series keep 48 hours of detail only. They are not in the 90 day hourly summaries.
@@ -165,16 +173,33 @@ A 21 day replay with the desktop off from 23:00 to 07:00 and a new boot every mo
 
 ### Collector payload and daily budget
 
-With representative cardinality a full report is much larger than the earlier fixtures: about 9 KB for the desktop (8.97 KB compact) and 4.5 KB for the laptop. At the 60 second default that is about **12.3 MiB a day for the desktop and 6.2 MiB for the laptop** of payload, or 13.7 and 7.6 MiB as the budget counts them with its 1 KiB framing allowance per report. The 10 MiB per device per day target and the 10 MiB default budget therefore cannot hold a full day for a 32 logical processor desktop: the guard stops hardware after about 17.5 hours of each UTC day and reports why, while legacy monitoring continues. The laptop fits. Compact JSON, adopted in this revision, already saved 8%. See [Decisions for PM](#decisions-for-pm).
+With representative cardinality a full report is much larger than the earlier fixtures: about 9 KB for the desktop (8.97 KB compact) and 4.5 KB for the laptop. At the 60 second default that is about **12.3 MiB a day for the desktop and 6.2 MiB for the laptop** of payload, or 13.7 and 7.6 MiB as the budget counts them with its 1 KiB framing allowance per report. The 10 MiB per device per day target and the 10 MiB default budget therefore cannot hold a full day for a 32 logical processor desktop: the guard stops hardware after about 17.5 hours of each UTC day and reports why, while legacy monitoring continues. The laptop fits. Compact JSON, adopted in this revision, already saved 8%. See [Approved PM decisions](#approved-pm-decisions).
 
-## Decisions for PM
+## Approved PM decisions
 
-These are measured outcomes that I did not settle unilaterally.
+The PM reviewed commit d8d2ead and approved the following. They are binding on this release and are recorded in the [specification](../planning/HARDWARE-INTELLIGENCE-V0.5.md#approved-pm-decisions-final-v05-directive).
 
-1. **Hourly row cap 60,000 to 100,000.** Two machines at representative cardinality need 69,120 rows for 90 days (32 series per hour). A 60,000 cap would silently truncate to about 78 days even after excluding per-processor and static series. I raised the default to 100,000 (logical cost about 19 MiB, inside the 48 MiB guard) rather than shorten retention. Revert by changing `hourlyRows` in `defaultHardwareLimits`.
-2. **Daily budget for the desktop.** Measured 12.3 MiB a day against a 10 MiB target. Options: raise `hardwareDailyBytes` for that device (the range allows 32 MiB), send per-processor series on alternate cycles, or accept request compression, which needs a bounded decompression path on the host and was not added.
-3. **Raw detail is stored deflated.** Lossless, 6 to 9 times smaller. Without it, 48 hours of raw detail alone occupies about 40 MB, nearly the whole 48 MiB logical guard.
-4. **Per-processor series are kept 48 hours only**, not in the 90 day summaries, because they cannot fit the row cap.
-5. **Migration 0006** is separate from 0005. If no database has applied the draft 0005 the two can be squashed.
-6. **Memory.** The 20 MiB steady-state RSS target is not met in the replay (see Memory). Options: accept the measured plateau, set `MALLOC_ARENA_MAX=1` in the production image (measured about 15 MiB lower, not applied), or defer judgement to a measurement of the real Lenovo container.
-7. **Per-collector bounds** (128 resources, 8 epochs per resource per day) are conservative defaults chosen by me.
+1. **Hourly row cap 100,000** instead of the initial 60,000. Two machines at representative cardinality need 69,120 rows for 90 days.
+2. **Lossless compression of raw hardware observations.**
+3. **Individual logical CPU history is kept for 48 hours only.** It is not in the 90 day summaries.
+4. **Separate additive migration 0006.** Existing migrations are not squashed.
+5. **Existing resource and epoch limits** (128 resources per collector, 8 new epochs per resource per day).
+6. **Measured additional RSS is provisionally accepted for software release.** The 20 MiB target is not met in the disposable replay (see Memory). Physical Lenovo memory and CPU validation remains a commissioning gate.
+7. **The production memory allocator is not changed.** `MALLOC_ARENA_MAX` is not set in `deploy/`.
+8. **The default hardware payload budget stays 10 MiB per day.** The bounded budget mechanism is unchanged.
+
+### Commissioning payload budget
+
+Configured privately per device in `collector.json`, subject to measurement during commissioning. The default is not changed.
+
+| Device | `hardwareDailyBytes` | Measured need at 60 s |
+| --- | --- | --- |
+| Windows desktop (32 logical processors assumed) | 20971520 (20 MiB) | about 13.7 MiB including framing |
+| Lenovo IdeaPad | 10485760 (10 MiB, the default) | about 7.6 MiB including framing |
+
+```json
+{ "baseUrl": "https://your-host.your-tailnet.ts.net", "token": "paste-the-one-time-token",
+  "intervalSec": 30, "hardwareIntervalSec": 60, "hardwareDailyBytes": 20971520 }
+```
+
+The desktop figure is a ceiling with headroom for a larger logical processor count, not a measurement of the real machine. Neither value activates anything: collection still requires the host grant and `MC_HARDWARE_COLLECTOR=1`.

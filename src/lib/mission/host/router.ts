@@ -179,7 +179,11 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       // Retained observations stay readable after a grant or token is withdrawn, as in the snapshot.
       const view = hardwareHistory(ctx.db, query, now, ctx.config.hardwareLimits);
       if ("error" in view) return json({ error: view.error }, 400);
-      return json({ asOf: now, active: hardwareAllowed(ctx, query.collector), history: view });
+      // "active" means the source may produce current evidence: granted AND not revoked. Retained history
+      // stays readable either way, and the flag lets the UI label a stopped source.
+      const row = ctx.db.prepare("select revoked_at from collectors where id=?").get(query.collector);
+      const active = row !== undefined && row.revoked_at === null && hardwareAllowed(ctx, query.collector);
+      return json({ asOf: now, active, history: view });
     }
     if (path.startsWith("/api/v1/network/")) {
       return await ctx.network({

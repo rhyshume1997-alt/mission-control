@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { hardwareDemo } from "./hardware-demo.ts";
 import { currentObservation, explainHardware, sustainedCpu } from "./hardware-explain.ts";
+import { afterRefresh, maxUnverifiedAgeMs, revalidateEveryMs, snapshotNow, withVerifiedCurrency } from "./hardware-clock.ts";
 import type { HardwareDevice, Observation, Reading } from "./hardware.ts";
 
 // Ozo review against the v0.5 specification: cadence, coverage, gaps, boot identity, memory semantics,
@@ -174,4 +175,77 @@ it("RAM peaks come only from the current boot and identity epoch and state their
   const observation = text(withHistory, "limits").observation;
   assert.match(observation, /peak in retained comparable buckets was 12\.00 GiB/);
   assert.match(observation, /of the 7d window was covered/);
+});
+
+// DEF 005: an open page must age, revalidate and fail closed.
+
+it("an open page ages with the host clock instead of treating fetch time as now", () => {
+  const asOf = NOW;
+  assert.equal(snapshotNow(asOf, 1_000, 1_000), asOf);
+  assert.equal(snapshotNow(asOf, 1_000, 1_000 + 10 * minute), asOf + 10 * minute);
+  // A browser clock that is hours wrong, or goes backwards, changes nothing: only monotonic time counts.
+  assert.equal(snapshotNow(asOf, 5_000, 4_000, 42), asOf);
+  assert.equal(snapshotNow(undefined, 0, 0, 7), 7);
+  const page = device(minute, 14);
+  assert.match(explainHardware(page, "slow", undefined, [], snapshotNow(asOf, 0, 0)).observation, /was sustained/);
+  const later = explainHardware(page, "slow", undefined, [], snapshotNow(asOf, 0, 10 * minute));
+  assert.match(later.observation, /No current authorised hardware sample/);
+  assert.deepEqual(later.citations, []);
+  for (const q of ["thermal", "vram", "limits", "upgrade", "gaming"] as const)
+    assert.deepEqual(explainHardware(page, q, undefined, [], snapshotNow(asOf, 0, 10 * minute)).citations, [], q);
+});
+
+it("a snapshot that has not been revalidated recently cannot drive a current diagnosis", () => {
+  assert.ok(revalidateEveryMs < maxUnverifiedAgeMs);
+  const devices = [device(minute, 14), { ...device(minute, 14), id: "other", state: "disabled" as const }];
+  assert.equal(withVerifiedCurrency(devices, maxUnverifiedAgeMs)[0]!.state, "current");
+  const unverified = withVerifiedCurrency(devices, maxUnverifiedAgeMs + 1);
+  assert.deepEqual(unverified.map((d) => d.state), ["stale", "disabled"], "disabled stays disabled");
+  assert.equal(unverified[0]!.latest, devices[0]!.latest, "retained observations are kept");
+  const answer = explainHardware(unverified[0]!, "slow", undefined, [], NOW);
+  assert.deepEqual(answer.citations, []);
+  assert.match(answer.observation, /No current authorised hardware sample/);
+  // Fresh snapshots are not mutated.
+  assert.equal(devices[0]!.state, "current");
+});
+
+it("a revoked or disabled collector produces no current diagnosis even with fresh samples", () => {
+  const fresh = device(minute, 14);
+  for (const state of ["disabled", "stale"] as const) {
+    const result = explainHardware({ ...fresh, state }, "slow", undefined, [], NOW);
+    assert.deepEqual(result.citations, []);
+    assert.doesNotMatch(result.observation, /was sustained/);
+  }
+});
+
+// Slot-based identity must never be presented as verified continuity.
+it("answers that rely on slot-based identities say continuity cannot be verified", () => {
+  const base = device(minute, 14);
+  const withIdentities = (basis: "slot" | "hardware"): HardwareDevice => ({
+    ...base,
+    latest: {
+      ...base.latest!,
+      sample: {
+        ...base.latest!.sample,
+        identities: [{ resource: "gpu-1", basis }, { resource: "volume-1", basis }],
+      },
+    },
+  });
+  for (const q of ["vram", "limits"] as const) {
+    const slot = text(withIdentities("slot"), q).observation;
+    assert.match(slot, /slot-based, so replacement by identical hardware cannot be detected/, q);
+    assert.match(slot, /not verified as one device/);
+    assert.doesNotMatch(slot, /verified continuity|continuity (is )?verified/i);
+    const strong = text(withIdentities("hardware"), q).observation;
+    assert.doesNotMatch(strong, /slot-based/, q);
+  }
+  assert.match(text(withIdentities("slot"), "vram").observation, /gpu-1/);
+  assert.match(text(withIdentities("slot"), "limits").observation, /volume-1/);
+});
+
+it("a failed refresh drops the previous snapshot instead of keeping a misleading diagnosis", () => {
+  const good = { devices: [device(minute, 14)] };
+  assert.equal(afterRefresh(good, { ok: true, value: { devices: [] } })?.devices.length, 0);
+  assert.equal(afterRefresh(good, { ok: false }), undefined);
+  assert.equal(afterRefresh(undefined, { ok: false }), undefined);
 });

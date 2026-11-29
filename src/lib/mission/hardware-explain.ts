@@ -78,6 +78,20 @@ export function sustainedCpu(device: HardwareDevice, latest: Observation, thresh
   return { sustained, span, coverage, samples: run.length, reason, run };
 }
 
+/**
+ * Slot-based identities cannot detect replacement by identical hardware. Any answer that leans on such a
+ * resource says so, and none claims verified continuity.
+ */
+export function slotCaveat(observation: Observation, resources: Iterable<string>) {
+  const slot = new Set(
+    (observation.sample.identities ?? []).filter((row) => row.basis === "slot").map((row) => row.resource),
+  );
+  const named = [...new Set(resources)].filter((resource) => slot.has(resource));
+  return named.length
+    ? ` Identity of ${named.join(", ")} is slot-based, so replacement by identical hardware cannot be detected and its history is not verified as one device.`
+    : "";
+}
+
 /** Memory readings keep their source semantics. They are never merged into one "memory usage" number. */
 function memoryContext(rows: Reading[]) {
   const number = (metric: Reading["metric"], resource = "system") =>
@@ -239,7 +253,8 @@ export function explainHardware(
                 `${total.resource} has ${((Number(total.value) - Number(used.value)) / gib).toFixed(2)} GiB free dedicated VRAM, derived from the same sample.`,
             )
             .join(" ") +
-            " Free dedicated VRAM alone does not establish that a model will run: weights, context, runtime overhead and other workloads also need memory.",
+            " Free dedicated VRAM alone does not establish that a model will run: weights, context, runtime overhead and other workloads also need memory." +
+            slotCaveat(fresh, pairs.map(({ total }) => total.resource)),
           pairs.flatMap(({ total, used }) => [cite(total), cite(used)]),
         )
       : answer("Dedicated VRAM capacity or usage is unavailable.");
@@ -330,7 +345,10 @@ export function explainHardware(
         warnings.push(`${free.resource} reported at most 10% free capacity.`);
     }
     return answer(
-      `Current memory and volume capacity are recorded separately. ${warnings.join(" ")} A time-to-full forecast requires comparable changes over a longer window.`,
+      `Current memory and volume capacity are recorded separately. ${warnings.join(" ")} A time-to-full forecast requires comparable changes over a longer window.${slotCaveat(
+        fresh,
+        rows.map((row) => row.resource),
+      )}`,
       [...rows.map((row) => cite(row)), ...history],
     );
   }

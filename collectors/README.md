@@ -54,3 +54,9 @@ and no probe is launched from a disabled collector. Real commissioning is a sepa
 ```sh
 python3 -m unittest discover -s collectors   # includes test_cycle.py and test_hardware.py
 ```
+
+### Commissioning payload budget
+
+The default `hardwareDailyBytes` stays 10 MiB. For commissioning, configure 20971520 (20 MiB) on the Windows desktop and 10485760 (10 MiB) on the Lenovo in the private `collector.json`, subject to actual measurements. A representative 32 logical processor desktop needs about 13.7 MiB a day at 60 seconds, including the per-report framing allowance, and the Lenovo about 7.6 MiB. Setting these values does not activate collection.
+
+Every optional hardware failure (lock file, budget file, permissions, filesystem, probes, policy) leaves the legacy telemetry untouched and still posted.

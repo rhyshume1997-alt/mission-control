@@ -87,3 +87,22 @@ Group native Windows queries, use fixed executable paths and deadlines, and meas
 Require sustained comparable evidence before identifying bottlenecks or discussing upgrades. Compare hardware only against explicit workload requirements. A model estimate must account for weights, context, runtime overhead and competing workloads when supplied and state assumptions. Exclude revoked and disabled sources from current conclusions.
 
 Bound collection cadence, slower inventory probes, overlap, retention and resources. Test reboot, sleep, changes and reset cases, including deliberate malformed and misleading inputs. Measure payload size, CPU, RSS, duration and database growth with isolated fixtures, and rehearse migration and rollback with disposable files. Keep actual and demonstration telemetry strictly separate. No physical commissioning, live inference, merge or release tag under this approval.
+
+## Approved PM decisions (final v0.5 directive)
+
+Independent review of commit `d8d2ead266282d0efcadaa591752c797e068d6d0` formally approved these deviations from the initial proposal. They are binding.
+
+- Hourly resource rollups are capped at **100,000** rows, replacing the initial 60,000. At representative cardinality two machines need 69,120 rows for 90 days.
+- Raw hardware observations are stored with **lossless compression**.
+- **Individual logical CPU history is retained for 48 hours only** and is not part of the 90 day hourly summaries.
+- The Hardware schema changes ship as a **separate additive migration, 0006**. Existing migrations are not squashed.
+- The per-collector **resource (128) and identity epoch (8 per resource per day) limits** stand.
+- The **measured additional RSS is provisionally accepted for software release.** The 20 MiB steady-state target was not met in the disposable replay. **Physical Lenovo memory and CPU validation remains a commissioning gate.**
+- The **production memory allocator is not changed.**
+- The **default hardware payload budget stays 10 MiB per device per day** and the bounded budget mechanism is preserved. Commissioning configuration is **20 MiB for the Windows desktop and 10 MiB for the Lenovo**, subject to actual measurements.
+
+Clarifications that bind the implementation and its documentation:
+
+- Fair eviction reduces the ability of one collector to crowd out others. Shared capacity is **not** a guaranteed reserved quota, and no absolute cross-device retention guarantee may be claimed unless the implementation enforces one.
+- A slot-based identity cannot detect replacement by identical hardware. Documentation must state this and Ozo must not assert verified hardware continuity for such a resource.
+- Current diagnoses are judged at question time from the host clock, revalidate collector authorisation, and fail closed when a refresh fails. Optional hardware failures on the collector must never prevent valid legacy telemetry from being posted.

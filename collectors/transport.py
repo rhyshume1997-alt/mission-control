@@ -275,6 +275,18 @@ class HardwareCycle:
         return max(30, min(300, math.ceil(wanted / legacy) * legacy))
 
     def attach(self, payload):
+        """Optional boundary. Whatever goes wrong here (lock, budget file, permissions, filesystem, a probe),
+        the legacy payload is returned untouched and is still posted by the caller."""
+        try:
+            return self._attach(payload)
+        except Exception as error:  # SystemExit and KeyboardInterrupt still propagate.
+            print(f"Hardware collection unavailable: {type(error).__name__}", file=sys.stderr)
+            payload.pop("hardware", None)
+            _note(payload, "Hardware collection skipped: local storage or permission problem")
+            self.next_due = self.clock() + self.config["hardwareIntervalSec"]
+            return False
+
+    def _attach(self, payload):
         if not self.collect or os.environ.get("MC_HARDWARE_COLLECTOR") != "1" or self.clock() < self.next_due:
             return False
         self.next_due = self.clock() + self.config["hardwareIntervalSec"]
@@ -314,6 +326,12 @@ class HardwareCycle:
 
     def settle(self, result):
         """Log a rejection by fixed code only, and back off when the host reports storage trouble."""
+        try:
+            self._settle(result)
+        except Exception:
+            pass  # Reporting is best effort and never affects monitoring.
+
+    def _settle(self, result):
         outcome = result.get("hardware") if isinstance(result, dict) else None
         if not isinstance(outcome, dict) or outcome.get("stored") is not False or outcome.get("duplicate"):
             return
