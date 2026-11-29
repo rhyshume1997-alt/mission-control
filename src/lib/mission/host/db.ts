@@ -419,6 +419,29 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       create index business_audit_ws on business_audit(workspace_id, seq);
     `,
   },
+  {
+    // Resilience: backup inventory, incidents, rotation records and the Wake on LAN gate. Additive. Nothing here acts on the outside.
+    name: "0010_resilience.sql",
+    sql: `
+      create table resilience_backups (
+        id text primary key, at integer not null, bytes integer not null, sha256 text not null, encrypted integer not null check (encrypted in (0,1)),
+        file text not null, created_by text not null, verified_at integer, verify_ok integer, verify_note text not null default '',
+        rehearsed_at integer, rehearsal_ok integer, rehearsal_note text not null default ''
+      ) strict;
+      create table resilience_incidents (
+        id text primary key, opened_at integer not null, title text not null, severity text not null check (severity in ('low','medium','high','critical')),
+        state text not null check (state in ('open','acknowledged','resolved')), detail text not null, opened_by text not null
+      ) strict;
+      create table resilience_incident_events (
+        seq integer primary key, incident_id text not null references resilience_incidents(id) on delete cascade, at integer not null, actor text not null, event text not null, note text not null
+      ) strict;
+      create table resilience_rotations (seq integer primary key, kind text not null, at integer not null, recorded_by text not null) strict;
+      create table resilience_gates (
+        gate text primary key check (gate in ('wake_on_lan')), enabled integer not null check (enabled in (0,1)), changed_at integer not null, changed_by text not null
+      ) strict;
+      insert into resilience_gates values ('wake_on_lan',0,0,'default');
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {
