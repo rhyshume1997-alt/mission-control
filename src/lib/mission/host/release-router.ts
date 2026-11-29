@@ -24,6 +24,7 @@ export function createRelease(db: DatabaseSync, config: HostConfig, options: { c
     if ((config.hardwareGrants?.size ?? 0) > 0) out.push("hardware");
     if (config.aiRuntimeLive === true && gate("ai_gates", "inspect")) out.push("local-ai-inspect");
     if (config.aiActionsLive === true && (gate("ai_gates", "models") || gate("ai_gates", "inference"))) out.push("local-ai-actions");
+    if (config.agentsLive === true && config.aiRuntimeLive === true && config.aiActionsLive === true && gate("ai_gates", "inference") && gate("agent_gates", "execute")) out.push("local-ai-execution");
     if (gate("agent_gates", "register")) out.push("agent-library");
     if (gate("agent_gates", "schedule") || gate("agent_gates", "execute")) out.push("agent-fixture");
     if (n(db, "select count(*) as n from business_integrations where enabled=1") > 0) out.push("business-fixture");
