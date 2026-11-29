@@ -2,7 +2,7 @@
  * Declared integration adapters. This module contains no network code: an adapter is metadata plus a plan.
  * A plan states the documented read request that would be made and that it was not sent.
  */
-export const interfaceKinds = ["repositories", "deployments", "uptime", "automations", "tasks", "deadlines", "revenue", "clients", "pipeline"] as const;
+export const interfaceKinds = ["repositories", "deployments", "uptime", "automations", "tasks", "deadlines", "revenue", "clients", "pipeline", "ci", "services"] as const;
 export type InterfaceKind = (typeof interfaceKinds)[number];
 
 export const forbiddenActions = ["send_email", "modify_repository", "deploy", "execute_workflow", "write_calendar", "write_data", "create_account"] as const;
@@ -23,10 +23,10 @@ export type Adapter = {
 };
 
 export const adapters: readonly Adapter[] = [
-  { id: "github", label: "GitHub", api: "GitHub REST API", auth: "GitHub App or fine-grained token with read-only permissions", scopes: ["repository_metadata_read", "pull_requests_read", "checks_read"], read: { method: "GET", url: "https://api.github.com/repos/{owner}/{repo}/pulls", note: "List pull requests" }, feeds: ["repositories", "deployments"] },
+  { id: "github", label: "GitHub", api: "GitHub REST API", auth: "GitHub App or fine-grained token with read-only permissions", scopes: ["repository_metadata_read", "pull_requests_read", "checks_read"], read: { method: "GET", url: "https://api.github.com/repos/{owner}/{repo}/pulls", note: "List pull requests" }, feeds: ["repositories", "deployments", "ci"] },
   { id: "vercel", label: "Vercel", api: "Vercel REST API", auth: "Access token scoped to a team with read access", scopes: ["deployments_read", "projects_read"], read: { method: "GET", url: "https://api.vercel.com/v6/deployments", note: "List deployments" }, feeds: ["deployments"] },
   { id: "n8n", label: "n8n", api: "n8n public API", auth: "API key created in the owner's own instance", scopes: ["executions_read", "workflows_read"], read: { method: "GET", url: "{instance}/api/v1/executions", note: "List executions" }, feeds: ["automations"] },
-  { id: "supabase", label: "Supabase", api: "Supabase Management API", auth: "Personal access token with read access", scopes: ["projects_read", "health_read"], read: { method: "GET", url: "https://api.supabase.com/v1/projects", note: "List projects" }, feeds: ["deployments"] },
+  { id: "supabase", label: "Supabase", api: "Supabase Management API", auth: "Personal access token with read access", scopes: ["projects_read", "health_read"], read: { method: "GET", url: "https://api.supabase.com/v1/projects", note: "List projects" }, feeds: ["deployments", "services"] },
   { id: "uptime", label: "Website uptime", api: "HTTP availability check of the owner's own site", auth: "None. A single read request to a site the owner names", scopes: ["availability_read"], read: { method: "GET", url: "{site}", note: "Availability and response time" }, feeds: ["uptime"] },
   { id: "google_workspace", label: "Google Workspace", api: "Google Workspace APIs", auth: "OAuth 2.0 with read-only scopes", scopes: ["calendar_read", "mail_metadata_read", "drive_metadata_read"], read: { method: "GET", url: "https://www.googleapis.com/calendar/v3/calendars/primary/events", note: "List calendar events" }, feeds: ["deadlines", "tasks"] },
   { id: "microsoft_365", label: "Microsoft 365", api: "Microsoft Graph", auth: "OAuth 2.0 (Microsoft identity platform) with read-only scopes", scopes: ["calendar_read", "mail_metadata_read", "tasks_read"], read: { method: "GET", url: "https://graph.microsoft.com/v1.0/me/events", note: "List calendar events" }, feeds: ["deadlines", "tasks"] },

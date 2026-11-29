@@ -320,7 +320,9 @@ try {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(origin + "/businesses");
   const biz = page.locator('[data-testid="business-intelligence"]');
-  await biz.getByText(/No network client exists in this release/).waitFor();
+  await biz.getByText(/Fixture feeds never contact anything/).waitFor();
+  await biz.getByText(/live switch \(MC_BUSINESS_LIVE\) is off/).waitFor();
+  assert.equal(await biz.getByRole("listitem", { name: "GitHub live connection" }).getByRole("button", { name: "Connect" }).isDisabled(), true, "nothing can connect while the host live switch is off");
   assert.equal(await biz.getByRole("checkbox", { name: "GitHub pull requests read" }).isChecked(), false, "integrations default off");
   await biz.getByText(/Unavailable\. No enabled integration supplies this/).first().waitFor();
   await biz.getByRole("checkbox", { name: "GitHub pull requests read" }).click();

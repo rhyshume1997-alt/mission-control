@@ -21,6 +21,12 @@ export type HostConfig = {
   /** Test hook only: a local test double for the runtime transport. */
   /** Non-fixture agent adapters. Default off and never on in preview or simulation. */
   agentsLive?: boolean;
+  /** Live read-only business integrations. Default off and never on in preview or simulation. */
+  businessLive?: boolean;
+  /** Directory of owner-placed credential files, one per workspace and integration. Never inside an API. */
+  integrationSecretDir?: string;
+  /** Test hook only: replaces the guarded network client with a local double. */
+  businessFetcher?: import("./integration-http.ts").Fetcher;
   /** Test hook only: memory evidence for local-model dispatch. Production derives it from authorised hardware observations. */
   agentsMemory?: () => import("../ai/estimator.ts").MemoryEvidence | null;
   aiTransport?: (endpoint: string, timeoutMs: number) => import("../ai/ollama.ts").Transport;
@@ -55,6 +61,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
       ? (env.MC_HARDWARE_COLLECTORS ?? "").split(",").map((id) => id.trim()).filter((id) => /^[a-f0-9-]{36}$/.test(id)).slice(0,16)
       : []),
     agentsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AGENTS_LIVE === "1",
+    businessLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_BUSINESS_LIVE === "1",
+    integrationSecretDir: env.MC_INTEGRATION_SECRET_DIR?.trim() || undefined,
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",

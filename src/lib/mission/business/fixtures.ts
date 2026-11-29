@@ -4,7 +4,7 @@ import type { InterfaceKind } from "./adapters.ts";
  * Deterministic synthetic business data. Every record is labelled `fixture`. Names, amounts and dates are invented
  * and are not derived from any real account, client or business.
  */
-export type Fixture = { source: "fixture"; asOf: number; rows: Record<string, string | number | boolean | null>[] };
+export type Fixture = { source: "fixture" | "live"; asOf: number; rows: Record<string, string | number | boolean | null>[] };
 const hash = (text: string) => { let h = 2166136261; for (const c of text) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 const pick = (seed: string, n: number) => hash(seed) % n;
 const day = 86_400_000;
@@ -38,6 +38,12 @@ export function fixtureFor(workspace: string, kind: InterfaceKind, now: number):
       break;
     case "clients":
       for (let i = 0; i < 4; i++) rows.push({ client: name(i), progressPercent: pick(s("pg" + i), 101), stage: ["discovery", "build", "review", "delivered"][pick(s("st" + i), 4)]! });
+      break;
+    case "ci":
+      for (let i = 0; i < 4; i++) rows.push({ repository: `example/${workspace}-app-${(i % 3) + 1}`, workflow: ["build", "test", "lint"][i % 3]!, status: "completed", conclusion: ["success", "success", "failure"][pick(s("cc" + i), 3)]!, branch: "main", minutesAgo: 20 + pick(s("cm" + i), 900) });
+      break;
+    case "services":
+      for (let i = 0; i < 2; i++) rows.push({ project: `${workspace}-db-${i + 1}`, status: ["ACTIVE_HEALTHY", "ACTIVE_HEALTHY", "INACTIVE"][pick(s("sv" + i), 3)]!, healthy: pick(s("sv" + i), 3) !== 2, region: "example-region-1" });
       break;
     case "pipeline":
       for (const stage of ["lead", "qualified", "proposal", "negotiation"]) rows.push({ stage, deals: 1 + pick(s("dl" + stage), 6), valueUsd: 2000 + pick(s("v" + stage), 30000), probability: { lead: 0.1, qualified: 0.25, proposal: 0.5, negotiation: 0.75 }[stage]! });

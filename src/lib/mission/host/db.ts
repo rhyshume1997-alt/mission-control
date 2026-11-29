@@ -452,6 +452,22 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       ) strict;
     `,
   },
+  {
+    // Live read-only business integrations. Additive. Nothing is connected by default and no credential is stored here.
+    name: "0012_business_live.sql",
+    sql: `
+      create table business_live (
+        workspace_id text not null references business_workspaces(id), adapter text not null, config text not null,
+        connected_at integer not null, connected_by text not null, approved_at integer, approved_by text,
+        last_refresh_at integer, last_status text not null default '',
+        primary key (workspace_id, adapter)
+      ) strict;
+      create table business_snapshots (
+        workspace_id text not null, adapter text not null, kind text not null, fetched_at integer not null, rows text not null, notes text not null,
+        primary key (workspace_id, adapter, kind)
+      ) strict;
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

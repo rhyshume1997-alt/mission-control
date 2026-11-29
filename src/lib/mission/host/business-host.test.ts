@@ -27,10 +27,10 @@ it("six workspaces exist, every integration is disabled, and nothing is visible 
     assert.deepEqual(s.workspaces.map((w: any) => w.id).sort(), ["build-ai-here", "clients", "jnr", "marpet", "rdh", "tolra"]);
     assert.ok(s.workspaces.every((w: any) => w.integrations.every((i: any) => i.enabled === false)));
     assert.equal(s.adapters.length, 11);
-    assert.match(s.network, /No network client/);
+    assert.match(s.network, /Fixture feeds never contact anything/);
     const data = await f.json(await f.call("business/workspaces/rdh/data"));
     assert.deepEqual(data.feeds, {}, "nothing is shown until an integration is enabled");
-    assert.equal(data.unavailable.length, 9);
+    assert.equal(data.unavailable.length, 11);
     assert.equal((await f.call("admin/viewers", "POST", { email: "viewer@localhost", password: "viewer-password-123" })).status, 200);
     const login = await f.host.handle(new Request("http://localhost/api/v1/auth/login", { method: "POST", headers: { "x-mc-request": "1" }, body: JSON.stringify({ email: "viewer@localhost", password: "viewer-password-123" }) }));
     const viewer = login.headers.get("set-cookie")!.split(";")[0]!;
@@ -56,7 +56,7 @@ it("enabling an integration is scoped, validated and audited, and only then does
     assert.equal((await put("rdh", "github", { enabled: true, scopes: ["pull_requests_read"], extra: 1 })).status, 400);
     assert.equal((await put("rdh", "github", { enabled: true, scopes: ["pull_requests_read", "checks_read"] })).status, 200);
     const data = await f.json(await f.call("business/workspaces/rdh/data"));
-    assert.deepEqual(Object.keys(data.feeds).sort(), ["deployments", "repositories"]);
+    assert.deepEqual(Object.keys(data.feeds).sort(), ["ci", "deployments", "repositories"]);
     assert.equal(data.feeds.repositories.source, "fixture");
     assert.match(data.label, /Fixture data/);
     assert.deepEqual(data.unavailable.includes("revenue"), true);
