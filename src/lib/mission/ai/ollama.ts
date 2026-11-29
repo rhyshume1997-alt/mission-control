@@ -16,8 +16,11 @@ import {
  * malformed value becomes null, never a guess and never an exception that loses the rest of the
  * snapshot. Runtime output is untrusted data.
  */
+export type StreamOptions = { signal?: AbortSignal; timeoutMs?: number; maxBytes?: number; maxLines?: number };
 export type Transport = {
   request(method: "GET" | "POST" | "DELETE", path: string, body?: object): Promise<unknown>;
+  /** Streamed newline-delimited JSON. Rejects with RuntimeError("cancelled") when the signal fires. Optional: test doubles may omit it. */
+  stream?(method: "POST", path: string, body: object, onLine: (line: string) => void, options?: StreamOptions): Promise<void>;
 };
 
 /** The only paths this adapter ever uses. The production transport enforces the same list. */
@@ -231,3 +234,63 @@ export const ollamaPlans = {
     summary: `Run one generation on ${model} with a ${contextTokens} token context`,
   }),
 };
+
+// --- v1.1: bounded, streamed chat execution -------------------------------------------------------------
+export type ChatMessage = { role: "system" | "user"; content: string };
+export type ChatOptions = { contextTokens: number; maxTokens: number; temperature: number; keepAlive?: string };
+
+/** A streamed chat request. Building it never contacts the runtime. */
+export function chatPlan(model: string, messages: ChatMessage[], o: ChatOptions): PlannedRequest {
+  return {
+    method: "POST",
+    path: "/api/chat",
+    body: { model, stream: true, messages, keep_alive: o.keepAlive ?? "5m", options: { num_ctx: o.contextTokens, num_predict: o.maxTokens, temperature: o.temperature } },
+    summary: `Stream one chat on ${model} with a ${o.contextTokens} token context and at most ${o.maxTokens} generated tokens`,
+  };
+}
+
+/** A deliberately conservative token estimate: three characters per token. Over-counting only ever trims more. */
+export const estimateTokens = (text: string) => Math.ceil(text.length / 3);
+
+export type Fitted = { messages: ChatMessage[]; truncated: boolean; inputTokens: number; droppedChars: number };
+/**
+ * Keep the request inside the context window. The system message and the closing instruction are never trimmed; the
+ * data block between them is cut in the middle, keeping its start and end, and the cut is announced in the text itself.
+ */
+export function fitMessages(system: string, preamble: string, data: string, closing: string, contextTokens: number, reserveOutput: number): Fitted {
+  const budget = Math.max(0, contextTokens - reserveOutput - 64);
+  const fixed = estimateTokens(system) + estimateTokens(preamble) + estimateTokens(closing);
+  const room = Math.max(0, (budget - fixed) * 3);
+  let body = data;
+  let dropped = 0;
+  if (data.length > room) {
+    const marker = "\n[... middle of the input removed to fit the model's context ...]\n";
+    const keep = Math.max(0, room - marker.length);
+    const head = Math.ceil(keep * 0.6);
+    body = data.slice(0, head) + marker + data.slice(data.length - (keep - head));
+    dropped = data.length - (keep > 0 ? keep : 0);
+    if (keep <= 0) body = "";
+  }
+  const user = `${preamble}\n<<<DATA\n${body}\nDATA>>>\n${closing}`;
+  return { messages: [{ role: "system", content: system }, { role: "user", content: user }], truncated: dropped > 0, inputTokens: estimateTokens(system) + estimateTokens(user), droppedChars: dropped };
+}
+
+export type StreamEvent = { delta: string; done: boolean; final: unknown | null };
+/** One line of Ollama's newline-delimited stream. A malformed line is an error, never skipped silently. */
+export function parseStreamLine(line: string): StreamEvent | null {
+  let json: unknown;
+  try { json = JSON.parse(line); } catch { return null; }
+  const r = record(json);
+  if (typeof r.error === "string") return null;
+  const message = record(r.message);
+  const delta = typeof message.content === "string" ? message.content : typeof r.response === "string" ? r.response : "";
+  const done = r.done === true;
+  return { delta, done, final: done ? r : null };
+}
+
+/** DeepSeek R1 style reasoning appears between think tags. Keep it separate from the answer and treat it as untrusted. */
+export function splitReasoning(text: string): { answer: string; reasoning: string } {
+  const reasoning: string[] = [];
+  const answer = text.replace(/<think>([\s\S]*?)(?:<\/think>|$)/g, (_m, inner: string) => { reasoning.push(inner.trim()); return ""; }).trim();
+  return { answer, reasoning: reasoning.join("\n\n") };
+}

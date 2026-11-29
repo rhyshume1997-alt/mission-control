@@ -14,6 +14,7 @@ const text = z.string().regex(/^[a-zA-Z0-9 ._()+/-]{1,48}$/);
 /** Fixed error vocabulary. A runtime's own error text never reaches storage or the UI. */
 export const runtimeErrorCodes = [
   "unreachable",
+  "cancelled",
   "timeout",
   "bad_response",
   "too_large",

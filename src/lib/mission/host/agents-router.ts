@@ -9,7 +9,12 @@ import { templateById, templates } from "../agents/templates.ts";
 import { HandoverError, attachReport, buildHandover, handoverTargets, renderPrompt, type HandoverInput } from "../agents/handover.ts";
 import { writeAudit, type SessionUser } from "./auth.ts";
 import { createAiStore } from "./ai-store.ts";
+import { createPrivateTransport } from "./ai-transport.ts";
+import { estimateTokens } from "../ai/ollama.ts";
 import { adapterFor, adapters } from "./agents-adapters.ts";
+import { RuntimeError } from "../ai/contracts.ts";
+import { ollamaSnapshot, type Transport } from "../ai/ollama.ts";
+import { runOllamaTask } from "./agents-ollama.ts";
 import { AgentsError, createAgentsStore, dimensions, gatesSchema, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
@@ -18,6 +23,10 @@ export type AgentsOptions = {
   clock?: () => number;
   /** Current, authorised memory evidence. Absent evidence fails closed for local models. */
   memory?: () => MemoryEvidence | null;
+  /** Local inference needs this as well as `live`: the AI runtime and action host flags. Both default off. */
+  inferenceLive?: boolean;
+  /** Supplies a transport for a runtime endpoint (the private network transport, or a local test double). */
+  transport?: (endpoint: string, timeoutMs: number) => Transport;
 };
 type Context = {
   request: Request;
@@ -48,10 +57,22 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   }
   const localHour = () => new Date(clock()).getHours();
   const routeContext = (): RouteContext => ({ providers: providersNow(), memory: options.memory?.() ?? null, loaded: [], runningLocal: store.tasks(["running"]).filter((t) => t.route.providerId !== "fixture").length, hour: localHour(), now: clock() });
-  const routeTaskFor = (t: TaskRow, mode: ModeId): RouteTask => ({
-    id: t.id, kind: t.kind as RouteTask["kind"], complexity: 1, contextTokens: Math.max(256, t.budgetRequest.tokens ?? 1000), needs: { toolCalling: false, vision: false },
-    privacy: "local_only", latency: "batch", estimatedTokens: { input: Math.min(t.input.length, 4000), output: 500 }, mode, workload: "agent_run",
+  const routeTaskFor = (t: TaskRow, mode: ModeId, template: (typeof templates)[number]): RouteTask => ({
+    id: t.id, kind: template.model.capability, complexity: template.model.minLevel as 1 | 2 | 3,
+    contextTokens: Math.min(8192, estimateTokens(t.input) + 1200),
+    needs: { toolCalling: template.model.toolCalling, vision: template.model.vision },
+    // Client and health related material never leaves local providers, whatever the task says.
+    privacy: template.providerScope === "local" || template.dataClass === "client_confidential" ? "local_only" : "any_approved",
+    latency: "batch", estimatedTokens: { input: estimateTokens(t.input) + 400, output: Math.min(2048, Math.max(64, Math.floor((t.budgetRequest.tokens ?? 1000) / 2))) }, mode, workload: "agent_run",
   });
+  const make = options.transport ?? ((endpoint: string, timeoutMs: number) => createPrivateTransport(endpoint, { timeoutMs, maxRequestBytes: 128 * 1024 }));
+  const runtimeOf = (providerId: string) => (providerId.startsWith("local-") ? providerId.slice("local-".length) : "");
+  const controllers = new Map<string, AbortController>();
+  const live = new Map<string, { chars: number; tokens: number; tail: string; at: number }>();
+  const inflight = new Set<Promise<unknown>>();
+  const abortTask = (id: string) => controllers.get(id)?.abort();
+  const abortAll = () => { for (const c of controllers.values()) c.abort(); };
+  const inferenceOpen = () => options.live && options.inferenceLive === true && ai.gates().inference === true;
 
   /**
    * The dispatch-time decision. A stored recommendation is evidence only. This reruns policy, the operating mode, the
@@ -71,45 +92,88 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (!inWindow(localHour(), modes[mode].window)) return { ok: false, reason: `${modes[mode].label} mode only starts work in its window`, defer: true };
     const adapter = adapterFor(t.route.providerId);
     if (!adapter) return { ok: false, reason: "no adapter exists for this provider" };
-    if (!adapter.executable) return { ok: false, reason: "this adapter is not enabled in this release" };
-    if (adapter.kind !== "fixture") {
-      if (!options.live) return { ok: false, reason: "host live flag is off" };
-      const verdict = revalidateRoute(routeTaskFor(t, mode), t.route, routeContext());
-      if (!verdict.authorised) return { ok: false, reason: `route no longer authorised: ${verdict.reasons.join("; ") || "unknown"}` };
-    }
+    if (adapter.kind === "fixture") return { ok: true, reason: "" };
+    if (adapter.kind !== "ollama") return { ok: false, reason: "this adapter is not enabled in this release" };
+    // Local inference needs every independent control open: the agent host flag, the AI runtime and action flags, and the inference gate.
+    if (!options.live || options.inferenceLive !== true) return { ok: false, reason: "host live flag is off" };
+    if (!ai.gates().inference) return { ok: false, reason: "the inference gate is closed" };
+    const runtime = ai.runtime(runtimeOf(t.route.providerId));
+    if (!runtime || !runtime.enabled) return { ok: false, reason: "the runtime is not configured or is disabled" };
+    // Concurrency is transient: wait rather than block.
+    const running = store.tasks(["running"]).filter((x) => x.id !== t.id && x.route.providerId !== "fixture").length;
+    if (running >= Math.max(1, modes[mode].maxLocalConcurrency)) return { ok: false, reason: "local concurrency limit for this mode is reached", defer: true };
+    const verdict = revalidateRoute(routeTaskFor(t, mode, template), t.route, routeContext());
+    if (!verdict.authorised) return { ok: false, reason: `route no longer authorised: ${verdict.reasons.join("; ") || "unknown"}` };
     return { ok: true, reason: "" };
   }
 
   async function runClaimed(t: TaskRow): Promise<string> {
     const adapter = adapterFor(t.route.providerId)!;
     const agent = store.agents().find((a) => a.id === t.agentId)!;
-    const fields = [...(templateById.get(agent.templateId)?.output.fields ?? [])];
+    const template = templateById.get(agent.templateId)!;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), t.timeoutMs);
+    controllers.set(t.id, controller);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, t.timeoutMs);
+    const stillRunning = () => store.task(t.id)?.state === "running";
     try {
-      const result = await adapter.execute(t, controller.signal, { fields });
+      if (adapter.kind === "ollama") {
+        const runtime = ai.runtime(runtimeOf(t.route.providerId))!;
+        const provider = providersNow().find((p) => p.id === t.route.providerId);
+        const model = provider?.models.find((m) => m.id === t.route.modelId);
+        const out = await runOllamaTask({
+          transport: make(runtime.endpoint, t.timeoutMs), runtime: runtime.id, model: t.route.modelId, modelContextTokens: model?.contextTokens ?? null, template, task: t,
+          signal: controller.signal, isCancelled: () => !stillRunning(), now: clock,
+          onProgress: (p) => { live.set(t.id, { ...p, at: clock() }); store.heartbeat(t.id); },
+        });
+        if (!stillRunning()) return "cancelled";
+        if (out.perf) ai.recordPerf(out.perf);
+        store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: out.localSeconds, costBasis: out.costBasis, output: out.output });
+        return "succeeded";
+      }
+      const result = await adapter.execute(t, controller.signal, { fields: [...template.output.fields] });
       if (controller.signal.aborted) throw new Error("timeout");
-      if (store.task(t.id)?.state !== "running") return "cancelled";
+      if (!stillRunning()) return "cancelled";
       store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "fixture", tokens: result.tokens, apiUsdMicro: result.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: result.costBasis, output: result.output });
       return "succeeded";
     } catch (error) {
-      if (store.task(t.id)?.state !== "running") return "cancelled";
-      store.fail(t.id, controller.signal.aborted ? "timed_out" : "failed", controller.signal.aborted ? "timeout" : String((error as Error).message));
+      if (!stillRunning()) return "cancelled";
+      const code = error instanceof RuntimeError ? error.code : String((error as Error).message);
+      store.fail(t.id, timedOut || code === "timeout" ? "timed_out" : "failed", timedOut ? "timeout" : code);
       return "failed";
     } finally {
       clearTimeout(timer);
+      controllers.delete(t.id);
+      live.delete(t.id);
     }
   }
 
-  /** Run what is runnable now, up to a small bound. Returns what happened. */
+  /** Probe each enabled runtime that has a queued local task so dispatch-time evidence is current, never a stale snapshot. */
+  async function refreshEvidence(): Promise<void> {
+    if (!inferenceOpen()) return;
+    const wanted = new Set(store.tasks(["queued"]).map((t) => runtimeOf(t.route.providerId)).filter(Boolean));
+    for (const id of wanted) {
+      const runtime = ai.runtime(id);
+      if (!runtime?.enabled) continue;
+      try { ai.ingest(await ollamaSnapshot(runtime.id, make(runtime.endpoint, 3000), clock(), "runtime")); } catch { /* an unreachable runtime leaves old evidence, which then fails the freshness check */ }
+    }
+  }
+
+  /** Run what is runnable now, up to a small bound. Fixture work is awaited. Local inference runs in the background so it can be cancelled. */
   async function dispatch(limit = 3): Promise<{ ran: { id: string; outcome: string }[]; stoppedBecause: string }> {
     const ran: { id: string; outcome: string }[] = [];
     store.expire();
+    await refreshEvidence();
     let why = "nothing_runnable";
     for (let i = 0; i < limit; i++) {
       const claimed = store.claim(checkDispatch);
       if (!("task" in claimed)) { why = claimed.refused; break; }
-      ran.push({ id: claimed.task.id, outcome: await runClaimed(claimed.task) });
+      const task = claimed.task;
+      if (adapterFor(task.route.providerId)?.kind === "ollama") {
+        const p = runClaimed(task).finally(() => inflight.delete(p));
+        inflight.add(p);
+        ran.push({ id: task.id, outcome: "started" });
+      } else ran.push({ id: task.id, outcome: await runClaimed(task) });
     }
     return { ran, stoppedBecause: why };
   }
@@ -144,11 +208,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     return {
       now,
       moduleEnabled: true,
-      flags: { live: options.live },
+      flags: { live: options.live, inferenceLive: options.inferenceLive === true },
       gates: store.gates(),
       control: store.controlState(),
       modes: Object.fromEntries(Object.entries(modes).map(([id, m]) => [id, { label: m.label, note: m.note, window: m.window, permitted: m.permitted }])),
-      adapters: Object.values(adapters).map((a) => ({ kind: a.kind, label: a.label, executable: a.executable })),
+      adapters: Object.values(adapters).map((a) => ({ kind: a.kind, label: a.label, executable: a.kind === "ollama" ? inferenceOpen() : a.executable })),
       agents: store.agents(),
       tasks: store.tasks(),
       budgets: store.budgets(),
@@ -169,6 +233,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (!user) return json({ error: "not_found" }, 404);
     try {
       if (route === "state" && request.method === "GET") return json({ ...stateView(), moduleEnabled: ctx.moduleEnabled() });
+      const liveMatch = /^tasks\/(t-[a-z0-9-]{1,40})\/live$/.exec(route);
+      if (liveMatch && request.method === "GET") {
+        const p = live.get(liveMatch[1]!);
+        return json(p ? { running: true, chars: p.chars, approxTokens: p.tokens, tail: p.tail, at: p.at } : { running: store.task(liveMatch[1]!)?.state === "running" });
+      }
       // Every change needs the module on. Retained records above stay readable.
       if (!ctx.moduleEnabled()) return json({ error: "module_disabled" }, 409);
       const body = await ctx.read();
@@ -182,7 +251,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (route === "gates" && m === "PUT") { store.setGates(user, gatesSchema.parse(body)); return json(store.gates()); }
       if (route === "stop" && m === "PUT") {
         const parsed = z.strictObject({ engaged: z.boolean(), reason: z.string().max(200).default("") }).parse(body);
-        return json(store.setStop(user, parsed.engaged, parsed.reason));
+        const result = store.setStop(user, parsed.engaged, parsed.reason);
+        if (parsed.engaged) abortAll();
+        return json(result);
       }
       if (route === "mode" && m === "PUT") { store.setMode(user, String(body.mode)); return json(store.controlState()); }
       if (route === "agents" && m === "POST") {
@@ -208,7 +279,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         return json(store.createTask(user, body), 201);
       }
       const cancel = /^tasks\/(t-[a-z0-9-]{1,40})\/cancel$/.exec(route);
-      if (cancel && m === "POST") { store.cancel(user, cancel[1]!); return json({ ok: true }); }
+      if (cancel && m === "POST") { store.cancel(user, cancel[1]!); abortTask(cancel[1]!); return json({ ok: true }); }
       const requeue = /^tasks\/(t-[a-z0-9-]{1,40})\/requeue$/.exec(route);
       if (requeue && m === "POST") { store.requeue(user, requeue[1]!); return json({ ok: true }); }
       if (route === "dispatch" && m === "POST") {

@@ -8,7 +8,7 @@ import { canTransition, dependencyViolations, retryDecision, type TaskState } fr
 import { modeIds, type ModeId } from "../agents/modes.ts";
 import { providerSchema } from "../agents/providers.ts";
 
-export const agentLimits = { agents: 64, queuedTasks: 500, tasks: 5000, events: 20_000, runs: 5000, outputChars: 20_000, titleChars: 120, inputChars: 8000, runningTotal: 2, runningPerAgent: 1, approvalTtlMs: 15 * 60_000, leaseMs: 60_000 };
+export const agentLimits = { agents: 64, queuedTasks: 500, tasks: 5000, events: 20_000, runs: 5000, outputChars: 20_000, titleChars: 120, inputChars: 40_000, runningTotal: 2, runningPerAgent: 1, approvalTtlMs: 15 * 60_000, leaseMs: 60_000 };
 export const gateNames = ["register", "schedule", "execute"] as const;
 export type AgentGates = Record<(typeof gateNames)[number], boolean>;
 export const dimensions = ["tokens", "api_usd_micro", "runtime_seconds"] as const;
@@ -214,7 +214,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         if (violations.length) fail(400, `dependency: ${violations[0]}`);
         const template = templateById.get(String(agent.template_id)) ?? fail(409, "template_missing");
         db.prepare("insert into agent_tasks(id,agent_id,title,input,kind,priority,state,max_attempts,base_delay_ms,timeout_ms,run_after,budget_id,budget_request,route,created_at,created_by) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
-          id, input.agentId, untrustedText(input.title).slice(0, agentLimits.titleChars), untrustedText(input.input), template.model.capability, input.priority, "queued", input.maxAttempts, input.baseDelayMs,
+          id, input.agentId, untrustedText(input.title).slice(0, agentLimits.titleChars), untrustedText(input.input, agentLimits.inputChars), template.model.capability, input.priority, "queued", input.maxAttempts, input.baseDelayMs,
           input.timeoutMs, input.runAfter ?? clock(), input.budgetId, JSON.stringify(input.budget), JSON.stringify(input.route), clock(), user.email,
         );
         for (const dep of input.dependsOn) db.prepare("insert into agent_task_deps values (?,?)").run(id, dep);

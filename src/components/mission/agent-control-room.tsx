@@ -8,6 +8,23 @@ import { ProviderPanel, TemplatePanel, HandoverPanel, UsagePanel, EvaluationPane
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
 const tabs = [["control", "Control room"], ["templates", "Templates"], ["providers", "Providers and roles"], ["handover", "Handover"], ["usage", "Usage"], ["evaluation", "Evaluation lab"]] as const;
 type Tab = (typeof tabs)[number][0];
+function LiveProgress({ id }: { id: string }) {
+  const [p, setP] = useState<{ running: boolean; approxTokens?: number; tail?: string } | null>(null);
+  useEffect(() => {
+    let on = true;
+    const tick = () => agentsApi<{ running: boolean; approxTokens?: number; tail?: string }>(`tasks/${id}/live`).then((r) => on && setP(r)).catch(() => on && setP(null));
+    void tick();
+    const t = setInterval(tick, 2000);
+    return () => { on = false; clearInterval(t); };
+  }, [id]);
+  if (!p?.approxTokens) return <p className="text-xs text-subtle">Waiting for the model to start generating.</p>;
+  return (
+    <details className="text-xs text-muted">
+      <summary>Generating: about {p.approxTokens} tokens so far (untrusted text, may be incomplete)</summary>
+      <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-bg p-2">{p.tail}</pre>
+    </details>
+  );
+}
 const stateTone: Record<string, string> = { queued: "text-muted", running: "text-info", succeeded: "text-ok", failed: "text-bad", timed_out: "text-bad", blocked: "text-warn", awaiting_approval: "text-warn", cancelled: "text-subtle" };
 
 export function AgentControlRoom() {
@@ -174,6 +191,7 @@ function ControlRoom({ state, act, busy }: { state: AgentsState; act: Act; busy:
                 </div>
                 <p className="text-xs text-subtle">Priority {t.priority} · attempt {t.attempt} of {t.maxAttempts} · route {t.route.providerId}/{t.route.modelId}{t.dependsOn.length ? ` · after ${t.dependsOn.length}` : ""}</p>
                 {t.note ? <p className="break-words text-xs text-muted">{t.note}</p> : null}
+                {t.state === "running" && t.route.providerId !== "fixture" ? <LiveProgress id={t.id} /> : null}
                 <div className="mt-1 flex gap-2">
                   {t.state === "blocked" ? <Button disabled={busy} onClick={() => void act("Task returned to the queue.", `tasks/${t.id}/requeue`, "POST", {})}>Return to queue</Button> : null}
                   {["queued", "blocked", "awaiting_approval", "running"].includes(t.state) ? <Button disabled={busy} onClick={() => void act("Task cancelled.", `tasks/${t.id}/cancel`, "POST", {})}>Cancel</Button> : null}
