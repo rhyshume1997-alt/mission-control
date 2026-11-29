@@ -11,7 +11,7 @@ export function DocsPage() {
         title="How this phase is built"
         lede="Implemented means the code is in this repository and covered by tests. It does not mean your machines, models, or accounts are connected. Simulated figures are illustrations. Unavailable means there is no reading."
       />
-      <Tabs defaultValue="register">
+      <Tabs defaultValue="register" className="min-w-0 max-w-full">
         <TabsList>
           <TabsTrigger value="register">Register</TabsTrigger>
           <TabsTrigger value="architecture">Architecture</TabsTrigger>
@@ -20,7 +20,7 @@ export function DocsPage() {
           <TabsTrigger value="security">Security</TabsTrigger>
         </TabsList>
         <TabsContent value="register">
-          <div className="grid gap-4">
+          <div className="grid gap-4 [&>*]:min-w-0">
             {areas.map((area) => (
               <section key={area}>
                 <h2 className="mb-2 text-sm font-medium">{area}</h2>

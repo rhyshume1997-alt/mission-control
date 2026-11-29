@@ -376,6 +376,63 @@ try {
     if (artifact) await page.screenshot({ path: join(artifact, "resilience-" + name + ".png"), fullPage: true });
   }
   console.log("Resilience passed: encrypted backup, verification, rehearsal, maintenance, incidents, rotation, gated wake plan and three viewports.");
+  // v1.0 RC: commissioning centre, tablet controls, and a consistency and accessibility audit of every page.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/settings");
+  const com = page.locator('[data-testid="commissioning-centre"]');
+  await com.getByText("System readiness").waitFor();
+  await com.getByText(/Commissioning records are your decisions/).waitFor();
+  for (const word of ["unavailable", "simulated", "implemented", "configured", "commissioned"]) await com.getByLabel("State meanings").getByText(word, { exact: true }).waitFor();
+  await com.getByRole("button", { name: "Commissioning" }).first().click();
+  assert.equal(await com.getByRole("button", { name: "Record approval" }).first().isDisabled(), true, "approval needs prerequisites, the capability on, and the typed phrase");
+  await page.goto(origin + "/tablet");
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await page.getByRole("tab", { name: "Controls" }).click();
+    await delay(300);
+    if ((await page.getByRole("tab", { name: "Controls" }).getAttribute("aria-selected")) === "true") break;
+  }
+  await page.getByRole("button", { name: "Stop everything" }).waitFor();
+  await page.getByRole("button", { name: "Stop everything" }).click();
+  await page.getByText("Stopped. Unfinished tasks were cancelled.").waitFor();
+  await page.getByRole("button", { name: "Release stop" }).click();
+  await page.getByText("Stop released. Nothing restarted.").waitFor();
+  await page.getByRole("button", { name: "Gaming", exact: true }).click();
+  await page.getByText("Mode set to Gaming.").waitFor();
+  await page.getByRole("button", { name: "Balanced", exact: true }).click();
+  await page.getByText("Mode set to Balanced.").waitFor();
+  const routes = ["/", "/notifications", "/approvals", "/assistant", "/ai", "/agents", "/devices", "/network", "/storage", "/automations", "/businesses", "/settings", "/integrations", "/tablet", "/docs"];
+  const problems = [];
+  for (const [name, width, height] of [["desktop", 1920, 1080], ["tablet", 800, 1280], ["phone", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const route of routes) {
+      await page.goto(origin + route);
+      await page.locator("main, [role=main]").first().waitFor({ timeout: 15000 }).catch(() => problems.push(`${name} ${route}: no main landmark`));
+      await page.locator("h1").first().waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
+      const audit = await page.evaluate(() => {
+        const out = [];
+        if (document.documentElement.scrollWidth > innerWidth + 1) out.push("horizontal overflow");
+        const h1 = [...document.querySelectorAll("h1")].filter((e) => e.getClientRects().length);
+        if (h1.length !== 1) out.push(`${h1.length} visible h1 elements`);
+        const named = (el) => {
+          if (el.getAttribute("aria-label") || el.getAttribute("aria-labelledby") || el.getAttribute("title")) return true;
+          if (el.labels && el.labels.length) return true;
+          if (el.closest("label")) return true;
+          if ((el.textContent || "").trim()) return true;
+          return !!el.querySelector("img[alt]:not([alt=''])");
+        };
+        for (const el of document.querySelectorAll("button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=tab]")) {
+          if (!el.getClientRects().length || el.closest("[aria-hidden=true]") || el.getAttribute("aria-hidden") === "true") continue;
+          if (!named(el)) out.push(`unnamed ${el.tagName.toLowerCase()}${el.getAttribute("type") ? "[" + el.getAttribute("type") + "]" : ""}`);
+        }
+        for (const img of document.querySelectorAll("img")) if (!img.hasAttribute("alt")) out.push("img without alt");
+        return out;
+      });
+      for (const issue of audit) problems.push(`${name} ${route}: ${issue}`);
+    }
+  }
+  if (problems.length) console.log("AUDIT ISSUES:\n" + [...new Set(problems)].join("\n"));
+  assert.equal(problems.length, 0, "consistency and accessibility audit");
+  console.log("v1.0 audit passed: commissioning centre, tablet controls, and every page checked at three viewports for landmarks, one heading, accessible names and overflow.");
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");

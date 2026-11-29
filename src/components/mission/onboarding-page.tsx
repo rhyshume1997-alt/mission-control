@@ -99,7 +99,8 @@ export function OnboardingPage() {
           <ul className="grid gap-2">
             <li>Secrets are not collected.</li>
             <li>Wake-on-LAN, n8n runs, and deploys stay refused.</li>
-            <li>Monitoring, when it arrives, will default to read-only.</li>
+            <li>Every live capability starts off. Settings shows System readiness, the capability register and the commissioning steps for each one.</li>
+            <li>Monitoring defaults to read-only.</li>
             <li>The dashboard is designed to keep running after the gaming PC is off, on the Lenovo. That install has not happened.</li>
           </ul>
         ) : null}

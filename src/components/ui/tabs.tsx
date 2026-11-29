@@ -25,5 +25,5 @@ export function TabsTrigger({ className, ...props }: TabsPrimitive.TabsTriggerPr
 }
 
 export function TabsContent({ className, ...props }: TabsPrimitive.TabsContentProps) {
-  return <TabsPrimitive.Content className={cn("pt-4", className)} {...props} />;
+  return <TabsPrimitive.Content className={cn("min-w-0 pt-4", className)} {...props} />;
 }

@@ -127,8 +127,8 @@ export function BusinessPage() {
               }
             }}
           >
-            <Input placeholder="Label" value={label} onChange={(event) => setLabel(event.target.value)} />
-            <Input placeholder="https://" value={href} onChange={(event) => setHref(event.target.value)} />
+            <Input aria-label="Shortcut label" placeholder="Label" value={label} onChange={(event) => setLabel(event.target.value)} />
+            <Input aria-label="Shortcut link" placeholder="https://" value={href} onChange={(event) => setHref(event.target.value)} />
             <Button type="submit">Add link</Button>
           </form>
           <ul className="mt-3 grid gap-2">

@@ -14,6 +14,7 @@ const operatorOnly: [string, string][] = [
   ["GET", "ai/state"], ["PUT", "ai/gates"], ["POST", "ai/actions"], ["PUT", "ai/runtimes/workstation"],
   ["GET", "agents/state"], ["PUT", "agents/gates"], ["PUT", "agents/stop"], ["PUT", "agents/mode"], ["POST", "agents/agents"], ["POST", "agents/tasks"], ["POST", "agents/dispatch"], ["POST", "agents/schedule/tick"], ["POST", "agents/handover"], ["PUT", "agents/budgets"],
   ["GET", "business/state"], ["GET", "business/workspaces/rdh/data"], ["PUT", "business/workspaces/rdh/integrations/github"], ["POST", "business/workspaces/rdh/actions"], ["POST", "business/transfer"],
+  ["GET", "release/state"], ["POST", "release/commissioning/hardware/approve"], ["POST", "release/commissioning/hardware/prerequisites"], ["POST", "release/commissioning/hardware/revoke"],
   ["GET", "resilience/state"], ["POST", "resilience/backups"], ["POST", "resilience/maintenance"], ["POST", "resilience/incidents"], ["PUT", "resilience/wake/gate"], ["POST", "resilience/wake/plan"], ["POST", "resilience/rotation/operator_password"],
 ];
 const signedIn: [string, string][] = [["GET", "state"], ["GET", "fleet"]];

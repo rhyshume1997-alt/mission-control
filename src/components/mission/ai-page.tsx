@@ -46,6 +46,7 @@ export function AiPage() {
           </p>
           <textarea
             disabled
+            aria-label="Prompt composer (disabled)"
             placeholder="Connect Ollama on the workstation before this can send a prompt."
             className="mt-3 min-h-28 w-full rounded-lg border border-border bg-surface-2 px-3 py-2 text-sm text-muted"
           />
