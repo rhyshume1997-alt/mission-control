@@ -6,7 +6,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | v0.7 Agent Orchestration (specification written, implementation not started) |
+| Current version in progress | v0.7 Agent Orchestration. Slice 1 (libraries) done at `eb9e061`. Slice 2 (persistence, scheduler, policy, UI) in progress. PR #8 is draft and must not be merged until every acceptance criterion is met. |
 | Branch | `implementation/v0.7-agents` |
 | Stable release on `main` | v0.6 at `c91713fa246ec03a9821121f150b92c04012db65` (squash of PR #7, reviewed head `8b8a66f`) |
 | Last tag present on the remote | `v0.4.0`. **`v0.5.0` and `v0.6.0` are not on the remote** (see Blockers). |
@@ -17,7 +17,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 | --- | --- | --- | --- | --- |
 | v0.5 | #6 | `931ffd4` | `v0.5.0` blocked | Merged. main CI 7/7. Merged tree equals the reviewed head tree (`0bb6eb3`). |
 | v0.6 | #7 | `c91713f` | `v0.6.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`1177788`). Local AI: 14 library + 12 host tests, migration 0007 rehearsed from v0.5. |
-| v0.7 | | | | Specification written. Implementation not started. |
+| v0.7 | #8 (draft) | | | Slice 1 libraries merged into the branch, CI 7/7 at `eb9e061`. Slice 2 in progress. |
 | v0.8 | | | | Not started |
 | v0.9 | | | | Not started |
 | v1.0 RC | | | | Not started |
