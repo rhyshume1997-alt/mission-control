@@ -42,6 +42,8 @@ export const providerSchema = z
       approvedBudgetUsd: z.number().min(0).max(100_000),
     }),
     status: z.enum(["disabled", "configured", "unreachable", "connected"]),
+    /** When availability was last verified (a runtime read or an owner-run check). Null means never. */
+    verifiedAt: z.number().int().min(0).nullable(),
     privacy: z.enum(["private_local", "third_party_unreviewed", "third_party_reviewed"]),
     usage: z.strictObject({ source: z.enum(["manual", "measured"]), note: z.string().max(200) }).nullable(),
     models: z.array(providerModel).max(500),
@@ -78,6 +80,7 @@ export function providersFromSnapshots(snapshots: RuntimeSnapshot[], perf: PerfR
         integration: "runtime_adapter",
         billing: { kind: "local", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 },
         status: "connected",
+        verifiedAt: s.at,
         privacy: "private_local",
         usage: null,
         models: s.models.map((m) => {
@@ -110,13 +113,13 @@ const cloudModel = (id: string, label: string, caps: [number, number, number, nu
  */
 export const cloudFixtures = (): Provider[] => [
   providerSchema.parse({ id: "example-subscription-app", label: "Example subscription assistant (app)", locality: "cloud", vendor: "Example vendor A", auth: "subscription_login", integration: "manual_handover",
-    billing: { kind: "subscription_app", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 }, status: "disabled", privacy: "third_party_unreviewed",
+    billing: { kind: "subscription_app", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 }, status: "disabled", verifiedAt: null, privacy: "third_party_unreviewed",
     usage: { source: "manual", note: "Allowance not recorded. Enter it from the vendor's own usage page." },
     models: [cloudModel("example-app-large", "Example large model (app)", [3, 3, 3, 3, 3, 3], 200_000, null)] }),
   providerSchema.parse({ id: "example-cli-agent", label: "Example coding agent (official CLI)", locality: "cloud", vendor: "Example vendor B", auth: "subscription_login", integration: "official_cli",
-    billing: { kind: "subscription_app", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 }, status: "disabled", privacy: "third_party_unreviewed", usage: null,
+    billing: { kind: "subscription_app", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 }, status: "disabled", verifiedAt: null, privacy: "third_party_unreviewed", usage: null,
     models: [cloudModel("example-cli-coder", "Example coding model (CLI)", [3, 3, 2, 2, 2, 3], 200_000, null)] }),
   providerSchema.parse({ id: "example-metered-api", label: "Example metered API", locality: "cloud", vendor: "Example vendor C", auth: "api_key", integration: "official_api",
-    billing: { kind: "metered_api", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 }, status: "disabled", privacy: "third_party_unreviewed", usage: null,
+    billing: { kind: "metered_api", subscriptionCoversApi: false, monthlyUsdManual: null, approvedBudgetUsd: 0 }, status: "disabled", verifiedAt: null, privacy: "third_party_unreviewed", usage: null,
     models: [cloudModel("example-api-large", "Example large API model", [3, 3, 3, 3, 3, 3], 1_000_000, { inputPerMTokUsd: 3, outputPerMTokUsd: 15, source: "manual" })] }),
 ];

@@ -6,7 +6,7 @@ import { hardwareDemo } from "../hardware-demo.ts";
 import { briefingFixture, composeBriefing, staleAfterMs } from "./briefing.ts";
 import { HandoverError, attachReport, buildHandover, handoverTargets, renderPrompt, type HandoverInput } from "./handover.ts";
 import { admit, inWindow, modeIds, modes, workloads } from "./modes.ts";
-import { overrideRoute, routeTask, type RouteContext, type RouteTask } from "./model-routing.ts";
+import { availabilityFreshMs, hardwareFreshMs, overrideRoute, revalidateRoute, routeTask, type RouteContext, type RouteTask } from "./model-routing.ts";
 import { screenForHealthInformation } from "./phi.ts";
 import { cloudFixtures, providerSchema, providersFromSnapshots, type Provider } from "./providers.ts";
 import { resolveRole, roles } from "./roles.ts";
@@ -155,8 +155,8 @@ it("operating modes admit work by permitted workload, concurrency, window and VR
 const memory = () => memoryEvidence(hardwareDemo(NOW)[0]!, NOW);
 const localProvider = () => providersFromSnapshots([aiFixture(NOW).snapshot], aiFixture(NOW).perf)[0]!;
 const task = (over: Partial<RouteTask> = {}): RouteTask => ({ id: "t1", kind: "coding", complexity: 2, contextTokens: 8192, needs: { toolCalling: false, vision: false }, privacy: "any_approved", latency: "interactive", estimatedTokens: { input: 20_000, output: 4_000 }, mode: "ai_development", workload: "agent_run", ...over });
-const ctx = (providers: Provider[], over: Partial<RouteContext> = {}): RouteContext => ({ providers, memory: memory(), loaded: aiFixture(NOW).snapshot.loaded, runningLocal: 0, hour: 14, ...over });
-const connected = (p: Provider, budget = 0): Provider => ({ ...p, status: "connected", privacy: "third_party_reviewed", billing: { ...p.billing, approvedBudgetUsd: budget } });
+const ctx = (providers: Provider[], over: Partial<RouteContext> = {}): RouteContext => ({ providers, memory: memory(), loaded: aiFixture(NOW).snapshot.loaded, runningLocal: 0, hour: 14, now: NOW, ...over });
+const connected = (p: Provider, budget = 0): Provider => ({ ...p, status: "connected", verifiedAt: NOW - 1000, privacy: "third_party_reviewed", billing: { ...p.billing, approvedBudgetUsd: budget } });
 
 it("routine work defaults to local, and a recommendation never starts anything", () => {
   const r = routeTask(task(), ctx([localProvider(), ...cloudFixtures()]));
@@ -465,4 +465,119 @@ it("physical benchmarks and chargeable evaluations need approval and start nothi
   assert.deepEqual(planEvaluation([{ id: "p/local", chargeable: false }, { id: "q/api", chargeable: true }], 5, false).needsApproval, ["approve_chargeable_evaluation"]);
   assert.deepEqual(planEvaluation([{ id: "p/local", chargeable: false }], 5, true).needsApproval, ["approve_physical_benchmark"]);
   assert.deepEqual(planEvaluation([{ id: "q/api", chargeable: true }], 5, true).needsApproval, ["approve_chargeable_evaluation", "approve_physical_benchmark"]);
+});
+
+// --- Routing corrections: material missing evidence blocks automatic execution -----------------------------
+const startable = (p: Provider[], t: RouteTask = task(), over: Partial<RouteContext> = {}) => { const r = routeTask(t, ctx(p, over)); return { r, all: [...(r.recommended ? [r.recommended] : []), ...r.alternatives] }; };
+
+it("a provider that is configured, unreachable, unverified or stale is never startable", () => {
+  const local = localProvider();
+  const only = (p: Provider) => startable([p]).all.find((c) => c.modelId === "qwen2.5-coder:7b")!;
+  assert.equal(only(local).startable, true, "the verified, connected baseline can start");
+  for (const [label, change, blocker] of [
+    ["configured", { status: "configured" as const }, "provider_not_connected"],
+    ["unreachable", { status: "unreachable" as const }, "provider_unreachable"],
+    ["never verified", { verifiedAt: null }, "provider_availability_unverified"],
+    ["verification too old", { verifiedAt: NOW - availabilityFreshMs - 1 }, "provider_availability_unverified"],
+    ["verification in the future", { verifiedAt: NOW + 3_600_000 }, "provider_availability_unverified"],
+  ] as const) {
+    const c = only({ ...local, ...change });
+    assert.equal(c.startable, false, label);
+    assert.ok(c.blockers.includes(blocker), `${label}: ${c.blockers.join()}`);
+    assert.ok(c.reasons.some((x) => /^Blocked:/.test(x)), label);
+  }
+  // Disabled and configured cloud providers with a budget are still not startable.
+  const cloud = cloudFixtures().map((p) => connected(p, 50));
+  for (const change of [{ status: "configured" as const }, { status: "unreachable" as const }, { verifiedAt: null }]) {
+    const hard = task({ complexity: 3, mode: "ai_development" });
+    const weak = { ...local, models: [] };
+    const api = startable([weak, ...cloud.map((p) => ({ ...p, ...change }))], hard).all.find((c) => c.providerId === "example-metered-api")!;
+    assert.equal(api.startable, false, JSON.stringify(change));
+    assert.equal(api.estimatedCostUsd !== null, true);
+  }
+});
+
+it("unknown context capacity, unknown fit and stale or missing hardware evidence block local execution", () => {
+  const local = localProvider();
+  const modelBlockers = (p: Provider, over: Partial<RouteContext> = {}) => startable([p], task(), over).all.find((c) => c.modelId === "qwen2.5-coder:7b");
+  const noContext = { ...local, models: local.models.map((m) => ({ ...m, contextTokens: null })) };
+  assert.ok(modelBlockers(noContext)!.blockers.includes("context_capacity_unknown"));
+  assert.equal(modelBlockers(noContext)!.startable, false);
+  const noArch = { ...local, models: local.models.map((m) => ({ ...m, arch: null })) };
+  const blindFit = modelBlockers(noArch)!;
+  assert.ok(blindFit.blockers.includes("model_fit_unknown") && !blindFit.startable);
+  // With no hardware evidence at all the mode's VRAM reserve cannot be honoured, so the model is rejected outright.
+  assert.equal(modelBlockers(local, { memory: null }), undefined);
+  assert.ok(startable([local], task(), { memory: null }).r.rejected.some((x) => /reserve cannot be honoured/.test(x.reason)));
+  // A mode without a reserve still reports the missing evidence as blockers instead of starting.
+  const noReserve = startable([local], task({ mode: "ai_development" }), { memory: { vramTotal: null, vramUsed: null, ramAvailable: null, at: NOW, source: "x" } });
+  assert.ok(noReserve.all.length === 0 || noReserve.all.every((c) => !c.startable));
+  const stale = { ...memory()!, at: NOW - hardwareFreshMs - 1 };
+  const old = modelBlockers(local, { memory: stale })!;
+  assert.ok(old.blockers.includes("hardware_evidence_stale"));
+  assert.equal(old.fit, "unknown", "stale memory is not used to estimate fit");
+  assert.equal(old.startable, false);
+  assert.ok(startable([local], task(), { memory: stale }).r.missing.some((m) => /stale/.test(m)));
+  const future = { ...memory()!, at: NOW + 3_600_000 };
+  assert.ok(modelBlockers(local, { memory: future })!.blockers.includes("hardware_evidence_stale"));
+  assert.equal(modelBlockers(local, { memory: { ...memory()!, at: NOW - hardwareFreshMs } })!.startable, true, "exactly at the limit is still fresh");
+});
+
+it("every recommendation is revalidated at dispatch and fails closed when anything has changed", () => {
+  const providers = [localProvider(), ...cloudFixtures().map((p) => connected(p, 0))];
+  const t = task();
+  const picked = routeTask(t, ctx(providers)).recommended!;
+  const choice = { providerId: picked.providerId, modelId: picked.modelId };
+  assert.equal(revalidateRoute(t, choice, ctx(providers)).authorised, true);
+  assert.equal((picked as unknown as { authorised?: boolean }).authorised, undefined, "a recommendation carries no authorisation");
+  assert.equal(routeTask(t, ctx(providers)).startsWork, false);
+  const after = (over: Partial<RouteContext>, p = providers, task2 = t) => revalidateRoute(task2, choice, ctx(p, over));
+  // Hardware evidence goes stale between recommendation and dispatch.
+  assert.deepEqual([after({ now: NOW + hardwareFreshMs + 5_000 }).authorised, after({ now: NOW + hardwareFreshMs + 5_000 }).reasons.some((r) => /hardware evidence stale|provider availability/.test(r))], [false, true]);
+  assert.equal(after({ memory: null }).authorised, false);
+  // The provider becomes unreachable.
+  assert.equal(after({}, [{ ...localProvider(), status: "unreachable" }, ...providers.slice(1)]).authorised, false);
+  // The operating mode changes to gaming.
+  const gaming = revalidateRoute({ ...t, mode: "gaming" }, choice, ctx(providers));
+  assert.equal(gaming.authorised, false);
+  assert.match(gaming.reasons.join(), /Gaming mode does not permit/);
+  assert.equal(revalidateRoute({ ...t, privacy: "local_only", mode: "gaming" }, choice, ctx(providers)).candidate, null);
+  // The model disappears, or never existed.
+  assert.equal(revalidateRoute(t, { providerId: choice.providerId, modelId: "removed:1b" }, ctx(providers)).authorised, false);
+  assert.equal(revalidateRoute(t, { providerId: "ghost", modelId: "x" }, ctx(providers)).authorised, false);
+  // A chargeable choice loses its budget.
+  const weak = { ...localProvider(), models: [] };
+  const hard = task({ complexity: 3 });
+  const api = { providerId: "example-metered-api", modelId: "example-api-large" };
+  assert.equal(revalidateRoute(hard, api, ctx([weak, ...cloudFixtures().map((p) => connected(p, 5))])).authorised, true);
+  const spent = revalidateRoute(hard, api, ctx([weak, ...cloudFixtures().map((p) => connected(p, 0))]));
+  assert.equal(spent.authorised, false);
+  assert.match(spent.reasons.join(), /approve budget/);
+});
+
+it("local inference has no API charge, but its electricity and hardware costs are separate and never assumed zero", () => {
+  const local = localProvider();
+  const llama = (over: Partial<RouteContext> = {}) => startable([local], task({ estimatedTokens: { input: 1000, output: 4000 } }), over).all.find((c) => c.modelId === "llama3.1:8b")!;
+  const bare = llama();
+  assert.equal(bare.cost.apiChargeUsd, 0);
+  assert.equal(bare.cost.electricityUsd, null, "no inputs: unknown, not zero");
+  assert.equal(bare.cost.hardwareUsd, null);
+  assert.equal(bare.cost.energyKwh, null);
+  assert.match(bare.cost.basis, /Neither is billed and neither is assumed to be zero/);
+  // 4,000 output tokens at a measured 64 tokens per second is 62.5 s. At 200 W that is 0.003472 kWh.
+  const priced = llama({ localCost: { gpuWatts: 200, ratePerKwhUsd: 0.3, hardwareUsdPerHour: 0.1 } });
+  assert.ok(Math.abs(priced.cost.energyKwh! - (200 * 62.5) / 3.6e6) < 1e-12);
+  assert.ok(Math.abs(priced.cost.electricityUsd! - ((200 * 62.5) / 3.6e6) * 0.3) < 1e-12);
+  assert.ok(Math.abs(priced.cost.hardwareUsd! - (62.5 / 3600) * 0.1) < 1e-12);
+  assert.equal(priced.cost.apiChargeUsd, 0);
+  assert.equal(llama({ localCost: { gpuWatts: null, ratePerKwhUsd: 0.3, hardwareUsdPerHour: null } }).cost.electricityUsd, null, "power not measured");
+  assert.equal(llama({ localCost: { gpuWatts: 200, ratePerKwhUsd: null, hardwareUsdPerHour: null } }).cost.electricityUsd, null, "no rate entered");
+  assert.ok(llama({ localCost: { gpuWatts: 200, ratePerKwhUsd: null, hardwareUsdPerHour: null } }).cost.energyKwh! > 0, "energy is still reported");
+  // A model with no measured speed has no duration, so no energy figure.
+  assert.equal(startable([local], task(), { localCost: { gpuWatts: 200, ratePerKwhUsd: 0.3, hardwareUsdPerHour: 0.1 } }).all.find((c) => c.modelId === "qwen2.5-coder:7b")!.cost.energyKwh, null);
+  // A cloud route reports the billed charge and no local figures.
+  const cloudOnly = startable([{ ...local, models: [] }, ...cloudFixtures().map((p) => connected(p, 5))], task({ complexity: 3 }));
+  const api = cloudOnly.all.find((c) => c.providerId === "example-metered-api")!;
+  assert.equal(api.cost.apiChargeUsd, api.estimatedCostUsd);
+  assert.equal(api.cost.electricityUsd, null);
 });

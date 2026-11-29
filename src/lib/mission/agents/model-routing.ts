@@ -23,7 +23,15 @@ export type RouteContext = {
   loaded: LoadedModel[];
   runningLocal: number;
   hour: number;
+  /** Current time. Evidence age is judged against this, never against the evidence itself. */
+  now: number;
+  /** Optional inputs for the local energy and hardware cost estimate. Power is measured, prices are manual. */
+  localCost?: { gpuWatts: number | null; ratePerKwhUsd: number | null; hardwareUsdPerHour: number | null };
 };
+
+/** Availability and hardware evidence older than this is not trusted for an automatic start. */
+export const availabilityFreshMs = 600_000;
+export const hardwareFreshMs = 120_000;
 export type Candidate = {
   providerId: string;
   modelId: string;
@@ -40,6 +48,10 @@ export type Candidate = {
   /** True only when it could start now without any further approval. Recommending never starts it. */
   startable: boolean;
   fit: Estimate["verdict"] | null;
+  /** Material evidence that is missing or untrusted. Any entry makes the candidate non-startable. */
+  blockers: string[];
+  /** Cost split. A cloud charge is money billed. Local electricity and hardware are not billed and not free. */
+  cost: { apiChargeUsd: number | null; electricityUsd: number | null; hardwareUsd: number | null; energyKwh: number | null; basis: string };
   reasons: string[];
 };
 export type Rejection = { providerId: string; modelId: string; reason: string };
@@ -60,6 +72,7 @@ export function routeTask(task: RouteTask, ctx: RouteContext): RouteResult {
   const missing: string[] = [];
   const mode = modes[task.mode];
   if (!ctx.memory) missing.push("Dedicated VRAM: no current hardware observation, so local fit is unknown.");
+  else if (ctx.now - ctx.memory.at > hardwareFreshMs) missing.push("Hardware evidence is stale, so local fit is treated as unknown.");
 
   for (const provider of ctx.providers) {
     for (const model of provider.models) {
@@ -85,7 +98,8 @@ export function routeTask(task: RouteTask, ctx: RouteContext): RouteResult {
         const admission = admit(task.mode, task.workload, { vramTotal: ctx.memory?.vramTotal ?? null, vramUsed: ctx.memory?.vramUsed ?? null, runningLocal: ctx.runningLocal, hour: ctx.hour });
         if (!admission.allowed) { reject(admission.reasons.join(" ")); continue; }
         if (model.arch) {
-          const est = estimate({ model: { name: model.id, sizeBytes: model.arch.sizeBytes, paramsB: model.arch.paramsB, quantization: model.arch.quantization, layers: model.arch.layers, kvHeads: model.arch.kvHeads, headDim: model.arch.headDim, contextLength: model.arch.contextLength }, contextTokens: task.contextTokens, memory: ctx.memory, loaded: ctx.loaded });
+          const trusted = ctx.memory && ctx.now - ctx.memory.at <= hardwareFreshMs && ctx.memory.at <= ctx.now + 60_000 ? ctx.memory : null;
+          const est = estimate({ model: { name: model.id, sizeBytes: model.arch.sizeBytes, paramsB: model.arch.paramsB, quantization: model.arch.quantization, layers: model.arch.layers, kvHeads: model.arch.kvHeads, headDim: model.arch.headDim, contextLength: model.arch.contextLength }, contextTokens: task.contextTokens, memory: trusted, loaded: ctx.loaded });
           fit = est.verdict;
           if (est.verdict === "does_not_fit") { reject("Estimated not to fit in the memory currently available."); continue; }
           score += fitPoints[est.verdict];
@@ -110,13 +124,34 @@ export function routeTask(task: RouteTask, ctx: RouteContext): RouteResult {
         reasons.push("Subscription access: reached by a manual handover or an official CLI. No metered cost is recorded and the remaining allowance is not known.");
         score -= 15;
       }
+      const blockers: string[] = [];
       if (provider.status === "disabled") requiresApproval.push("commission_provider");
+      else if (provider.status === "unreachable") blockers.push("provider_unreachable");
+      else if (provider.status === "configured") blockers.push("provider_not_connected");
+      else if (provider.verifiedAt === null || ctx.now - provider.verifiedAt > availabilityFreshMs || provider.verifiedAt > ctx.now + 60_000) blockers.push("provider_availability_unverified");
+      if (model.contextTokens === null) blockers.push("context_capacity_unknown");
+      if (provider.locality === "local") {
+        if (fit === null || fit === "unknown") blockers.push("model_fit_unknown");
+        if (!ctx.memory) blockers.push("hardware_evidence_missing");
+        else if (ctx.now - ctx.memory.at > hardwareFreshMs || ctx.memory.at > ctx.now + 60_000) blockers.push("hardware_evidence_stale");
+      }
       if (provider.privacy === "third_party_unreviewed" && provider.locality === "cloud") { requiresApproval.push("review_data_privacy"); reasons.push("Data privacy for this provider has not been reviewed."); }
+      for (const b of blockers) reasons.push(`Blocked: ${b.replaceAll("_", " ")}.`);
+      // Local inference carries no API charge, but electricity and hardware wear are real and are kept apart.
+      let kwh: number | null = null, electricity: number | null = null, hardware: number | null = null, basis = "Cloud charge from the manually entered price and the task's token estimate.";
+      if (provider.locality === "local") {
+        const lc = ctx.localCost;
+        const seconds = model.measuredTokensPerSecond ? task.estimatedTokens.output / model.measuredTokensPerSecond : null;
+        kwh = lc?.gpuWatts != null && seconds !== null ? (lc.gpuWatts * seconds) / 3.6e6 : null;
+        electricity = kwh !== null && lc?.ratePerKwhUsd != null ? kwh * lc.ratePerKwhUsd : null;
+        hardware = seconds !== null && lc?.hardwareUsdPerHour != null ? (seconds / 3600) * lc.hardwareUsdPerHour : null;
+        basis = "No API charge. Electricity is estimated from measured power, measured speed and a manual rate, and is null when any input is missing. Hardware wear uses a manual hourly figure and is null when none is entered. Neither is billed and neither is assumed to be zero.";
+      }
       candidates.push({
         providerId: provider.id, modelId: model.id, locality: provider.locality, route, score: Math.round(score * 10) / 10, level, chargeable,
         estimatedCostUsd: cost, requiresApproval: [...new Set(requiresApproval)],
-        startable: requiresApproval.length === 0 && route !== "manual_handover" && provider.status !== "disabled",
-        fit, reasons,
+        startable: requiresApproval.length === 0 && blockers.length === 0 && route !== "manual_handover",
+        fit, blockers, cost: { apiChargeUsd: provider.locality === "local" ? 0 : cost, electricityUsd: electricity, hardwareUsd: hardware, energyKwh: kwh, basis }, reasons,
       });
     }
   }
@@ -133,10 +168,28 @@ export function overrideRoute(result: RouteResult, providerId: string, modelId: 
   const all = [...(result.recommended ? [result.recommended] : []), ...result.alternatives];
   const chosen = all.find((c) => c.providerId === providerId && c.modelId === modelId);
   if (!chosen) return null;
-  const blockers = chosen.requiresApproval.map((a) => ({ approve_budget: "An approved budget covering the estimated cost is required.", enter_price: "A price must be recorded.", commission_provider: "The provider has not been commissioned.", review_data_privacy: "The provider's data privacy has not been reviewed." } as Record<string, string>)[a] ?? a);
+  const blockers = [...chosen.blockers.map((b) => `Missing or untrusted evidence: ${b.replaceAll("_", " ")}.`), ...chosen.requiresApproval.map((a) => ({ approve_budget: "An approved budget covering the estimated cost is required.", enter_price: "A price must be recorded.", commission_provider: "The provider has not been commissioned.", review_data_privacy: "The provider's data privacy has not been reviewed." } as Record<string, string>)[a] ?? a)];
   const warnings: string[] = [];
   if (result.recommended && chosen !== result.recommended) warnings.push(`This differs from the recommendation (${result.recommended.providerId}/${result.recommended.modelId}).`);
   if (chosen.route === "manual_handover") warnings.push("This is a manual handover. Nothing runs automatically.");
   return { selected: chosen, blocked: blockers.length > 0 || chosen.route === "manual_handover", blockers, warnings, audit: { by, chose: `${providerId}/${modelId}`, recommended: result.recommended ? `${result.recommended.providerId}/${result.recommended.modelId}` : null } };
 }
 export type { ProviderModel };
+
+export type Revalidation = { authorised: boolean; reasons: string[]; candidate: Candidate | null };
+/**
+ * A recommendation is never an authorisation. Immediately before dispatch the route is recomputed from
+ * current evidence, and the chosen provider and model must still be a startable candidate. Anything that
+ * went stale, became unavailable, lost its budget or changed mode since the recommendation fails closed.
+ */
+export function revalidateRoute(task: RouteTask, chosen: { providerId: string; modelId: string }, ctx: RouteContext): Revalidation {
+  const result = routeTask(task, ctx);
+  const all = [...(result.recommended ? [result.recommended] : []), ...result.alternatives];
+  const hit = all.find((c) => c.providerId === chosen.providerId && c.modelId === chosen.modelId) ?? null;
+  if (!hit) {
+    const why = result.rejected.find((r) => r.providerId === chosen.providerId && r.modelId === chosen.modelId)?.reason ?? "No longer a candidate.";
+    return { authorised: false, reasons: [why], candidate: null };
+  }
+  const reasons = [...hit.blockers.map((b) => b.replaceAll("_", " ")), ...hit.requiresApproval.map((a) => `approval needed: ${a.replaceAll("_", " ")}`), ...(hit.route === "manual_handover" ? ["manual handover only"] : [])];
+  return { authorised: hit.startable, reasons, candidate: hit };
+}
