@@ -1,0 +1,5 @@
+# Overlay selected automatically by install-host.sh when run from the release archive (no src/ directory).
+services:
+  mission-control:
+    build:
+      dockerfile: deploy/Dockerfile.archive

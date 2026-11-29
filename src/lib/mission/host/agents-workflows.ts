@@ -57,7 +57,8 @@ export function preflight(workflow: WorkflowId, params: Record<string, unknown>,
 }
 
 /** Gather evidence through the approved, scoped, audited client and produce a deterministic, cited report. */
-export async function runWorkflow(workflow: WorkflowId, params: Record<string, unknown>, deps: WorkflowDeps, actor: string): Promise<{ report: Report; markdown: string }> {
+export async function runWorkflow(workflow: WorkflowId, params: Record<string, unknown>, deps: WorkflowDeps, actor: string, signal?: AbortSignal): Promise<{ report: Report; markdown: string }> {
+  if (signal?.aborted) throw new WorkflowError("cancelled");
   const now = deps.now();
   const ws = String(params.workspace);
   let report: Report;
@@ -71,7 +72,7 @@ export async function runWorkflow(workflow: WorkflowId, params: Record<string, u
         { id: "contents-readme", method: "GET", url: `https://api.github.com/repos/${repo}/readme`, headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" }, rule: "vendor" },
         { id: "contents-pkg", method: "GET", url: `https://api.github.com/repos/${repo}/contents/package.json`, headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" }, rule: "vendor" },
         { id: "contents-root", method: "GET", url: `https://api.github.com/repos/${repo}/contents/`, headers: { accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" }, rule: "vendor" },
-      ]);
+      ], signal);
       const missing = (id: string) => { const r = results[id]; return !!r && !r.ok && r.status === 404; };
       const root = results["contents-root"];
       if (!root || !root.ok) throw new WorkflowError(`the repository listing could not be read (${root && !root.ok ? root.code : "no result"})`);
@@ -80,7 +81,7 @@ export async function runWorkflow(workflow: WorkflowId, params: Record<string, u
       const names = Array.isArray(root.json) ? (root.json as { name?: unknown }[]).map((x) => (typeof x.name === "string" ? x.name : "")).filter(Boolean) : [];
       report = docReport({ repository: repo, readme, packageJson: pkg, rootFiles: names, fetchedAt: now }, now);
     } else {
-      const fetched = await deps.live.fetchPages(actor, ws, params.urls as string[]);
+      const fetched = await deps.live.fetchPages(actor, ws, params.urls as string[], signal);
       const pages: PageResult[] = fetched.map((p) => ({
         fetched: { url: p.url, finalUrl: p.finalUrl, status: p.status, ms: p.ms, sslDaysLeft: p.sslDaysLeft, headers: p.headers, redirects: p.redirects, fetchedAt: p.fetchedAt, redirectNote: p.redirectNote },
         facts: p.status === 200 && p.body ? extractFacts(p.body, p.finalUrl) : null,
@@ -91,5 +92,6 @@ export async function runWorkflow(workflow: WorkflowId, params: Record<string, u
     if (e instanceof BusinessError) throw new WorkflowError(e.message.replaceAll("_", " "));
     throw e;
   }
+  if (signal?.aborted) throw new WorkflowError("cancelled");
   return { report, markdown: renderMarkdown(report) };
 }

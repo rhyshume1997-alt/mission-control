@@ -6,8 +6,8 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | None. The operational readiness directive (v1.1 to v1.4) is complete on `main`. Next: owner-supervised commissioning using `/commissioning`. |
-| Branch | none active (`main`) |
+| Current version in progress | Commissioning hardening review (v1.4.1): freeze on features, defects only. Branch `hardening/commissioning-readiness`. |
+| Branch | `hardening/commissioning-readiness` |
 | Stable release on `main` | v1.4 at `e605e4a33db7e7329987f1257c0de8849a122dce` (squash of PR #16, tree equals reviewed head). Prior: v1.3 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`, v1.2 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.1 at `f93cba3091972155d7b977d8d1bd3de92032d766`. Prior: v1.0 RC at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`; CI 7/7 on `0ef5bee` independently verified by the owner. |
 | Last tag present on the remote | `v0.4.0`. **No tag after v0.4.0 exists on the remote** (see Blockers). |
 
@@ -97,10 +97,22 @@ Spec `planning/RESILIENCE-V0.9.md`, review `docs/SECURITY-REVIEW-V0.9.md`, desig
 
 Report `docs/RELEASE-V1.0-RC.md`, manual `docs/OPERATING-MANUAL.md`, installs `docs/INSTALL-UBUNTU.md` and `docs/INSTALL-WINDOWS.md`, package script `npm run package`. Migration 0011.
 
+## Commissioning hardening review (v1.4.1)
+
+Feature freeze. Confirmed defects fixed, each with a regression test or a rehearsal step:
+1. A workflow's evidence gathering ignored the task's abort signal: cancel or global stop did not stop further outbound requests. The signal now reaches the HTTP client, which aborts the in-flight request and refuses the next.
+2. A timeout during a workflow was not noticed afterwards, so a late result could complete as success. Every await is now followed by a guard; a timeout always wins and the late result is discarded.
+3. Local inference: the output allowance had a 64-token floor that could exceed a small budget, and input was estimated without margin. The token plan now caps output at half the budget, inflates input estimates by 25 percent, refuses budgets too small for the instructions (at dispatch, before anything is sent), and trims data to fit.
+4. Settlement silently clamped usage above the reservation. It now charges the excess as far as the approved limit allows, records an OVERRUN event and note, and states any amount that could not be charged. Runtime-reported usage and the estimate are both recorded.
+5. The stored cost basis was cut at 120 characters, hiding the discrepancy note; now 600.
+6. The release archive could not build or run: `deploy/Dockerfile` needs sources the archive lacks, and the package filter removed `.output/server/node_modules` so the server failed to start (ERR_MODULE_NOT_FOUND). Added `deploy/Dockerfile.archive` and `deploy/compose.archive.yml` (selected by `install-host.sh` when `src/` is absent) and fixed the filter.
+
+Installation rehearsal: `npm run rehearse` (scripts/rehearse-install.mjs) builds the archive, unpacks it in a disposable directory, validates checksums, contents and shell syntax, validates compose configuration, starts the server with the container's exact command and environment, asserts every live capability is off by default, exercises backups, runs the collector files, then rehearses upgrade and rollback against the previous release (17 steps). Not rehearsable here: Docker image builds and volume commands (no Docker daemon), and Windows (no Windows or PowerShell); the owner checklist marks each command accordingly. Owner checklist: `docs/OWNER-CHECKLIST.md`.
+
 ## Exact next action
 
 All development items are merged. The owner now: pushes the release tags (commands below), installs per `docs/INSTALL-UBUNTU.md` and `docs/INSTALL-WINDOWS.md`, then works through `/commissioning` (runbook `docs/COMMISSIONING-V1.4.md`), commissioning each capability only after its step. Known limits: only local doubles have exercised the Ollama adapter and the seven live integrations; no real account or device has been touched; electricity is not measured at the wall; no independent penetration test.
 
 ## Tag commands (blocked by egress policy, record only)
 
-`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`, v0.8.0 at `be813179c674f32a087aeed88f1dfb48bc79de83`, v0.9.0 at `11167b42d2c0bda2b6a9100a418efcd53c1b2083`, v1.1.0 at `f93cba3091972155d7b977d8d1bd3de92032d766`, v1.2.0 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.3.0 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`, v1.4.0 at `e605e4a33db7e7329987f1257c0de8849a122dce`; v1.0.0-rc1 at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`).
+`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`, v0.8.0 at `be813179c674f32a087aeed88f1dfb48bc79de83`, v0.9.0 at `11167b42d2c0bda2b6a9100a418efcd53c1b2083`, v1.1.0 at `f93cba3091972155d7b977d8d1bd3de92032d766`, v1.2.0 at `ee9a2d997bab8d28d83c55407dbeedd3c7d73aa5`, v1.3.0 at `3f25aaa0e5cce0387760d25cc54db8418bed251e`, v1.4.0 at `e605e4a33db7e7329987f1257c0de8849a122dce`, v1.4.1 at the hardening merge commit recorded in the ledger; v1.0.0-rc1 at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`).

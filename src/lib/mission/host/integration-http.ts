@@ -59,21 +59,24 @@ export function checkUrl(spec: Pick<RequestSpec, "url" | "rule">, vendorHosts: r
   return { ok: true, url };
 }
 
-export type Fetcher = (spec: RequestSpec, auth: Record<string, string>) => Promise<Result>;
+export type Fetcher = (spec: RequestSpec, auth: Record<string, string>, signal?: AbortSignal) => Promise<Result>;
 export type FetchOptions = { vendorHosts: readonly string[]; timeoutMs?: number; maxBytes?: number; resolver?: typeof dnsLookup };
 
 export function createFetcher(options: FetchOptions): Fetcher {
   const timeoutMs = options.timeoutMs ?? 8000;
   const maxBytes = options.maxBytes ?? 1024 * 1024;
   const resolve = options.resolver ?? dnsLookup;
-  return (spec, auth) => new Promise<Result>((done) => {
+  return (spec, auth, signal) => new Promise<Result>((done) => {
     const started = Date.now();
     const elapsed = () => Date.now() - started;
+    if (signal?.aborted) return done({ ok: false, status: null, code: "cancelled", ms: 0 });
     const checked = checkUrl(spec, options.vendorHosts);
     if (!checked.ok) return done({ ok: false, status: null, code: "target_refused", ms: 0 });
     const url = checked.url;
     let settled = false;
-    const finish = (r: Result) => { if (settled) return; settled = true; clearTimeout(deadline); done(r); };
+    const finish = (r: Result) => { if (settled) return; settled = true; clearTimeout(deadline); signal?.removeEventListener("abort", onAbort); done(r); };
+    const onAbort = () => { finish({ ok: false, status: null, code: "cancelled", ms: elapsed() }); outbound.destroy(); };
+    signal?.addEventListener("abort", onAbort);
     const body = spec.form ? new URLSearchParams(spec.form).toString() : undefined;
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
     const safeLookup = ((hostname: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
