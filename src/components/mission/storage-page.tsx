@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Bar, FieldError, PageIntro, Panel, SourceMark, TruthBanner, formatWhen } from "@/components/mission/bits";
 import type { BackupResult } from "@/lib/mission/model";
 import { useMission } from "@/lib/mission/store";
+import { ResilienceCentre } from "@/components/mission/resilience-centre";
 
 export function StoragePage() {
   const devices = useMission((state) => state.devices);
@@ -106,6 +107,7 @@ export function StoragePage() {
           </ul>
         </Panel>
       </div>
+      <ResilienceCentre />
     </div>
   );
 }
