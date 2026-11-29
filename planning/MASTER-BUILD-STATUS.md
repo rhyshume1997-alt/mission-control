@@ -6,10 +6,10 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | None. The roadmap is complete at the v1.0 release candidate (`1d24ab6d77f7ffcb10aa2165198ed691984f09da`). |
-| Branch | `implementation/v1.0-rc` |
-| Stable release on `main` | v0.6 at `c91713fa246ec03a9821121f150b92c04012db65` (squash of PR #7, reviewed head `8b8a66f`) |
-| Last tag present on the remote | `v0.4.0`. **`v0.5.0` and `v0.6.0` are not on the remote** (see Blockers). |
+| Current version in progress | v1.1 Local AI execution (operational readiness directive: v1.1 local AI, v1.2 connected business intelligence, v1.3 productive agent workflows, v1.4 commissioning). |
+| Branch | `implementation/v1.1-local-ai-execution` |
+| Stable release on `main` | v1.0 release candidate at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`; `main` head is `0ef5bee9a62cd4b803993005f879325fcf8d343f` (ledger update). CI 7/7 independently verified by the owner. |
+| Last tag present on the remote | `v0.4.0`. **No tag after v0.4.0 exists on the remote** (see Blockers). |
 
 ## Release ledger
 
@@ -37,7 +37,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
    git push origin v0.6.0
    ```
 
-   The same applies to every later release tag. Each release PR is merged and verified; the tag command is recorded in the ledger.
+   The same applies to every later release tag; all commands are in the Tag commands section at the end. Each release PR is merged and verified; the tag command is recorded in the ledger.
 
 ## Standing rules (from the owner's master directive)
 
