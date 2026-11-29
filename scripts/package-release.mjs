@@ -27,7 +27,13 @@ writeFileSync(join(root, "README-FIRST.txt"), [
   "",
 ].join("\n"));
 const files = [];
-const walk = (dir) => { for (const name of readdirSync(dir).sort()) { const p = join(dir, name); statSync(p).isDirectory() ? walk(p) : files.push(p); } };
+const walk = (dir) => {
+  for (const name of readdirSync(dir).sort()) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) walk(p);
+    else files.push(p);
+  }
+};
 walk(root);
 const sums = files.map((f) => `${createHash("sha256").update(readFileSync(f)).digest("hex")}  ${f.slice(root.length + 1)}`).join("\n") + "\n";
 writeFileSync(join(root, "SHA256SUMS"), sums);
