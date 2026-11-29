@@ -442,6 +442,16 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       insert into resilience_gates values ('wake_on_lan',0,0,'default');
     `,
   },
+  {
+    // Commissioning records. Additive. A record is the owner's decision and enables nothing by itself.
+    name: "0011_commissioning.sql",
+    sql: `
+      create table commissioning_records (
+        capability text not null, kind text not null check (kind in ('prerequisite','approval')), ref text not null,
+        at integer not null, by text not null, primary key (capability, kind, ref)
+      ) strict;
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

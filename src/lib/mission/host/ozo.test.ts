@@ -628,13 +628,13 @@ describe("Ozo private host", () => {
       drop table network_samples; drop table network_reports; drop table network_speed_runs;
       drop table hardware_samples; drop table hardware_hourly; drop table hardware_state; drop table hardware_buckets;
       drop table hardware_epochs; drop table hardware_events; drop table hardware_meta;
-      drop table resilience_gates; drop table resilience_rotations; drop table resilience_incident_events; drop table resilience_incidents; drop table resilience_backups;
+      drop table commissioning_records; drop table resilience_gates; drop table resilience_rotations; drop table resilience_incident_events; drop table resilience_incidents; drop table resilience_backups;
       drop table business_audit; drop table business_integrations; drop table business_workspaces;
       drop table agent_handovers; drop table agent_roles; drop table agent_providers; drop table agent_runs; drop table agent_events; drop table agent_approvals; drop table agent_reservations; drop table agent_task_deps; drop table agent_tasks; drop table agent_budgets; drop table agents; drop table agent_control; drop table agent_gates;
       drop table ai_runtimes; drop table ai_gates; drop table ai_snapshots; drop table ai_events; drop table ai_perf;
-      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql','0008_agents.sql','0009_business.sql','0010_resilience.sql');
+      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql','0008_agents.sql','0009_business.sql','0010_resilience.sql','0011_commissioning.sql');
       delete from schema_migrations where name = '0003_ozo.sql';`);
-      assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql", "0008_agents.sql", "0009_business.sql", "0010_resilience.sql"]);
+      assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql", "0008_agents.sql", "0009_business.sql", "0010_resilience.sql", "0011_commissioning.sql"]);
       assert.deepEqual(applyMigrations(db), []);
       assert.equal(db.prepare("select count(*) as n from users").get()?.n, 1);
       assert.equal(db.prepare("pragma integrity_check").get()?.integrity_check, "ok");
