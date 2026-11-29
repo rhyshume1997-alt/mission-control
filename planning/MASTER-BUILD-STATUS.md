@@ -65,12 +65,18 @@ See the ledger. Evidence is in `docs/LOCAL-AI-V0.6.md`.
 
 ## v0.7: Agent Orchestration (branch `implementation/v0.7-agents`)
 
-Binding specification: `planning/AGENT-ORCHESTRATION-V0.7.md`. Nothing implemented yet.
+Binding specification: `planning/AGENT-ORCHESTRATION-V0.7.md`, including Amendment 1 (business agent library, provider registry, routing, workforce, handovers, operating modes, usage dashboard, evaluation lab, daily briefing).
+
+**Slice 1 done and tested (24 tests):** `src/lib/mission/agents/*` and `docs/AGENT-LIBRARY-V0.7.md`. 30 templates, closed tool catalogue, provider registry, provider-aware routing with override, ten roles, handovers, operating modes, briefing, usage, evaluation.
+
+**Still required before v0.7 can be released:** migration `0008_agents.sql`, host store and router (registry, tasks, queue, scheduler, budgets, retries, timeouts, cancellation, global stop, approvals, audit, restart recovery) following the v0.6 gate, dry-run and audit pattern, a policy engine enforcement point, the control room and library UI replacing `agents-page.tsx`, browser smoke, migration rehearsal from v0.6, review, PR, CI, merge.
+
+**v0.8 dependency:** the read tools in `tools.ts` name the adapters they need (`needs` field). Those adapters belong to v0.8.
 
 ## Remaining roadmap
 
-v0.7 agents, v0.8 business intelligence and integrations, v0.9 resilience, security and recovery, v1.0 release candidate. Each follows the release workflow in the owner's directive. None has been started beyond the v0.7 specification.
+v0.7 remainder, v0.8 business intelligence and integrations, v0.9 resilience, security and recovery, v1.0 release candidate.
 
 ## Exact next action
 
-Implement v0.7 following the specification: shared libs in `src/lib/mission/agents/` (contracts, policy engine, scheduler/queue state machine, budgets, adapters as declared-but-disabled contracts, Ozo recommender reusing `ai/routing.ts`), then host `agents-*.ts` with migration `0008_agents.sql`, then the control-room UI replacing the fixture `agents-page.tsx`, tests (policy bypass, injection, recursion and retry limits, global stop), browser smoke, docs, review, PR, merge.
+Write `0008_agents.sql` and `host/agents-store.ts`: registry, tasks with the legal-transition state machine, queue, budgets, approvals (single use, digest bound, expiring), global stop that persists across restart, and restart recovery of `running` tasks. Reuse `ai-router.ts` for the gate and dry-run pattern. Test policy bypass, injection, recursion depth, retry exhaustion and approval replay.

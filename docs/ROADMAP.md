@@ -10,3 +10,4 @@
 
 The in-app capability register is the list of what each area may do. "Implemented" does not mean a machine is connected.
 - v0.6 Local AI Intelligence: runtime inventory, compatibility estimator, catalogue, routing and Ozo explainer behind independent gates. Software only, see [LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md).
+- v0.7 first slice: business agent library, provider registry, routing, workforce roles, handovers, operating modes, usage, evaluation and daily briefing as tested libraries. See [AGENT-LIBRARY-V0.7.md](AGENT-LIBRARY-V0.7.md). Inactive until commissioned.

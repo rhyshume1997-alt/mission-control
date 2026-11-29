@@ -47,3 +47,26 @@ A central agent registry, task queue, scheduler and control room with a determin
 ## Out of scope
 
 Executing any real agent, Claude Code, Codex, n8n or cloud call. Business integrations (v0.8).
+
+## Amendment 1: business agent library, provider registry, workforce and evaluation
+
+Owner directive adding these requirements. v0.6 is already released, so they are incorporated into **v0.7** (core libraries, registry, routing, workforce, handovers, modes, usage, evaluation, briefing) and **v0.8** (the business integrations that feed the templates). No separate application is created. Everything stays inactive until separately commissioned. No unsolicited messages, external actions, private account access or real spending.
+
+| ID | Requirement |
+| --- | --- |
+| B1 | **Template library**: 30 templates in five groups (business development 7, software development 7, Build AI Here 6, RDH Coaching 4, infrastructure 6). Each defines objective, input requirements, output contract, permitted tools, preferred model capabilities, schedule, resource budget and approval requirements. All are `inactive` until commissioned. A validator enforces the invariants for every template. |
+| B2 | **Closed tool catalogue**. Templates may use only catalogued tools, each declared `read` or `draft`. No tool can send, post, push, deploy, pay, run a shell or write outside an isolated workspace. |
+| B3 | **RDH client protection**: RDH templates carry a client-confidentiality class, are restricted to local providers where client data is present, and exclude personal health information. A deterministic input screen blocks health information from general-purpose agent workflows. It is a heuristic with documented limits, so the structural control (no tool that supplies health data) is primary. |
+| B4 | **Provider registry** for local and cloud providers: models, capabilities, context limits, status, authentication method, cost where available, usage where available, tool and vision support, coding capability, performance history and a data-privacy class. Subscription access is modelled separately from metered API access, and a subscription is never assumed to grant API access or unlimited use. Usage and prices are manual entries and are never invented. Where no official integration exists the provider is `manual_handover`. |
+| B5 | **Local models are discovered, not hardcoded**: any model reported by an authorised runtime (v0.6) becomes a registry entry. Capabilities come from the catalogue when it matches, otherwise they are `unknown`. |
+| B6 | **Provider-aware routing**: deterministic, considers complexity, capabilities, privacy, latency, free VRAM (v0.6 estimator), operating mode, allowances and potential cost. Defaults to local for routine work, escalates when local cannot meet the requirement, never marks a chargeable request as startable without an approved budget, and exposes every alternative so the owner can override any recommendation. A routing recommendation never starts work. |
+| B7 | **Workforce roles**: ten configurable roles (chief operating officer, software architect, software developer, security reviewer, research analyst, creative director, automation engineer, business development researcher, quality assurance engineer, content assistant). A role names capability requirements and preferred and alternative models, not a fixed provider, plus tools, budgets and approvals. Different roles may resolve to different models. |
+| B8 | **Cross-provider handovers** (ChatGPT, Codex, Claude Code, Gemini tools, local agents) with objective, context, repository, branch, commit, files, decisions, completed and outstanding work, acceptance criteria, security boundaries and the exact next action. A complete copyable prompt is generated. Secrets are refused or redacted. A returned report is attached to the task as untrusted, digested, bounded evidence. GitHub stays the source of truth for software. |
+| B9 | **Operating modes**: gaming, editing, AI development, overnight automation, balanced and maintenance, each defining permitted workloads, concurrency, a VRAM reservation and scheduling windows. Admission is advisory and an admission result can never contain a process kill, operating-system change or GPU configuration change. |
+| B10 | **Usage and value dashboard** that keeps measured, manually entered and estimated figures separate, never zero-fills an unknown cost, and never invents subscription usage or savings. |
+| B11 | **Evaluation laboratory**: identical tasks compared across models on correctness, test pass rate, time, tokens, memory, tool-call reliability, human corrections and cost. Results adjust routing only when the evidence is sufficient. Physical benchmarks and chargeable evaluations require explicit approval. |
+| B12 | **Daily briefing** composed deterministically from evidence: opportunities, completed tasks, failed automations, infrastructure problems, deadlines and decisions awaiting the owner. Stale evidence is labelled and not counted as current. Fixtures demonstrate the workflow end to end. |
+
+### Delivery split
+
+This amendment's pure libraries (`src/lib/mission/agents/`) are the first v0.7 slice. Persistence (migration 0008), the control room, scheduler and policy-engine runtime, business adapters (v0.8) and the UI remain required before v0.7 is released.
