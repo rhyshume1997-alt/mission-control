@@ -209,6 +209,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       }
       const cancel = /^tasks\/(t-[a-z0-9-]{1,40})\/cancel$/.exec(route);
       if (cancel && m === "POST") { store.cancel(user, cancel[1]!); return json({ ok: true }); }
+      const requeue = /^tasks\/(t-[a-z0-9-]{1,40})\/requeue$/.exec(route);
+      if (requeue && m === "POST") { store.requeue(user, requeue[1]!); return json({ ok: true }); }
       if (route === "dispatch" && m === "POST") {
         writeAudit(db, user.email, "Agent dispatch requested", "operator");
         return json(await dispatch());

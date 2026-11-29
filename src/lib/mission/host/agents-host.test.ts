@@ -291,3 +291,21 @@ it("task bodies are validated, bounded and cannot smuggle policy", async () => {
     assert.equal(JSON.stringify((await f.state()).agents[0].policy).includes("shell_exec"), false);
   } finally { f.close(); }
 });
+
+it("a blocked task can be returned to the queue by the owner once its budget is approved, and not before it is rechecked", async () => {
+  const f = await fixture();
+  try {
+    await f.open();
+    await f.call("agents/agents", "POST", { id: "bd-one", templateId: "website-prospect-researcher", name: "BD one" });
+    const t = await f.json(await f.task());
+    await f.call("agents/dispatch", "POST", {});
+    assert.equal((await f.state()).tasks[0].state, "blocked");
+    assert.equal((await f.call(`agents/tasks/${t.id}/requeue`, "POST", {})).status, 200);
+    await f.call("agents/dispatch", "POST", {});
+    assert.equal((await f.state()).tasks[0].state, "blocked", "still no budget, so it is blocked again, nothing spent");
+    await f.call("agents/budgets", "PUT", { id: "main", dimension: "tokens", limit: 5000 });
+    await f.call(`agents/tasks/${t.id}/requeue`, "POST", {});
+    assert.deepEqual((await f.json(await f.call("agents/dispatch", "POST", {}))).ran.map((r: any) => r.outcome), ["succeeded"]);
+    assert.equal((await f.call(`agents/tasks/${t.id}/requeue`, "POST", {})).status, 409, "only blocked tasks");
+  } finally { f.close(); }
+});

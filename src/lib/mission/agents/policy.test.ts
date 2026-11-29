@@ -123,3 +123,17 @@ it("dependencies must be acyclic, bounded and distinct", () => {
   const chain = new Map(Array.from({ length: 10 }, (_, i) => [`n${i}`, [`n${i + 1}`]] as [string, string[]]));
   assert.match(dependencyViolations("z", ["n0"], chain).join(), /deeper than 6/);
 });
+
+it("Ozo agent recommendations cite evidence, are advisory, and say nothing when there is nothing to say", async () => {
+  const { agentRecommendations } = await import("./recommendations.ts");
+  const base = { now: 1e12, gates: { register: true, schedule: true, execute: true }, stopEngaged: false, mode: "balanced", tasks: [], runs: [], budgets: [], approvals: [], agents: [{ id: "a", status: "active" }] };
+  assert.deepEqual(agentRecommendations(base), []);
+  const recs = agentRecommendations({
+    ...base, stopEngaged: true, mode: "gaming",
+    tasks: [{ id: "t1", title: "Lead run", state: "blocked", note: "Budget exhausted or not approved: tokens.", createdAt: 1e12 - 1000 }, { id: "t2", title: "Queued", state: "queued", note: "", createdAt: 1 }, { id: "t3", title: "Old failure", state: "failed", note: "boom", createdAt: 1 }],
+    runs: [{ id: "r1", review: "pending", finishedAt: 1 }], approvals: [{ id: "ap1", state: "pending", action: "send_message" }], budgets: [{ id: "main", dimension: "tokens", limit: 100, remaining: 5 }],
+  });
+  assert.deepEqual(recs.map((r) => r.id), ["stop", "approvals", "review", "budget", "budget-low"]);
+  for (const r of recs) { assert.equal(r.advisory, true); assert.ok(r.evidence.length > 0, r.id); }
+  assert.equal(agentRecommendations({ ...base, agents: [] })[0]?.id, "no-agents");
+});

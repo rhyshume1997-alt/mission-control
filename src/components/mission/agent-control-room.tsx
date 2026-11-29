@@ -175,6 +175,7 @@ function ControlRoom({ state, act, busy }: { state: AgentsState; act: Act; busy:
                 <p className="text-xs text-subtle">Priority {t.priority} · attempt {t.attempt} of {t.maxAttempts} · route {t.route.providerId}/{t.route.modelId}{t.dependsOn.length ? ` · after ${t.dependsOn.length}` : ""}</p>
                 {t.note ? <p className="break-words text-xs text-muted">{t.note}</p> : null}
                 <div className="mt-1 flex gap-2">
+                  {t.state === "blocked" ? <Button disabled={busy} onClick={() => void act("Task returned to the queue.", `tasks/${t.id}/requeue`, "POST", {})}>Return to queue</Button> : null}
                   {["queued", "blocked", "awaiting_approval", "running"].includes(t.state) ? <Button disabled={busy} onClick={() => void act("Task cancelled.", `tasks/${t.id}/cancel`, "POST", {})}>Cancel</Button> : null}
                 </div>
               </li>

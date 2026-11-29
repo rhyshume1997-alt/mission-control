@@ -223,6 +223,15 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         return requireTask(id);
       });
     },
+    /** The owner returns a blocked task to the queue, for example after approving a budget. It is rechecked at dispatch. */
+    requeue(user: SessionUser, id: string) {
+      tx(() => {
+        const t = requireTask(id);
+        if (t.state !== "blocked") fail(409, "not_blocked");
+        setState(t, "queued", "Returned to the queue by the owner.");
+        writeAudit(db, user.email, "Agent task requeued", id);
+      });
+    },
     cancel(user: SessionUser, id: string, reason = "Cancelled by owner.") {
       return tx(() => {
         const t = requireTask(id);

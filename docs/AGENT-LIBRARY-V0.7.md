@@ -90,6 +90,28 @@ Generated from the template data. Every template is inactive until commissioned.
 - **Briefing and usage.** Evidence older than 36 hours is shown as stale and not counted. A source that is not connected is "unavailable", never an all-clear. Unknown costs are never zero, and no saving or value is shown unless the owner entered it.
 - **Evaluation.** Only tasks every compared model attempted count. A model needs at least three runs before it can influence routing, adjustments are bounded to plus or minus ten and relative to the group, and speed and cost are not in the quality score. Chargeable evaluations and physical benchmarks return `needsApproval` and start nothing.
 
-## Not done yet
+## Orchestration runtime (migration 0008)
 
-Migration 0008 and persistence, the scheduler, queue, retries, timeouts, cancellation and global stop runtime, the policy-engine enforcement point, approvals storage, execution adapters (all declared, none implemented), the control room and library UI, daily briefing delivery, the v0.8 adapters that feed the tools, and the usage and evaluation dashboards. Commissioning of every provider and template is a separate owner decision.
+Everything below is off by default. Registering agents, scheduling tasks and running tasks are three independent gates, all closed on a fresh database. A host live flag (`MC_AGENTS_LIVE`, default off, forced off in preview and simulation) is required before any non-fixture adapter could run, and none is implemented in this release.
+
+- **Registry.** An agent is created from a template and receives exactly the read and draft tools the template names. Its policy grants no actions, destinations or delegation. It can be paused or retired; a retired agent cannot return.
+- **Queue and scheduler.** Persistent tasks with priority, run-after time, dependencies (acyclic, at most 8, depth 6), bounded attempts (hard ceiling 5), exponential backoff and a deadline. A daily or weekly template creates at most one task per slot and only with the schedule gate open.
+- **Concurrency.** Two tasks in total and one per agent may run at once.
+- **Budgets.** Tokens, API spend (micro-dollars) and runtime seconds. A dispatch reserves the requested amount inside one immediate transaction using a guarded update, so two tasks cannot spend the same remaining budget. A table constraint (`reserved + spent <= limit`) refuses an over-commit even if application code were bypassed. A task whose budget is missing or exhausted is blocked, never started. Completion settles actual use and returns the rest. A failed, timed-out, cancelled or interrupted run is charged in full because its use is unknown. Limits cannot be lowered below committed amounts.
+- **Cost measurements.** API charge, local electricity and local hardware use are separate columns. Unmeasured is null, not zero. The fixture adapter records an API charge of zero and states that no model was called.
+- **Dispatch-time revalidation.** A stored recommendation is evidence only. At dispatch the host re-evaluates the agent's policy for every template tool, the operating mode and window, adapter availability and, for any real adapter, the full route against current evidence (unverified providers, stale hardware, unknown context or fit all block). Anything unresolved blocks the task; a mode restriction only defers it.
+- **Approvals.** Single use, bound to task, action and attempt, expiring after 15 minutes. A replay finds the grant already used. A denial cancels the task.
+- **Global stop.** Persisted. Engaging it cancels every unfinished task, charges running work conservatively and blocks claims until released. Releasing it restarts nothing. It survives a host restart.
+- **Restart recovery.** On start, work recorded as running is failed with a note, charged conservatively and retried only within its bounds (or cancelled if stop is engaged). Recovery is idempotent.
+- **Timeouts and cancellation.** Expiry is evaluated against recorded start times. A task cancelled while an adapter is running is not completed afterwards.
+- **Audit.** Every owner action and refusal is written to the audit log. Every task state change is an event.
+- **Adapters.** `fixture` (offline, deterministic, labelled) is the only executable adapter. `ollama`, `claude_code`, `codex`, `n8n` and `generic_http` are declared interfaces that return a plan and refuse to execute.
+- **Interface.** The Agents page is now a control room: gates, operating mode, global stop, task creation with the template's tools and permissions and a model recommendation, queue, approvals, output review, budgets, the 30-template library, providers and role preferences, copyable handovers, usage and the evaluation laboratory. Ozo shows advisory recommendations derived from recorded state, each citing its evidence.
+
+### Owner workflows covered by tests with isolated fixtures
+
+Register an independently installed Ollama runtime (appears as a provider); add ChatGPT, Claude and Gemini as manual-handover providers and set preferred roles; create a task from a template; receive a recommendation (advice, no authorisation); review required tools and permissions; generate a copyable handover and attach a returned report as untrusted evidence; review outputs; compare model performance; cancel queued work; switch between gaming, editing and overnight modes.
+
+## Not done in this release
+
+Real execution adapters, live provider calls, daily briefing delivery, adapters that feed the data tools (v0.8), hardware-derived memory evidence for server-side dispatch of local models (absent evidence fails closed, so local models cannot be auto-started), and commissioning of any provider or template. Those need separate owner approval.
