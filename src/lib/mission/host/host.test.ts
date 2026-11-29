@@ -372,14 +372,19 @@ describe("deployment safeguards", () => {
       "select count(*) as n from sqlite_schema where (name like 'ai\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_ai\\_%' escape '\\') and rootpage>0",
     ).get()?.n);
     assert.equal(emptyAiRoots, 10);
-    // Ten more schema definitions push sqlite_schema onto a second page. That is a one-time fixed cost of the
+    // More schema definitions push sqlite_schema onto further pages. That is a one-time fixed cost of the
     // module, not telemetry growth, so it is accounted for here rather than loosening the churn bound.
-    const schemaSpill = 1;
+    // Agent orchestration adds 13 tables, 3 indexes and their autoindexes, again inactive here.
+    const emptyAgentRoots = Number(host.db.prepare(
+      "select count(*) as n from sqlite_schema where (name like 'agent\\_%' escape '\\' or name='agents' or name like 'sqlite\\_autoindex\\_agent%' escape '\\') and rootpage>0",
+    ).get()?.n);
+    assert.ok(emptyAgentRoots >= 16, String(emptyAgentRoots));
+    const schemaSpill = 2;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
       { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - schemaSpill;
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - schemaSpill;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);
