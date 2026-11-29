@@ -1,4 +1,5 @@
 import { HardwareIntelligence } from "@/components/mission/hardware-intelligence";
+import { LocalAiIntelligence } from "@/components/mission/local-ai-intelligence";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
@@ -189,6 +190,7 @@ export function OzoPage() {
         <NetworkRecommendations key={String(preview)} demo={preview} />
       )}
       <HardwareIntelligence assistant />
+      <LocalAiIntelligence assistant />
       {session.role === "operator" && (
         <OzoWorkspace
           key={session.email}

@@ -9,3 +9,4 @@
 7. **Product.** Modular enough for Build AI Here. Still private by default.
 
 The in-app capability register is the list of what each area may do. "Implemented" does not mean a machine is connected.
+- v0.6 Local AI Intelligence: runtime inventory, compatibility estimator, catalogue, routing and Ozo explainer behind independent gates. Software only, see [LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md).

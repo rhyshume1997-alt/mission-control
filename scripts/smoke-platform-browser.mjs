@@ -205,6 +205,49 @@ try {
   console.log(
     "Hardware desktop, tablet and phone passed, including GPU headroom, laptop fallback and actual isolation.",
   );
+  // v0.6 Local AI: demonstration fixtures, evidence sections, honest unavailability, three viewports.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(origin + "/ai");
+  await page.getByRole("heading", { name: "Local AI intelligence" }).waitFor();
+  await page.getByRole("button", { name: "Actual", exact: true }).click();
+  await page.getByText("No runtime is configured.").first().waitFor();
+  assert.equal(await page.getByText("Demonstration · synthetic runtime and hardware").count(), 0);
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  await page.getByText("Demonstration · synthetic runtime and hardware").waitFor();
+  await page.getByText(/Loaded llama3\.1:8b: 100% GPU/).first().waitFor();
+  const ai = page.locator('[data-testid="local-ai"]');
+  await ai.getByLabel("Local AI question").selectOption("fit");
+  await ai.getByLabel("Model to assess").fill("qwen2.5:14b");
+  await ai.getByText(/estimate with stated assumptions, not a guarantee/).first().waitFor();
+  await ai.getByText("Missing evidence").waitFor();
+  await ai.getByLabel("Local AI question").selectOption("route");
+  await ai.getByLabel("Task type").selectOption("coding");
+  await ai.getByText(/qwen2\.5-coder:7b ranks first/).waitFor();
+  await ai.getByText("Recommendations (nothing has been run)").waitFor();
+  await ai.getByLabel("Local AI question").selectOption("contention");
+  await ai.getByText(/unattributed/).first().waitFor();
+  await page.getByRole("heading", { name: "Model catalogue" }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Runtimes, permission gates and controlled actions" }).count(), 0, "controls are never shown for demonstration data");
+  for (const [name, width, height] of [
+    ["desktop", 1920, 1080],
+    ["tablet", 800, 1280],
+    ["phone", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole("heading", { name: "Model catalogue" }).waitFor();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),
+      false,
+      `Local AI viewport ${name}`,
+    );
+    if (artifact) await page.screenshot({ path: join(artifact, "local-ai-" + name + ".png"), fullPage: true });
+  }
+  await page.getByRole("button", { name: "Actual", exact: true }).click();
+  await page.getByText("No runtime is configured.").first().waitFor();
+  assert.equal(await page.getByText("Demonstration · synthetic runtime and hardware").count(), 0);
+  await page.getByRole("heading", { name: "Runtimes, permission gates and controlled actions" }).waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: /Run inference/ }).isChecked(), false, "gates default closed");
+  console.log("Local AI desktop, tablet and phone passed, with fixtures labelled, evidence sections, closed gates and no demonstration leakage.");
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");

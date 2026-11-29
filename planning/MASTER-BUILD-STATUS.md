@@ -55,10 +55,12 @@ Physical Lenovo memory and CPU validation; Windows sensor validation; RTX 5080 d
 
 ## v0.6 progress (branch `implementation/v0.6-local-ai`)
 
-Done and tested: runtime contracts, Ollama adapter (documented API only), compatibility estimator, model catalogue, routing, Ozo explainer (`src/lib/mission/ai/*`), migration 0007, private transport, store, router with three independent gates and dry-run (`src/lib/mission/host/ai-*.ts`). Tests: `ai/ai.test.ts` (14) and `host/ai.test.ts` (12).
+Implemented and locally validated: library, host, UI, docs (`docs/LOCAL-AI-V0.6.md`), browser smoke, migration rehearsal from v0.5, bench. Local CI equivalent green: template 256, mission 144, collectors 73, typecheck, lint, audit, build, production smoke, browser smoke.
 
-Remaining for v0.6: UI (AI page panels and Ozo evidence panel), browser smoke for desktop, tablet and phone, release documentation (`docs/LOCAL-AI-V0.6.md`, roadmap), self review, CI, merge.
+Findings fixed on the way: a pre-existing phone overflow on the AI Models page; legacy contradictory fixture panels removed.
+
+Self-review result: no material findings. SSRF, path, command-injection, data-leak and gate-bypass behaviours are each pinned by a test.
 
 ## Exact next action
 
-Build `src/components/mission/local-ai-intelligence.tsx`, embed it in `ai-page.tsx` and `ozo.tsx`, add its smoke check to `scripts/smoke-platform-browser.mjs`, then write docs and open the draft PR.
+Open the draft PR for v0.6, wait for the seven checks, verify no review findings, mark ready, squash merge with the head SHA pinned, verify the merged tree equals the head tree and main CI, then record the merge in the ledger. Tag `v0.6.0` cannot be pushed from this session (see Blockers). Then begin v0.7 Agent Orchestration: write `planning/AGENT-ORCHESTRATION-V0.7.md` first.
