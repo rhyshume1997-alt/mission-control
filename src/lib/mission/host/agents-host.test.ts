@@ -40,7 +40,7 @@ it("everything is off by default and invisible to viewers, anonymous callers and
   try {
     const s = await f.state();
     assert.deepEqual(s.gates, { register: false, schedule: false, execute: false });
-    assert.deepEqual(s.flags, { live: false });
+    assert.deepEqual(s.flags, { live: false, inferenceLive: false });
     assert.equal(s.control.globalStop.engaged, false);
     assert.equal(s.agents.length, 0);
     assert.equal(s.templates.length, 30);
@@ -130,7 +130,7 @@ it("a recommendation never authorises execution: real adapters stay refused with
     assert.deepEqual(ran.ran, []);
     const after = (await f.state()).tasks.find((x: any) => x.id === t.id);
     assert.equal(after.state, "blocked");
-    assert.match(after.note, /adapter is not enabled in this release/);
+    assert.match(after.note, /host live flag is off/, "local inference needs every live control, and none is on");
     assert.equal((await f.state()).budgets[0].reserved, 0, "nothing was reserved for a refused dispatch");
     const unknown = await f.json(await f.task({ route: { providerId: "chatgpt-app", modelId: "x" } }));
     await f.call("agents/dispatch", "POST", {});

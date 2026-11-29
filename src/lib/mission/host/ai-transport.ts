@@ -24,7 +24,7 @@ export function parseEndpoint(value: string): Endpoint | null {
   return { protocol: `${match[1]}:` as Endpoint["protocol"], host: match[2]!, port };
 }
 
-export type TransportOptions = { timeoutMs?: number; maxBytes?: number };
+export type TransportOptions = { timeoutMs?: number; maxBytes?: number; maxRequestBytes?: number };
 
 /**
  * Production transport for a configured endpoint. Fixed paths only, bounded time and size, JSON only,
@@ -40,7 +40,7 @@ export function createPrivateTransport(endpoint: string, options: TransportOptio
         if (!target || !runtimeAddress(target.host)) return reject(new RuntimeError("not_private"));
         if (!(ollamaPaths as readonly string[]).includes(path)) return reject(new RuntimeError("path_not_allowed"));
         const payload = body === undefined ? undefined : JSON.stringify(body);
-        if (payload !== undefined && payload.length > 16_384) return reject(new RuntimeError("too_large"));
+        if (payload !== undefined && payload.length > (options.maxRequestBytes ?? 16_384)) return reject(new RuntimeError("too_large"));
         const send = target.protocol === "https:" ? httpsRequest : httpRequest;
         let settled = false;
         const finish = (fn: () => void) => {
@@ -103,6 +103,65 @@ export function createPrivateTransport(endpoint: string, options: TransportOptio
           outbound.destroy();
           finish(() => reject(new RuntimeError("timeout")));
         }, timeoutMs);
+        outbound.on("error", () => finish(() => reject(new RuntimeError("unreachable"))));
+        outbound.end(payload);
+      });
+    },
+    stream(method, path, body, onLine, streamOptions = {}) {
+      return new Promise<void>((resolve, reject) => {
+        const target = parseEndpoint(endpoint);
+        if (!target || !runtimeAddress(target.host)) return reject(new RuntimeError("not_private"));
+        if (path !== "/api/chat" && path !== "/api/generate") return reject(new RuntimeError("path_not_allowed"));
+        const payload = JSON.stringify(body);
+        if (payload.length > (options.maxRequestBytes ?? 16_384)) return reject(new RuntimeError("too_large"));
+        if (streamOptions.signal?.aborted) return reject(new RuntimeError("cancelled"));
+        const limit = streamOptions.maxBytes ?? 4 * 1024 * 1024;
+        const maxLines = streamOptions.maxLines ?? 20_000;
+        const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+        let settled = false;
+        let outbound: ReturnType<typeof httpRequest> | null = null;
+        const finish = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(deadline);
+          streamOptions.signal?.removeEventListener("abort", onAbort);
+          fn();
+        };
+        const onAbort = () => { finish(() => reject(new RuntimeError("cancelled"))); outbound?.destroy(); };
+        streamOptions.signal?.addEventListener("abort", onAbort);
+        outbound = send(
+          { host: target.host, port: target.port, method, path, agent: false, headers: { accept: "application/x-ndjson, application/json", "accept-encoding": "identity", "content-type": "application/json", "content-length": Buffer.byteLength(payload) } },
+          (response) => {
+            const status = response.statusCode ?? 0;
+            if (status >= 300 && status < 400) { finish(() => reject(new RuntimeError("refused_redirect"))); return response.destroy(); }
+            const type = String(response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+            const encoding = String(response.headers["content-encoding"] ?? "identity").toLowerCase();
+            if (status !== 200 || encoding !== "identity") { finish(() => reject(new RuntimeError("bad_response"))); return response.destroy(); }
+            if (type !== "application/x-ndjson" && type !== "application/json") { finish(() => reject(new RuntimeError("bad_content_type"))); return response.destroy(); }
+            let received = 0;
+            let lines = 0;
+            let pending = "";
+            const emit = (line: string) => { if (line.trim()) { lines += 1; if (lines > maxLines) throw new RuntimeError("too_large"); onLine(line); } };
+            response.setEncoding("utf8");
+            response.on("data", (chunk: string) => {
+              received += Buffer.byteLength(chunk);
+              if (received > limit) { finish(() => reject(new RuntimeError("too_large"))); return response.destroy(); }
+              pending += chunk;
+              if (pending.length > 1024 * 1024 && !pending.includes("\n")) { finish(() => reject(new RuntimeError("too_large"))); return response.destroy(); }
+              try {
+                let nl = pending.indexOf("\n");
+                while (nl >= 0) { emit(pending.slice(0, nl)); pending = pending.slice(nl + 1); nl = pending.indexOf("\n"); }
+              } catch (error) {
+                finish(() => reject(error instanceof RuntimeError ? error : new RuntimeError("bad_response")));
+                response.destroy();
+              }
+            });
+            response.on("error", () => finish(() => reject(new RuntimeError("unreachable"))));
+            response.on("aborted", () => finish(() => reject(new RuntimeError("unreachable"))));
+            response.on("end", () => finish(() => { try { emit(pending); resolve(); } catch (error) { reject(error instanceof RuntimeError ? error : new RuntimeError("bad_response")); } }));
+          },
+        );
+        const deadline = setTimeout(() => { finish(() => reject(new RuntimeError("timeout"))); outbound?.destroy(); }, streamOptions.timeoutMs ?? timeoutMs);
         outbound.on("error", () => finish(() => reject(new RuntimeError("unreachable"))));
         outbound.end(payload);
       });

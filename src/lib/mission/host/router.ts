@@ -25,6 +25,7 @@ import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
 import { metrics } from "../hardware.ts";
 import { hardwareDemo } from "../hardware-demo.ts";
+import { memoryEvidence } from "../ai/explain.ts";
 import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
@@ -64,7 +65,28 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       transport: config.aiTransport,
       clock: config.now,
     });
-    agents = createAgents(db, { live: config.agentsLive === true && config.platformSimulation !== true && !config.previewSession, clock: config.now });
+    const production = config.platformSimulation !== true && !config.previewSession;
+    agents = createAgents(db, {
+      live: config.agentsLive === true && production,
+      inferenceLive: config.agentsLive === true && config.aiRuntimeLive === true && config.aiActionsLive === true && production,
+      clock: config.now,
+      transport: config.aiTransport,
+      /**
+       * Memory evidence for dispatch: the same-sample VRAM and RAM from a current, authorised hardware observation. If several
+       * devices report VRAM and none is named in MC_AI_HARDWARE_DEVICE, the answer is ambiguous and evidence is withheld.
+       */
+      memory: () => {
+        if (config.agentsMemory) return config.agentsMemory();
+        const now = config.now?.() ?? Date.now();
+        const named = process.env.MC_AI_HARDWARE_DEVICE;
+        const found = hardwareDevices(db, (id) => hardwareAllowed(ctx, id), now, undefined, config.hardwareLimits)
+          .filter((d) => d.state === "current")
+          .map((d) => ({ id: d.id, memory: memoryEvidence(d, now) }))
+          .filter((x) => x.memory !== null && x.memory.vramTotal !== null);
+        const chosen = named ? found.find((x) => x.id === named) : found.length === 1 ? found[0] : undefined;
+        return chosen?.memory ?? null;
+      },
+    });
     business = createBusiness(db, { clock: config.now });
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });

@@ -21,6 +21,8 @@ export type HostConfig = {
   /** Test hook only: a local test double for the runtime transport. */
   /** Non-fixture agent adapters. Default off and never on in preview or simulation. */
   agentsLive?: boolean;
+  /** Test hook only: memory evidence for local-model dispatch. Production derives it from authorised hardware observations. */
+  agentsMemory?: () => import("../ai/estimator.ts").MemoryEvidence | null;
   aiTransport?: (endpoint: string, timeoutMs: number) => import("../ai/ollama.ts").Transport;
 };
 
