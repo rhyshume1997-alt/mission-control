@@ -6,7 +6,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | v1.0 release candidate. Branch `implementation/v1.0-rc`, PR #11. |
+| Current version in progress | None. The roadmap is complete at the v1.0 release candidate (`1d24ab6d77f7ffcb10aa2165198ed691984f09da`). |
 | Branch | `implementation/v1.0-rc` |
 | Stable release on `main` | v0.6 at `c91713fa246ec03a9821121f150b92c04012db65` (squash of PR #7, reviewed head `8b8a66f`) |
 | Last tag present on the remote | `v0.4.0`. **`v0.5.0` and `v0.6.0` are not on the remote** (see Blockers). |
@@ -20,7 +20,7 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 | v0.7 | #8 | `24f429d` | `v0.7.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`1c8eb14`). 217 mission tests. Migration 0008. |
 | v0.8 | #9 | `be81317` | `v0.8.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`014da03`). Migration 0009. No network client in the business module. |
 | v0.9 | #10 | `11167b4` | `v0.9.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`5e37f6b`). Migration 0010. |
-| v1.0 RC | #11 | | `v1.0.0-rc1` blocked | Capability register, commissioning centre, readiness, tablet controls, accessibility audit, install packages, manual. PR, CI, merge pending. |
+| v1.0 RC | #11 | `1d24ab6` | `v1.0.0-rc1` blocked | Merged. Merged tree equals reviewed head tree (`4007b94`). 252 mission tests, 73 collector tests, CI 7/7. Migration 0011. |
 
 ## Blockers needing the owner
 
@@ -99,4 +99,4 @@ The roadmap is complete. After PR #11 merges: verify tree and main CI, record th
 
 ## Tag commands (blocked by egress policy, record only)
 
-`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`, v0.8.0 at `be813179c674f32a087aeed88f1dfb48bc79de83`, v0.9.0 at `11167b42d2c0bda2b6a9100a418efcd53c1b2083`; for v1.0.0-rc1 use the PR #11 merge commit recorded in the ledger).
+`git tag -a v0.7.0 24f429dc5021e049cddd2e30abc084049c624813 -m "Mission Control v0.7.0" && git push origin v0.7.0` (same form for v0.5.0 at `931ffd4`, v0.6.0 at `c91713f`, v0.8.0 at `be813179c674f32a087aeed88f1dfb48bc79de83`, v0.9.0 at `11167b42d2c0bda2b6a9100a418efcd53c1b2083`; v1.0.0-rc1 at `1d24ab6d77f7ffcb10aa2165198ed691984f09da`).
