@@ -21,7 +21,7 @@ const GH = { accept: "application/vnd.github+json", "x-github-api-version": "202
 
 export const github: LiveAdapter = {
   id: "github", label: "GitHub", hosts: ["api.github.com"], secret: "token", limits: { requests: 20 },
-  scopeFor: (id) => (id.startsWith("repo") ? "repository_metadata_read" : id.startsWith("pulls") ? "pull_requests_read" : "checks_read"),
+  scopeFor: (id) => (id.startsWith("repo") || id.startsWith("contents") ? "repository_metadata_read" : id.startsWith("pulls") ? "pull_requests_read" : "checks_read"),
   permissions: ["Fine-grained token, read-only: Metadata, Pull requests, Checks, Actions", "Limited to the repositories you list"],
   config: z.strictObject({ repositories: z.array(repo).min(1).max(5) }),
   plan: (c) => (c.repositories as string[]).flatMap((r, i) => [
@@ -170,8 +170,17 @@ export const microsoft: LiveAdapter = {
   },
 };
 
+export const publicWeb: LiveAdapter = {
+  id: "public_web", label: "Public web pages", hosts: [], secret: "none", limits: { requests: 15 },
+  scopeFor: () => "public_pages_read",
+  permissions: ["No credential. Read-only GET of public pages on the hostnames you list, for audits and research"],
+  config: z.strictObject({ hosts: z.array(z.string().regex(/^(?=.{4,200}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/)).min(1).max(20) }),
+  plan: () => [],
+  normalize: () => ({ rows: {}, notes: [] }),
+};
+
 /** In the owner's priority order. */
-export const liveAdapters: readonly LiveAdapter[] = [github, vercel, uptime, n8n, supabase, google, microsoft];
+export const liveAdapters: readonly LiveAdapter[] = [github, vercel, uptime, n8n, supabase, google, microsoft, publicWeb];
 export const liveById = new Map(liveAdapters.map((a) => [a.id, a]));
 export const hostOf = host;
 export type { InterfaceKind };

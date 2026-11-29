@@ -26,7 +26,7 @@ it("six workspaces exist, every integration is disabled, and nothing is visible 
     const s = await f.json(await f.call("business/state"));
     assert.deepEqual(s.workspaces.map((w: any) => w.id).sort(), ["build-ai-here", "clients", "jnr", "marpet", "rdh", "tolra"]);
     assert.ok(s.workspaces.every((w: any) => w.integrations.every((i: any) => i.enabled === false)));
-    assert.equal(s.adapters.length, 11);
+    assert.equal(s.adapters.length, 12);
     assert.match(s.network, /Fixture feeds never contact anything/);
     const data = await f.json(await f.call("business/workspaces/rdh/data"));
     assert.deepEqual(data.feeds, {}, "nothing is shown until an integration is enabled");

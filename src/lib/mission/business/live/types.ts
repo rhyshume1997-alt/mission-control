@@ -14,6 +14,8 @@ export type RequestSpec = {
   rule: "vendor" | "owner_service" | "public_site";
   /** For the uptime check: read at most this many bytes and measure timing and the certificate. */
   probe?: boolean;
+  /** Read an HTML or text page (up to 512 KB) and return its body, status and a few headers. Redirects are reported, never followed by the client. */
+  page?: boolean;
 };
 export type Result = { ok: true; status: number; json: unknown; ms: number; sslDaysLeft?: number | null } | { ok: false; status: number | null; code: string; ms: number };
 export type Results = Record<string, Result>;

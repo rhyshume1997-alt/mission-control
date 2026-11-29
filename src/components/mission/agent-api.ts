@@ -3,7 +3,7 @@ import type { Policy } from "@/lib/mission/agents/policy";
 import type { RouteResult } from "@/lib/mission/agents/model-routing";
 import type { TaskState } from "@/lib/mission/agents/task-state";
 
-export type AgentTask = { id: string; agentId: string; title: string; input: string; kind: string; priority: number; state: TaskState; note: string; attempt: number; maxAttempts: number; timeoutMs: number; budgetId: string; budgetRequest: Record<string, number>; route: { providerId: string; modelId: string }; dependsOn: string[]; createdAt: number };
+export type AgentTask = { params?: Record<string, unknown>; id: string; agentId: string; title: string; input: string; kind: string; priority: number; state: TaskState; note: string; attempt: number; maxAttempts: number; timeoutMs: number; budgetId: string; budgetRequest: Record<string, number>; route: { providerId: string; modelId: string }; dependsOn: string[]; createdAt: number };
 export type AgentRun = { id: string; taskId: string; attempt: number; providerId: string; modelId: string; locality: string; startedAt: number; finishedAt: number; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; review: "pending" | "accepted" | "rejected"; reviewNote: string; humanCorrections: number };
 export type AgentTemplateView = { id: string; name: string; category: string; objective: string; tools: string[]; approvals: string[]; dataClass: string; providerScope: string; schedule: { kind: string; at?: string; weekday?: number }; budget: { maxWallSeconds: number; maxTokens: number; maxToolCalls: number }; output: { format: string; fields: string[] }; inputs: { name: string; description: string; required: boolean }[]; model: { capability: string; minLevel: number } };
 export type AgentsState = {
@@ -19,6 +19,8 @@ export type AgentsState = {
   budgets: { id: string; dimension: string; limit: number; reserved: number; spent: number; remaining: number }[];
   approvals: { id: string; taskId: string; action: string; state: string; expiresAt: number }[];
   runs: AgentRun[];
+  actions: { id: string; runId: string; priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string; state: "proposed" | "accepted" | "dismissed" | "done"; note: string }[];
+  workflows: Record<string, { id: string; help: string }>;
   events: { at: number; taskId: string; kind: string; detail: string }[];
   providers: Provider[];
   roles: Record<string, { primary: { providerId: string; modelId: string } | null; alternatives: { providerId: string; modelId: string }[] }>;

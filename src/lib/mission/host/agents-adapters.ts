@@ -4,7 +4,7 @@ import type { TaskRow } from "./agents-store.ts";
  * Execution adapter interfaces. Only the fixture adapter can run anything: it is deterministic, offline and free.
  * Every other adapter is a declared interface that returns a dry-run plan and refuses to execute in this release.
  */
-export const adapterKinds = ["fixture", "ollama", "claude_code", "codex", "n8n", "generic_http"] as const;
+export const adapterKinds = ["fixture", "workflow", "ollama", "claude_code", "codex", "n8n", "generic_http"] as const;
 export type AdapterKind = (typeof adapterKinds)[number];
 
 export type AdapterResult = { tokens: number; apiUsdMicro: number; output: string; costBasis: string };
@@ -39,8 +39,15 @@ const fixture: Adapter = {
   },
 };
 
+/** Deterministic workflows (audits, research, monitoring). The host runs them; this entry only declares the adapter. */
+const workflow: Adapter = {
+  kind: "workflow", label: "Deterministic workflow (evidence-based, no model)", executable: true,
+  plan: (task) => ({ summary: `Gather the approved evidence for "${task.title.slice(0, 60)}" and produce a cited report with proposed actions. Nothing is written anywhere.`, sends: ["read-only requests to hosts and repositories you approved, if the workflow needs them"] }),
+  execute: async () => { throw new Error("handled_by_host"); },
+};
 export const adapters: Record<AdapterKind, Adapter> = {
   fixture,
+  workflow,
   ollama: declared("ollama", "Local Ollama runtime", ["a generate request to the configured private runtime endpoint"]),
   claude_code: declared("claude_code", "Claude Code (official CLI)", ["a prompt to the official command-line client the owner has installed"]),
   codex: declared("codex", "Codex (official CLI)", ["a prompt to the official command-line client the owner has installed"]),
@@ -50,6 +57,7 @@ export const adapters: Record<AdapterKind, Adapter> = {
 /** The adapter a provider id maps to. Unknown providers have no adapter and cannot run. */
 export function adapterFor(providerId: string): Adapter | null {
   if (providerId === "fixture") return adapters.fixture;
+  if (providerId === "workflow") return adapters.workflow;
   if (providerId.startsWith("local-")) return adapters.ollama;
   return null;
 }

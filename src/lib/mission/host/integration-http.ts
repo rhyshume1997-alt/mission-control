@@ -104,6 +104,22 @@ export function createFetcher(options: FetchOptions): Fetcher {
         response.on("error", () => finish({ ok: false, status, code: "unreachable", ms: elapsed() }));
         return;
       }
+      if (spec.page) {
+        const headers: Record<string, string> = {};
+        for (const k of ["location", "strict-transport-security", "x-content-type-options", "content-security-policy", "x-frame-options", "server", "content-type", "last-modified"]) { const v = response.headers[k]; if (typeof v === "string") headers[k] = v.slice(0, 300); }
+        const type = (headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+        if (status >= 300 && status < 400) { finish({ ok: true, status, json: { headers, body: "", truncated: false }, ms: elapsed(), sslDaysLeft: ssl }); return response.destroy(); }
+        if (status !== 200 && status < 400) { finish({ ok: true, status, json: { headers, body: "", truncated: false }, ms: elapsed(), sslDaysLeft: ssl }); return response.destroy(); }
+        if (status >= 400) { finish({ ok: true, status, json: { headers, body: "", truncated: false }, ms: elapsed(), sslDaysLeft: ssl }); return response.destroy(); }
+        if (!["text/html", "application/xhtml+xml", "text/plain", "application/json", "text/markdown"].includes(type)) { finish({ ok: false, status, code: "bad_content_type", ms: elapsed() }); return response.destroy(); }
+        const parts: Buffer[] = [];
+        let size = 0;
+        let cut = false;
+        response.on("data", (c: Buffer) => { if (size >= 512 * 1024) { cut = true; return; } parts.push(c); size += c.length; if (size > 512 * 1024) cut = true; });
+        response.on("error", () => finish({ ok: false, status, code: "unreachable", ms: elapsed() }));
+        response.on("end", () => finish({ ok: true, status, json: { headers, body: Buffer.concat(parts).toString("utf8").slice(0, 512 * 1024), truncated: cut }, ms: elapsed(), sslDaysLeft: ssl }));
+        return;
+      }
       if (status >= 300 && status < 400) { finish({ ok: false, status, code: "refused_redirect", ms: elapsed() }); return response.destroy(); }
       const type = String(response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
       const encoding = String(response.headers["content-encoding"] ?? "identity").toLowerCase();

@@ -46,6 +46,8 @@ export const taskInput = z.strictObject({
   budget: budgetRequest,
   /** The recommendation this task was created from. It is evidence only, never authorisation. */
   route: z.strictObject({ providerId: z.string().max(60), modelId: z.string().max(120) }),
+  /** Workflow parameters (sites, repository, workspace). Validated against the workflow before they reach here. */
+  params: z.record(z.string(), z.unknown()).default({}),
 });
 export type TaskInput = z.infer<typeof taskInput>;
 export const registerInput = z.strictObject({ id: z.string().regex(/^[a-z0-9][a-z0-9-]{2,39}$/), templateId: z.string().max(60), name: z.string().min(3).max(60) });
@@ -53,7 +55,7 @@ export const registerInput = z.strictObject({ id: z.string().regex(/^[a-z0-9][a-
 export type TaskRow = {
   id: string; agentId: string; title: string; input: string; kind: string; priority: number; state: TaskState; note: string;
   attempt: number; maxAttempts: number; baseDelayMs: number; timeoutMs: number; runAfter: number; budgetId: string;
-  budgetRequest: BudgetRequest; route: { providerId: string; modelId: string }; startedAt: number | null; finishedAt: number | null; createdAt: number; dependsOn: string[];
+  budgetRequest: BudgetRequest; route: { providerId: string; modelId: string }; params: Record<string, unknown>; startedAt: number | null; finishedAt: number | null; createdAt: number; dependsOn: string[];
 };
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -79,7 +81,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     id: String(r.id), agentId: String(r.agent_id), title: String(r.title), input: String(r.input), kind: String(r.kind), priority: Number(r.priority),
     state: String(r.state) as TaskState, note: String(r.state_note), attempt: Number(r.attempt), maxAttempts: Number(r.max_attempts),
     baseDelayMs: Number(r.base_delay_ms), timeoutMs: Number(r.timeout_ms), runAfter: Number(r.run_after), budgetId: String(r.budget_id),
-    budgetRequest: JSON.parse(String(r.budget_request)), route: JSON.parse(String(r.route)),
+    budgetRequest: JSON.parse(String(r.budget_request)), route: JSON.parse(String(r.route)), params: JSON.parse(String(r.params ?? "{}")),
     startedAt: r.started_at == null ? null : Number(r.started_at), finishedAt: r.finished_at == null ? null : Number(r.finished_at), createdAt: Number(r.created_at),
     dependsOn: db.prepare("select depends_on from agent_task_deps where task_id=? order by depends_on").all(String(r.id)).map((d) => String(d.depends_on)),
   });
@@ -213,9 +215,9 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         for (const dep of input.dependsOn) if (!task(dep)) violations.push(`unknown dependency ${dep}`);
         if (violations.length) fail(400, `dependency: ${violations[0]}`);
         const template = templateById.get(String(agent.template_id)) ?? fail(409, "template_missing");
-        db.prepare("insert into agent_tasks(id,agent_id,title,input,kind,priority,state,max_attempts,base_delay_ms,timeout_ms,run_after,budget_id,budget_request,route,created_at,created_by) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
+        db.prepare("insert into agent_tasks(id,agent_id,title,input,kind,priority,state,max_attempts,base_delay_ms,timeout_ms,run_after,budget_id,budget_request,route,params,created_at,created_by) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
           id, input.agentId, untrustedText(input.title).slice(0, agentLimits.titleChars), untrustedText(input.input, agentLimits.inputChars), template.model.capability, input.priority, "queued", input.maxAttempts, input.baseDelayMs,
-          input.timeoutMs, input.runAfter ?? clock(), input.budgetId, JSON.stringify(input.budget), JSON.stringify(input.route), clock(), user.email,
+          input.timeoutMs, input.runAfter ?? clock(), input.budgetId, JSON.stringify(input.budget), JSON.stringify(input.route), JSON.stringify(input.params).slice(0, 4000), clock(), user.email,
         );
         for (const dep of input.dependsOn) db.prepare("insert into agent_task_deps values (?,?)").run(id, dep);
         event(id, "created", `priority ${input.priority}; ${input.dependsOn.length} dependencies`);
@@ -290,7 +292,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     },
     heartbeat: (id: string) => db.prepare("update agent_tasks set lease_until=? where id=? and state='running'").run(clock() + agentLimits.leaseMs, id),
 
-    complete(id: string, run: { providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null }) {
+    complete(id: string, run: { providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null; actions?: { priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string }[] }) {
       return tx(() => {
         const t = requireTask(id);
         if (t.state !== "running") fail(409, "not_running");
@@ -302,6 +304,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           runId, id, t.attempt, run.providerId, run.modelId, run.locality, t.startedAt ?? now, now, "succeeded", run.tokens, run.apiUsdMicro, run.electricityUsdMicro, run.hardwareUsdMicro, run.energyWhMilli, run.localSeconds, run.costBasis.slice(0, 120), untrustedText(run.output).slice(0, agentLimits.outputChars), run.evalSet ?? null,
         );
         db.prepare("delete from agent_runs where id in (select id from agent_runs order by started_at desc limit -1 offset ?)").run(agentLimits.runs);
+        (run.actions ?? []).slice(0, 30).forEach((a, i) => db.prepare("insert into agent_actions(id,run_id,seq,priority,title,detail,evidence,effort,state,note,updated_at) values (?,?,?,?,?,?,?,?,'proposed','',?)").run(`ac-${randomUUID().replaceAll("-", "").slice(0, 12)}`, runId, i, a.priority, untrustedText(a.title).slice(0, 200), untrustedText(a.detail).slice(0, 500), untrustedText(a.evidence).slice(0, 300), a.effort.slice(0, 12), now));
         setState(t, "succeeded", "Completed. Output awaits review.", { finished: now });
         return runId;
       });
@@ -386,6 +389,12 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       electricityUsdMicro: r.electricity_usd_micro as number | null, hardwareUsdMicro: r.hardware_usd_micro as number | null, energyWhMilli: r.energy_wh_milli as number | null, localSeconds: r.local_seconds as number | null,
       costBasis: String(r.cost_basis), output: String(r.output), review: String(r.review) as "pending" | "accepted" | "rejected", reviewNote: String(r.review_note), humanCorrections: Number(r.human_corrections), evalSet: r.eval_set as string | null,
     })),
+    actions: (runId?: string) => db.prepare(`select * from agent_actions ${runId ? "where run_id=?" : ""} order by run_id desc, seq limit 500`).all(...(runId ? [runId] : [])).map((a) => ({ id: String(a.id), runId: String(a.run_id), priority: Number(a.priority) as 1 | 2 | 3, title: String(a.title), detail: String(a.detail), evidence: String(a.evidence), effort: String(a.effort), state: String(a.state) as "proposed" | "accepted" | "dismissed" | "done", note: String(a.note) })),
+    setAction(user: SessionUser, id: string, state: "accepted" | "dismissed" | "done", note: string) {
+      const res = db.prepare("update agent_actions set state=?, note=?, updated_at=?, updated_by=? where id=?").run(state, untrustedText(note).slice(0, 300), clock(), user.email, id);
+      if (Number(res.changes) !== 1) fail(404, "not_found");
+      writeAudit(db, user.email, "Agent action decided", `${id} ${state}`);
+    },
     review(user: SessionUser, runId: string, verdict: "accepted" | "rejected", note: string, corrections = 0) {
       const res = db.prepare("update agent_runs set review=?, review_note=?, reviewed_by=?, human_corrections=? where id=? and review='pending'").run(verdict, untrustedText(note).slice(0, 300), user.email, Math.max(0, Math.min(99, corrections)), runId);
       if (Number(res.changes) !== 1) fail(409, "not_pending");

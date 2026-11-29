@@ -36,9 +36,9 @@ const cell = (key: string, v: string | number | boolean | null) => (key === "due
 
 const examples: Record<string, string> = {
   github: '{"repositories":["owner/name"]}', vercel: "{}", uptime: '{"sites":["https://example.com"]}', n8n: '{"baseUrl":"https://n8n.example.com"}',
-  supabase: "{}", google_workspace: '{"calendarIds":["primary"],"includeTitles":false}', microsoft_365: '{"includeTitles":false}',
+  public_web: '{"hosts":["example.com"]}', supabase: "{}", google_workspace: '{"calendarIds":["primary"],"includeTitles":false}', microsoft_365: '{"includeTitles":false}',
 };
-const liveOrder = ["github", "vercel", "uptime", "n8n", "supabase", "google_workspace", "microsoft_365"];
+const liveOrder = ["github", "vercel", "uptime", "n8n", "supabase", "google_workspace", "microsoft_365", "public_web"];
 
 function LivePanel({ ws, name, state, busy, act }: { ws: string; name: string; state: State; busy: boolean; act: (text: string, fn: () => Promise<unknown>) => Promise<void> }) {
   const mine = state.workspaces.find((w) => w.id === ws);
@@ -73,7 +73,7 @@ function LivePanel({ ws, name, state, busy, act }: { ws: string; name: string; s
                       <label className="grid min-w-0 gap-1 text-xs">Type {l.confirmation} to approve<input className={field} value={confirm[id] ?? ""} onChange={(e) => setConfirm({ ...confirm, [id]: e.target.value })} aria-label={`${l.label} approval phrase`} /></label>
                       <Button disabled={busy || confirm[id] !== l.confirmation} onClick={() => void act(`${l.label} approved for read-only use.`, () => call(`workspaces/${ws}/live/${id}/approve`, "POST", { confirm: confirm[id] }))}>Approve</Button>
                     </div>
-                  ) : <Button disabled={busy} onClick={() => void act(`${l.label} refreshed.`, () => call(`workspaces/${ws}/live/${id}/refresh`, "POST", {}))}>Refresh now</Button>}
+                  ) : id === "public_web" ? <p className="text-xs text-muted">Read on demand by audit and research workflows, only on the hostnames listed. Nothing is refreshed on a schedule.</p> : <Button disabled={busy} onClick={() => void act(`${l.label} refreshed.`, () => call(`workspaces/${ws}/live/${id}/refresh`, "POST", {}))}>Refresh now</Button>}
                   <Button variant="ghost" disabled={busy} onClick={() => void act(`${l.label} disconnected and its stored snapshots removed.`, () => call(`workspaces/${ws}/live/${id}/disconnect`, "POST", {}))}>Disconnect</Button>
                 </div>
               )}
