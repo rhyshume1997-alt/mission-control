@@ -4,6 +4,8 @@ import { writeAudit, type SessionUser } from "./auth.ts";
 import { BusinessError, createBusinessStore, integrationInput } from "./business-store.ts";
 import { adapterById, adapters, forbiddenActions, isForbidden, planRead } from "../business/adapters.ts";
 import { classify, transferDecision } from "../business/separation.ts";
+import { createBusinessLive, confirmationFor } from "./business-live.ts";
+import type { Fetcher } from "./integration-http.ts";
 
 type Context = {
   request: Request;
@@ -18,8 +20,9 @@ type Context = {
  * Business workspaces. There is no network client in this module: nothing it does can contact an external service.
  * Reads return labelled fixtures, and every outward action is refused and audited.
  */
-export function createBusiness(db: DatabaseSync, options: { clock?: () => number } = {}) {
+export function createBusiness(db: DatabaseSync, options: { clock?: () => number; live?: boolean; secretsDir?: string; fetcher?: Fetcher } = {}) {
   const store = createBusinessStore(db, options.clock ?? Date.now);
+  const live = createBusinessLive(db, store, { live: options.live === true, secretsDir: options.secretsDir ?? "/nonexistent/integration-secrets", fetcher: options.fetcher, clock: options.clock });
   return async function handle(ctx: Context): Promise<Response> {
     const { request, json } = ctx;
     const route = ctx.path.slice("/api/v1/business/".length);
@@ -29,15 +32,20 @@ export function createBusiness(db: DatabaseSync, options: { clock?: () => number
       if (route === "state" && request.method === "GET") {
         return json({
           moduleEnabled: ctx.moduleEnabled(),
-          network: "No network client exists in this release. Nothing is contacted.",
+          network: "Fixture feeds never contact anything. Live reads happen only for an integration you have connected and approved, with the host live switch on.",
           forbiddenActions,
           adapters: adapters.map((a) => ({ id: a.id, label: a.label, api: a.api, auth: a.auth, scopes: a.scopes, feeds: a.feeds, read: a.read })),
-          workspaces: store.workspaces().map((w) => ({ ...w, integrations: store.integrations(w.id) })),
+          liveFlag: options.live === true,
+          workspaces: store.workspaces().map((w) => ({ ...w, integrations: store.integrations(w.id), live: live.status(w.id) })),
           audit: store.auditTrail(),
         });
       }
       const dataMatch = /^workspaces\/([a-z][a-z0-9-]{1,31})\/data$/.exec(route);
-      if (dataMatch && request.method === "GET") return json({ workspace: dataMatch[1], ...store.data(dataMatch[1]!), label: "Fixture data. Not from any real account." });
+      if (dataMatch && request.method === "GET") {
+        const merged = live.overlay(dataMatch[1]!, store.data(dataMatch[1]!));
+        const sources = new Set(Object.values(merged.feeds).map((f) => f?.source));
+        return json({ workspace: dataMatch[1], ...merged, label: sources.has("live") ? "Contains live read-only data from approved integrations. Fixture feeds are labelled." : "Fixture data. Not from any real account." });
+      }
       if (!ctx.moduleEnabled()) return json({ error: "module_disabled" }, 409);
       const body = await ctx.read();
       if (ctx.operator()?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
@@ -51,6 +59,14 @@ export function createBusiness(db: DatabaseSync, options: { clock?: () => number
       if (named && m === "PUT") { store.renameWorkspace(user, named[1]!, z.strictObject({ name: z.string() }).parse(body).name); return json({ ok: true }); }
       const integ = /^workspaces\/([a-z][a-z0-9-]{1,31})\/integrations\/([a-z0-9_]{2,32})$/.exec(route);
       if (integ && m === "PUT") { store.setIntegration(user, integ[1]!, integ[2]!, integrationInput.parse(body)); return json({ ok: true }); }
+      const liveRoute = /^workspaces\/([a-z][a-z0-9-]{1,31})\/live\/([a-z0-9_]{2,32})\/(connect|approve|refresh|disconnect)$/.exec(route);
+      if (liveRoute && m === "POST") {
+        const [, ws, adapter, verb] = liveRoute as unknown as [string, string, string, string];
+        if (verb === "connect") { live.connect(user, ws, adapter, body.config); return json({ ok: true, approved: false }); }
+        if (verb === "approve") { live.approve(user, ws, adapter, String(body.confirm ?? "")); return json({ ok: true }); }
+        if (verb === "disconnect") { live.disconnect(user, ws, adapter); return json({ ok: true }); }
+        return json(await live.refresh(user, ws, adapter));
+      }
       const action = /^workspaces\/([a-z][a-z0-9-]{1,31})\/actions$/.exec(route);
       if (action && m === "POST") {
         const ws = action[1]!;

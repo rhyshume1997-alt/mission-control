@@ -28,6 +28,7 @@ export function createRelease(db: DatabaseSync, config: HostConfig, options: { c
     if (gate("agent_gates", "register")) out.push("agent-library");
     if (gate("agent_gates", "schedule") || gate("agent_gates", "execute")) out.push("agent-fixture");
     if (n(db, "select count(*) as n from business_integrations where enabled=1") > 0) out.push("business-fixture");
+    if (n(db, "select count(*) as n from business_live where approved_at is not null") > 0 && config.businessLive === true) out.push("business-live");
     if (n(db, "select count(*) as n from resilience_backups") > 0) out.push("backups");
     return out;
   };

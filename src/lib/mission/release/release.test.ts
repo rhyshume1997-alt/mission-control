@@ -14,7 +14,7 @@ it("the register is complete, uniquely identified, and never claims what is not 
     if (c.commissionable) assert.ok(c.prerequisites.length >= 2, `${c.id} needs prerequisites`);
     if (!c.commissionable) assert.deepEqual(c.prerequisites, [], c.id);
   }
-  for (const id of ["agent-live", "business-live", "tailscale", "wake", "nas"]) assert.equal(capabilities.find((c) => c.id === id)!.base, "unavailable", id);
+  for (const id of ["agent-live", "email-live", "tailscale", "wake", "nas"]) assert.equal(capabilities.find((c) => c.id === id)!.base, "unavailable", id);
   for (const id of ["agent-fixture", "business-fixture"]) assert.equal(capabilities.find((c) => c.id === id)!.base, "simulated", id);
   assert.deepEqual([...states], ["unavailable", "simulated", "implemented", "configured", "commissioned"]);
 });
@@ -25,7 +25,7 @@ it("state rises only through owner actions and never past a capability's baselin
   assert.equal(effectiveState(get("hardware"), { on: ["hardware"], approved: [] }), "configured");
   assert.equal(effectiveState(get("hardware"), { on: ["hardware"], approved: ["hardware"] }), "commissioned");
   assert.equal(effectiveState(get("hardware"), { on: [], approved: ["hardware"] }), "implemented", "approval without being switched on is not commissioned");
-  for (const id of ["agent-live", "business-live", "wake", "tailscale", "nas"]) assert.equal(effectiveState(get(id), { on: [id], approved: [id] }), "unavailable", id);
+  for (const id of ["agent-live", "email-live", "wake", "tailscale", "nas"]) assert.equal(effectiveState(get(id), { on: [id], approved: [id] }), "unavailable", id);
   assert.equal(effectiveState(get("agent-fixture"), { on: ["agent-fixture"], approved: ["agent-fixture"] }), "simulated");
   assert.equal(effectiveState(get("tablet"), { on: ["tablet"], approved: ["tablet"] }), "configured", "non-commissionable never reaches commissioned");
 });

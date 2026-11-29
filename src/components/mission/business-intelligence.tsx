@@ -4,10 +4,11 @@ import { Button } from "@/components/ui/button";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
 
 type Adapter = { id: string; label: string; api: string; auth: string; scopes: string[]; feeds: string[]; read: { method: string; url: string; note: string } };
-type Workspace = { id: string; name: string; integrations: { adapter: string; enabled: boolean; scopes: string[] }[] };
+type LiveStatus = { adapter: string; label: string; secretKind: string; permissions: string[]; requestCap: number; secretPresent: boolean; secretProblem: string | null; connected: boolean; config: unknown; approved: boolean; lastRefreshAt: number | null; lastStatus: string; confirmation: string };
+type Workspace = { id: string; name: string; integrations: { adapter: string; enabled: boolean; scopes: string[] }[]; live: LiveStatus[] };
 type Audit = { at: number; workspace: string; adapter: string; actor: string; action: string; outcome: string; detail: string };
-type State = { network: string; forbiddenActions: string[]; adapters: Adapter[]; workspaces: Workspace[]; audit: Audit[] };
-type Feed = { source: "fixture"; asOf: number; rows: Record<string, string | number | boolean | null>[] };
+type State = { liveFlag: boolean; network: string; forbiddenActions: string[]; adapters: Adapter[]; workspaces: Workspace[]; audit: Audit[] };
+type Feed = { source: "fixture" | "live"; asOf: number; rows: Record<string, string | number | boolean | null>[] };
 type Data = { feeds: Record<string, Feed>; unavailable: string[]; summary: { figures: { label: string; value: string; basis: string }[]; notes: string[] }; label: string };
 
 async function call<T = Record<string, unknown>>(path: string, method = "GET", body?: object): Promise<T> {
@@ -19,7 +20,9 @@ async function call<T = Record<string, unknown>>(path: string, method = "GET", b
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
 const sections: { kind: string; title: string; filter?: (r: Feed["rows"][number]) => boolean }[] = [
   { kind: "repositories", title: "Repositories and pull requests" },
+  { kind: "ci", title: "CI summaries" },
   { kind: "deployments", title: "CI and deployment health" },
+  { kind: "services", title: "Supabase project health" },
   { kind: "uptime", title: "Website availability" },
   { kind: "automations", title: "Automation execution history" },
   { kind: "automations", title: "Failed workflow monitor", filter: (r) => r.status === "failed" },
@@ -30,6 +33,57 @@ const sections: { kind: string; title: string; filter?: (r: Feed["rows"][number]
   { kind: "pipeline", title: "Sales pipeline" },
 ];
 const cell = (key: string, v: string | number | boolean | null) => (key === "due" && typeof v === "number" ? new Date(v).toLocaleDateString() : v === null ? "none" : String(v));
+
+const examples: Record<string, string> = {
+  github: '{"repositories":["owner/name"]}', vercel: "{}", uptime: '{"sites":["https://example.com"]}', n8n: '{"baseUrl":"https://n8n.example.com"}',
+  supabase: "{}", google_workspace: '{"calendarIds":["primary"],"includeTitles":false}', microsoft_365: '{"includeTitles":false}',
+};
+const liveOrder = ["github", "vercel", "uptime", "n8n", "supabase", "google_workspace", "microsoft_365"];
+
+function LivePanel({ ws, name, state, busy, act }: { ws: string; name: string; state: State; busy: boolean; act: (text: string, fn: () => Promise<unknown>) => Promise<void> }) {
+  const mine = state.workspaces.find((w) => w.id === ws);
+  const [configs, setConfigs] = useState<Record<string, string>>({});
+  const [confirm, setConfirm] = useState<Record<string, string>>({});
+  if (!mine) return null;
+  return (
+    <Panel title={`${name}: live read-only connections`}>
+      <p className="text-sm text-muted">
+        {state.liveFlag ? "The host live switch is on." : "The host live switch (MC_BUSINESS_LIVE) is off, so nothing can connect."} Credentials are files you place on the host, readable only by the service user, named <code>{ws}.&lt;integration&gt;</code>. They are never typed here, stored in the database, logged or shown. Only GET reads (and the vendor's token refresh) are ever made, within the scopes you enabled above, at most once a minute per integration, each recorded in the audit trail.
+      </p>
+      <ul className="mt-3 grid gap-2 lg:grid-cols-2">
+        {liveOrder.map((id) => {
+          const l = mine.live.find((x) => x.adapter === id);
+          const enabled = mine.integrations.find((x) => x.adapter === id)?.enabled === true;
+          if (!l) return null;
+          return (
+            <li key={id} className="min-w-0 rounded-md border border-border p-3 text-sm" aria-label={`${l.label} live connection`}>
+              <p className="font-medium">{l.label} <span className="text-xs text-subtle">{l.approved ? "approved, read-only" : l.connected ? "connected, not approved" : "not connected"}</span></p>
+              <p className="text-xs text-subtle">Credential: {l.secretKind === "none" ? "none needed" : l.secretPresent ? "file present" : `missing or unusable (${(l.secretProblem ?? "").replaceAll("_", " ")})`}. Least privilege: {l.permissions.join("; ")}.</p>
+              {l.lastRefreshAt ? <p className="text-xs text-muted">Last refresh {new Date(l.lastRefreshAt).toLocaleString()}: {l.lastStatus || "n/a"}</p> : null}
+              {!enabled ? <p className="mt-1 text-xs text-warn">Enable the integration and choose its read scopes above first.</p> : null}
+              {!l.connected ? (
+                <div className="mt-2 grid gap-2">
+                  <label className="grid gap-1 text-xs">Settings for {l.label} (JSON)<textarea className={field} rows={2} value={configs[id] ?? examples[id]} onChange={(e) => setConfigs({ ...configs, [id]: e.target.value })} aria-label={`${l.label} settings`} /></label>
+                  <Button disabled={busy || !enabled || !state.liveFlag} onClick={() => void act(`${l.label} connected. Approve it to allow reads.`, () => call(`workspaces/${ws}/live/${id}/connect`, "POST", { config: JSON.parse(configs[id] ?? examples[id]!) }))}>Connect</Button>
+                </div>
+              ) : (
+                <div className="mt-2 grid gap-2">
+                  {!l.approved ? (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="grid min-w-0 gap-1 text-xs">Type {l.confirmation} to approve<input className={field} value={confirm[id] ?? ""} onChange={(e) => setConfirm({ ...confirm, [id]: e.target.value })} aria-label={`${l.label} approval phrase`} /></label>
+                      <Button disabled={busy || confirm[id] !== l.confirmation} onClick={() => void act(`${l.label} approved for read-only use.`, () => call(`workspaces/${ws}/live/${id}/approve`, "POST", { confirm: confirm[id] }))}>Approve</Button>
+                    </div>
+                  ) : <Button disabled={busy} onClick={() => void act(`${l.label} refreshed.`, () => call(`workspaces/${ws}/live/${id}/refresh`, "POST", {}))}>Refresh now</Button>}
+                  <Button variant="ghost" disabled={busy} onClick={() => void act(`${l.label} disconnected and its stored snapshots removed.`, () => call(`workspaces/${ws}/live/${id}/disconnect`, "POST", {}))}>Disconnect</Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
 
 export function BusinessIntelligence({ workspace, workspaceName }: { workspace: string; workspaceName: string }) {
   const session = usePlatformSession();
@@ -69,7 +123,7 @@ export function BusinessIntelligence({ workspace, workspaceName }: { workspace: 
   return (
     <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 [&>*]:min-w-0" data-testid="business-intelligence">
       <Panel title={`${workspaceName}: integrations`}>
-        <p className="text-sm text-muted">{state.network} Enabling an integration shows its labelled <b>fixture</b> feed for this workspace only. It never connects an account and never performs an action.</p>
+        <p className="text-sm text-muted">{state.network} Enabling an integration shows its labelled <b>fixture</b> feed for this workspace only. Enabling alone never connects an account and never performs an action; live reads need the separate connection below.</p>
         <ul className="mt-3 grid gap-2 lg:grid-cols-2">
           {state.adapters.map((a) => {
             const i = mine.integrations.find((x) => x.adapter === a.id);
@@ -91,12 +145,13 @@ export function BusinessIntelligence({ workspace, workspaceName }: { workspace: 
         <p className="mt-3 text-xs text-subtle">Never permitted here: {state.forbiddenActions.map((x) => x.replaceAll("_", " ")).join(", ")}.</p>
         {message ? <p role="status" className={`mt-2 text-sm ${message.tone === "ok" ? "text-ok" : "text-bad"}`}>{message.text}</p> : null}
       </Panel>
+      <LivePanel ws={workspace} name={workspaceName} state={state} busy={busy} act={act} />
       {data ? (
         <Panel title={`${workspaceName}: business interfaces`}>
           <p className="text-sm text-muted">{data.label}</p>
           <div className="mt-3 rounded-md border border-border p-3 text-sm" aria-label="Performance summary" role="region">
             <p className="font-medium">Performance summary</p>
-            <ul className="mt-1 grid gap-x-8 gap-y-1 sm:grid-cols-2">{data.summary.figures.map((f) => <li key={f.label} className="flex justify-between gap-2"><span>{f.label}</span><span>{f.value}{f.basis === "fixture" ? " (fixture)" : ""}</span></li>)}</ul>
+            <ul className="mt-1 grid gap-x-8 gap-y-1 sm:grid-cols-2">{data.summary.figures.map((f) => <li key={f.label} className="flex justify-between gap-2"><span>{f.label}</span><span>{f.value}{f.basis === "fixture" ? " (fixture)" : f.basis === "live" ? " (live)" : ""}</span></li>)}</ul>
             {data.summary.notes.length ? <ul className="mt-2 list-disc pl-5 text-xs text-subtle">{data.summary.notes.map((n) => <li key={n}>{n}</li>)}</ul> : null}
           </div>
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
@@ -113,7 +168,7 @@ export function BusinessIntelligence({ workspace, workspaceName }: { workspace: 
                           <thead><tr className="text-subtle">{Object.keys(rows[0]!).map((k) => <th key={k} className="pr-2 font-normal">{k.replace(/([A-Z])/g, " $1").toLowerCase()}</th>)}</tr></thead>
                           <tbody>{rows.map((r, n) => <tr key={n} className="border-t border-border">{Object.entries(r).map(([k, v]) => <td key={k} className="py-1 pr-2 break-words">{cell(k, v)}</td>)}</tr>)}</tbody>
                         </table>
-                        <p className="mt-1 text-xs text-subtle">Fixture · as of {new Date(feed.asOf).toLocaleString()}</p>
+                        <p className="mt-1 text-xs text-subtle">{feed.source === "live" ? "Live, read-only" : "Fixture"} · as of {new Date(feed.asOf).toLocaleString()}</p>
                       </div>
                     )}
                 </section>

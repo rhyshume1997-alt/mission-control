@@ -87,7 +87,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         return chosen?.memory ?? null;
       },
     });
-    business = createBusiness(db, { clock: config.now });
+    business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
   } catch (error) {

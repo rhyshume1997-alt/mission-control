@@ -25,7 +25,8 @@ it("the register starts honest: nothing is configured or commissioned and unbuil
     assert.ok(s.count.unavailable >= 5 && s.count.simulated >= 2 && s.count.implemented >= 8);
     assert.match(s.statement, /do not switch anything on/);
     assert.equal(cap(s, "agent-live").state, "unavailable");
-    assert.equal(cap(s, "business-live").state, "unavailable");
+    assert.equal(cap(s, "email-live").state, "unavailable");
+    assert.equal(cap(s, "business-live").state, "implemented", "built, and off until you connect and approve it");
     assert.equal(cap(s, "hardware").state, "implemented");
     assert.deepEqual(s.readiness.filter((r: any) => !r.done).map((r: any) => r.id), ["collector", "backup", "rehearsal"]);
   } finally { f.close(); }
@@ -66,7 +67,7 @@ it("an approval without the capability switched on does not commission it, and n
     const refused = await f.call("release/commissioning/hardware/approve", "POST", { confirm: "COMMISSION hardware" });
     assert.equal(refused.status, 409);
     assert.match((await f.json(refused)).reasons.join(" "), /not switched on/);
-    for (const id of ["agent-live", "business-live", "wake", "tailscale", "profile", "tablet"]) {
+    for (const id of ["agent-live", "email-live", "wake", "tailscale", "profile", "tablet"]) {
       assert.equal((await f.call(`release/commissioning/${id}/approve`, "POST", { confirm: `COMMISSION ${id}` })).status, 404, id);
       assert.equal(cap(await f.json(await f.call("release/state")), id).gate, null, id);
     }
