@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
-export const handoverTargets = ["chatgpt", "codex", "claude_code", "gemini", "local_agent"] as const;
-export type HandoverTarget = (typeof handoverTargets)[number];
+import { handoverTargets, type HandoverTarget } from "./handover-targets.ts";
+export { handoverTargets, type HandoverTarget };
 
 export type HandoverInput = {
   objective: string;

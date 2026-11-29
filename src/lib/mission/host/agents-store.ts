@@ -396,7 +396,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         primary: z.strictObject({ providerId: z.string().max(60), modelId: z.string().max(120) }).nullable(),
         alternatives: z.array(z.strictObject({ providerId: z.string().max(60), modelId: z.string().max(120) })).max(5),
       }).parse(assignment);
-      if (!/^[a-z_]{3,40}$/.test(role)) fail(400, "invalid");
+      if (!/^[a-z][a-z0-9-]{2,47}$/.test(role)) fail(400, "invalid");
       db.prepare("insert into agent_roles values (?,?,?,?) on conflict(role) do update set payload=excluded.payload, updated_at=excluded.updated_at, updated_by=excluded.updated_by").run(role, JSON.stringify(parsed), clock(), user.email);
       writeAudit(db, user.email, "Agent role preference saved", role);
     },

@@ -151,11 +151,11 @@ it("provider and role management: saved providers are validated, subscriptions n
     const s = await f.state();
     const saved = s.providers.find((x: any) => x.id === "chatgpt-sub");
     assert.equal(saved.billing.subscriptionCoversApi, false);
-    for (const role of ["architect", "reviewer", "researcher", "drafter"]) {
+    for (const role of ["software-architect", "security-reviewer", "research-analyst", "content-assistant"]) {
       assert.equal((await f.call(`agents/roles/${role}`, "PUT", { primary: { providerId: "chatgpt-sub", modelId: "m" }, alternatives: [] })).status, 200, role);
     }
-    assert.equal((await f.call("agents/roles/Bad-Role", "PUT", { primary: null, alternatives: [] })).status, 404);
-    assert.equal((await f.call("agents/roles/architect", "PUT", { primary: null, alternatives: new Array(6).fill({ providerId: "a", modelId: "b" }) })).status, 400);
+    assert.equal((await f.call("agents/roles/Bad_Role", "PUT", { primary: null, alternatives: [] })).status, 404);
+    assert.equal((await f.call("agents/roles/software-architect", "PUT", { primary: null, alternatives: new Array(6).fill({ providerId: "a", modelId: "b" }) })).status, 400);
     assert.equal(Object.keys((await f.state()).roles).length, 4);
   } finally { f.close(); }
 });

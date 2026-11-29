@@ -1,0 +1,51 @@
+import type { Provider } from "@/lib/mission/agents/providers";
+import type { Policy } from "@/lib/mission/agents/policy";
+import type { RouteResult } from "@/lib/mission/agents/model-routing";
+import type { TaskState } from "@/lib/mission/agents/task-state";
+
+export type AgentTask = { id: string; agentId: string; title: string; input: string; kind: string; priority: number; state: TaskState; note: string; attempt: number; maxAttempts: number; timeoutMs: number; budgetId: string; budgetRequest: Record<string, number>; route: { providerId: string; modelId: string }; dependsOn: string[]; createdAt: number };
+export type AgentRun = { id: string; taskId: string; attempt: number; providerId: string; modelId: string; locality: string; startedAt: number; finishedAt: number; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; review: "pending" | "accepted" | "rejected"; reviewNote: string; humanCorrections: number };
+export type AgentTemplateView = { id: string; name: string; category: string; objective: string; tools: string[]; approvals: string[]; dataClass: string; providerScope: string; schedule: { kind: string; at?: string; weekday?: number }; budget: { maxWallSeconds: number; maxTokens: number; maxToolCalls: number }; output: { format: string; fields: string[] }; inputs: { name: string; description: string; required: boolean }[]; model: { capability: string; minLevel: number } };
+export type AgentsState = {
+  now: number;
+  moduleEnabled: boolean;
+  flags: { live: boolean };
+  gates: { register: boolean; schedule: boolean; execute: boolean };
+  control: { globalStop: { engaged: boolean; at: number; by: string; reason: string }; mode: string };
+  modes: Record<string, { label: string; note: string; window: { from: number; to: number } | null; permitted: string[] }>;
+  adapters: { kind: string; label: string; executable: boolean }[];
+  agents: { id: string; templateId: string; name: string; status: "active" | "paused" | "retired"; policy: Policy }[];
+  tasks: AgentTask[];
+  budgets: { id: string; dimension: string; limit: number; reserved: number; spent: number; remaining: number }[];
+  approvals: { id: string; taskId: string; action: string; state: string; expiresAt: number }[];
+  runs: AgentRun[];
+  events: { at: number; taskId: string; kind: string; detail: string }[];
+  providers: Provider[];
+  roles: Record<string, { primary: { providerId: string; modelId: string } | null; alternatives: { providerId: string; modelId: string }[] }>;
+  handovers: { id: string; taskId: string; target: string; digest: string; at: number; reportAttached: boolean }[];
+  templates: AgentTemplateView[];
+};
+export type Recommendation = { recommendation: RouteResult; authorisation: "none" };
+
+export async function agentsApi<T = Record<string, unknown>>(path: string, method = "GET", body?: object): Promise<T> {
+  const response = await fetch(`/api/v1/agents/${path}`, {
+    method, credentials: "same-origin",
+    headers: { "x-mc-request": "1", "content-type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const parsed = (await response.json().catch(() => ({}))) as T & { error?: string; problems?: string[] };
+  if (!response.ok) throw Object.assign(new Error(parsed.problems?.join("; ") ?? parsed.error ?? "failed"), { status: response.status });
+  return parsed;
+}
+export const errorText: Record<string, string> = {
+  gate_closed: "That control is switched off. Open its gate first.",
+  not_found: "Not found.",
+  exists: "That name is already in use.",
+  queue_full: "The queue is full.",
+  agent_not_active: "That agent is paused or retired.",
+  below_committed: "A limit cannot be set below what is reserved or spent.",
+  not_cancellable: "That task has already finished.",
+  invalid: "Check the values and try again.",
+};
+export const usd = (micro: number | null) => (micro === null ? "unknown" : `$${(micro / 1_000_000).toFixed(micro % 10_000 === 0 ? 2 : 4)}`);
+export const when = (at: number) => new Date(at).toLocaleString();

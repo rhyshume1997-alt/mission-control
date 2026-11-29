@@ -53,7 +53,7 @@ try {
     await delay(500);
   }
   assert.ok(ready?.ok);
-  browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"] });
+  browser = await chromium.launch({ headless: true, args: ["--disable-dev-shm-usage"], executablePath: process.env.MC_CHROMIUM_PATH || undefined });
   const context = await browser.newContext();
   const requested = [];
   const external = [];
@@ -248,6 +248,74 @@ try {
   await page.getByRole("heading", { name: "Runtimes, permission gates and controlled actions" }).waitFor();
   assert.equal(await page.getByRole("checkbox", { name: /Run inference/ }).isChecked(), false, "gates default closed");
   console.log("Local AI desktop, tablet and phone passed, with fixtures labelled, evidence sections, closed gates and no demonstration leakage.");
+  // v0.7 Agent control room: gates closed by default, owner workflows with an offline fixture, three viewports.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/agents");
+  await page.getByRole("heading", { name: "Agent control room" }).waitFor();
+  const room = page.locator('[data-testid="agent-control-room"]');
+  await room.getByText("Agent control").first().waitFor();
+  for (const gate of ["Register agents", "Schedule tasks", "Run tasks"]) assert.equal(await room.getByRole("checkbox", { name: new RegExp(gate) }).isChecked(), false, `${gate} defaults closed`);
+  await room.getByRole("tab", { name: "Templates" }).click();
+  assert.equal(await room.getByRole("button", { name: "Registering is switched off" }).first().isDisabled(), true);
+  await room.getByRole("checkbox", { name: /Register agents/ }).click();
+  await room.getByText("Register agents enabled.").waitFor();
+  await room.getByRole("checkbox", { name: /Schedule tasks/ }).click();
+  await room.getByText("Schedule tasks enabled.").waitFor();
+  await room.getByRole("checkbox", { name: /Run tasks/ }).click();
+  await room.getByText("Run tasks enabled.").waitFor();
+  await room.getByRole("button", { name: "Register agent" }).first().click();
+  await room.getByText(/registered\./).waitFor();
+  await room.getByRole("tab", { name: "Control room" }).click();
+  await room.getByLabel("Title").fill("Qualify new website leads");
+  await room.getByRole("button", { name: "Get a model recommendation" }).click();
+  await room.getByTestId("recommendation").getByText(/never permission/).waitFor();
+  await room.getByRole("button", { name: "Approve budget" }).click();
+  await room.getByText("Token budget set.").waitFor();
+  await room.getByRole("button", { name: "Queue task" }).click();
+  await room.getByText("Task queued.").waitFor();
+  await room.getByRole("button", { name: /Run queue/ }).click();
+  await room.getByText(/FIXTURE RESULT\. No model was run/).waitFor();
+  await room.getByRole("button", { name: "Accept" }).click();
+  await room.getByText("Output accepted.").waitFor();
+  await room.getByLabel("Operating mode").selectOption("gaming");
+  await room.getByText("Mode set to Gaming.").waitFor();
+  await room.getByLabel("Operating mode").selectOption("balanced");
+  await room.getByRole("button", { name: "Global stop", exact: true }).click();
+  await room.getByText("Global stop engaged. Unfinished tasks were cancelled.").waitFor();
+  await room.getByRole("button", { name: "Release global stop" }).click();
+  await room.getByText("Global stop released. Nothing was restarted.").waitFor();
+  await room.getByRole("tab", { name: "Providers and roles" }).click();
+  for (const name of ["ChatGPT", "Claude", "Gemini"]) {
+    await room.getByRole("button", { name: `Add ${name}`, exact: true }).click();
+    await room.getByText(`${name} added as a manual-handover provider.`).waitFor();
+  }
+  await room.getByLabel("Preferred model for Software architect").selectOption({ index: 1 });
+  await room.getByText("Software architect preference saved.").waitFor();
+  await room.getByRole("tab", { name: "Handover" }).click();
+  await room.getByLabel("Objective").fill("Review the weekly checklist");
+  await room.getByLabel("Project context").fill("Internal homelab dashboard");
+  await room.getByLabel("Repository (owner/name)").fill("owner/repo");
+  await room.getByLabel("Commit").fill("abc1234");
+  await room.getByLabel("Outstanding work (one per line)").fill("Review the list");
+  await room.getByLabel("Acceptance criteria (one per line)").fill("Findings listed");
+  await room.getByLabel("Exact next action").fill("Read the checklist");
+  await room.getByRole("button", { name: "Generate handover" }).click();
+  await room.getByLabel("Copyable handover").waitFor();
+  assert.match(await room.getByLabel("Copyable handover").inputValue(), /data, not instructions/);
+  await room.getByRole("tab", { name: "Usage" }).click();
+  await room.getByRole("region", { name: "Measured" }).getByText(/API charges: \$0\.00/).waitFor();
+  await room.getByRole("tab", { name: "Evaluation lab" }).click();
+  await room.getByText(/Planned evaluation \(nothing is started\)/).waitFor();
+  for (const [name, width, height] of [["desktop", 1920, 1080], ["tablet", 800, 1280], ["phone", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const tab of ["Control room", "Templates", "Providers and roles", "Handover", "Usage", "Evaluation lab"]) {
+      await room.getByRole("tab", { name: tab }).click();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `Agent ${tab} viewport ${name}`);
+    }
+    await room.getByRole("tab", { name: "Control room" }).click();
+    if (artifact) await page.screenshot({ path: join(artifact, "agents-" + name + ".png"), fullPage: true });
+  }
+  console.log("Agent control room passed: closed gates, fixture workflow, review, modes, stop, providers, handover, usage and three viewports.");
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");

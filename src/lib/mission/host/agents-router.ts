@@ -201,7 +201,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         if (body.id !== provider[1] || provider[1] === "fixture") return json({ error: "invalid" }, 400);
         return json(store.saveProvider(user, body));
       }
-      const role = /^roles\/([a-z_]{3,40})$/.exec(route);
+      const role = /^roles\/([a-z][a-z0-9-]{2,47})$/.exec(route);
       if (role && m === "PUT") { store.saveRole(user, role[1]!, body); return json({ ok: true }); }
       if (route === "tasks" && m === "POST") {
         const closed = gated("schedule", "create task"); if (closed) return closed;
