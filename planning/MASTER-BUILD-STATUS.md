@@ -6,18 +6,18 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
 
 | Field | Value |
 | --- | --- |
-| Current version in progress | v0.6 Local AI Intelligence |
-| Branch | `implementation/v0.6-local-ai` |
-| Stable release on `main` | v0.5 at `931ffd4ef0af1bc665e06364dce7a338f0585517` (squash of PR #6, reviewed head `5c12953`) |
-| Last tag present on the remote | `v0.4.0`. **`v0.5.0` is not on the remote** (see Blockers). |
+| Current version in progress | v0.7 Agent Orchestration (specification written, implementation not started) |
+| Branch | `implementation/v0.7-agents` |
+| Stable release on `main` | v0.6 at `c91713fa246ec03a9821121f150b92c04012db65` (squash of PR #7, reviewed head `8b8a66f`) |
+| Last tag present on the remote | `v0.4.0`. **`v0.5.0` and `v0.6.0` are not on the remote** (see Blockers). |
 
 ## Release ledger
 
 | Version | PR | Merge commit | Tag | State |
 | --- | --- | --- | --- | --- |
 | v0.5 | #6 | `931ffd4` | `v0.5.0` blocked | Merged. main CI 7/7. Merged tree equals the reviewed head tree (`0bb6eb3`). |
-| v0.6 | | | | In progress |
-| v0.7 | | | | Not started |
+| v0.6 | #7 | `c91713f` | `v0.6.0` blocked | Merged. main CI 7/7. Merged tree equals reviewed head tree (`1177788`). Local AI: 14 library + 12 host tests, migration 0007 rehearsed from v0.5. |
+| v0.7 | | | | Specification written. Implementation not started. |
 | v0.8 | | | | Not started |
 | v0.9 | | | | Not started |
 | v1.0 RC | | | | Not started |
@@ -32,6 +32,11 @@ Persistent hand-over for the autonomous roadmap build (v0.5.0 to v1.0 release ca
    git push origin v0.5.0
    ```
 
+   ```sh
+   git tag -a v0.6.0 c91713fa246ec03a9821121f150b92c04012db65 -m "Mission Control v0.6.0 Local AI Intelligence"
+   git push origin v0.6.0
+   ```
+
    The same applies to every later release tag. Each release PR is merged and verified; the tag command is recorded in the ledger.
 
 ## Standing rules (from the owner's master directive)
@@ -43,7 +48,8 @@ Never automatically authorised: commissioning, installing on the owner's machine
 - Modules plug into the existing platform module and permission model (`src/lib/mission/platform/modules.ts`), evidence contracts (`hardware.ts`, `network/contracts.ts`), SQLite migrations in `host/db.ts`, and deterministic Ozo explainers (`hardware-explain.ts`).
 - Currency of evidence is judged at question time and fails closed (`hardware-clock.ts`).
 - Every external capability has independent permission gates, a host live flag that defaults off, an audit record, and a dry-run path that plans without executing.
-- Migrations so far: 0001 to 0006. v0.6 adds 0007.
+- Migrations so far: 0001 to 0007 (0007 local AI). v0.7 adds 0008.
+- Controlled-action pattern (reuse for v0.7 and v0.8): independent gates default closed, host live flag default off and forced off in preview and simulation, dry-run plan when a gate is open but the flag is off, audit of every outcome, typed confirmation for destructive actions, runtime output untrusted and never echoed.
 
 ## Known defects and limits
 
@@ -53,14 +59,18 @@ Never automatically authorised: commissioning, installing on the owner's machine
 
 Physical Lenovo memory and CPU validation; Windows sensor validation; RTX 5080 driver and Ollama validation; every item in the owner's master directive that is marked never-automatic.
 
-## v0.6 progress (branch `implementation/v0.6-local-ai`)
+## v0.6: complete
 
-Implemented and locally validated: library, host, UI, docs (`docs/LOCAL-AI-V0.6.md`), browser smoke, migration rehearsal from v0.5, bench. Local CI equivalent green: template 256, mission 144, collectors 73, typecheck, lint, audit, build, production smoke, browser smoke.
+See the ledger. Evidence is in `docs/LOCAL-AI-V0.6.md`.
 
-Findings fixed on the way: a pre-existing phone overflow on the AI Models page; legacy contradictory fixture panels removed.
+## v0.7: Agent Orchestration (branch `implementation/v0.7-agents`)
 
-Self-review result: no material findings. SSRF, path, command-injection, data-leak and gate-bypass behaviours are each pinned by a test.
+Binding specification: `planning/AGENT-ORCHESTRATION-V0.7.md`. Nothing implemented yet.
+
+## Remaining roadmap
+
+v0.7 agents, v0.8 business intelligence and integrations, v0.9 resilience, security and recovery, v1.0 release candidate. Each follows the release workflow in the owner's directive. None has been started beyond the v0.7 specification.
 
 ## Exact next action
 
-Open the draft PR for v0.6, wait for the seven checks, verify no review findings, mark ready, squash merge with the head SHA pinned, verify the merged tree equals the head tree and main CI, then record the merge in the ledger. Tag `v0.6.0` cannot be pushed from this session (see Blockers). Then begin v0.7 Agent Orchestration: write `planning/AGENT-ORCHESTRATION-V0.7.md` first.
+Implement v0.7 following the specification: shared libs in `src/lib/mission/agents/` (contracts, policy engine, scheduler/queue state machine, budgets, adapters as declared-but-disabled contracts, Ozo recommender reusing `ai/routing.ts`), then host `agents-*.ts` with migration `0008_agents.sql`, then the control-room UI replacing the fixture `agents-page.tsx`, tests (policy bypass, injection, recursion and retry limits, global stop), browser smoke, docs, review, PR, merge.
