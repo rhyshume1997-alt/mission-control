@@ -7,9 +7,12 @@ import { getSync, startSync, subscribeSync } from "@/lib/mission/sync-client";
 import { useFleet } from "@/lib/mission/fleet";
 import { VRAM_TOTAL_GB, demoWorkstation, provisionLabel } from "@/lib/mission/model";
 import { useMission } from "@/lib/mission/store";
+import { TabletControls } from "@/components/mission/tablet-controls";
 import { cn } from "@/lib/utils";
 
-const views = ["Fleet", "Compute", "Work", "Alerts"] as const;
+const views = ["Fleet", "Compute", "Work", "Alerts", "Controls"] as const;
+/** The Controls view never auto-rotates away, and rotation skips it. */
+const rotating = 4;
 
 export function TabletPage() {
   const devices = useMission((state) => state.devices);
@@ -78,7 +81,7 @@ export function TabletPage() {
   useEffect(() => {
     if (!tablet.rotate) return;
     const id = window.setInterval(
-      () => setView((value) => (value + 1) % views.length),
+      () => setView((value) => (value >= rotating ? value : (value + 1) % rotating)),
       tablet.rotateSeconds * 1000,
     );
     return () => window.clearInterval(id);
@@ -119,7 +122,7 @@ export function TabletPage() {
         style={{ background: `rgb(0 0 0 / ${tablet.dim})` }}
         aria-hidden
       />
-      <div className="relative z-0 flex min-h-dvh flex-col px-4 py-4">
+      <main className="relative z-0 flex min-h-dvh flex-col px-4 py-4">
         <header className="flex flex-wrap items-center gap-3">
           <div>
             <p className="font-mono text-xs text-accent">Tab A8</p>
@@ -227,6 +230,7 @@ export function TabletPage() {
               </ul>
             </article>
           ) : null}
+          {view === 4 ? <TabletControls /> : null}
         </section>
         <footer className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted">
           <span>Server {syncDetail}</span>
@@ -255,7 +259,7 @@ export function TabletPage() {
             Fill screen
           </Button>
         </footer>
-      </div>
+      </main>
     </div>
   );
 }

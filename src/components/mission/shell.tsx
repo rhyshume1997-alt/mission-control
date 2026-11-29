@@ -199,7 +199,7 @@ export function Shell({ children }: { children: ReactNode }) {
             ))}
           </aside>
         ) : null}
-        <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-6 md:pb-8">{visible ? children : <p role="status" className="text-muted">This module is unavailable for this session.</p>}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-6 md:pb-8">{visible ? children : <div><h1 className="text-2xl font-medium tracking-tight">Unavailable</h1><p role="status" className="mt-2 text-sm text-muted">This module is unavailable for this session.</p></div>}</main>
       </div>
       {chrome === "standard" ? (
         <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border bg-bg md:hidden">
