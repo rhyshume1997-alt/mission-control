@@ -396,6 +396,29 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       ) strict;
     `,
   },
+  {
+    // Business workspaces and integration scoping. Additive. Every integration starts disabled. No network access.
+    name: "0009_business.sql",
+    sql: `
+      create table business_workspaces (
+        id text primary key, name text not null, created_at integer not null, archived integer not null default 0 check (archived in (0,1))
+      ) strict;
+      insert into business_workspaces values
+        ('rdh','RDH Coaching',0,0),('build-ai-here','Build AI Here',0,0),('tolra','Tolra ERP',0,0),
+        ('jnr','JNR Engineering',0,0),('marpet','Marpet Fabrications',0,0),('clients','Client websites',0,0);
+      create table business_integrations (
+        workspace_id text not null references business_workspaces(id), adapter text not null,
+        enabled integer not null default 0 check (enabled in (0,1)), scopes text not null default '[]',
+        changed_at integer not null, changed_by text not null,
+        primary key (workspace_id, adapter)
+      ) strict;
+      create table business_audit (
+        seq integer primary key, at integer not null, workspace_id text not null, adapter text not null,
+        actor text not null, action text not null, outcome text not null, detail text not null
+      ) strict;
+      create index business_audit_ws on business_audit(workspace_id, seq);
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {
