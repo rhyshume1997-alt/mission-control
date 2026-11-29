@@ -26,6 +26,8 @@ import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome,
 import { metrics } from "../hardware.ts";
 import { hardwareDemo } from "../hardware-demo.ts";
 import { memoryEvidence } from "../ai/explain.ts";
+import { currentObservation } from "../hardware-explain.ts";
+import { createCommissioning, noteDevice, type HardwareView } from "./commissioning-router.ts";
 import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
@@ -37,7 +39,7 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning> };
 
 export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
@@ -54,6 +56,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let business: ReturnType<typeof createBusiness>;
   let resilience: ReturnType<typeof createResilience>;
   let release: ReturnType<typeof createRelease>;
+  let commissioning: ReturnType<typeof createCommissioning>;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -66,6 +69,21 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       clock: config.now,
     });
     const production = config.platformSimulation !== true && !config.previewSession;
+    /**
+     * Same-sample dedicated VRAM and RAM from a current, authorised hardware observation. If several devices report VRAM and none is
+     * named in MC_AI_HARDWARE_DEVICE, the answer is ambiguous and evidence is withheld.
+     */
+    const hardwareView = (): HardwareView => {
+      const now = config.now?.() ?? Date.now();
+      if (config.agentsMemory) return { memory: config.agentsMemory(), ambiguous: false, readings: [] };
+      const named = process.env.MC_AI_HARDWARE_DEVICE;
+      const current = hardwareDevices(db, (id) => hardwareAllowed(ctx, id), now, undefined, config.hardwareLimits).filter((d) => d.state === "current");
+      const found = current.map((d) => ({ d, memory: memoryEvidence(d, now) })).filter((x) => x.memory !== null && x.memory.vramTotal !== null);
+      const chosen = named ? found.find((x) => x.d.id === named) : found.length === 1 ? found[0] : undefined;
+      const readings = current.flatMap((d) => (currentObservation(d, now)?.sample.readings ?? []).filter((r) => typeof r.value === "number").map((r) => ({ device: String(d.id), metric: String(r.metric), resource: String(r.resource), value: Number(r.value) }))).slice(0, 60);
+      return { memory: chosen?.memory ?? null, ambiguous: !named && found.length > 1, readings };
+    };
+    commissioning = createCommissioning(db, config, { clock: config.now, hardware: hardwareView });
     business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
     agents = createAgents(db, {
       live: config.agentsLive === true && production,
@@ -77,17 +95,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
        * Memory evidence for dispatch: the same-sample VRAM and RAM from a current, authorised hardware observation. If several
        * devices report VRAM and none is named in MC_AI_HARDWARE_DEVICE, the answer is ambiguous and evidence is withheld.
        */
-      memory: () => {
-        if (config.agentsMemory) return config.agentsMemory();
-        const now = config.now?.() ?? Date.now();
-        const named = process.env.MC_AI_HARDWARE_DEVICE;
-        const found = hardwareDevices(db, (id) => hardwareAllowed(ctx, id), now, undefined, config.hardwareLimits)
-          .filter((d) => d.state === "current")
-          .map((d) => ({ id: d.id, memory: memoryEvidence(d, now) }))
-          .filter((x) => x.memory !== null && x.memory.vramTotal !== null);
-        const chosen = named ? found.find((x) => x.id === named) : found.length === 1 ? found[0] : undefined;
-        return chosen?.memory ?? null;
-      },
+      memory: () => { const m = hardwareView().memory; return m ? { ...m, source: m.source ?? "hardware" } : null; },
     });
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
@@ -95,7 +103,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning };
   return {
     get db() {
       return ctx.db;
@@ -269,6 +277,15 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         moduleEnabled: () => ctx.platform.enabled("backups"),
       });
     }
+    if (path.startsWith("/api/v1/commissioning/")) {
+      return await ctx.commissioning({
+        request, path, json, read: () => readJson(request, 8 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+      });
+    }
     if (path.startsWith("/api/v1/release/")) {
       return await ctx.release({
         request, path, json, read: () => readJson(request, 4 * 1024),
@@ -361,6 +378,7 @@ async function login(ctx: Ctx, request: Request): Promise<Response> {
     return json({ error: "unauthorized" }, 401);
   }
   const opened = openSession(ctx.db, result.user.id, ctx.config.sessionMs, request.headers.get("user-agent") ?? "");
+  noteDevice(ctx.db, request.headers.get("user-agent") ?? "", ctx.config.now?.() ?? Date.now());
   writeAudit(ctx.db, result.user.email, "Sign-in", result.user.role);
   return json(
     {

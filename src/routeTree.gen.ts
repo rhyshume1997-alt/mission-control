@@ -17,6 +17,7 @@ import { Route as ApprovalsRouteImport } from './routes/approvals'
 import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as AutomationsRouteImport } from './routes/automations'
 import { Route as BusinessesRouteImport } from './routes/businesses'
+import { Route as CommissioningRouteImport } from './routes/commissioning'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
@@ -66,6 +67,11 @@ const AutomationsRoute = AutomationsRouteImport.update({
 const BusinessesRoute = BusinessesRouteImport.update({
   id: '/businesses',
   path: '/businesses',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CommissioningRoute = CommissioningRouteImport.update({
+  id: '/commissioning',
+  path: '/commissioning',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DevicesRoute = DevicesRouteImport.update({
@@ -128,6 +134,7 @@ export interface FileRoutesByFullPath {
   '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
+  '/commissioning': typeof CommissioningRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
@@ -148,6 +155,7 @@ export interface FileRoutesByTo {
   '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
+  '/commissioning': typeof CommissioningRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
@@ -169,6 +177,7 @@ export interface FileRoutesById {
   '/assistant': typeof AssistantRoute
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
+  '/commissioning': typeof CommissioningRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
@@ -191,6 +200,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/automations'
     | '/businesses'
+    | '/commissioning'
     | '/devices'
     | '/docs'
     | '/integrations'
@@ -211,6 +221,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/automations'
     | '/businesses'
+    | '/commissioning'
     | '/devices'
     | '/docs'
     | '/integrations'
@@ -231,6 +242,7 @@ export interface FileRouteTypes {
     | '/assistant'
     | '/automations'
     | '/businesses'
+    | '/commissioning'
     | '/devices'
     | '/docs'
     | '/integrations'
@@ -252,6 +264,7 @@ export interface RootRouteChildren {
   AssistantRoute: typeof AssistantRoute
   AutomationsRoute: typeof AutomationsRoute
   BusinessesRoute: typeof BusinessesRoute
+  CommissioningRoute: typeof CommissioningRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
   IntegrationsRoute: typeof IntegrationsRoute
@@ -320,6 +333,13 @@ declare module '@tanstack/react-router' {
       path: '/businesses'
       fullPath: '/businesses'
       preLoaderRoute: typeof BusinessesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/commissioning': {
+      id: '/commissioning'
+      path: '/commissioning'
+      fullPath: '/commissioning'
+      preLoaderRoute: typeof CommissioningRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/devices': {
@@ -404,6 +424,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssistantRoute: AssistantRoute,
   AutomationsRoute: AutomationsRoute,
   BusinessesRoute: BusinessesRoute,
+  CommissioningRoute: CommissioningRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
   IntegrationsRoute: IntegrationsRoute,

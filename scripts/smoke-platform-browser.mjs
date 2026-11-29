@@ -394,8 +394,34 @@ try {
   await com.getByText("System readiness").waitFor();
   await com.getByText(/Commissioning records are your decisions/).waitFor();
   for (const word of ["unavailable", "simulated", "implemented", "configured", "commissioned"]) await com.getByLabel("State meanings").getByText(word, { exact: true }).waitFor();
+  await com.getByRole("link", { name: "Open the commissioning sequence" }).waitFor();
   await com.getByRole("button", { name: "Commissioning" }).first().click();
   assert.equal(await com.getByRole("button", { name: "Record approval" }).first().isDisabled(), true, "approval needs prerequisites, the capability on, and the typed phrase");
+  // v1.4 guided commissioning sequence.
+  await page.goto(origin + "/commissioning");
+  const seq = page.locator('[data-testid="commissioning-page"]');
+  await seq.getByText("Eleven supervised steps for the Lenovo host and the RTX 5080 desktop").waitFor();
+  await seq.getByRole("button", { name: /Installation verification/ }).waitFor();
+  for (const title of ["Private connectivity", "Collector enrolment", "Ollama configuration", "Hardware evidence validation", "Local inference test", "First real agent task", "Backup and recovery validation", "Tablet and iPhone access", "Resource consumption measurements", "Emergency stop verification"]) await seq.getByRole("button", { name: new RegExp(title) }).waitFor();
+  await seq.getByRole("button", { name: /Collector enrolment/ }).click();
+  await seq.getByRole("region", { name: "Collector enrolment details" }).getByText("What you do").waitFor().catch(async () => { await seq.getByText("What Mission Control checked").first().waitFor(); });
+  await seq.getByText(/Waiting for you/).first().waitFor();
+  assert.equal(await seq.getByRole("button", { name: "Sign off" }).first().isDisabled(), true, "an unverified step cannot be signed off");
+  await seq.getByLabel("Hardware collection").check();
+  await seq.getByLabel("Read the Ollama runtime").check();
+  await seq.getByLabel("Private HTTPS address").fill("https://lenovo.example.ts.net");
+  await seq.getByRole("button", { name: "Generate settings" }).click();
+  await seq.getByText(/Hardware collection needs at least one collector id/).waitFor();
+  await seq.getByLabel("Hardware collection").uncheck();
+  await seq.getByRole("button", { name: "Generate settings" }).click();
+  assert.match(await seq.getByLabel("Environment settings").inputValue(), /MC_PUBLIC_ORIGIN=https:\/\/lenovo\.example\.ts\.net\nMC_AI_RUNTIME_LIVE=1/);
+  for (const [name, width, height] of [["desktop", 1920, 1080], ["tablet", 800, 1280], ["phone", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await seq.getByText("Environment settings for the host").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `Commissioning viewport ${name}`);
+    if (artifact) await page.screenshot({ path: join(artifact, "commissioning-" + name + ".png"), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(origin + "/tablet");
   for (let attempt = 0; attempt < 8; attempt += 1) {
     await page.getByRole("tab", { name: "Controls" }).click();
@@ -411,7 +437,7 @@ try {
   await page.getByText("Mode set to Gaming.").waitFor();
   await page.getByRole("button", { name: "Balanced", exact: true }).click();
   await page.getByText("Mode set to Balanced.").waitFor();
-  const routes = ["/", "/notifications", "/approvals", "/assistant", "/ai", "/agents", "/devices", "/network", "/storage", "/automations", "/businesses", "/settings", "/integrations", "/tablet", "/docs"];
+  const routes = ["/", "/commissioning", "/notifications", "/approvals", "/assistant", "/ai", "/agents", "/devices", "/network", "/storage", "/automations", "/businesses", "/settings", "/integrations", "/tablet", "/docs"];
   const problems = [];
   for (const [name, width, height] of [["desktop", 1920, 1080], ["tablet", 800, 1280], ["phone", 390, 844]]) {
     await page.setViewportSize({ width, height });
