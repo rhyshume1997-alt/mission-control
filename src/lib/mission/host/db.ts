@@ -291,6 +291,36 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
                (select count(*) from hardware_hourly), 0;
     `,
   },
+  {
+    // Local AI runtime management. Additive. Gates default closed. Nothing here contacts a runtime.
+    name: "0007_local_ai.sql",
+    sql: `
+      create table ai_runtimes (
+        id text primary key, kind text not null, label text not null, endpoint text not null,
+        enabled integer not null check (enabled in (0,1)), created_at integer not null
+      ) strict;
+      create table ai_gates (
+        gate text primary key check (gate in ('inspect','models','inference')),
+        enabled integer not null check (enabled in (0,1)), changed_at integer not null, changed_by text not null
+      ) strict;
+      insert into ai_gates values ('inspect',0,0,'default'),('models',0,0,'default'),('inference',0,0,'default');
+      create table ai_snapshots (
+        seq integer primary key, runtime text not null, at integer not null, payload text not null
+      ) strict;
+      create index ai_snapshots_runtime on ai_snapshots(runtime, at desc);
+      create table ai_events (
+        seq integer primary key, runtime text not null, at integer not null, kind text not null,
+        model text not null, detail text not null
+      ) strict;
+      create index ai_events_at on ai_events(at);
+      create table ai_perf (
+        seq integer primary key, runtime text not null, model text not null, at integer not null,
+        eval_tokens integer not null, eval_ns integer not null, prompt_tokens integer not null,
+        prompt_ns integer not null, load_ns integer not null
+      ) strict;
+      create index ai_perf_at on ai_perf(at);
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

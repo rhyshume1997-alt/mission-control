@@ -628,9 +628,10 @@ describe("Ozo private host", () => {
       drop table network_samples; drop table network_reports; drop table network_speed_runs;
       drop table hardware_samples; drop table hardware_hourly; drop table hardware_state; drop table hardware_buckets;
       drop table hardware_epochs; drop table hardware_events; drop table hardware_meta;
-      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql');
+      drop table ai_runtimes; drop table ai_gates; drop table ai_snapshots; drop table ai_events; drop table ai_perf;
+      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql');
       delete from schema_migrations where name = '0003_ozo.sql';`);
-      assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql"]);
+      assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql"]);
       assert.deepEqual(applyMigrations(db), []);
       assert.equal(db.prepare("select count(*) as n from users").get()?.n, 1);
       assert.equal(db.prepare("pragma integrity_check").get()?.integrity_check, "ok");

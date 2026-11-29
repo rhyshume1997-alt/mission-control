@@ -26,12 +26,13 @@ import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome,
 import { metrics } from "../hardware.ts";
 import { hardwareDemo } from "../hardware-demo.ts";
 import { createNetwork } from "./network-router.ts";
+import { createAi } from "./ai-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi> };
 
 export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
@@ -43,16 +44,23 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let platform: ReturnType<typeof createPlatform>;
   let ozo: ReturnType<typeof createOzo>;
   let network: ReturnType<typeof createNetwork>;
+  let ai: ReturnType<typeof createAi>;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
     ozo = createOzo(db, config.dataDir, ozoOptions);
     network = createNetwork(db, config.dataDir, config.platformSimulation === true);
+    ai = createAi(db, {
+      runtimeLive: config.aiRuntimeLive === true && config.platformSimulation !== true && !config.previewSession,
+      actionsLive: config.aiActionsLive === true && config.platformSimulation !== true && !config.previewSession,
+      transport: config.aiTransport,
+      clock: config.now,
+    });
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai };
   return {
     get db() {
       return ctx.db;
@@ -184,6 +192,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const row = ctx.db.prepare("select revoked_at from collectors where id=?").get(query.collector);
       const active = row !== undefined && row.revoked_at === null && hardwareAllowed(ctx, query.collector);
       return json({ asOf: now, active, history: view });
+    }
+    if (path.startsWith("/api/v1/ai/")) {
+      return await ctx.ai({
+        request, path, json, read: () => readJson(request, 16 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+        moduleEnabled: () => ctx.platform.enabled("models"),
+      });
     }
     if (path.startsWith("/api/v1/network/")) {
       return await ctx.network({
