@@ -22,6 +22,9 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 
 import { createPlatform } from "./platform-router.ts";
+import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
+import { metrics } from "../hardware.ts";
+import { hardwareDemo } from "../hardware-demo.ts";
 import { createNetwork } from "./network-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 
@@ -152,6 +155,36 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    if (path === "/api/v1/hardware-policy" && method === "GET") {
+      const collector = collectorFromBearer(ctx, request);
+      if (!collector) return json({error:"unauthorized"},401);
+      if (collector.revoked_at !== null) return json({error:"revoked"},403);
+      return json({enabled: hardwareAllowed(ctx,collector.id)});
+    }
+    if (path === "/api/v1/hardware" && method === "GET") {
+      const user = userFromRequest(ctx,request);
+      if (user?.role !== "operator" || !ctx.platform.allowed("fleet",user)) return json({error:"not_found"},404);
+      const selected = url.searchParams.get("device") ?? undefined;
+      const demo = ctx.config.platformSimulation === true && url.searchParams.get("mode") === "demo";
+      const now = ctx.config.now?.() ?? Date.now();
+      return json({ mode:demo ? "demo" : "actual", asOf: now, devices: demo ? hardwareDemo(now) :
+        hardwareDevices(ctx.db,(id)=>hardwareAllowed(ctx,id),now,selected,ctx.config.hardwareLimits) });
+    }
+    if (path === "/api/v1/hardware/history" && method === "GET") {
+      const user = userFromRequest(ctx,request);
+      if (user?.role !== "operator" || !ctx.platform.allowed("fleet",user)) return json({error:"not_found"},404);
+      const query = hardwareHistoryQuery(ctx, url.searchParams);
+      if ("error" in query) return json({ error: query.error }, 400);
+      const now = ctx.config.now?.() ?? Date.now();
+      // Retained observations stay readable after a grant or token is withdrawn, as in the snapshot.
+      const view = hardwareHistory(ctx.db, query, now, ctx.config.hardwareLimits);
+      if ("error" in view) return json({ error: view.error }, 400);
+      // "active" means the source may produce current evidence: granted AND not revoked. Retained history
+      // stays readable either way, and the flag lets the UI label a stopped source.
+      const row = ctx.db.prepare("select revoked_at from collectors where id=?").get(query.collector);
+      const active = row !== undefined && row.revoked_at === null && hardwareAllowed(ctx, query.collector);
+      return json({ asOf: now, active, history: view });
+    }
     if (path.startsWith("/api/v1/network/")) {
       return await ctx.network({
         request, path, url, json, read: () => readJson(request, 16 * 1024),
@@ -454,6 +487,39 @@ function collectorFromBearer(ctx: Ctx, request: Request): Collector | undefined 
     .get(hashToken(token)) as Collector | undefined;
 }
 
+function hardwareHistoryQuery(ctx: Ctx, params: URLSearchParams): HistoryQuery | { error: string } {
+  const allowed = new Set(["device", "range", "metric", "resource", "source", "epoch", "from", "to"]);
+  for (const key of params.keys()) if (!allowed.has(key)) return { error: "invalid_query" };
+  const device = params.get("device") ?? "";
+  const range = params.get("range") ?? "7d";
+  const names = (params.get("metric") ?? "").split(",").filter(Boolean);
+  const resource = params.get("resource") ?? undefined;
+  const source = params.get("source") ?? undefined;
+  const epoch = params.get("epoch");
+  const exists = ctx.db.prepare("select 1 as x from collectors where id=?").get(device);
+  if (
+    !/^[a-f0-9-]{36}$/.test(device) || !exists ||
+    !["24h", "7d", "90d", "custom"].includes(range) ||
+    !names.length || names.length > 4 || names.some((name) => !Object.hasOwn(metrics, name)) ||
+    (resource !== undefined && !/^(system|cpu(-[0-9]{1,3})?|gpu-[0-9a-f]{1,16}|drive-[0-9a-f]{1,16}|volume-[0-9a-f]{1,16})$/.test(resource)) ||
+    (source !== undefined && !/^[a-z_]{1,24}$/.test(source)) ||
+    (epoch !== null && !/^[0-9]{1,6}$/.test(epoch)) ||
+    (range === "custom" && !/^[0-9]{10,14}$/.test((params.get("from") ?? "") + "") ) ||
+    (range === "custom" && !/^[0-9]{10,14}$/.test(params.get("to") ?? ""))
+  ) return { error: "invalid_query" };
+  return {
+    collector: device, range: range as HistoryQuery["range"], metrics: names as HistoryQuery["metrics"],
+    resource, source, epoch: epoch === null ? undefined : Number(epoch),
+    from: range === "custom" ? Number(params.get("from")) : undefined,
+    to: range === "custom" ? Number(params.get("to")) : undefined,
+  };
+}
+
+function hardwareAllowed(ctx: Ctx, id: string) {
+  return !ctx.config.previewSession && !ctx.config.platformSimulation &&
+    ctx.platform.enabled("fleet") && ctx.config.hardwareGrants?.has(id) === true;
+}
+
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
   const initial = collectorFromBearer(ctx, request);
   if (!initial) return json({ error: "unauthorized" }, 401);
@@ -462,13 +528,14 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   if (!ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
   if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
-  const now = Date.now();
+  const now = ctx.config.now?.() ?? Date.now();
   const normalized = body ? normalizeTelemetry(body) : null;
   const payload = JSON.stringify(normalized);
   if (Buffer.byteLength(payload) > 8_000) return json({ error: "payload_too_large" }, 413);
   if (collector.last_heartbeat_at != null && now - collector.last_heartbeat_at < 2_000) {
     return json({ error: "rate_limited" }, 429);
   }
+  // Core device monitoring is one unit of work. Nothing optional can roll it back.
   ctx.db.exec("begin immediate");
   try {
     ctx.db.prepare("update collectors set last_heartbeat_at = ? where id = ?").run(now, collector.id);
@@ -487,7 +554,25 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
     ctx.db.exec("rollback");
     throw error;
   }
-  return json({ ok: true, stored: Boolean(normalized), ...(normalized && { errors: normalized.errors }) });
+  // Optional hardware is a separate unit of work with its own savepoint. It cannot throw, and a
+  // rejection (malformed data, cadence, storage exhaustion) never reaches the legacy rows above.
+  let hardware: HardwareOutcome | undefined;
+  if (body && Object.hasOwn(body, "hardware") && hardwareAllowed(ctx, collector.id)) {
+    const measured =
+      typeof body.collectedAt === "string" &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(body.collectedAt)
+        ? Date.parse(body.collectedAt)
+        : NaN;
+    hardware = Number.isFinite(measured)
+      ? ingestHardware(ctx.db, ctx.config.dataDir, collector.id, body.hardware, measured, now, ctx.config.hardwareLimits)
+      : { stored: false, error: "hardware_time" };
+  }
+  return json({
+    ok: true,
+    stored: Boolean(normalized),
+    ...(hardware && { hardware: hardware.duplicate ? { stored: false, duplicate: true } : hardware.error ? { stored: false, error: hardware.error } : { stored: true } }),
+    ...(normalized && { errors: normalized.errors }),
+  });
 }
 
 async function downloadBackup(ctx: Ctx, request: Request): Promise<Response> {

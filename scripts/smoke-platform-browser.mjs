@@ -150,7 +150,11 @@ try {
       .getByText("Reported online by Tailscale (passive)", { exact: false })
       .first()
       .waitFor();
-    await page.getByLabel("Question").selectOption("path");
+    await page
+      .locator("section")
+      .filter({ has: page.getByRole("heading", { name: "Ozo recommendations", exact: true }) })
+      .getByLabel("Question")
+      .selectOption("path");
     await page.getByText(/The recorded Tailscale path is relay/).waitFor();
     await page.locator("time[datetime]").first().waitFor();
     assert.equal(
@@ -165,6 +169,42 @@ try {
   }
   await page.getByLabel("Show demonstration data").uncheck();
   await page.getByText(/Broadband · unavailable. Collection · disabled/).waitFor();
+  await configure("fleet", true);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(origin + "/devices");
+  await page.getByRole("heading", { name: "Hardware intelligence" }).waitFor();
+  await page.getByRole("button", { name: "Demo", exact: true }).click();
+  await page.getByText("Demonstration · synthetic hardware").waitFor();
+  await page.getByRole("button", { name: "GPU", exact: true }).click();
+  await page.getByLabel("Hardware question").selectOption("vram");
+  await page.getByText(/7.00 GiB free dedicated VRAM/).waitFor();
+  for (const [name, width, height] of [
+    ["desktop", 1920, 1080],
+    ["tablet", 800, 1280],
+    ["phone", 390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole("heading", { name: "Historical hardware readings" }).waitFor();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1),
+      false,
+      `Hardware viewport ${name}`,
+    );
+    if (artifact)
+      await page.screenshot({ path: join(artifact, "hardware-" + name + ".png"), fullPage: true });
+  }
+  await page.getByLabel("Hardware device").selectOption("demo-laptop");
+  await page
+    .getByText(
+      /Dedicated VRAM capacity or usage are unavailable|Dedicated VRAM capacity or usage is unavailable/,
+    )
+    .waitFor();
+  await page.getByRole("button", { name: "Actual", exact: true }).click();
+  await page.getByText("No enrolled collectors have hardware observations.").waitFor();
+  assert.equal(await page.getByText("Demonstration · synthetic hardware").count(), 0);
+  console.log(
+    "Hardware desktop, tablet and phone passed, including GPU headroom, laptop fallback and actual isolation.",
+  );
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");
@@ -172,14 +212,28 @@ try {
   await page.getByRole("heading", { name: "Ozo recommendations" }).waitFor();
   await page.getByRole("button", { name: "Demo", exact: true }).click();
   await page.getByText("Demonstration · synthetic evidence").waitFor();
-  await page.getByLabel("Question").selectOption("last");
+  await page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Ozo recommendations", exact: true }) })
+    .getByLabel("Question")
+    .selectOption("last");
   await page.getByText(/Last successful active device response/).waitFor();
-  await page.getByLabel("Question").selectOption("lastOnline");
+  await page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Ozo recommendations", exact: true }) })
+    .getByLabel("Question")
+    .selectOption("lastOnline");
   await page
     .getByText(/Last reported Tailscale online status \(passive\) in retained history/)
     .waitFor();
   if (artifact)
     await page.screenshot({ path: join(artifact, "ozo-network-evidence.png"), fullPage: true });
+  await page.getByRole("heading", { name: "Ozo hardware evidence" }).waitFor();
+  await page.getByText("Demonstration · synthetic hardware").waitFor();
+  await page.getByLabel("Hardware question").selectOption("thermal");
+  await page.getByText(/The measurements do not establish GPU overheating/).waitFor();
+  if (artifact)
+    await page.screenshot({ path: join(artifact, "ozo-hardware-evidence.png"), fullPage: true });
   const portrait = page.locator("main picture img");
   await portrait.waitFor();
   await portrait.evaluate((element) => element.decode());

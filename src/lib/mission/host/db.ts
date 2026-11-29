@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 
-const MIGRATIONS: { name: string; sql: string }[] = [
+export const MIGRATIONS: { name: string; sql: string }[] = [
   {
     name: "0001_init.sql",
     sql: `
@@ -206,6 +206,89 @@ const MIGRATIONS: { name: string; sql: string }[] = [
       ) strict;
       create unique index network_open_outage on network_outages(source,target,kind) where ended is null;
       create index network_outages_time on network_outages(started desc);
+    `,
+  },
+  {
+    name: "0005_hardware.sql",
+    sql: `
+      create table hardware_samples (
+        collector text not null references collectors(id), id text not null, at integer not null,
+        received integer not null, payload text not null, primary key(collector,id)
+      ) strict, without rowid;
+      create table hardware_hourly (
+        collector text not null references collectors(id), resource text not null, metric text not null,
+        source text not null, boot text not null, hour integer not null, n integer not null,
+        total real not null, maximum real not null,
+        primary key(collector,resource,metric,source,boot,hour)
+      ) strict, without rowid;
+    `,
+  },
+  {
+    // Additive over 0005. Rows written by the draft schema are kept under identity epoch 0, which
+    // means "continuity unverified", and are never compared with later epochs.
+    name: "0006_hardware_epochs.sql",
+    sql: `
+      -- Raw detail becomes a rowid table appended in time order, so pages stay full instead of
+      -- fragmenting on random report ids. New rows keep their JSON deflated in packed (payload stays
+      -- empty). Draft rows keep their payload text.
+      create table hardware_samples_next (
+        seq integer primary key, collector text not null references collectors(id), id text not null,
+        at integer not null, received integer not null, payload text not null,
+        size integer not null, packed blob
+      ) strict;
+      insert into hardware_samples_next(collector,id,at,received,payload,size,packed)
+        select collector,id,at,received,payload,length(cast(payload as blob)) + 128,null
+        from hardware_samples order by at;
+      drop table hardware_samples;
+      alter table hardware_samples_next rename to hardware_samples;
+      create unique index hardware_samples_id on hardware_samples(collector, id);
+      create index hardware_samples_collector_at on hardware_samples(collector, at desc);
+      create index hardware_samples_at on hardware_samples(at);
+
+      -- Rollups are keyed by (collector, metric, hour, ...) so history range queries read the primary
+      -- key directly and no secondary index duplicates the composite key.
+      create table hardware_rollup (
+        collector text not null references collectors(id), metric text not null, hour integer not null,
+        resource text not null, source text not null, epoch integer not null, boot text not null,
+        n integer not null, missing integer not null,
+        total real not null, minimum real, maximum real not null,
+        primary key(collector,metric,hour,resource,source,epoch,boot)
+      ) strict, without rowid;
+      insert into hardware_rollup
+        select collector,metric,hour,resource,source,0,boot,n,0,total,null,maximum from hardware_hourly;
+      drop table hardware_hourly;
+      alter table hardware_rollup rename to hardware_hourly;
+
+      create table hardware_state (
+        collector text primary key references collectors(id), at integer not null, received integer not null,
+        boot text not null, run text not null, cadence integer not null,
+        cap_cut integer not null default 0
+      ) strict, without rowid;
+      create table hardware_buckets (
+        collector text not null references collectors(id), hour integer not null,
+        samples integer not null, covered integer not null, gaps integer not null,
+        restarts integer not null, boots integer not null,
+        primary key(collector,hour)
+      ) strict, without rowid;
+      create table hardware_epochs (
+        collector text not null references collectors(id), resource text not null, epoch integer not null,
+        basis text not null, capacity integer, started integer not null, seen integer not null default 0,
+        primary key(collector,resource,epoch)
+      ) strict, without rowid;
+      create table hardware_events (
+        collector text not null references collectors(id), at integer not null, kind text not null,
+        resource text not null, until integer not null, epoch integer not null,
+        primary key(collector,at,kind,resource)
+      ) strict, without rowid;
+      create index hardware_events_at on hardware_events(at);
+      create table hardware_meta (
+        id integer primary key check (id = 1), raw_count integer not null, raw_bytes integer not null,
+        hourly_rows integer not null, maintained integer not null
+      ) strict;
+      insert into hardware_meta
+        select 1, (select count(*) from hardware_samples),
+               (select coalesce(sum(size),0) from hardware_samples),
+               (select count(*) from hardware_hourly), 0;
     `,
   },
 ];

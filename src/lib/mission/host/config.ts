@@ -11,6 +11,10 @@ export type HostConfig = {
   publicOrigin?: string;
   platformSimulation?: boolean;
   networkLive?: boolean;
+  hardwareGrants?: ReadonlySet<string>;
+  /** Test and replay hooks only. Production leaves both unset. */
+  hardwareLimits?: Partial<import("./hardware.ts").HardwareLimits>;
+  now?: () => number;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
@@ -38,6 +42,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     operatorPassword: password,
     publicOrigin: origin?.origin,
     platformSimulation: env.NODE_ENV !== "production" && env.MC_PLATFORM_SIMULATION === "1",
+    hardwareGrants: new Set(!previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_HARDWARE_LIVE === "1"
+      ? (env.MC_HARDWARE_COLLECTORS ?? "").split(",").map((id) => id.trim()).filter((id) => /^[a-f0-9-]{36}$/.test(id)).slice(0,16)
+      : []),
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
   };
 }

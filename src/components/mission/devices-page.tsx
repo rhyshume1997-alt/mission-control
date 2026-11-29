@@ -1,3 +1,4 @@
+import { HardwareIntelligence } from "@/components/mission/hardware-intelligence";
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +44,7 @@ export function DevicesPage() {
         lede="Records sync with the signed-in profile. A collector is separate: it posts telemetry with a token and never appears just because a machine is listed."
       />
       <TruthBanner mode={mode} />
+      <HardwareIntelligence />
       <Panel title="Collectors" className="mb-3">
         <p className="text-sm text-muted">
           Issue a token, put it in collector.json on that machine, and run the Windows or Ubuntu agent. The token is

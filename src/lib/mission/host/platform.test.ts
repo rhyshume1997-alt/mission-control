@@ -429,7 +429,9 @@ describe("v0.2 platform HTTP and storage", () => {
       drop table ozo_fence; drop table ozo_memories; drop table ozo_turns; drop table ozo_chats; drop table ozo_preferences;
       drop table network_policy; drop table network_outages; drop table network_hourly;
       drop table network_samples; drop table network_reports; drop table network_speed_runs;
-      delete from schema_migrations where name='0004_network.sql';
+      drop table hardware_samples; drop table hardware_hourly; drop table hardware_state; drop table hardware_buckets;
+      drop table hardware_epochs; drop table hardware_events; drop table hardware_meta;
+      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql');
       delete from schema_migrations where name in ('0002_platform.sql','0003_ozo.sql');`);
     fixture.close();
     restoreData(host.db, old, dir);
@@ -441,7 +443,7 @@ describe("v0.2 platform HTTP and storage", () => {
     assert.equal((await request("state")).status, 401);
     const oldDb = new DatabaseSync(old);
     try {
-      assert.deepEqual(applyMigrations(oldDb), ["0002_platform.sql", "0003_ozo.sql", "0004_network.sql"]);
+      assert.deepEqual(applyMigrations(oldDb), ["0002_platform.sql", "0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql"]);
       assert.deepEqual(applyMigrations(oldDb), []);
       assert.equal(oldDb.prepare("select count(*) as total from users").get()?.total, 1);
       oldDb.prepare("insert into schema_migrations values ('future', 0)").run();
