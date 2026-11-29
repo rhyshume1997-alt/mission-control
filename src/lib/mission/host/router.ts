@@ -29,12 +29,13 @@ import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
 import { createBusiness } from "./business-router.ts";
+import { createResilience } from "./resilience-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience> };
 
 export type MissionHost = Pick<Ctx, "db" | "config"> & {
   handle: (request: Request) => Promise<Response>;
@@ -49,6 +50,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let ai: ReturnType<typeof createAi>;
   let agents: ReturnType<typeof createAgents>;
   let business: ReturnType<typeof createBusiness>;
+  let resilience: ReturnType<typeof createResilience>;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -62,11 +64,12 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     });
     agents = createAgents(db, { live: config.agentsLive === true && config.platformSimulation !== true && !config.previewSession, clock: config.now });
     business = createBusiness(db, { clock: config.now });
+    resilience = createResilience(db, config, { clock: config.now });
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience };
   return {
     get db() {
       return ctx.db;
@@ -227,6 +230,17 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
           return session?.role === "operator" ? session : null;
         },
         moduleEnabled: () => ctx.platform.enabled("business"),
+      });
+    }
+    if (path.startsWith("/api/v1/resilience/")) {
+      const busy = { get current() { return ctx.backupRunning; }, set current(v: boolean) { ctx.backupRunning = v; } };
+      return await ctx.resilience({
+        request, path, json, read: () => readJson(request, 8 * 1024), busy,
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+        moduleEnabled: () => ctx.platform.enabled("backups"),
       });
     }
     if (path.startsWith("/api/v1/network/")) {

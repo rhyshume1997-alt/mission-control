@@ -344,6 +344,38 @@ try {
     if (artifact) await page.screenshot({ path: join(artifact, "business-" + name + ".png"), fullPage: true });
   }
   console.log("Business intelligence passed: integrations off by default, scoped fixture feeds, workspace separation, transfer refusal, audit trail and three viewports.");
+  // v0.9 Resilience: encrypted backup, verification, rehearsal, incidents, rotation, gated wake plan, three viewports.
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(origin + "/storage");
+  const res = page.locator('[data-testid="resilience-centre"]');
+  await res.getByText("No backup has been taken.").first().waitFor();
+  await res.getByLabel(/Passphrase/).fill("a long backup passphrase");
+  await res.getByRole("button", { name: "Create backup" }).click();
+  await res.getByText("Backup created.").waitFor();
+  await res.getByRole("button", { name: "Verify" }).click();
+  await res.getByText(/Verified .*Integrity check passed/).waitFor();
+  await res.getByRole("button", { name: "Rehearse restore" }).click();
+  await res.getByText(/Rehearsed .*live database was not touched/).waitFor();
+  await res.getByLabel("Backup findings").getByText("Backups are recent, verified and rehearsed.").waitFor();
+  await res.getByRole("button", { name: "Integrity check" }).click();
+  await res.getByText("Integrity check: ok").waitFor();
+  await res.getByLabel("What happened").fill("Backup disk nearly full");
+  await res.getByRole("button", { name: "Open incident" }).click();
+  await res.getByText("Incident opened.").waitFor();
+  await res.getByRole("button", { name: "Acknowledge" }).click();
+  await res.getByText("Incident acknowledged.").waitFor();
+  await res.getByRole("button", { name: "I rotated this" }).first().click();
+  await res.getByText(/rotation recorded\./).waitFor();
+  await res.getByLabel("Device").fill("workstation");
+  await res.getByRole("button", { name: "Plan a wake" }).click();
+  await res.getByText(/No packet was built or sent/).waitFor();
+  for (const [name, width, height] of [["desktop", 1920, 1080], ["tablet", 800, 1280], ["phone", 390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await res.getByText("Configuration check").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `Resilience viewport ${name}`);
+    if (artifact) await page.screenshot({ path: join(artifact, "resilience-" + name + ".png"), fullPage: true });
+  }
+  console.log("Resilience passed: encrypted backup, verification, rehearsal, maintenance, incidents, rotation, gated wake plan and three viewports.");
   await configure("assistant", true);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(origin + "/assistant");
