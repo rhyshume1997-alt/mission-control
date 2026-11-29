@@ -482,6 +482,15 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       create index agent_actions_run on agent_actions(run_id, seq);
     `,
   },
+  {
+    // Commissioning sign-offs and evidence events. Additive. A sign-off is the owner's record and enables nothing.
+    name: "0014_commissioning_sequence.sql",
+    sql: `
+      create table commissioning_signoffs (step text primary key, by text not null, at integer not null, note text not null) strict;
+      create table commissioning_events (seq integer primary key, at integer not null, kind text not null, detail text not null) strict;
+      create index commissioning_events_kind on commissioning_events(kind, at);
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {

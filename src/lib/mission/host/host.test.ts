@@ -387,18 +387,20 @@ describe("deployment safeguards", () => {
       "select count(*) as n from sqlite_schema where (name like 'resilience\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_resilience%' escape '\\') and rootpage>0",
     ).get()?.n);
     assert.ok(emptyResilienceRoots >= 5, String(emptyResilienceRoots));
-    const emptyCommissioningRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where name like '%commissioning%' and rootpage>0").get()?.n);
+    const emptyCommissioningRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name='commissioning_records' or name like 'sqlite\\_autoindex\\_commissioning\\_records%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptyCommissioningRoots, 2);
     const emptyBusinessLiveRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name='business_live' or name='business_snapshots' or name like 'sqlite\\_autoindex\\_business\\_live%' escape '\\' or name like 'sqlite\\_autoindex\\_business\\_snapshots%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptyBusinessLiveRoots, 4);
     const emptyWorkflowRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'agent\\_actions%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptyWorkflowRoots, 2);
+    const emptyCommissioningSeqRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'commissioning\\_events%' escape '\\' or name like 'commissioning\\_signoffs%' escape '\\' or name like 'sqlite\\_autoindex\\_commissioning\\_signoffs%' escape '\\') and rootpage>0").get()?.n);
+    assert.equal(emptyCommissioningSeqRoots, 4);
     const schemaSpill = 3;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
       { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - schemaSpill;
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - schemaSpill;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);

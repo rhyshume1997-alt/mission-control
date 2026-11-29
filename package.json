@@ -21,7 +21,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test:template": "node --test 'scripts/*.test.mjs' src/lib/app-data/*.test.ts src/lib/auth/*.test.ts src/lib/preview-path-prefix.test.ts",
-    "test:mission": "node --test src/lib/mission/*.test.ts src/lib/mission/ai/*.test.ts src/lib/mission/agents/*.test.ts src/lib/mission/business/*.test.ts src/lib/mission/business/live/*.test.ts src/lib/mission/resilience/*.test.ts src/lib/mission/release/*.test.ts src/lib/mission/workflows/*.test.ts src/lib/mission/host/*.test.ts",
+    "test:mission": "node --test src/lib/mission/*.test.ts src/lib/mission/ai/*.test.ts src/lib/mission/agents/*.test.ts src/lib/mission/business/*.test.ts src/lib/mission/business/live/*.test.ts src/lib/mission/resilience/*.test.ts src/lib/mission/release/*.test.ts src/lib/mission/workflows/*.test.ts src/lib/mission/commissioning/*.test.ts src/lib/mission/host/*.test.ts",
     "package": "node scripts/package-release.mjs"
   },
   "dependencies": {

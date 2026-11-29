@@ -40,6 +40,10 @@ export function CommissioningCentre() {
   const areas = [...new Set(state.capabilities.map((c) => c.area))];
   return (
     <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 [&>*]:min-w-0" data-testid="commissioning-centre">
+      <Panel title="Commissioning sequence">
+        <p className="text-sm text-muted">The guided, supervised sequence for the Lenovo host and the RTX 5080 desktop: eleven steps from installation to the emergency stop drill.</p>
+        <Link to="/commissioning" className="mt-2 inline-flex h-11 items-center rounded-lg border border-border px-3 text-sm">Open the commissioning sequence</Link>
+      </Panel>
       <Panel title="System readiness">
         <ul className="grid gap-1 text-sm">
           {state.readiness.map((s) => (

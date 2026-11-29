@@ -283,6 +283,32 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       };
       const m = request.method;
       if (route === "gates" && m === "PUT") { store.setGates(user, gatesSchema.parse(body)); return json(store.gates()); }
+      if (route === "stop/drill" && m === "POST") {
+        // The drill is the real emergency stop, run on purpose. It cancels unfinished work, which is what it is verifying.
+        const { confirm } = z.strictObject({ confirm: z.string().max(40) }).parse(body);
+        if (confirm !== "RUN STOP DRILL") return json({ error: "confirmation_required", expected: "RUN STOP DRILL" }, 400);
+        if (store.stopped()) return json({ error: "already_engaged" }, 409);
+        const started = Date.now();
+        const before = { running: store.tasks(["running"]).length, queued: store.tasks(["queued"]).length, inFlight: controllers.size };
+        const inFlight = [...controllers.values()];
+        const result = store.setStop(user, true, "Commissioning stop drill");
+        abortAll();
+        const afterEngage = {
+          persisted: db.prepare("select value from agent_control where key='global_stop'").get()?.value === "1",
+          claimRefused: (store.claim(() => ({ ok: false, reason: "drill" })) as { refused?: string }).refused === "global_stop",
+          nothingRunning: store.tasks(["running"]).length === 0,
+          allAborted: inFlight.every((c) => c.signal.aborted),
+        };
+        const latencyMs = Date.now() - started;
+        store.setStop(user, false, "Commissioning stop drill complete");
+        const released = !store.stopped();
+        const checks = { ...afterEngage, released };
+        const passed = Object.values(checks).every(Boolean);
+        const detail = { passed, ...checks, latencyMs, before, cancelled: result.cancelled, abortedInFlight: inFlight.length };
+        db.prepare("insert into commissioning_events(at,kind,detail) values (?,?,?)").run(clock(), "stop_drill", JSON.stringify(detail));
+        writeAudit(db, user.email, passed ? "Stop drill passed" : "Stop drill FAILED", `${latencyMs} ms, cancelled ${result.cancelled}`);
+        return json(detail, passed ? 200 : 500);
+      }
       if (route === "stop" && m === "PUT") {
         const parsed = z.strictObject({ engaged: z.boolean(), reason: z.string().max(200).default("") }).parse(body);
         const result = store.setStop(user, parsed.engaged, parsed.reason);
