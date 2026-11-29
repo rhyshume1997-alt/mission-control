@@ -99,17 +99,35 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     event(t.id, to, note);
   }
 
-  /** Release held reservations. `consumed` settles part as spent; the rest returns to the budget. */
-  function settle(taskId: string, consumed: BudgetRequest | "all", why: string) {
+  /**
+   * Release held reservations. `consumed` is what was really used per dimension; the rest returns to the budget. Usage above
+   * the reservation is never silently dropped: it is charged as far as the approved limit allows, and the excess, the amount
+   * charged and the amount that could not be charged are recorded as an event and returned.
+   */
+  function settle(taskId: string, consumed: BudgetRequest | "all", why: string): string[] {
     const held = db.prepare("select * from agent_reservations where task_id=? and state='held'").all(taskId);
+    const notes: string[] = [];
     for (const r of held) {
       const amount = Number(r.amount);
       const dim = String(r.dimension) as Dimension;
-      const spend = consumed === "all" ? amount : Math.min(amount, Math.max(0, Math.floor(consumed[dim] ?? 0)));
+      const used = consumed === "all" ? amount : Math.max(0, Math.floor(consumed[dim] ?? 0));
+      const spend = Math.min(used, amount);
       db.prepare("update agent_budgets set reserved=reserved-?, spent=spent+?, updated_at=? where id=? and dimension=?").run(amount, spend, clock(), r.budget_id, dim);
-      db.prepare("update agent_reservations set state=?, amount=? where task_id=? and budget_id=? and dimension=?").run(spend > 0 ? "settled" : "released", spend, taskId, r.budget_id, dim);
+      let charged = spend;
+      if (used > amount) {
+        const row = db.prepare("select limit_amount, reserved, spent from agent_budgets where id=? and dimension=?").get(r.budget_id, dim)!;
+        const room = Math.max(0, Number(row.limit_amount) - Number(row.reserved) - Number(row.spent));
+        const extra = Math.min(used - amount, room);
+        if (extra > 0) db.prepare("update agent_budgets set spent=spent+?, updated_at=? where id=? and dimension=?").run(extra, clock(), r.budget_id, dim);
+        charged += extra;
+        const note = `OVERRUN ${dim}: used ${used}, reserved ${amount}, charged ${charged}${used > charged ? `, ${used - charged} could not be charged (limit reached)` : ""}`;
+        notes.push(note);
+        event(taskId, "budget_overrun", note);
+      }
+      db.prepare("update agent_reservations set state=?, amount=? where task_id=? and budget_id=? and dimension=?").run(charged > 0 ? "settled" : "released", charged, taskId, r.budget_id, dim);
     }
     if (held.length) event(taskId, "budget", why);
+    return notes;
   }
 
   const gates = (): AgentGates => {
@@ -292,16 +310,18 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     },
     heartbeat: (id: string) => db.prepare("update agent_tasks set lease_until=? where id=? and state='running'").run(clock() + agentLimits.leaseMs, id),
 
-    complete(id: string, run: { providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null; actions?: { priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string }[] }) {
+    complete(id: string, run0: { providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null; actions?: { priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string }[] }) {
       return tx(() => {
+        let run = run0;
         const t = requireTask(id);
         if (t.state !== "running") fail(409, "not_running");
         const now = clock();
         const seconds = Math.ceil((now - (t.startedAt ?? now)) / 1000);
-        settle(id, { tokens: run.tokens ?? t.budgetRequest.tokens ?? 0, api_usd_micro: run.apiUsdMicro ?? t.budgetRequest.api_usd_micro ?? 0, runtime_seconds: seconds }, "completed");
+        const overrun = settle(id, { tokens: run.tokens ?? t.budgetRequest.tokens ?? 0, api_usd_micro: run.apiUsdMicro ?? t.budgetRequest.api_usd_micro ?? 0, runtime_seconds: seconds }, "completed");
+        if (overrun.length) run = { ...run, costBasis: `${run.costBasis}; ${overrun.join("; ")}` };
         const runId = `r-${randomUUID().slice(0, 12)}`;
         db.prepare("insert into agent_runs(id,task_id,attempt,provider_id,model_id,locality,started_at,finished_at,outcome,tokens,api_usd_micro,electricity_usd_micro,hardware_usd_micro,energy_wh_milli,local_seconds,cost_basis,output,eval_set) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
-          runId, id, t.attempt, run.providerId, run.modelId, run.locality, t.startedAt ?? now, now, "succeeded", run.tokens, run.apiUsdMicro, run.electricityUsdMicro, run.hardwareUsdMicro, run.energyWhMilli, run.localSeconds, run.costBasis.slice(0, 120), untrustedText(run.output).slice(0, agentLimits.outputChars), run.evalSet ?? null,
+          runId, id, t.attempt, run.providerId, run.modelId, run.locality, t.startedAt ?? now, now, "succeeded", run.tokens, run.apiUsdMicro, run.electricityUsdMicro, run.hardwareUsdMicro, run.energyWhMilli, run.localSeconds, run.costBasis.slice(0, 600), untrustedText(run.output).slice(0, agentLimits.outputChars), run.evalSet ?? null,
         );
         db.prepare("delete from agent_runs where id in (select id from agent_runs order by started_at desc limit -1 offset ?)").run(agentLimits.runs);
         (run.actions ?? []).slice(0, 30).forEach((a, i) => db.prepare("insert into agent_actions(id,run_id,seq,priority,title,detail,evidence,effort,state,note,updated_at) values (?,?,?,?,?,?,?,?,'proposed','',?)").run(`ac-${randomUUID().replaceAll("-", "").slice(0, 12)}`, runId, i, a.priority, untrustedText(a.title).slice(0, 200), untrustedText(a.detail).slice(0, 500), untrustedText(a.evidence).slice(0, 300), a.effort.slice(0, 12), now));

@@ -14,7 +14,7 @@ import { estimateTokens } from "../ai/ollama.ts";
 import { adapterFor, adapters } from "./agents-adapters.ts";
 import { RuntimeError } from "../ai/contracts.ts";
 import { ollamaSnapshot, type Transport } from "../ai/ollama.ts";
-import { runOllamaTask } from "./agents-ollama.ts";
+import { BudgetError, runOllamaTask, tokenPlan } from "./agents-ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
@@ -124,6 +124,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     // Concurrency is transient: wait rather than block.
     const running = store.tasks(["running"]).filter((x) => x.id !== t.id && x.route.providerId !== "fixture").length;
     if (running >= Math.max(1, modes[mode].maxLocalConcurrency)) return { ok: false, reason: "local concurrency limit for this mode is reached", defer: true };
+    const plan = tokenPlan(template, t);
+    if (!plan.ok) return { ok: false, reason: plan.reason };
     const verdict = revalidateRoute(routeTaskFor(t, mode, template), t.route, routeContext());
     if (!verdict.authorised) return { ok: false, reason: `route no longer authorised: ${verdict.reasons.join("; ") || "unknown"}` };
     return { ok: true, reason: "" };
@@ -138,14 +140,20 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, t.timeoutMs);
     const stillRunning = () => store.task(t.id)?.state === "running";
+    /** Checked after every await. A timeout always wins over a late result, and a cancelled or stopped task never proceeds or completes. */
+    const guard = () => {
+      if (timedOut) throw new RuntimeError("timeout");
+      if (controller.signal.aborted || !stillRunning()) throw new RuntimeError("cancelled");
+    };
     try {
       const wf = usesWorkflow(agent.templateId, t.route.providerId, t.params) ? workflowByTemplate[agent.templateId] : undefined;
       let report: Awaited<ReturnType<typeof runWorkflow>> | null = null;
       if (wf) {
-        report = await runWorkflow(wf, paramSchemas[wf].parse(t.params), { live: options.business!, feeds: (ws) => options.business!.liveFeeds(ws), now: clock }, "agent");
-        if (!stillRunning()) return "cancelled";
+        report = await runWorkflow(wf, paramSchemas[wf].parse(t.params), { live: options.business!, feeds: (ws) => options.business!.liveFeeds(ws), now: clock }, "agent", controller.signal);
+        guard();
       }
       if (adapter.kind === "workflow") {
+        guard();
         store.complete(t.id, { providerId: "workflow", modelId: "deterministic-workflow", locality: "local", tokens: 0, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "deterministic workflow: no model, no API charge, no electricity measurement", output: report!.markdown, actions: report!.report.actions });
         return "succeeded";
       }
@@ -158,20 +166,21 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
           signal: controller.signal, isCancelled: () => !stillRunning(), now: clock,
           onProgress: (p) => { live.set(t.id, { ...p, at: clock() }); store.heartbeat(t.id); },
         });
-        if (!stillRunning()) return "cancelled";
+        guard();
         if (out.perf) ai.recordPerf(out.perf);
         store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: out.localSeconds, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions });
         return "succeeded";
       }
       const result = await adapter.execute(t, controller.signal, { fields: [...template.output.fields] });
-      if (controller.signal.aborted) throw new Error("timeout");
-      if (!stillRunning()) return "cancelled";
+      guard();
       store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "fixture", tokens: result.tokens, apiUsdMicro: result.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: result.costBasis, output: result.output });
       return "succeeded";
     } catch (error) {
       if (!stillRunning()) return "cancelled";
-      const code = error instanceof RuntimeError ? error.code : error instanceof WorkflowError ? `workflow: ${error.message}`.slice(0, 120) : String((error as Error).message);
-      store.fail(t.id, timedOut || code === "timeout" ? "timed_out" : "failed", timedOut ? "timeout" : code);
+      // Still running here means the task was not cancelled by the owner, so a cancelled signal can only be the timeout.
+      const code = error instanceof RuntimeError ? error.code : error instanceof WorkflowError ? `workflow: ${error.message}`.slice(0, 120) : error instanceof BudgetError ? `token budget: ${error.message}`.slice(0, 160) : String((error as Error).message);
+      const expired = timedOut || code === "timeout";
+      store.fail(t.id, expired ? "timed_out" : "failed", expired ? "timeout" : code);
       return "failed";
     } finally {
       clearTimeout(timer);

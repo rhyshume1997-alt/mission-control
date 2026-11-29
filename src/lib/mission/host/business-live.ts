@@ -157,7 +157,7 @@ export function createBusinessLive(db: DatabaseSync, store: BusinessStore, optio
       return r && r.approved_at != null ? (JSON.parse(String(r.config)) as Record<string, unknown>) : null;
     },
     /** Scoped, audited reads for a workflow. Same gates as a refresh: host switch, enabled scopes, connection, approval, request cap. */
-    async readApproved(actor: string, ws: string, adapterId: string, specs: RequestSpec[]): Promise<Results> {
+    async readApproved(actor: string, ws: string, adapterId: string, specs: RequestSpec[], signal?: AbortSignal): Promise<Results> {
       const a = liveById.get(adapterId) ?? fail(404, "unknown_adapter");
       if (!options.live) fail(403, "live_flag_off");
       const r = row(ws, adapterId);
@@ -170,15 +170,18 @@ export function createBusinessLive(db: DatabaseSync, store: BusinessStore, optio
       const results: Results = {};
       const started = Date.now();
       for (const spec of specs) {
-        const result: Result = Date.now() - started > liveLimits.totalMs ? { ok: false, status: null, code: "time_budget", ms: 0 } : await fetcher(spec, auth);
+        // Cancellation stops before the next request is made, not after it.
+        if (signal?.aborted) return fail(409, "cancelled");
+        const result: Result = Date.now() - started > liveLimits.totalMs ? { ok: false, status: null, code: "time_budget", ms: 0 } : await fetcher(spec, auth, signal);
         results[spec.id] = result;
+        if (!result.ok && result.code === "cancelled") return fail(409, "cancelled");
         const u = (() => { try { return new URL(spec.url); } catch { return null; } })();
         store.audit(ws, adapterId, actor, "external read", result.ok ? String(result.status) : result.code, u ? `${u.hostname}${u.pathname}`.slice(0, 150) : "invalid");
       }
       return results;
     },
     /** Fetch public pages the owner has approved by hostname. Redirects are followed (up to 3) only to other approved hostnames. */
-    async fetchPages(actor: string, ws: string, urls: string[]) {
+    async fetchPages(actor: string, ws: string, urls: string[], signal?: AbortSignal) {
       const config = this.approvedConfig(ws, "public_web");
       if (!config) { if (!options.live) fail(403, "live_flag_off"); fail(409, "not_approved"); }
       const hosts = new Set((config!.hosts as string[]).map((h) => h.toLowerCase()));
@@ -191,11 +194,12 @@ export function createBusinessLive(db: DatabaseSync, store: BusinessStore, optio
         let last: { ok: true; status: number; json: { headers: Record<string, string>; body: string }; ms: number; sslDaysLeft?: number | null } | null = null;
         let failure: string | undefined;
         for (let hop = 0; hop < 4 && budget > 0; hop++) {
+          if (signal?.aborted) fail(409, "cancelled");
           let host = "";
           try { const u = new URL(current); host = u.hostname.toLowerCase(); if (u.protocol !== "https:") throw new Error("scheme"); } catch { failure = "invalid_url"; break; }
           if (!hosts.has(host)) { failure = "host_not_approved"; if (hop > 0) note = `Redirected to ${host}, which is not on the approved list.`; break; }
           budget -= 1;
-          const results = await this.readApproved(actor, ws, "public_web", [{ id: `page${out.length}-${hop}`, method: "GET", url: current, rule: "public_site", page: true }]);
+          const results = await this.readApproved(actor, ws, "public_web", [{ id: `page${out.length}-${hop}`, method: "GET", url: current, rule: "public_site", page: true }], signal);
           const res = Object.values(results)[0]!;
           if (!res.ok) { failure = res.code; break; }
           const j = res.json as { headers: Record<string, string>; body: string };
