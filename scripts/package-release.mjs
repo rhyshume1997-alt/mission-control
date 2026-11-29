@@ -11,7 +11,10 @@ if (!existsSync(".output")) throw new Error("Run `npm run build` first: .output 
 const root = `release/mission-control-${label}`;
 rmSync("release", { recursive: true, force: true });
 mkdirSync(root, { recursive: true });
-const keep = (src, dst = src) => cpSync(src, join(root, dst), { recursive: true, filter: (p) => !/(__pycache__|\.pyc$|\.sqlite|\.env|node_modules)/.test(p) });
+// Never ship caches, databases or environment files. node_modules is excluded everywhere except inside the built server (.output),
+// which needs its own bundled dependencies to start.
+const excluded = (p) => /(^|\/)__pycache__(\/|$)/.test(p) || /\.pyc$/.test(p) || /\.sqlite(-wal|-shm)?$/.test(p) || /(^|\/)\.env(\.|$)/.test(p) || (/(^|\/)node_modules(\/|$)/.test(p) && !/(^|\/)\.output(\/|$)/.test(p));
+const keep = (src, dst = src) => cpSync(src, join(root, dst), { recursive: true, filter: (p) => !excluded(p) });
 for (const item of [".output", "collectors", "deploy", "docs", "scripts/mc-maintenance.mjs", "scripts/write-atomic.mjs", "package.json", "package-lock.json", "planning/MASTER-BUILD-STATUS.md"]) {
   if (existsSync(item)) keep(item);
 }
