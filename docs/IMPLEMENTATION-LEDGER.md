@@ -107,7 +107,52 @@ Status words:
 
 ## Phase 3: Ozo
 
-**Status: Not started**
+**Status: Partial.** The code is built and tested. Deployment is blocked on the owner (B1, B4).
+
+**Done on branch `claude/overnight-implementation`:**
+- **Fix: the host never built Ozo's provider.** `configuredOllama` was never called, so `MC_OZO_INFERENCE=1` could not have worked even with certificates.
+  - The host now builds the provider outside preview and simulation.
+  - An invalid configuration leaves Ozo offline (saved history still works) and logs the reason.
+- `MC_OZO_OLLAMA_VERSION` lets the operator pin the installed Ollama release. It is still an exact match.
+- `deploy/compose.ozo.yml` mounts the three certificate files read-only and passes the settings through. It turns nothing on by itself.
+- `install-host.sh` selects the overlay only when `MC_OZO_TLS_HOST_DIR` is set, and checks first:
+  - the path is absolute and a real directory;
+  - the directory is mode 700, owned by UID 1000, and holds exactly the three files;
+  - each file is mode 600 and owned by UID 1000.
+- The desktop relay `deploy/ozo-relay/`:
+  - a Caddyfile that forwards only Ozo's four Ollama calls and requires a client certificate;
+  - a certificate script that never prints keys;
+  - a start script that refuses public addresses.
+- Owner runbook: `docs/OZO-RELAY.md`.
+- Personality and appearance are unchanged. Ozo is still read-only: no tools.
+
+**Evidence:**
+- `node --test src/lib/mission/host/ozo-mtls.test.ts`: 7 of 7 passed on Windows, Node 22.23.5, openssl 4.1.0.
+- `npm run test:mission`: 331 of 335 passed.
+  - The same 4 tests also fail on the untouched v1.4.2 baseline on this Windows PC: 324 of 328 passed.
+  - Those 4 are file-permission and Linux deployment checks.
+  - **Not run on Linux:** the Lenovo has no Node.
+- `npx tsc --noEmit` clean. ESLint clean on the changed files.
+- **Compose and installer checks**, run by hand on the Lenovo in a throwaway copy, with no daemon and nothing started:
+  - Without the overlay, inference stays forced off.
+  - With the overlay alone, it stays off.
+  - With the overlay and the switch on, the settings pass through and the mount is read-only.
+  - The overlay refuses to render without a directory.
+  - The installer refuses an open directory, a relative path, a missing directory, an extra file, a key readable by others, and an exported switch that conflicts with the env file.
+  - With a correct directory, the installer's dry run reports `MC_OZO_INFERENCE: "1"`.
+- `scripts/compose-stages.test.mjs` has the same checks as Node tests. **Not run:** no Docker on the desktop and no Node on the Lenovo. They will run in CI.
+- **End to end on the desktop**, with a relay on 127.0.0.1:8443 and throwaway certificates (deleted afterwards):
+  - Ozo's transport listed `qwen2.5-coder:14b` and Ozo answered in character, in 51 s including model load.
+  - Refused: no client certificate, and a certificate not made for client use.
+  - 13 forbidden calls got 404, including pull, delete, create, generate, the `/v1` API and a path trick.
+  - A 2 MB body got 413.
+- Caddy 2.11.9 was installed for the current user with winget, accepting winget's standard package agreement (Apache-2.0).
+
+**Rollback:** revert the branch commits. Nothing was deployed. To remove Caddy: `winget uninstall CaddyServer.Caddy`.
+
+**Known limits:**
+- Every reply loads and unloads the model (`keep_alive: 0` in the v0.3 spec), so replies start slowly.
+- The capability page reports "Ozo inference" whenever `MC_OZO_INFERENCE=1`, even if the configuration is invalid and Ozo is offline. The Ozo page itself shows offline correctly.
 
 **Findings from the code review (v1.4.2):**
 - Ozo's model replies speak Ollama's native API only, and only to an mTLS endpoint:
@@ -145,6 +190,7 @@ Status words:
 | B1 | Run any `sudo` step on the Lenovo (deploys, Docker, service changes) | Needs the owner's password |
 | B2 | Choose a passphrase and destination for the encrypted off-box backup | Secret only the owner should hold |
 | B3 | Close old Terminal tabs in the Claude app (limit of six) | Tabs the owner typed in cannot be closed by the agent |
+| B4 | Ozo relay: one Windows firewall rule (administrator), copy three files to the Lenovo, `sudo` redeploy (docs/OZO-RELAY.md) | Needs Windows administrator approval and the Lenovo password |
 
 ## Evidence log
 

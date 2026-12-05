@@ -1,0 +1,57 @@
+# Ozo relay for the desktop that runs Ollama. It accepts only TLS connections that present a client
+# certificate from Ozo's private authority, and forwards only the four Ollama calls Ozo makes:
+#   GET /api/version, GET /api/tags, POST /api/show, POST /api/chat
+# Everything else (pull, delete, create, copy, push, embeddings, the OpenAI API) is answered 404.
+# Ollama itself stays on 127.0.0.1:11434.
+#
+# Settings come from the environment (start-ozo-relay.ps1 sets them):
+#   OZO_HOST  the relay's name, ending in .internal (must match the server certificate)
+#   OZO_BIND  the address to listen on: the desktop's Tailscale IPv4 address (127.0.0.1 for local tests)
+#   OZO_PORT  443 in use (Mission Control only connects to 443); another port for local tests
+#   OZO_DIR   the folder holding server.crt, server.key and ca.crt
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+https://{$OZO_HOST}:{$OZO_PORT} {
+	bind {$OZO_BIND}
+	tls {$OZO_DIR}/server.crt {$OZO_DIR}/server.key {
+		protocols tls1.2 tls1.3
+		client_auth {
+			mode require_and_verify
+			trust_pool file {$OZO_DIR}/ca.crt
+		}
+	}
+	request_body {
+		max_size 1MB
+	}
+
+	@read {
+		method GET
+		path /api/version /api/tags
+	}
+	@model {
+		method POST
+		path /api/show /api/chat
+	}
+	handle @read {
+		reverse_proxy 127.0.0.1:11434 {
+			header_up Host 127.0.0.1:11434
+		}
+	}
+	handle @model {
+		reverse_proxy 127.0.0.1:11434 {
+			header_up Host 127.0.0.1:11434
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 404
+	}
+	log {
+		output stderr
+		format console
+	}
+}
