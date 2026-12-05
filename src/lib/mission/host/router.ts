@@ -35,6 +35,7 @@ import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
+import { configuredOllama } from "./ozo-provider.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
@@ -116,11 +117,27 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
 
 let singleton: MissionHost | null = null;
 
+/**
+ * Model-backed Ozo replies, only when MC_OZO_INFERENCE=1 outside preview and simulation.
+ * A configuration that fails validation leaves Ozo offline (saved history still works)
+ * rather than stopping the dashboard; the reason is logged without any configured values.
+ */
+export function ozoProvider(config: HostConfig, env: NodeJS.ProcessEnv) {
+  if (config.previewSession || env.MC_PLATFORM_SIMULATION === "1") return undefined;
+  try {
+    return configuredOllama(env);
+  } catch (error) {
+    console.error(`Ozo inference stays offline: ${error instanceof Error ? error.message : "invalid configuration"}`);
+    return undefined;
+  }
+}
+
 export function getMissionHost(): MissionHost {
   if (!singleton) {
     const config = loadConfig();
     singleton = createMissionHost(config, {
       admission: () => process.env.MC_OZO_PAUSED === "1" ? "manual_pause" : null,
+      provider: ozoProvider(config, process.env),
     });
   }
   return singleton;

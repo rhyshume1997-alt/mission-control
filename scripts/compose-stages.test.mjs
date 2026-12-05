@@ -107,6 +107,35 @@ test("the secrets overlay mounts the credential directory read-only and only whe
   assert.notEqual(missing.status, 0, "the overlay must refuse to run without MC_SECRETS_HOST_DIR");
 });
 
+test("the Ozo overlay mounts the certificate directory read-only, passes the transport settings and enables nothing by itself", hasCompose ? {} : opts, () => {
+  const base = containerEnv(render(envFile("o0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_OZO_INFERENCE=1
+`)));
+  assert.equal(base.MC_OZO_INFERENCE, "0", "without the overlay Ozo inference stays forced off");
+  const dir = join(tmp, "ozo-tls");
+  mkdirSync(dir, { recursive: true });
+  const off = render(envFile("o1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_OZO_TLS_HOST_DIR=${dir}
+`), ["-f", "deploy/compose.ozo.yml"]);
+  assert.equal(containerEnv(off).MC_OZO_INFERENCE, "0", "mounting certificates must not turn replies on");
+  const mount = off.services["mission-control"].volumes.find((v) => v.target === "/run/ozo-tls");
+  assert.ok(mount && mount.read_only === true && mount.source === dir);
+  const on = containerEnv(render(envFile("o2.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_OZO_TLS_HOST_DIR=${dir}
+MC_OZO_INFERENCE=1
+MC_OZO_HOST=ozo.home.internal
+MC_OZO_IPV4=100.100.100.100
+MC_OZO_OLLAMA_VERSION=0.40.21
+`), ["-f", "deploy/compose.ozo.yml"]));
+  assert.equal(on.MC_OZO_INFERENCE, "1");
+  assert.equal(on.MC_OZO_HOST, "ozo.home.internal");
+  assert.equal(on.MC_OZO_OLLAMA_VERSION, "0.40.21");
+  assert.equal(on.MC_OZO_CLIENT_KEY_FILE, "/run/ozo-tls/client.key");
+  const missing = spawnSync("docker", ["compose", "--env-file", envFile("o3.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+`), "-f", "deploy/docker-compose.yml", "-f", "deploy/compose.ozo.yml", "config", "--quiet"], { cwd: repo, env: clean, encoding: "utf8" });
+  assert.notEqual(missing.status, 0, "the overlay must refuse to run without MC_OZO_TLS_HOST_DIR");
+});
+
 // ---- install-host.sh: validation only (MC_DRY_RUN=1 never starts anything) ----
 const install = (extra, env = {}) => spawnSync("bash", ["deploy/install-host.sh"], { cwd: repo, env: { ...clean, MC_DRY_RUN: "1", ...env, ...extra }, encoding: "utf8" });
 
@@ -139,6 +168,17 @@ test("install-host.sh refuses an unsafe credential directory", hasCompose ? {} :
   chmodSync(open, 0o755);
   assert.match(install({ MC_ENV_FILE: file, MC_SECRETS_HOST_DIR: open }).stderr, /mode 700 and owned by UID 1000/);
   assert.match(install({ MC_ENV_FILE: file, MC_SECRETS_HOST_DIR: "relative/dir" }).stderr, /absolute path/);
+});
+
+test("install-host.sh refuses an unsafe Ozo certificate directory", hasCompose ? {} : opts, () => {
+  const file = envFile("i4.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+`);
+  const open = join(tmp, "ozo-open");
+  mkdirSync(open, { mode: 0o755 });
+  chmodSync(open, 0o755);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: open }).stderr, /mode 700 and owned by UID 1000/);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: "relative/dir" }).stderr, /absolute path/);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: join(tmp, "ozo-missing") }).stderr, /real directory/);
 });
 
 // ---- package-release.mjs: version label and clean tree ----

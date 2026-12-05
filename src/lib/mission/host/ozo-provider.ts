@@ -178,6 +178,30 @@ export function configuredOllama(env: NodeJS.ProcessEnv): OzoProvider | undefine
   } catch {
     throw new Error("Invalid Ozo model allowlist or transport credentials");
   }
+  // The exact Ollama release Ozo accepts. It stays an exact pin; the operator may name the
+  // release actually installed on the private host instead of the one Ozo was built against.
+  const version = env.MC_OZO_OLLAMA_VERSION ?? ollamaVersion;
+  if (!/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)) {
+    throw new Error("Invalid Ozo private transport configuration");
+  }
+  return privateOllama({ host, address, port: 443, fingerprint, tls, allowed, version });
+}
+
+/**
+ * The mTLS transport behind configuredOllama. Production always reaches it through
+ * configuredOllama, which fixes port 443 and a private address; tests call it directly so a
+ * real TLS server on an ephemeral loopback port can exercise pinning and client certificates.
+ */
+export function privateOllama(options: {
+  host: string;
+  address: string;
+  port: number;
+  fingerprint: string;
+  tls: { ca: Buffer; cert: Buffer; key: Buffer };
+  allowed: Model[];
+  version: string;
+}): OzoProvider {
+  const { host, address, port, fingerprint, tls, allowed, version } = options;
 
   function exchange(
     path: "/api/version" | "/api/tags" | "/api/show" | "/api/chat",
@@ -194,7 +218,7 @@ export function configuredOllama(env: NodeJS.ProcessEnv): OzoProvider | undefine
           ...tls,
           hostname: address,
           servername: host,
-          port: 443,
+          port,
           path,
           agent: false,
           minVersion: "TLSv1.2",
@@ -268,9 +292,9 @@ export function configuredOllama(env: NodeJS.ProcessEnv): OzoProvider | undefine
 
   async function models(signal: AbortSignal) {
     const descriptor = z
-      .object({ version: z.literal(ollamaVersion) })
+      .object({ version: z.string().max(32) })
       .parse(await json("/api/version", signal));
-    if (descriptor.version !== ollamaVersion) return [];
+    if (descriptor.version !== version) return [];
     const inventory = z
       .object({ models: z.array(z.unknown()).max(256) })
       .parse(await json("/api/tags", signal));

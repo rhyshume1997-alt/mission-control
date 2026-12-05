@@ -5,6 +5,7 @@
 #   MC_ENV_FILE            optional: a file of MC_* settings (mode 0600, outside the checkout). Recommended for every live switch.
 #   MC_OPERATOR_SECRET_PATH optional: first install only, the operator password file (see docs/OWNER-CHECKLIST.md)
 #   MC_SECRETS_HOST_DIR    optional: host directory of integration credential files, mounted read-only (see the checklist)
+#   MC_OZO_TLS_HOST_DIR    optional: host directory of Ozo's ca.crt, client.crt and client.key, mounted read-only (docs/OZO-RELAY.md)
 #   MC_DATA_VOLUME         optional: use a different data volume (rollback only; see deploy/volume-restore.sh)
 #   MC_DRY_RUN=1           validate and print the effective settings, then stop without starting anything
 set -euo pipefail
@@ -18,7 +19,7 @@ if [[ -n ${MC_ENV_FILE:-} ]]; then
   case "$(cd "$(dirname "$MC_ENV_FILE")" && pwd -P)/" in "$(pwd -P)/"*) die "keep MC_ENV_FILE outside this checkout" ;; esac
   args+=(--env-file "$MC_ENV_FILE")
   # --env-file supplies the settings; an exported shell variable would silently override it, so refuse a conflict.
-  for v in MC_HARDWARE_LIVE MC_AI_RUNTIME_LIVE MC_AI_ACTIONS_LIVE MC_AGENTS_LIVE MC_BUSINESS_LIVE MC_NETWORK_LIVE MC_HARDWARE_COLLECTORS MC_AI_HARDWARE_DEVICE MC_PUBLIC_ORIGIN; do
+  for v in MC_HARDWARE_LIVE MC_AI_RUNTIME_LIVE MC_AI_ACTIONS_LIVE MC_AGENTS_LIVE MC_BUSINESS_LIVE MC_NETWORK_LIVE MC_HARDWARE_COLLECTORS MC_AI_HARDWARE_DEVICE MC_PUBLIC_ORIGIN MC_OZO_INFERENCE; do
     if [[ -n ${!v+x} ]]; then
       fileval=$(grep -E "^${v}=" "$MC_ENV_FILE" | tail -1 | cut -d= -f2- || true)
       [[ ${!v} == "$fileval" ]] || die "$v is exported in this shell and differs from MC_ENV_FILE. Unset it (the file is the single source of truth)."
@@ -46,6 +47,19 @@ if [[ -n ${MC_SECRETS_HOST_DIR:-} ]]; then
   done
   shopt -u nullglob
   files+=(-f deploy/compose.secrets.yml)
+fi
+
+if [[ -n ${MC_OZO_TLS_HOST_DIR:-} ]]; then
+  d=$MC_OZO_TLS_HOST_DIR
+  [[ $d == /* ]] || die "MC_OZO_TLS_HOST_DIR must be an absolute path"
+  [[ -d $d && ! -L $d ]] || die "$d must be a real directory"
+  [[ $(stat -c '%a %u' "$d") == "700 1000" ]] || die "$d must be mode 700 and owned by UID 1000 (sudo chown 1000:1000 '$d' && sudo chmod 700 '$d')"
+  [[ $(find "$d" -mindepth 1 -maxdepth 1 | wc -l) -eq 3 ]] || die "$d must hold exactly ca.crt, client.crt and client.key"
+  for f in ca.crt client.crt client.key; do
+    [[ -f $d/$f && ! -L $d/$f ]] || die "$d/$f must be a regular file"
+    [[ $(stat -c '%a %u' "$d/$f") == "600 1000" ]] || die "$d/$f must be mode 600 and owned by UID 1000"
+  done
+  files+=(-f deploy/compose.ozo.yml)
 fi
 
 compose=(docker compose "${args[@]}")
