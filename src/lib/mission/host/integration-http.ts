@@ -77,7 +77,9 @@ export function createFetcher(options: FetchOptions): Fetcher {
     const finish = (r: Result) => { if (settled) return; settled = true; clearTimeout(deadline); signal?.removeEventListener("abort", onAbort); done(r); };
     const onAbort = () => { finish({ ok: false, status: null, code: "cancelled", ms: elapsed() }); outbound.destroy(); };
     signal?.addEventListener("abort", onAbort);
-    const body = spec.form ? new URLSearchParams(spec.form).toString() : undefined;
+    if (spec.form && spec.json) return done({ ok: false, status: null, code: "target_refused", ms: 0 });
+    const body = spec.form ? new URLSearchParams(spec.form).toString() : spec.json ? JSON.stringify(spec.json) : undefined;
+    const bodyType = spec.form ? "application/x-www-form-urlencoded" : "application/json";
     const send = url.protocol === "https:" ? httpsRequest : httpRequest;
     const safeLookup = ((hostname: string, opts: { all?: boolean }, cb: (...a: unknown[]) => void) => {
       const host = hostname.replace(/^\[|\]$/g, "");
@@ -91,7 +93,7 @@ export function createFetcher(options: FetchOptions): Fetcher {
     }) as never;
     const outbound = send({
       host: url.hostname.replace(/^\[|\]$/g, ""), port: url.port || (url.protocol === "https:" ? 443 : 80), method: spec.method, path: url.pathname + url.search, agent: false, lookup: safeLookup,
-      headers: { accept: "application/json", "accept-encoding": "identity", "user-agent": "MissionControl-readonly/1", ...(spec.headers ?? {}), ...auth, ...(body ? { "content-type": "application/x-www-form-urlencoded", "content-length": Buffer.byteLength(body) } : {}) },
+      headers: { accept: "application/json", "accept-encoding": "identity", "user-agent": "MissionControl-readonly/1", ...(spec.headers ?? {}), ...auth, ...(body ? { "content-type": bodyType, "content-length": Buffer.byteLength(body) } : {}) },
     }, (response) => {
       const status = response.statusCode ?? 0;
       let ssl: number | null = null;

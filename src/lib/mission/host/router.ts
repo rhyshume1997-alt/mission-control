@@ -31,24 +31,28 @@ import { createCommissioning, noteDevice, type HardwareView } from "./commission
 import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
+import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
+import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease };
 
-export type MissionHost = Pick<Ctx, "db" | "config"> & {
+export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
   close: () => void;
 };
 
 export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions: OzoOptions = {}): MissionHost {
   const db = openDatabase(config);
+  /** One local-inference lease per host, shared by Ozo and every agent. */
+  const inference = createInferenceLease(config.now);
   let platform: ReturnType<typeof createPlatform>;
   let ozo: ReturnType<typeof createOzo>;
   let network: ReturnType<typeof createNetwork>;
@@ -61,7 +65,19 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
-    ozo = createOzo(db, config.dataDir, ozoOptions);
+    ozo = createOzo(db, config.dataDir, {
+      inference,
+      /** Unload Ozo's warm model at once when a current desktop sample shows memory pressure. Called later, never during setup. */
+      pressure: () => {
+        if (config.platformSimulation === true || config.previewSession) return null;
+        try {
+          return pressureReason(hardwareView().memory, config.now?.() ?? Date.now());
+        } catch {
+          return null;
+        }
+      },
+      ...ozoOptions,
+    });
     network = createNetwork(db, config.dataDir, config.platformSimulation === true);
     ai = createAi(db, {
       runtimeLive: config.aiRuntimeLive === true && config.platformSimulation !== true && !config.previewSession,
@@ -97,21 +113,28 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
        * devices report VRAM and none is named in MC_AI_HARDWARE_DEVICE, the answer is ambiguous and evidence is withheld.
        */
       memory: () => { const m = hardwareView().memory; return m ? { ...m, source: m.source ?? "hardware" } : null; },
+      inference,
+      cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
+      cloudFetcher: config.agentsCloudFetcher,
+      secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
     });
+    // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
+    if (production && config.agentsTicker === true) agents.start();
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference };
   return {
     get db() {
       return ctx.db;
     },
     config,
+    inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 

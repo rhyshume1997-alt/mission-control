@@ -64,7 +64,7 @@ function Briefing({ state, act, busy }: { state: AgentsState; act: Act; busy: bo
   );
 }
 
-function LiveProgress({ id }: { id: string }) {
+export function LiveProgress({ id }: { id: string }) {
   const [p, setP] = useState<{ running: boolean; approxTokens?: number; tail?: string } | null>(null);
   useEffect(() => {
     let on = true;

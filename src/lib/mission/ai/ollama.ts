@@ -236,7 +236,7 @@ export const ollamaPlans = {
 };
 
 // --- v1.1: bounded, streamed chat execution -------------------------------------------------------------
-export type ChatMessage = { role: "system" | "user"; content: string };
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 export type ChatOptions = { contextTokens: number; maxTokens: number; temperature: number; keepAlive?: string };
 
 /** A streamed chat request. Building it never contacts the runtime. */

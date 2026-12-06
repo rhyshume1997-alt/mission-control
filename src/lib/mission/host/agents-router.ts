@@ -14,11 +14,19 @@ import { estimateTokens } from "../ai/ollama.ts";
 import { adapterFor, adapters } from "./agents-adapters.ts";
 import { RuntimeError } from "../ai/contracts.ts";
 import { ollamaSnapshot, type Transport } from "../ai/ollama.ts";
-import { BudgetError, runOllamaTask, tokenPlan } from "./agents-ollama.ts";
+import { BudgetError, promptParts, runOllamaChat, runOllamaTask, tokenPlan } from "./agents-ollama.ts";
+import { createWorkforceStore } from "./agents-workforce-store.ts";
+import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, proposedMemories, type ChatTurn, type Route, type WireMessage } from "../agents/workforce.ts";
+import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
+import type { InferenceLease } from "./inference-lease.ts";
+import { readSecret } from "./business-live.ts";
+import { createFetcher, type Fetcher } from "./integration-http.ts";
+import { untrustedText } from "../agents/policy.ts";
+import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
-import { AgentsError, createAgentsStore, dimensions, gatesSchema, registerInput, type TaskRow } from "./agents-store.ts";
+import { AgentsError, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
   /** Host flag for non-fixture adapters. Defaults to false and is forced false in preview and simulation. */
@@ -32,6 +40,14 @@ export type AgentsOptions = {
   business?: BusinessLive;
   /** Supplies a transport for a runtime endpoint (the private network transport, or a local test double). */
   transport?: (endpoint: string, timeoutMs: number) => Transport;
+  /** The host's single local-inference lease, shared with Ozo. Absent in isolated tests means no other holder exists. */
+  inference?: InferenceLease;
+  /** Cloud model providers. Needs `live` as well; default off and forced off in preview and simulation. */
+  cloudLive?: boolean;
+  /** Test hook only: a local double for the guarded cloud client. */
+  cloudFetcher?: Fetcher;
+  /** Directory of owner-placed credential files. A cloud provider's key is the file `agents.<provider id>`. */
+  secretsDir?: string;
 };
 type Context = {
   request: Request;
@@ -55,12 +71,25 @@ const workflowProvider = (now: number): Provider => ({
 });
 
 /** A task runs its workflow when it is routed to the workflow provider or carries parameters. Otherwise it is free-form. */
-const usesWorkflow = (templateId: string, providerId: string, params: Record<string, unknown>) => Boolean(workflowByTemplate[templateId]) && (providerId === "workflow" || Object.keys(params).length > 0);
+const usesWorkflow = (templateId: string, providerId: string, params: Record<string, unknown>) => Boolean(workflowByTemplate[templateId]) && !("conversation" in params) && (providerId === "workflow" || Object.keys(params).length > 0);
+const conversationOf = (t: TaskRow) => (typeof t.params.conversation === "number" && Number.isInteger(t.params.conversation) ? t.params.conversation : null);
+const fixtureRoute: Route = { providerId: "fixture", modelId: "fixture-model" };
+const sameRoute = (a: Route | null, b: Route | null) => Boolean(a && b && a.providerId === b.providerId && a.modelId === b.modelId);
+/** Output cap for a run: conversations are shorter than template reports. */
+const outputCapFor = (t: TaskRow) => Math.min(conversationOf(t) !== null ? 1024 : 2048, Math.floor((t.budgetRequest.tokens ?? 0) / 2));
+class SlotTaken extends Error {}
 
 export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const clock = options.clock ?? Date.now;
   const store = createAgentsStore(db, clock);
   const ai = createAiStore(db, clock);
+  const wf = createWorkforceStore(db, store.transaction, clock);
+  // Nothing is running when the host starts: interrupted work is failed, charged and retried within its bounds.
+  store.recover();
+  const lease = options.inference;
+  const cloudOpen = () => options.live && options.cloudLive === true;
+  const secretsDir = options.secretsDir ?? "";
+  const keyPresent = (providerId: string) => Boolean(secretsDir) && readSecret(secretsDir, "agents", providerId).ok;
 
   /** Everything the router knows about providers right now: owner-saved, discovered local, and the fixture. */
   function providersNow(): Provider[] {
@@ -70,7 +99,15 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     return [fixtureProvider(clock()), workflowProvider(clock()), ...discovered, ...saved];
   }
   const localHour = () => new Date(clock()).getHours();
-  const routeContext = (): RouteContext => ({ providers: providersNow(), memory: options.memory?.() ?? null, loaded: [], runningLocal: store.tasks(["running"]).filter((t) => t.route.providerId !== "fixture").length, hour: localHour(), now: clock() });
+  const runningLocal = (except?: string) => store.tasks(["running"]).filter((x) => x.id !== except && x.route.providerId.startsWith("local-")).length;
+  const routeContext = (): RouteContext => ({ providers: providersNow(), memory: options.memory?.() ?? null, loaded: [], runningLocal: runningLocal(), hour: localHour(), now: clock() });
+  const capRemaining = () => { const b = store.budgets().find((x) => x.id === cloudCapBudget && x.dimension === "api_usd_micro"); return b ? b.remaining : null; };
+  /** Worst-case API cost of a run on a cloud route at the owner-recorded price. 1 when the price is unknown, so dispatch refuses with the reason. */
+  const worstCloudMicro = (route: Route, tokens: number, outCap: number) => {
+    if (!isCloudRoute(route.providerId)) return 0;
+    const model = providersNow().find((p) => p.id === route.providerId)?.models.find((m) => m.id === route.modelId);
+    return model?.price ? costMicro(model.price, Math.max(0, tokens - outCap), outCap) : 1;
+  };
   const routeTaskFor = (t: TaskRow, mode: ModeId, template: (typeof templates)[number]): RouteTask => ({
     id: t.id, kind: template.model.capability, complexity: template.model.minLevel as 1 | 2 | 3,
     contextTokens: Math.min(8192, estimateTokens(t.input) + 1200),
@@ -92,11 +129,15 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
    * The dispatch-time decision. A stored recommendation is evidence only. This reruns policy, the operating mode, the
    * adapter and, for any real adapter, the full route against current evidence. Anything missing fails closed.
    */
-  function checkDispatch(t: TaskRow): { ok: boolean; reason: string; defer?: boolean } {
+  type Verdict = { ok: boolean; reason: string; defer?: boolean };
+  function checkDispatch(t: TaskRow): Verdict {
     const agent = store.agents().find((a) => a.id === t.agentId);
     if (!agent || agent.status !== "active") return { ok: false, reason: "agent is not active" };
     const template = templateById.get(agent.templateId);
     if (!template) return { ok: false, reason: "template is missing" };
+    const { profile } = wf.profile(agent.id);
+    if (!profile.enabled) return { ok: false, reason: "the agent is disabled" };
+    if (wf.groupPaused(profile.groupId)) return { ok: false, reason: "the agent's group is paused", defer: true };
     for (const tool of template.tools) {
       const d = evaluate(agent.policy, { kind: "tool", tool });
       if (d.decision !== "allow") return { ok: false, reason: `policy: ${d.rule}` };
@@ -104,37 +145,94 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const mode = store.controlState().mode;
     if (!modes[mode].permitted.includes("agent_run")) return { ok: false, reason: `${modes[mode].label} mode does not permit agent runs`, defer: true };
     if (!inWindow(localHour(), modes[mode].window)) return { ok: false, reason: `${modes[mode].label} mode only starts work in its window`, defer: true };
+    const verdict = routeVerdict(t, agent.templateId, template, mode, t.route);
+    if (verdict.ok || verdict.defer) return verdict;
+    // The fallback is tried only from the preferred route, never escalates local work to a cloud provider, and is fully rechecked.
+    if (sameRoute(t.route, profile.preferred) && fallbackAllowed(t.route, profile.fallback)) {
+      const second = routeVerdict(t, agent.templateId, template, mode, profile.fallback);
+      if (second.ok) {
+        store.setRoute(t.id, profile.fallback, `Preferred route ${t.route.providerId}/${t.route.modelId} refused (${verdict.reason}); using fallback ${profile.fallback.providerId}/${profile.fallback.modelId}.`);
+        return second;
+      }
+      if (second.defer) return second;
+      return { ok: false, reason: `${verdict.reason}; fallback also refused: ${second.reason}` };
+    }
+    return verdict;
+  }
+
+  function routeVerdict(t0: TaskRow, templateId: string, template: NonNullable<ReturnType<typeof templateById.get>>, mode: ModeId, route: Route): Verdict {
+    const t: TaskRow = { ...t0, route };
     const adapter = adapterFor(t.route.providerId);
     if (!adapter) return { ok: false, reason: "no adapter exists for this provider" };
-    const wf = usesWorkflow(agent.templateId, t.route.providerId, t.params) ? workflowByTemplate[agent.templateId] : undefined;
-    if (wf) {
-      const parsed = paramSchemas[wf].safeParse(t.params);
+    const chat = conversationOf(t) !== null;
+    const flow = !chat && usesWorkflow(templateId, t.route.providerId, t.params) ? workflowByTemplate[templateId] : undefined;
+    if (flow) {
+      const parsed = paramSchemas[flow].safeParse(t.params);
       if (!parsed.success) return { ok: false, reason: "the task's workflow parameters are missing or invalid" };
-      if (wf !== "repo_monitor" && !options.business) return { ok: false, reason: "live business access is not available" };
-      const problem = options.business ? preflight(wf, parsed.data, options.business) : null;
+      if (flow !== "repo_monitor" && !options.business) return { ok: false, reason: "live business access is not available" };
+      const problem = options.business ? preflight(flow, parsed.data, options.business) : null;
       if (problem) return { ok: false, reason: problem };
-    } else if (adapter.kind === "workflow") return { ok: false, reason: "this template has no workflow" };
+    } else if (adapter.kind === "workflow") return { ok: false, reason: chat ? "a conversation needs a model, not a workflow" : "this template has no workflow" };
     if (adapter.kind === "fixture" || adapter.kind === "workflow") return { ok: true, reason: "" };
+    if (adapter.kind === "cloud_api") {
+      const tokens = t.budgetRequest.tokens ?? 0;
+      if (tokens <= 0) return { ok: false, reason: "a token budget is required for a cloud run" };
+      const outCap = outputCapFor(t);
+      const blockers = cloudBlockers({
+        hostLive: options.live, cloudLive: options.cloudLive === true, provider: providersNow().find((p) => p.id === t.route.providerId), modelId: t.route.modelId,
+        keyPresent: keyPresent(t.route.providerId), localOnly: template.providerScope === "local" || template.dataClass === "client_confidential",
+        requestedUsdMicro: t.budgetRequest.api_usd_micro ?? 0, estimatedInputTokens: Math.max(0, tokens - outCap), maxOutputTokens: outCap, capRemaining: capRemaining(),
+      });
+      return blockers.length ? { ok: false, reason: blockers.join("; ") } : { ok: true, reason: "" };
+    }
     if (adapter.kind !== "ollama") return { ok: false, reason: "this adapter is not enabled in this release" };
     // Local inference needs every independent control open: the agent host flag, the AI runtime and action flags, and the inference gate.
     if (!options.live || options.inferenceLive !== true) return { ok: false, reason: "host live flag is off" };
     if (!ai.gates().inference) return { ok: false, reason: "the inference gate is closed" };
     const runtime = ai.runtime(runtimeOf(t.route.providerId));
     if (!runtime || !runtime.enabled) return { ok: false, reason: "the runtime is not configured or is disabled" };
-    // Concurrency is transient: wait rather than block.
-    const running = store.tasks(["running"]).filter((x) => x.id !== t.id && x.route.providerId !== "fixture").length;
-    if (running >= Math.max(1, modes[mode].maxLocalConcurrency)) return { ok: false, reason: "local concurrency limit for this mode is reached", defer: true };
-    const plan = tokenPlan(template, t);
-    if (!plan.ok) return { ok: false, reason: plan.reason };
+    // Concurrency is transient: wait rather than block. One local generation at a time, whatever the mode says, and none while
+    // Ozo or anything else holds the shared inference lease.
+    if (runningLocal(t.id) >= 1) return { ok: false, reason: "another local generation is running", defer: true };
+    if (lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
+    if (!chat) {
+      const plan = tokenPlan(template, t);
+      if (!plan.ok) return { ok: false, reason: plan.reason };
+    } else if ((t.budgetRequest.tokens ?? 0) < 2000) return { ok: false, reason: "a conversation needs a token budget of at least 2,000" };
     const verdict = revalidateRoute(routeTaskFor(t, mode, template), t.route, routeContext());
     if (!verdict.authorised) return { ok: false, reason: `route no longer authorised: ${verdict.reasons.join("; ") || "unknown"}` };
     return { ok: true, reason: "" };
+  }
+
+  /** One request to a commissioned cloud model through the guarded client. Every gate was checked at dispatch. */
+  async function runCloud(t: TaskRow, messages: WireMessage[], outCap: number, signal: AbortSignal) {
+    const provider = providersNow().find((p) => p.id === t.route.providerId);
+    const model = provider?.models.find((m) => m.id === t.route.modelId);
+    if (!provider || !model?.price || !isCloudVendor(provider.vendor)) throw new Error("cloud provider no longer configured");
+    const key = readSecret(secretsDir, "agents", provider.id);
+    if (!key.ok) throw new Error(`cloud key unavailable: ${key.code}`);
+    const vendor = provider.vendor;
+    const request = buildCloudRequest(vendor, model.id, messages, outCap, key.text);
+    const fetcher = options.cloudFetcher ?? createFetcher({ vendorHosts: [cloudVendors[vendor].host], timeoutMs: t.timeoutMs, maxBytes: 2 * 1024 * 1024 });
+    const res = await fetcher({ id: "cloud-model", method: "POST", url: request.url, headers: request.headers, json: request.json, rule: "vendor" }, request.auth, signal);
+    if (!res.ok) throw new Error(`cloud request failed: ${res.code}${res.status ? ` (HTTP ${res.status})` : ""}`);
+    const reply = parseCloudReply(vendor, res.json);
+    const inTok = reply.inputTokens ?? Math.ceil(JSON.stringify(messages).length / 3);
+    const outTok = reply.outputTokens ?? estimateTokens(reply.text);
+    const cost = costMicro(model.price, inTok, outTok);
+    const counted = reply.inputTokens !== null && reply.outputTokens !== null ? "reported by the vendor" : "partly estimated: the vendor reported no counts";
+    return {
+      output: untrustedText(reply.text).slice(0, 40_000), tokens: inTok + outTok, apiUsdMicro: cost,
+      costBasis: `cloud API ${provider.label} ${model.id}: ${inTok} input + ${outTok} output tokens (${counted}) at the owner-recorded price; ${cost} micro-dollars charged to the task budget and the global cloud cap`,
+    };
   }
 
   async function runClaimed(t: TaskRow): Promise<string> {
     const adapter = adapterFor(t.route.providerId)!;
     const agent = store.agents().find((a) => a.id === t.agentId)!;
     const template = templateById.get(agent.templateId)!;
+    const { profile, version } = wf.profile(agent.id);
+    const profileVersion = version;
     const controller = new AbortController();
     controllers.set(t.id, controller);
     let timedOut = false;
@@ -145,16 +243,60 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (timedOut) throw new RuntimeError("timeout");
       if (controller.signal.aborted || !stillRunning()) throw new RuntimeError("cancelled");
     };
+    const conversation = conversationOf(t);
     try {
-      const wf = usesWorkflow(agent.templateId, t.route.providerId, t.params) ? workflowByTemplate[agent.templateId] : undefined;
+      if (conversation !== null) {
+        const said = wf.message(t.agentId, conversation);
+        if (!said || said.role !== "owner") throw new Error("the conversation message is missing");
+        const history: ChatTurn[] = wf.history(t.agentId, conversation).map((m) => ({ role: m.role === "owner" ? "owner" : "agent", content: m.content }));
+        const memories = wf.activeMemories(t.agentId);
+        const budget = t.budgetRequest.tokens ?? 0;
+        let reply: { providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; localSeconds: number | null; costBasis: string; output: string };
+        if (adapter.kind === "fixture") {
+          reply = {
+            providerId: "fixture", modelId: "fixture-model", locality: "fixture", tokens: Math.min(budget, 120 + said.content.length), apiUsdMicro: 0, localSeconds: null,
+            costBasis: "fixture: no model was called, so there is no API charge, electricity or hardware use to measure",
+            output: [`FIXTURE REPLY from ${profile.displayName}. No model was run, so this is not an answer.`, `Your message began: "${said.content.slice(0, 160)}"`, `A real run would send guidance version ${version}, ${memories.length} saved memories and up to ${history.length} earlier turns.`].join("\n"),
+          };
+        } else {
+          const provider = providersNow().find((p) => p.id === t.route.providerId);
+          const model = provider?.models.find((m) => m.id === t.route.modelId);
+          const contextTokens = Math.min(8192, model?.contextTokens ?? 8192);
+          const plan = planChat({ template, profile, version, memories, history, message: said.content, budgetTokens: budget, contextTokens: adapter.kind === "cloud_api" ? Math.max(contextTokens, budget) : contextTokens });
+          if (!plan.ok) throw new BudgetError(plan.reason);
+          if (adapter.kind === "cloud_api") {
+            const out = await runCloud(t, plan.messages, plan.outputCap, controller.signal);
+            guard();
+            reply = { providerId: t.route.providerId, modelId: t.route.modelId, locality: "cloud", tokens: out.tokens, apiUsdMicro: out.apiUsdMicro, localSeconds: null, costBasis: out.costBasis, output: out.output };
+          } else if (adapter.kind === "ollama") {
+            const runtime = ai.runtime(runtimeOf(t.route.providerId))!;
+            const out = await runOllamaChat({
+              transport: make(runtime.endpoint, t.timeoutMs), runtime: runtime.id, model: t.route.modelId, messages: plan.messages, outputCap: plan.outputCap, contextTokens, inputTokens: plan.inputTokens,
+              task: t, signal: controller.signal, isCancelled: () => !stillRunning(), now: clock,
+              onProgress: (p) => { live.set(t.id, { ...p, at: clock() }); store.heartbeat(t.id); },
+            });
+            guard();
+            if (out.perf) ai.recordPerf(out.perf);
+            reply = { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, localSeconds: out.localSeconds, costBasis: out.costBasis + (plan.droppedTurns ? `; ${plan.droppedTurns} older turns left out to fit the budget` : ""), output: out.output };
+          } else throw new Error("adapter_not_enabled");
+        }
+        guard();
+        store.transaction(() => {
+          const runId = store.complete(t.id, { ...reply, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, profileVersion });
+          wf.addMessage(t.agentId, "agent", reply.output, { taskId: t.id, runId });
+          wf.propose(t.agentId, runId, proposedMemories(reply.output));
+        });
+        return "succeeded";
+      }
+      const flow = usesWorkflow(agent.templateId, t.route.providerId, t.params) ? workflowByTemplate[agent.templateId] : undefined;
       let report: Awaited<ReturnType<typeof runWorkflow>> | null = null;
-      if (wf) {
-        report = await runWorkflow(wf, paramSchemas[wf].parse(t.params), { live: options.business!, feeds: (ws) => options.business!.liveFeeds(ws), now: clock }, "agent", controller.signal);
+      if (flow) {
+        report = await runWorkflow(flow, paramSchemas[flow].parse(t.params), { live: options.business!, feeds: (ws) => options.business!.liveFeeds(ws), now: clock }, "agent", controller.signal);
         guard();
       }
       if (adapter.kind === "workflow") {
         guard();
-        store.complete(t.id, { providerId: "workflow", modelId: "deterministic-workflow", locality: "local", tokens: 0, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "deterministic workflow: no model, no API charge, no electricity measurement", output: report!.markdown, actions: report!.report.actions });
+        store.complete(t.id, { providerId: "workflow", modelId: "deterministic-workflow", locality: "local", tokens: 0, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "deterministic workflow: no model, no API charge, no electricity measurement", output: report!.markdown, actions: report!.report.actions, profileVersion });
         return "succeeded";
       }
       if (adapter.kind === "ollama") {
@@ -168,12 +310,22 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         });
         guard();
         if (out.perf) ai.recordPerf(out.perf);
-        store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: out.localSeconds, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions });
+        store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: out.localSeconds, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions, profileVersion });
+        return "succeeded";
+      }
+      if (adapter.kind === "cloud_api") {
+        const tokens = t.budgetRequest.tokens ?? 0;
+        const outCap = outputCapFor(t);
+        const p = promptParts(template, report ? { ...t, input: report.markdown } : t);
+        const fit = fitMessages(p.system, p.preamble, untrustedText(p.data, 60_000), p.closing, tokens, outCap);
+        const out = await runCloud(t, fit.messages, outCap, controller.signal);
+        guard();
+        store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "cloud", tokens: out.tokens, apiUsdMicro: out.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions, profileVersion });
         return "succeeded";
       }
       const result = await adapter.execute(t, controller.signal, { fields: [...template.output.fields] });
       guard();
-      store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "fixture", tokens: result.tokens, apiUsdMicro: result.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: result.costBasis, output: result.output });
+      store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "fixture", tokens: result.tokens, apiUsdMicro: result.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: result.costBasis, output: result.output, profileVersion });
       return "succeeded";
     } catch (error) {
       if (!stillRunning()) return "cancelled";
@@ -181,11 +333,13 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       const code = error instanceof RuntimeError ? error.code : error instanceof WorkflowError ? `workflow: ${error.message}`.slice(0, 120) : error instanceof BudgetError ? `token budget: ${error.message}`.slice(0, 160) : String((error as Error).message);
       const expired = timedOut || code === "timeout";
       store.fail(t.id, expired ? "timed_out" : "failed", expired ? "timeout" : code);
+      if (conversation !== null && store.task(t.id)?.state !== "queued") wf.addMessage(t.agentId, "notice", `No reply: ${expired ? "the run timed out" : untrustedText(code).slice(0, 200)}.`, { taskId: t.id });
       return "failed";
     } finally {
       clearTimeout(timer);
       controllers.delete(t.id);
       live.delete(t.id);
+      lease?.release(t.id);
     }
   }
 
@@ -210,7 +364,10 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       const claimed = store.claim(checkDispatch);
       if (!("task" in claimed)) { why = claimed.refused; break; }
       const task = claimed.task;
-      if (adapterFor(task.route.providerId)?.kind === "ollama") {
+      const kind = adapterFor(task.route.providerId)?.kind;
+      // Taken synchronously right after the claim, with no await in between, so nothing else can take the lease first.
+      if (kind === "ollama") lease?.tryAcquireAgent(task.id);
+      if (kind === "ollama" || kind === "cloud_api") {
         const p = runClaimed(task).finally(() => inflight.delete(p));
         inflight.add(p);
         ran.push({ id: task.id, outcome: "started" });
@@ -219,12 +376,48 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     return { ran, stoppedBecause: why };
   }
 
-  /** Create a task for each agent whose template schedule is due and which has no task for this slot. Needs the schedule gate. */
+  /** Create a conversation turn and its queued task atomically. Interactive turns outrank scheduled ones. */
+  function startConversation(actor: SessionUser, agentId: string, text: string, priority: number, slot: number | null) {
+    const { profile } = wf.profile(agentId);
+    const route = profile.preferred ?? fixtureRoute;
+    const tokens = profile.chatBudgetTokens;
+    const cloud = worstCloudMicro(route, tokens, Math.min(1024, Math.floor(tokens / 2)));
+    return store.transaction(() => {
+      const seq = wf.addMessage(agentId, "owner", text);
+      const task = store.createTask(actor, {
+        agentId, title: `${slot === null ? "Chat" : "Scheduled"}: ${text.replace(/\s+/g, " ").slice(0, 60)}`, input: text, priority, budgetId: `agent-${agentId}`,
+        budget: cloud > 0 ? { tokens, api_usd_micro: cloud } : { tokens }, route, timeoutMs: profile.timeoutSeconds * 1000, maxAttempts: 2, params: { conversation: seq },
+      });
+      wf.linkMessage(agentId, seq, task.id);
+      if (slot !== null && !wf.claimSlot(agentId, slot, task.id)) throw new SlotTaken();
+      return task;
+    });
+  }
+
+  /**
+   * Create a task for each agent whose schedule is due. An agent with a profile schedule gets a conversation turn from its
+   * scheduled prompt, once per slot (the slot is an idempotency key written in the same transaction). Otherwise the template's
+   * own daily or weekly schedule applies as before. Needs the schedule gate; nothing is created while global stop is engaged.
+   */
   function scheduleDue(user: SessionUser | null): string[] {
+    if (store.stopped()) return [];
     const now = new Date(clock());
     const created: string[] = [];
+    const actor = { ...(user ?? ({} as SessionUser)), email: "scheduler" } as SessionUser;
     for (const agent of store.agents()) {
       if (agent.status !== "active") continue;
+      const { profile } = wf.profile(agent.id);
+      if (!profile.enabled || wf.groupPaused(profile.groupId)) continue;
+      if (profile.schedule.kind !== "none") {
+        const slot = dueSlot(profile.schedule, clock(), wf.lastSlot(agent.id));
+        if (slot === null) continue;
+        try {
+          created.push(startConversation(actor, agent.id, `(${describeSchedule(profile.schedule)}) ${profile.scheduledPrompt.trim() || "Give your scheduled update."}`, 3, slot).id);
+        } catch (error) {
+          if (!(error instanceof SlotTaken) && !(error instanceof AgentsError)) throw error;
+        }
+        continue;
+      }
       const template = templateById.get(agent.templateId);
       const s = template?.schedule;
       if (!template || !s || (s.kind !== "daily" && s.kind !== "weekly") || !s.at) continue;
@@ -234,14 +427,33 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (clock() < slot) continue;
       const already = db.prepare("select 1 from agent_tasks where agent_id=? and created_by='scheduler' and created_at>=?").get(agent.id, slot);
       if (already) continue;
-      const actor = user ?? ({ email: "scheduler" } as SessionUser);
-      const task = store.createTask({ ...actor, email: "scheduler" }, {
+      const task = store.createTask(actor, {
         agentId: agent.id, title: `${template.name} (scheduled)`, input: "Scheduled run.", budgetId: `agent-${agent.id}`,
-        budget: { tokens: template.budget.maxTokens }, route: { providerId: "fixture", modelId: "fixture-model" }, priority: 3,
+        budget: { tokens: template.budget.maxTokens }, route: fixtureRoute, priority: 3,
       });
       created.push(task.id);
     }
     return created;
+  }
+
+  /** The host ticker: expiry, schedules and dispatch every minute, each behind its own gate. Never overlaps itself. */
+  let ticker: ReturnType<typeof setInterval> | null = null;
+  let ticking = false;
+  let lastTick: { at: number; created: number; ran: number; note: string } | null = null;
+  async function tick() {
+    if (ticking) return;
+    ticking = true;
+    try {
+      store.expire();
+      const g = store.gates();
+      const created = g.schedule && !store.stopped() ? scheduleDue(null) : [];
+      const ran = g.execute && !store.stopped() ? (await dispatch()).ran.length : 0;
+      lastTick = { at: clock(), created: created.length, ran, note: store.stopped() ? "global stop engaged" : !g.execute ? "execute gate closed" : "" };
+    } catch (error) {
+      lastTick = { at: clock(), created: 0, ran: 0, note: `tick failed: ${String((error as Error).message).slice(0, 80)}` };
+    } finally {
+      ticking = false;
+    }
   }
 
   const stateView = () => {
@@ -265,11 +477,20 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       providers: providersNow(),
       roles: store.roles(),
       handovers: store.handovers(),
+      workforce: {
+        groups: wf.groups(),
+        profiles: Object.fromEntries(store.agents().map((a) => { const p = wf.profile(a.id); return [a.id, { ...p, scheduleText: describeSchedule(p.profile.schedule) }]; })),
+        usage: wf.usage(),
+        proposedMemories: wf.proposedCount(),
+        cloud: { live: cloudOpen(), capBudget: cloudCapBudget, presets: cloudPresets(), keys: Object.fromEntries(providersNow().filter((p) => isCloudRoute(p.id)).map((p) => [p.id, keyPresent(p.id)])) },
+        lease: lease?.holders() ?? [],
+        ticker: { running: ticker !== null, last: lastTick },
+      },
       templates: templates.map((t) => ({ id: t.id, name: t.name, category: t.category, objective: t.objective, tools: t.tools, approvals: t.approvals, dataClass: t.dataClass, providerScope: t.providerScope, schedule: t.schedule, budget: t.budget, output: t.output, inputs: t.inputs, model: t.model })),
     };
   };
 
-  return async function handle(ctx: Context): Promise<Response> {
+  async function handle(ctx: Context): Promise<Response> {
     const { request, json } = ctx;
     const route = ctx.path.slice("/api/v1/agents/".length);
     const user = ctx.operator();
@@ -280,6 +501,12 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (liveMatch && request.method === "GET") {
         const p = live.get(liveMatch[1]!);
         return json(p ? { running: true, chars: p.chars, approxTokens: p.tokens, tail: p.tail, at: p.at } : { running: store.task(liveMatch[1]!)?.state === "running" });
+      }
+      const workforceRead = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/workforce$/.exec(route);
+      if (workforceRead && request.method === "GET") {
+        const id = workforceRead[1]!;
+        if (!store.agents().some((a) => a.id === id)) return json({ error: "not_found" }, 404);
+        return json({ ...wf.profile(id), messages: wf.messages(id, 200), memories: wf.memories(id) });
       }
       // Every change needs the module on. Retained records above stay readable.
       if (!ctx.moduleEnabled()) return json({ error: "module_disabled" }, 409);
@@ -329,6 +556,31 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const closed = gated("register", "register"); if (closed) return closed;
         return json(store.register(user, registerInput.parse(body)), 201);
       }
+      const profileMatch = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/profile$/.exec(route);
+      if (profileMatch && m === "PUT") return json(wf.saveProfile(user, profileMatch[1]!, body));
+      const chatMatch = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/chat$/.exec(route);
+      if (chatMatch && m === "POST") {
+        const closed = gated("schedule", "chat"); if (closed) return closed;
+        const id = chatMatch[1]!;
+        const { message } = z.strictObject({ message: z.string().trim().min(1).max(4000) }).parse(body);
+        const agent = store.agents().find((a) => a.id === id);
+        if (!agent) return json({ error: "unknown_agent" }, 404);
+        if (agent.status !== "active") return json({ error: "agent_not_active" }, 409);
+        if (!wf.profile(id).profile.enabled) return json({ error: "agent_disabled" }, 409);
+        return json(startConversation(user, id, message, 8, null), 201);
+      }
+      const memNew = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/memories$/.exec(route);
+      if (memNew && m === "POST") return json({ id: wf.addMemory(user, memNew[1]!, z.strictObject({ text: z.string().max(300) }).parse(body).text) }, 201);
+      const memDecision = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/memories\/(m-[a-f0-9]{12})\/decision$/.exec(route);
+      if (memDecision && m === "PUT") { wf.decideMemory(user, memDecision[1]!, memDecision[2]!, z.strictObject({ accept: z.boolean() }).parse(body).accept); return json({ ok: true }); }
+      const memItem = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/memories\/(m-[a-f0-9]{12})$/.exec(route);
+      if (memItem && m === "PUT") { wf.editMemory(user, memItem[1]!, memItem[2]!, z.strictObject({ text: z.string().max(300) }).parse(body).text); return json({ ok: true }); }
+      if (memItem && m === "DELETE") { wf.deleteMemory(user, memItem[1]!, memItem[2]!); return json({ ok: true }); }
+      const groupPaused = /^groups\/([a-z][a-z0-9-]{1,31})\/paused$/.exec(route);
+      if (groupPaused && m === "PUT") { wf.setGroupPaused(user, groupPaused[1]!, z.strictObject({ paused: z.boolean() }).parse(body).paused); return json({ ok: true }); }
+      const group = /^groups\/([a-z][a-z0-9-]{1,31})$/.exec(route);
+      if (group && m === "PUT") return json(wf.saveGroup(user, group[1]!, groupSchema.parse(body)));
+      if (group && m === "DELETE") { wf.deleteGroup(user, group[1]!); return json({ ok: true }); }
       const status = /^agents\/([a-z0-9-]{3,40})\/status$/.exec(route);
       if (status && m === "PUT") { store.setAgentStatus(user, status[1]!, z.enum(["active", "paused", "retired"]).parse(body.status)); return json({ ok: true }); }
       if (route === "budgets" && m === "PUT") {
@@ -349,8 +601,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const agent = store.agents().find((a) => a.id === body.agentId);
         const params = (body.params ?? {}) as Record<string, unknown>;
         const route = (body.route ?? {}) as { providerId?: string };
-        const wf = agent && typeof params === "object" && usesWorkflow(agent.templateId, String(route.providerId ?? ""), params) ? workflowByTemplate[agent.templateId] : undefined;
-        if (wf) { if (!paramSchemas[wf].safeParse(params).success) return json({ error: "invalid_params", help: workflowHelp[wf] }, 400); }
+        const flow = agent && typeof params === "object" && usesWorkflow(agent.templateId, String(route.providerId ?? ""), params) ? workflowByTemplate[agent.templateId] : undefined;
+        if (flow) { if (!paramSchemas[flow].safeParse(params).success) return json({ error: "invalid_params", help: workflowHelp[flow] }, 400); }
         else if (typeof params !== "object" || params === null || Object.keys(params).length > 0) return json({ error: "invalid_params" }, 400);
         return json(store.createTask(user, body), 201);
       }
@@ -465,6 +717,20 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (error instanceof ZodError) return json({ error: "invalid" }, 400);
       return json({ error: "internal" }, 500);
     }
-  };
+  }
+  return Object.assign(handle, {
+    /** Start the one-minute ticker. The timer is unref'd so it never keeps the process alive. */
+    start() {
+      if (ticker) return;
+      ticker = setInterval(() => { void tick(); }, 60_000);
+      ticker.unref?.();
+    },
+    stop() {
+      if (ticker) clearInterval(ticker);
+      ticker = null;
+    },
+    /** One tick now (tests and the commissioning check). */
+    tick,
+  });
 }
 export type AgentsHandler = ReturnType<typeof createAgents>;

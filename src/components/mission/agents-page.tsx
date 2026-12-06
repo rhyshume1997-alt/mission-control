@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { FieldError, PageIntro, Panel, SourceMark, formatWhen } from "@/components/mission/bits";
 import { capabilityRegister } from "@/lib/mission/model";
 import { AgentControlRoom } from "@/components/mission/agent-control-room";
+import { WorkforcePanel } from "@/components/mission/workforce-panel";
 import { useMission } from "@/lib/mission/store";
 
 const agents = capabilityRegister.filter((entry) => entry.area === "Agents");
@@ -22,8 +23,9 @@ export function AgentsPage() {
       <PageIntro
         kicker="Agents"
         title="Agent control room"
-        lede="Plan, queue, approve and review agent work. Everything here is off until you open its gate, and only an offline fixture can run. Claude Code, Codex, ChatGPT, Grok and Gemini do not publish a session feed this dashboard can read, so the notes at the bottom are yours, not executions."
+        lede="Name, guide, group, schedule and talk to your agents, then queue, approve and review their work. Nothing runs until you open the gates and approve a budget. Agents run on the offline fixture or on local AI on the workstation, one local agent generation at a time. Cloud providers stay switched off until you commission one with a key, a recorded price and a spending cap. Claude Code, Codex, ChatGPT, Grok and Gemini do not publish a session feed this dashboard can read, so the notes at the bottom are yours, not executions."
       />
+      <WorkforcePanel />
       <AgentControlRoom />
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         {agents.map((entry) => (

@@ -36,3 +36,45 @@ export function agentRecommendations(i: RecInput): Recommendation[] {
   if (!i.agents.length) add("no-agents", "info", "No agent is registered. The template library lists the available roles, all inactive until you register one.", ["0 agents registered."]);
   return out;
 }
+
+/**
+ * Ozo's agent watch: a read-only digest of recorded agent activity. Task titles, notes and names can contain text written by
+ * a model or pasted by the owner, so the watch quotes them as untrusted data and never acts on them.
+ */
+export type WatchInput = {
+  now: number;
+  agents: { id: string; status: string; name: string }[];
+  displayNames: Record<string, string>;
+  tasks: { id: string; agentId: string; title: string; state: string; note: string; createdAt: number }[];
+  runs: { taskId: string; finishedAt: number }[];
+  budgets: { id: string; dimension: string; limit: number; remaining: number }[];
+  approvals: { id: string; taskId: string; state: string; action: string }[];
+  proposedMemories: Record<string, number>;
+};
+export type WatchRow = { agentId: string; name: string; status: string; runs24h: number; lastRunAt: number | null; failures24h: number; blocked: number; waitingLong: number; approvals: number; proposals: number; notes: string[] };
+export type AgentWatch = { rows: WatchRow[]; budgetsNearLimit: string[]; untrusted: true };
+
+/** A queued task older than this is reported as waiting a long time. */
+export const watchWaitingMs = 60 * 60_000;
+export function agentWatch(i: WatchInput): AgentWatch {
+  const taskAgent = new Map(i.tasks.map((t) => [t.id, t.agentId]));
+  const rows = i.agents.filter((a) => a.status !== "retired").map((a): WatchRow => {
+    const tasks = i.tasks.filter((t) => t.agentId === a.id);
+    const runs = i.runs.filter((r) => taskAgent.get(r.taskId) === a.id);
+    const failed = tasks.filter((t) => (t.state === "failed" || t.state === "timed_out") && i.now - t.createdAt < day);
+    const blocked = tasks.filter((t) => t.state === "blocked");
+    const waiting = tasks.filter((t) => t.state === "queued" && i.now - t.createdAt > watchWaitingMs);
+    const ids = new Set(tasks.map((t) => t.id));
+    const approvals = i.approvals.filter((p) => p.state === "pending" && ids.has(p.taskId)).length;
+    return {
+      agentId: a.id, name: (i.displayNames[a.id] ?? a.name).slice(0, 40), status: a.status,
+      runs24h: runs.filter((r) => i.now - r.finishedAt < day).length,
+      lastRunAt: runs.reduce<number | null>((m, r) => (m === null || r.finishedAt > m ? r.finishedAt : m), null),
+      failures24h: failed.length, blocked: blocked.length, waitingLong: waiting.length, approvals,
+      proposals: i.proposedMemories[a.id] ?? 0,
+      notes: [...failed, ...blocked, ...waiting].slice(0, 3).map((t) => `${t.state.replaceAll("_", " ")}: ${t.title.slice(0, 80)}${t.note ? ` (${t.note.slice(0, 120)})` : ""}`),
+    };
+  });
+  const budgetsNearLimit = i.budgets.filter((b) => b.limit > 0 && b.remaining / b.limit < 0.2).map((b) => `${b.id} ${b.dimension}: ${b.remaining} of ${b.limit} left`);
+  return { rows, budgetsNearLimit, untrusted: true };
+}

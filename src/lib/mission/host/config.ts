@@ -30,6 +30,12 @@ export type HostConfig = {
   /** Test hook only: memory evidence for local-model dispatch. Production derives it from authorised hardware observations. */
   agentsMemory?: () => import("../ai/estimator.ts").MemoryEvidence | null;
   aiTransport?: (endpoint: string, timeoutMs: number) => import("../ai/ollama.ts").Transport;
+  /** Cloud model providers for agents (v1.5). Default off, never on in preview or simulation, and needs agentsLive as well. */
+  agentsCloudLive?: boolean;
+  /** Test hook only: replaces the guarded client for cloud model requests with a local double. */
+  agentsCloudFetcher?: import("./integration-http.ts").Fetcher;
+  /** Run the agent scheduler and dispatcher ticker. On in a production build only; tests opt in explicitly. */
+  agentsTicker?: boolean;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
@@ -61,6 +67,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
       ? (env.MC_HARDWARE_COLLECTORS ?? "").split(",").map((id) => id.trim()).filter((id) => /^[a-f0-9-]{36}$/.test(id)).slice(0,16)
       : []),
     agentsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AGENTS_LIVE === "1",
+    agentsTicker: env.NODE_ENV === "production" && !previewSession && env.MC_PLATFORM_SIMULATION !== "1",
+    agentsCloudLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AGENTS_LIVE === "1" && env.MC_AGENTS_CLOUD_LIVE === "1",
     businessLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_BUSINESS_LIVE === "1",
     integrationSecretDir: env.MC_INTEGRATION_SECRET_DIR?.trim() || undefined,
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",

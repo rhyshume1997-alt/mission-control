@@ -275,22 +275,28 @@ it("a hung runtime times out, a garbage or error stream fails safely, and the ru
   } finally { await f.close(); }
 });
 
-it("local concurrency is bounded by the operating mode: a second task waits instead of running or being blocked", async () => {
+it("one local generation at a time, whatever the mode allows: a second task waits instead of running or being blocked", async () => {
   const f = await fixture();
   try {
     await f.setup({ mode: "balanced" });
-    await f.call("agents/mode", "PUT", { mode: "ai_development" }); // max two local runs, but the fixture memory fits one 14B model
+    await f.call("agents/mode", "PUT", { mode: "ai_development" }); // the mode would allow two local runs; the shared lease allows one
     f.d.mode.current = "slow";
     await f.call("agents/dispatch", "POST", {});
     const a = await f.json(await f.task({ timeoutMs: 20_000 }));
     const b = await f.json(await f.task({ agentId: "researcher-two", timeoutMs: 20_000 }));
     await f.call("agents/dispatch", "POST", {});
-    await f.until(a.id, ["running"]);
-    const second = (await f.state()).tasks.find((x: any) => x.id === b.id);
-    assert.ok(["queued", "blocked", "running"].includes(second.state));
-    assert.equal(f.d.chats.length <= 2, true);
+    const tasks = (await f.state()).tasks.filter((x: any) => x.id === a.id || x.id === b.id);
+    assert.equal(tasks.filter((x: any) => x.state === "running").length, 1, "exactly one runs");
+    assert.equal(tasks.filter((x: any) => x.state === "queued").length, 1, "the other waits in the queue, not blocked");
+    await f.call("agents/dispatch", "POST", {});
+    assert.equal((await f.state()).tasks.filter((x: any) => (x.id === a.id || x.id === b.id) && x.state === "running").length, 1, "a second dispatch still starts nothing");
+    assert.equal(f.d.chats.length <= 1, true);
     await f.call(`agents/tasks/${a.id}/cancel`, "POST", {});
     await f.call(`agents/tasks/${b.id}/cancel`, "POST", {});
+    await f.until(a.id, ["cancelled"]);
+    // The aborted generation finishes in the background; the lease is released last, so wait for it before closing.
+    for (let i = 0; i < 80 && (await f.state()).workforce.lease.length > 0; i += 1) await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await f.state()).workforce.lease.length, 0, "the lease is released after the cancelled run");
   } finally { await f.close(); }
 });
 

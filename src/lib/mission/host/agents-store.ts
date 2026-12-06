@@ -58,12 +58,20 @@ export type TaskRow = {
   budgetRequest: BudgetRequest; route: { providerId: string; modelId: string }; params: Record<string, unknown>; startedAt: number | null; finishedAt: number | null; createdAt: number; dependsOn: string[];
 };
 
+/** The owner's global cap on cloud spending. Every cloud run reserves against it as well as its own budget. */
+export const cloudCapBudget = "cloud-cap";
+export const isCloudRoute = (providerId: string) => providerId.startsWith("cloud-");
+
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** Persistence and transactional rules for agents, the task queue, budgets, approvals, stop, recovery and audit. */
 export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.now) {
+  let depth = 0;
+  /** Re-entrant: a nested call joins the outer transaction, so a caller can make several store changes atomic. */
   function tx<T>(body: () => T): T {
+    if (depth > 0) return body();
     db.exec("begin immediate");
+    depth += 1;
     try {
       const result = body();
       db.exec("commit");
@@ -71,6 +79,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     } catch (error) {
       try { db.exec("rollback"); } catch { /* already rolled back */ }
       throw error;
+    } finally {
+      depth -= 1;
     }
   }
   const event = (taskId: string, kind: string, detail: string) => {
@@ -95,7 +105,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     if (!canTransition(t.state, to)) fail(409, `illegal_transition_${t.state}_to_${to}`);
     db.prepare(
       "update agent_tasks set state=?, state_note=?, started_at=coalesce(?,started_at), finished_at=coalesce(?,finished_at), run_after=coalesce(?,run_after), attempt=coalesce(?,attempt), lease_until=null where id=? and state=?",
-    ).run(to, note.slice(0, 200), extra.started ?? null, extra.finished ?? null, extra.runAfter ?? null, extra.attempt ?? null, t.id, t.state);
+    ).run(to, note.slice(0, 600), extra.started ?? null, extra.finished ?? null, extra.runAfter ?? null, extra.attempt ?? null, t.id, t.state);
     event(t.id, to, note);
   }
 
@@ -287,14 +297,23 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           // A deferral is a transient condition such as the operating mode. The task stays queued untouched.
           if (!verdict.ok && verdict.defer) continue;
           if (!verdict.ok) { setState(t, "blocked", `Dispatch refused: ${verdict.reason}`); continue; }
+          // The check may have moved the task to its fallback route, so reserve against the row as it is now.
+          const current = requireTask(t.id);
           let short: string | null = null;
+          const reserve = (budgetId: string, dim: Dimension, amount: number) => {
+            const res = db.prepare("update agent_budgets set reserved=reserved+?, updated_at=? where id=? and dimension=? and reserved+spent+?<=limit_amount").run(amount, now, budgetId, dim, amount);
+            if (Number(res.changes) !== 1) return false;
+            db.prepare("insert or replace into agent_reservations values (?,?,?,?,'held')").run(t.id, budgetId, dim, amount);
+            return true;
+          };
           for (const dim of dimensions) {
-            const amount = t.budgetRequest[dim] ?? 0;
+            const amount = current.budgetRequest[dim] ?? 0;
             if (amount <= 0) continue;
-            const res = db.prepare("update agent_budgets set reserved=reserved+?, updated_at=? where id=? and dimension=? and reserved+spent+?<=limit_amount").run(amount, now, t.budgetId, dim, amount);
-            if (Number(res.changes) !== 1) { short = dim; break; }
-            db.prepare("insert or replace into agent_reservations values (?,?,?,?,'held')").run(t.id, t.budgetId, dim, amount);
+            if (!reserve(current.budgetId, dim, amount)) { short = dim; break; }
           }
+          // A cloud run also reserves against the owner's global cloud spending cap, so no set of agent budgets can exceed it.
+          const cloudSpend = current.budgetRequest.api_usd_micro ?? 0;
+          if (!short && isCloudRoute(current.route.providerId) && cloudSpend > 0 && current.budgetId !== cloudCapBudget && !reserve(cloudCapBudget, "api_usd_micro", cloudSpend)) short = "api_usd_micro (global cloud cap)";
           if (short) {
             // Undo any dimension reserved before the shortfall was found.
             settle(t.id, {}, "partial reservation released");
@@ -310,7 +329,16 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     },
     heartbeat: (id: string) => db.prepare("update agent_tasks set lease_until=? where id=? and state='running'").run(clock() + agentLimits.leaseMs, id),
 
-    complete(id: string, run0: { providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null; actions?: { priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string }[] }) {
+    /** Move a queued task to another route (the agent's fallback). Called inside the claim transaction only. */
+    setRoute(id: string, route: { providerId: string; modelId: string }, note: string) {
+      // A move off a cloud route no longer needs API spending, so that request is dropped rather than reserved.
+      const t = requireTask(id);
+      const budget = isCloudRoute(route.providerId) ? t.budgetRequest : Object.fromEntries(Object.entries(t.budgetRequest).filter(([k]) => k !== "api_usd_micro"));
+      db.prepare("update agent_tasks set route=?, budget_request=? where id=? and state='queued'").run(JSON.stringify(route), JSON.stringify(budget), id);
+      event(id, "fallback", note.slice(0, 300));
+    },
+
+    complete(id: string, run0: { profileVersion?: number | null; providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null; actions?: { priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string }[] }) {
       return tx(() => {
         let run = run0;
         const t = requireTask(id);
@@ -320,8 +348,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         const overrun = settle(id, { tokens: run.tokens ?? t.budgetRequest.tokens ?? 0, api_usd_micro: run.apiUsdMicro ?? t.budgetRequest.api_usd_micro ?? 0, runtime_seconds: seconds }, "completed");
         if (overrun.length) run = { ...run, costBasis: `${run.costBasis}; ${overrun.join("; ")}` };
         const runId = `r-${randomUUID().slice(0, 12)}`;
-        db.prepare("insert into agent_runs(id,task_id,attempt,provider_id,model_id,locality,started_at,finished_at,outcome,tokens,api_usd_micro,electricity_usd_micro,hardware_usd_micro,energy_wh_milli,local_seconds,cost_basis,output,eval_set) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
-          runId, id, t.attempt, run.providerId, run.modelId, run.locality, t.startedAt ?? now, now, "succeeded", run.tokens, run.apiUsdMicro, run.electricityUsdMicro, run.hardwareUsdMicro, run.energyWhMilli, run.localSeconds, run.costBasis.slice(0, 600), untrustedText(run.output).slice(0, agentLimits.outputChars), run.evalSet ?? null,
+        db.prepare("insert into agent_runs(id,task_id,attempt,provider_id,model_id,locality,started_at,finished_at,outcome,tokens,api_usd_micro,electricity_usd_micro,hardware_usd_micro,energy_wh_milli,local_seconds,cost_basis,output,eval_set,profile_version) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
+          runId, id, t.attempt, run.providerId, run.modelId, run.locality, t.startedAt ?? now, now, "succeeded", run.tokens, run.apiUsdMicro, run.electricityUsdMicro, run.hardwareUsdMicro, run.energyWhMilli, run.localSeconds, run.costBasis.slice(0, 600), untrustedText(run.output).slice(0, agentLimits.outputChars), run.evalSet ?? null, run.profileVersion ?? null,
         );
         db.prepare("delete from agent_runs where id in (select id from agent_runs order by started_at desc limit -1 offset ?)").run(agentLimits.runs);
         (run.actions ?? []).slice(0, 30).forEach((a, i) => db.prepare("insert into agent_actions(id,run_id,seq,priority,title,detail,evidence,effort,state,note,updated_at) values (?,?,?,?,?,?,?,?,'proposed','',?)").run(`ac-${randomUUID().replaceAll("-", "").slice(0, 12)}`, runId, i, a.priority, untrustedText(a.title).slice(0, 200), untrustedText(a.detail).slice(0, 500), untrustedText(a.evidence).slice(0, 300), a.effort.slice(0, 12), now));
@@ -407,7 +435,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       id: String(r.id), taskId: String(r.task_id), attempt: Number(r.attempt), providerId: String(r.provider_id), modelId: String(r.model_id), locality: String(r.locality) as "local" | "cloud" | "fixture",
       startedAt: Number(r.started_at), finishedAt: Number(r.finished_at), outcome: String(r.outcome), tokens: r.tokens as number | null, apiUsdMicro: r.api_usd_micro as number | null,
       electricityUsdMicro: r.electricity_usd_micro as number | null, hardwareUsdMicro: r.hardware_usd_micro as number | null, energyWhMilli: r.energy_wh_milli as number | null, localSeconds: r.local_seconds as number | null,
-      costBasis: String(r.cost_basis), output: String(r.output), review: String(r.review) as "pending" | "accepted" | "rejected", reviewNote: String(r.review_note), humanCorrections: Number(r.human_corrections), evalSet: r.eval_set as string | null,
+      profileVersion: r.profile_version == null ? null : Number(r.profile_version), costBasis: String(r.cost_basis), output: String(r.output), review: String(r.review) as "pending" | "accepted" | "rejected", reviewNote: String(r.review_note), humanCorrections: Number(r.human_corrections), evalSet: r.eval_set as string | null,
     })),
     actions: (runId?: string) => db.prepare(`select * from agent_actions ${runId ? "where run_id=?" : ""} order by run_id desc, seq limit 500`).all(...(runId ? [runId] : [])).map((a) => ({ id: String(a.id), runId: String(a.run_id), priority: Number(a.priority) as 1 | 2 | 3, title: String(a.title), detail: String(a.detail), evidence: String(a.evidence), effort: String(a.effort), state: String(a.state) as "proposed" | "accepted" | "dismissed" | "done", note: String(a.note) })),
     setAction(user: SessionUser, id: string, state: "accepted" | "dismissed" | "done", note: string) {

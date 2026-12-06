@@ -10,6 +10,8 @@ export type RequestSpec = {
   headers?: Record<string, string>;
   /** Form body for the documented OAuth token refresh only. */
   form?: Record<string, string>;
+  /** JSON body for a commissioned cloud model request (agents v1.5 only). Never combined with `form`. */
+  json?: object;
   /** Which host rule applies: a fixed vendor host, an owner-named private-capable host, or an owner-named public site. */
   rule: "vendor" | "owner_service" | "public_site";
   /** For the uptime check: read at most this many bytes and measure timing and the certificate. */

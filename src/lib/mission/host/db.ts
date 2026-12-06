@@ -491,6 +491,39 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       create index commissioning_events_kind on commissioning_events(kind, at);
     `,
   },
+  {
+    // Personal workforce (agents v1.5): profiles, groups, conversations, isolated memory and schedule idempotency. Additive.
+    name: "0015_workforce.sql",
+    sql: `
+      create table agent_groups (
+        id text primary key, payload text not null, paused integer not null default 0 check (paused in (0,1)),
+        created_at integer not null, updated_at integer not null, updated_by text not null
+      ) strict;
+      create table agent_profiles (
+        agent_id text primary key references agents(id), version integer not null check (version >= 1), payload text not null,
+        updated_at integer not null, updated_by text not null
+      ) strict;
+      create table agent_profile_versions (
+        agent_id text not null references agents(id), version integer not null, payload text not null, at integer not null, by text not null,
+        primary key (agent_id, version)
+      ) strict;
+      create table agent_messages (
+        seq integer primary key, agent_id text not null references agents(id), role text not null check (role in ('owner','agent','notice')),
+        content text not null, task_id text, run_id text, at integer not null
+      ) strict;
+      create index agent_messages_agent on agent_messages(agent_id, seq);
+      create table agent_memories (
+        id text primary key, agent_id text not null references agents(id), text text not null,
+        state text not null check (state in ('active','proposed','rejected')), source text not null check (source in ('owner','agent')),
+        run_id text, created_at integer not null, updated_at integer not null, updated_by text not null
+      ) strict;
+      create index agent_memories_agent on agent_memories(agent_id, state);
+      create table agent_schedule_slots (
+        agent_id text not null references agents(id), slot_at integer not null, task_id text not null, primary key (agent_id, slot_at)
+      ) strict;
+      alter table agent_runs add column profile_version integer;
+    `,
+  },
 ];
 
 export function databasePath(config: HostConfig): string {
