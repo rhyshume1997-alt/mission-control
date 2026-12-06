@@ -75,7 +75,7 @@ the operator role on a personal browser and use a viewer account on a shared
 wall display.
 
 ```sh
-docker compose -f deploy/docker-compose.yml ps
+docker compose -p mission-control ps
 curl --fail http://127.0.0.1:8080/api/v1/health
 ```
 

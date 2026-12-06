@@ -8,7 +8,7 @@ Evidence for each "Tested" entry is in [IMPLEMENTATION-LEDGER.md](IMPLEMENTATION
 - **Planned**: agreed, not built.
 - **Implemented**: code exists and unit tests pass.
 - **Tested**: shown working live on the desktop dev server, with real providers or real data.
-- **Deployed**: running on the Lenovo. The Lenovo currently runs `d4b4cc5`. Nothing newer is deployed.
+- **Deployed**: running on the Lenovo. The Lenovo runs `41f3f3c`, deployed 6 December 2026.
 - **Blocked**: needs the owner (a password, an approval or a decision). The blocker is named.
 
 The owner's rule: finish the AI collaboration work before optional homelab services.
@@ -39,16 +39,16 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | Characters linked to real activity | Implemented, partly tested | The office shows real tasks and workers only. |
 | Cost tracking and budgets | Tested | Token budgets per agent; spend-cap refusal tested. |
 | Emergency stop | Tested | Global stop through the same gate as everything else. |
-| The four known Windows test failures | Blocked | File-mode checks that only pass on Linux. The Lenovo has no Node outside Docker now; running them needs a user-space Node download (owner approval). |
+| The four known Windows test failures | Tested | Pass on Linux: the full suite ran 484 of 484 on the Lenovo in a throwaway container. They still fail on Windows, which has no POSIX file modes. |
 | Independent review, then an isolated GitHub branch | Implemented | Review pack in [REVIEW-PACK.md](REVIEW-PACK.md). Pushed to branch `claude/hq-transformation` in the owner's private `mission-control` repository on GitHub after a secret scan. Not merged; `main` untouched. |
 
 ## 2. Lenovo as the production server
 
 | Item | Status | Notes |
 |---|---|---|
-| App, database, memory, queue and artefacts on the Lenovo | Deployed (older build) | Running `d4b4cc5` in Docker. |
+| App, database, memory, queue and artefacts on the Lenovo | Deployed | Running `41f3f3c` in Docker since 6 December 2026. Health ok locally and over Tailscale. Agents switched off until the worker is enrolled. |
 | Desktop as the executor (pull worker over Tailscale) | Implemented | The worker runs on the desktop against the dev server. Not yet enrolled against the Lenovo. |
-| Tailscale Serve with MagicDNS, no Funnel, no port forwarding | Planned | Needs owner approval to switch on. |
+| Tailscale Serve with MagicDNS, no Funnel, no port forwarding | Deployed | `https://homelab.tail2152e0.ts.net`, tailnet only, proxying to `127.0.0.1:8080`. |
 | App sign-in on top of network access | Deployed | Operator sign-in is already required. |
 | Auto-restart, worker reconnect, queued work waits | Implemented | Docker restart policy; the worker retries. Offline agents are shown as offline. |
 | Encrypted off-box backups | Blocked (B2) | Needs the owner's passphrase and a destination. Local encrypted backup tested. |

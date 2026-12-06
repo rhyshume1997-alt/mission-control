@@ -16,7 +16,7 @@ DEST=${1:-$HOME/mc-rollback}
 docker volume inspect "$VOLUME" >/dev/null 2>&1 || die "volume $VOLUME does not exist. Volumes present:
 $(docker volume ls --format '  {{.Name}}')"
 running=$(docker ps -q --filter "volume=$VOLUME")
-[[ -z $running ]] || die "a container is still using $VOLUME. Stop the service first: docker compose -f deploy/docker-compose.yml stop"
+[[ -z $running ]] || die "a container is still using $VOLUME. Stop the service first: docker compose -p mission-control stop"
 
 mkdir -p "$DEST"
 chmod 700 "$DEST"

@@ -1,7 +1,7 @@
 # Independent review pack: AI workspace and delegated execution
 
 For a reviewer who has not seen this work. Branch `claude/hq-transformation`, compared with `d4b4cc5` (what the Lenovo
-runs now). About 97 files, 8,800 lines added. Nothing here is deployed.
+ran before). About 97 files, 8,800 lines added. Deployed to the Lenovo as `41f3f3c` on 6 December 2026, with the agents switched off there.
 
 ## What changed
 
@@ -38,7 +38,7 @@ Evidence for every live claim: [AI-WORKSPACE.md](AI-WORKSPACE.md). Status of eve
 
 ## Known gaps (do not count as done)
 
-- The 4 Windows-only test failures (file permission checks) have not been re-run on Linux this round.
+- The 4 Windows-only test failures pass on Linux: 484 of 484 on the Lenovo, 6 December 2026. The 17 Compose tests that need `docker compose` were not run.
 - Develop access (edits on a branch) is built but not demonstrated live.
 - OpenCode with Qwen 2.5 Coder cannot use tools; it is fit only for writing or reviewing from given text.
 - The export import has been tested with fixtures, not a real export.

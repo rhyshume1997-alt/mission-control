@@ -38,7 +38,7 @@ imports, executions, agent tasks). Compare them with the live server. The live d
 
 ## Use a restored copy (recovery)
 
-1. Stop the service: `docker compose -f deploy/docker-compose.yml stop`.
+1. Stop the service: `docker compose -p mission-control stop`.
 2. Make a cold backup of the current volume first (`deploy/volume-backup.sh`), even if it is damaged.
 3. Create a new volume from the restored folder, or restore a cold backup with `deploy/volume-restore.sh <file.tgz>
    <new-volume>`. Neither overwrites the current volume.
@@ -48,8 +48,8 @@ imports, executions, agent tasks). Compare them with the live server. The live d
 ## Upgrades and rollback
 
 Before an upgrade: stop the service, run `deploy/volume-backup.sh`, copy the `.tgz` and its `.sha256` to a second device,
-then upgrade. An older release refuses to start on a database a newer one has migrated ("Database has unsupported
-migrations"; tested, and present in the running `d4b4cc5` too), so rollback always means the pre-upgrade backup. To roll
+then upgrade. An older release does not work on a database a newer one has migrated: it reports "Database has unsupported
+migrations", every request fails and the database is left untouched (tested; also in `d4b4cc5`), so rollback always means the pre-upgrade backup. To roll
 back, restore the
 pre-upgrade backup into a new volume (step 3 above) and run the **old** release's `install-host.sh`. The upgraded volume
 is left intact until you remove it by hand.
