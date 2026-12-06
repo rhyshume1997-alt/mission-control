@@ -133,6 +133,22 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const localHour = () => new Date(clock()).getHours();
   const runningLocal = (except?: string) => store.tasks(["running"]).filter((x) => x.id !== except && x.route.providerId.startsWith("local-")).length;
   const routeContext = (): RouteContext => ({ providers: providersNow(), memory: options.memory?.() ?? null, loaded: [], runningLocal: runningLocal(), hour: localHour(), now: clock() });
+  /** The evidence-only capability registry, from what this host can see right now. */
+  function capabilitiesNow() {
+    const providers = providersNow();
+    const cloudIds = ["cloud-anthropic", "cloud-openai", "cloud-gemini", "cloud-meta"];
+    const workers = options.workerInfo?.() ?? [];
+    return capabilityRegistry({
+      workerOnline: workers.some((w) => w.online),
+      workerExecutors: workers.flatMap((w) => w.executors),
+      localModels: providers.filter((p) => p.id.startsWith("local-")).flatMap((p) => p.models.map((x) => x.id)),
+      cloudBlockers: Object.fromEntries(cloudIds.map((id) => [id, cloudBlockers({
+        hostLive: options.live, cloudLive: options.cloudLive === true, provider: providers.find((p) => p.id === id), modelId: providers.find((p) => p.id === id)?.models[0]?.id ?? "",
+        keyPresent: keyPresent(id), localOnly: false, requestedUsdMicro: Number.MAX_SAFE_INTEGER, estimatedInputTokens: 1000, maxOutputTokens: 1000, capRemaining: capRemaining(),
+      }).filter((b) => !b.startsWith("the global cloud spending cap does not cover"))])),
+      succeededRoutes: store.runs().filter((r) => r.locality !== "fixture" && r.outcome === "succeeded").map((r) => ({ providerId: r.providerId, modelId: r.modelId })),
+    });
+  }
   const capRemaining = () => { const b = store.budgets().find((x) => x.id === cloudCapBudget && x.dimension === "api_usd_micro"); return b ? b.remaining : null; };
   /** Worst-case API cost of a run on a cloud route at the owner-recorded price. 1 when the price is unknown, so dispatch refuses with the reason. */
   const worstCloudMicro = (route: Route, tokens: number, outCap: number) => {
@@ -674,21 +690,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (route === "capabilities" && m === "GET") {
         const providers = providersNow();
         const cloudIds = ["cloud-anthropic", "cloud-openai", "cloud-gemini", "cloud-meta"];
-        const workers = options.workerInfo?.() ?? [];
-        const online = workers.filter((w) => w.online);
-        return json({
-          checkedAt: clock(),
-          capabilities: capabilityRegistry({
-            workerOnline: online.length > 0,
-            workerExecutors: online.flatMap((w) => w.executors),
-            localModels: providers.filter((p) => p.id.startsWith("local-")).flatMap((p) => p.models.map((x) => x.id)),
-            cloudBlockers: Object.fromEntries(cloudIds.map((id) => [id, cloudBlockers({
-              hostLive: options.live, cloudLive: options.cloudLive === true, provider: providers.find((p) => p.id === id), modelId: providers.find((p) => p.id === id)?.models[0]?.id ?? "",
-              keyPresent: keyPresent(id), localOnly: false, requestedUsdMicro: Number.MAX_SAFE_INTEGER, estimatedInputTokens: 1000, maxOutputTokens: 1000, capRemaining: capRemaining(),
-            }).filter((b) => !b.startsWith("the global cloud spending cap does not cover"))])),
-            succeededRoutes: store.runs().filter((r) => r.locality !== "fixture" && r.outcome === "succeeded").map((r) => ({ providerId: r.providerId, modelId: r.modelId })),
-          }),
-        });
+        return json({ checkedAt: clock(), capabilities: capabilitiesNow() });
       }
       const actionMatch = /^actions\/(ac-[a-z0-9]{1,20})$/.exec(route);
       if (actionMatch && m === "PUT") {
@@ -941,6 +943,23 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     /** One tick now (tests and the commissioning check). */
     tick,
+    /**
+     * Read-only records for the Digital Office: ids, states, times, routes, titles and costs. No task input, prompt or
+     * output leaves here.
+     */
+    office() {
+      reviews.reconcile((id) => store.task(id)?.state ?? null);
+      const providers = providersNow();
+      return {
+        tasks: store.tasks().slice(0, 200).map((t) => ({ id: t.id, agentId: t.agentId, title: t.title.slice(0, 80), kind: t.kind, state: t.state, providerId: t.route.providerId, modelId: t.route.modelId, createdAt: t.createdAt, startedAt: t.startedAt, finishedAt: t.finishedAt })),
+        runs: store.runs().slice(0, 200).map((r) => ({ id: r.id, taskId: r.taskId, providerId: r.providerId, modelId: r.modelId, locality: r.locality, finishedAt: r.finishedAt, outcome: r.outcome, tokens: r.tokens, apiUsdMicro: r.apiUsdMicro })),
+        approvals: store.approvals().map((a) => ({ id: a.id, taskId: a.taskId, state: a.state })),
+        reviews: reviews.list().map((r) => ({ id: r.id, state: r.state, phase: r.phase, currentTaskId: r.currentTaskId, rootTaskId: r.rootTaskId, revisions: r.revisions, authorRoute: r.authorRoute, reviewerRoute: r.reviewerRoute, updatedAt: r.updatedAt })),
+        capabilities: capabilitiesNow(),
+        localModels: providers.filter((p) => p.id.startsWith("local-")).flatMap((p) => p.models.map((x) => x.id)),
+        inferenceBusy: lease?.busy() ?? false,
+      };
+    },
     /** A read-only digest of agent activity for Ozo, from the host's own records. */
     activity(): string {
       const now = clock();

@@ -4,6 +4,7 @@ import {
   Bell,
   Bot,
   Briefcase,
+  Building2,
   ClipboardCheck,
   Compass,
   Cpu,
@@ -43,6 +44,7 @@ const nav: NavItem[] = [
     return "path" in module && icon ? [{ to: module.path, label: module.label, group: module.group, icon, module: id }] : [];
   }),
   { to: "/activity", label: "Activity", icon: ListTree, group: "Today" },
+  { to: "/office", label: "Office", icon: Building2, group: "Today" },
   { to: "/integrations", label: "Integrations", icon: Plug, group: "System" },
   { to: "/tablet", label: "Tablet", icon: MonitorSmartphone, group: "System" },
   { to: "/lab", label: "Character lab", icon: FlaskConical, group: "System" },

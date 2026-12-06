@@ -44,7 +44,7 @@ import { configuredOllama } from "./ozo-provider.ts";
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -126,7 +126,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
       // Read-only: what enrolled workers last reported, for the capability registry. Bound late because workers start after agents.
-      workerInfo: () => (workerStore ? workerStore.list().map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : []),
+      workerInfo: () => (workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : []),
     });
     // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
     if (production && config.agentsTicker === true) agents.start();
@@ -141,7 +141,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore! };
   return {
     get db() {
       return ctx.db;
@@ -301,6 +301,18 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
           return session?.role === "operator" ? session : null;
         },
         moduleEnabled: () => ctx.platform.enabled("models"),
+      });
+    }
+    if (path === "/api/v1/office/state") {
+      // The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs.
+      const session = userFromRequest(ctx, request);
+      if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      return json({
+        at: (ctx.config.now ?? Date.now)(),
+        ozo: ctx.ozo.snapshot(),
+        workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
+        ...ctx.agents.office(),
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {

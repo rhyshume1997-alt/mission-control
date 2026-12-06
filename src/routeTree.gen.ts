@@ -24,6 +24,7 @@ import { Route as IntegrationsRouteImport } from './routes/integrations'
 import { Route as LabRouteImport } from './routes/lab'
 import { Route as NetworkRouteImport } from './routes/network'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as OfficeRouteImport } from './routes/office'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
@@ -105,6 +106,11 @@ const NotificationsRoute = NotificationsRouteImport.update({
   path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OfficeRoute = OfficeRouteImport.update({
+  id: '/office',
+  path: '/office',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OnboardingRoute = OnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
@@ -147,6 +153,7 @@ export interface FileRoutesByFullPath {
   '/lab': typeof LabRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
+  '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByTo {
   '/lab': typeof LabRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
+  '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
@@ -192,6 +200,7 @@ export interface FileRoutesById {
   '/lab': typeof LabRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
+  '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
@@ -216,6 +225,7 @@ export interface FileRouteTypes {
     | '/lab'
     | '/network'
     | '/notifications'
+    | '/office'
     | '/onboarding'
     | '/settings'
     | '/storage'
@@ -238,6 +248,7 @@ export interface FileRouteTypes {
     | '/lab'
     | '/network'
     | '/notifications'
+    | '/office'
     | '/onboarding'
     | '/settings'
     | '/storage'
@@ -260,6 +271,7 @@ export interface FileRouteTypes {
     | '/lab'
     | '/network'
     | '/notifications'
+    | '/office'
     | '/onboarding'
     | '/settings'
     | '/storage'
@@ -283,6 +295,7 @@ export interface RootRouteChildren {
   LabRoute: typeof LabRoute
   NetworkRoute: typeof NetworkRoute
   NotificationsRoute: typeof NotificationsRoute
+  OfficeRoute: typeof OfficeRoute
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
@@ -397,6 +410,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/office': {
+      id: '/office'
+      path: '/office'
+      fullPath: '/office'
+      preLoaderRoute: typeof OfficeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/onboarding': {
       id: '/onboarding'
       path: '/onboarding'
@@ -451,6 +471,7 @@ const rootRouteChildren: RootRouteChildren = {
   LabRoute: LabRoute,
   NetworkRoute: NetworkRoute,
   NotificationsRoute: NotificationsRoute,
+  OfficeRoute: OfficeRoute,
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,

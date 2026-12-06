@@ -256,6 +256,16 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
   }
 
   return {
+    /** Read-only: Ozo's own state for the office. No conversation content. */
+    snapshot(): { configured: boolean; admission: string | null; generation: "busy" | "quarantined" | "idle"; warmModel: string | null } {
+      const blocked = admission();
+      return {
+        configured: !!options.provider,
+        admission: blocked ? String(blocked).slice(0, 160) : null,
+        generation: active || preflight ? "busy" : store.fence() ? "quarantined" : "idle",
+        warmModel: warm && Date.now() < warm.until ? warm.model : null,
+      };
+    },
     close() {
       clearInterval(pressureTimer);
       active?.stop();

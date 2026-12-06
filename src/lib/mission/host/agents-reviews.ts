@@ -1,10 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { writeAudit, type SessionUser } from "./auth.ts";
 import { AgentsError } from "./agents-store.ts";
 import { independent, nextStep, parseVerdict, reviewLimits, reviewPrompt, revisionPrompt, type Verdict } from "../agents/review.ts";
 import { untrustedText } from "../agents/policy.ts";
+
+/** Every verdict and owner decision names the exact work it applies to, so a later change cannot inherit an approval. */
+export const workDigest = (work: string) => createHash("sha256").update(work).digest("hex").slice(0, 16);
 
 /**
  * Review chains. A reviewed task runs as: author task → review task by a different provider family → at most two
@@ -69,22 +72,24 @@ export function createReviewStore(db: DatabaseSync, clock: () => number = Date.n
       const brief = String(raw.brief);
       if (chain.phase === "author") {
         const work = untrustedText(output).slice(0, reviewLimits.workChars);
+        const digest = workDigest(work);
         if (!chain.reviewerRoute) {
-          update(chain.id, { state: "awaiting_owner", state_note: "Ready for the owner's review.", last_author_output: work }, { taskId, step: "author_done", detail: "Waiting for the owner." });
+          update(chain.id, { state: "awaiting_owner", state_note: "Ready for the owner's review.", last_author_output: work }, { taskId, step: "author_done", detail: `Work ${digest}. Waiting for the owner.` });
           return;
         }
         const next = spawn(base, { title: `Review ${chain.revisions ? `revision ${chain.revisions}` : "work"}`, input: reviewPrompt({ brief, work, round: chain.revisions + 1 }), route: chain.reviewerRoute, kind: "review" });
-        update(chain.id, { phase: "review", current_task_id: next, last_author_output: work }, { taskId, step: "author_done", detail: `Sent to ${chain.reviewerRoute.providerId} for review as ${next}.` });
+        update(chain.id, { phase: "review", current_task_id: next, last_author_output: work }, { taskId, step: "author_done", detail: `Work ${digest}. Sent to ${chain.reviewerRoute.providerId} for review as ${next}.` });
         return;
       }
       const verdict = parseVerdict(output);
       const step = nextStep(verdict, chain.revisions, chain.maxRevisions);
       const verdictJson = verdict ? JSON.stringify(verdict) : null;
-      if (step.next === "accept") { update(chain.id, { state: "accepted", state_note: step.why, last_verdict: verdictJson }, { taskId, step: "accepted", detail: step.why }); return; }
-      if (step.next === "owner") { update(chain.id, { state: "awaiting_owner", state_note: step.why, last_verdict: verdictJson }, { taskId, step: "to_owner", detail: step.why }); return; }
+      const on = `On work ${workDigest(String(raw.last_author_output ?? ""))}.`;
+      if (step.next === "accept") { update(chain.id, { state: "accepted", state_note: step.why, last_verdict: verdictJson }, { taskId, step: "accepted", detail: `${step.why} ${on}` }); return; }
+      if (step.next === "owner") { update(chain.id, { state: "awaiting_owner", state_note: step.why, last_verdict: verdictJson }, { taskId, step: "to_owner", detail: `${step.why} ${on}` }); return; }
       const round = chain.revisions + 1;
       const next = spawn(base, { title: `Revision ${round}`, input: revisionPrompt({ brief, previous: String(raw.last_author_output), findings: step.findings, round }), route: chain.authorRoute, kind: "revision" });
-      update(chain.id, { phase: "author", current_task_id: next, revisions: round, last_verdict: verdictJson }, { taskId, step: "revise", detail: `${step.why} Revision task ${next}.` });
+      update(chain.id, { phase: "author", current_task_id: next, revisions: round, last_verdict: verdictJson }, { taskId, step: "revise", detail: `${step.why} On work ${workDigest(String(raw.last_author_output ?? ""))}. Revision task ${next}.` });
     },
 
     /** A step that ended without success (failed, timed out, cancelled) hands the chain to the owner. */
@@ -103,7 +108,7 @@ export function createReviewStore(db: DatabaseSync, clock: () => number = Date.n
       if (!r) throw new AgentsError(404, "not_found");
       if (String(r.state) !== "awaiting_owner" && String(r.state) !== "accepted") throw new AgentsError(409, "not_awaiting_owner");
       const state = accept ? "owner_accepted" : "owner_rejected";
-      update(id, { state, state_note: untrustedText(note).slice(0, 300) || (accept ? "Accepted by the owner." : "Rejected by the owner.") }, { taskId: String(r.current_task_id), step: state, detail: `By ${user.email}.` });
+      update(id, { state, state_note: untrustedText(note).slice(0, 300) || (accept ? "Accepted by the owner." : "Rejected by the owner.") }, { taskId: String(r.current_task_id), step: state, detail: `By ${user.email}, on work ${workDigest(String(r.last_author_output ?? ""))}.` });
       writeAudit(db, user.email, accept ? "Review accepted" : "Review rejected", id);
     },
 

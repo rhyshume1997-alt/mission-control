@@ -202,8 +202,16 @@ it("reviews Claude Code's work with Codex, revises once on a major finding, then
     assert.equal(chains[0].state, "accepted");
     assert.equal(chains[0].revisions, 1);
     assert.deepEqual(chains[0].history.map((h: any) => h.step), ["author", "author_done", "revise", "author_done", "accepted"]);
+    // Each verdict names the work it judged: the approval is for the revision, not the first draft.
+    const digestOf = (detail: string) => /[Ww]ork ([0-9a-f]{16})/.exec(detail)?.[1];
+    const [, first, revise, second, accepted] = chains[0].history.map((h: any) => digestOf(h.detail));
+    assert.ok(first && second && first !== second, "the two drafts have different digests");
+    assert.equal(revise, first, "the revision request names the first draft");
+    assert.equal(accepted, second, "the approval names the revised work");
     assert.equal((await c.call(`agents/reviews/${chains[0].id}/decide`, "POST", { accept: true, note: "Looks good." })).status, 200);
-    assert.equal((await c.json(await c.call("agents/reviews"))).reviews[0].state, "owner_accepted");
+    const decided = (await c.json(await c.call("agents/reviews"))).reviews[0];
+    assert.equal(decided.state, "owner_accepted");
+    assert.equal(digestOf(decided.history.at(-1).detail), second, "the owner's decision names the same work");
 
     // The capability registry reports what the worker offered, and that Claude Code has now run for real.
     await w("heartbeat", { resources: resources(clock.t), executors: [{ id: "claude_code", version: "test", verified: true, models: [] }, { id: "codex", version: "test", verified: true, models: [] }], running: [] });
@@ -249,6 +257,54 @@ it("hands a chain to the owner when the reviewer's reply has no verdict, or a st
     chains = (await c.json(await c.call("agents/reviews"))).reviews;
     assert.equal(chains[0].state, "awaiting_owner");
     assert.match(chains[0].note, /ended failed/);
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("serves the Digital Office a read-only view with no task input or output, and only to the operator", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    assert.equal((await c.raw("office/state")).status, 404, "no session, nothing");
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    const inputMarker = ["private", "brief", String(T0)].join("-");
+    const outputMarker = ["private", "output", String(T0)].join("-");
+    await c.call("agents/tasks", "POST", { agentId: "builder", title: "Contact section", input: `Do this: ${inputMarker}`, budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: "owner" } });
+    await w("heartbeat", { resources: resources(clock.t), executors: [{ id: "claude_code", version: "test", verified: true, models: [] }], running: [] });
+    const job = (await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
+
+    let office = await c.json(await c.call("office/state"));
+    assert.equal(office.tasks[0].state, "running");
+    assert.equal(office.tasks[0].providerId, "worker-claude_code");
+    assert.equal(office.workers[0].online, true);
+    assert.ok(office.ozo && typeof office.ozo.configured === "boolean");
+    assert.equal(office.capabilities.find((x: any) => x.vendor === "claude" && x.capability === "coding_agent").status, "ready");
+
+    await w("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output: `Done. ${outputMarker}`, usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
+    const raw = await (await c.call("office/state")).text();
+    office = JSON.parse(raw);
+    assert.equal(office.runs[0].outcome, "succeeded");
+    assert.equal(raw.includes(inputMarker), false, "no task input in the office view");
+    assert.equal(raw.includes(outputMarker), false, "no task output in the office view");
+    assert.equal((await c.call("office/state", "POST", {})).status, 405);
+
+    // The rack lights only while a local model job really holds the shared inference lease.
+    assert.equal(office.inferenceBusy, false);
+    await c.call("agents/tasks", "POST", { agentId: "builder", title: "Local summary", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-ollama", modelId: "qwen2.5-coder:14b" } });
+    const local = (await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job;
+    assert.ok(local, "the local job is claimed");
+    assert.equal((await c.json(await c.call("office/state"))).inferenceBusy, true, "busy while the desktop runs Qwen");
+    await w("jobs/complete", { leaseId: local.leaseId, leaseToken: local.leaseToken, output: "ok", usage: { inputTokens: 10, outputTokens: 5, source: "local" }, artefacts: [] });
+    assert.equal((await c.json(await c.call("office/state"))).inferenceBusy, false, "free again once the job ends");
   } finally {
     host.close();
     rmSync(dataDir, { recursive: true, force: true });
