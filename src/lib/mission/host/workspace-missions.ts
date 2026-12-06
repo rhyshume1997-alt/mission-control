@@ -83,6 +83,71 @@ export function missionTitle(objective: string): string {
   return `${first.slice(0, 80).replace(/\s+\S*$/, "")}…`;
 }
 
+/**
+ * A local model sees at most 8192 tokens, 1024 of them kept for its reply. Estimates count three characters per token,
+ * which over-counts, so a prompt within this many characters fits.
+ */
+export const LOCAL_PROMPT_CHARS = 19_000;
+
+type SourceLine = { n: number; title: string; url: string; retrievedAt: number; excerpt: string };
+/**
+ * The numbered source list, cut to fit a character budget: excerpts shrink first, then later sources are left out with
+ * a note. Every kept source keeps its own number, so citations stay valid.
+ */
+export function fitSourceBlock(list: SourceLine[], budget: number): string {
+  const head = (s: SourceLine) => `[S${s.n}] ${s.title} | ${s.url} | retrieved ${new Date(s.retrievedAt).toISOString().slice(0, 10)}`;
+  const clip = (t: string, max: number) => (t.length <= max ? t : `${t.slice(0, Math.max(0, max - 1)).trimEnd()}…`);
+  const longest = Math.max(0, ...list.map((s) => s.excerpt.length));
+  for (let per = longest; ; per = Math.floor(per * 0.7)) {
+    const text = list.map((s) => `${head(s)}\n${clip(s.excerpt, per)}`).join("\n\n");
+    if (text.length <= budget) return text;
+    if (per <= 80) break;
+  }
+  const kept: string[] = [];
+  let used = 0;
+  for (const s of list) {
+    const part = `${head(s)}\n${clip(s.excerpt, 80)}`;
+    if (used + part.length + 2 > budget - 80) break;
+    kept.push(part);
+    used += part.length + 2;
+  }
+  const left = list.length - kept.length;
+  return kept.join("\n\n") + (left ? `\n\n(${left} further source${left === 1 ? "" : "s"} left out to fit the model's context.)` : "");
+}
+
+export type ClaimFlag = { claim: string; cites: string[]; missing: string[] };
+const COMMON = new Set("the a an and or of for to in on at by with from into your you our we how why what when this that these those is are be can will new first best top ai video videos youtube tutorial guide series idea ideas angle evidence content recommended building build using use real time open source".split(" "));
+/**
+ * A deterministic claim check, run without any model. For each line that cites [S#], the specific numbers and
+ * multi-word names in the claim must appear in the text of the sources it cites (or in the objective). Anything that
+ * does not is flagged: the check cannot prove a claim true, but it catches invented names, figures and studies.
+ */
+export function checkClaims(text: string, list: { n: number; title: string; url: string; excerpt: string }[], objective: string): ClaimFlag[] {
+  const byN = new Map(list.map((s) => [s.n, s]));
+  const flags: ClaimFlag[] = [];
+  for (const raw of text.split("\n")) {
+    const nums = [...raw.matchAll(/\[S(\d+)\]/g)].map((m) => Number(m[1]));
+    if (!nums.length) continue;
+    const cited = nums.map((n) => byN.get(n)).filter((s): s is NonNullable<typeof s> => !!s);
+    const claim = raw.replace(/\[S\d+\]/g, " ").replace(/[*_`#>|]/g, " ").replace(/^\s*(?:[-+]|\d+[.)])\s+/, "").replace(/^\s*[\w ]{1,30}:\s/, "").trim();
+    const evidence = `${cited.map((s) => `${s.title} ${s.url} ${s.excerpt}`).join(" ")} ${objective}`.toLowerCase().replace(/,(?=\d{3})/g, "");
+    const missing = new Set<string>();
+    for (const m of claim.matchAll(/\b\d[\d,.]*\d\b|\b\d+\b/g)) {
+      const n = m[0].replace(/,(?=\d{3})/g, "").replace(/\.$/, "");
+      if (n.length < 2) continue;
+      if (!evidence.includes(n)) missing.add(m[0]);
+    }
+    for (const m of claim.matchAll(/\b[A-Z][\w'’&-]*(?:\s+(?:of|at|the|for|and|de|von|&)?\s*[A-Z][\w'’&-]*)+/g)) {
+      const words = m[0].split(/\s+/).filter((w) => /^[A-Z]/.test(w) && w.length > 1 && !COMMON.has(w.toLowerCase()));
+      if (!words.length) continue;
+      if (words.some((w) => !evidence.includes(w.toLowerCase().replace(/[’']s$/, "")))) missing.add(m[0]);
+    }
+    if (!cited.length || missing.size) flags.push({ claim: claim.slice(0, 200), cites: nums.map((n) => `S${n}`), missing: cited.length ? [...missing] : ["the cited source does not exist"] });
+  }
+  return flags;
+}
+const describeFlags = (flags: ClaimFlag[]) => flags.slice(0, 12).map((f) => `- "${f.claim}" (${f.cites.join(", ")}): not found in the cited source: ${f.missing.join("; ")}`).join("\n");
+
 /** Citations like [S3] that do not match a gathered source. */
 export function unknownCitations(text: string, count: number): string[] {
   return [...new Set([...text.matchAll(/\[S(\d+)\]/g)].map((m) => Number(m[1])).filter((n) => n < 1 || n > count).map((n) => `S${n}`))];
@@ -179,7 +244,9 @@ export function createMissions(deps: MissionDeps) {
   /** Sources gathered so far, numbered S1, S2… in the order they were found. */
   const sources = (missionId: string) => (db.prepare("select * from ws_sources where mission_id = ? order by retrieved_at, rowid").all(missionId) as Row[])
     .map((r, i) => ({ n: i + 1, id: String(r.id), url: String(r.url), title: String(r.title), excerpt: String(r.excerpt), retrievedAt: Number(r.retrieved_at) }));
-  const sourceBlock = (missionId: string) => sources(missionId).map((s) => `[S${s.n}] ${s.title} | ${s.url} | retrieved ${new Date(s.retrievedAt).toISOString().slice(0, 10)}\n${s.excerpt}`).join("\n\n");
+  const sourceBlock = (missionId: string, budget = Number.MAX_SAFE_INTEGER) => fitSourceBlock(sources(missionId), budget);
+  /** What is left of a local model's window for the source list once the rest of the prompt is written. */
+  const room = (agent: Agent, ...parts: string[]) => (agent.local ? Math.max(1_500, LOCAL_PROMPT_CHARS - parts.reduce((n, p) => n + p.length, 0) - 200) : Number.MAX_SAFE_INTEGER);
   const addSource = (missionId: string, toolCallId: string | null, s: { url: string; title: string; excerpt: string }) => {
     if (db.prepare("select 1 from ws_sources where mission_id = ? and url = ?").get(missionId, s.url)) return;
     if (Number((db.prepare("select count(*) n from ws_sources where mission_id = ?").get(missionId) as Row).n) >= 30) return;
@@ -313,8 +380,9 @@ export function createMissions(deps: MissionDeps) {
         const list = queries?.length ? queries : parseQueries("", m.objective);
         const plan: { tool: string; input: string }[] = [];
         // Search engines match words, and a year in the query mostly removes good results.
-        const plain = (q: string) => q.replace(/\b(19|20)\d{2}\b/g, "").replace(/\s+/g, " ").trim() || q;
-        for (const q of list.map(plain)) { plan.push({ tool: "hacker_news", input: q }); plan.push({ tool: "github", input: q }); }
+        const plain = (q: string) => q.replace(/\s*\b(?:(?:in|for|of|during|by)\s+)?(?:19|20)\d{2}\b/gi, "").replace(/\s+/g, " ").trim() || q;
+        // Repository search is noisy for most questions, so it gets the first query only.
+        list.map(plain).forEach((q, i) => { plan.push({ tool: "hacker_news", input: q }); if (i === 0) plan.push({ tool: "github", input: q }); });
         plan.push({ tool: "wikipedia", input: plain(list[0]!) });
         let ok = 0;
         for (const p of plan) {
@@ -335,41 +403,44 @@ export function createMissions(deps: MissionDeps) {
       }
       case "analyse": {
         const web = !team.researcher.local;
-        const r = await callModel(m, step, team.researcher,
-          [`You are the researcher on a mission. Today is ${today()}. ${untrusted}`,
-            "Write research notes for the objective. Every factual claim must cite a source like [S3] from the list. Note the date of evidence where it matters. Say plainly where the evidence is thin or missing. Never invent numbers, names or sources.",
-            web ? "You may also use web search. Name any extra page you rely on by its title and address." : "You have no web access beyond the sources given."].join("\n\n"),
-          `Objective:\n${m.objective}\n\n<sources>\n${sourceBlock(m.id) || "(none found)"}\n</sources>`, signal, { webSearch: web });
+        const system = [`You are the researcher on a mission. Today is ${today()}. ${untrusted}`,
+          "Write research notes for the objective. Every factual claim must cite a source like [S3] from the list. Note the date of evidence where it matters. Say plainly where the evidence is thin or missing. Never invent numbers, names or sources.",
+          web ? "You may also use web search. Name any extra page you rely on by its title and address." : "You have no web access beyond the sources given."].join("\n\n");
+        const r = await callModel(m, step, team.researcher, system,
+          `Objective:\n${m.objective}\n\n<sources>\n${sourceBlock(m.id, room(team.researcher, system, m.objective)) || "(none found)"}\n</sources>`, signal, { webSearch: web });
         for (const s of r.sources) addSource(m.id, null, { url: s.url, title: s.title, excerpt: "Found by the researcher's web search." });
         return;
       }
       case "draft": {
-        await callModel(m, step, team.writer,
-          [`You are the writer on a mission. Today is ${today()}. ${untrusted}`,
-            "Produce the deliverable the objective asks for, in Markdown. For each item give the supporting evidence with source citations like [S2], and a recommended angle. Use only sources from the list. If evidence for an item is weak, say so. Do not add a sources list; it is added for you."].join("\n\n"),
-          `Objective:\n${m.objective}\n\n<notes>\n${out("analyse")}\n</notes>\n\n<sources>\n${sourceBlock(m.id)}\n</sources>`, signal);
+        const system = [`You are the writer on a mission. Today is ${today()}. ${untrusted}`,
+          "Produce the deliverable the objective asks for, in Markdown. For each item give the supporting evidence with source citations like [S2], and a recommended angle. Use only sources from the list. If evidence for an item is weak, say so. Do not add a sources list; it is added for you."].join("\n\n");
+        await callModel(m, step, team.writer, system,
+          `Objective:\n${m.objective}\n\n<notes>\n${out("analyse")}\n</notes>\n\n<sources>\n${sourceBlock(m.id, room(team.writer, system, m.objective, out("analyse")))}\n</sources>`, signal);
         return;
       }
       case "review": {
         const bad = unknownCitations(out("draft"), sources(m.id).length);
-        await callModel(m, step, team.reviewer,
-          [`You are the reviewer on a mission. Today is ${today()}. ${untrusted}`,
-            team.selfReview ? "Note: you are the same model that wrote the draft, so this is a self review. Be especially strict." : "You did not write the draft.",
-            "Review in two parts. '## Evidence check': for each item, does each cited [S#] exist and does its excerpt support the claim? List unsupported or overstated claims. '## Editorial': clarity, usefulness and anything missing from the objective. End with exactly one line: VERDICT: ACCEPT or VERDICT: REVISE."].join("\n\n"),
-          `Objective:\n${m.objective}\n\n${bad.length ? `Automatic check: these citations do not match any source: ${bad.join(", ")}.\n\n` : ""}<notes>\n${out("draft")}\n</notes>\n\n<sources>\n${sourceBlock(m.id)}\n</sources>`, signal);
+        const flags = checkClaims(out("draft"), sources(m.id), m.objective);
+        if (flags.length) event(m.id, "claims", { step: "draft", flagged: flags.length });
+        const system = [`You are the reviewer on a mission. Today is ${today()}. ${untrusted}`,
+          team.selfReview ? "Note: you are the same model that wrote the draft, so this is a self review. Be especially strict." : "You did not write the draft.",
+          "Review in two parts. '## Evidence check': for each item, does each cited [S#] exist and does its excerpt support the claim? List unsupported or overstated claims. '## Editorial': clarity, usefulness and anything missing from the objective. End with exactly one line: VERDICT: ACCEPT or VERDICT: REVISE."].join("\n\n");
+        await callModel(m, step, team.reviewer, system,
+          `Objective:\n${m.objective}\n\n${bad.length ? `Automatic check: these citations do not match any source: ${bad.join(", ")}.\n\n` : ""}${flags.length ? `Automatic claim check: these specifics do not appear in the sources they cite. Treat them as unsupported unless you can see otherwise:\n${describeFlags(flags)}\n\n` : ""}<notes>\n${out("draft")}\n</notes>\n\n<sources>\n${sourceBlock(m.id, room(team.reviewer, system, m.objective, out("draft")))}\n</sources>`, signal);
         return;
       }
       case "revise": {
         const review = out("review");
-        const accept = reviewAccepts(review);
+        const flags = checkClaims(out("draft"), sources(m.id), m.objective);
+        const accept = reviewAccepts(review) && !flags.length;
         if (accept || m.maxRounds < 2) {
           setStep(step.id, { state: "skipped", output: accept ? "The reviewer accepted the draft." : "No revision round allowed by this mission's limit.", finished: true });
           return;
         }
-        await callModel(m, step, team.writer,
-          [`You are the writer on a mission, revising your draft after review. Today is ${today()}. ${untrusted}`,
-            "Return the full revised deliverable in Markdown. Fix every problem the review raises: remove or soften claims the sources do not support. Keep citations like [S2] and use only sources from the list. Do not add a sources list."].join("\n\n"),
-          `Objective:\n${m.objective}\n\n<notes>\nDRAFT:\n${out("draft")}\n\nREVIEW:\n${review}\n</notes>\n\n<sources>\n${sourceBlock(m.id)}\n</sources>`, signal);
+        const system = [`You are the writer on a mission, revising your draft after review. Today is ${today()}. ${untrusted}`,
+          "Return the full revised deliverable in Markdown. Fix every problem the review raises: remove or soften claims the sources do not support. Keep citations like [S2] and use only sources from the list. Do not add a sources list."].join("\n\n");
+        await callModel(m, step, team.writer, system,
+          `Objective:\n${m.objective}\n\n<notes>\nDRAFT:\n${out("draft")}\n\nREVIEW:\n${review}${flags.length ? `\n\nAUTOMATIC CLAIM CHECK (remove these specifics or cite a source that contains them):\n${describeFlags(flags)}` : ""}\n</notes>\n\n<sources>\n${sourceBlock(m.id, room(team.writer, system, m.objective, out("draft"), review))}\n</sources>`, signal);
         return;
       }
       case "deliver": {
@@ -379,6 +450,7 @@ export function createMissions(deps: MissionDeps) {
         const body = (out("revise") || out("draft")).replace(/^\s*#\s+[^\n]*\n/, "");
         const list = sources(m.id);
         const bad = unknownCitations(body, list.length);
+        const flags = checkClaims(body, list, m.objective);
         const all = steps(m.id);
         const who = (role: string) => all.find((s) => s.role === role && s.state === "done");
         const credit = ["analyse", "draft", "review", "revise"].map((r) => who(r)).filter(Boolean).map((s) => `- ${s!.role === "analyse" ? "Research notes" : s!.role[0]!.toUpperCase() + s!.role.slice(1)}: ${s!.model} (${s!.adapter === "ollama" ? "local, on your computer" : s!.adapter})`);
@@ -386,10 +458,12 @@ export function createMissions(deps: MissionDeps) {
           `# ${m.title}`,
           body.trim(),
           bad.length ? `> Citation check: ${bad.join(", ")} ${bad.length === 1 ? "does" : "do"} not match a gathered source. Treat those claims as unsupported.` : "",
+          flags.length ? `## Claim check\n\nThese specifics could not be found in the sources they cite, so treat them as unverified:\n\n${describeFlags(flags)}` : "",
           "## Sources",
           list.map((s) => `${s.n}. [S${s.n}] [${s.title.replace(/[[\]]/g, "")}](${s.url}), retrieved ${new Date(s.retrievedAt).toISOString().slice(0, 10)}`).join("\n") || "No sources were gathered.",
           "## How this was made",
           [...credit, team.selfReview ? "- The review was a self review by the same model that wrote the draft. It is not an independent check." : "- The review came from a different model to the writer.",
+            `- Automatic claim check: ${flags.length ? `${flags.length} line${flags.length === 1 ? "" : "s"} flagged (listed above)` : "every cited number and name was found in its source"}. It matches text only, so it cannot prove a claim true.`,
             "- Search results came from public sources and may be incomplete. Check anything important before relying on it."].join("\n"),
         ].filter(Boolean).join("\n\n");
         const artefact = artefacts.create(owner, { title: m.title, kind: "markdown", content: text, projectId: m.projectId, chatId: m.chatId, missionId: m.id });

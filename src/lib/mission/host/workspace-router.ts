@@ -5,6 +5,7 @@ import { AdapterError, keySavedAt, keyShape, removeKey, writeKey, type Adapter, 
 import { createWorkspaceStore, defaultSettings, NotFound, SecretRefused, type MessageRow, type Ref, type Settings } from "./workspace-store.ts";
 import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./workspace-missions.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
+import { inferenceLimits } from "../ozo/policy.ts";
 import { chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
 
 type Context = {
@@ -20,6 +21,7 @@ type Context = {
 /** Anthropic's published web search price: $10 per 1,000 searches, i.e. 10,000 micro-dollars each. Checked 6 December 2026. */
 const WEB_SEARCH_MICRO = 10_000;
 const WEB_SEARCH_MAX = 5;
+const LOCAL_WINDOW_TOKENS = inferenceLimits.providerContext - inferenceLimits.outputTokens;
 
 const choiceSchema: z.ZodType<Choice> = z.union([
   z.strictObject({ kind: z.literal("auto") }),
@@ -211,7 +213,11 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
       refs = context.refs;
       const webSearch = !!flags.webSearch && option.adapter === "anthropic";
       const system = systemPrompt(option, project?.instructions ?? null, webSearch);
-      const history = fitHistory(thread.map((m) => ({ role: m.role, content: m.content })), settings.historyTokens, chat.summary);
+      // A local model has an 8192 token window with 1024 kept for the reply, so its history gets what the rest leaves.
+      const historyTokens = option.local
+        ? Math.max(500, Math.min(settings.historyTokens, LOCAL_WINDOW_TOKENS - estimateTokens(system) - estimateTokens(context.block) - 200))
+        : settings.historyTokens;
+      const history = fitHistory(thread.map((m) => ({ role: m.role, content: m.content })), historyTokens, chat.summary);
       if (!history.kept.length) throw new AdapterError("too_long", "Your message is too long for this model's context. Shorten it or attach it as a document.");
       const turns: Turn[] = history.kept.map((t) => ({ ...t }));
       const last = turns[turns.length - 1]!;

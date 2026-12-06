@@ -13,7 +13,7 @@ import { applyMigrations } from "./db.ts";
 import type { SessionUser } from "./auth.ts";
 import { createWorkspace } from "./workspace-router.ts";
 import type { Adapter } from "./workspace-adapters.ts";
-import { missionTitle, parseQueries, pickTeam, reviewAccepts, unknownCitations } from "./workspace-missions.ts";
+import { checkClaims, fitSourceBlock, missionTitle, parseQueries, pickTeam, reviewAccepts, unknownCitations } from "./workspace-missions.ts";
 import { isPrivateAddress, publicFetch, type Tool } from "./workspace-tools.ts";
 
 const dirs: string[] = [];
@@ -82,6 +82,23 @@ it("pure parts: queries, citations and team choice", () => {
   assert.equal(reviewAccepts("Unsupported or overstated claims: none.\nVERDICT: ACCEPT"), true);
   assert.equal(missionTitle("Research content opportunities for Build AI Here and produce five YouTube video ideas with supporting evidence"), "Research content opportunities for Build AI Here and produce five YouTube video…");
   assert.equal(missionTitle("Short one. Then more"), "Short one");
+  const src = [
+    { n: 1, title: "Show HN: Track AI trends in real time", url: "https://news.ycombinator.com/item?id=1", excerpt: "312 points, 88 comments, 2026-11-02" },
+    { n: 2, title: "ollama/ollama", url: "https://github.com/ollama/ollama", excerpt: "150,000 stars; last push 2026-12-01. Get up and running with Llama and other models." },
+  ];
+  assert.deepEqual(checkClaims("- **Evidence**: A Show HN tracker drew 312 points [S1].\n- Ollama has 150000 stars [S2].", src, "Build AI Here"), [], "supported specifics pass");
+  const invented = checkClaims("1. **Evidence**: The Budget Lab at Yale found 47% of jobs changed [S1].", src, "Build AI Here");
+  assert.equal(invented.length, 1);
+  assert.deepEqual(invented[0]!.missing.sort(), ["47", "The Budget Lab at Yale"].sort());
+  assert.deepEqual(checkClaims("See [S9].", src, "x")[0]!.missing, ["the cited source does not exist"]);
+  assert.deepEqual(checkClaims("No citations here, The Budget Lab at Yale.", src, "x"), [], "uncited lines are the reviewer's job");
+  const many = Array.from({ length: 40 }, (_, i) => ({ n: i + 1, title: `Source ${i + 1}`, url: `https://example.com/${i + 1}`, retrievedAt: 0, excerpt: "x".repeat(400) }));
+  assert.equal(fitSourceBlock(many.slice(0, 2), 10_000).includes("x".repeat(400)), true, "short lists are untouched");
+  const fitted = fitSourceBlock(many, 6_000);
+  assert.ok(fitted.length <= 6_000, "the list fits its budget");
+  assert.ok(fitted.startsWith("[S1] Source 1"), "numbering is kept");
+  const tight = fitSourceBlock(many, 2_000);
+  assert.ok(tight.length <= 2_000 && /further sources left out/.test(tight), "sources that cannot fit are named as left out");
   const local = { adapter: "ollama", model: "q", label: "Q", local: true, price: null };
   const cloud = { adapter: "anthropic", model: "s", label: "S", local: false, price: { inputPerM: 2, outputPerM: 10 } };
   const prefs = { everyday: "s", deep: "o", local: "q" };
@@ -107,8 +124,9 @@ it("a local-only mission runs every step, logs tools and sources, labels the sel
   const view = await (await call("GET", `missions/${id}`)).json();
   assert.equal(view.mission.state, "completed", view.mission.error);
   assert.deepEqual(view.steps.map((s: { role: string; state: string }) => `${s.role}:${s.state}`), ["plan:done", "gather:done", "analyse:done", "draft:done", "review:done", "revise:done", "deliver:done"]);
-  assert.ok(toolLog.includes("hacker_news:local ai tools") && toolLog.includes("github:ai coding agents"), toolLog.join());
-  assert.ok(view.toolCalls.length >= 5 && view.sources.length >= 5);
+  assert.ok(toolLog.includes("hacker_news:local ai tools") && toolLog.includes("hacker_news:ai coding agents"), toolLog.join());
+  assert.deepEqual(toolLog.filter((t) => t.startsWith("github:")), ["github:local ai tools"], "repository search gets the first query only");
+  assert.ok(view.toolCalls.length >= 4 && view.sources.length >= 4, `${view.toolCalls.length} calls, ${view.sources.length} sources`);
   assert.match(view.steps[4].instruction, /Self review/);
   const reviewCall = local.calls.find((c) => c.system.includes("You are the reviewer"))!;
   assert.match(reviewCall.system, /self review/);

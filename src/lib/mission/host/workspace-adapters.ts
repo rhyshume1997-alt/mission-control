@@ -3,6 +3,7 @@ import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Price } from "../workspace/core.ts";
 import type { OzoProvider } from "./ozo-provider.ts";
+import { inferenceLimits } from "../ozo/policy.ts";
 
 /**
  * Execution adapters for the AI workspace. Each adapter is one way of reaching one provider: an API, a local runtime,
@@ -182,7 +183,12 @@ export function loopbackOllama(base: string, fetcher: typeof fetch = fetch): Ozo
       return (json.models ?? []).map((m) => ({ name: m.name, digest: m.digest }));
     },
     async chat(model, messages, hooks) {
-      const res = await fetcher(new URL("/api/chat", url), { method: "POST", signal: hooks.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages, stream: true, keep_alive: "5m" }) });
+      const res = await fetcher(new URL("/api/chat", url), { method: "POST", signal: hooks.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({
+        model, messages, stream: true, keep_alive: "5m", think: false,
+        // The same window as the private Ozo transport, and an error rather than silent truncation when a prompt is too long.
+        truncate: false, shift: false,
+        options: { num_ctx: inferenceLimits.providerContext, num_predict: inferenceLimits.outputTokens },
+      }) });
       if (!res.ok || !res.body) throw new Error("ollama_chat");
       hooks.started();
       const reader = res.body.getReader();
