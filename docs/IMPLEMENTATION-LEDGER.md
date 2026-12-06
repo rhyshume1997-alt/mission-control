@@ -402,6 +402,9 @@ The owner asked for:
 | mTLS checked from the Lenovo over Tailscale | With the client certificate: `/api/version` returned `{"version":"0.40.21"}` and `/api/tags` listed `qwen2.5-coder:14b`. `POST /api/pull` returned 404. Without a certificate: TLS alert "certificate required". |
 | Firewall finding | Tailscale's own Windows rule (`Tailscale-In`) already admits tailnet traffic, so the planned allow rule adds no restriction. mTLS is the control. Restricting further would need a Tailscale access rule (owner, optional). |
 | Owner deploy script written to `~/mc-owner-deploy.sh` on the Lenovo (43 lines) | `bash -n` syntax check passed. It installs the certificates, appends the 6 Ozo settings only if they are not already present, switches to the branch, runs the dry run, then asks y/N before deploying. |
+| Agents v1.5 workforce committed (`b6f50bd`) | Profiles, groups, chat as queued tasks, isolated memory with owner approval, schedules (timezone, slot idempotency, 6 h catch-up), one shared inference lease, cloud adapters closed behind every gate, and Ozo's pressure check wired in. Reviewed by the main session: fallback never moves local work to cloud, scheduling stops under global stop and paused groups. Clean worktree on Windows: `tsc` exit 0; `test:mission` 352 tests, 348 pass, the same 4 Windows-only failures. UI built with `npx vite build`. **Not yet checked in a browser. Linux not run.** |
+| Ozo agent activity (`36458a3`) | A turn can ask for the host's own read-only digest of agent activity (an "Include agent activity" tick box). It is attached as `untrusted_agent_activity`, never taken from the browser, and refused with 409 when unavailable. Two host tests and one unit test. Clean worktree on Windows: `test:mission` 355 tests, 351 pass, the same 4 Windows-only failures. **Demonstration 3 still needs a live run with Qwen after deployment.** |
+| Both commits pushed to the Lenovo | `claude/overnight-implementation` is at `36458a3` there. The owner's deploy script switches to it. |
 
 ### Adviser reviews
 - **ChatGPT, workforce layer: approved in principle.** Conditions:
@@ -437,11 +440,11 @@ The owner asked for:
 | Area | Status | Evidence or next step |
 |---|---|---|
 | Multiple AI providers | **Partial.** Local Qwen works through Ozo's relay. Cloud adapters (OpenAI, Anthropic, Gemini, Meta) are written but disabled, and have no live keys or verified prices. | Workforce build in progress. Adapters are tested only against doubles. |
-| Personal workforce and scheduled bots | **In progress.** Profiles, groups, chat, isolated memory, schedules and the ticker are being built on the existing queue. | Not complete until demonstrated. |
+| Personal workforce and scheduled bots | **Built and tested, not demonstrated.** Committed in `b6f50bd`. All gates stay off by default. | Needs deployment, then a browser check and a live run. |
 | n8n | **Deferred.** It needs `sudo`, Docker and an owner account. Both advisers say not to duplicate the scheduler. | Owner step later. |
 | Business and project intelligence | **Blocked on owner tokens** (GitHub read-only token and others). The v1.2 and v1.3 workflows exist. | Unchanged. |
 | Content production | **Draft-only workflows exist.** No publishing. | Unchanged. |
-| Ozo visibility | **In progress.** An agent watch panel is being built. Ozo stays read-only. | Not complete until demonstrated. |
+| Ozo visibility | **Built and tested, not demonstrated.** An agent watch panel, plus an optional read-only activity digest for Ozo to summarise (`36458a3`). | Live summary with Qwen after deployment. |
 | Secure Local AI connectivity (B5) | **Approach changed and approved:** a desktop pull worker over Tailscale HTTPS, not the relay. | Worker build in progress. |
 
 ## Evidence log
