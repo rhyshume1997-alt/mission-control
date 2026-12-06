@@ -502,3 +502,4 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | 2026-12-06 | Gemini CLI and Grok Build, live attempt | Executions `a82f2848`, `fe4e6cc9` (Gemini), `c7487323` (Grok) | Both not signed in for CLI use. Gemini sign-in is Antigravity's; not reused. Stop tested live on `fe4e6cc9` |
 | 2026-12-06 | Grok Build live, after fixes | Execution `9473a112` | Grok read the repo and answered correctly (21,216 tokens); Claude Code accepted. Writes refused in a probe |
 | 2026-12-06 | Gemini CLI personal sign-in | Owner ran `gemini.cmd` | Refused by Google: individuals must move to Antigravity. `agy` not installed |
+| 2026-12-06 | Antigravity CLI (`agy`) for Gemini | Owner approved the install; agy 1.5.25, official installer, SHA-512 checked. Execution `aca115b4` (Gemini works, Claude Code accepts) | Already signed in with the owner's Google account. Read-only enforced by session-only deny rules, probed live: write and command both refused |

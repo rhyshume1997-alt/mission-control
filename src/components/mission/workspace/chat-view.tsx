@@ -47,7 +47,7 @@ export type DelegateOptions = { author: string; reviewer: string; repo: string |
 const agentTools: { id: string; label: string }[] = [
   { id: "claude_code", label: "Claude Code" },
   { id: "codex", label: "Codex" },
-  { id: "gemini", label: "Gemini CLI" },
+  { id: "gemini", label: "Gemini (Antigravity)" },
   { id: "grok", label: "Grok Build" },
 ];
 type ArtefactPick = { id: string; title: string; version: number };

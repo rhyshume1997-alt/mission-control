@@ -76,7 +76,10 @@ equivalent (for example $0.41); that is the subscription's usage, not a bill.
 | Stop during a run | **Pass, live** | Execution `fe4e6cc9` stopped from the API; the chat reply was marked cancelled. It said "Still in progress"; now it says you stopped it |
 | Grok Build works, Claude Code reviews | **Pass, live** | Execution `9473a112`: Grok (signed in with the owner's Grok plan) read `worktree/src/stock.js`, answered line 18 and "fraction", 21,216 tokens; Claude Code read the file and accepted |
 | Grok read-only enforcement | **Pass, live** | In a throwaway copy, Grok in the worker's mode was asked to create a file and run a shell command: both refused ("a headless run cannot ask for approval"), no files appeared |
-| Gemini CLI | **Not available** | Google refuses the Gemini CLI's personal sign-in: "This client is no longer supported for Gemini Code Assist for individuals", and points to Antigravity. The official replacement is the Antigravity CLI (`agy`), not installed |
+| Gemini CLI | **Replaced** | Google refuses the Gemini CLI's personal sign-in: "This client is no longer supported for Gemini Code Assist for individuals", and points to Antigravity |
+| Gemini through the Antigravity CLI works, Claude Code reviews | **Pass, live** | Owner approved the install; `agy` 1.5.25 from Google's official installer (281 MB, SHA-512 checked by the installer), already signed in with the owner's Google account. Execution `aca115b4`, chat `a40431c4`: Gemini read only `worktree/src/stock.js`, found the `<=` bug and the `toFixed` rounding issue, 13,459 input and 5,603 output tokens; Claude Code checked it against the file and accepted, noting two rounding points Gemini missed |
+| Reverse: Claude Code works, Gemini reviews | **Pass, live** | Execution `04f39208`, chat `46f4910b`: Claude Code listed the four functions and the money bugs; Gemini read the source, tests, package file and README (17,460 input, 17,387 output tokens) and accepted. Both session ids are shown on the Execution page |
+| Antigravity read-only enforcement | **Pass, live** | In a throwaway repository, `agy` with the worker's settings was asked to write a file and run a shell command: both "denied by a user-configured deny rule", no files appeared, and it still answered the question |
 
 Fixed on the way, honestly:
 
@@ -96,8 +99,6 @@ Fixed on the way, honestly:
 
 Not done or not proven:
 
-- **Gemini**: the Gemini CLI can no longer sign in with a personal Google account. Google's official replacement, the
-  Antigravity CLI (`agy`, headless `-p` mode, signs in with a personal Google account), is not installed or wired yet.
 - **OpenCode with local Qwen** is wired in the worker but was not run in this round.
 - **Memory Centre** (importing Claude and ChatGPT exports) is **not built**.
 - **Changing files on a branch** (the "develop" access level) is built but not demonstrated live.
@@ -108,14 +109,15 @@ Not done or not proven:
 1. Done: the Anthropic key is saved on the development server. Enter it again on the Lenovo after deployment. The app cannot see your credit balance; it tracks its own spending against the $90 cap.
 2. Approve deployment of this branch to the Lenovo.
 3. Enrol the desktop worker against the deployed server, with its data folder outside `%TEMP%`. Until then the coding agents show "needs worker" there.
-4. Optional: sign in to Gemini CLI (`& 'C:\Users\rhysh\mission-tools\gemini.cmd'`, Login with Google) and Grok Build (`& 'C:\Users\rhysh\.grok\bin\grok.exe' login`, needs SuperGrok or X Premium+), so they can be tested live.
+4. Done: Grok Build and the Antigravity CLI are signed in and tested live. On the deployed worker, set the `gemini` executor to `"cli": "antigravity"` with `C:\Users\rhysh\AppData\Local\agy\bin\agy.exe`.
 
 ## Tests
 
 Delegated execution round, 6 December 2026, Windows 11, Node 22.23.5:
 
 - `npm run typecheck`: pass. `npx eslint .`: 0 errors, 28 old warnings. `npx vite build`: pass (`npm run build` cannot start vite on Windows: `spawn vite ENOENT`).
-- `npm run test:mission`: 455 of 460. Test 249 failed because it lists every migration; it now includes `0019` and passes when its file is run alone (14 of 14). The full suite was not re-run after that one-line fix. The other 4 failures (213, 221, 222, 275) are the known Windows-only file-mode checks.
+- `npm run test:mission`: 459 of 463 after the Antigravity work (re-run in full). The 4 failures (213, 221, 222, 275) are the known Windows-only file-mode checks.
+- Worker tests: `node --test workers/desktop/worker.test.ts workers/desktop/desktop.test.ts`, 18 of 18, including the Antigravity arguments, deny rules and tool lines (fixtures copied from a real agy 1.5.25 stream).
 - New unit tests use fixtures labelled as such: retrieval source picking, blocked-step reason, read-only tool list.
 - No dependency changed.
 

@@ -13,7 +13,7 @@ import type { WorkspaceStore } from "./workspace-store.ts";
  */
 export const executors = ["claude_code", "codex", "gemini", "grok"] as const;
 export type ExecutorName = (typeof executors)[number];
-export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok Build" };
+export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build" };
 
 export type ChainStep = { taskId: string; title: string; providerId: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null };
 export type ChainView = { review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] }; steps: ChainStep[] };

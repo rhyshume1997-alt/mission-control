@@ -83,7 +83,7 @@ export const routeCatalogue = [
   { id: "claude_code", provider: "anthropic", label: "Claude Code (official CLI)", billing: "Uses whichever sign-in Claude Code has: a Claude plan allowance or an API key. Check which before relying on it.", executor: "claude_code" },
   { id: "codex", provider: "openai", label: "Codex CLI (official)", billing: "Uses your ChatGPT plan sign-in or an OpenAI API key, whichever Codex is signed in with.", executor: "codex" },
   { id: "opencode", provider: "local", label: "OpenCode", billing: "Free with local models; charges apply if it is pointed at a paid provider.", executor: "opencode" },
-  { id: "gemini_cli", provider: "google", label: "Gemini CLI (official)", billing: "Your Google sign-in (free daily allowance, or your Google AI plan), or API billing if it is signed in with a key.", executor: "gemini" },
+  { id: "gemini_cli", provider: "google", label: "Antigravity CLI for Gemini (official)", billing: "Your Google sign-in and its plan allowance (shown by agy usage). The worker never passes an API key.", executor: "gemini" },
   { id: "grok_cli", provider: "xai", label: "Grok Build (official CLI)", billing: "Your grok.com sign-in (needs SuperGrok or X Premium+), or API billing if XAI_API_KEY is used. The worker never passes an API key.", executor: "grok" },
 ] as const;
 

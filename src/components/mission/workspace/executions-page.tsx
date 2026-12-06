@@ -17,7 +17,7 @@ type Step = {
 };
 type Detail = { execution: ExecutionRow; review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] } | null; steps: Step[] };
 
-export const toolLabel: Record<Tool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok Build" };
+export const toolLabel: Record<Tool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build" };
 export const toolCharacter: Record<Tool, string> = { claude_code: "claude", codex: "chatgpt", gemini: "gemini", grok: "grok" };
 const stateLabel: Record<string, string> = { queued: "Waiting for the desktop", running: "Working", succeeded: "Done", done: "Done", failed: "Failed", cancelled: "Stopped", timed_out: "Timed out", delivered: "Delivered to the chat", stopped: "Stopped" };
 const tone = (s: string) => (s === "succeeded" || s === "done" || s === "delivered" ? "text-ok" : s === "failed" || s === "timed_out" ? "text-bad" : s === "running" ? "text-accent" : "text-muted");

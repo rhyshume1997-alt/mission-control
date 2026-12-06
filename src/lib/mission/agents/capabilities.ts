@@ -16,7 +16,7 @@ export type VendorId = (typeof vendorIds)[number];
 export type CapabilityStatus = "demonstrated" | "ready" | "blocked" | "manual" | "not_offered";
 
 type Channel =
-  | { kind: "worker"; executor: "claude_code" | "codex" | "ollama" | "opencode"; modelPrefix?: string; billing: "subscription" | "local" }
+  | { kind: "worker"; executor: "claude_code" | "codex" | "gemini" | "ollama" | "opencode"; modelPrefix?: string; billing: "subscription" | "local" }
   | { kind: "cloud"; providerId: "cloud-anthropic" | "cloud-openai" | "cloud-gemini" | "cloud-meta"; billing: "metered_api" }
   | { kind: "local"; modelPrefix: string; billing: "local" }
   | { kind: "manual"; app: string; billing: "subscription" }
@@ -46,9 +46,10 @@ const catalogue: Record<VendorId, Partial<Record<CapabilityId, Channel[]>>> = {
     chat: [{ kind: "cloud", providerId: "cloud-gemini", billing: "metered_api" }, { kind: "manual", app: "Gemini app", billing: "subscription" }],
     research: [{ kind: "cloud", providerId: "cloud-gemini", billing: "metered_api" }, { kind: "manual", app: "Gemini app", billing: "subscription" }],
     multimodal_input: [{ kind: "cloud", providerId: "cloud-gemini", billing: "metered_api" }],
-    code_review: [{ kind: "cloud", providerId: "cloud-gemini", billing: "metered_api" }],
+    code_review: [{ kind: "worker", executor: "gemini", billing: "subscription" }, { kind: "cloud", providerId: "cloud-gemini", billing: "metered_api" }],
     image_generation: [{ kind: "manual", app: "Gemini app", billing: "subscription" }],
-    coding_agent: [{ kind: "none", why: "Gemini CLI's free tier moved to Antigravity CLI, which is not wired into the desktop worker." }],
+    // Through the Antigravity CLI (agy) on the desktop worker, signed in with the owner's Google account.
+    coding_agent: [{ kind: "worker", executor: "gemini", billing: "subscription" }],
     private_local: [{ kind: "local", modelPrefix: "gemma", billing: "local" }],
   },
   qwen: {

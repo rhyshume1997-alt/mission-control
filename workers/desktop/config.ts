@@ -27,7 +27,9 @@ export const configSchema = z.strictObject({
     opencode: command.extend({ enabled: z.boolean(), models: modelList, allowEdits: z.boolean().default(false) }).optional(),
     claude_code: command.extend({ enabled: z.boolean(), allowedTools: z.array(z.string().regex(/^[A-Za-z]+(\([^()\r\n]{1,80}\))?$/)).max(30).optional(), maxTurns: z.number().int().min(1).max(200).default(40) }).optional(),
     codex: command.extend({ enabled: z.boolean() }).optional(),
-    gemini: command.extend({ enabled: z.boolean(), maxTurns: z.number().int().min(1).max(200).default(30) }).optional(),
+    // "antigravity" is Google's Antigravity CLI (agy), which signs in with a personal Google account. "gemini-cli" is the
+    // older Gemini CLI, which Google no longer lets personal accounts use (found 6 December 2026).
+    gemini: command.extend({ enabled: z.boolean(), cli: z.enum(["gemini-cli", "antigravity"]).default("gemini-cli"), maxTurns: z.number().int().min(1).max(200).default(30) }).optional(),
     grok: command.extend({ enabled: z.boolean(), maxTurns: z.number().int().min(1).max(200).default(30) }).optional(),
   }).default({}),
 });

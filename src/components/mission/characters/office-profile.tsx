@@ -14,7 +14,7 @@ const capabilityText = { chat: "Chat", coding_agent: "Coding agent", code_review
 const gb = (b: number | null | undefined) => (b == null ? "unknown" : `${(b / 1024 ** 3).toFixed(1)} GB`);
 /** Work done by a coding tool on the desktop worker has a live session view in the Execution Centre. */
 const onWorker = (providerId: string) => providerId.startsWith("worker-");
-const desktopTool: Partial<Record<CharacterId, { id: string; label: string }>> = { claude: { id: "claude_code", label: "Claude Code" }, chatgpt: { id: "codex", label: "Codex" }, gemini: { id: "gemini", label: "Gemini CLI" }, grok: { id: "grok", label: "Grok Build" } };
+const desktopTool: Partial<Record<CharacterId, { id: string; label: string }>> = { claude: { id: "claude_code", label: "Claude Code" }, chatgpt: { id: "codex", label: "Codex" }, gemini: { id: "gemini", label: "Gemini (Antigravity)" }, grok: { id: "grok", label: "Grok Build" } };
 const time = (t: number | null) => (t === null ? "" : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
 
 /** A character's profile. Every figure comes from the office snapshot; anything missing says unknown. */

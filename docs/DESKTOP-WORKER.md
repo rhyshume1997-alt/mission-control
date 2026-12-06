@@ -71,14 +71,15 @@ There is no force option.
 | `opencode` | `opencode run --model ollama/<model> <prompt>` in the job's sandbox folder | The job gets its own `opencode.json`: the local Ollama provider only, `bash` and `webfetch` denied, edits denied unless `allowEdits` is true, sharing off, no MCP servers. |
 | `claude_code` | `claude -p --output-format stream-json --verbose --max-turns N --add-dir <out> --allowedTools …` | The prompt goes in on standard input. The session id from the `init` event is saved as a checkpoint, so a retry resumes with `--resume <id>` in the same worktree. Default tools: Read, Edit, Write, Glob, Grep, `Bash(npm test:*)`, `Bash(npm run lint:*)`, `Bash(git status:*)` and `Bash(git diff:*)`. |
 | `codex` | `codex exec --sandbox read-only --json -` (or `workspace-write` for a "develop" job in its own worktree) | It can read the worktree but not change it, unless the job is allowed to develop. |
-| `gemini` | `gemini --approval-mode plan --output-format stream-json -p ""` | Installed, but Google no longer lets the Gemini CLI sign in with a personal account. The Antigravity CLI (`agy`) is the official replacement, not yet wired. |
+| `gemini` | With `"cli": "antigravity"`: `agy --print= --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <session-only JSON>` | **Run live 6 December 2026** with agy 1.5.25, signed in with the owner's Google account. The prompt goes in on standard input. Session-only deny rules refuse shell commands, web, browser and MCP for every job, and file writes unless a develop job runs in its own worktree (`--mode accept-edits`). The run is stopped if agy reports any permission mode but `request-review`. `--mode plan` is not used: it does nothing once slash commands are off. agy updates itself in the background; there is no documented switch to stop that. The older Gemini CLI (`"cli": "gemini-cli"`) is kept, but Google no longer lets it sign in with a personal account. |
 | `grok` | `grok --permission-mode default` (or `acceptEdits` to develop) `--output-format stream-json --disable-web-search --no-memory --no-subagents --prompt-file …` | **Run live 6 December 2026.** "default" refuses every write headless but still answers; "plan" replies with a plan instead. Works in the job's checkout. |
 
 A read-only job gives Claude Code only Read, Glob and Grep, and denies Edit, Write, Bash and web tools.
 
 **Run live on 6 December 2026:** Claude Code 2.1.337 (signed in with the Claude plan) and Codex 0.174.0 (signed in with
-ChatGPT), in both directions, on Windows 11. See `docs/AI-WORKSPACE.md`. OpenCode and Gemini flags are still
-unverified against real runs; check them against `<cli> --help` before relying on them.
+ChatGPT), in both directions, on Windows 11. Grok Build and the Antigravity CLI were run live the same day. See
+`docs/AI-WORKSPACE.md`. OpenCode flags are still unverified against a real run; check them against `<cli> --help` before
+relying on them.
 
 **Keep the data folder out of `%TEMP%`.** Codex's Windows sandbox runs commands as a separate account. With the data
 folder under `%TEMP%` that account could not start in the job's worktree, so its commands ran in `C:\` and it could not

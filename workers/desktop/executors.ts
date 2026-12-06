@@ -38,7 +38,11 @@ export type Executor = {
 /** Flags that would remove a CLI's own safety checks. Refused wherever they appear, including in the owner's prefixArgs. */
 const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|y|full-auto|allow-dangerously-skip-permissions|always-approve)$|^(bypassPermissions|danger-full-access|yolo)$/i;
 export function assertNoBypass(args: string[]): void {
-  for (const a of args) if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access|yolo)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
+  for (const a of args) {
+    if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access|yolo)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
+    // Antigravity's approve-everything setting, wherever it appears (a flag value or a --settings object).
+    if (/always-proceed/i.test(a)) throw new ExecError("refusing to run with always-proceed", false);
+  }
 }
 
 /** The read-only profile: look, never touch. */
@@ -309,12 +313,98 @@ export function grokToolLine(toolCall: unknown): string | null {
   return `tool: ${key.replace(/ToolCall$/, "")}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`;
 }
 
-/** Gemini CLI, headless, in plan (read-only) mode unless a develop job runs in its own worktree. Uses the owner's Google sign-in. */
+/**
+ * Antigravity CLI (`agy`) arguments. Tested on 6 December 2026 with agy 1.5.25:
+ * - The prompt goes in on stdin as one stream-json message, so long prompts avoid the Windows command-line limit.
+ * - `--mode plan` has no effect once slash commands are off, so read-only is enforced by session-only deny rules, which
+ *   apply in every mode. A read-only probe asked to write a file and run a command got "denied by a user-configured deny
+ *   rule" for both, and no file appeared.
+ * - agy has web, browser and MCP tools; they are denied for every job. Shell commands are denied too.
+ * - A develop job in its own worktree may edit files there (accept-edits); writes outside the workspace still need
+ *   approval, which a headless run cannot give.
+ * Nothing is saved to the owner's settings: `--settings` applies to this session only.
+ */
+const agyRefusedPrefix = /^--?(settings|mode|sandbox|remote-agent|remote-control|conversation|resume|continue|c|r|project|new-project|agent|add-dir|input-format|output-format|print|p|prompt)(=|$)/i;
+export function agyArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">, prefixArgs: string[]): string[] {
+  for (const a of prefixArgs) if (agyRefusedPrefix.test(a)) throw new ExecError(`refusing ${a} in the Antigravity prefix arguments: the worker sets these itself`, false);
+  const edits = job.profile === "develop" && cwd === dirs.worktree;
+  const deny = ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)", ...(edits ? [] : ["write_file(*)"])];
+  const settings = { toolPermission: "request-review", allowNonWorkspaceAccess: false, enableTerminalSandbox: true, agentMode: edits ? "accept-edits" : "", permissions: { deny } };
+  return [...prefixArgs, "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", JSON.stringify(settings), ...(edits ? ["--mode", "accept-edits"] : [])];
+}
+
+/** One line for the activity log from an agy `step_update` that finished a tool, such as `tool: read_file worktree/src/stock.js`. */
+export function agyToolLine(step: unknown): string | null {
+  const s = obj(step);
+  if (s.step_type !== "tool" || s.state !== "DONE") return null;
+  const info = obj(s.tool_info);
+  const name = typeof s.tool_name === "string" ? s.tool_name : typeof info.name === "string" ? info.name : "unknown";
+  const p = obj(info.parameters);
+  const target = [p.Path, p.AbsolutePath, p.TargetFile, p.SearchPath, p.DirectoryPath, p.Query, p.Pattern, p.CommandLine, p.Url].find((v) => typeof v === "string") as string | undefined;
+  const error = obj(info.error);
+  const refused = typeof error.message === "string" ? ` (refused: ${clip(error.message, 160)})` : "";
+  return `tool: ${name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}${refused}`;
+}
+
+/** Antigravity CLI, headless. Uses the owner's Google sign-in (stored by Windows); no API key is passed. */
+async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]>, ctx: ExecContext): Promise<ExecResult> {
+  const args = agyArgs(ctx.job, ctx.cwd, ctx.dirs, c.prefixArgs);
+  assertNoBypass(args);
+  ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Antigravity ${ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "may edit the worktree" : "read-only"}; commands, web and MCP denied`);
+  let text = "";
+  let status = "";
+  let error = "";
+  // Stopped at once if agy ever starts in any mode but request-review, whatever the settings above asked for.
+  let unsafe = false;
+  const stop = new AbortController();
+  if (ctx.signal.aborted) stop.abort();
+  else ctx.signal.addEventListener("abort", () => stop.abort(), { once: true });
+  const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+  const r = await runProcess({
+    command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: `${JSON.stringify({ event: "user", message: { content: ctx.job.prompt } })}\n`,
+    timeoutMs: ctx.job.limits.timeoutMs, signal: stop.signal, maxStdoutChars: 8_000_000,
+    onLine: (line, stream) => {
+      if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+      const event = parseLine(line);
+      if (!event) return;
+      if (event.event === "init") {
+        const init = obj(event.init);
+        ctx.log(`Gemini session ${typeof event.conversation_id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(event.conversation_id) ? event.conversation_id : "unknown"} started (Antigravity; permission mode ${String(init.permission_mode ?? "unknown")}${typeof init.model === "string" ? `; model ${clip(init.model, 60)}` : ""})`);
+        if (init.permission_mode !== "request-review") { unsafe = true; ctx.log(`Stopping: Antigravity reported permission mode ${String(init.permission_mode ?? "unknown")}, not request-review`); stop.abort(); }
+      } else if (event.event === "step_update") {
+        const toolLine = agyToolLine(event.step_update);
+        if (toolLine) ctx.log(toolLine);
+      } else if (event.event === "result") {
+        const res = obj(event.result);
+        status = String(res.status ?? "");
+        if (typeof res.response === "string") text = res.response;
+        if (typeof res.error === "string") error = res.error;
+        const u = obj(res.usage);
+        usage.inputTokens = num(u.input_tokens);
+        const out = num(u.output_tokens);
+        // Thinking tokens count against the plan too, so they are charged as output.
+        usage.outputTokens = out === null ? null : out + (num(u.thinking_tokens) ?? 0);
+        ctx.log(`Antigravity finished: ${status || "?"}, ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens`);
+      }
+    },
+  });
+  if (unsafe) throw new ExecError("Antigravity did not start in request-review mode, so the run was stopped", false);
+  if (r.killed || r.code !== 0) throw processFailure(r, "Antigravity");
+  if (status !== "SUCCESS") throw new ExecError(`Antigravity finished with status ${status || "unknown"}${error ? `: ${clip(error, 200)}` : ""}`, false);
+  if (!text.trim()) throw new ExecError("Antigravity finished without a final message", true);
+  return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+}
+
+/** Gemini, through the Antigravity CLI or the older Gemini CLI. Read-only unless a develop job runs in its own worktree. */
 export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"]>): Executor {
   return {
     id: "gemini",
     info: (env, cwd) => cliInfo("gemini", c, env, cwd, []),
     async run(ctx) {
+      if (c.cli === "antigravity") {
+        requireOwner(ctx.job, "gemini");
+        return runAntigravity(c, ctx);
+      }
       requireOwner(ctx.job, "gemini");
       const mode = geminiMode(ctx.job, ctx.cwd, ctx.dirs);
       // The prompt goes in on stdin; -p "" switches to headless mode and appends nothing.

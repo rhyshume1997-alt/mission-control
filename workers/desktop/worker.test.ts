@@ -11,7 +11,7 @@ import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { buildExecutors, grokMode, grokToolLine } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -262,4 +262,25 @@ it("Grok: read-only jobs use default mode (writes refused headless), develop job
   // Shape copied from a real Grok Build 1.0.104 stream (6 December 2026); the path is shortened.
   assert.equal(grokToolLine({ readToolCall: { args: { path: "src/stock.js" } }, startedAtMs: "1" }), "tool: read src/stock.js");
   assert.equal(grokToolLine({ startedAtMs: "1" }), null);
+});
+
+it("Antigravity: commands, web and MCP are always denied; only a develop job in its worktree may edit", () => {
+  const dirs = { worktree: "/jobs/x/worktree" };
+  const settingsOf = (args: string[]) => JSON.parse(args[args.indexOf("--settings") + 1]!) as { agentMode: string; toolPermission: string; permissions: { deny: string[] } };
+  const ro = agyArgs({ profile: "read_only" }, dirs.worktree, dirs, []);
+  assert.deepEqual(settingsOf(ro).permissions.deny, ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)", "write_file(*)"]);
+  assert.equal(settingsOf(ro).toolPermission, "request-review");
+  assert.ok(!ro.includes("--mode"));
+  assert.ok(ro.includes("--disable-slash-commands") && ro.includes("--sandbox"));
+  const dev = agyArgs({ profile: "develop" }, dirs.worktree, dirs, []);
+  assert.deepEqual(settingsOf(dev).permissions.deny, ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)"]);
+  assert.equal(dev[dev.indexOf("--mode") + 1], "accept-edits");
+  assert.ok(settingsOf(agyArgs({ profile: "develop" }, "/jobs/x/sandbox", dirs, [])).permissions.deny.includes("write_file(*)"), "no worktree, no edits");
+  for (const bad of ["--settings", "--mode=auto", "--remote-agent", "-c", "--conversation"]) assert.throws(() => agyArgs({ profile: "read_only" }, dirs.worktree, dirs, [bad]), ExecError, bad);
+  assert.throws(() => assertNoBypass(["--settings", '{"toolPermission":"always-proceed"}']), ExecError);
+  assert.doesNotThrow(() => assertNoBypass(ro));
+  // Shape copied from a real agy 1.5.25 stream (6 December 2026); the path is shortened.
+  assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "src/stock.js" } } }), "tool: read_file src/stock.js");
+  assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo x" }, error: { type: "denied", message: "denied by a user-configured deny rule" } } }), "tool: run_command echo x (refused: denied by a user-configured deny rule)");
+  assert.equal(agyToolLine({ step_type: "tool", state: "ACTIVE", tool_name: "read_file" }), null);
 });
