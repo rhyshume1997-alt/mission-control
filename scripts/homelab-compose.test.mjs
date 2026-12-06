@@ -9,9 +9,7 @@ import { test } from "node:test";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const file = "deploy/homelab/uptime-kuma/compose.yml";
-const text = readFileSync(join(repo, file), "utf8").replace(/
-/g, "
-"); // a Windows checkout has CRLF
+const text = readFileSync(join(repo, file), "utf8").replace(/\r\n/g, "\n"); // a Windows checkout has CRLF
 const body = text.split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
 const hasCompose = spawnSync("docker", ["compose", "version"], { encoding: "utf8" }).status === 0;
 
