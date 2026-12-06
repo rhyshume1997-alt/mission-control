@@ -40,3 +40,10 @@ test("progress shows the step in hand and its latest activity", () => {
   const blocked: ChainView = { ...running, steps: [{ ...running.steps[0]!, state: "blocked", note: "Budget exhausted or not approved: tokens." }] };
   assert.match(progressText(blocked, () => []), /is blocked[\s\S]*Reason: Budget exhausted or not approved: tokens\./);
 });
+
+test("a stopped run says so instead of 'still in progress'", () => {
+  const running: ChainView = { ...view, review: { ...view.review, state: "in_progress", note: "" } };
+  const text = consolidate({ id: "ex-2", objective: "x", profile: "read_only", repo: null }, running, () => [], true);
+  assert.match(text, /### Outcome\nYou stopped this before it finished\./);
+  assert.doesNotMatch(text, /Still in progress/);
+});

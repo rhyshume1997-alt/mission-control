@@ -72,7 +72,10 @@ equivalent (for example $0.41); that is the subscription's usage, not a bill.
 | Retrieval from a new chat | **Pass, live, after a fix** | Chat `7d9646e1` (local Qwen, Recall): cited `94c2b2e4` and correctly said the 1.005 rounding was still unresolved |
 | Office characters follow real work | **Pass, live** | Claude's profile lists the execution steps; each opens its session in the Execution page |
 | Read-only profile enforced | **Pass, live** | Claude Code got only Read, Glob and Grep; Codex ran with `--sandbox read-only` |
-| Budget guard | **Pass, live** | The test agent's 400,000-token budget ran out; the next step was blocked and the chat said why. I raised that test budget to 800,000 and requeued once |
+| Budget guard | **Pass, live** | The test agent's 400,000-token budget ran out; the next step was blocked and the chat said why. I raised that test budget to 800,000 and requeued once, then to 1,200,000 for the Grok test. Five runs used 680,629 tokens; one Codex review reads about 115,000 |
+| Stop during a run | **Pass, live** | Execution `fe4e6cc9` stopped from the API; the chat reply was marked cancelled. It said "Still in progress"; now it says you stopped it |
+| Gemini CLI | **Not signed in** | 17:47: `Please set an Auth method in …\.gemini\settings.json`. The owner's Google sign-in is for Antigravity (`gemini:antigravity`), which the Gemini CLI does not use |
+| Grok Build | **Not signed in** | 17:48: Grok asked for `grok login`; no Grok sign-in is stored |
 
 Fixed on the way, honestly:
 
@@ -82,15 +85,18 @@ Fixed on the way, honestly:
 - **Codex reviews could not see the repository** when the worker's data folder was under `%TEMP%`: Codex's Windows sandbox
   account started in `C:\` (error 267). Its earlier reviews judged the report text only. The worker now warns at start-up,
   and the test worker's data folder moved to `C:\Users\rhysh\mission-tools\worker-data`.
+- **Gemini could not start at all:** the executor set `GEMINI_CLI_NO_RELAUNCH`, and the worker refuses any `GEMINI_`
+  variable (so an API key can never reach a job). The setting was removed; the rule stays.
 - **A Private chat cannot be handed over.** The coding agents send work to their providers, so it is refused with a reason.
 
 Not done or not proven:
 
 - **Gemini CLI 0.72.0 and Grok Build 1.0.104** are installed and wired, but **not signed in**, so not live-tested. Their
-  output parsing is untested against real output.
+  output parsing is untested against real output. Antigravity's sign-in is not reused: I have not found an official
+  programmatic interface for Antigravity, so it is not driven.
 - **OpenCode with local Qwen** is wired in the worker but was not run in this round.
 - **Memory Centre** (importing Claude and ChatGPT exports) is **not built**.
-- **Changing files on a branch** (the "develop" access level) and **Stop during a run** are built but not demonstrated live.
+- **Changing files on a branch** (the "develop" access level) is built but not demonstrated live.
 - **Not deployed.**
 
 ## What needs the owner

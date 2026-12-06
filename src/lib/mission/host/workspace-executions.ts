@@ -61,20 +61,21 @@ const finished = new Set(["accepted", "awaiting_owner", "owner_accepted", "owner
 const toolOf = (providerId: string): ExecutorName | null => { const id = providerId.replace(/^worker-/, ""); return (executors as readonly string[]).includes(id) ? (id as ExecutorName) : null; };
 
 /** The combined findings written back into the conversation. Agent output is quoted as received; it is data, not instructions. */
-export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "repo" | "id">, view: ChainView, sessions: (taskId: string) => { tool: ExecutorName; id: string }[]): string {
+export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "repo" | "id">, view: ChainView, sessions: (taskId: string) => { tool: ExecutorName; id: string }[], stopped = false): string {
   // The first step is always the work itself; later steps are named by the review chain ("Review work: …", "Revision 1: …").
   const roleOf = (s: ChainStep) => (s === view.steps[0] ? "work" : /^Revision \d+:/.test(s.title) ? "revision" : /^Review (work|revision \d+):/.test(s.title) ? "independent review" : "step");
   const nameOf = (s: ChainStep) => { const tool = toolOf(s.providerId); return tool ? executorLabel[tool] : s.providerId; };
   const meta = (s: ChainStep) => { const ids = sessions(s.taskId).map((x) => `\`${x.id}\``).join(", "); return `Task \`${s.taskId}\` · ${s.state}${ids ? ` · session ${ids}` : ""}${s.tokens !== null ? ` · ${s.tokens.toLocaleString("en-GB")} tokens` : ""}`; };
   const latestWork = [...view.steps].reverse().find((s) => roleOf(s) !== "independent review" && s.output) ?? null;
   const latestReview = [...view.steps].reverse().find((s) => roleOf(s) === "independent review" && s.output) ?? null;
-  const outcome = {
+  const reached = {
     accepted: "The reviewer accepted the work.",
     awaiting_owner: "This needs your decision: the review did not settle it, or a step did not finish.",
     owner_accepted: "You accepted the work.",
     owner_rejected: "You rejected the work.",
     in_progress: "Still in progress.",
   }[view.review.state] ?? view.review.state;
+  const outcome = stopped && view.review.state === "in_progress" ? "You stopped this before it finished. Below is what was done up to then." : reached;
   const tools = [...new Set(view.steps.map(nameOf))].join(" and ");
   // Outcome and the latest review come first: they are what the owner (and a later chat's retrieval) needs most.
   const parts: string[] = [
@@ -197,7 +198,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (e.state !== "running") return e;
       port.cancel(user, e.rootTaskId);
       const view = port.chain(e.rootTaskId);
-      if (e.replyId) store.finish(e.replyId, { status: "cancelled", content: view ? consolidate(e, view, sessionsOf) : "Stopped before it started." });
+      if (e.replyId) store.finish(e.replyId, { status: "cancelled", content: view ? consolidate(e, view, sessionsOf, true) : "Stopped before it started." });
       db.prepare("update ws_executions set state = 'stopped', updated_at = ? where id = ?").run(clock(), e.id);
       return get(user.id, id);
     },

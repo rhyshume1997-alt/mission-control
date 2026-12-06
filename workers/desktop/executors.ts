@@ -310,7 +310,7 @@ export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"
       let session: string | null = null;
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
       const r = await runProcess({
-        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GEMINI_CLI_NO_RELAUNCH: "true" }), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
         onLine: (line, stream) => {
           if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
           const event = parseLine(line);

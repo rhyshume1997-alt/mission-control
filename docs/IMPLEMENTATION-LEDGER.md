@@ -499,3 +499,4 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | 2026-12-06 | Codex sandbox and `%TEMP%` | `codex exec --sandbox read-only` in a job worktree under `%TEMP%` | Commands started in `C:\` (error 267); in `Projects` they started in the right folder. Worker now warns |
 | 2026-12-06 | Retrieval after the ranking fix | New chat `7d9646e1`, local Qwen, Recall | Cited `94c2b2e4`; correct about the unresolved 1.005 rounding |
 | 2026-12-06 | History after a restart | Dev server stopped and started | Chat `94c2b2e4` and execution `31e794f9` reloaded intact |
+| 2026-12-06 | Gemini CLI and Grok Build, live attempt | Executions `a82f2848`, `fe4e6cc9` (Gemini), `c7487323` (Grok) | Both not signed in for CLI use. Gemini sign-in is Antigravity's; not reused. Stop tested live on `fe4e6cc9` |
