@@ -33,7 +33,7 @@ export function MemoryPage() {
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.name ?? "a project";
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="max-w-4xl">
       <h1 className="text-2xl font-medium tracking-tight">Memory</h1>
       <p className="mt-1 text-sm text-muted">Short facts given to the model at the start of a chat. Personal memory applies everywhere; project memory only inside that project. Memory is context, not verified truth: correct anything that is wrong.</p>
       <p className="mt-1 text-sm text-muted">Each memory is <strong>local only</strong> (given to models on this server, such as Qwen) unless you allow cloud models to use it. Allow it only for things like writing preferences or business context you are happy to send to Claude or another provider. Imported conversations are never shared.</p>

@@ -128,7 +128,7 @@ export function OzoPage() {
   const activity = inPreview ? sample.activity : liveActivity;
   const cosmetic = preview && !running ? gesture : undefined;
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="max-w-4xl space-y-4">
       <h1 className="text-2xl font-medium">{name}</h1>
       <Panel title="Assistant">
         <div className="flex items-center gap-4">

@@ -46,7 +46,7 @@ export function ConnectionsPage() {
   useEffect(() => { void load(); }, []);
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="max-w-4xl">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-medium tracking-tight">Connections</h1>

@@ -123,7 +123,7 @@ export function NotificationsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="max-w-4xl space-y-4">
       <h1 className="text-2xl font-medium">Notifications</h1>
       <Panel
         title="Inbox"
@@ -291,7 +291,7 @@ export function ApprovalsPage() {
   const query = usePlatformQuery<Page<ApprovalRow>>(`approvals?${pageQuery(page, demo)}`, demo);
   const action = useAction();
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="max-w-4xl space-y-4">
       <h1 className="text-2xl font-medium">Approvals</h1>
       <Panel
         title="Review queue"

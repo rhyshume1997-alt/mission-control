@@ -261,7 +261,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
             </button>
           </aside>
         )}
-        <main id="main" className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-8 md:py-7 md:pb-10">{visible ? children : unavailable}</main>
+        <main id="main" className="min-w-0 flex-1 px-4 py-5 pb-28 md:px-8 md:py-7 md:pb-10"><div className="mx-auto w-full max-w-[90rem]">{visible ? children : unavailable}</div></main>
       </div>
       {(
         <nav aria-label="Quick navigation" className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-border bg-nav md:hidden">
