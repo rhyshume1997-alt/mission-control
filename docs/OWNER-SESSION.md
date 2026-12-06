@@ -3,7 +3,7 @@
 This collects every step from the overnight work that needs your password, your administrator
 approval, an account login or a decision only you should make. Do them in order in one sitting.
 
-Each step says what it unlocks and how to undo it. The steps after step 3 are independent: skip any you
+Each step says what it unlocks and how to undo it. Steps 1 to 4 are the core, in that order. The steps after step 4 are independent: skip any you
 don't want.
 
 Before you start:
@@ -23,9 +23,20 @@ git diff --stat c74183f..claude/overnight-implementation
 The code changes are all about Ozo's model connection. Tests passed on Linux (the Lenovo) and on Windows;
 see the ledger for the details.
 
-## 2. Deploy the branch on the Lenovo (sudo)
+## 2. Encrypted backup off the Lenovo first (your passphrase)
 
-This changes nothing you can see yet, because Ozo's replies stay off until step 3.
+The cold backup taken last night stays on the Lenovo. To keep a copy somewhere else, the in-app encrypted
+backup (`docs/RECOVERY-V0.9.md`) needs two things only you should provide:
+- a passphrase you choose and store yourself (a password manager is ideal);
+- a destination: the desktop, or an external drive.
+
+Do not give the passphrase to any AI.
+
+Do this before deploying anything, so there is a copy you can restore from somewhere else.
+
+## 3. Deploy the branch on the Lenovo (sudo)
+
+This changes nothing you can see yet, because Ozo's replies stay off until step 4.
 
 ```bash
 cd ~/mission-control
@@ -36,7 +47,7 @@ sudo MC_ENV_FILE=/etc/mission-control/mc.env ./deploy/install-host.sh
 
 **Undo:** `git switch --detach c74183f`, then run `install-host.sh` again the same way.
 
-## 3. Turn on Ozo's model replies (desktop admin + Lenovo sudo)
+## 4. Turn on Ozo's model replies (desktop admin + Lenovo sudo)
 
 Follow `docs/OZO-RELAY.md`, steps 1–6. You need to:
 - create the certificates;
@@ -50,7 +61,12 @@ Ozo then answers with Qwen 2.5 Coder 14B. Expect the first reply to take about 5
 
 **Undo:** set `MC_OZO_PAUSED=1` or `MC_OZO_INFERENCE=0` and redeploy, or just stop the relay.
 
-## 4. Do not open Ollama itself to the network
+**Your decision: Ozo's model warm-up.** Ozo's spec unloads the model after every reply (`keep_alive: 0`), so
+each reply waits about 50 s while the model loads. Both advisers suggest keeping it loaded for 5 minutes
+instead. Follow-up replies would then be quick, and memory would still be freed soon after. It is a small code
+change, but it trades a little gaming headroom for speed, so it was left for you to decide.
+
+## 5. Do not open Ollama itself to the network
 
 Commissioning step 4 in v1.4 (`docs/COMMISSIONING-V1.4.md`) binds Ollama to the desktop's private address
 over plain HTTP so the Local AI page can inspect it. **Skip that step for now.**
@@ -64,16 +80,19 @@ relay as Ozo instead:
 
 That code is not written yet. It is the next piece of work.
 
-## 5. Encrypted backup off the Lenovo (your passphrase)
+## 6. Desktop cooling monitoring (your install)
 
-The cold backup taken last night stays on the Lenovo. To keep a copy somewhere else, the in-app encrypted
-backup (`docs/RECOVERY-V0.9.md`) needs two things only you should provide:
-- a passphrase you choose and store yourself (a password manager is ideal);
-- a destination: the desktop, or an external drive.
+Windows does not report the CPU temperature to Mission Control ("unsupported"), and the pump speed is only
+visible in HWiNFO, so neither is being recorded. The architecture review asks for both before the setup is
+called finished.
 
-Do not give the passphrase to any AI.
+- Install HWiNFO (free for home use) from its official site.
+- Turn on its logging, or its shared-memory option, so the readings are kept.
+- Leave the pump at the setting you and the builder agreed (90 %, about 2,884 RPM). Nothing here changes it.
 
-## 6. Optional: give the Lenovo about 0.5 GB of RAM back (sudo)
+Connecting those readings to Mission Control is a later piece of work.
+
+## 7. Optional: give the Lenovo about 0.5 GB of RAM back (sudo)
 
 The Lenovo has 7 GB of RAM. Ubuntu reserves **512 MB** of it for crash dumps (`kdump`), and it runs a
 modem service although there is no modem. Both are safe to turn off on a home server:
@@ -85,7 +104,7 @@ sudo apt remove kdump-tools        # then: sudo update-grub && sudo reboot (free
 
 **Undo:** `sudo systemctl enable --now ModemManager`; `sudo apt install kdump-tools`.
 
-## 7. Optional: tidy the Fleet records
+## 8. Optional: tidy the Fleet records
 
 On the Fleet page, two records still describe the old plan:
 - **Workstation** says "Collector not installed".
@@ -93,7 +112,7 @@ On the Fleet page, two records still describe the old plan:
 
 Both machines now report live. Use **Edit record** on each and update the text, so the records match the live collectors.
 
-## 8. Later phases that need accounts (when you want them)
+## 9. Later phases that need accounts (when you want them)
 
 | Phase | What it needs from you | Where it plugs in |
 |---|---|---|
@@ -103,9 +122,19 @@ Both machines now report live. Use **Edit record** on each and update the text, 
 
 Credentials go in files under the integration secrets directory (`docs/BUSINESS-LIVE-V1.2.md`), never in chat.
 
-## 9. Desktop housekeeping (your call)
+## 10. Desktop housekeeping (your call)
+
+- **OpenCode with local models.** The AI Sandbox now denies everything except reading, editing and its test commands. Keep that deny-by-default rule in any folder where a local model works unattended. Tonight, with commands blocked, Qwen 4 tried scheduled automations and a sub-agent to get round it, and OpenCode refused them all. Run `python check_permissions.py` in the sandbox after changing its rules.
 
 - **Downloads.** About 8 GB of installers are sitting in your Downloads folder: DaVinci Resolve (3.6 GB), an Ubuntu ISO (2.8 GB), Cursor, VS Code and others. They are yours, so nothing was deleted.
 - **Edge.** Edge starts at log-on (`MicrosoftEdgeAutoLaunch`). Turn it off in Settings → Apps → Startup if you don't want it.
 - **ASRock A-Tuning** also starts at log-on. It was **left alone** on purpose, because it controls fans and the pump.
-- **RAM.** Qwen 4 uses about 11.5 GB of RAM while it is loaded. With 32 GB you can't comfortably game or edit at the same time. The start script refuses to load it unless 15.5 GB is free, and it stops itself after 15 idle minutes. 64 GB would remove this limit; that is a purchase, so it is your decision.
+- **RAM.** Qwen 4 uses about 11.5 GB of RAM while it is loaded. With 32 GB you can't comfortably game or edit at the same time. The start script refuses to load it without enough RAM spare, and it stops itself when idle. Pick a mode to suit what else you are doing:
+
+  ```powershell
+  C:\Users\rhysh\Tools\llama.cpp\start-qwen4.ps1                 # Dev: keeps 4 GB free, stops after 15 idle minutes
+  C:\Users\rhysh\Tools\llama.cpp\start-qwen4.ps1 -Mode Everyday  # keeps 6 GB free, stops after 5 minutes
+  C:\Users\rhysh\Tools\llama.cpp\start-qwen4.ps1 -Mode Gaming    # keeps 8 GB free, stops after 2 minutes
+  ```
+
+  64 GB would remove this limit; that is a purchase, so it is your decision.

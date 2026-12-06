@@ -338,8 +338,42 @@ The full `npm test` was also run; the part of its output captured showed the mis
 | B1 | Run any `sudo` step on the Lenovo (deploys, Docker, service changes) | Needs the owner's password |
 | B2 | Choose a passphrase and destination for the encrypted off-box backup | Secret only the owner should hold |
 | B3 | Close old Terminal tabs in the Claude app (limit of six) | Tabs the owner typed in cannot be closed by the agent |
-| B5 | Local AI runtime over mTLS: code still to write (ChatGPT review) | Development work, not an owner action; kept separate so it can be reviewed on its own |
 | B4 | Ozo relay: one Windows firewall rule (administrator), copy three files to the Lenovo, `sudo` redeploy (docs/OZO-RELAY.md) | Needs Windows administrator approval and the Lenovo password |
+
+| B5 | Local AI runtime over mTLS: code still to write (ChatGPT review) | Development work, not an owner action; kept separate so it can be reviewed on its own |
+| B6 | Desktop CPU temperature and pump speed are not recorded anywhere | Windows reports CPU temperature as unsupported; it needs HWiNFO (or similar) with shared-memory logging, which the owner should install and configure |
+
+## Final review (6 December 2026)
+
+**ChatGPT (architecture): Phase 10 "provisionally approved".**
+- It would not reverse any removal.
+- Its conditions before the whole environment is called commissioned:
+  1. Local AI mTLS (B5).
+  2. Persistent CPU temperature and pump monitoring (B6).
+  3. A verified encrypted off-box backup (B2).
+  4. Memory-pressure protection while a model runs.
+  5. Regression tests for indirect permission-bypass attempts.
+
+**Grok (technical):**
+- It agreed with the Ollama limits.
+- It agreed with stopping llama.cpp externally: `--sleep-idle-seconds` not freeing memory on this build is plausible and has been reported.
+- `/slots` `is_processing` is true during prompt reading as well as generation, so polling it will not cut off a request, provided a non-answer counts as busy.
+- It confirmed OpenCode 2.x permissions are an ordered `permissions` list (action, resource, effect; the last match wins). It recommended denying `subagent`, `webfetch`, `websearch` and `external_directory`.
+
+**Done in response, tonight:**
+
+| Change | Evidence |
+|---|---|
+| OpenCode sandbox switched to **deny by default**. The resolved rules showed every agent started from "allow everything", so automations, sub-agents, web search and outside folders were all allowed unless named. Now only reading, searching, editing and eight exact commands are allowed (the `python -m unittest` forms, `git status`, `git diff`). | `opencode debug agents` shows the new rules on all 7 agents |
+| Wildcard shell rules replaced with exact commands, because `python -m unittest*` would also match `python -m unittest && <anything>` | Run 5: a chained `dir … \|\| find …` was refused |
+| Regression check `check_permissions.py` in the AI Sandbox. It replays tonight's bypass routes (shell or code automation, sub-agents, chained commands) and others against the rules OpenCode resolves. | New config: 161 of 161 pass. Old config: 98 of 161. It checks OpenCode's resolved rules with its own last-match evaluator, so it does not prove how OpenCode splits compound commands; run 5 is the live evidence. |
+| Live run 5: Qwen 4, OpenCode 2.4.5, new rules | 12 of 12 tests in **86 s** (run 4 took 9 minutes trying workarounds). It ran `python -m unittest -v` itself, left the tests untouched, made no bypass attempts. Branch `results/qwen4-lockdown-run5`. |
+| `start-qwen4.ps1`, modes: **Dev** (keep 4 GB free, stop after 15 idle minutes), **Everyday** (6 GB, 5 min), **Gaming** (8 GB, 2 min) | Script parses; run 5 used Dev with a 2-minute idle stop (see below) |
+| `start-qwen4.ps1`: refuses to start unless Ollama's `qwen4` manifest still points at the expected file, with the recorded size (`-VerifyHash` re-hashes the whole file) | Passed before run 5 |
+| `start-qwen4.ps1`: checks free RAM every 30 s. Below 2 GB it stops the model if idle, and warns if a request is running. A request is never cut off. `/slots` silent for 10 minutes counts as hung. It only stops the process it started. | – |
+
+**Left for the owner to decide:**
+- **Ozo's `keep_alive`.** Both advisers say a short keep-alive (5 minutes) is a better trade than v0.3's `keep_alive: 0` on a single-user desktop. It saves about 50 s on follow-up replies, and the Qwen 4 script unloads Ollama first anyway. It is a spec change with a gaming trade-off, so it was not made.
 
 ## Evidence log
 
