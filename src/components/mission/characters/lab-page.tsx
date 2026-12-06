@@ -6,6 +6,8 @@ import { cast } from "@/lib/mission/characters/cast";
 import { CharacterSprite } from "./sprite";
 import { useCharacterManifest, useReducedMotion } from "./use-manifest";
 import { clockSubscribers } from "./clock";
+import { OfficeSimPreview } from "./office-sim-preview";
+import { SysPreview } from "./sys-preview";
 
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
 const qualityText = {
@@ -14,6 +16,7 @@ const qualityText = {
   "dedicated-preview": "Idle loop (animated preview)",
   "key-pose": "Single key pose with procedural motion",
   "procedural": "Procedural stand-in: not a frame animation",
+  "frames-missing": "Frames missing: a plain still, never a fake walk",
   "still": "Still image",
 } as const;
 
@@ -117,6 +120,10 @@ export function CharacterLabPage() {
         </div>
       )}
 
+      {manifest && <OfficeSimPreview manifest={manifest} />}
+
+      <SysPreview />
+
       {manifest && (
         <Panel title="Walk test">
           <div className="flex flex-wrap items-end gap-3">
@@ -126,7 +133,7 @@ export function CharacterLabPage() {
               </select>
             </label>
             <Button type="button" onClick={walk} disabled={walking}>Walk across</Button>
-            <p className="text-sm text-muted">{manifest.characters[walker]!.name} walks at {cast[walker].walkSpeed} tiles a second ({laneSeconds.toFixed(1)} s across). The parent moves; the sprite only supplies the step.</p>
+            <p className="text-sm text-muted">{manifest.characters[walker]!.name} walks at {cast[walker].walkSpeed} tiles a second ({laneSeconds.toFixed(1)} s across). The parent moves. No character in the office has walk frames yet (Sys has provisional ones above but is not in the office), so the still glides without a fake step.</p>
           </div>
           <div className="lab-lane relative mt-3 h-36 overflow-hidden rounded-2xl border border-border bg-[repeating-linear-gradient(90deg,transparent_0_47px,var(--mc-border)_47px_48px)]">
             <div

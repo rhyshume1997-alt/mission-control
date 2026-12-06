@@ -28,7 +28,7 @@ export function ProjectsPage() {
   };
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="max-w-4xl">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-medium tracking-tight">Projects</h1>

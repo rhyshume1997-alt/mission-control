@@ -42,7 +42,7 @@ export function ExecutionsPage({ executionId, task }: { executionId?: string; ta
     return () => window.clearInterval(t);
   }, []);
   return (
-    <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[20rem_1fr]">
+    <div className="grid gap-6 lg:grid-cols-[20rem_1fr]">
       <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-2xl font-medium tracking-tight">Execution</h1>

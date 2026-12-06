@@ -80,7 +80,7 @@ export type VisualOptions = { reducedMotion: boolean; idleSource?: "default" | "
  */
 export type Visual =
   | { kind: "strip"; animation: Animation; quality: "dedicated" | "idle-loop" }
-  | { kind: "image"; src: string; motion: Motion | null; quality: "dedicated-preview" | "key-pose" | "procedural" | "still" };
+  | { kind: "image"; src: string; motion: Motion | null; quality: "dedicated-preview" | "key-pose" | "procedural" | "still" | "frames-missing" };
 
 export function resolveVisual(m: CharacterManifest, id: CharacterId, state: CharacterState, o: VisualOptions): Visual {
   const c = m.characters[id]!;
@@ -91,6 +91,9 @@ export function resolveVisual(m: CharacterManifest, id: CharacterId, state: Char
   }
   const dedicated = c.states?.[state];
   if (dedicated) return { kind: "strip", animation: dedicated, quality: "dedicated" };
+  // No walk frames: the still is moved along its path as it is. A bouncing or tilting still is not a walk and is never
+  // shown as one (owner's rule, 6 December 2026).
+  if (state === "walk" || state === "run") return { kind: "image", src: c.still, motion: null, quality: "frames-missing" };
   if (state === "idle" && o.idleSource !== "still") {
     const idle = o.idleSource === "alternate" && c.alternateIdleTest ? c.alternateIdleTest : c.idle;
     if (o.preferStrip) return { kind: "strip", animation: idle, quality: "idle-loop" };
