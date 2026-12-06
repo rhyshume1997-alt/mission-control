@@ -13,6 +13,13 @@ makes to Ollama:
 Everything else is answered 404. That includes pulling, deleting, creating or copying models, `generate`,
 `embed`, and the OpenAI-style `/v1` API. Ollama itself stays on 127.0.0.1.
 
+Each allowed call is rewritten to its exact path before it is forwarded, so Ollama never sees another
+spelling of it.
+
+The relay does not look at which model a request names. Two things keep Ozo on local models:
+- the `MC_OZO_MODELS` allow-list (name and digest);
+- not signing this PC's Ollama in to cloud models.
+
 Ozo stays read-only. He has no tools, and the model only sees his system prompt, the conversation and the
 memories you choose for that conversation.
 
@@ -35,6 +42,7 @@ Mission Control ──mTLS :443 over Tailscale──▶ Caddy relay ──▶ Ol
 - With no client certificate, the connection was refused.
 - With a certificate not made for client use, the connection was refused.
 - With the right certificate, 13 forbidden calls all got 404, and a 2 MB body got 413.
+- Odd spellings (`/API/TAGS`, `/api//tags`, `/api/pull/../chat`) reached Ollama only as the exact allowed paths.
 
 **Not yet run:**
 - The relay on the Tailscale address on port 443.
@@ -118,13 +126,15 @@ The dry run must show `MC_OZO_INFERENCE: "1"`. Then open Ozo and pick the model.
 ## Turning it off
 
 Any one of these is enough:
+- Set `MC_OZO_PAUSED=1` and redeploy. This closes Ozo to new questions.
 - Set `MC_OZO_INFERENCE=0` and redeploy.
 - Stop the relay.
-- Set `MC_OZO_PAUSED=1`.
 
 Saved conversations stay readable.
 
 ## Notes
+
+- **Where settings live.** `MC_OZO_TLS_HOST_DIR` is read from the shell that runs `install-host.sh`, not from `mc.env`. All the other `MC_OZO_*` settings live in `mc.env`. The installer refuses an exported shell variable that differs from the file.
 
 - **Ollama updates.** When Ollama updates, change `MC_OZO_OLLAMA_VERSION` to match. Until then Ozo offers no models. This is deliberate.
 - **Speed.** Each reply loads the model and unloads it straight afterwards (`keep_alive: 0` in the v0.3 spec). That frees the GPU but makes every reply slow to start.

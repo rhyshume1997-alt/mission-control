@@ -5,7 +5,8 @@
 #   MC_ENV_FILE            optional: a file of MC_* settings (mode 0600, outside the checkout). Recommended for every live switch.
 #   MC_OPERATOR_SECRET_PATH optional: first install only, the operator password file (see docs/OWNER-CHECKLIST.md)
 #   MC_SECRETS_HOST_DIR    optional: host directory of integration credential files, mounted read-only (see the checklist)
-#   MC_OZO_TLS_HOST_DIR    optional: host directory of Ozo's ca.crt, client.crt and client.key, mounted read-only (docs/OZO-RELAY.md)
+#   MC_OZO_TLS_HOST_DIR    optional: host directory of Ozo's ca.crt, client.crt and client.key, mounted read-only (docs/OZO-RELAY.md).
+#                          Read from this shell, not from MC_ENV_FILE.
 #   MC_DATA_VOLUME         optional: use a different data volume (rollback only; see deploy/volume-restore.sh)
 #   MC_DRY_RUN=1           validate and print the effective settings, then stop without starting anything
 set -euo pipefail
@@ -19,7 +20,7 @@ if [[ -n ${MC_ENV_FILE:-} ]]; then
   case "$(cd "$(dirname "$MC_ENV_FILE")" && pwd -P)/" in "$(pwd -P)/"*) die "keep MC_ENV_FILE outside this checkout" ;; esac
   args+=(--env-file "$MC_ENV_FILE")
   # --env-file supplies the settings; an exported shell variable would silently override it, so refuse a conflict.
-  for v in MC_HARDWARE_LIVE MC_AI_RUNTIME_LIVE MC_AI_ACTIONS_LIVE MC_AGENTS_LIVE MC_BUSINESS_LIVE MC_NETWORK_LIVE MC_HARDWARE_COLLECTORS MC_AI_HARDWARE_DEVICE MC_PUBLIC_ORIGIN MC_OZO_INFERENCE; do
+  for v in MC_HARDWARE_LIVE MC_AI_RUNTIME_LIVE MC_AI_ACTIONS_LIVE MC_AGENTS_LIVE MC_BUSINESS_LIVE MC_NETWORK_LIVE MC_HARDWARE_COLLECTORS MC_AI_HARDWARE_DEVICE MC_PUBLIC_ORIGIN MC_OZO_INFERENCE MC_OZO_PAUSED MC_OZO_HOST MC_OZO_IPV4 MC_OZO_CERT_SHA256 MC_OZO_MODELS MC_OZO_OLLAMA_VERSION; do
     if [[ -n ${!v+x} ]]; then
       fileval=$(grep -E "^${v}=" "$MC_ENV_FILE" | tail -1 | cut -d= -f2- || true)
       [[ ${!v} == "$fileval" ]] || die "$v is exported in this shell and differs from MC_ENV_FILE. Unset it (the file is the single source of truth)."
@@ -65,7 +66,7 @@ fi
 compose=(docker compose "${args[@]}")
 "${compose[@]}" "${files[@]}" config --quiet || die "the Compose configuration is not valid"
 echo "Effective live switches (all must be 0 unless you are at that commissioning stage):"
-"${compose[@]}" "${files[@]}" config | grep -E '^\s+MC_(HARDWARE_LIVE|AI_RUNTIME_LIVE|AI_ACTIONS_LIVE|AGENTS_LIVE|BUSINESS_LIVE|NETWORK_LIVE|HARDWARE_COLLECTORS|AI_HARDWARE_DEVICE|OZO_INFERENCE):' | sed 's/^ */  /'
+"${compose[@]}" "${files[@]}" config | grep -E '^\s+MC_(HARDWARE_LIVE|AI_RUNTIME_LIVE|AI_ACTIONS_LIVE|AGENTS_LIVE|BUSINESS_LIVE|NETWORK_LIVE|HARDWARE_COLLECTORS|AI_HARDWARE_DEVICE|OZO_INFERENCE|OZO_PAUSED):' | sed 's/^ */  /'
 echo "Data volume: $("${compose[@]}" "${files[@]}" config | awk '/^volumes:/{f=1} f&&/name:/{print $2; exit}')"
 [[ ${MC_DRY_RUN:-} == 1 ]] && { echo "Dry run: nothing was started."; exit 0; }
 

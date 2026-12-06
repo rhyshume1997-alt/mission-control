@@ -131,6 +131,9 @@ MC_OZO_OLLAMA_VERSION=0.40.21
   assert.equal(on.MC_OZO_HOST, "ozo.home.internal");
   assert.equal(on.MC_OZO_OLLAMA_VERSION, "0.40.21");
   assert.equal(on.MC_OZO_CLIENT_KEY_FILE, "/run/ozo-tls/client.key");
+  assert.equal(on.MC_OZO_PAUSED, "0");
+  const paused = containerEnv(render(envFile("o4.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\nMC_OZO_TLS_HOST_DIR=${dir}\nMC_OZO_INFERENCE=1\nMC_OZO_PAUSED=1\n`), ["-f", "deploy/compose.ozo.yml"]));
+  assert.equal(paused.MC_OZO_PAUSED, "1", "the pause switch must reach the container");
   const missing = spawnSync("docker", ["compose", "--env-file", envFile("o3.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
 `), "-f", "deploy/docker-compose.yml", "-f", "deploy/compose.ozo.yml", "config", "--quiet"], { cwd: repo, env: clean, encoding: "utf8" });
   assert.notEqual(missing.status, 0, "the overlay must refuse to run without MC_OZO_TLS_HOST_DIR");
@@ -179,6 +182,20 @@ test("install-host.sh refuses an unsafe Ozo certificate directory", hasCompose ?
   assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: open }).stderr, /mode 700 and owned by UID 1000/);
   assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: "relative/dir" }).stderr, /absolute path/);
   assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: join(tmp, "ozo-missing") }).stderr, /real directory/);
+  // The remaining checks need a directory owned by UID 1000, so they run only as that user (as on the Lenovo).
+  if (process.getuid?.() !== 1000) return;
+  const certs = join(tmp, "ozo-certs");
+  mkdirSync(certs, { mode: 0o700 });
+  chmodSync(certs, 0o700);
+  for (const f of ["ca.crt", "client.crt", "client.key"]) { writeFileSync(join(certs, f), "x"); chmodSync(join(certs, f), 0o600); }
+  assert.equal(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: certs }).status, 0);
+  chmodSync(join(certs, "client.key"), 0o644);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: certs }).stderr, /client\.key must be mode 600/);
+  chmodSync(join(certs, "client.key"), 0o600);
+  writeFileSync(join(certs, "extra.pem"), "x");
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: certs }).stderr, /exactly ca\.crt, client\.crt and client\.key/);
+  const conflict = install({ MC_ENV_FILE: file, MC_OZO_HOST: "other.home.internal" });
+  assert.match(conflict.stderr, /MC_OZO_HOST is exported/);
 });
 
 // ---- package-release.mjs: version label and clean tree ----

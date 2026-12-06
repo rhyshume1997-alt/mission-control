@@ -71,6 +71,8 @@ Status words:
 | llama.cpp `--n-cpu-moe 22` | 13.0 GB | 38.8 tok/s | 4K context, no flash attention |
 | llama.cpp `--n-cpu-moe 22 -fa on`, 16K context | 12.7 GB | 47.7 tok/s | Prompt reading 89 tok/s on a 3,369-token prompt |
 | Same, thinking on | 12.7 GB | 48.7 tok/s | 1,433 tokens including reasoning |
+| Same, `-b 2048 -ub 2048` (default mmap) | 13.8 GB | 56.3 tok/s | Prompt reading 109 tok/s; 1.7 GB RAM left free |
+| Same, `-b 2048 -ub 2048 -lm none` (**chosen**) | 13.8 GB | 56.9 tok/s | Prompt reading **356 tok/s**; 2.5 GB RAM left free |
 | `qwen2.5-coder:14b` in Ollama (control) | all on GPU | 85.3 tok/s | |
 
 - GPU temperature peaked at 56 °C across all the tests.
@@ -82,7 +84,8 @@ Status words:
 **Decisions:**
 - *Qwen 4 serving.* Serve Qwen 4 through llama.cpp, not Ollama: about five times faster on this card.
   - Start script: `C:\Users\rhysh\Tools\llama.cpp\start-qwen4.ps1`. It listens on 127.0.0.1:8081 only and uses the OpenAI-compatible `/v1` API.
-  - Defaults: `--n-cpu-moe 22`, 16K context, thinking on.
+  - Defaults: `--n-cpu-moe 22`, 16K context, thinking on, `-b 2048 -ub 2048 -lm none`.
+  - The batch and load-mode settings came from Grok's research and were measured here before adoption.
 - *Fallback.* Keep `qwen2.5-coder:14b` in Ollama as the dependable model. It is also what Mission Control's Ollama-only adapters can use today.
 - *No new download.* Unsloth's dynamic quantisations would help quality per gigabyte, but none fits in 16 GB, and the current file already runs well. Revisit only if quality falls short.
 - *Main Ollama unchanged.* The user's main Ollama service is not set to `CUDA_MODULE_LOADING=EAGER`. That is only needed to run Qwen 4 in Ollama, which is no longer the plan.
@@ -150,8 +153,30 @@ Status words:
 
 **Rollback:** revert the branch commits. Nothing was deployed. To remove Caddy: `winget uninstall CaddyServer.Caddy`.
 
+**Independent code review (fresh-eyes reviewer agent, 6 December 2026):**
+- *Checked and correct:* the preview and simulation guard, logging (no values or keys), the version check, the compose defaults, the certificate extensions and the fingerprint format.
+- *Fixed:*
+  - **The documented pause switch did not work.** `MC_OZO_PAUSED` never reached the container. It now passes through the overlay, the dry run prints it, and there is a test.
+  - **Paths with spaces.** Caddyfile certificate paths are now quoted.
+  - **Path spelling.** Each allowed call is rewritten to its exact path, without the query string, before forwarding.
+  - **Silent permission failure.** The certificate script now stops if it cannot restrict the folder, and checks each certificate's extensions after creating it.
+  - **Weak tests.**
+    - The mTLS tests now check the specific error each case should raise.
+    - Their certificates now use the production profile (basicConstraints and extendedKeyUsage).
+    - The installer tests now cover the three-file rule, a loose key and a conflicting `MC_OZO_HOST`. These run only as UID 1000.
+  - **Settings overrides.** `install-host.sh` refuses any exported `MC_OZO_*` setting that differs from the env file.
+- *Recorded, not changed:*
+  - The relay does not inspect which model a request names; Mission Control's allow-list does that.
+  - Ozo inference is not tied to `NODE_ENV=production`. Preview and simulation are refused; a development run with real certificates is the operator's choice.
+- *Re-verified after the fixes:*
+  - mTLS tests: 7 of 7.
+  - `tsc`: clean.
+  - Lenovo, by hand: the pause switch reaches the container, and the conflict guard refuses an exported `MC_OZO_HOST`.
+  - Relay end to end on a test port: same results as before, and `/API/TAGS`, `/api//tags` and `/api/pull/../chat` reached Ollama only as the exact allowed paths.
+
 **Known limits:**
 - Every reply loads and unloads the model (`keep_alive: 0` in the v0.3 spec), so replies start slowly.
+- `MC_OZO_TLS_HOST_DIR` must be set in the shell running the installer, not in `mc.env`. This is documented.
 - The capability page reports "Ozo inference" whenever `MC_OZO_INFERENCE=1`, even if the configuration is invalid and Ozo is offline. The Ozo page itself shows offline correctly.
 
 **Findings from the code review (v1.4.2):**

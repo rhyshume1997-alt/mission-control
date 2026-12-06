@@ -36,22 +36,25 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
   let files: Record<string, string>;
   const read = (name: string) => readFileSync(files[name]!);
 
-  function issue(name: string, subject: string, ca?: string, san?: string) {
+  // Same certificate profile as deploy/ozo-relay/new-ozo-certs.ps1.
+  function issue(name: string, subject: string, ca?: string, san?: string, usage?: "serverAuth" | "clientAuth") {
     const args = ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"];
     args.push("-keyout", join(dir, `${name}.key`), "-out", join(dir, `${name}.crt`));
     args.push("-subj", subject, "-days", "1");
     if (ca) args.push("-CA", join(dir, `${ca}.crt`), "-CAkey", join(dir, `${ca}.key`));
     if (san) args.push("-addext", `subjectAltName=${san}`);
+    if (usage) args.push("-addext", "basicConstraints=critical,CA:FALSE", "-addext", `extendedKeyUsage=${usage}`);
+    else args.push("-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign");
     execFileSync("openssl", args, { stdio: "ignore" });
   }
 
   before(async () => {
     dir = mkdtempSync(join(tmpdir(), "ozo-mtls-"));
     issue("ca", "/CN=Fixture Ozo CA");
-    issue("server", `/CN=${host}`, "ca", `DNS:${host}`);
-    issue("client", "/CN=mission-control", "ca");
+    issue("server", `/CN=${host}`, "ca", `DNS:${host}`, "serverAuth");
+    issue("client", "/CN=mission-control", "ca", undefined, "clientAuth");
     issue("rogue-ca", "/CN=Rogue CA");
-    issue("rogue-client", "/CN=mission-control", "rogue-ca");
+    issue("rogue-client", "/CN=mission-control", "rogue-ca", undefined, "clientAuth");
     files = Object.fromEntries(
       ["ca", "server", "client", "rogue-client", "rogue-ca"].flatMap((name) => [
         [`${name}.crt`, join(dir, `${name}.crt`)],
@@ -120,7 +123,9 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
   });
 
   it("refuses a server certificate issued for another name", async () => {
-    await assert.rejects(provider({ host: "other.home.internal" }).models(signal()));
+    await assert.rejects(provider({ host: "other.home.internal" }).models(signal()), (error: NodeJS.ErrnoException) =>
+      error.code === "ERR_TLS_CERT_ALTNAME_INVALID",
+    );
   });
 
   it("is refused by the server when the client certificate is from another authority", async () => {
@@ -128,6 +133,9 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
       provider({
         tls: { ca: read("ca.crt"), cert: read("rogue-client.crt"), key: read("rogue-client.key") },
       }).models(signal()),
+      // The server ends the handshake: an alert or a reset, never an HTTP response.
+      (error: NodeJS.ErrnoException) =>
+        /^ERR_SSL_|^ECONNRESET$|^EPIPE$/.test(error.code ?? "") || /alert|socket hang up/i.test(error.message),
     );
   });
 
@@ -136,7 +144,9 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
     await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
     const unusedPort = (closed.address() as AddressInfo).port;
     await new Promise<void>((resolve) => closed.close(() => resolve()));
-    await assert.rejects(provider({ port: unusedPort }).models(signal()));
+    await assert.rejects(provider({ port: unusedPort }).models(signal()), (error: NodeJS.ErrnoException) =>
+      error.code === "ECONNREFUSED",
+    );
   });
 
   it("accepts an operator-pinned Ollama release and refuses a malformed one", () => {

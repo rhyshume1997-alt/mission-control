@@ -21,6 +21,7 @@ if (Test-Path (Join-Path $OutDir 'relay\server.key')) { throw "Certificates alre
 
 foreach ($d in 'relay', 'for-lenovo', 'authority') { New-Item -ItemType Directory -Force -Path (Join-Path $OutDir $d) | Out-Null }
 & icacls $OutDir /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F" 'SYSTEM:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not restrict access to $OutDir; no keys were created." }
 
 function Invoke-Openssl([string[]]$OpensslArgs) {
     # openssl writes progress to stderr; Windows PowerShell would treat that as an error under 'Stop'.
@@ -40,6 +41,14 @@ Invoke-Openssl (@('req', '-x509') + $ec + @('-keyout', (Join-Path $OutDir 'for-l
     '-subj', '/CN=mission-control', '-days', "$Days", '-CA', $caCrt, '-CAkey', $ca,
     '-addext', 'basicConstraints=critical,CA:FALSE', '-addext', 'extendedKeyUsage=clientAuth'))
 Copy-Item $caCrt (Join-Path $OutDir 'for-lenovo\ca.crt')
+
+# Check the extensions that make each certificate usable only for its role.
+foreach ($check in @(@('relay\server.crt', 'TLS Web Server Authentication'), @('for-lenovo\client.crt', 'TLS Web Client Authentication'))) {
+    $ErrorActionPreference = 'Continue'
+    $text = (& $openssl x509 -noout -ext basicConstraints,extendedKeyUsage -in (Join-Path $OutDir $check[0]) 2>&1) -join ' '
+    $ErrorActionPreference = 'Stop'
+    if ($text -notmatch 'CA:FALSE' -or $text -notmatch [regex]::Escape($check[1])) { throw "$($check[0]) does not have the expected extensions" }
+}
 
 $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2((Join-Path $OutDir 'relay\server.crt'))
 $sha = [System.Security.Cryptography.SHA256]::Create().ComputeHash($cert.RawData)
