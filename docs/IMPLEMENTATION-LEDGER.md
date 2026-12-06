@@ -377,6 +377,73 @@ The full `npm test` was also run; the part of its output captured showed the mis
 **Left for the owner to decide:**
 - **Ozo's `keep_alive`.** Both advisers say a short keep-alive (5 minutes) is a better trade than v0.3's `keep_alive: 0` on a single-user desktop. It saves about 50 s on follow-up replies, and the Qwen 4 script unloads Ollama first anyway. It is a spec change with a gaming trade-off, so it was not made.
 
+## Morning session: owner steps and the collaborative workforce (6 December 2026, from 07:55)
+
+The owner asked for:
+- the owner session to be completed with them, in order;
+- Ozo live today;
+- three successive extensions, merged here into one specification: a personal AI workforce, a mobile orchestration platform, and a collaborative AI workforce with Ozo at the centre.
+
+### Owner decisions recorded
+- **Ozo keeps his model warm for 5 minutes**, and unloads it at once under memory pressure.
+- **Qwen stays the default local provider.** Ozo uses `qwen2.5-coder:14b`; Qwen 4 keeps its own start script.
+- **The `-Force` RAM override is not used in normal operation.**
+- **Ollama is not opened to the network.** Secure Local AI connectivity is built instead (see the desktop worker below).
+
+### Done, with evidence
+| Item | Evidence |
+|---|---|
+| Ozo `keep_alive` 0 changed to `"5m"`. A current hardware sample showing under 4 GB RAM or under 1.5 GB VRAM free unloads the warm model at once (an empty `/api/chat` with `keep_alive: 0`, a call the relay already allows). Ozo holds a shared inference lease while generating. | Commit `e991946`. A new host test covers the lease, unloading under pressure, a single unload and the audit entry. The pressure rule has a unit test. |
+| Windows test run of `e991946` in a clean worktree | `npx tsc --noEmit`: exit 0. `npm run test:mission`: 337 tests, 333 pass, 4 fail. The same 4 fail on the previous commit `cd29c17` (335 tests, 331 pass) and are Windows-only: POSIX file-mode checks for secrets, commissioning file checks, and the WAL snapshot restore. Linux passed 335 of 335 last night. **Linux not re-run for `e991946`:** Node was removed from the Lenovo during clean-up, and running it in Docker needs `sudo`. |
+| Branch pushed to the Lenovo | `claude/overnight-implementation` is at `e991946` there. The live checkout is still detached at `c74183f`. |
+| Ozo relay certificates created on the desktop | `new-ozo-certs.ps1`. The server certificate SHA-256 is recorded in the owner's deploy script. Private keys are in `%LOCALAPPDATA%\OzoRelay`, readable only by the owner and SYSTEM. |
+| The three Lenovo files copied to `~/ozo-tls` (mode 600), then deleted from the desktop | SHA-256 of each file matched on both machines. |
+| Relay started on `100.99.103.28:443` (Caddy 2.11.9) | Listening only on the Tailscale address. **This run is not persistent.** A log-on task is an owner step. |
+| mTLS checked from the Lenovo over Tailscale | With the client certificate: `/api/version` returned `{"version":"0.40.21"}` and `/api/tags` listed `qwen2.5-coder:14b`. `POST /api/pull` returned 404. Without a certificate: TLS alert "certificate required". |
+| Firewall finding | Tailscale's own Windows rule (`Tailscale-In`) already admits tailnet traffic, so the planned allow rule adds no restriction. mTLS is the control. Restricting further would need a Tailscale access rule (owner, optional). |
+| Owner deploy script written to `~/mc-owner-deploy.sh` on the Lenovo (43 lines) | `bash -n` syntax check passed. It installs the certificates, appends the 6 Ozo settings only if they are not already present, switches to the branch, runs the dry run, then asks y/N before deploying. |
+
+### Adviser reviews
+- **ChatGPT, workforce layer: approved in principle.** Conditions:
+  - chat runs as a queued task with interactive priority;
+  - owner instructions go in a separate, lower-trust message;
+  - one shared atomic inference lease covers Ozo and every agent;
+  - the scheduler uses idempotency keys, bounded catch-up and an explicit timezone;
+  - local work never falls back to cloud;
+  - memory isolation is tested;
+  - the emergency stop covers scheduling, retries and fallback;
+  - every run records the instructions version it used;
+  - n8n stays deferred.
+- **ChatGPT, collaborative architecture: approved.** The Lenovo is the control plane and the desktop a pull worker. Do not extend the mTLS relay into remote execution. Conditions:
+  - narrowly scoped, revocable worker credentials;
+  - short-lived job leases with fencing;
+  - cancellation that reaches the worker;
+  - a worktree is not a sandbox, so restrict the environment, git hooks and child processes;
+  - prevent path traversal for artefacts;
+  - delegation inherits privacy, permissions and budget, and never adds authority;
+  - review must inspect real artefacts and test evidence.
+- **ChatGPT, subscription automation: a commissioning blocker.** Subscription CLI jobs (Claude Code, Codex) run only when the owner starts them. Recurring autonomous subscription jobs stay off until verified.
+- **Grok, research. These are claims, not yet checked against official pages:**
+  - `claude -p` headless works with a Max login.
+  - The "$100 monthly Claude credit" is a Max API credit used through a Console API key. It covers the API, not interactive Claude Code.
+  - Codex CLI supports ChatGPT-plan sign-in and `codex exec`.
+  - ChatGPT plans include no general API access.
+  - Google AI Pro includes about $10 a month of Gemini API credit, which needs billing set up.
+  - Gemini CLI's free personal tier ended in 2026.
+  - Meta Muse is a consumer app, and a separate Meta model API may be available in the UK.
+  - The cheapest scripted images come from Gemini or OpenAI image APIs, at roughly $0.01 to $0.04 per image.
+
+### Mandate review against delivered functionality
+| Area | Status | Evidence or next step |
+|---|---|---|
+| Multiple AI providers | **Partial.** Local Qwen works through Ozo's relay. Cloud adapters (OpenAI, Anthropic, Gemini, Meta) are written but disabled, and have no live keys or verified prices. | Workforce build in progress. Adapters are tested only against doubles. |
+| Personal workforce and scheduled bots | **In progress.** Profiles, groups, chat, isolated memory, schedules and the ticker are being built on the existing queue. | Not complete until demonstrated. |
+| n8n | **Deferred.** It needs `sudo`, Docker and an owner account. Both advisers say not to duplicate the scheduler. | Owner step later. |
+| Business and project intelligence | **Blocked on owner tokens** (GitHub read-only token and others). The v1.2 and v1.3 workflows exist. | Unchanged. |
+| Content production | **Draft-only workflows exist.** No publishing. | Unchanged. |
+| Ozo visibility | **In progress.** An agent watch panel is being built. Ozo stays read-only. | Not complete until demonstrated. |
+| Secure Local AI connectivity (B5) | **Approach changed and approved:** a desktop pull worker over Tailscale HTTPS, not the relay. | Worker build in progress. |
+
 ## Evidence log
 
 | When | What | Command or method | Result |
