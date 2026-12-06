@@ -1,0 +1,111 @@
+# One owner session: everything that needs you
+
+This collects every step from the overnight work that needs your password, your administrator
+approval, an account login or a decision only you should make. Do them in order in one sitting.
+
+Each step says what it unlocks and how to undo it. The steps after step 3 are independent: skip any you
+don't want.
+
+Before you start:
+- The work is on branch `claude/overnight-implementation`, already on the Lenovo (`~/mission-control`)
+  and on the desktop (`C:\Users\rhysh\Projects\mission-control`).
+- Its record is in `docs/IMPLEMENTATION-LEDGER.md`.
+- Nothing from tonight is deployed, so the dashboard runs exactly as it did yesterday.
+
+## 1. Review the branch (10 minutes, desktop)
+
+```powershell
+cd C:\Users\rhysh\Projects\mission-control
+git log --oneline c74183f..claude/overnight-implementation
+git diff --stat c74183f..claude/overnight-implementation
+```
+
+The code changes are all about Ozo's model connection. Tests passed on Linux (the Lenovo) and on Windows;
+see the ledger for the details.
+
+## 2. Deploy the branch on the Lenovo (sudo)
+
+This changes nothing you can see yet, because Ozo's replies stay off until step 3.
+
+```bash
+cd ~/mission-control
+git switch claude/overnight-implementation
+sudo MC_ENV_FILE=/etc/mission-control/mc.env MC_DRY_RUN=1 ./deploy/install-host.sh   # check the switches it prints
+sudo MC_ENV_FILE=/etc/mission-control/mc.env ./deploy/install-host.sh
+```
+
+**Undo:** `git switch --detach c74183f`, then run `install-host.sh` again the same way.
+
+## 3. Turn on Ozo's model replies (desktop admin + Lenovo sudo)
+
+Follow `docs/OZO-RELAY.md`, steps 1–6. You need to:
+- create the certificates;
+- approve one firewall rule that lets only the Lenovo reach port 443 on the desktop's Tailscale address;
+- start the relay;
+- copy three files to the Lenovo;
+- add six lines to `mc.env`;
+- redeploy with `MC_OZO_TLS_HOST_DIR`.
+
+Ozo then answers with Qwen 2.5 Coder 14B. Expect the first reply to take about 50 seconds while the model loads.
+
+**Undo:** set `MC_OZO_PAUSED=1` or `MC_OZO_INFERENCE=0` and redeploy, or just stop the relay.
+
+## 4. Do not open Ollama itself to the network
+
+Commissioning step 4 in v1.4 (`docs/COMMISSIONING-V1.4.md`) binds Ollama to the desktop's private address
+over plain HTTP so the Local AI page can inspect it. **Skip that step for now.**
+
+The architecture review (ChatGPT, 6 December) asked for the Local AI runtime to use the same mutual-TLS
+relay as Ozo instead:
+- its own client certificate;
+- its own allowed routes;
+- model management kept behind its own gate;
+- a test proving Ozo's certificate cannot reach management routes.
+
+That code is not written yet. It is the next piece of work.
+
+## 5. Encrypted backup off the Lenovo (your passphrase)
+
+The cold backup taken last night stays on the Lenovo. To keep a copy somewhere else, the in-app encrypted
+backup (`docs/RECOVERY-V0.9.md`) needs two things only you should provide:
+- a passphrase you choose and store yourself (a password manager is ideal);
+- a destination: the desktop, or an external drive.
+
+Do not give the passphrase to any AI.
+
+## 6. Optional: give the Lenovo about 0.5 GB of RAM back (sudo)
+
+The Lenovo has 7 GB of RAM. Ubuntu reserves **512 MB** of it for crash dumps (`kdump`), and it runs a
+modem service although there is no modem. Both are safe to turn off on a home server:
+
+```bash
+sudo systemctl disable --now ModemManager
+sudo apt remove kdump-tools        # then: sudo update-grub && sudo reboot (frees the 512 MB reservation)
+```
+
+**Undo:** `sudo systemctl enable --now ModemManager`; `sudo apt install kdump-tools`.
+
+## 7. Optional: tidy the Fleet records
+
+On the Fleet page, two records still describe the old plan:
+- **Workstation** says "Collector not installed".
+- **Lenovo IdeaPad 3** says "Ubuntu is planned, not installed".
+
+Both machines now report live. Use **Edit record** on each and update the text, so the records match the live collectors.
+
+## 8. Later phases that need accounts (when you want them)
+
+| Phase | What it needs from you | Where it plugs in |
+|---|---|---|
+| 5. n8n automation | `sudo` to run n8n in Docker on the Lenovo, bound to 127.0.0.1, plus an n8n API key you create | Business → n8n (read-only) |
+| 6. Project intelligence | A GitHub fine-grained token with read-only access to the repositories you choose | Integrations → GitHub (read-only) |
+| 7. Content workflows | Nothing extra to try them: they draft only and never publish. Publishing anywhere would need your explicit say-so each time | Automations |
+
+Credentials go in files under the integration secrets directory (`docs/BUSINESS-LIVE-V1.2.md`), never in chat.
+
+## 9. Desktop housekeeping (your call)
+
+- **Downloads.** About 8 GB of installers are sitting in your Downloads folder: DaVinci Resolve (3.6 GB), an Ubuntu ISO (2.8 GB), Cursor, VS Code and others. They are yours, so nothing was deleted.
+- **Edge.** Edge starts at log-on (`MicrosoftEdgeAutoLaunch`). Turn it off in Settings → Apps → Startup if you don't want it.
+- **ASRock A-Tuning** also starts at log-on. It was **left alone** on purpose, because it controls fans and the pump.
+- **RAM.** Qwen 4 uses about 11.5 GB of RAM while it is loaded. With 32 GB you can't comfortably game or edit at the same time. The start script refuses to load it unless 15.5 GB is free, and it stops itself after 15 idle minutes. 64 GB would remove this limit; that is a purchase, so it is your decision.

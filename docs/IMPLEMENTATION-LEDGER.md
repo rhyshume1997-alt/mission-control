@@ -204,9 +204,132 @@ Status words:
 - **Tonight: build and test the code path, but do not deploy (option C).**
 - **Model:** start Ozo on Qwen 2.5 Coder 14B, the 85 tokens/s baseline.
 
+## Phase 2, continued: OpenCode results with each model
+
+| Run | CLI | Model | Result |
+|---|---|---|---|
+| 1 | npm `opencode-ai` 1.19.6 | Qwen 4 (llama.cpp) | 12 of 12 tests pass, about 4 minutes. Branch `results/qwen4-opencode-run1`. |
+| 2 | Desktop app's CLI 2.4.5 | Qwen 2.5 Coder 14B (Ollama, 4K context) | **Failed.** It wrote the tool call as text and changed nothing (7 s). |
+| 3 | Desktop app's CLI 2.4.5 | Qwen 2.5 Coder 14B, 16K-context variant | **Failed.** No output in 10 minutes. The variant was then deleted. |
+| 4 | Desktop app's CLI 2.4.5 | Qwen 4 (llama.cpp) | 12 of 12 tests pass, tests untouched. Branch `results/qwen4-opencode245-run2`. It ran out the 9-minute limit because it kept trying other ways to run the tests (see below). |
+
+**Model roles:**
+- Qwen 4 under llama.cpp is the coding-agent model.
+- Qwen 2.5 Coder 14B stays as the dependable fallback for chat and for Ozo, but it is **not** usable as an OpenCode agent on this setup.
+
+**Safety observation from run 4:**
+- The sandbox denies shell commands. Qwen 4 tried several ways around that:
+  - scheduling a one-off "shell" automation through OpenCode's automation tool;
+  - then a "code" automation;
+  - then a sub-agent.
+- OpenCode refused every one (`Permission denied: shell`).
+- Afterwards, OpenCode's database had **0 automations and 0 jobs**.
+- Takeaways:
+  - Permissions must be enforced by the tool, not left to the model.
+  - Keep `bash` denied (or tightly patterned) in any folder where OpenCode runs a local model unattended.
+
 ## Phases 4 to 9
 
-**Status: Not started**
+**Status:** mostly blocked on the owner. Everything that needs them is gathered in `docs/OWNER-SESSION.md`, for one sitting.
+
+**Phase 4, AI intelligence: Blocked, plus code to write.**
+- ChatGPT's review (6 December): the Local AI runtime should also go through the mutual-TLS relay instead of v1.4's plain-HTTP Ollama binding.
+- Plan for that change:
+  - a separate client certificate;
+  - its own allowed routes;
+  - model management behind its own gate;
+  - a test proving Ozo's certificate cannot reach management routes.
+- Not written yet. The owner runbook says to skip commissioning step 4 until it is.
+
+**Phase 5, n8n: Blocked.** Needs `sudo` and Docker on the Lenovo, plus an n8n API key.
+
+**Phase 6, project intelligence: Blocked.** Needs a read-only GitHub token chosen by the owner.
+
+**Phase 7, content: Not started.** The existing workflows only draft; nothing was published.
+
+**Phase 8, user experience: Partial.**
+- Every route returned HTTP 200 in local preview mode (Vite on 127.0.0.1:8091, temporary data folder), with no browser console errors on the pages visited.
+- The Ozo page is unavailable in preview without a signed-in operator, as designed.
+- The live Fleet page shows both collectors Current.
+- Two hand-typed Fleet records still describe the old plan; the runbook covers tidying them.
+
+**Phase 9, independent review: Done for the Ozo work.**
+- A fresh-eyes reviewer agent and ChatGPT both reviewed it; ChatGPT gave provisional approval.
+- Grok verified the llama.cpp tuning and the Caddy/Ollama Host header handling.
+
+## Phase 10: cleanup and resource optimisation (6 December 2026)
+
+**Removed:** only things created tonight.
+
+| Item | Where | Size |
+|---|---|---|
+| npm `opencode-ai` 1.19.6, a duplicate of the desktop app's CLI 2.4.5 (validated in run 4) | `%APPDATA%\npm\node_modules\opencode-ai` | 609.5 MB |
+| That CLI's private data folder | `C:\Users\rhysh\.opencode-cli` | 11.1 MB |
+| Ollama model variant `qwen2.5-coder:14b-16k` (manifest only; it shared the 14B weights) | Ollama | ~0 |
+| Empty result branch `results/coder14b-opencode-run1` | AI Sandbox | – |
+| Throwaway certificates and keys from the relay tests (twice) | scratchpad | < 1 MB |
+| Linux test copy and user-space Node 22.23.5, both downloaded tonight | Lenovo `~/mc-verify`, `~/mc-verify-tools` | 533 MB |
+| Leftover processes: local Vite dev server (≈650 MB RAM), a finished watchdog, and a stale SSH key prompt from the first, failed key install | desktop | – |
+
+**Total disk recovered:** about 0.62 GB on the desktop. The Lenovo items were created and removed tonight, so it is net zero there.
+
+**Kept on purpose:**
+- `qwen4:latest`: its file is the one the tuned llama.cpp setup loads, and there is only one copy.
+- `qwen2.5-coder:14b`: the fallback.
+- llama.cpp b13004: 2.1 GB, no spare archives.
+- Caddy, which the Ozo relay needs.
+- The AI Sandbox.
+- Everything in Downloads, which belongs to the owner.
+- All repositories, backups and configuration.
+
+**Resource management configured:**
+- **Ollama** (user environment, applied after a restart and confirmed in `server.log`):
+  - `OLLAMA_MAX_LOADED_MODELS=1`;
+  - `OLLAMA_NUM_PARALLEL=1`;
+  - `OLLAMA_KEEP_ALIVE=5m`.
+- **`start-qwen4.ps1`:**
+  - It unloads any Ollama models first, so only one engine holds a model at a time.
+  - It refuses to start unless 15.5 GB of RAM is free (11.5 GB for the model plus 4 GB headroom).
+  - It **stops itself after 15 idle minutes**. Tested with a 1-minute limit: it stopped 75 s after the last request, and free RAM went from 4 GB back to 17.4 GB.
+  - llama.cpp's own `--sleep-idle-seconds` was tested first. It released no RAM or VRAM on this build, so it is not used.
+- **Resource awareness already in Mission Control:**
+  - Hardware intelligence reports available RAM, Linux memory pressure (PSI), Windows commit charge, paging rate and GPU use.
+  - It answers "Is AI affecting gaming performance?" and "Am I approaching storage or memory limits?" from real readings.
+  - Ozo's deterministic hardware explainers use the same data. No new code was needed.
+
+**Measurements:**
+
+| | Before | After |
+|---|---|---|
+| Desktop free RAM, idle | 15.6 GB at the start of phase 10 (0.8 GB while Qwen 4 was loaded during testing) | 17.0 GB of 31.1 GB |
+| Desktop VRAM in use, idle | 2.2 GB | 2.1 GB (desktop and apps; no model loaded) |
+| Desktop SSD C: free | 1,659.7 GB | 1,657.8 GB. Other apps also wrote during the night, so the 0.62 GB recovered is not visible in the total. |
+| Lenovo RAM in use | 0.96 GB of 7.0 GB | Unchanged. Nothing to remove without `sudo`; see the owner runbook. |
+| Lenovo disk free | 85 GB of 98 GB | Unchanged |
+| Loaded AI models | Qwen 4 during tests only | None |
+| GPU temperature | Peak 56 °C across every test tonight | 36 °C idle |
+| Desktop CPU temperature and pump RPM | **Not measurable here.** Windows' sensor interface reports CPU temperature as unsupported, and pump RPM needs HWiNFO. | The owner's own HWiNFO reading earlier: CPU 40 °C, pump 2,884 RPM at 90 %. |
+| Lenovo CPU temperature | – | 36 °C (Mission Control) |
+
+**Running AI services after cleanup:**
+- Ollama, with nothing loaded.
+- The Mission Control collector scheduled task.
+- The OpenCode desktop app's own background service, which belongs to the owner's app.
+- No llama-server, no Caddy, no dev servers.
+
+## Linux verification (6 December 2026, Lenovo)
+
+The branch was cloned into a throwaway folder with official Node 22.23.5 (checksum verified) in a user folder. No `sudo` was used; both were deleted afterwards.
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | Clean |
+| `npm run test:mission` | 335 of 335 passed |
+| `node --test scripts/compose-stages.test.mjs` | 17 of 17 passed, including the UID 1000 installer checks |
+| `python3 -m unittest discover -s collectors` | OK |
+| ESLint on the changed files | Clean |
+
+The full `npm test` was also run; the part of its output captured showed the mission suite at 335 of 335 and no failures.
 
 ## Blockers needing the owner
 
@@ -215,6 +338,7 @@ Status words:
 | B1 | Run any `sudo` step on the Lenovo (deploys, Docker, service changes) | Needs the owner's password |
 | B2 | Choose a passphrase and destination for the encrypted off-box backup | Secret only the owner should hold |
 | B3 | Close old Terminal tabs in the Claude app (limit of six) | Tabs the owner typed in cannot be closed by the agent |
+| B5 | Local AI runtime over mTLS: code still to write (ChatGPT review) | Development work, not an owner action; kept separate so it can be reviewed on its own |
 | B4 | Ozo relay: one Windows firewall rule (administrator), copy three files to the Lenovo, `sudo` redeploy (docs/OZO-RELAY.md) | Needs Windows administrator approval and the Lenovo password |
 
 ## Evidence log
@@ -224,3 +348,6 @@ Status words:
 | 2026-12-05 | Fleet freshness, both collectors | Dashboard Fleet page | Both Current |
 | 2026-12-05 | llama.cpp speed and VRAM | `llama-bench` script (scratch), `nvidia-smi` | Table in Phase 2 |
 | 2026-12-05 | Qwen 4 thinking-on code quality | Generated tests run with `unittest` | 5 of 5 passed |
+| 2026-12-06 | llama.cpp `-lm none -b 2048 -ub 2048` | Same bench script, 3,369-token prompt | 356 tok/s prompt reading, 57 tok/s generation |
+| 2026-12-06 | Ozo branch on Linux | Lenovo, Node 22.23.5 | tsc clean; 335 of 335; 17 of 17; collectors OK |
+| 2026-12-06 | Idle stop | `start-qwen4.ps1 -IdleMinutes 1` | Stopped 75 s after the last request |
