@@ -151,7 +151,9 @@ export function checkClaims(text: string, list: { n: number; title: string; url:
       if (!evidence.includes(n)) missing.add(m[0]);
     }
     for (const m of claim.matchAll(/\b[A-Z][\w'’&-]*(?:\s+(?:of|at|the|for|and|de|von|&)?\s*[A-Z][\w'’&-]*)+/g)) {
-      const words = m[0].split(/\s+/).filter((w) => /^[A-Z]/.test(w) && w.length > 1 && !COMMON.has(w.toLowerCase()));
+      // A capital at the start of a sentence is grammar, not a name.
+      const sentenceStart = m.index === 0 || /[.!?:;]\s*$/.test(claim.slice(0, m.index));
+      const words = m[0].split(/\s+/).slice(sentenceStart ? 1 : 0).filter((w) => /^[A-Z]/.test(w) && w.length > 1 && !COMMON.has(w.toLowerCase()));
       if (!words.length) continue;
       if (words.some((w) => !evidence.includes(w.toLowerCase().replace(/[’']s$/, "")))) missing.add(m[0]);
     }

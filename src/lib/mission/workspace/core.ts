@@ -108,7 +108,8 @@ export type Limits = { monthMicro: number; chatMicro: number; missionMicro: numb
 export type Spend = { monthMicro: number; chatMicro: number; missionMicro: number };
 /** Null when the request fits every limit; otherwise the plain reason it does not. */
 export function spendBlock(limits: Limits, spent: Spend, request: number, inMission: boolean): string | null {
-  const usd = (m: number) => `$${(m / 1_000_000).toFixed(2)}`;
+  // Amounts under a cent keep enough decimals to be readable, so a tiny cap never shows as $0.00.
+  const usd = (m: number) => `$${(m / 1_000_000).toFixed(m > 0 && m < 10_000 ? 4 : 2)}`;
   if (limits.monthMicro <= 0) return "No monthly cloud budget is set.";
   if (spent.monthMicro + request > limits.monthMicro) return `This month's cloud budget (${usd(limits.monthMicro)}) would be exceeded: ${usd(spent.monthMicro)} used.`;
   if (spent.chatMicro + request > limits.chatMicro) return `This conversation's budget (${usd(limits.chatMicro)}) would be exceeded: ${usd(spent.chatMicro)} used.`;

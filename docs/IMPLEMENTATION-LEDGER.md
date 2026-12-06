@@ -490,3 +490,6 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | 2026-12-06 | AI workspace, test 8 (resume) | Mission `2ac02bda`, server stopped mid-step | Taken over by the new runner, completed |
 | 2026-12-06 | AI workspace, tests 9 and 11 (artefact reuse, office) | Dev server | Artefact read in a new chat with a reference; office "Live · 1 working" during a mission |
 | 2026-12-06 | AI workspace checks at `64a83f6` | `npm run typecheck`, `npx vite build`, `npm run test:mission` | Pass; pass; 449 of 453 (the 4 known Windows file-mode failures) |
+| 2026-12-06 | AI workspace, tests 1 and 3 (Claude chat, switching) | Dev server with the owner's key | Streamed in 1.7 s, $0.0015; Claude then Qwen in one chat |
+| 2026-12-06 | AI workspace, test 7 (two runtimes) | Mission `9594445d` | Claude research and review, Qwen draft and revision, $0.156 |
+| 2026-12-06 | AI workspace, test 10 (spending) | Conversation cap set to $0.001, then restored | Request refused, nothing sent; total Claude spend $0.157 |
