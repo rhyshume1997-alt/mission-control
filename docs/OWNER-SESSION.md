@@ -129,7 +129,7 @@ Credentials go in files under the integration secrets directory (`docs/BUSINESS-
 - **Downloads.** About 8 GB of installers are sitting in your Downloads folder: DaVinci Resolve (3.6 GB), an Ubuntu ISO (2.8 GB), Cursor, VS Code and others. They are yours, so nothing was deleted.
 - **Edge.** Edge starts at log-on (`MicrosoftEdgeAutoLaunch`). Turn it off in Settings → Apps → Startup if you don't want it.
 - **ASRock A-Tuning** also starts at log-on. It was **left alone** on purpose, because it controls fans and the pump.
-- **RAM.** Qwen 4 uses about 11.5 GB of RAM while it is loaded. With 32 GB you can't comfortably game or edit at the same time. The start script refuses to load it without enough RAM spare, and it stops itself when idle. Pick a mode to suit what else you are doing:
+- **RAM.** Qwen 4 uses about 12.5 GB of RAM once loaded, and OpenCode about 1 GB more. With your usual apps open, that left 2.7 GB free in tonight's runs. So with 32 GB you can't comfortably game or edit at the same time. The start script refuses to load it without enough RAM spare, and it stops itself when idle. Pick a mode to suit what else you are doing:
 
   ```powershell
   C:\Users\rhysh\Tools\llama.cpp\start-qwen4.ps1                 # Dev: keeps 4 GB free, stops after 15 idle minutes
