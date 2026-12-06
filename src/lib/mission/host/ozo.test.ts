@@ -16,6 +16,7 @@ import {
   type OzoProvider,
 } from "./ozo-provider.ts";
 import type { OzoOptions } from "./ozo-router.ts";
+import { createInferenceLease } from "./inference-lease.ts";
 import { hashPassword } from "./crypto.ts";
 
 const fixtureModel = { name: "fixture:local", digest: "a".repeat(64) };
@@ -641,6 +642,45 @@ describe("Ozo private host", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("holds the shared inference lease while generating, then unloads the warm model under resource pressure", async () => {
+    const lease = createInferenceLease();
+    const unloaded: string[] = [];
+    let pressure: string | null = null;
+    let leaseDuringChat: string[] = [];
+    await provision({
+      inference: lease,
+      pressure: () => pressure,
+      pressureCheckMs: 20,
+      provider: {
+        models: async () => [fixtureModel],
+        chat: async (_model, _messages, hooks) => {
+          hooks.started();
+          leaseDuringChat = lease.holders().map((h) => h.kind);
+          assert.equal(lease.tryAcquireAgent("agent-task"), false);
+          hooks.delta("Fixture answer");
+          hooks.terminated();
+        },
+        unload: async (model) => {
+          unloaded.push(model);
+        },
+      },
+    });
+    const id = await createChat();
+    const response = await call(resource(id, "/generate"), "POST", input());
+    assert.match(await response.text(), /"type":"completed"/);
+    assert.deepEqual(leaseDuringChat, ["ozo"]);
+    assert.equal(lease.busy(), false);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(unloaded, [], "no pressure, so the model stays warm");
+    pressure = "only 3.1 GB of RAM free on the desktop";
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(unloaded, [fixtureModel.name]);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(unloaded, [fixtureModel.name], "unloaded once, not repeatedly");
+    const audit = host.db.prepare("select action, detail from audit_log where action like 'Ozo model unloaded%'").all();
+    assert.equal(audit.length, 1);
   });
 });
 

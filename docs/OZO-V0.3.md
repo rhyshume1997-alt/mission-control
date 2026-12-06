@@ -16,7 +16,7 @@ version pin resolves to upstream commit
 `8ae8acb81afba9c3c67adf08190964eb7d1207ef`. The tagged `ChatRequest` defines
 `model`, `messages`, `stream`, `think`, `truncate`, `shift`, `keep_alive`
 and `options`. Ozo sends `stream: true`, `think: false`, `truncate: false`,
-`shift: false`, `keep_alive: 0`, `options.num_ctx: 8192` and
+`shift: false`, `keep_alive: "5m"` (was `0` until the owner chose a 5-minute warm-up on 6 December 2026), `options.num_ctx: 8192` and
 `options.num_predict: 1024`. The tagged handler streams newline-delimited
 `ChatResponse` records with model and message fields, `done`, and terminal
 reason and usage metrics when supplied. Ozo accepts only `stop` or `length`

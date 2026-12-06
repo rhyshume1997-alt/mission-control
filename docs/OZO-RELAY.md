@@ -137,5 +137,5 @@ Saved conversations stay readable.
 - **Where settings live.** `MC_OZO_TLS_HOST_DIR` is read from the shell that runs `install-host.sh`, not from `mc.env`. All the other `MC_OZO_*` settings live in `mc.env`. The installer refuses an exported shell variable that differs from the file.
 
 - **Ollama updates.** When Ollama updates, change `MC_OZO_OLLAMA_VERSION` to match. Until then Ozo offers no models. This is deliberate.
-- **Speed.** Each reply loads the model and unloads it straight afterwards (`keep_alive: 0` in the v0.3 spec). That frees the GPU but makes every reply slow to start.
+- **Speed.** Ozo keeps the model loaded for 5 minutes after a reply (`keep_alive: "5m"`, your decision on 6 December 2026). The first reply waits for the model to load, about 50 seconds; follow-ups within 5 minutes start quickly. Ollama frees the memory 5 minutes after the last reply.
 - **Expiry.** The certificates last 397 days. To reissue, move `%LOCALAPPDATA%\OzoRelay` aside and repeat steps 1, 4 and 6.

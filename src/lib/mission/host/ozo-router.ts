@@ -1,7 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { inferenceLimits } from "../ozo/policy.ts";
-import type { SessionUser } from "./auth.ts";
+import { writeAudit, type SessionUser } from "./auth.ts";
+import type { InferenceLease } from "./inference-lease.ts";
 import type { Model, OzoProvider } from "./ozo-provider.ts";
 import {
   chatInput,
@@ -22,7 +23,18 @@ export type OzoOptions = {
     diskBytes: number;
   };
   timing?: { inactivityMs: number; overallMs: number; recheckMs: number };
+  /** The shared local inference lease. Ozo holds it while generating, so no agent run starts at the same time. */
+  inference?: InferenceLease;
+  /**
+   * A reason the desktop is under resource pressure right now (low free RAM or VRAM, or the GPU busy with something else),
+   * or null. While Ozo's model is being kept warm, pressure unloads it at once instead of waiting for the 5-minute retention.
+   */
+  pressure?: () => string | null;
+  pressureCheckMs?: number;
 };
+
+/** How long Ozo asks the runtime to keep its model loaded after a reply (owner decision, 6 December 2026). */
+export const ozoRetentionMs = 5 * 60_000;
 
 type Context = {
   request: Request;
@@ -55,6 +67,33 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
     recheckMs: 250,
   };
   const admission = () => options.admission?.() ?? null;
+  /** The model kept warm after the last completed reply, if it is still inside the retention period. */
+  let warm: { model: string; until: number } | null = null;
+  let unloading = false;
+  const pressureTimer = setInterval(() => {
+    if (!warm || active || unloading || closed) return;
+    if (Date.now() >= warm.until) {
+      warm = null;
+      return;
+    }
+    const reason = options.pressure?.() ?? null;
+    if (!reason || !options.provider?.unload) return;
+    const model = warm.model;
+    unloading = true;
+    void options.provider
+      .unload(model, AbortSignal.timeout(inferenceLimits.connectionMs))
+      .then(
+        () => {
+          if (warm?.model === model) warm = null;
+          writeAudit(db, "ozo", "Ozo model unloaded under resource pressure", `${model}: ${reason}`.slice(0, 200));
+        },
+        () => writeAudit(db, "ozo", "Ozo model unload failed", `${model}: ${reason}`.slice(0, 200)),
+      )
+      .finally(() => {
+        unloading = false;
+      });
+  }, options.pressureCheckMs ?? 30_000);
+  pressureTimer.unref?.();
 
   function models() {
     if (!options.provider || admission()) return Promise.resolve([]);
@@ -117,6 +156,8 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
         result = "failed";
       } finally {
         active = null;
+        options.inference?.release(`ozo-${run.generation}`);
+        if (result === "completed") warm = { model, until: Date.now() + ozoRetentionMs };
         try {
           write({ type: result });
           channel.close();
@@ -156,6 +197,7 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
               return;
             }
             abort.signal.throwIfAborted();
+            options.inference?.acquireOzo(`ozo-${run.generation}`);
             return provider.chat(model, run.messages, {
               signal: abort.signal,
               started() {
@@ -213,6 +255,7 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
 
   return {
     close() {
+      clearInterval(pressureTimer);
       active?.stop();
       closed = true;
     },

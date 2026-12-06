@@ -22,6 +22,8 @@ export type OzoProvider = {
       terminated: () => void;
     },
   ) => Promise<void>;
+  /** Ask the runtime to unload a model now (an empty chat with keep_alive 0). Used when the desktop is under resource pressure. */
+  unload?: (model: string, signal: AbortSignal) => Promise<void>;
 };
 
 export const modelName = z
@@ -312,6 +314,18 @@ export function privateOllama(options: {
 
   return {
     models,
+    async unload(name, signal) {
+      const res = await exchange(
+        "/api/chat",
+        AbortSignal.any([signal, AbortSignal.timeout(limits.connectionMs)]),
+        { model: name, messages: [], stream: false, keep_alive: 0 },
+      );
+      let size = 0;
+      for await (const part of res) {
+        size += Buffer.from(part).length;
+        if (size > metadataLimit) throw new Error("provider_metadata_limit");
+      }
+    },
     async chat(name, messages, hooks) {
       if (!(await models(hooks.signal)).some((entry) => entry.name === name))
         throw new Error("provider_model_unavailable");
@@ -343,7 +357,8 @@ export function privateOllama(options: {
           think: false,
           truncate: false,
           shift: false,
-          keep_alive: 0,
+          // Owner decision (6 December 2026): keep the model loaded for 5 minutes so follow-up replies are quick; Ollama still unloads it after that.
+          keep_alive: "5m",
           options: { num_ctx: limits.providerContext, num_predict: limits.outputTokens },
         },
         hooks.started,
