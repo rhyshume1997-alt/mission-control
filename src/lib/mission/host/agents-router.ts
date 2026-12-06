@@ -863,8 +863,15 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       messages = plan.ok ? plan.messages : [{ role: "user", content: said.content }];
       prompt = said.content;
     } else {
-      const p = promptParts(template, t);
-      const access = accessNote(workerParams.parse(t.params).profile ?? "read_only");
+      const wp = workerParams.parse(t.params);
+      const base = promptParts(template, t);
+      // Without a repository the work is research, writing or business work: the agent's code-review framing would mislead it.
+      const p = wp.repo ? base : {
+        ...base,
+        preamble: [`Objective: do the owner's task below directly. It may be research, writing, planning or business work rather than code.`, "Output format: Markdown, shaped to suit the task.", `Task title: ${t.title}`].join("\n"),
+        closing: "Write the answer now. Finish with a short list of anything you could not verify.",
+      };
+      const access = accessNote(wp.profile ?? "read_only");
       messages = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n${access}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
       prompt = `${p.preamble}\n\n${access}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
     }

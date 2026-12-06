@@ -263,6 +263,31 @@ it("hands a chain to the owner when the reviewer's reply has no verdict, or a st
   }
 });
 
+it("a job with no repository is framed as the owner's task, not as a code review, and still states its access", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "reviewer", templateId: "pull-request-reviewer", name: "Reviewer" });
+    await c.call("agents/budgets", "PUT", { id: "agent-reviewer", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    const both = [{ executor: "claude_code", model: null }, { executor: "codex", model: null }];
+    const base = { agentId: "reviewer", input: "FIXTURE: write a welcome email.", budgetId: "agent-reviewer", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: { providerId: "worker-codex", modelId: "default" }, maxRevisions: 0 } };
+    await c.call("agents/tasks", "POST", { ...base, title: "Welcome email", params: { project: "general", profile: "read_only" } });
+    const job = (await c.json(await w("claim", { resources: resources(clock.t), admissible: both }))).job;
+    assert.doesNotMatch(job.prompt, /pull request/i);
+    assert.match(job.prompt, /research, writing, planning or business work/);
+    assert.match(job.prompt, /You cannot create, edit or delete files/);
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 it("serves the Digital Office a read-only view with no task input or output, and only to the operator", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
   const clock = { t: T0 };
