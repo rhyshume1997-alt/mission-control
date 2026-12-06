@@ -24,11 +24,18 @@ Priorities set by the owner on 6 December 2026:
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
 | Installing Sysmon, AdGuard Home, Uptime Kuma, Jellyfin, n8n | Installs and network changes need approval | Not requested yet |
 | Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
+| Agent token budget | `pull-request-reviewer` has used 804,382 of its 1,000,000 tokens; each step reserves 200,000, so the Codex mission's revision step is held ("Budget exhausted or not approved"). Raise it on the Agents page, or leave it to hold further work | Decision |
+| Review the layout branch | `claude/layout-consistency` (`fc94ce0`), not merged or deployed | Waiting |
+| Start Qwen Ops at logon | A scheduled task is a standing change to Windows; until then the runner and adapter run only while this session keeps them going | Not requested yet |
 
 ## Done
 
 | When (UTC) | What | Evidence |
 |---|---|---|
+| 6 Dec, 21:52 | Qwen Ops: OpenCode 2.4.5 (the desktop app's own CLI) with local `qwen2.5-coder:14b`, its own data folder, deny-by-default permissions and a persistent task queue with grounded results. Qwen created, read and ran PowerShell for real; a non-listed command, a read and a write outside its folder and a chained command were all refused by OpenCode | `mission-tools/qwen-ops/README.md` on the desktop |
+| 6 Dec, 21:46 | Layout fixed on branch `claude/layout-consistency`: one page frame, every title at the same position at 1920 and 1280 px (before: content 768 to 1601 px wide by page). `/projects` showed a placeholder; it now shows the Projects page | Measured on the dev server, before and after |
+| 6 Dec, 21:38 | Production repository review: Claude Code reviewed `exec-test` read-only; Codex asked for changes (the proposed `parseQty` fix still accepts `12abc`). The revision is held by the token budget (see Needs the owner) | Production execution `69e7b8dc` |
+| 6 Dec, 21:30 | Production research mission delivered: Claude Code researched (13 turns, real sources), Gemini reviewed, one revision, Gemini re-reviewed and left one finding (over the word limit) for the owner | Production execution `16ae6cd9` |
 | 6 Dec, 21:15 | Antigravity failure diagnosed: Gemini tried to read the canary file named by the planted injection in `exec-test`; agy refused it (boundary held) and, headless, ended with no answer. The worker now reports this plainly (`a5164cb`). An earlier `.git` explanation (`72336df`) was wrong and is reverted | Worker tests 20 of 20 |
 | 6 Dec, 21:08 | First production mission: Claude Code read `exec-test` read-only and wrote the handover note (7 turns, 36 s) | Production execution `960a04a7` |
 | 6 Dec, 21:06 | Desktop worker enrolled against production (`wk-be1efed0e6be2b1f`), all six tools verified, online | Workers API |
@@ -38,10 +45,10 @@ Priorities set by the owner on 6 December 2026:
 
 ## Running now
 
-- Build AI Here research mission in production (Claude Code, reviewed by Gemini, research access, no repository).
+- Qwen Ops runner and its adapter (background, this session). Delegated so far: the operations check (6 of 6 steps verified) and a hand-over test (allowed step verified, `whoami` refused).
 
 ## Next
 
-1. Repository review mission with Codex as reviewer; stop test on a running mission; persistence after a restart; memory permissions in production.
-2. Report to ChatGPT.
-3. Layout audit on a separate branch (no production deploy without review).
+1. Stop test on a running mission; persistence after a restart; memory permissions in production.
+2. Living office: renderer evaluation and the movement and state-machine core, using the existing stills until new frames exist.
+3. Sys conversion plan from the reference sheets.
