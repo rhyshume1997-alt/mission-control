@@ -514,7 +514,7 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
             ) : r.kind === "source" ? (
               <a key={r.kind + r.id} href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:text-fg"><Globe className="size-3 shrink-0" />{r.title}</a>
             ) : (
-              <span key={r.kind + r.id} className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[11px] text-muted"><BookMarked className="size-3 shrink-0" />{r.kind === "memory" ? "Memory: " : "Artefact: "}{r.title}</span>
+              <span key={r.kind + r.id} className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[11px] text-muted"><BookMarked className="size-3 shrink-0" />{r.kind === "memory" ? "Memory: " : r.kind === "import" ? "Imported, " : "Artefact: "}{r.title}</span>
             ))}
           </div>
         )}

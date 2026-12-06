@@ -164,6 +164,26 @@ it("cross-conversation memory: a decision in one chat is retrieved in another, w
   assert.equal(other.results.length, 0);
 });
 
+it("imported Claude and ChatGPT conversations reach local models through Recall, and never a cloud model", async () => {
+  const local = fixtureAdapter("ollama", { local: true, models: ["one"] });
+  const cloud = fixtureAdapter("cloudfix", { local: false, models: ["cloud-1"] });
+  const { call, waitDone } = setup([local, cloud]);
+  // FIXTURE import: invented text, shaped like a parsed export.
+  const imported = await call("POST", "imports", { source: "chatgpt", conversations: [{ externalId: "g-1", title: "FIXTURE wombat launch", createdAt: 5, messages: [{ role: "user", text: "We chose the wombat launch date of 14 March.", at: null }] }] });
+  assert.equal(imported.status, 201);
+  const chat = (await (await call("POST", "chats", {})).json()).chat;
+  const q = await (await call("POST", `chats/${chat.id}/messages`, { content: "What wombat launch date did we choose?", recall: true, choice: { kind: "model", adapter: "ollama", model: "one" } })).json();
+  const ans = await waitDone(q.reply.id);
+  assert.match(local.seen.at(-1)!.turns.at(-1)!.content, /<reference source="Imported from ChatGPT: FIXTURE wombat launch[\s\S]*14 March/);
+  assert.ok(ans.refs.some((r) => r.kind === "import"), "the reply records that it used an import");
+  const c = await (await call("POST", `chats/${chat.id}/messages`, { content: "What wombat launch date did we choose?", recall: true, choice: { kind: "model", adapter: "cloudfix", model: "cloud-1" } })).json();
+  await waitDone(c.reply.id);
+  const toCloud = JSON.stringify(cloud.seen.at(-1)!);
+  assert.doesNotMatch(toCloud, /14 March|Imported from/, "the cloud model never receives imported text");
+  const other = await (await call("GET", "imports?q=wombat", undefined, "u2")).json();
+  assert.equal(other.hits.length, 0);
+});
+
 it("memories: secrets are refused; keys are stored only on the server with owner-only permissions and never returned", async () => {
   const { call, dir } = setup([]);
   const bad = await call("POST", "memories", { scope: "personal", text: "my key is sk-ant-" + "x".repeat(30) });

@@ -3,6 +3,7 @@ import { Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 import { ApiError, useChatList, ws } from "@/lib/mission/workspace/client";
+import { ImportSection } from "./import-section";
 
 type Memory = { id: string; scope: "personal" | "project"; projectId: string | null; text: string; sourceChat: string | null; enabled: boolean; createdAt: number; updatedAt: number };
 
@@ -46,6 +47,7 @@ export function MemoryPage() {
         {memories?.length === 0 && <li className="text-sm text-muted">Nothing remembered yet. Use “Remember” on a reply, or add a fact above.</li>}
         {memories?.map((m) => <MemoryRow key={m.id} m={m} where={m.scope === "personal" ? "Personal" : `Project: ${projectName(m.projectId)}`} onSave={(patch) => save({ ...m, ...patch }, m.id)} onDelete={() => void remove(m)} />)}
       </ul>
+      <ImportSection />
     </div>
   );
 }

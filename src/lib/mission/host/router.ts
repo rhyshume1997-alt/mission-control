@@ -426,7 +426,7 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
     }
     if (path.startsWith("/api/v1/workspace/")) {
       return await ctx.workspace.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),
-        allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, 256_000) });
+        allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, path === "/api/v1/workspace/imports" ? 2_000_000 : 256_000) });
     }
     if (path.startsWith("/api/v1/ozo/")) {
       return await ctx.ozo.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),

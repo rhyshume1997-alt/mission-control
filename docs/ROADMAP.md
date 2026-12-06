@@ -26,18 +26,18 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | Delegation with an independent reviewer | Tested | Any author with a different reviewer, up to two revisions. |
 | Execution Centre with live session views | Tested | Per-agent terminal-style log, token use and stop. |
 | Cancellation | Tested | Live on a blocked chain (`ecd33508`). |
-| Research access, separate from repository access | Implemented, live test in progress | Agents may search and read the web; no edits, no commands. Enforced by each tool's own permission settings, not only by the prompt. |
-| Shared conversation with every agent's contributions | Implemented | Execution results return to the originating chat. |
-| Intervening in a running chain (send a note mid-run) | Planned | Stop works today. A mid-run instruction is not built. |
+| Research access, separate from repository access | Tested | Agents may search and read the web; no edits, no commands. Enforced by each tool's own permission settings, not only by the prompt. Grok, Codex, Claude Code and Gemini each ran live under it. |
+| Shared conversation with every agent's contributions | Tested | Execution results return to the originating chat. |
+| Intervening in a running chain (a note mid-run) | Tested | The note joins the brief for the next step. Gemini followed one live (`a11fd837`). The agent working now cannot read it; stop works at any time. |
 | Agents for writing, research and business tasks (no repository) | Implemented | Research and read-only jobs run without a repository. |
 | Persistent conversation history | Tested | Reloaded intact after a restart. |
 | Cross-conversation memory | Tested | Recall cites the source conversation; projects stay isolated. |
-| Claude and ChatGPT export import into memory | Planned | Must stay local and never be sent to a provider automatically. |
+| Claude and ChatGPT export import | Implemented | Memory page: choose `conversations.json`; read in the browser, stored on this server, key-shaped text removed, searchable. Offered to local models only through Recall, never to a provider. Tested with fixtures; not yet run on a real export. |
 | Multi-provider Build AI Here research mission, delivered to the chat | Planned | After the research access test. Real sources only. |
 | Characters linked to real activity | Implemented, partly tested | The office shows real tasks and workers only. |
 | Cost tracking and budgets | Tested | Token budgets per agent; spend-cap refusal tested. |
 | Emergency stop | Tested | Global stop through the same gate as everything else. |
-| The four known Windows test failures | Planned | File-mode checks that only pass on Linux. To be validated on the Lenovo. |
+| The four known Windows test failures | Blocked | File-mode checks that only pass on Linux. The Lenovo has no Node outside Docker now; running them needs a user-space Node download (owner approval). |
 | Independent review, then an isolated GitHub branch | Blocked | This repository has no GitHub remote. Needs the owner to name or create one. Never `main`, never credentials. |
 
 ## 2. Lenovo as the production server

@@ -6,6 +6,8 @@ import { createWorkspaceStore, defaultSettings, NotFound, SecretRefused, type Me
 import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./workspace-missions.ts";
 import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as executionTools, type ExecutionPort } from "./workspace-executions.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
+import { createImportStore } from "./workspace-imports.ts";
+import { importLimits } from "../workspace/imports.ts";
 import { inferenceLimits } from "../ozo/policy.ts";
 import { handoffMessage, handoffModel, handoffProviders, handoffReason, type HandoffProvider } from "../workspace/handoff.ts";
 import { bestPassage, pickSources, chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
@@ -125,6 +127,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     return optionsCache;
   }
 
+  const imports = createImportStore(db, clock);
   const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
@@ -136,7 +139,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   }
 
   /** Context from elsewhere: memories always (when memory is on), other chats and artefacts when asked or referred to. */
-  function gatherContext(owner: string, chatId: string, projectId: string | null, text: string, recall: boolean, memoryOn: boolean, attached: string[] = []): { block: string; refs: Ref[] } {
+  function gatherContext(owner: string, chatId: string, projectId: string | null, text: string, recall: boolean, memoryOn: boolean, attached: string[] = [], local = false): { block: string; refs: Ref[] } {
     const refs: Ref[] = [];
     const parts: string[] = [];
     // Artefacts the owner attached on purpose are always included, memory switch or not.
@@ -181,6 +184,20 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
         }
         if (budget < 300) break;
       }
+      // Imported Claude and ChatGPT conversations go to local models only: the owner never agreed to send them to a provider.
+      if (local) {
+        for (const hit of imports.search(owner, text, 2)) {
+          const full = imports.get(owner, hit.id);
+          if (!full || budget < 300) break;
+          const body = bestPassage(full.transcript, text, 1500).slice(0, budget);
+          budget -= body.length;
+          const from = hit.source === "claude" ? "Claude" : "ChatGPT";
+          parts.push(`<reference source="Imported from ${from}: ${esc(hit.title)}${hit.createdAt ? ` (${new Date(hit.createdAt).toISOString().slice(0, 10)})` : ""}">
+${esc(body)}
+</reference>`);
+          refs.push({ kind: "import", id: hit.id, title: `${from}: ${hit.title}` });
+        }
+      }
       if (!hits.length) parts.push(`<reference source="Search of earlier conversations">No matching earlier conversation was found. Say so rather than guessing.</reference>`);
     }
     return { block: parts.join("\n\n"), refs };
@@ -219,7 +236,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
       const option = chosen.option;
       route = { adapter: option.adapter, model: option.model, option };
       const project = chat.projectId ? store.project(owner, chat.projectId) : null;
-      const context = gatherContext(owner, chatId, chat.projectId, latest.content, !!flags.recall, chat.memory, flags.artefactIds ?? []);
+      const context = gatherContext(owner, chatId, chat.projectId, latest.content, !!flags.recall, chat.memory, flags.artefactIds ?? [], option.local);
       refs = context.refs;
       const webSearch = !!flags.webSearch && option.adapter === "anthropic";
       const system = systemPrompt(option, project?.instructions ?? null, webSearch);
@@ -521,6 +538,28 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
           if (rid && method === "GET") return ctx.json({ project: store.project(owner, rid), chats: store.chats(owner, { projectId: rid }), memories: store.memories(owner, { projectId: rid }).filter((m) => m.scope === "project") });
           if (rid && method === "PUT") return ctx.json({ project: store.saveProject(owner, { ...projectSchema.parse(await body()), id: rid }) });
           if (rid && method === "DELETE") { store.archiveProject(owner, rid); return ctx.json({ ok: true }); }
+        }
+        if (area === "imports") {
+          // The owner’s own Claude and ChatGPT exports, read in the browser and sent here in batches. Stored on this server only.
+          if (!rid && method === "GET") {
+            const q = ctx.url.searchParams.get("q");
+            return ctx.json({ summary: imports.summary(owner), hits: q ? imports.search(owner, q.slice(0, 200), 30) : [] });
+          }
+          if (!rid && method === "POST") {
+            const message = z.strictObject({ role: z.enum(["user", "assistant"]), text: z.string().min(1).max(importLimits.messageChars + 1), at: z.number().int().nullable() });
+            const conversation = z.strictObject({ externalId: z.string().min(1).max(200), title: z.string().max(importLimits.titleChars + 1), createdAt: z.number().int().nullable(), messages: z.array(message).min(1).max(importLimits.messagesPerConversation) });
+            const input = z.strictObject({ source: z.enum(["claude", "chatgpt"]), conversations: z.array(conversation).min(1).max(5000) }).parse(await body());
+            const result = imports.add(owner, input.source, input.conversations);
+            writeAudit(db, user.email, "Conversations imported", `${input.source}: ${result.added} added, ${result.updated} updated`);
+            return ctx.json(result, 201);
+          }
+          if (rid && method === "GET") { const c = imports.get(owner, rid); return c ? ctx.json({ conversation: c }) : ctx.json({ error: "not_found" }, 404); }
+          if (!rid && method === "DELETE") {
+            const source = z.enum(["claude", "chatgpt"]).parse(ctx.url.searchParams.get("source"));
+            const removed = imports.removeSource(owner, source);
+            writeAudit(db, user.email, "Imported conversations deleted", `${source}: ${removed}`);
+            return ctx.json({ removed });
+          }
         }
         if (area === "memories") {
           if (!rid && method === "GET") return ctx.json({ memories: store.memories(owner) });

@@ -11,7 +11,7 @@ export type MessageRow = {
   adapter: string | null; model: string | null; routeReason: string | null; error: string | null;
   inputTokens: number | null; outputTokens: number | null; costMicro: number; refs: Ref[]; missionId: string | null; createdAt: number; updatedAt: number;
 };
-export type Ref = { kind: "chat" | "artefact" | "memory" | "source"; id: string; title: string; chatId?: string; url?: string };
+export type Ref = { kind: "chat" | "artefact" | "memory" | "source" | "import"; id: string; title: string; chatId?: string; url?: string };
 export type ProjectRow = { id: string; name: string; instructions: string; crossProject: boolean; createdAt: number; updatedAt: number; archivedAt: number | null };
 export type MemoryRow = { id: string; scope: "personal" | "project"; projectId: string | null; text: string; sourceChat: string | null; enabled: boolean; createdAt: number; updatedAt: number };
 export type Settings = {

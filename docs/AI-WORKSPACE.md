@@ -107,7 +107,9 @@ Not done or not proven:
 - **OpenCode with local Qwen** runs, but Qwen 2.5 Coder cannot use OpenCode's tools (see above).
 - **Notes during a run** reach the next step only. A headless session takes no input once started, so the agent working
   now cannot read a note; stop and start again to change its course.
-- **Memory Centre** (importing Claude and ChatGPT exports) is **not built**.
+- **Importing Claude and ChatGPT exports** is built (Memory page, "Imported conversations") and tested with fixtures
+  only. It has not been run on a real export. Imported text goes to local models only, never to a provider; key-shaped
+  text is removed before it is stored.
 - **Changing files on a branch** (the "develop" access level) is built but not demonstrated live.
 - **Not deployed.**
 

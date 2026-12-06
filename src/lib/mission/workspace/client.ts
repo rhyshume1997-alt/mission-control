@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 /** Browser side of the AI workspace. Talks only to this Mission Control server; no provider is ever called from the browser. */
 export type Choice = { kind: "auto" } | { kind: "local" } | { kind: "model"; adapter: string; model: string };
-export type Ref = { kind: "chat" | "artefact" | "memory" | "source"; id: string; title: string; chatId?: string; url?: string };
+export type Ref = { kind: "chat" | "artefact" | "memory" | "source" | "import"; id: string; title: string; chatId?: string; url?: string };
 export type Message = {
   id: string; chatId: string; parentId: string | null; role: "user" | "assistant"; content: string;
   status: "pending" | "streaming" | "complete" | "failed" | "cancelled" | "interrupted";
