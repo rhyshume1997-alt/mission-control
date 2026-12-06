@@ -51,6 +51,8 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | App sign-in on top of network access | Deployed | Operator sign-in is already required. |
 | Auto-restart, worker reconnect, queued work waits | Implemented | Docker restart policy; the worker retries. Offline agents are shown as offline. |
 | Encrypted off-box backups | Blocked (B2) | Needs the owner's passphrase and a destination. Local encrypted backup tested. |
+| Restore into a separate folder | Tested (desktop) | `scripts/restore-backup.mjs`: hidden passphrase prompt, never on the command line; new folder only. Live rehearsal matched every count, and a second app instance ran on the copy. See [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md). Not yet run on the Lenovo. |
+| Memory tiers: local only, approved for cloud, project | Tested | New memories stay on local models until the owner allows cloud models, per memory. Imports are never shared. |
 | Log rotation, disk limits, health monitoring | Planned | |
 | Update and rollback procedure | Implemented (docs) | The owner deploy script pins the expected commit. |
 | Notifications (ntfy or similar, no flooding) | Planned | |
