@@ -66,7 +66,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("rounded-3xl border border-border bg-surface p-4", className)}>
+    <section className={cn("rounded-3xl border border-border bg-surface p-4 shadow-card", className)}>
       <div className="mb-3 flex items-start justify-between gap-3">
         <h2 className="text-sm font-medium">{title}</h2>
         {extra}

@@ -5,8 +5,8 @@
 .mcc { --mcc-size: 96px; --mcc-accent: #38bdf8; --mcc-speed: 1.8s; --mcc-scale: 1; --mcc-repeat: infinite;
   position: relative; display: inline-grid; place-items: center; width: var(--mcc-size); height: var(--mcc-size);
   flex: none; isolation: isolate; contain: layout style; vertical-align: bottom; }
-.mcc[data-dimmed] .mcc-flip { filter: grayscale(0.85) brightness(0.7); opacity: 0.75; }
-.mcc-shadow { position: absolute; bottom: 3%; width: 43%; height: 7%; border-radius: 50%; background: #000; opacity: 0.22; filter: blur(3px); z-index: -1; }
+/* Inactive characters keep their own colours: presence is shown by the scene and labels, never by draining the artwork. */
+.mcc-shadow { position: absolute; bottom: 3%; width: 43%; height: 7%; border-radius: 50%; background: #2a2018; opacity: 0.22; filter: blur(3px); z-index: -1; }
 .mcc-flip { width: 100%; height: 100%; display: grid; place-items: center; transform-origin: 50% 95.3%; scale: var(--mcc-scale); }
 .mcc[data-facing="left"] .mcc-flip { transform: scaleX(-1); }
 .mcc-actor, .mcc-strip { display: block; width: 100%; height: 100%; transform-origin: 50% 95.3%; user-select: none; -webkit-user-drag: none; }
@@ -14,7 +14,7 @@
 .mcc-strip { background-repeat: no-repeat; background-position: 0 0; image-rendering: auto; }
 .mcc-missing { display: grid; place-items: center; width: 60%; height: 60%; border-radius: 999px; border: 2px dashed var(--mcc-accent); color: var(--mcc-accent); font: 700 calc(var(--mcc-size) * 0.3) / 1 system-ui; }
 .mcc-signal { position: absolute; right: 4%; top: 3%; min-width: 19%; height: 19%; display: grid; place-items: center; padding: 2%; border-radius: 999px;
-  background: #111a2a; border: 1px solid var(--mcc-accent); color: var(--mcc-accent); white-space: nowrap;
+  background: var(--mc-surface); border: 1px solid var(--mcc-accent); color: var(--mcc-accent); white-space: nowrap;
   font: 700 clamp(9px, calc(var(--mcc-size) * 0.1), 18px) / 1 system-ui; box-shadow: 0 0 12px color-mix(in srgb, var(--mcc-accent) 30%, transparent);
   animation: mcc-signal 1.4s ease-in-out infinite; }
 

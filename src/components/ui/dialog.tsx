@@ -22,7 +22,7 @@ export function Dialog({
         <DialogPrimitive.Overlay className="mc-fade fixed inset-0 z-40 mc-overlay" />
         <DialogPrimitive.Content
           className={cn(
-            "mc-dialog fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-3xl border border-border bg-surface p-5",
+            "mc-dialog fixed top-1/2 left-1/2 z-50 -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-3xl border border-border bg-surface p-5 shadow-raised",
             className,
           )}
         >

@@ -1,83 +1,109 @@
-/* The Digital Office: a small diorama drawn with CSS only. No canvas, no engine. */
-.office-room { position: relative; width: 100%; overflow: hidden; border-radius: 28px; border: 1px solid var(--color-border, #1f2a3a);
-  aspect-ratio: 16 / 10; container-type: inline-size; isolation: isolate; user-select: none;
-  background:
-    linear-gradient(180deg, #16213a 0%, #121b30 22%, transparent 22.2%),
-    repeating-linear-gradient(90deg, transparent 0 calc(100% / 16 - 1px), rgba(148, 163, 184, 0.07) calc(100% / 16 - 1px) calc(100% / 16)),
-    repeating-linear-gradient(0deg, transparent 0 calc(78% / 8 - 1px), rgba(148, 163, 184, 0.07) calc(78% / 8 - 1px) calc(78% / 8)),
-    linear-gradient(180deg, #0f1726 22%, #0c1320 100%); }
-.office-room[data-orientation="tall"] { aspect-ratio: 9 / 15;
-  background:
-    linear-gradient(180deg, #16213a 0%, #121b30 10%, transparent 10.2%),
-    repeating-linear-gradient(90deg, transparent 0 calc(100% / 8 - 1px), rgba(148, 163, 184, 0.07) calc(100% / 8 - 1px) calc(100% / 8)),
-    repeating-linear-gradient(0deg, transparent 0 calc(90% / 13 - 1px), rgba(148, 163, 184, 0.07) calc(90% / 13 - 1px) calc(90% / 13)),
-    linear-gradient(180deg, #0f1726 10%, #0c1320 100%); }
-.office-room[data-orientation="tall"] .office-wall-trim { top: 10%; height: 0.8%; }
-.office-room[data-night] { filter: saturate(0.92); }
-.office-wall-trim { position: absolute; left: 0; right: 0; top: 22%; height: 1.2%; background: linear-gradient(90deg, #243554, #2c4166, #243554); z-index: 1; }
-.office-window { position: absolute; top: 5%; width: 13%; height: 12%; border-radius: 10px; border: 2px solid #2b3e60;
-  background: linear-gradient(180deg, #7cc4ff 0%, #b9e2ff 100%); opacity: 0.55; z-index: 1; }
-.office-room[data-night] .office-window { background: radial-gradient(circle at 30% 30%, #fff 0 1px, transparent 2px), radial-gradient(circle at 70% 60%, #fff 0 1px, transparent 2px), linear-gradient(180deg, #0b1633, #172a55); opacity: 0.9; }
-.office-room[data-orientation="tall"] .office-window { width: 18%; height: 6%; top: 2%; }
-.office-sign { position: absolute; left: 50%; top: 7%; translate: -50% 0; padding: 0.4em 0.9em; border-radius: 999px; z-index: 1;
-  font: 600 clamp(9px, 1.6cqw, 15px) / 1 ui-monospace, monospace; letter-spacing: 0.18em; color: #7dd3fc; border: 1px solid #1e3a5f;
-  background: #0b1424; box-shadow: 0 0 18px rgba(56, 189, 248, 0.25); white-space: nowrap; }
-.office-room[data-orientation="tall"] .office-sign { top: 3.6%; font-size: clamp(7px, 2.6cqw, 11px); letter-spacing: 0.1em; }
+/*
+ * The Digital Office. A warm miniature headquarters drawn with SVG and CSS: no canvas, no game engine.
+ * Layers, back to front: the room shell, furniture pieces and characters (ordered by their floor point), light.
+ * Live effects (lit screens, rack lights, the cooling fan, the table glow) switch on only from real records.
+ */
+.office-viewport { position: relative; border-radius: 18px; overflow: hidden; box-shadow: var(--mc-shadow-raised); border: 1px solid var(--mc-border); }
+.office-room {
+  /* Room palette, light theme */
+  --wall: #f3ecdd; --wainscot: #c9d3c3; --wainscot-line: #b6c2b0; --trim: #a8b5a2; --skirting: #8c6a4b;
+  --floor: #d9b98f; --floor-line: #c7a476; --floor-grain: #cfae84; --light-pool: #fff6df;
+  --oak-light: #d8b083; --oak: #b98a5c; --oak-dark: #8a6240; --brass: #c9a25a; --brass-dark: #9c7a3d;
+  --sage: #a8b5a2; --sage-dark: #8b9a85; --forest: #354b41; --terracotta: #c88870; --terracotta-dark: #a96d57; --terracotta-soft: #e3b7a5;
+  --dusty: #9cb5c9; --dusty-dark: #6f8ea7; --lavender: #c2bbd5; --ivory: #fffcf6; --paper: #f8f3e8; --line: #6b6257; --charcoal-art: #292f32;
+  --metal: #7d8680; --bezel: #39413e; --screen-off: #2d3633; --screen-line: #5f6b66;
+  --rack: #3b4442; --rack-inner: #2c3331; --rack-unit: #434c49; --led-off: #59625e; --cooler: #c9d0cb;
+  --leaf: #7d9a72; --leaf-dark: #5d7a55; --rug: #e3d4c0; --rug-edge: #c88870; --sofa: #9cb5c9; --sofa-dark: #84a0b6; --sofa-light: #b4c8d7;
+  --night: #253047; --sign-bg: #354b41; --window-frame: #f8f3e8; --sky-top: #b9d4e6; --sky-bottom: #e6f0f2;
+  --sky-night-top: #1b2540; --sky-night-bottom: #34406a; --room-shadow: rgb(74 52 30 / 0.18); --lamp-glow: #ffe2a8;
+  position: relative; width: 100%; aspect-ratio: 16 / 10; container-type: inline-size; isolation: isolate; user-select: none; background: var(--wall);
+}
+:root[data-theme="dark"] .office-room {
+  --wall: #3a3a34; --wainscot: #2f3c35; --wainscot-line: #29342e; --trim: #4b5a4f; --skirting: #2a2119;
+  --floor: #6d5238; --floor-line: #5d4530; --floor-grain: #654b34; --light-pool: #ffd99a;
+  --oak-light: #8f6a47; --oak: #765637; --oak-dark: #563d27; --paper: #d9d1c2; --ivory: #e7e0d2; --line: #3b352e;
+  --rug: #4a4036; --sofa: #5f7486; --sofa-dark: #50647a; --sofa-light: #6e8496; --window-frame: #8b8473; --cooler: #7f8882;
+  --sky-top: #6f8aa0; --sky-bottom: #a2b4bf; --room-shadow: rgb(0 0 0 / 0.3); --sign-bg: #24332c;
+}
+.office-shell { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.office-shell-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.office-sign-text { font: 700 26px/1 "IBM Plex Sans", system-ui, sans-serif; letter-spacing: 0.22em; fill: #f5f1e8; }
 
-/* Furniture: anchored at its front-centre point. */
-.office-item { position: absolute; translate: -50% -100%; pointer-events: none; }
-.office-desk { width: 13%; aspect-ratio: 2.2 / 1; }
-.office-room[data-orientation="tall"] .office-desk { width: 26%; }
-.office-desk::before { content: ""; position: absolute; inset: 38% 0 0 0; border-radius: 8px 8px 4px 4px; background: linear-gradient(180deg, #3a2d22, #2a2018); box-shadow: 0 6px 10px rgba(0, 0, 0, 0.35); }
-.office-monitor { position: absolute; left: 50%; top: 0; translate: -50% 0; width: 46%; height: 46%; border-radius: 5px; border: 2px solid #233149; background: #0b1220; }
-.office-monitor[data-on] { background: color-mix(in srgb, var(--accent) 35%, #0b1220); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 55%, transparent); }
-.office-monitor[data-on]::after { content: ""; position: absolute; inset: 22% 18%; background: repeating-linear-gradient(180deg, color-mix(in srgb, var(--accent) 80%, white) 0 2px, transparent 2px 6px); opacity: 0.7; animation: office-scroll 1.6s linear infinite; }
-.office-plaque { position: absolute; left: 50%; top: 104%; translate: -50% 0; padding: 0.2em 0.6em; border-radius: 999px; white-space: nowrap;
-  font: 600 clamp(8px, 1.1cqw, 12px) / 1.2 system-ui; color: var(--accent); background: #0b1424cc; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
-.office-room[data-orientation="tall"] .office-plaque { font-size: clamp(8px, 2.6cqw, 11px); }
-.office-rack { width: 7%; aspect-ratio: 1 / 1.6; }
-.office-room[data-orientation="tall"] .office-rack { width: 13%; }
-.office-rack::before { content: ""; position: absolute; inset: 0; border-radius: 6px; background: linear-gradient(180deg, #1c2537, #121926); border: 1px solid #2b3a55; box-shadow: 0 6px 10px rgba(0, 0, 0, 0.35); }
-.office-led { position: absolute; left: 22%; width: 56%; height: 5%; border-radius: 4px; background: #233149; }
-.office-rack[data-busy] .office-led { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: office-blink 0.9s steps(2) infinite; }
-.office-rack[data-busy] .office-led:nth-child(2n) { animation-delay: 0.3s; }
-.office-table { width: 22%; aspect-ratio: 3 / 1; }
-.office-room[data-orientation="tall"] .office-table { width: 40%; }
-.office-table::before { content: ""; position: absolute; inset: 20% 0 0 0; border-radius: 50%; background: radial-gradient(ellipse at 50% 35%, #4a3a2b, #2c2219); box-shadow: 0 8px 14px rgba(0, 0, 0, 0.35); }
-.office-table[data-active]::after { content: ""; position: absolute; inset: 20% 8% 10%; border-radius: 50%; box-shadow: 0 0 26px rgba(125, 211, 252, 0.35) inset; }
-.office-approvals { width: 10%; aspect-ratio: 2 / 1; }
-.office-room[data-orientation="tall"] .office-approvals { width: 22%; }
-.office-approvals::before { content: ""; position: absolute; inset: 30% 0 0; border-radius: 6px; background: linear-gradient(180deg, #2f3b52, #222c3e); box-shadow: 0 6px 10px rgba(0, 0, 0, 0.35); }
-.office-badge { position: absolute; right: -6%; top: 0; min-width: 1.6em; padding: 0.15em 0.4em; border-radius: 999px; text-align: center;
-  font: 700 clamp(8px, 1.2cqw, 12px) / 1.2 system-ui; background: #f59e0b; color: #111; }
-.office-sofa { width: 22%; aspect-ratio: 3.4 / 1; }
-.office-room[data-orientation="tall"] .office-sofa { width: 86%; }
-.office-sofa::before { content: ""; position: absolute; inset: 15% 0 0; border-radius: 14px 14px 8px 8px; background: linear-gradient(180deg, #33415f, #252f47); box-shadow: 0 6px 10px rgba(0, 0, 0, 0.35); }
-.office-label { position: absolute; left: 50%; top: 104%; translate: -50% 0; white-space: nowrap; font: 500 clamp(8px, 1cqw, 11px) / 1.2 system-ui; color: #94a3b8; }
-.office-room[data-orientation="tall"] .office-label { font-size: clamp(8px, 2.4cqw, 10px); }
+/* Light: soft daylight from the windows, warmer and dimmer at night with lamp pools. */
+.office-light { position: absolute; inset: 0; pointer-events: none; z-index: 2000;
+  background: radial-gradient(ellipse 40% 55% at 16% 10%, rgb(255 246 223 / 0.28), transparent 70%), radial-gradient(ellipse 40% 55% at 84% 10%, rgb(255 246 223 / 0.28), transparent 70%); }
+.office-room[data-night] .office-light { background: linear-gradient(rgb(20 24 40 / 0.22), rgb(20 24 40 / 0.32)), radial-gradient(ellipse 22% 30% at 93% 60%, rgb(255 214 150 / 0.22), transparent 70%); }
 
-/* Characters: a button whose top-left is moved with transform; the sprite's feet sit on the point. */
+/* Furniture: anchored at the bottom centre of its box. A piece with an owner is a hotspot for that owner's profile. */
+.office-piece { position: absolute; translate: -50% -100%; padding: 0; border: 0; background: none; display: block; line-height: 0; }
+button.office-piece { cursor: pointer; border-radius: 10px; transition: filter 150ms var(--ease-out); }
+button.office-piece:hover { filter: brightness(1.04) drop-shadow(0 4px 10px rgb(74 52 30 / 0.18)); }
+button.office-piece:focus-visible { outline: 2px solid var(--mc-accent); outline-offset: 3px; }
+.office-art { display: block; width: 100%; height: auto; overflow: visible; }
+.office-piece-image { display: block; width: 100%; height: auto; }
+.office-plaque { position: absolute; left: 50%; top: calc(100% + 4px); translate: -50% 0; padding: 2px 8px; border-radius: 6px; white-space: nowrap; line-height: 1.3;
+  font: 600 clamp(9px, 0.85cqw, 12px) / 1.3 "IBM Plex Sans", system-ui; color: var(--mc-fg); background: color-mix(in srgb, var(--mc-surface) 88%, transparent); border: 1px solid var(--mc-border); }
+
+/* Screens light in the owner's colour only while the owner really works. */
+.art-screen { fill: var(--screen-off); transition: fill 400ms; }
+.art-code { fill: var(--screen-line); opacity: 0.55; }
+.art-monitor[data-on] .art-screen, .art-screen[data-on] { fill: color-mix(in srgb, var(--accent) 30%, #1d2624); }
+.art-monitor[data-on] .art-code { fill: color-mix(in srgb, var(--accent) 75%, white); opacity: 0.9; animation: art-type 2.4s steps(4) infinite; }
+.art-monitor[data-on] .art-code:nth-child(odd) { animation-delay: 0.6s; }
+.art-graph { stroke: var(--screen-line); }
+.art-monitor[data-on] .art-graph { stroke: color-mix(in srgb, var(--accent) 80%, white); }
+.art-ring { fill: none; stroke: var(--screen-line); stroke-width: 3; }
+.art-ring[data-on] { stroke: var(--accent); animation: art-breathe 3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.art-led { fill: var(--led-off); }
+[data-busy] .art-led { fill: var(--accent); animation: art-blink 0.9s steps(2) infinite; }
+[data-busy] .art-led-b { fill: #f5c76b; }
+.art-fan[data-busy] { animation: art-spin 0.8s linear infinite; }
+.art-lamp { fill: var(--lamp-glow); opacity: 0.18; }
+.office-room[data-night] .art-lamp { opacity: 0.5; }
+.art-table-glow { fill: none; }
+[data-on] .art-table-glow { fill: rgb(255 240 200 / 0.35); }
+.art-sign { font: 700 13px/1 "IBM Plex Sans", system-ui; letter-spacing: 0.16em; fill: #f5f1e8; }
+.art-badge { font: 700 16px/1 "IBM Plex Sans", system-ui; fill: #fff; }
+
+/* Characters: a button moved with transform; the sprite's feet sit on the floor point. */
 .office-actor { position: absolute; left: 0; top: 0; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 16px;
   transition-property: transform; transition-timing-function: linear; will-change: transform; -webkit-tap-highlight-color: transparent; }
-.office-actor:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+.office-actor:focus-visible { outline: 2px solid var(--mc-accent); outline-offset: 2px; }
+.office-halo { position: absolute; left: 50%; bottom: 0; width: 70%; height: 14%; translate: -50% 35%; border-radius: 50%; opacity: 0;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 55%, transparent), transparent 70%); transition: opacity 400ms; }
 .office-actor[data-presence="live"] .office-halo { opacity: 1; }
-.office-halo { position: absolute; left: 50%; bottom: 0; width: 60%; height: 12%; translate: -50% 30%; border-radius: 50%; opacity: 0;
-  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 60%, transparent), transparent 70%); transition: opacity 400ms; }
-.office-tag { position: absolute; left: 50%; bottom: 100%; translate: -50% 0; white-space: nowrap; padding: 0.15em 0.5em; border-radius: 999px;
-  font: 600 clamp(8px, 1cqw, 11px) / 1.3 system-ui; background: #0b1424e6; border: 1px solid #1f2a3a; color: #cbd5e1; opacity: 0; transition: opacity 150ms; pointer-events: none; }
-.office-actor:hover .office-tag, .office-actor:focus-visible .office-tag, .office-actor[data-presence="live"] .office-tag { opacity: 1; }
-.office-room[data-orientation="tall"] .office-tag { font-size: clamp(7px, 2.4cqw, 10px); }
+.office-tag { position: absolute; left: 50%; top: calc(100% + 2px); translate: -50% 0; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+  padding: 1px 7px 1px 5px; border-radius: 999px; font: 600 clamp(9px, 0.8cqw, 11px) / 1.4 "IBM Plex Sans", system-ui;
+  background: color-mix(in srgb, var(--mc-surface) 92%, transparent); border: 1px solid var(--mc-border); color: var(--mc-fg); pointer-events: none; box-shadow: var(--mc-shadow); }
+.office-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--mc-subtle); flex: none; }
+.office-actor[data-presence="live"] .office-dot { background: var(--mc-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mc-ok) 25%, transparent); }
+.office-actor[data-presence="available"] .office-dot { background: var(--mc-ok); }
+.office-actor[data-presence="disconnected"] .office-dot { background: var(--mc-warn); }
+.office-actor[data-presence="not_connected"] .office-dot { background: transparent; border: 1.5px solid var(--mc-subtle); }
+.office-zz { position: absolute; right: 8%; top: 6%; font: 700 clamp(10px, 1cqw, 14px)/1 "IBM Plex Sans", system-ui; color: var(--mc-muted); pointer-events: none; }
 
-@keyframes office-scroll { from { background-position-y: 0; } to { background-position-y: 12px; } }
-@keyframes office-blink { 50% { opacity: 0.35; } }
+@keyframes art-type { 50% { opacity: 0.35; } }
+@keyframes art-blink { 50% { opacity: 0.3; } }
+@keyframes art-spin { to { transform: rotate(360deg); } }
+@keyframes art-breathe { 50% { transform: scale(1.12); } }
 @media (prefers-reduced-motion: reduce) {
   .office-actor { transition: none !important; }
-  .office-monitor::after, .office-rack .office-led { animation: none !important; }
+  .art-monitor .art-code, .art-led, .art-fan, .art-ring { animation: none !important; }
 }
 
-/* Profile sheet: a side panel on wide screens, a bottom sheet on phones. */
-.office-sheet-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(2, 6, 23, 0.55); }
-.office-sheet { position: fixed; z-index: 61; right: 0; top: 0; bottom: 0; width: min(440px, 100vw); overflow-y: auto; overscroll-behavior: contain; }
+/* Phones: keep the room at a readable size and let it pan sideways. */
+@media (max-width: 760px) {
+  .office-scroll { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+  .office-scroll .office-room { width: 760px; }
+}
+
+/* Full-screen office, for a second monitor: as big as fits while keeping the room's shape. */
+.office-full { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; padding: 16px; background: var(--mc-bg); }
+.office-full .office-viewport { width: min(100%, calc((100dvh - 120px) * 1.6)); margin: 0 auto; align-self: center; }
+
+/* Profile drawer: a side panel on wide screens, a bottom sheet on phones. */
+.office-sheet-backdrop { position: fixed; inset: 0; z-index: 60; background: rgb(41 47 50 / 0.35); }
+.office-sheet { position: fixed; z-index: 61; right: 0; top: 0; bottom: 0; width: min(460px, 100vw); overflow-y: auto; overscroll-behavior: contain; box-shadow: var(--mc-shadow-raised); }
 @media (max-width: 640px) {
-  .office-sheet { top: auto; left: 0; width: 100vw; max-height: 86vh; border-radius: 24px 24px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .office-sheet { top: auto; left: 0; width: 100vw; max-height: 88vh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
 }

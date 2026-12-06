@@ -3,73 +3,83 @@ import type { CharacterStatus, Place } from "./office-state.ts";
 import { cast } from "./cast.ts";
 
 /**
- * The office floor plan, as data. Positions are percentages of the room (x across, y down to the character's feet), with
- * one plan for wide screens and one for tall phone screens. A new agent needs a workstation entry here and nothing else.
+ * The office floor plan, as data. Positions are percentages of the room (x across, y down to a floor point). The wall
+ * takes the top 30%. Furniture is anchored at its front-centre floor point and drawn upwards from it. Characters stand
+ * on their own floor point; anyone whose feet fall inside a piece's drawing is drawn in front of it (`z`), so nobody
+ * is ever hidden behind furniture.
+ *
+ * Shared places (the table, approvals, the lounge) have fixed seats rather than a formula, so every arrangement can be
+ * checked by the tests. One plan serves every screen: phones pan the room sideways rather than squashing it.
  */
-export type Point = { x: number; y: number };
-export type Orientation = "wide" | "tall";
-export type Furniture = { id: string; kind: "desk" | "table" | "approvals" | "sofa" | "rack" | "plant" | "board"; at: Point; owner?: CharacterId; label: string };
-export type Plan = { stations: Record<string, Point>; collab: Point; approvals: Point; rest: Point; furniture: Furniture[]; tiles: { across: number; down: number } };
+export type Point = { x: number; y: number; z?: number };
+export type PieceId = CharacterId | "collab" | "approvals" | "lounge";
+export type Piece = { id: PieceId; at: Point; width: number; aspect: number; owner?: CharacterId; label: string };
 
-const wide: Plan = {
-  tiles: { across: 16, down: 10 },
-  stations: { ops: { x: 50, y: 40 }, workshop: { x: 17, y: 50 }, strategy: { x: 83, y: 50 }, library: { x: 14, y: 84 }, compute: { x: 86, y: 84 }, studio: { x: 37, y: 92 }, hangar: { x: 63, y: 92 } },
-  collab: { x: 50, y: 70 },
-  approvals: { x: 70, y: 34 },
-  rest: { x: 24, y: 30 },
-  furniture: [],
-};
-const tall: Plan = {
-  tiles: { across: 8, down: 14 },
-  stations: { ops: { x: 32, y: 36 }, workshop: { x: 22, y: 50 }, strategy: { x: 78, y: 50 }, library: { x: 22, y: 80 }, compute: { x: 80, y: 80 }, studio: { x: 26, y: 95 }, hangar: { x: 74, y: 95 } },
-  collab: { x: 50, y: 66 },
-  approvals: { x: 76, y: 35 },
-  rest: { x: 50, y: 22 },
-  furniture: [],
-};
-for (const plan of [wide, tall]) {
-  plan.furniture = [
-    ...characterIds.map((id): Furniture => ({ id: `desk-${id}`, kind: id === "qwen" ? "rack" : "desk", at: plan.stations[cast[id].station]!, owner: id, label: `${cast[id].station} station` })),
-    { id: "collab", kind: "table", at: plan.collab, label: "Collaboration table" },
-    { id: "approvals", kind: "approvals", at: plan.approvals, label: "Approvals desk" },
-    { id: "lounge", kind: "sofa", at: plan.rest, label: "Lounge" },
-  ];
-}
-export const plans: Record<Orientation, Plan> = { wide, tall };
+/** Each piece's width as a share of the room's width, and its artwork's height divided by its width. */
+export const pieceWidth: Record<PieceId, number> = { ozo: 13, claude: 16, chatgpt: 17, gemini: 14, qwen: 13.5, meta: 14, grok: 13, collab: 19, approvals: 11, lounge: 30 };
+export const pieceAspect: Record<PieceId, number> = { ozo: 150 / 240, claude: 210 / 280, chatgpt: 220 / 300, gemini: 240 / 260, qwen: 240 / 250, meta: 200 / 270, grok: 190 / 230, collab: 150 / 320, approvals: 160 / 190, lounge: 150 / 420 };
+/** The room is 16:10, so a piece's height as a share of the room's height is width × aspect × 1.6. */
+export const roomRatio = 1.6;
 
-/** Where a character stands. Several characters in one place are spread out so nobody stands on anyone else. */
-export function positionFor(status: CharacterStatus, all: CharacterStatus[], orientation: Orientation): Point {
-  const plan = plans[orientation];
-  const spread = orientation === "wide" ? 8 : 15;
-  const at = (place: Place) => all.filter((s) => s.place === place).map((s) => s.id);
+const stationLabel: Record<CharacterId, string> = {
+  ozo: "Ozo's console", claude: "Claude's workshop", chatgpt: "ChatGPT's strategy corner", gemini: "Gemini's library",
+  qwen: "Qwen's server room", meta: "Meta's studio", grok: "Grok's watch station",
+};
+
+/** Workstations, keyed by the station name in the cast. Back row along the wall, front row nearest the viewer. */
+export const stations: Record<string, Point> = {
+  library: { x: 9, y: 50 }, workshop: { x: 31, y: 50 }, strategy: { x: 69, y: 50 }, compute: { x: 91, y: 50 },
+  hangar: { x: 10, y: 72 }, studio: { x: 14, y: 95 }, ops: { x: 37, y: 95 },
+};
+export const shared = { lounge: { x: 50, y: 72 }, approvals: { x: 90, y: 72 }, collab: { x: 68, y: 95 } } as const;
+
+export const pieces: Piece[] = [
+  ...characterIds.map((id): Piece => ({ id, at: stations[cast[id].station]!, width: pieceWidth[id], aspect: pieceAspect[id], owner: id, label: stationLabel[id] })),
+  { id: "lounge", at: shared.lounge, width: pieceWidth.lounge, aspect: pieceAspect.lounge, label: "Lounge" },
+  { id: "approvals", at: shared.approvals, width: pieceWidth.approvals, aspect: pieceAspect.approvals, label: "Approvals station" },
+  { id: "collab", at: shared.collab, width: pieceWidth.collab, aspect: pieceAspect.collab, label: "Collaboration table" },
+];
+/** Kept for callers that read the plan as one object. */
+export const plan = { tiles: { across: 16, down: 10 }, stations, pieces, ...shared };
+
+/**
+ * Seats in each shared place, in the order people arrive. Lounge: four on the sofa (drawn over it), three on the rug.
+ * Table: either side, then the far side (drawn over the table, cut-away style). Approvals: a short queue.
+ */
+const z = (piece: Point) => piece.y + 0.5;
+export const seats: Record<Exclude<Place, "station">, Point[]> = {
+  rest: [
+    { x: 43, y: 67, z: z(shared.lounge) }, { x: 50, y: 67, z: z(shared.lounge) }, { x: 57, y: 67, z: z(shared.lounge) }, { x: 36, y: 68, z: z(shared.lounge) },
+    { x: 44, y: 78 }, { x: 52, y: 78 }, { x: 60, y: 78 },
+  ],
+  collab: [
+    { x: 55, y: 96 }, { x: 81, y: 96 }, { x: 62, y: 87, z: z(shared.collab) }, { x: 74, y: 87, z: z(shared.collab) },
+    { x: 89, y: 96 }, { x: 68, y: 86, z: z(shared.collab) }, { x: 56, y: 87, z: z(shared.collab) },
+  ],
+  approvals: [
+    { x: 80, y: 74 }, { x: 87, y: 80 }, { x: 94, y: 80 }, { x: 73, y: 74 }, { x: 80, y: 81 }, { x: 66, y: 76 }, { x: 94, y: 87 },
+  ],
+};
+
+/** Where a character stands. A character at its station stands beside its own furniture, on the side towards the room's middle. */
+export function positionFor(status: CharacterStatus, all: CharacterStatus[]): Point {
   if (status.place === "station") {
-    const p = plan.stations[cast[status.id].station]!;
-    // A rack is tall: stand beside it, in front, rather than behind it.
-    if (status.id === "qwen") return { x: p.x - (orientation === "wide" ? 7 : 15), y: p.y + 1 };
-    return { x: p.x, y: p.y - (orientation === "wide" ? 4 : 3) };
+    const p = stations[cast[status.id].station]!;
+    const side = p.x < 50 ? 1 : -1;
+    return { x: p.x + side * (pieceWidth[status.id] / 2 + 3.5), y: p.y + 1 };
   }
-  if (status.place === "collab") {
-    const group = at("collab");
-    const i = group.indexOf(status.id);
-    const side = i % 2 === 0 ? -1 : 1;
-    const row = Math.floor(i / 2);
-    // Later arrivals stand further out as well as further forward, so a second row never hides behind the first.
-    return { x: plan.collab.x + side * (spread + 2 + row * 6), y: plan.collab.y + row * 5 };
-  }
-  const base = status.place === "approvals" ? plan.approvals : plan.rest;
-  const group = at(status.place);
-  const i = group.indexOf(status.id);
-  const perRow = 4;
-  const gap = orientation === "wide" ? spread : 21;
-  // Keep the whole row inside the room: slide its centre in from the wall if it would overflow.
-  const inRow = Math.min(perRow, group.length - Math.floor(i / perRow) * perRow);
-  const half = ((inRow - 1) / 2) * gap;
-  const centre = Math.min(Math.max(base.x, 6 + half), 94 - half);
-  return { x: centre + ((i % perRow) - (inRow - 1) / 2) * gap, y: base.y + Math.floor(i / perRow) * (orientation === "wide" ? 9 : 5) };
+  const group = all.filter((s) => s.place === status.place).map((s) => s.id);
+  const list = seats[status.place];
+  return list[Math.max(0, group.indexOf(status.id)) % list.length]!;
 }
 
-/** Distance in floor tiles between two points on a plan, for walking time. */
-export function tileDistance(a: Point, b: Point, orientation: Orientation): number {
-  const t = plans[orientation].tiles;
-  return Math.hypot(((a.x - b.x) / 100) * t.across, ((a.y - b.y) / 100) * t.down);
+/** The rectangle a piece's drawing covers, in room percentages. */
+export function footprint(piece: Piece) {
+  const h = piece.width * piece.aspect * roomRatio;
+  return { left: piece.at.x - piece.width / 2, right: piece.at.x + piece.width / 2, top: piece.at.y - h, bottom: piece.at.y };
+}
+
+/** Distance in floor tiles between two points, for walking time. */
+export function tileDistance(a: Point, b: Point): number {
+  return Math.hypot(((a.x - b.x) / 100) * plan.tiles.across, ((a.y - b.y) / 100) * plan.tiles.down);
 }

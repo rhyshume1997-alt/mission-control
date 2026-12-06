@@ -22,45 +22,101 @@
   --color-warn: var(--mc-warn);
   --color-bad: var(--mc-bad);
   --color-sim: var(--mc-sim);
+  --color-nav: var(--mc-nav);
+  --color-nav-active: var(--mc-nav-active);
+  --color-border-strong: var(--mc-border-strong);
+  --color-ok-soft: var(--mc-ok-soft);
+  --color-warn-soft: var(--mc-warn-soft);
+  --color-bad-soft: var(--mc-bad-soft);
+  --color-sim-soft: var(--mc-sim-soft);
+  --color-sage: var(--mc-sage);
+  --color-forest: var(--mc-forest);
+  --color-terracotta: var(--mc-terracotta);
+  --color-dusty: var(--mc-dusty);
+  --color-lavender: var(--mc-lavender);
+  --color-stone: var(--mc-stone);
+  /* Calmer corners than Tailwind's defaults: the brief asks for nothing unnecessarily round. */
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+  --radius-3xl: 16px;
+  --shadow-card: var(--mc-shadow);
+  --shadow-raised: var(--mc-shadow-raised);
 }
 
-:root {
-  color-scheme: dark;
-  --mc-bg: #0b1018;
-  --mc-surface: #121924;
-  --mc-surface-2: #182232;
-  --mc-fg: #e7edf4;
-  --mc-muted: #93a0b3;
-  --mc-subtle: #7d8ba0;
-  --mc-border: color-mix(in oklab, #e7edf4 12%, transparent);
-  --mc-accent: #8fb4d4;
-  --mc-accent-fill: #d7e3ee;
-  --mc-accent-fg: #101820;
-  --mc-ok: #7dba9e;
-  --mc-warn: #c6a36a;
-  --mc-bad: #d08a8a;
-  --mc-sim: #8fb4d4;
+/*
+ * Mission Control palette. Light: warm cream and ivory surfaces, sage navigation, forest actions, charcoal text.
+ * Dark: warm charcoal and deep forest with muted accents. Every text token is checked against every surface
+ * by src/lib/mission/theme-contrast.test.ts (4.5:1). Character colours come from the character manifest, not here.
+ */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  /* Palette */
+  --mc-cream: #f5f1e8;
+  --mc-ivory: #fffcf6;
+  --mc-stone: #ddd6cb;
+  --mc-sage: #a8b5a2;
+  --mc-forest: #354b41;
+  --mc-terracotta: #c88870;
+  --mc-dusty: #9cb5c9;
+  --mc-lavender: #c2bbd5;
+  --mc-charcoal: #292f32;
+  /* Roles */
+  --mc-bg: #f5f1e8;
+  --mc-surface: #fffcf6;
+  --mc-surface-2: #ede7db;
+  --mc-nav: #e9ece2;
+  --mc-nav-active: #dce3d7;
+  --mc-fg: #292f32;
+  --mc-muted: #565d57;
+  --mc-subtle: #5f655f;
+  --mc-border: #ddd6cb;
+  --mc-border-strong: #c9c1b3;
+  --mc-accent: #354b41;
+  --mc-accent-fill: #354b41;
+  --mc-accent-fg: #fffcf6;
+  --mc-ok: #2f6b45;
+  --mc-warn: #8e4f33;
+  --mc-bad: #a13d33;
+  --mc-sim: #5e5487;
+  --mc-ok-soft: #dfe8dc;
+  --mc-warn-soft: #f3e1d6;
+  --mc-bad-soft: #f2dcd8;
+  --mc-sim-soft: #e6e2ef;
+  --mc-shadow: 0 1px 0 rgb(41 47 50 / 0.04), 0 8px 24px -12px rgb(53 75 65 / 0.22);
+  --mc-shadow-raised: 0 2px 0 rgb(41 47 50 / 0.05), 0 18px 40px -18px rgb(53 75 65 / 0.35);
+  --mc-radius: 14px;
+  --mc-radius-sm: 10px;
   --motion-quick: 150ms;
   --motion-fast: 250ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
-  --mc-bg: #eef1f5;
-  --mc-surface: #f7f8fa;
-  --mc-surface-2: #ffffff;
-  --mc-fg: #15202c;
-  --mc-muted: #4d5d70;
-  --mc-subtle: #5c6d80;
-  --mc-border: color-mix(in oklab, #15202c 12%, transparent);
-  --mc-accent: #2c5274;
-  --mc-accent-fill: #1b3348;
-  --mc-accent-fg: #f4f7fb;
-  --mc-ok: #1f7a52;
-  --mc-warn: #8a5a20;
-  --mc-bad: #9a3e3e;
-  --mc-sim: #2c5274;
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --mc-bg: #1e2325;
+  --mc-surface: #262c2e;
+  --mc-surface-2: #30383a;
+  --mc-nav: #222a28;
+  --mc-nav-active: #33433a;
+  --mc-fg: #f1ece2;
+  --mc-muted: #bdb7ab;
+  --mc-subtle: #b3ada1;
+  --mc-border: #3a4244;
+  --mc-border-strong: #4b5456;
+  --mc-accent: #b9cbb3;
+  --mc-accent-fill: #a8b5a2;
+  --mc-accent-fg: #1e2325;
+  --mc-ok: #9fcba6;
+  --mc-warn: #e3ae93;
+  --mc-bad: #ee9a8f;
+  --mc-sim: #cbc4de;
+  --mc-ok-soft: #2b3a31;
+  --mc-warn-soft: #3d2f28;
+  --mc-bad-soft: #3e2a28;
+  --mc-sim-soft: #312e3b;
+  --mc-shadow: 0 1px 0 rgb(0 0 0 / 0.2), 0 10px 28px -14px rgb(0 0 0 / 0.6);
+  --mc-shadow-raised: 0 2px 0 rgb(0 0 0 / 0.25), 0 20px 44px -18px rgb(0 0 0 / 0.7);
 }
 
 @layer base {

@@ -87,7 +87,7 @@ type MissionActions = {
 };
 
 const initial = (): MissionData => ({
-  theme: "dark",
+  theme: "light",
   dataMode: "demo",
   operatorName: "Operator",
   onboarded: false,
@@ -274,14 +274,16 @@ export const useMission = create<MissionData & MissionActions>()(
     {
       name: "mc-prefs",
       skipHydration: true,
-      version: 2,
-      migrate: (persisted) => {
+      version: 3,
+      migrate: (persisted, version) => {
         const state = persisted as MissionData;
         const tablet = {
           ...initial().tablet,
           ...(state.tablet ?? {}),
         };
-        return { ...state, tablet };
+        // Version 3 introduced the warm light identity: move browsers off the old dark default once.
+        // Anyone can switch back to the dark theme afterwards and it stays.
+        return { ...state, tablet, ...(version < 3 ? { theme: "light" as const } : {}) };
       },
     },
   ),

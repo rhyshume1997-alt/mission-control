@@ -28,6 +28,7 @@ import { Route as OfficeRouteImport } from './routes/office'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
+import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as TabletRouteImport } from './routes/tablet'
 import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
 
@@ -126,6 +127,11 @@ const StorageRoute = StorageRouteImport.update({
   path: '/storage',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SystemsRoute = SystemsRouteImport.update({
+  id: '/systems',
+  path: '/systems',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TabletRoute = TabletRouteImport.update({
   id: '/tablet',
   path: '/tablet',
@@ -157,6 +163,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
+  '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
@@ -180,6 +187,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
+  '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
@@ -204,6 +212,7 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
+  '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
@@ -229,6 +238,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/storage'
+    | '/systems'
     | '/tablet'
     | '/api/v1/$'
   fileRoutesByTo: FileRoutesByTo
@@ -252,6 +262,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/storage'
+    | '/systems'
     | '/tablet'
     | '/api/v1/$'
   id:
@@ -275,6 +286,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/settings'
     | '/storage'
+    | '/systems'
     | '/tablet'
     | '/api/v1/$'
   fileRoutesById: FileRoutesById
@@ -299,6 +311,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
+  SystemsRoute: typeof SystemsRoute
   TabletRoute: typeof TabletRoute
   ApiV1SplatRoute: typeof ApiV1SplatRoute
 }
@@ -438,6 +451,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StorageRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/systems': {
+      id: '/systems'
+      path: '/systems'
+      fullPath: '/systems'
+      preLoaderRoute: typeof SystemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tablet': {
       id: '/tablet'
       path: '/tablet'
@@ -475,6 +495,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,
+  SystemsRoute: SystemsRoute,
   TabletRoute: TabletRoute,
   ApiV1SplatRoute: ApiV1SplatRoute,
 }

@@ -100,7 +100,7 @@ export function CharacterLabPage() {
       </Panel>
 
       {manifest && (
-        <div className={`grid grid-cols-1 gap-3 rounded-3xl p-3 sm:grid-cols-2 xl:grid-cols-4 ${light ? "bg-[#e8edf4] text-[#0b1220]" : ""}`} data-testid="lab-grid">
+        <div className={`grid grid-cols-1 gap-3 rounded-3xl p-3 sm:grid-cols-2 xl:grid-cols-4 ${light ? "bg-stone text-fg" : ""}`} data-testid="lab-grid">
           {characterIds.map((id) => {
             const c = manifest.characters[id]!;
             const visual = resolveVisual(manifest, id, state, options);
@@ -128,7 +128,7 @@ export function CharacterLabPage() {
             <Button type="button" onClick={walk} disabled={walking}>Walk across</Button>
             <p className="text-sm text-muted">{manifest.characters[walker]!.name} walks at {cast[walker].walkSpeed} tiles a second ({laneSeconds.toFixed(1)} s across). The parent moves; the sprite only supplies the step.</p>
           </div>
-          <div className="lab-lane relative mt-3 h-36 overflow-hidden rounded-2xl border border-border bg-[repeating-linear-gradient(90deg,transparent_0_47px,rgba(148,163,184,0.12)_47px_48px)]">
+          <div className="lab-lane relative mt-3 h-36 overflow-hidden rounded-2xl border border-border bg-[repeating-linear-gradient(90deg,transparent_0_47px,var(--mc-border)_47px_48px)]">
             <div
               className="lab-walker absolute bottom-1"
               data-at={walkAt}
