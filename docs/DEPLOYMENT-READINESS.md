@@ -113,7 +113,7 @@ sudo MC_ENV_FILE=/etc/mission-control/mc.env MC_OZO_TLS_HOST_DIR=/etc/mission-co
 1. **Decide on deployment.** Nothing is deployed until you say so.
 2. **Linux tests**, on the Lenovo, about 5 minutes. Nothing is installed and the checkout is not switched or changed; the branch is copied into a throwaway container:
    `cd ~/mission-control && git archive claude/hq-transformation | sudo docker run --rm -i node:22.23.5-bookworm-slim sh -c "mkdir /w && tar x -C /w && cd /w && npm ci && npm run test:mission"`
-3. **Backup passphrase**: after deploying, create an encrypted backup on the Resilience page and run the restore rehearsal in [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md). Type the passphrase only there, never in a chat.
+3. **Backup passphrase**: after deploying, create an encrypted backup on the Backups page (`/storage`, under Machines) and run the restore rehearsal in [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md). Type the passphrase only there, never in a chat.
 4. **Tablet check**: open the production address on the Samsung tablet over Tailscale and sign in.
 5. **Turn on the agents** after deploying: in `/etc/mission-control/mc.env` set `MC_AGENTS_LIVE=1`, `MC_AGENTS_WORKER_LIVE=1`, `MC_EXEC_AGENT=<agent id>` and `MC_EXEC_REPOS=<id:project,...>` (leave `MC_EXEC_DEVELOP=0`), re-run the installer, then enrol the desktop worker with a code from the Workers page.
 

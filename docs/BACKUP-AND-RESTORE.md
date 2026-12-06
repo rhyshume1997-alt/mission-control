@@ -5,7 +5,7 @@ separate folder. Background and design: [RECOVERY-V0.9.md](RECOVERY-V0.9.md).
 
 | Kind | Made by | Holds | Use it for |
 |---|---|---|---|
-| Encrypted backup (`bk-….bak`) | Resilience page, **Create** with a passphrase | The whole database, AES-256-GCM with an scrypt key | Everyday safety, copies to another device |
+| Encrypted backup (`bk-….bak`) | Backups page (`/storage`, under Machines), **Create backup** with a passphrase | The whole database, AES-256-GCM with an scrypt key | Everyday safety, copies to another device |
 | Cold volume backup (`mission-data-….tgz`) | `deploy/volume-backup.sh` with the service stopped | The whole data volume | Before every upgrade, for rollback |
 
 ## The passphrase

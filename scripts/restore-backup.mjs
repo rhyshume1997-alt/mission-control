@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Restore a Mission Control backup (.bak from the Resilience page) into a NEW folder and prove it opens.
+// Restore a Mission Control backup (.bak from the Backups page, /storage) into a NEW folder and prove it opens.
 //
 //   node scripts/restore-backup.mjs <backup.bak> <new-folder>
 //
