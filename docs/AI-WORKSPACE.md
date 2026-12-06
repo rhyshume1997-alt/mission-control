@@ -84,6 +84,9 @@ equivalent (for example $0.41); that is the subscription's usage, not a bill.
 | Research before the access note | **Fail, fixed** | Two earlier research runs: Grok tried the forbidden write, was refused, and stopped without a result, so each run was charged its 200,000-token reservation. Fixed by stating the access in every prompt and by failing a Grok run that ends without a result |
 | Stop a chain that is blocked | **Pass, live** | Execution `ecd33508` stopped while its step was blocked on budget; the chat said "You stopped this before it finished" |
 | Muse (Meta), manual handoff | **Pass, live (paste was a labelled fixture)** | Chat `6a1c4989`: **Muse** in the message box wrote a brief to copy with an "Open Muse" link, then the pasted reply was added under Meta's character. Nothing contacts Muse: it has no official way to take tasks and its terms forbid automated use (Muse terms 19.1, checked 6 December 2026) |
+| Build AI Here content research, two providers, started from the chat | **Pass, live; ended "needs your decision"** | Execution `a11fd837`, chat `d8b60bcc`, research access, typed in the message box with Agents on. Claude Code searched and fetched pages (13 turns), Gemini reviewed with live `search_web`, Claude Code revised, Gemini re-reviewed (66,284 and 98,125 tokens). Sources: PR Newswire UK (Small Business Britain and Alibaba.com), Pax8's Q3 2026 SMB AI Pulse, and a GOV.UK survey report found in the revision. The final review accepted the earlier fixes but found the GOV.UK survey's scope misstated (businesses with 5 or more employees, not all firms), so the owner decides. Delivered to the chat: 22,623 characters |
+| A note during a run | **Pass, live** | On `a11fd837`, while Claude Code worked, the owner's note asked the reviewer to open every address and flag press-release-only figures. Gemini's review began with a "URL and Press-Release Audit" doing exactly that. Shown under "Your note" in the hand-offs |
+| Imported conversation reaches local Qwen only | **Pass, live (labelled fixture)** | A TEST FIXTURE ChatGPT conversation was imported; local Qwen with Recall answered from it and cited "Imported, ChatGPT: …". First attempt failed: long earlier chats used Recall's whole space; imports now get their own. Deleted afterwards. The cloud case is proved by the workspace test |
 | OpenCode with local Qwen | **Partial, live** | OpenCode 2.4.5 with `--standalone` reached `qwen2.5-coder:14b` on this computer (2,046 input, 231 output tokens). Qwen 2.5 Coder wrote its tool calls as text, so it could not read files. Fit for reviewing or writing from the text it is given, not for repository work |
 
 Fixed on the way, honestly:
@@ -121,6 +124,14 @@ Not done or not proven:
 4. Done: Grok Build and the Antigravity CLI are signed in and tested live. On the deployed worker, set the `gemini` executor to `"cli": "antigravity"` with `C:\Users\rhysh\AppData\Local\agy\bin\agy.exe`.
 
 ## Tests
+
+Research, notes and imports round, 6 December 2026 (evening), Windows 11, Node 22.23.5:
+
+- `npm run typecheck`: pass. `npx eslint .`: 0 errors, 28 old warnings. `npx vite build`: pass.
+- `npm run test:mission`: 475 of 479, run in full. The 4 failures (216, 224, 225, 278) are the same Windows-only
+  file-mode checks, renumbered by the new tests. They were **not** re-run on Linux: the Lenovo has no Node outside Docker.
+- New tests: research tool policy, notes during a run (3), export parsing and redaction (6), import store (3), imports
+  reaching local models only, including the crowd-out case found live.
 
 Delegated execution round, 6 December 2026, Windows 11, Node 22.23.5:
 

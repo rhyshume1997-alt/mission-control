@@ -185,12 +185,16 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
         if (budget < 300) break;
       }
       // Imported Claude and ChatGPT conversations go to local models only: the owner never agreed to send them to a provider.
+      // They get their own share of space, so long earlier chats cannot crowd them out.
+      let imported = 0;
       if (local) {
+        let importBudget = 2500;
         for (const hit of imports.search(owner, text, 2)) {
           const full = imports.get(owner, hit.id);
-          if (!full || budget < 300) break;
-          const body = bestPassage(full.transcript, text, 1500).slice(0, budget);
-          budget -= body.length;
+          if (!full || importBudget < 300) break;
+          const body = bestPassage(full.transcript, text, 1500).slice(0, importBudget);
+          importBudget -= body.length;
+          imported++;
           const from = hit.source === "claude" ? "Claude" : "ChatGPT";
           parts.push(`<reference source="Imported from ${from}: ${esc(hit.title)}${hit.createdAt ? ` (${new Date(hit.createdAt).toISOString().slice(0, 10)})` : ""}">
 ${esc(body)}
@@ -198,7 +202,7 @@ ${esc(body)}
           refs.push({ kind: "import", id: hit.id, title: `${from}: ${hit.title}` });
         }
       }
-      if (!hits.length) parts.push(`<reference source="Search of earlier conversations">No matching earlier conversation was found. Say so rather than guessing.</reference>`);
+      if (!hits.length && !imported) parts.push(`<reference source="Search of earlier conversations">No matching earlier conversation was found. Say so rather than guessing.</reference>`);
     }
     return { block: parts.join("\n\n"), refs };
   }

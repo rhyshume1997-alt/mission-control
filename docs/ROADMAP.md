@@ -32,8 +32,8 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | Agents for writing, research and business tasks (no repository) | Implemented | Research and read-only jobs run without a repository. |
 | Persistent conversation history | Tested | Reloaded intact after a restart. |
 | Cross-conversation memory | Tested | Recall cites the source conversation; projects stay isolated. |
-| Claude and ChatGPT export import | Implemented | Memory page: choose `conversations.json`; read in the browser, stored on this server, key-shaped text removed, searchable. Offered to local models only through Recall, never to a provider. Tested with fixtures; not yet run on a real export. |
-| Multi-provider Build AI Here research mission, delivered to the chat | Planned | After the research access test. Real sources only. |
+| Claude and ChatGPT export import | Tested (fixture) | Memory page: choose `conversations.json`; read in the browser, stored on this server, key-shaped text removed, searchable. Offered to local models only through Recall, never to a provider. Tested with fixtures; not yet run on a real export. |
+| Multi-provider Build AI Here research mission, delivered to the chat | Tested | Execution `a11fd837`: Claude Code and Gemini, one revision, real sources, delivered to the chat; one finding left for the owner. |
 | Characters linked to real activity | Implemented, partly tested | The office shows real tasks and workers only. |
 | Cost tracking and budgets | Tested | Token budgets per agent; spend-cap refusal tested. |
 | Emergency stop | Tested | Global stop through the same gate as everything else. |

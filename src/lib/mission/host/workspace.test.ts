@@ -171,6 +171,12 @@ it("imported Claude and ChatGPT conversations reach local models through Recall,
   // FIXTURE import: invented text, shaped like a parsed export.
   const imported = await call("POST", "imports", { source: "chatgpt", conversations: [{ externalId: "g-1", title: "FIXTURE wombat launch", createdAt: 5, messages: [{ role: "user", text: "We chose the wombat launch date of 14 March.", at: null }] }] });
   assert.equal(imported.status, 201);
+  // Long earlier chats on the same words must not crowd the import out (found live: they used the whole Recall budget).
+  for (let i = 0; i < 4; i++) {
+    const busy = (await (await call("POST", "chats", {})).json()).chat;
+    const sent = await (await call("POST", `chats/${busy.id}/messages`, { content: `Thinking about the wombat launch date again. ${"wombat launch notes ".repeat(150)}` })).json();
+    await waitDone(sent.reply.id);
+  }
   const chat = (await (await call("POST", "chats", {})).json()).chat;
   const q = await (await call("POST", `chats/${chat.id}/messages`, { content: "What wombat launch date did we choose?", recall: true, choice: { kind: "model", adapter: "ollama", model: "one" } })).json();
   const ans = await waitDone(q.reply.id);

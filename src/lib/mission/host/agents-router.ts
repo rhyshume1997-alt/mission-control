@@ -967,7 +967,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       reviews.reconcile((id) => store.task(id)?.state ?? null);
       const review = reviews.forTask(rootTaskId);
       if (!review || review.rootTaskId !== rootTaskId) return null;
-      const ids = [...new Set([rootTaskId, ...review.history.map((h) => h.taskId)])];
+      // The step in hand joins the history only when it ends, so add it here or a running revision would not show.
+      const ids = [...new Set([rootTaskId, ...review.history.map((h) => h.taskId), review.currentTaskId])];
       const steps = ids.map((id) => {
         const task = store.task(id);
         if (!task) return null;
