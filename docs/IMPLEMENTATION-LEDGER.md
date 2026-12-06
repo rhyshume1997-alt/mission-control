@@ -406,6 +406,9 @@ The owner asked for:
 | Ozo agent activity (`36458a3`) | A turn can ask for the host's own read-only digest of agent activity (an "Include agent activity" tick box). It is attached as `untrusted_agent_activity`, never taken from the browser, and refused with 409 when unavailable. Two host tests and one unit test. Clean worktree on Windows: `test:mission` 355 tests, 351 pass, the same 4 Windows-only failures. **Demonstration 3 still needs a live run with Qwen after deployment.** |
 | Both commits pushed to the Lenovo | `claude/overnight-implementation` is at `36458a3` there. The owner's deploy script switches to it. |
 | Desktop worker (`ba8f5ed`) | A pull worker built by a sub-agent (33 tests with stand-in CLIs), reviewed and wired in by the main session: migration `0016_workers.sql`, worker routes, the lease sweep, `WorkerQueue` on the agents queue and a Desktop worker panel. A new host test covers enrolment, claims, the subscription rule, the global stop, the host switch, and **a Lenovo restart in the middle of a job: the job keeps running, then resumes from its checkpoint after the lease expires**. Clean worktree on Windows: `tsc` exit 0; `test:mission` 390 tests, 386 pass, the same 4 Windows-only failures; the UI builds. **No real CLI or model has run through the worker. The executor flags still need checking against the installed versions.** |
+| Review chains and capability registry (`9c7710b`) | Agents v1.7. Work by Claude Code or Codex must name a reviewer from another provider family, or the owner (400 `review_required` otherwise). Verdicts are parsed from a fixed JSON shape; an approval with a critical or major finding counts as a revision; at most 2 revisions, then the owner decides; a failed or unreadable step goes to the owner. The capability registry is built from evidence only. Two new host tests. **No real reviewer has run yet.** |
+| Digital Office phase 1 (`173a6b5`) | The owner's character pack v0.1.0 (7 characters) served from `public/characters/v0.1/`, a shared sprite renderer (one animation clock, paused off screen), and the Character lab at `/lab` with a permanent simulated-preview banner. Ozo's existing screen and artwork are untouched. Checked in the built-in browser at desktop, phone and tablet sizes. |
+| Digital Office phases 2 and 3 (`e011b16`) | `/api/v1/office/state` (operator only, GET only, no task input or output), a pure state machine from real records to character presence, the office scene at `/office`, and profile sheets. Review chains now record a digest of the exact work each verdict and owner decision applies to. Checked in the built-in browser at 800 × 600, 375 × 812 and 1280 × 800 against a scratch database driven by a local test worker (stand-in data, not live agents). New tests: endpoint (including that the inference flag follows the lease), state machine, layout. Windows: `tsc` exit 0; `npx vite build` clean; `test:mission` 413 tests, 409 pass, the same 4 Windows-only failures. **Reduced motion is covered by a unit test only. Not deployed. Linux not run.** |
 
 ### Adviser reviews
 - **ChatGPT, workforce layer: approved in principle.** Conditions:
@@ -447,6 +450,14 @@ Code changed to match (see below):
 - The Anthropic adapter sends `Authorization: Bearer`.
 
 Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `CODEX_API_KEY` where subscription CLIs run, or they silently switch to paid API billing.
+
+- **ChatGPT, review chains and the office (6 December 2026): provisionally approved.** Advice and what was done:
+  - malformed reviewer output must never count as approval: already so (it goes to the owner);
+  - bind each verdict to the exact work it judged: **done** in `e011b16` (a work digest in every verdict and owner decision);
+  - critical findings block completion: already so;
+  - the office endpoint must stay behind sign-in, since titles can be confidential: it is operator-only and caps titles at 80 characters;
+  - a disconnected worker must override earlier successes in the registry: already so (shown as blocked, with a note);
+  - next priorities: finish the office, then rooms and artefacts, the full Linux suite, owner commissioning, and one end-to-end demonstration (owner assigns, Claude builds, ChatGPT reviews, Ozo summarises) as the acceptance milestone.
 
 ### Mandate review against delivered functionality
 | Area | Status | Evidence or next step |

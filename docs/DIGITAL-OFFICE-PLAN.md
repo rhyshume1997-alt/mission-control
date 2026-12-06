@@ -85,3 +85,12 @@ All plain TypeScript and React with CSS. No game engine, canvas library or new d
 - The artwork contains vendor logos (Claude, OpenAI, Meta, X). That is acceptable on a private Tailnet app, but it must not appear on anything public.
 - Grok is shown with a "Proposed design" tag and **Not connected** until it has an authorised channel.
 - Five human idles are procedural breathing, not articulated. The lab labels each state's quality from the manifest.
+
+## 9. Progress
+
+| Phase | State | Evidence |
+|---|---|---|
+| 1. Assets, manifest, sprite, lab | Done (`173a6b5`) | 5 unit tests; browser check at three sizes. |
+| 2. State machine and endpoint | Done (`e011b16`) | 7 state-machine tests; host test of `/api/v1/office/state` (no input or output, 404 without a session, 405 on writes, inference flag follows the lease). |
+| 3. Office scene and profiles | Done (`e011b16`) | 3 layout tests; browser check at 800 × 600, 375 × 812 and 1280 × 800 with stand-in data from a local test worker. Reduced motion: unit test only. Frame rate not measured on a real tablet. |
+| 4. Review and regression | In progress | ChatGPT architecture review taken (see the ledger). Windows suites as recorded. Linux suite and the owner's go-ahead still needed before deployment. |
