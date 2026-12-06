@@ -46,7 +46,7 @@ test("Uptime Kuma: renders as Docker Compose sees it", { skip: hasCompose ? fals
 
 // The install script, run against stand-in commands (no Docker, no root, nothing installed). Each stand-in records its
 // call and answers from the scenario (passed as SC_* environment variables), so every branch of the script runs for real.
-import { mkdtempSync, writeFileSync as write, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync as write, chmodSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 const hasBash = spawnSync("bash", ["-c", "exit 0"]).status === 0;
 const pinned = text.match(/sha256:[0-9a-f]{64}/)[0];
@@ -101,13 +101,16 @@ function runInstall(args, s = {}) {
     SC_UID: String(s.uid ?? 0), SC_OCCUPIED: s.occupied ? "1" : "0", SC_LISTEN: s.listen ?? "127.0.0.1:3001", SC_EXISTED: s.existed ? "1" : "0",
     SC_POLICY: s.policy ?? "unless-stopped", SC_EXTRA_MOUNT: s.socket ? "/var/run/docker.sock" : "", SC_DIGEST: s.digest ?? pinned,
     SC_CONTAINER_UID: String(s.containerUid ?? 1000), SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "302",
-    SC_DB_SETUP: s.dbSetup ? "true" : "false", SC_ACCOUNT: s.account ?? "ready", SC_BEFORE: MC, SC_AFTER: s.after ?? BOTH,
+    SC_DB_SETUP: s.dbSetup ? "true" : "false", SC_ACCOUNT: s.account ?? "ready", SC_BEFORE: s.before ?? MC, SC_AFTER: s.after ?? BOTH,
+    UPTIME_KUMA_SERVE_BACKUP_DIR: `${dir}/backups`,
   };
   const r = spawnSync("bash", [join(repo, "deploy/homelab/uptime-kuma/install.sh"), ...args], { encoding: "utf8", env });
   let calls = "";
   try { calls = readFileSync(join(dir, "calls.log"), "utf8"); } catch { /* nothing was called */ }
+  let saved = [];
+  try { saved = readdirSync(join(dir, "backups")).map((f) => readFileSync(join(dir, "backups", f), "utf8")); } catch { /* none saved */ }
   rmSync(dir, { recursive: true, force: true });
-  return { status: r.status, out: r.stdout + r.stderr, calls };
+  return { status: r.status, out: r.stdout + r.stderr, calls, saved };
 }
 const bashOpts = { skip: hasBash ? false : "bash is not available" };
 const removed = (r) => /docker compose .* down/.test(r.calls);
@@ -191,6 +194,27 @@ test("install script: --serve publishes to the tailnet only and keeps Mission Co
   const lost = runInstall(["--serve"], { account: "ready", after: ONLY_KUMA });
   assert.notEqual(lost.status, 0);
   assert.match(lost.out, /existing Tailscale Serve address \("Proxy":"http:\/\/127\.0\.0\.1:8080"\) is missing/);
+});
+
+test("install script: --serve never takes over port 3443 from something else, and keeps a copy of the setup before", bashOpts, () => {
+  const other = MC.replace('}}}}}', '}}},"homelab:3443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9000"}}}}}');
+  const taken = runInstall(["--serve"], { account: "ready", before: other });
+  assert.notEqual(taken.status, 0);
+  assert.match(taken.out, /port 3443 on Tailscale Serve is already used by something else/);
+  assert.doesNotMatch(taken.calls, /serve --bg/);
+  const tcp = runInstall(["--serve"], { account: "ready", before: '{"TCP":{"3443":{"TCPForward":"127.0.0.1:22"}},' + MC.slice(1) });
+  assert.notEqual(tcp.status, 0, "a raw TCP forward on 3443 counts as taken");
+  assert.doesNotMatch(tcp.calls, /serve --bg/);
+  const again = runInstall(["--serve"], { account: "ready", before: BOTH });
+  assert.equal(again.status, 0, again.out);
+  assert.match(again.out, /Already published to your tailnet on port 3443; nothing changed/);
+  assert.doesNotMatch(again.calls, /serve --bg/);
+  const ok = runInstall(["--serve"], { account: "ready" });
+  assert.equal(ok.saved.length, 1, "the setup before publishing is saved");
+  assert.equal(ok.saved[0].trim(), MC);
+  assert.match(ok.out, /Saved the current Tailscale Serve setup to/);
+  const lost = runInstall(["--serve"], { account: "ready", after: ONLY_KUMA });
+  assert.match(lost.out, /The setup before is saved in .*tailscale-serve-before-.*\.json/);
 });
 
 test("install script: --serve withdraws Kuma's address if Funnel is on", bashOpts, () => {

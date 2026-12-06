@@ -122,7 +122,24 @@ if [ "$mode" = "--serve" ]; then
     [ "$account" = "needed" ] && fail "create your admin account first (http://localhost:$port through your SSH session), then run --serve again. Not published."
     fail "could not confirm an admin account exists. If you have created it, run: install.sh --serve --admin-account-exists. Not published."
   fi
-  before="$(tailscale serve status --json | tr -d '[:space:]')"
+  raw_before="$(tailscale serve status --json)"
+  before="$(printf '%s' "$raw_before" | tr -d '[:space:]')"
+  # Port 3443 must be free, or already Kuma's. Anything else on it is never overwritten.
+  kuma_proxy="\"Proxy\":\"http://127.0.0.1:$port\""
+  if printf '%s' "$before" | grep -qE '(:3443"|"3443":)'; then # a web address or a raw TCP forward on 3443
+    on_3443="$(printf '%s' "$before" | grep -oE ':3443":\{"Handlers":\{[^}]*\}' || true)"
+    if printf '%s' "$on_3443" | grep -qF "$kuma_proxy"; then
+      say "Already published to your tailnet on port 3443; nothing changed."
+      tailscale serve status
+      exit 0
+    fi
+    fail "port 3443 on Tailscale Serve is already used by something else; it was not changed. Check 'tailscale serve status'."
+  fi
+  # Keep a copy of what was published before, for recovery (README.md, "If a Serve address goes missing").
+  saved_dir="${UPTIME_KUMA_SERVE_BACKUP_DIR:-/var/backups/uptime-kuma}"
+  saved="$saved_dir/tailscale-serve-before-$(date -u +%Y%m%dT%H%M%SZ).json"
+  (umask 077 && mkdir -p "$saved_dir" && printf '%s\n' "$raw_before" > "$saved") # folder 0700, file 0600
+  say "Saved the current Tailscale Serve setup to $saved."
   tailscale serve --bg --https=3443 "http://127.0.0.1:$port"
   after="$(tailscale serve status --json | tr -d '[:space:]')"
   # Funnel would make it public: withdraw Kuma's address if Funnel is on anywhere on this machine.
@@ -132,7 +149,7 @@ if [ "$mode" = "--serve" ]; then
   fi
   # Everything published before (Mission Control's address) must still be there.
   for proxy in $(printf '%s' "$before" | grep -oE '"Proxy":"[^"]+"' | sort -u); do
-    printf '%s' "$after" | grep -qF "$proxy" || fail "an existing Tailscale Serve address ($proxy) is missing after publishing Kuma. Check 'tailscale serve status'."
+    printf '%s' "$after" | grep -qF "$proxy" || fail "an existing Tailscale Serve address ($proxy) is missing after publishing Kuma. The setup before is saved in $saved; see README.md, \"If a Serve address goes missing\"."
   done
   say "Published to your tailnet only (existing addresses kept):"
   tailscale serve status
