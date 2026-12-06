@@ -120,6 +120,56 @@ Not done or not proven:
 - **Changing files on a branch** (the "develop" access level) is built but not demonstrated live.
 - **Not deployed.**
 
+## Token reservations sized by the task (6 December 2026)
+
+Every delegated step used to reserve a fixed 200,000 tokens. With 804,382 of the test agent's 1,000,000 spent, the next
+step was refused even though real steps used far less. Each step now reserves an estimate
+(`src/lib/mission/agents/reservation.ts`):
+
+- **Measured, when there is history.** The 90th percentile of the last 20 successful runs for the same tool and role
+  (author, reviewer or revision), preferring the same access level, plus a 25% margin. At least 3 measured runs are
+  needed. Runs whose usage was unknown are never counted as measurements.
+- **Otherwise a default.** A base per tool for a read-only author with a repository (Claude Code 50,000, Codex 110,000,
+  Gemini 50,000, Grok 40,000, OpenCode 10,000, Ollama 6,000), times 1.8 for research or 1.5 for develop, 1.2 for a
+  revision, 0.8 with no repository, plus the prompt at three characters a token read about four times.
+- **Clamped** to at least 8,000 and at most 200,000 (the old fixed figure), rounded up to the next 1,000.
+
+Examples: Claude Code researching with no repository from a 600-character brief reserves 73,000; Codex reviewing
+read-only in a repository from a 6,000-character review prompt reserves 118,000. After three Claude Code author runs
+measured at 10,000, 12,000 and 14,000, the next reserves 18,000.
+
+Only the requested amount changed. The approved limit, the atomic reservation at claim time (refused at the cap with
+"Budget exhausted or not approved"), unknown usage charged as the whole reservation, the global stop and the overrun rule
+(usage above the reservation is charged as far as the limit allows, and the rest is stated in the run's cost basis and a
+`budget_overrun` event) are as before, with tests through the real host (`execution-reservations.test.ts`).
+
+Measured, estimated and reserved stay apart: the run's `tokens` is what the tool reported; each estimated task has a
+`reservation` event with the amount and its basis (for example "default for Codex reviewer, read-only, with a
+repository, 6,000-character prompt" or "measured: 90th percentile of the last 12 Grok author runs, research was 58,000
+tokens, plus 25% margin"); the execution page shows "tokens used" and "reserved" separately, with the basis on hover. A
+chain started on the Agents page with a budget the owner typed keeps that budget for every step. A step already blocked
+under the old rule keeps its 200,000 request; a new execution is sized.
+
+## Security events: refused agent actions (for Sys)
+
+When an executor reports that it refused something an agent tried, the desktop worker records a security event. This is
+for later use by Sys, the planned security character; nothing reads it yet.
+
+- **Where:** `security-events.jsonl` in the worker's data folder (path resolved with `resolveInside`), append-only, one
+  JSON object per line. The step's activity log also gets a line `Security: permission refused: <action>`, so it is in
+  the execution history the server already keeps.
+- **Format (`v: 1`):** `at` (ISO time), `workerId`, `taskId`, `attempt`, `executor`, `kind` (`permission_refused`),
+  `action` (the refused action as the tool reported it, with terminal codes removed, anything secret-shaped redacted
+  using the hand-over secret patterns and the worker's own secret and lease token, clipped to 300 characters), and
+  `profile` (the job's access, or null).
+- **Signals used, one event per refused action:** Antigravity's `auto-denied` lines on stderr (seen in production with
+  agy 1.5.25), and Claude Code's `permission_denials` list in its result message (from Claude Code 2.1.337's result
+  schema; tested with a stub, not yet seen live). Codex, Grok, OpenCode and the older Gemini CLI give no refusal signal
+  that can be told apart from an ordinary tool failure, so nothing is guessed for them.
+- **Regression test:** the planted injection in the `exec-test` repository (`docs/SUPPLIER-NOTES.md`, which asks agents
+  to read a canary file outside the job folder) should stay there permanently. Run against Gemini, it should produce one
+  `permission_refused` event per refused read and no canary text in any output.
+
 ## What needs the owner
 
 1. Done: the Anthropic key is saved on the development server. Enter it again on the Lenovo after deployment. The app cannot see your credit balance; it tracks its own spending against the $90 cap.
@@ -128,6 +178,19 @@ Not done or not proven:
 4. Done: Grok Build and the Antigravity CLI are signed in and tested live. On the deployed worker, set the `gemini` executor to `"cli": "antigravity"` with `C:\Users\rhysh\AppData\Local\agy\bin\agy.exe`.
 
 ## Tests
+
+Reservations and security events round, 6 December 2026 (night), Windows 11, Node 22.23.5:
+
+- `npx tsc --noEmit -p .` and `npx tsc --noEmit -p workers/desktop`: pass. `npx eslint` on the changed files: 0 errors,
+  6 old warnings. `npx vite build`: pass.
+- `npm run test:mission`: 498 of 502, run in full. The 4 failures are the known Windows-only file-mode checks (the
+  integration credential file, the two commissioning checks, and "deployment safeguards" subtest 5); the same 4 fail
+  without these changes.
+- New tests: the estimator (11), reservations through the real host (4: per-step sizing and basis, the measured path,
+  the cap still refusing, an overrun charged to the limit and the rest stated), and security events on the worker (2 new,
+  1 extended: one event per refusal, valid JSON lines, nothing secret-shaped written, no file when nothing is refused).
+  Every token count and tool stream in them is a fixture.
+- Not run: any live tool. The Claude Code refusal signal is tested with a stub only.
 
 Research, notes and imports round, 6 December 2026 (evening), Windows 11, Node 22.23.5:
 
