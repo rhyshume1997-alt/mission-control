@@ -34,6 +34,8 @@ import { capabilityRegistry } from "../agents/capabilities.ts";
 import { AgentsError, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
+  /** Develop access (an agent editing its own branch). Off unless the host switches it on; read-only and research are unaffected. */
+  developLive?: boolean;
   /** Host flag for non-fixture adapters. Defaults to false and is forced false in preview and simulation. */
   live: boolean;
   clock?: () => number;
@@ -671,7 +673,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const route = (body.route ?? {}) as { providerId?: string };
         const flow = agent && typeof params === "object" && usesWorkflow(agent.templateId, String(route.providerId ?? ""), params) ? workflowByTemplate[agent.templateId] : undefined;
         if (flow) { if (!paramSchemas[flow].safeParse(params).success) return json({ error: "invalid_params", help: workflowHelp[flow] }, 400); }
-        else if (executorOf(String(route.providerId ?? "")) !== null) { if (!workerParams.safeParse(params).success) return json({ error: "invalid_params", help: "project, repo and baseBranch only" }, 400); }
+        else if (executorOf(String(route.providerId ?? "")) !== null) { if (!workerParams.safeParse(params).success) return json({ error: "invalid_params", help: "project, repo and baseBranch only" }, 400); if (developOff(params)) return json({ error: "develop_disabled" }, 403); }
         else if (typeof params !== "object" || params === null || Object.keys(params).length > 0) return json({ error: "invalid_params" }, 400);
         // Coding work by a subscription tool must name an independent reviewer (another provider, or the owner).
         const { review: rawReview, ...taskBody } = body as Record<string, unknown>;
@@ -830,6 +832,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     profile: z.enum(jobProfiles).optional(),
   }).refine((p) => p.profile !== "develop" || p.repo !== undefined, "development needs a repository");
 
+  /** True when a job asks for development while the host has it switched off. Checked at creation and again at claim. */
+  const developOff = (params: unknown) => !options.developLive && typeof params === "object" && params !== null && (params as { profile?: unknown }).profile === "develop";
+
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
     if (executor === null) return { ok: false, reason: "not a desktop worker job", defer: true };
@@ -841,6 +846,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     // Subscription sign-ins (Claude Code, Codex) only ever run work the owner started by hand.
     if (subscriptionExecutors.includes(executor) && !ownerInitiated(t)) return { ok: false, reason: "subscription tools only run tasks the owner started" };
     if (conversationOf(t) === null && !workerParams.safeParse(t.params).success) return { ok: false, reason: "the task's workspace parameters are invalid" };
+    if (developOff(t.params)) return { ok: false, reason: "development access is switched off on this server" };
     if (!filter.pairs.some((p) => p.executor === executor && p.model === model)) return { ok: false, reason: "this worker cannot run it now", defer: true };
     // A local model on the desktop shares Ollama with Ozo: wait while anything holds the shared inference lease.
     if (gpuExecutors.includes(executor) && lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
@@ -959,6 +965,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
+      if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
       const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile });
       return store.transaction(() => {
         const t = store.createTask(user, {

@@ -30,6 +30,7 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | Research access, separate from repository access | Tested | Agents may search and read the web; no edits, no commands. Enforced by each tool's own permission settings, not only by the prompt. Grok, Codex, Claude Code and Gemini each ran live under it. |
 | Shared conversation with every agent's contributions | Tested | Execution results return to the originating chat. |
 | Intervening in a running chain (a note mid-run) | Tested | The note joins the brief for the next step. Gemini followed one live (`a11fd837`). The agent working now cannot read it; stop works at any time. |
+| Develop access switch (`MC_EXEC_DEVELOP`, off by default) | Tested | Refused live with a clear message while off. |
 | Agents for writing, research and business tasks (no repository) | Implemented | Research and read-only jobs run without a repository. |
 | Persistent conversation history | Tested | Reloaded intact after a restart. |
 | Cross-conversation memory | Tested | Recall cites the source conversation; projects stay isolated. |

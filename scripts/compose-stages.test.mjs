@@ -90,6 +90,26 @@ test("reverting the environment file to origin-only turns every switch and allow
   assert.deepEqual([c.aiRuntimeLive, c.aiActionsLive, c.agentsLive, c.businessLive, c.networkLive, c.hardwareGrants.size], [false, false, false, false, false, 0]);
 });
 
+test("desktop worker and hand-over settings reach the container, off or empty unless the environment file sets them", hasCompose ? {} : opts, () => {
+  const off = containerEnv(render(envFile("w0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+`)));
+  assert.deepEqual([off.MC_AGENTS_WORKER_LIVE, off.MC_EXEC_DEVELOP, off.MC_EXEC_AGENT, off.MC_EXEC_REPOS], ["0", "0", "", ""]);
+  const on = containerEnv(render(envFile("w1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_AGENTS_LIVE=1
+MC_AGENTS_WORKER_LIVE=1
+MC_EXEC_AGENT=repo-reviewer
+MC_EXEC_REPOS=site:site
+`)));
+  const c = loadConfig({ ...on, NODE_ENV: "production" });
+  assert.deepEqual([c.agentsWorkerLive, c.execAgent, c.execRepos, c.execDevelop], [true, "repo-reviewer", [{ id: "site", project: "site" }], false]);
+});
+
+test("develop access is off unless MC_EXEC_DEVELOP=1, and never in simulation", () => {
+  assert.equal(loadConfig({ NODE_ENV: "production", MC_PUBLIC_ORIGIN: ORIGIN }).execDevelop, false);
+  assert.equal(loadConfig({ NODE_ENV: "production", MC_PUBLIC_ORIGIN: ORIGIN, MC_EXEC_DEVELOP: "1" }).execDevelop, true);
+  assert.equal(loadConfig({ NODE_ENV: "production", MC_PUBLIC_ORIGIN: ORIGIN, MC_EXEC_DEVELOP: "1", MC_PLATFORM_SIMULATION: "1" }).execDevelop, false);
+});
+
 test("the data volume is named, fixed by default and selectable only through MC_DATA_VOLUME", hasCompose ? {} : opts, () => {
   assert.equal(render(envFile("v0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\n`)).volumes["mission-data"].name, "mission-control_mission-data");
   assert.equal(render(envFile("v1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\nMC_DATA_VOLUME=mission-control_rollback\n`)).volumes["mission-data"].name, "mission-control_rollback");

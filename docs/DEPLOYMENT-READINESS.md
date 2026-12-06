@@ -37,6 +37,7 @@ All live on the desktop dev server with real providers, evidence in [AI-WORKSPAC
 | Disconnected worker | Pass: the worker reconnected after two dev server restarts; offline agents are shown as offline and work waits |
 | Imported conversations | Never sent to a cloud model (unit test); offered to local Qwen only (live, fixture) |
 | Memory | New memories stay on local models until the owner allows cloud models, one by one (unit test and live) |
+| Develop access (agents editing files) | Off on this server unless `MC_EXEC_DEVELOP=1`; refused at hand-over, on the Agents page and at claim (unit test and live). Keep it off until it has been shown working |
 | Bypass flags | Any `--dangerously-skip-permissions`, `--yolo` or similar is refused before a job starts (unit test) |
 | Secrets in the pushed branch | Scan of everything since the last GitHub ref: only detection patterns and labelled fake test values |
 
@@ -74,9 +75,10 @@ The agents run on the **desktop**. Production needs the desktop worker enrolled 
 ## 7. Known limitations and blockers
 
 - Linux test run not done (owner action 2).
-- Develop access (agents editing a branch) is built but not shown live.
+- Develop access (agents editing a branch) is built but not shown live, so it is switched off (`MC_EXEC_DEVELOP=0`).
+- Fixed while preparing this report: the worker and hand-over settings (`MC_AGENTS_WORKER_LIVE`, `MC_EXEC_AGENT`, `MC_EXEC_REPOS`, `MC_EXEC_DEVELOP`) were never passed into the container, so agents could not have run in production. They now are, off or empty by default, and the installer's dry run prints them. The Compose tests for this need Docker and have not run yet (owner action 2 covers the rest of the suite; the dry run in the deploy script shows the values).
 - The Claude and ChatGPT import has been tested with fixtures, not a real export.
-- Nothing stops an older release opening a database a newer one has used; roll back with the pre-upgrade backup.
+- Rollback must use the pre-upgrade backup: an older release refuses to start on a newer database (tested; also in `d4b4cc5`).
 - PWA, kiosk mode, homelab services and network items are planned only.
 - Local Qwen in production depends on how Ollama is reached from the Lenovo; not yet decided.
 
@@ -112,4 +114,4 @@ sudo MC_ENV_FILE=/etc/mission-control/mc.env MC_OZO_TLS_HOST_DIR=/etc/mission-co
    `cd ~/mission-control && git archive claude/hq-transformation | sudo docker run --rm -i node:22.23.5-bookworm-slim sh -c "mkdir /w && tar x -C /w && cd /w && npm ci && npm run test:mission"`
 3. **Backup passphrase**: after deploying, create an encrypted backup on the Resilience page and run the restore rehearsal in [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md). Type the passphrase only there, never in a chat.
 4. **Tablet check**: open the production address on the Samsung tablet over Tailscale and sign in.
-5. **Enrol the desktop worker** against the Lenovo (an enrolment code from the Workers page), so agents can run from production.
+5. **Turn on the agents** after deploying: in `/etc/mission-control/mc.env` set `MC_AGENTS_LIVE=1`, `MC_AGENTS_WORKER_LIVE=1`, `MC_EXEC_AGENT=<agent id>` and `MC_EXEC_REPOS=<id:project,...>` (leave `MC_EXEC_DEVELOP=0`), re-run the installer, then enrol the desktop worker with a code from the Workers page.

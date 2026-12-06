@@ -114,6 +114,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
     agents = createAgents(db, {
       live: config.agentsLive === true && production,
+      developLive: config.execDevelop === true && production,
       inferenceLive: config.agentsLive === true && config.aiRuntimeLive === true && config.aiActionsLive === true && production,
       clock: config.now,
       transport: config.aiTransport,
@@ -158,6 +159,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         targets: () => ({
           agentId: config.execAgent ?? null,
           repos: config.execRepos ?? [],
+          develop: config.execDevelop === true,
           // Installed and runnable on an online worker. Being signed in is only known once a job runs.
           installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
           // Models each verified executor offers on an online worker (OpenCode needs one: it runs a local model).

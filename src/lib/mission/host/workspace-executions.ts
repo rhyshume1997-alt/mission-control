@@ -30,7 +30,7 @@ export type ExecutionPort = {
   stopped(): boolean;
   /** The repositories and agent this host may delegate to. */
   /** The agent that receives delegated work, the approved repositories, and which tools an online desktop worker has installed and could run. */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[]; installed: string[]; models?: Partial<Record<string, string[]>> };
+  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>> };
 };
 
 export { executionMigration } from "./workspace-execution-migration.ts";
@@ -153,6 +153,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (!targets.agentId) throw new ExecutionRefused("No agent is set up to receive delegated work.");
       const repo = input.repo ? targets.repos.find((r) => r.id === input.repo) : null;
       if (input.repo && !repo) throw new ExecutionRefused("That repository is not approved for delegated work.");
+      if (input.profile === "develop" && !targets.develop) throw new ExecutionRefused("Development access is switched off on this server until it has been shown working. Use read-only or research.");
       if (input.profile === "develop" && !repo) throw new ExecutionRefused("Development needs an approved repository, so it can run in its own branch.");
       const project = repo?.project ?? "general";
       // OpenCode runs a local model, so it needs a model the worker has enabled; the cloud tools use their own default.

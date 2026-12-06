@@ -335,3 +335,26 @@ it("serves the Digital Office a read-only view with no task input or output, and
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+it("development access is refused unless the host switches it on (MC_EXEC_DEVELOP)", async () => {
+  for (const execDevelop of [false, true]) {
+    const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+    const clock = { t: T0 };
+    const host = boot(dataDir, clock, { execDevelop });
+    try {
+      const c = await client(host);
+      await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+      await c.call("agents/agents", "POST", { id: "reviewer", templateId: "pull-request-reviewer", name: "Reviewer" });
+      await c.call("agents/budgets", "PUT", { id: "agent-reviewer", dimension: "tokens", limit: 100_000 });
+      const base = { agentId: "reviewer", input: "FIXTURE: fix the typo.", budgetId: "agent-reviewer", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: { providerId: "worker-codex", modelId: "default" }, maxRevisions: 0 } };
+      const develop = await c.call("agents/tasks", "POST", { ...base, title: "Edit", params: { project: "general", repo: "exec-test", profile: "develop" } });
+      const research = await c.call("agents/tasks", "POST", { ...base, title: "Look up", params: { project: "general", profile: "research" } });
+      assert.notEqual(research.status, 403, "research is never affected");
+      if (execDevelop) assert.notEqual(develop.status, 403);
+      else assert.deepEqual([develop.status, (await c.json(develop)).error], [403, "develop_disabled"]);
+    } finally {
+      host.close();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }
+});

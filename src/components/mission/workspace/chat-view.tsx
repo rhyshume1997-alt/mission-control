@@ -43,7 +43,7 @@ export function useModels() {
 export type SendOptions = { choice: Choice; webSearch: boolean; recall: boolean; deep: boolean; artefactIds: string[] };
 
 /** Where delegated work can go, as the server reports it. */
-export type DelegateTargets = { agentId: string | null; repos: { id: string; project: string }[]; installed: string[] };
+export type DelegateTargets = { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[] };
 export type DelegateOptions = { author: string; reviewer: string; repo: string | null; profile: "read_only" | "research" | "develop" };
 const agentTools: { id: string; label: string }[] = [
   { id: "claude_code", label: "Claude Code" },
@@ -219,7 +219,7 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
           {select("ws-agent-author", "Work by", plan.author, (v) => setPlan((p) => ({ ...p, author: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
           {select("ws-agent-reviewer", "reviewed by", plan.reviewer, (v) => setPlan((p) => ({ ...p, reviewer: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
           {select("ws-agent-repo", "in", plan.repo ?? "", (v) => setPlan((p) => ({ ...p, repo: v || null, profile: v || p.profile !== "develop" ? p.profile : "read_only" })), [{ value: "", label: "No repository" }, ...delegate!.targets.repos.map((r) => ({ value: r.id, label: r.id }))])}
-          {select("ws-agent-profile", "access", plan.profile, (v) => setPlan((p) => ({ ...p, profile: v as DelegateOptions["profile"] })), [{ value: "read_only", label: "Read only" }, { value: "research", label: "Research: web, no file changes" }, { value: "develop", label: "Change files on a new branch", disabled: !plan.repo }])}
+          {select("ws-agent-profile", "access", plan.profile, (v) => setPlan((p) => ({ ...p, profile: v as DelegateOptions["profile"] })), [{ value: "read_only", label: "Read only" }, { value: "research", label: "Research: web, no file changes" }, { value: "develop", label: delegate!.targets.develop ? "Change files on a new branch" : "Change files (switched off on this server)", disabled: !plan.repo || !delegate!.targets.develop }])}
           {planProblem && <span role="status" className="w-full text-warn">{planProblem}</span>}
         </div>
       )}

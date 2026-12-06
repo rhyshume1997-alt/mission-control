@@ -48,8 +48,9 @@ imports, executions, agent tasks). Compare them with the live server. The live d
 ## Upgrades and rollback
 
 Before an upgrade: stop the service, run `deploy/volume-backup.sh`, copy the `.tgz` and its `.sha256` to a second device,
-then upgrade. Do not start an older release on a volume a newer one has used: nothing stops it yet, and the older code
-does not know the newer tables. Always roll back to the pre-upgrade backup instead. To roll back, restore the
+then upgrade. An older release refuses to start on a database a newer one has migrated ("Database has unsupported
+migrations"; tested, and present in the running `d4b4cc5` too), so rollback always means the pre-upgrade backup. To roll
+back, restore the
 pre-upgrade backup into a new volume (step 3 above) and run the **old** release's `install-host.sh`. The upgraded volume
 is left intact until you remove it by hand.
 

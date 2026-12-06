@@ -33,6 +33,8 @@ export type HostConfig = {
    */
   execAgent?: string;
   execRepos?: { id: string; project: string }[];
+  /** Develop access (agents editing a branch). Off unless MC_EXEC_DEVELOP=1, and never in preview or simulation. */
+  execDevelop?: boolean;
   /** Test hook only: replaces the guarded network client with a local double. */
   businessFetcher?: import("./integration-http.ts").Fetcher;
   /** Test hook only: memory evidence for local-model dispatch. Production derives it from authorised hardware observations. */
@@ -85,6 +87,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     workspaceOllama: env.MC_WS_OLLAMA_LOOPBACK?.trim() || undefined,
     execAgent: /^[a-z0-9][a-z0-9-]{2,39}$/.test(env.MC_EXEC_AGENT?.trim() ?? "") ? env.MC_EXEC_AGENT!.trim() : undefined,
     execRepos: (env.MC_EXEC_REPOS ?? "").split(",").map((p) => p.trim().split(":")).filter((p) => p.length === 2 && /^[a-z][a-z0-9-]{1,31}$/.test(p[0]!) && /^[a-z][a-z0-9-]{1,31}$/.test(p[1]!)).map(([id, project]) => ({ id: id!, project: project! })),
+    execDevelop: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_EXEC_DEVELOP === "1",
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
