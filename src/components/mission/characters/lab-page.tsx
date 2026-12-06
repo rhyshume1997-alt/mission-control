@@ -133,7 +133,7 @@ export function CharacterLabPage() {
               </select>
             </label>
             <Button type="button" onClick={walk} disabled={walking}>Walk across</Button>
-            <p className="text-sm text-muted">{manifest.characters[walker]!.name} walks at {cast[walker].walkSpeed} tiles a second ({laneSeconds.toFixed(1)} s across). The parent moves. No character in the office has walk frames yet (Sys has provisional ones above but is not in the office), so the still glides without a fake step.</p>
+            <p className="text-sm text-muted">{manifest.characters[walker]!.name} walks at {cast[walker].walkSpeed} tiles a second ({laneSeconds.toFixed(1)} s across). The parent moves. {walker === "sys" ? "Sys steps with his own walk frames (converted, provisional)." : "This character has no walk frames yet, so the still glides without a fake step."}</p>
           </div>
           <div className="lab-lane relative mt-3 h-36 overflow-hidden rounded-2xl border border-border bg-[repeating-linear-gradient(90deg,transparent_0_47px,var(--mc-border)_47px_48px)]">
             <div

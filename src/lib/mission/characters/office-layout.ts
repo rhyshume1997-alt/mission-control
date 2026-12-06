@@ -16,20 +16,20 @@ export type PieceId = CharacterId | "collab" | "approvals" | "lounge";
 export type Piece = { id: PieceId; at: Point; width: number; aspect: number; owner?: CharacterId; label: string };
 
 /** Each piece's width as a share of the room's width, and its artwork's height divided by its width. */
-export const pieceWidth: Record<PieceId, number> = { ozo: 13, claude: 16, chatgpt: 17, gemini: 14, qwen: 13.5, meta: 14, grok: 13, collab: 19, approvals: 11, lounge: 30 };
-export const pieceAspect: Record<PieceId, number> = { ozo: 150 / 240, claude: 210 / 280, chatgpt: 220 / 300, gemini: 240 / 260, qwen: 240 / 250, meta: 200 / 270, grok: 190 / 230, collab: 150 / 320, approvals: 160 / 190, lounge: 150 / 420 };
+export const pieceWidth: Record<PieceId, number> = { ozo: 13, claude: 16, chatgpt: 17, gemini: 14, qwen: 13.5, meta: 14, grok: 13, sys: 10, collab: 19, approvals: 11, lounge: 30 };
+export const pieceAspect: Record<PieceId, number> = { ozo: 150 / 240, claude: 210 / 280, chatgpt: 220 / 300, gemini: 240 / 260, qwen: 240 / 250, meta: 200 / 270, grok: 190 / 230, sys: 200 / 230, collab: 150 / 320, approvals: 160 / 190, lounge: 150 / 420 };
 /** The room is 16:10, so a piece's height as a share of the room's height is width × aspect × 1.6. */
 export const roomRatio = 1.6;
 
 const stationLabel: Record<CharacterId, string> = {
   ozo: "Ozo's console", claude: "Claude's workshop", chatgpt: "ChatGPT's strategy corner", gemini: "Gemini's library",
-  qwen: "Qwen's server room", meta: "Meta's studio", grok: "Grok's watch station",
+  qwen: "Qwen's server room", meta: "Meta's studio", grok: "Grok's watch station", sys: "Sys's security desk",
 };
 
 /** Workstations, keyed by the station name in the cast. Back row along the wall, front row nearest the viewer. */
 export const stations: Record<string, Point> = {
   library: { x: 9, y: 50 }, workshop: { x: 31, y: 50 }, strategy: { x: 69, y: 50 }, compute: { x: 91, y: 50 },
-  hangar: { x: 10, y: 72 }, studio: { x: 14, y: 95 }, ops: { x: 37, y: 95 },
+  hangar: { x: 10, y: 72 }, security: { x: 25, y: 72 }, studio: { x: 14, y: 95 }, ops: { x: 37, y: 95 },
 };
 export const shared = { lounge: { x: 50, y: 72 }, approvals: { x: 90, y: 72 }, collab: { x: 68, y: 95 } } as const;
 
@@ -43,21 +43,21 @@ export const pieces: Piece[] = [
 export const plan = { tiles: { across: 16, down: 10 }, stations, pieces, ...shared };
 
 /**
- * Seats in each shared place, in the order people arrive. Lounge: four on the sofa (drawn over it), three on the rug.
+ * Seats in each shared place, in the order people arrive. Lounge: four on the sofa (drawn over it), four on the rug.
  * Table: either side, then the far side (drawn over the table, cut-away style). Approvals: a short queue.
  */
 const z = (piece: Point) => piece.y + 0.5;
 export const seats: Record<Exclude<Place, "station">, Point[]> = {
   rest: [
     { x: 43, y: 67, z: z(shared.lounge) }, { x: 50, y: 67, z: z(shared.lounge) }, { x: 57, y: 67, z: z(shared.lounge) }, { x: 36, y: 68, z: z(shared.lounge) },
-    { x: 44, y: 78 }, { x: 52, y: 78 }, { x: 60, y: 78 },
+    { x: 44, y: 78 }, { x: 52, y: 78 }, { x: 60, y: 78 }, { x: 36, y: 78 },
   ],
   collab: [
     { x: 55, y: 96 }, { x: 81, y: 96 }, { x: 62, y: 87, z: z(shared.collab) }, { x: 74, y: 87, z: z(shared.collab) },
-    { x: 89, y: 96 }, { x: 68, y: 86, z: z(shared.collab) }, { x: 56, y: 87, z: z(shared.collab) },
+    { x: 89, y: 96 }, { x: 68, y: 86, z: z(shared.collab) }, { x: 56, y: 87, z: z(shared.collab) }, { x: 81, y: 88 },
   ],
   approvals: [
-    { x: 80, y: 74 }, { x: 87, y: 80 }, { x: 94, y: 80 }, { x: 73, y: 74 }, { x: 80, y: 81 }, { x: 66, y: 76 }, { x: 94, y: 87 },
+    { x: 80, y: 74 }, { x: 87, y: 80 }, { x: 94, y: 80 }, { x: 73, y: 74 }, { x: 80, y: 81 }, { x: 66, y: 76 }, { x: 94, y: 87 }, { x: 87, y: 87 },
   ],
 };
 

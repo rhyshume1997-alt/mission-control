@@ -279,7 +279,7 @@
       "name": "Meta",
       "colour": "#f15ba9",
       "role": "Experimental creative",
-      "scale": 1.0,
+      "scale": 1,
       "still": "characters/meta.png",
       "reference": "references/meta.png",
       "idle": {
@@ -361,6 +361,47 @@
         "preview": "motion-tests/grok-idle.webp"
       },
       "designStatus": "proposed pilot"
+    },
+    "sys": {
+      "name": "Sys",
+      "colour": "#3b5bdb",
+      "role": "Infrastructure and security",
+      "scale": 1,
+      "still": "sys/sys-still.png",
+      "idle": {
+        "frames": 1,
+        "frameSize": [
+          118,
+          118
+        ],
+        "durationMs": [
+          1000
+        ],
+        "loop": true,
+        "sheet": "sys/sys-still.png",
+        "kind": "single still: a consistent idle is not drawn yet"
+      },
+      "designStatus": "provisional: converted from the owner's reference sheet; awaiting the owner's look",
+      "states": {
+        "walk": {
+          "frames": 6,
+          "frameSize": [
+            118,
+            118
+          ],
+          "durationMs": [
+            117,
+            117,
+            117,
+            117,
+            117,
+            117
+          ],
+          "loop": true,
+          "sheet": "sys/sys-walk.png",
+          "kind": "converted from the reference sheet (provisional)"
+        }
+      }
     }
   },
   "states": {

@@ -9,7 +9,7 @@ const status = (id: (typeof characterIds)[number], place: Place): CharacterStatu
 });
 const places: Place[] = ["station", "collab", "approvals", "rest"];
 
-/** Every arrangement of seven characters across four places: 4^7 = 16,384 of them. */
+/** Every arrangement of the characters across four places: 4^8 = 65,536 of them. */
 function* arrangements() {
   for (let n = 0; n < 4 ** characterIds.length; n++) {
     let k = n;
@@ -63,6 +63,6 @@ it("every character has its own workstation, and no two pieces of furniture over
   }
 });
 
-it("each shared place has a seat for all seven characters", () => {
+it("each shared place has a seat for every character", () => {
   for (const [place, list] of Object.entries(seats)) assert.ok(list.length >= characterIds.length, place);
 });

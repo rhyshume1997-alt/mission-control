@@ -58,6 +58,8 @@ function channelPresence(id: CharacterId, s: OfficeSnapshot): { presence: Exclud
     if (s.ozo.admission) return { presence: "disconnected", reason: `Ozo is paused: ${s.ozo.admission.replaceAll("_", " ")}.` };
     return { presence: "available", reason: "Ready. Read-only." };
   }
+  // Sys reports only from verified monitoring; until a source is connected he has nothing true to say.
+  if (id === "sys") return { presence: "not_connected", reason: "No verified monitoring source is connected yet, so Sys reports nothing." };
   const vendor = vendorOf[id];
   if (!vendor) return { presence: "not_connected", reason: "No authorised integration." };
   const entries = s.capabilities.filter((c) => c.vendor === vendor);

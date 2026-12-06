@@ -90,3 +90,13 @@ it("reports usage only from recorded runs, leaving unknown tokens unknown", () =
   assert.deepEqual(usageFor("claude", snap({ runs })), { runs: 2, tokens: 1200, apiUsd: 0.0045, tokensPartial: true });
   assert.deepEqual(usageFor("chatgpt", snap({ runs })), { runs: 0, tokens: null, apiUsd: 0, tokensPartial: false });
 });
+
+it("Sys is never shown working or available until a verified monitoring source exists", () => {
+  // Even with every other channel ready and real work running, Sys has no channel of his own and reports nothing.
+  const s = by(snap({ tasks: [task({})], inferenceBusy: true }, { workerExecutors: ["claude_code", "codex", "ollama"].map((id) => ({ id, verified: true, models: [] })), workerOnline: true, localModels: ["qwen2.5-coder:14b"] }));
+  assert.equal(s.sys.presence, "not_connected");
+  assert.equal(s.sys.state, "idle");
+  assert.equal(s.sys.place, "rest");
+  assert.equal(s.sys.taskId, null);
+  assert.match(s.sys.reason, /No verified monitoring source/);
+});
