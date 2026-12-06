@@ -25,13 +25,17 @@ Priorities set by the owner on 6 December 2026:
 | Homelab services (Uptime Kuma, Jellyfin, n8n, Umami, SearXNG, Stirling PDF) | Installing on the Lenovo needs `sudo`, which only you can type. Compose files will be prepared for you to run | Preparing |
 | Sysmon and AdGuard Home | Security and household-network changes need approval | Not requested yet |
 | Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
-| Deploy the reviewed branches | `claude/budget-and-security-events` (sized reservations, security events), `claude/layout-consistency` and `claude/living-office`. Production deploys need your approval and `sudo` | Waiting |
-| Review the layout branch | `claude/layout-consistency` (`fc94ce0`), not merged or deployed | Waiting |
+| Deploy the reviewed branches | Now combined on `claude/release-candidate` (sized reservations, security events, layout, living office). Production deploys need your approval and `sudo` | Ready to propose |
+| Look at the Sys frames | Character lab, "Sys frames" panel, or `docs/evidence/sys-frames-on-floor.png` on `claude/living-office`. Decide if they are good enough for the office | Waiting |
 
 ## Done
 
 | When (UTC) | What | Evidence |
 |---|---|---|
+| 6 Dec, 23:25 | Release candidate branch `claude/release-candidate`: production line plus layout, living office and budget branches, merged cleanly. Typecheck (app and worker) and build pass; mission suite 512 of 516 (the same 4 Windows-only file-mode checks); lint 0 errors | `3571227`, worktree `mc-release` |
+| 6 Dec, 23:23 | Sys frames: shadow patches between the legs removed; idle, walk and patrol each cycle through 6 frames in headless Chrome. Still provisional and not in the office. Idle stands about 20% taller than the walk | `c8dfb56`; [check on the floor](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/evidence/sys-frames-on-floor.png) |
+| 6 Dec, 23:22 | Renderer rerun on a production build: DOM 11.8% of a core and 493 MB, Canvas 2D 14.7% and 587 MB, PixiJS 15.2% and 557 MB, all 57 fps. DOM for 10 minutes: no memory growth (heap 11.0 to 9.9 MB) | `c8dfb56`, RENDERER-BENCHMARK.md |
+| 6 Dec, 23:20 | Token reservations stress-tested (review condition): two database connections cannot reserve one budget twice; impossible worker reports refused; wrong counts stay within the clamp. Fixed a real gap: a NaN usage figure passed through settlement | `8ef366e`; 39 of 39 in the affected files; the new test fails without the fix |
 | 6 Dec, 23:03 | Character profile: ask the character (delegated work with a different reviewer, an Ozo chat or a Muse brief), open the conversation behind its work, watch it and stop it after a confirmation. Same APIs, gates and budgets as the chat page. Live send not yet run: needs a reviewed deploy | Branch `claude/living-office` `bc82fee`; checked in a sandbox for the unavailable states |
 | 6 Dec, 23:03 | Renderer comparison, same scene and assets, real GPU: DOM, Canvas 2D and PixiJS hold the same frame rate; DOM uses the least CPU and memory, PixiJS the most memory. Office stays on DOM; PixiJS stays in the lab | [RENDERER-BENCHMARK.md](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/RENDERER-BENCHMARK.md) on `claude/living-office` |
 | 6 Dec, 22:45 | Living office drawn from the simulation: idle characters stroll on real paths and return when work arrives. The bouncing still that stood in for walking is gone; without walk frames a walker is a plain still | `6e51ace`; 27 tests; all seven characters walked in a 30 s measured run |
@@ -59,7 +63,8 @@ Priorities set by the owner on 6 December 2026:
 
 ## Next
 
-1. Sys runtime frames from the reference pack (waiting on the art direction review), then Sys as the eighth character.
-2. Stop test on a running mission; persistence after a restart; memory permissions in production.
-3. Interface audit at tablet and phone widths.
-4. Homelab service Compose files for the owner to run (installs need `sudo`).
+1. Propose the release candidate to the owner (Linux tests run on the Lenovo before any deploy) (deploy needs approval and `sudo`).
+2. Owner look at the Sys frames; then Sys as the eighth character with the agreed behaviour mappings.
+3. Homelab, one service at a time: Uptime Kuma, Jellyfin, n8n, then AdGuard Home (household DNS: separate approval).
+4. Stop test on a running mission; persistence after a restart; memory permissions in production.
+5. Interface audit at tablet and phone widths.
