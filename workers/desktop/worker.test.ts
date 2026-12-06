@@ -11,7 +11,7 @@ import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
+import { agyArgs, agyToolLine, agyWorkdir, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -284,6 +284,23 @@ it("Antigravity: commands, web and MCP are always denied; only a develop job in 
   assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "src/stock.js" } } }), "tool: read_file src/stock.js");
   assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo x" }, error: { type: "denied", message: "denied by a user-configured deny rule" } } }), "tool: run_command echo x (refused: denied by a user-configured deny rule)");
   assert.equal(agyToolLine({ step_type: "tool", state: "ACTIVE", tool_name: "read_file" }), null);
+});
+
+it("Antigravity reads a copy of the worktree without git metadata, except in develop jobs", () => {
+  const jobRoot = join(root, "agy-view", "t-1");
+  const dirs = { root: jobRoot, worktree: join(jobRoot, "worktree") };
+  mkdirSync(join(dirs.worktree, "src"), { recursive: true });
+  writeFileSync(join(dirs.worktree, ".git"), "gitdir: C:/elsewhere/.git/worktrees/t-1\n");
+  writeFileSync(join(dirs.worktree, "src", "stock.js"), "export const x = 1;\n");
+  const view = agyWorkdir({ profile: "read_only" }, dirs.worktree, dirs);
+  assert.equal(view, join(jobRoot, "view"));
+  assert.ok(existsSync(join(view, "src", "stock.js")), "the files are there");
+  assert.ok(!existsSync(join(view, ".git")), "the pointer to git metadata outside the job is not");
+  assert.ok(existsSync(join(dirs.worktree, ".git")), "the real worktree is untouched");
+  writeFileSync(join(dirs.worktree, "src", "stock.js"), "export const x = 2;\n");
+  assert.equal(readFileSync(join(agyWorkdir({ profile: "research" }, dirs.worktree, dirs), "src", "stock.js"), "utf8"), "export const x = 2;\n", "a fresh copy each attempt");
+  assert.equal(agyWorkdir({ profile: "develop" }, dirs.worktree, dirs), dirs.worktree, "edits must land in the worktree");
+  assert.equal(agyWorkdir({ profile: "read_only" }, join(jobRoot, "sandbox"), dirs), join(jobRoot, "sandbox"), "no repository, no copy");
 });
 
 it("research jobs may read the web but never edit, write or run commands", () => {

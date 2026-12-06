@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { cpSync, rmSync, writeFileSync } from "node:fs";
 import type { ExecutorId, ExecutorInfo, Job, Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
 import { runProcess, runQuick, type RunResult } from "./process.ts";
@@ -386,25 +386,43 @@ export function agyToolLine(step: unknown): string | null {
   return `tool: ${name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}${refused}`;
 }
 
+/**
+ * The folder Antigravity works in. A read-only or research job on a repository gets a plain copy of the worktree without
+ * its `.git` pointer. In a git worktree `.git` names a folder outside the job, and agy 1.5.25 treats a read there as a
+ * permission it must ask for; headless it cannot ask, so it ends with no answer at all ("no output produced"). Seen in
+ * production on 6 December 2026; neither a deny rule nor an allow rule for that path changed it. In the copy, a read of
+ * `.git/...` simply finds nothing. A develop job keeps its real worktree, because its edits must land on the branch.
+ */
+export function agyWorkdir(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "root" | "worktree">): string {
+  if (cwd !== dirs.worktree || job.profile === "develop") return cwd;
+  const view = resolveInside(dirs.root, "view");
+  rmSync(view, { recursive: true, force: true });
+  cpSync(dirs.worktree, view, { recursive: true, filter: (src) => !/[\\/]\.git$/.test(src) });
+  return view;
+}
+
 /** Antigravity CLI, headless. Uses the owner's Google sign-in (stored by Windows); no API key is passed. */
 async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]>, ctx: ExecContext): Promise<ExecResult> {
+  const cwd = agyWorkdir(ctx.job, ctx.cwd, ctx.dirs);
   const args = agyArgs(ctx.job, ctx.cwd, ctx.dirs, c.prefixArgs);
   assertNoBypass(args);
+  if (cwd !== ctx.cwd) ctx.log("Working in a read-only copy of the repository without its git metadata");
   ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Antigravity ${ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "may edit the worktree" : "read-only"}; ${ctx.job.profile === "research" ? "web search and page reading allowed; commands, browser and MCP denied" : "commands, web and MCP denied"}`);
   let text = "";
   let status = "";
   let error = "";
   // Stopped at once if agy ever starts in any mode but request-review, whatever the settings above asked for.
   let unsafe = false;
+  let autoDenied = false;
   const stop = new AbortController();
   if (ctx.signal.aborted) stop.abort();
   else ctx.signal.addEventListener("abort", () => stop.abort(), { once: true });
   const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
   const r = await runProcess({
-    command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: `${JSON.stringify({ event: "user", message: { content: ctx.job.prompt } })}\n`,
+    command: c.command, args, cwd, env: ctx.env(), stdin: `${JSON.stringify({ event: "user", message: { content: ctx.job.prompt } })}\n`,
     timeoutMs: ctx.job.limits.timeoutMs, signal: stop.signal, maxStdoutChars: 8_000_000,
     onLine: (line, stream) => {
-      if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+      if (stream === "stderr") { if (/auto-denied/i.test(line)) autoDenied = true; if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
       const event = parseLine(line);
       if (!event) return;
       if (event.event === "init") {
@@ -431,6 +449,7 @@ async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]
   if (unsafe) throw new ExecError("Antigravity did not start in request-review mode, so the run was stopped", false);
   if (r.killed || r.code !== 0) throw processFailure(r, "Antigravity");
   if (status !== "SUCCESS") throw new ExecError(`Antigravity finished with status ${status || "unknown"}${error ? `: ${clip(error, 200)}` : ""}`, false);
+  if (!text.trim() && autoDenied) throw new ExecError("Antigravity stopped without an answer: one of its tools needed a permission it cannot ask for when nobody is watching, so it was refused", false);
   if (!text.trim()) throw new ExecError("Antigravity finished without a final message", true);
   return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
 }
