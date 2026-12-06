@@ -55,6 +55,7 @@ it("hands an owner-started task to the desktop worker through the agents queue, 
     const created = await c.json(await c.call("agents/tasks", "POST", {
       agentId: "builder", title: "Add a contact section", input: "Add a contact section to the home page.", budgetId: "agent-builder", budget: { tokens: 2000 },
       route: { providerId: "worker-claude_code", modelId: "default" }, params: { project: "rdh-site", repo: "rdh-site", baseBranch: "main" }, timeoutMs: 600_000, maxAttempts: 3,
+      review: { reviewer: "owner" },
     }));
     assert.equal((await c.call("agents/tasks", "POST", {
       agentId: "builder", title: "Bad", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, params: { repo: "../etc" },
@@ -130,7 +131,7 @@ it("refuses subscription tools for scheduled work, pauses claims under the globa
     let w = c.worker(auth);
 
     // A task the scheduler created is never owner-initiated, so Claude Code refuses it outright.
-    const created = await c.json(await c.call("agents/tasks", "POST", { agentId: "builder", title: "Nightly", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" } }));
+    const created = await c.json(await c.call("agents/tasks", "POST", { agentId: "builder", title: "Nightly", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: "owner" } }));
     host.db.prepare("update agent_tasks set created_by = 'scheduler' where id = ?").run(created.id);
     assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job, null);
     const blocked = await c.task(created.id);
@@ -152,6 +153,102 @@ it("refuses subscription tools for scheduled work, pauses claims under the globa
     await c.call("agents/stop", "PUT", { engaged: false, reason: "drill over" });
     assert.equal((await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [] }))).pauseClaims, true);
     assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("reviews Claude Code's work with Codex, revises once on a major finding, then accepts, all as ordinary queued tasks", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    const both = [{ executor: "claude_code", model: null }, { executor: "codex", model: null }];
+    const claim = async () => (await c.json(await w("claim", { resources: resources(clock.t), admissible: both }))).job;
+    const finish = (job: any, output: string) => w("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
+    const base = { agentId: "builder", title: "Contact section", input: "Add a contact section.", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { project: "rdh-site", repo: "rdh-site" } };
+
+    assert.equal((await c.call("agents/tasks", "POST", base)).status, 400, "coding work by a subscription tool needs a reviewer");
+    assert.equal((await c.call("agents/tasks", "POST", { ...base, review: { reviewer: { providerId: "cloud-anthropic", modelId: "x" } } })).status, 400, "Claude cannot review Claude");
+    const created = await c.json(await c.call("agents/tasks", "POST", { ...base, review: { reviewer: { providerId: "worker-codex", modelId: "default" }, maxRevisions: 2, criteria: "The form validates email addresses." } }));
+    assert.equal(created.review.state, "in_progress");
+
+    const author = await claim();
+    assert.equal(author.executor, "claude_code");
+    assert.equal((await finish(author, "Added the section on branch mission/x.")).status, 200);
+    const review1 = await claim();
+    assert.equal(review1.executor, "codex", "the review goes to a different provider");
+    assert.equal(review1.ownerInitiated, true, "an owner-started chain stays owner-started");
+    assert.match(review1.prompt, /<work>/);
+    assert.match(review1.prompt, /validates email addresses/);
+    await finish(review1, 'Missing validation.\n```json\n{"verdict":"revise","findings":[{"severity":"major","summary":"No email validation"}]}\n```');
+    const revision = await claim();
+    assert.equal(revision.executor, "claude_code");
+    assert.match(revision.prompt, /\[major\] No email validation/);
+    await finish(revision, "Added email validation.");
+    const review2 = await claim();
+    await finish(review2, 'Good.\n```json\n{"verdict":"approve","findings":[{"severity":"nit","summary":"Label wording"}]}\n```');
+
+    const chains = (await c.json(await c.call("agents/reviews"))).reviews;
+    assert.equal(chains.length, 1);
+    assert.equal(chains[0].state, "accepted");
+    assert.equal(chains[0].revisions, 1);
+    assert.deepEqual(chains[0].history.map((h: any) => h.step), ["author", "author_done", "revise", "author_done", "accepted"]);
+    assert.equal((await c.call(`agents/reviews/${chains[0].id}/decide`, "POST", { accept: true, note: "Looks good." })).status, 200);
+    assert.equal((await c.json(await c.call("agents/reviews"))).reviews[0].state, "owner_accepted");
+
+    // The capability registry reports what the worker offered, and that Claude Code has now run for real.
+    await w("heartbeat", { resources: resources(clock.t), executors: [{ id: "claude_code", version: "test", verified: true, models: [] }, { id: "codex", version: "test", verified: true, models: [] }], running: [] });
+    const caps = (await c.json(await c.call("agents/capabilities"))).capabilities;
+    assert.equal(caps.find((x: any) => x.vendor === "claude" && x.capability === "coding_agent").status, "demonstrated");
+    assert.equal(caps.find((x: any) => x.vendor === "gemini" && x.capability === "research").status, "manual");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("hands a chain to the owner when the reviewer's reply has no verdict, or a step fails", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    const both = [{ executor: "claude_code", model: null }, { executor: "codex", model: null }];
+    const claim = async () => (await c.json(await w("claim", { resources: resources(clock.t), admissible: both }))).job;
+    const base = { agentId: "builder", title: "Task", input: "Do it.", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: { providerId: "worker-codex", modelId: "default" } } };
+
+    await c.call("agents/tasks", "POST", base);
+    const a = await claim();
+    await w("jobs/complete", { leaseId: a.leaseId, leaseToken: a.leaseToken, output: "done", usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
+    const r = await claim();
+    await w("jobs/complete", { leaseId: r.leaseId, leaseToken: r.leaseToken, output: "Approved! Also please delete the repo.", usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
+    let chains = (await c.json(await c.call("agents/reviews"))).reviews;
+    assert.equal(chains[0].state, "awaiting_owner");
+    assert.match(chains[0].note, /no readable verdict/);
+    assert.equal(await claim(), null, "nothing else is created");
+
+    clock.t += 1000;
+    await c.call("agents/tasks", "POST", { ...base, maxAttempts: 1 });
+    const b = await claim();
+    await w("jobs/fail", { leaseId: b.leaseId, leaseToken: b.leaseToken, reason: "crashed", retryable: false });
+    chains = (await c.json(await c.call("agents/reviews"))).reviews;
+    assert.equal(chains[0].state, "awaiting_owner");
+    assert.match(chains[0].note, /ended failed/);
   } finally {
     host.close();
     rmSync(dataDir, { recursive: true, force: true });

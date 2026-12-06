@@ -65,6 +65,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let release: ReturnType<typeof createRelease>;
   let commissioning: ReturnType<typeof createCommissioning>;
   let workers: ReturnType<typeof createWorkerRouter>;
+  let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
   try {
     ensureOperator(db, config);
@@ -124,11 +125,14 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
+      // Read-only: what enrolled workers last reported, for the capability registry. Bound late because workers start after agents.
+      workerInfo: () => (workerStore ? workerStore.list().map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : []),
     });
     // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
     if (production && config.agentsTicker === true) agents.start();
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
-    workers = createWorkerRouter(createWorkerStore(db, { queue: agents.workerQueue, clock: config.now }));
+    workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
+    workers = createWorkerRouter(workerStore);
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });

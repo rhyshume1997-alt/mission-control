@@ -29,6 +29,8 @@ import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
+import { createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
+import { capabilityRegistry } from "../agents/capabilities.ts";
 import { AgentsError, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
@@ -53,6 +55,8 @@ export type AgentsOptions = {
   cloudFetcher?: Fetcher;
   /** Directory of owner-placed credential files. A cloud provider's key is the file `agents.<provider id>`. */
   secretsDir?: string;
+  /** What enrolled desktop workers last reported, for the capability registry. Read-only. */
+  workerInfo?: () => { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] }[];
 };
 type Context = {
   request: Request;
@@ -87,6 +91,29 @@ class SlotTaken extends Error {}
 export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const clock = options.clock ?? Date.now;
   const store = createAgentsStore(db, clock);
+  const reviews = createReviewStore(db, clock);
+  /**
+   * The next task in a review chain: same agent, budget, limits and workspace as the root task, created as the person who
+   * started the chain, so an owner-started chain stays owner-started and a scheduled one never becomes so.
+   */
+  const spawnStep: Spawn = (chain, next) => {
+    const root = store.task(chain.rootTaskId);
+    if (!root) throw new AgentsError(409, "review_root_missing");
+    const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
+    const keepParams = executorOf(next.route.providerId) !== null ? root.params : {};
+    return store.createTask(actor, {
+      agentId: root.agentId, title: `${next.title}: ${root.title}`.slice(0, 120), input: next.input, priority: root.priority, budgetId: root.budgetId,
+      budget: root.budgetRequest, route: next.route, timeoutMs: root.timeoutMs, maxAttempts: root.maxAttempts, params: keepParams,
+    }).id;
+  };
+  /** Every completion goes through here so a review chain can take its next step in the same transaction. */
+  function completeTask(id: string, run: Parameters<typeof store.complete>[1]): string {
+    return store.transaction(() => {
+      const runId = store.complete(id, run);
+      reviews.afterComplete(id, run.output, spawnStep);
+      return runId;
+    });
+  }
   const ai = createAiStore(db, clock);
   const wf = createWorkforceStore(db, store.transaction, clock);
   // Nothing is running when the host starts: interrupted work is failed, charged and retried within its bounds.
@@ -297,7 +324,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         }
         guard();
         store.transaction(() => {
-          const runId = store.complete(t.id, { ...reply, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, profileVersion });
+          const runId = completeTask(t.id, { ...reply, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, profileVersion });
           wf.addMessage(t.agentId, "agent", reply.output, { taskId: t.id, runId });
           wf.propose(t.agentId, runId, proposedMemories(reply.output));
         });
@@ -311,7 +338,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       }
       if (adapter.kind === "workflow") {
         guard();
-        store.complete(t.id, { providerId: "workflow", modelId: "deterministic-workflow", locality: "local", tokens: 0, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "deterministic workflow: no model, no API charge, no electricity measurement", output: report!.markdown, actions: report!.report.actions, profileVersion });
+        completeTask(t.id, { providerId: "workflow", modelId: "deterministic-workflow", locality: "local", tokens: 0, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "deterministic workflow: no model, no API charge, no electricity measurement", output: report!.markdown, actions: report!.report.actions, profileVersion });
         return "succeeded";
       }
       if (adapter.kind === "ollama") {
@@ -325,7 +352,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         });
         guard();
         if (out.perf) ai.recordPerf(out.perf);
-        store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: out.localSeconds, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions, profileVersion });
+        completeTask(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "local", tokens: out.tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: out.localSeconds, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions, profileVersion });
         return "succeeded";
       }
       if (adapter.kind === "cloud_api") {
@@ -335,12 +362,12 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const fit = fitMessages(p.system, p.preamble, untrustedText(p.data, 60_000), p.closing, tokens, outCap);
         const out = await runCloud(t, fit.messages, outCap, controller.signal);
         guard();
-        store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "cloud", tokens: out.tokens, apiUsdMicro: out.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions, profileVersion });
+        completeTask(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "cloud", tokens: out.tokens, apiUsdMicro: out.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: out.costBasis, output: report ? `${report.markdown}\n\n## Model-written summary (untrusted; the cited report above is the evidence)\n${out.output}` : out.output, actions: report?.report.actions, profileVersion });
         return "succeeded";
       }
       const result = await adapter.execute(t, controller.signal, { fields: [...template.output.fields] });
       guard();
-      store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "fixture", tokens: result.tokens, apiUsdMicro: result.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: result.costBasis, output: result.output, profileVersion });
+      completeTask(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: "fixture", tokens: result.tokens, apiUsdMicro: result.apiUsdMicro, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: result.costBasis, output: result.output, profileVersion });
       return "succeeded";
     } catch (error) {
       if (!stillRunning()) return "cancelled";
@@ -460,6 +487,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     ticking = true;
     try {
       store.expire();
+      reviews.reconcile((id) => store.task(id)?.state ?? null);
       const g = store.gates();
       const created = g.schedule && !store.stopped() ? scheduleDue(null) : [];
       const ran = g.execute && !store.stopped() ? (await dispatch()).ran.length : 0;
@@ -620,7 +648,47 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         if (flow) { if (!paramSchemas[flow].safeParse(params).success) return json({ error: "invalid_params", help: workflowHelp[flow] }, 400); }
         else if (executorOf(String(route.providerId ?? "")) !== null) { if (!workerParams.safeParse(params).success) return json({ error: "invalid_params", help: "project, repo and baseBranch only" }, 400); }
         else if (typeof params !== "object" || params === null || Object.keys(params).length > 0) return json({ error: "invalid_params" }, 400);
-        return json(store.createTask(user, body), 201);
+        // Coding work by a subscription tool must name an independent reviewer (another provider, or the owner).
+        const { review: rawReview, ...taskBody } = body as Record<string, unknown>;
+        const executor = executorOf(String(route.providerId ?? ""));
+        if (rawReview === undefined && executor !== null && subscriptionExecutors.includes(executor)) return json({ error: "review_required", help: "name a reviewer from another provider, or \"owner\"" }, 400);
+        if (rawReview !== undefined && conversationOf({ params } as TaskRow) !== null) return json({ error: "invalid_review" }, 400);
+        const review: ReviewRequest | null = rawReview === undefined ? null : reviewRequest.parse(rawReview);
+        const created = store.transaction(() => {
+          const t = store.createTask(user, taskBody);
+          if (review) reviews.open(t.id, t.route, review, t.input, user.email);
+          return t;
+        });
+        return json({ ...created, review: review ? reviews.forTask(created.id) : null }, 201);
+      }
+      if (route === "reviews" && m === "GET") {
+        reviews.reconcile((id) => store.task(id)?.state ?? null);
+        return json({ reviews: reviews.list() });
+      }
+      const reviewDecide = /^reviews\/(rv-[a-z0-9]{12})\/decide$/.exec(route);
+      if (reviewDecide && m === "POST") {
+        const parsed = z.strictObject({ accept: z.boolean(), note: z.string().max(300).default("") }).parse(body);
+        reviews.decide(user, reviewDecide[1]!, parsed.accept, parsed.note);
+        return json({ ok: true });
+      }
+      if (route === "capabilities" && m === "GET") {
+        const providers = providersNow();
+        const cloudIds = ["cloud-anthropic", "cloud-openai", "cloud-gemini", "cloud-meta"];
+        const workers = options.workerInfo?.() ?? [];
+        const online = workers.filter((w) => w.online);
+        return json({
+          checkedAt: clock(),
+          capabilities: capabilityRegistry({
+            workerOnline: online.length > 0,
+            workerExecutors: online.flatMap((w) => w.executors),
+            localModels: providers.filter((p) => p.id.startsWith("local-")).flatMap((p) => p.models.map((x) => x.id)),
+            cloudBlockers: Object.fromEntries(cloudIds.map((id) => [id, cloudBlockers({
+              hostLive: options.live, cloudLive: options.cloudLive === true, provider: providers.find((p) => p.id === id), modelId: providers.find((p) => p.id === id)?.models[0]?.id ?? "",
+              keyPresent: keyPresent(id), localOnly: false, requestedUsdMicro: Number.MAX_SAFE_INTEGER, estimatedInputTokens: 1000, maxOutputTokens: 1000, capRemaining: capRemaining(),
+            }).filter((b) => !b.startsWith("the global cloud spending cap does not cover"))])),
+            succeededRoutes: store.runs().filter((r) => r.locality !== "fixture" && r.outcome === "succeeded").map((r) => ({ providerId: r.providerId, modelId: r.modelId })),
+          }),
+        });
       }
       const actionMatch = /^actions\/(ac-[a-z0-9]{1,20})$/.exec(route);
       if (actionMatch && m === "PUT") {
@@ -827,7 +895,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         : result.usage.source === "local" ? `desktop worker ${result.workerId}, ${executor}: local model on the desktop; no API charge` : `desktop worker ${result.workerId}, ${executor}: reported as API use; no price recorded here`;
       try {
         store.transaction(() => {
-          const runId = store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: local ? "local" : "cloud", tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis, output, profileVersion: wf.profile(t.agentId).version });
+          const runId = completeTask(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: local ? "local" : "cloud", tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis, output, profileVersion: wf.profile(t.agentId).version });
           const conversation = conversationOf(t);
           if (conversation !== null) {
             wf.addMessage(t.agentId, "agent", output, { taskId: t.id, runId });
