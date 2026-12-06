@@ -40,6 +40,9 @@ export function assertNoBypass(args: string[]): void {
   for (const a of args) if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
 }
 
+/** The read-only profile: look, never touch. */
+export const readOnlyClaudeTools = ["Read", "Glob", "Grep"];
+const readOnlyDenied = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task"];
 export const defaultClaudeTools = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(npm test:*)", "Bash(npm run lint:*)", "Bash(git status:*)", "Bash(git diff:*)"];
 
 const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
@@ -75,8 +78,12 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
     info: (env, cwd) => cliInfo("claude_code", c, env, cwd, []),
     async run(ctx) {
       requireOwner(ctx.job, "claude_code");
-      const tools = c.allowedTools ?? defaultClaudeTools;
+      const readOnly = ctx.job.profile === "read_only";
+      // A develop job never gets more than the worker's own list; a read-only job gets only the three reading tools.
+      const tools = readOnly ? readOnlyClaudeTools : c.allowedTools ?? defaultClaudeTools;
       const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, "--allowedTools", ...tools];
+      if (readOnly) args.push("--disallowedTools", ...readOnlyDenied);
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; tools ${tools.join(", ")}`);
       const resume = ctx.job.resume?.claudeSessionId;
       if (typeof resume === "string" && /^[A-Za-z0-9-]{8,80}$/.test(resume)) {
         args.push("--resume", resume);
@@ -85,6 +92,7 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
       assertNoBypass(args);
       let result: { text: string; isError: boolean; usage: Usage } | null = null;
       let saved = false;
+      let apiKeySource: string | null = null;
       const pending: Promise<void>[] = [];
       const r = await runProcess({
         command: c.command, args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
@@ -96,17 +104,25 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
           const sessionId = typeof event.session_id === "string" ? event.session_id : null;
           if (event.type === "system" && event.subtype === "init" && sessionId && !saved) {
             saved = true;
+            // "none" means the owner's Claude plan sign-in; anything else means an API key is being billed.
+            apiKeySource = typeof event.apiKeySource === "string" ? event.apiKeySource : null;
             pending.push(ctx.checkpoint({ claudeSessionId: sessionId }).catch(() => undefined));
-            ctx.log(`Claude Code session ${sessionId} started`);
+            ctx.log(`Claude Code session ${sessionId} started (sign-in: ${apiKeySource === "none" ? "Claude plan" : apiKeySource ?? "unknown"}; model ${typeof event.model === "string" ? clip(event.model, 60) : "unknown"})`);
           } else if (event.type === "assistant") {
             for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
               const p = obj(part);
               if (p.type === "text" && typeof p.text === "string") ctx.log(clip(p.text.replace(/\s+/g, " "), 400));
-              if (p.type === "tool_use" && typeof p.name === "string") ctx.log(`tool: ${p.name}`);
+              if (p.type === "tool_use" && typeof p.name === "string") {
+                const input = obj(p.input);
+                const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
+                ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+              }
             }
           } else if (event.type === "result") {
             const usage = obj(event.usage);
-            result = { text: typeof event.result === "string" ? event.result : "", isError: event.is_error === true, usage: { inputTokens: num(usage.input_tokens), outputTokens: num(usage.output_tokens), source: "subscription" } };
+            result = { text: typeof event.result === "string" ? event.result : "", isError: event.is_error === true, usage: { inputTokens: num(usage.input_tokens), outputTokens: num(usage.output_tokens), source: apiKeySource === null || apiKeySource === "none" ? "subscription" : "api" } };
+            const turns = num(event.num_turns);
+            ctx.log(`Claude Code finished: ${turns ?? "?"} turns, ${num(event.duration_ms) ?? "?"} ms${typeof event.total_cost_usd === "number" ? `, list-price equivalent $${event.total_cost_usd.toFixed(4)}` : ""}`);
           }
         },
       });
@@ -127,11 +143,15 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
     info: (env, cwd) => cliInfo("codex", c, env, cwd, []),
     async run(ctx) {
       requireOwner(ctx.job, "codex");
-      const args = [...c.prefixArgs, "exec", "--sandbox", "read-only", "--json"];
+      // Reviews and read-only jobs cannot write anything; a develop job may write inside its own worktree only.
+      const sandbox = ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "workspace-write" : "read-only";
+      const args = [...c.prefixArgs, "exec", "--sandbox", sandbox, "--json"];
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Codex sandbox ${sandbox}`);
       if (ctx.cwd !== ctx.dirs.worktree) args.push("--skip-git-repo-check");
       args.push("-");
       assertNoBypass(args);
       let text = "";
+      const pending: Promise<void>[] = [];
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
       const r = await runProcess({
         command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
@@ -140,7 +160,12 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
           const event = parseLine(line);
           if (!event) return;
           const item = obj(event.item);
-          if (event.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") text = item.text;
+          if (event.type === "thread.started" && typeof event.thread_id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(event.thread_id)) {
+            pending.push(ctx.checkpoint({ codexThreadId: event.thread_id }).catch(() => undefined));
+            ctx.log(`Codex session ${event.thread_id} started`);
+          } else if (event.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") text = item.text;
+          else if (event.type === "item.completed" && item.type === "command_execution") ctx.log(`codex ran: ${clip(String(item.command ?? ""), 200)} (exit ${num(item.exit_code) ?? "?"})`);
+          else if (event.type === "item.completed" && item.type === "file_change") ctx.log(`codex changed files: ${clip(JSON.stringify(item.changes ?? []), 300)}`);
           else if (event.type === "item.completed" && typeof item.type === "string") ctx.log(`codex: ${item.type}`);
           else if (event.type === "turn.completed") {
             const u = obj(event.usage);
@@ -149,6 +174,7 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
           } else if (event.type === "error" || event.type === "turn.failed") ctx.log(`codex error: ${clip(JSON.stringify(event), 300)}`);
         },
       });
+      await Promise.all(pending);
       if (r.killed || r.code !== 0) throw processFailure(r, "Codex");
       if (!text.trim()) throw new ExecError("Codex finished without a final message", true);
       return { output: clip(text, ctx.job.limits.maxOutputChars), usage };

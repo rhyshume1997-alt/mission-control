@@ -21,7 +21,7 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
-import { executorIds, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId } from "../workers/protocol.ts";
+import { executorIds, jobProfiles, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -100,7 +100,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const root = store.task(chain.rootTaskId);
     if (!root) throw new AgentsError(409, "review_root_missing");
     const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
-    const keepParams = executorOf(next.route.providerId) !== null ? root.params : {};
+    const inherited = executorOf(next.route.providerId) !== null ? root.params : {};
+    // A reviewer reads the same worktree but may never change it, whatever the work under review was allowed to do.
+    const keepParams = next.kind === "review" && "profile" in inherited ? { ...inherited, profile: "read_only" } : inherited;
     return store.createTask(actor, {
       agentId: root.agentId, title: `${next.title}: ${root.title}`.slice(0, 120), input: next.input, priority: root.priority, budgetId: root.budgetId,
       budget: root.budgetRequest, route: next.route, timeoutMs: root.timeoutMs, maxAttempts: root.maxAttempts, params: keepParams,
@@ -817,7 +819,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     project: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(),
     repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(),
     baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,80}$/).refine((b) => !b.includes("..") && !b.startsWith("/") && !b.startsWith("-")).optional(),
-  });
+    /** Read-only unless the owner asked for development, which also needs a repository (so it runs in its own worktree). */
+    profile: z.enum(jobProfiles).optional(),
+  }).refine((p) => p.profile !== "develop" || p.repo !== undefined, "development needs a repository");
 
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
@@ -864,6 +868,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       workspace: { project: params.project ?? "general", repo: params.repo ?? null, baseBranch: params.baseBranch ?? null },
       limits: { timeoutMs: Math.max(5_000, Math.min(3_600_000, t.timeoutMs)), maxOutputChars: 40_000, maxLogBytes: workerLimits.logBytesDefault },
       ownerInitiated: ownerInitiated(t),
+      // Least privilege: read-only unless the owner asked for development (reviews are forced read-only in spawnStep).
+      profile: params.profile ?? "read_only",
     };
   }
 
@@ -931,6 +937,47 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   return Object.assign(handle, {
     /** The desktop worker's view of the queue. */
     workerQueue,
+    /**
+     * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
+     * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
+     */
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "develop"; author: ExecutorId; reviewer: ExecutorId; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string } {
+      if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
+      if (store.stopped()) throw new AgentsError(409, "global_stop");
+      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile });
+      return store.transaction(() => {
+        const t = store.createTask(user, {
+          agentId: input.agentId, title: input.title, input: input.objective, budgetId: `agent-${input.agentId}`, budget: { tokens: input.budgetTokens },
+          route: { providerId: `worker-${input.author}`, modelId: "default" }, params, timeoutMs: input.timeoutMs, maxAttempts: 2,
+        });
+        const reviewId = reviews.open(t.id, t.route, { reviewer: { providerId: `worker-${input.reviewer}`, modelId: "default" }, maxRevisions: input.maxRevisions, criteria: "" }, t.input, user.email);
+        return { rootTaskId: t.id, reviewId };
+      });
+    },
+    /** One delegated chain as recorded: the review state and every step with its task, run and output. Read-only. */
+    chain(rootTaskId: string) {
+      reviews.reconcile((id) => store.task(id)?.state ?? null);
+      const review = reviews.forTask(rootTaskId);
+      if (!review || review.rootTaskId !== rootTaskId) return null;
+      const ids = [...new Set([rootTaskId, ...review.history.map((h) => h.taskId)])];
+      const steps = ids.map((id) => {
+        const task = store.task(id);
+        if (!task) return null;
+        const run = store.runs(id)[0] ?? null;
+        return { taskId: id, title: task.title, providerId: task.route.providerId, state: task.state, note: task.note, createdAt: task.createdAt, startedAt: task.startedAt, finishedAt: task.finishedAt, output: run?.output ?? null, tokens: run?.tokens ?? null, costBasis: run?.costBasis ?? null };
+      }).filter((s): s is NonNullable<typeof s> => s !== null);
+      return { review: { id: review.id, state: review.state, phase: review.phase, revisions: review.revisions, note: review.note, verdict: review.lastVerdict, history: review.history }, steps };
+    },
+    /** True while the global stop is engaged. */
+    stopped: () => store.stopped(),
+    /** Cancels whichever step of a delegated chain is running now. */
+    cancelChain(user: SessionUser, rootTaskId: string) {
+      const review = reviews.forTask(rootTaskId);
+      const current = review && review.rootTaskId === rootTaskId ? review.currentTaskId : rootTaskId;
+      const t = store.task(current);
+      if (t && (t.state === "queued" || t.state === "running")) { store.cancel(user, current); abortTask(current); }
+      reviews.reconcile((id) => store.task(id)?.state ?? null);
+    },
     /** Start the one-minute ticker. The timer is unref'd so it never keeps the process alive. */
     start() {
       if (ticker) return;

@@ -16,6 +16,8 @@ export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "cod
 /** Executors that need the desktop GPU for a local model. */
 export const gpuExecutors: readonly ExecutorId[] = ["ollama", "opencode"];
 export const workerModes = ["Dev", "Everyday", "Gaming"] as const;
+export const jobProfiles = ["read_only", "develop"] as const;
+export type JobProfile = (typeof jobProfiles)[number];
 export type WorkerMode = (typeof workerModes)[number];
 
 export const workerLimits = {
@@ -100,6 +102,11 @@ export const jobSchema = z.strictObject({
   }),
   limits: z.strictObject({ timeoutMs: z.number().int().min(5_000).max(3_600_000), maxOutputChars: z.number().int().min(100).max(workerLimits.outputChars), maxLogBytes: z.number().int().min(1024).max(16 * 1024 * 1024) }),
   ownerInitiated: z.boolean(),
+  /**
+   * What the job may do. read_only: read and search the files, nothing else. develop: also edit files and run the
+   * worker's allow-listed test commands, only inside the job's own git worktree. Never more than the worker's own config allows.
+   */
+  profile: z.enum(jobProfiles).optional(),
   /** The last checkpoint of an earlier attempt, so interrupted work can continue (for example a Claude Code session id). */
   resume: checkpointPayload.nullable(),
 });

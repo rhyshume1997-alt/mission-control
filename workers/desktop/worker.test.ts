@@ -145,6 +145,21 @@ it("runs Claude Code with a restricted environment, resumes an interrupted sessi
   }
 });
 
+it("gives a read-only job only the reading tools, whatever the worker's own list allows", async () => {
+  const job = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Look only", messages: [] }), profile: "read_only" as const };
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12, allowedTools: ["Read", "Edit", "Write", "Bash(npm test:*)"] } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done", 20_000);
+    const first = JSON.parse(readFileSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json"), "utf8")) as { args: string[] };
+    const allowed = first.args.slice(first.args.indexOf("--allowedTools") + 1, first.args.indexOf("--disallowedTools"));
+    assert.deepEqual(allowed, ["Read", "Glob", "Grep"]);
+    const denied = first.args.slice(first.args.indexOf("--disallowedTools") + 1);
+    for (const tool of ["Edit", "Write", "Bash", "WebFetch"]) assert.ok(denied.includes(tool), tool);
+  } finally {
+    await s.stop();
+  }
+});
+
 it("propagates an owner cancel: the whole process tree is killed and the task is not completed", async () => {
   const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "hang", messages: [] });
   const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });

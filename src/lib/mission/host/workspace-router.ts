@@ -4,6 +4,7 @@ import { writeAudit, type SessionUser } from "./auth.ts";
 import { AdapterError, keySavedAt, keyShape, removeKey, writeKey, type Adapter, type AdapterModel, type Turn } from "./workspace-adapters.ts";
 import { createWorkspaceStore, defaultSettings, NotFound, SecretRefused, type MessageRow, type Ref, type Settings } from "./workspace-store.ts";
 import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./workspace-missions.ts";
+import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as executionTools, type ExecutionPort } from "./workspace-executions.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { inferenceLimits } from "../ozo/policy.ts";
 import { chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
@@ -71,7 +72,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
 }
 
 export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort };
 
 /**
  * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
@@ -121,6 +122,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     return optionsCache;
   }
 
+  const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -348,7 +350,9 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
       return { tasks, runs, reviews };
     },
     activity(): { replyId: string; owner: string }[] { return [...live.entries()].map(([replyId, l]) => ({ replyId, owner: l.owner })); },
-    close() { for (const l of live.values()) l.abort.abort(); missions.close(); },
+    close() { for (const l of live.values()) l.abort.abort(); missions.close(); executions?.close(); },
+    /** Test hook: move executions on now instead of on the timer. */
+    syncExecutions() { executions?.sync(); },
     async handle(ctx: Context): Promise<Response> {
       const user = ctx.user();
       if (!user) return ctx.json({ error: "unauthorized" }, 401);
@@ -447,6 +451,19 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
           if (rid && action === "cancel" && method === "POST") { writeAudit(db, user.email, "Mission cancelled", rid); return ctx.json({ mission: missions.cancel(owner, rid) }); }
           if (rid && action === "retry" && method === "POST") return ctx.json({ mission: missions.retry(owner, rid) });
         }
+        if (area === "executions") {
+          if (!executions) return ctx.json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
+          if (!rid && method === "GET") { executions.sync(); return ctx.json({ executions: executions.list(owner, ctx.url.searchParams.get("chatId")), targets: executions.targets() }); }
+          if (!rid && method === "POST") {
+            const tool = z.enum(executionTools);
+            const input = z.strictObject({ chatId: id, objective: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: z.enum(["read_only", "develop"]).default("read_only"), author: tool.default("claude_code"), reviewer: tool.default("codex"), maxRevisions: z.number().int().min(0).max(2).default(1) }).parse(await body());
+            const execution = executions.start(user, input.chatId, input);
+            writeAudit(db, user.email, "Execution started", `${execution.id} ${input.author} reviewed by ${input.reviewer}, ${input.profile}${input.repo ? `, ${input.repo}` : ""}`);
+            return ctx.json({ execution }, 201);
+          }
+          if (rid && !action && method === "GET") { executions.sync(); return ctx.json(executions.detail(owner, rid)); }
+          if (rid && action === "cancel" && method === "POST") { writeAudit(db, user.email, "Execution stopped", rid); return ctx.json({ execution: executions.cancel(user, rid) }); }
+        }
         if (area === "artefacts") {
           if (!rid && method === "GET") return ctx.json({ artefacts: missions.artefacts.list(owner) });
           if (!rid && method === "POST") {
@@ -534,7 +551,9 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
         }
         return ctx.json({ error: "not_found" }, 404);
       } catch (error) {
-        if (error instanceof NotFound || error instanceof MissionNotFound) return ctx.json({ error: "not_found" }, 404);
+        if (error instanceof NotFound || error instanceof MissionNotFound || error instanceof ExecutionNotFound) return ctx.json({ error: "not_found" }, 404);
+        if (error instanceof ExecutionRefused) return ctx.json({ error: "refused", message: error.message }, 409);
+        if (error instanceof Error && error.constructor.name === "AgentsError") return ctx.json({ error: "refused", message: `The agents host refused it: ${error.message}` }, 409);
         if (error instanceof NoModel) return ctx.json({ error: "no_model", message: "No model is connected, so a mission cannot start. Open Connections." }, 409);
         if (error instanceof StaleVersion) return ctx.json({ error: "stale_version", message: "A newer version exists. Open the latest version and edit that." }, 409);
         if (error instanceof SecretRefused) return ctx.json({ error: "looks_secret", message: "That looks like a password or key, so it was not saved." }, 400);

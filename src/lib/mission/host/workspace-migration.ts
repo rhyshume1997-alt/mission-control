@@ -1,4 +1,5 @@
 /** The AI workspace: chats, projects, memory, spending, missions, tools and artefacts. Kept free of imports so db.ts can load it. */
+export { executionMigration } from "./workspace-execution-migration.ts";
 export const workspaceMigration = {
   name: "0018_workspace.sql",
   sql: `

@@ -148,6 +148,14 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       secretsDir,
       prices: () => anthropicPrices,
       clock: config.now,
+      executions: {
+        delegate: (user, input) => agents.delegate(user, input),
+        chain: (rootTaskId) => agents.chain(rootTaskId),
+        cancel: (user, rootTaskId) => agents.cancelChain(user, rootTaskId),
+        logs: (taskId) => workerStore?.logs(taskId, null, 2000) ?? [],
+        stopped: () => agents.stopped(),
+        targets: () => ({ agentId: config.execAgent ?? null, repos: config.execRepos ?? [] }),
+      },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable
         ? [
