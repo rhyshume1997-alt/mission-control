@@ -115,6 +115,19 @@ export function fitSourceBlock(list: SourceLine[], budget: number): string {
   return kept.join("\n\n") + (left ? `\n\n(${left} further source${left === 1 ? "" : "s"} left out to fit the model's context.)` : "");
 }
 
+/** Citations written as [S3] or grouped as [S3, S4] (models write both). */
+const CITATION = /\[(S\d+(?:\s*[,;]\s*S?\d+)*)\]/g;
+const citedNumbers = (text: string) => [...text.matchAll(CITATION)].flatMap((m) => m[1]!.split(/[,;]/).map((p) => Number(p.trim().replace(/^S/, ""))));
+/** The everyday name of a source's site, so "Hacker News" matches a news.ycombinator.com link. */
+const siteName = (url: string) => {
+  try {
+    const host = new URL(url).hostname;
+    if (host.endsWith("ycombinator.com")) return "hacker news hn y combinator";
+    if (host.endsWith("wikipedia.org")) return "wikipedia";
+    return host.replace(/^www\./, "").split(".").slice(0, -1).join(" ");
+  } catch { return ""; }
+};
+
 export type ClaimFlag = { claim: string; cites: string[]; missing: string[] };
 const COMMON = new Set("the a an and or of for to in on at by with from into your you our we how why what when this that these those is are be can will new first best top ai video videos youtube tutorial guide series idea ideas angle evidence content recommended building build using use real time open source".split(" "));
 /**
@@ -126,11 +139,11 @@ export function checkClaims(text: string, list: { n: number; title: string; url:
   const byN = new Map(list.map((s) => [s.n, s]));
   const flags: ClaimFlag[] = [];
   for (const raw of text.split("\n")) {
-    const nums = [...raw.matchAll(/\[S(\d+)\]/g)].map((m) => Number(m[1]));
+    const nums = citedNumbers(raw);
     if (!nums.length) continue;
     const cited = nums.map((n) => byN.get(n)).filter((s): s is NonNullable<typeof s> => !!s);
-    const claim = raw.replace(/\[S\d+\]/g, " ").replace(/[*_`#>|]/g, " ").replace(/^\s*(?:[-+]|\d+[.)])\s+/, "").replace(/^\s*[\w ]{1,30}:\s/, "").trim();
-    const evidence = `${cited.map((s) => `${s.title} ${s.url} ${s.excerpt}`).join(" ")} ${objective}`.toLowerCase().replace(/,(?=\d{3})/g, "");
+    const claim = raw.replace(CITATION, " ").replace(/[*_`#>|]/g, " ").replace(/^\s*(?:[-+]|\d+[.)])\s+/, "").replace(/^\s*[\w ]{1,30}:\s/, "").trim();
+    const evidence = `${cited.map((s) => `${s.title} ${s.url} ${siteName(s.url)} ${s.excerpt}`).join(" ")} ${objective}`.toLowerCase().replace(/,(?=\d{3})/g, "");
     const missing = new Set<string>();
     for (const m of claim.matchAll(/\b\d[\d,.]*\d\b|\b\d+\b/g)) {
       const n = m[0].replace(/,(?=\d{3})/g, "").replace(/\.$/, "");
@@ -150,7 +163,7 @@ const describeFlags = (flags: ClaimFlag[]) => flags.slice(0, 12).map((f) => `- "
 
 /** Citations like [S3] that do not match a gathered source. */
 export function unknownCitations(text: string, count: number): string[] {
-  return [...new Set([...text.matchAll(/\[S(\d+)\]/g)].map((m) => Number(m[1])).filter((n) => n < 1 || n > count).map((n) => `S${n}`))];
+  return [...new Set(citedNumbers(text).filter((n) => n < 1 || n > count).map((n) => `S${n}`))];
 }
 
 type MissionDeps = {

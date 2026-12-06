@@ -91,6 +91,9 @@ it("pure parts: queries, citations and team choice", () => {
   assert.equal(invented.length, 1);
   assert.deepEqual(invented[0]!.missing.sort(), ["47", "The Budget Lab at Yale"].sort());
   assert.deepEqual(checkClaims("See [S9].", src, "x")[0]!.missing, ["the cited source does not exist"]);
+  assert.deepEqual(checkClaims("- **Evidence**: A Hacker News post on GitHub tools [S1, S2].", src, "x"), [], "site names and grouped citations are understood");
+  assert.equal(checkClaims("Projects like The Budget Lab at Yale [S1, S2].", src, "x").length, 1, "grouped citations are checked");
+  assert.deepEqual(unknownCitations("a [S1, S7] b", 3), ["S7"]);
   assert.deepEqual(checkClaims("No citations here, The Budget Lab at Yale.", src, "x"), [], "uncited lines are the reviewer's job");
   const many = Array.from({ length: 40 }, (_, i) => ({ n: i + 1, title: `Source ${i + 1}`, url: `https://example.com/${i + 1}`, retrievedAt: 0, excerpt: "x".repeat(400) }));
   assert.equal(fitSourceBlock(many.slice(0, 2), 10_000).includes("x".repeat(400)), true, "short lists are untouched");
