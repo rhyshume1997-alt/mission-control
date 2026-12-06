@@ -292,7 +292,22 @@ export function ollamaExecutor(c: NonNullable<WorkerConfig["executors"]["ollama"
 
 /** A tool's own name for each profile. Neither ever approves everything; anything not allowed is refused, since nobody is there to ask. */
 const geminiMode = (job: Job, cwd: string, dirs: JobDirs) => (job.profile === "develop" && cwd === dirs.worktree ? "auto_edit" : "plan");
-const grokMode = (job: Job, cwd: string, dirs: JobDirs) => (job.profile === "develop" && cwd === dirs.worktree ? "acceptEdits" : "plan");
+/**
+ * Grok's permission mode. Tested on 6 December 2026 with Grok Build 1.0.104: in "default" a headless run refuses every edit
+ * and command that would need approval ("a headless run cannot ask for approval") but may read, so it answers. "plan"
+ * also refuses writes, but replies with a plan instead of an answer. A develop job may edit its own worktree only.
+ */
+export const grokMode = (job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">) => (job.profile === "develop" && cwd === dirs.worktree ? "acceptEdits" : "default");
+
+/** One line for the activity log from a Grok `tool_call` event, such as `tool: read src/stock.js`. Null when it has no tool. */
+export function grokToolLine(toolCall: unknown): string | null {
+  const call = obj(toolCall);
+  const key = Object.keys(call).find((k) => k.endsWith("ToolCall"));
+  if (!key) return null;
+  const args = obj(obj(call[key]).args);
+  const target = [args.path, args.file_path, args.pattern, args.command, args.query].find((v) => typeof v === "string") as string | undefined;
+  return `tool: ${key.replace(/ToolCall$/, "")}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`;
+}
 
 /** Gemini CLI, headless, in plan (read-only) mode unless a develop job runs in its own worktree. Uses the owner's Google sign-in. */
 export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"]>): Executor {
@@ -375,11 +390,16 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
                 ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
               }
             }
+          } else if (event.type === "tool_call" && event.subtype === "started") {
+            const toolLine = grokToolLine(event.tool_call);
+            if (toolLine) ctx.log(toolLine);
           } else if (event.type === "result") {
             if (typeof event.result === "string" && event.result.trim()) text = event.result;
+            // Grok reports camelCase usage (inputTokens, outputTokens); the snake_case names are kept in case that changes.
             const u = obj(event.usage);
-            usage.inputTokens = num(u.input_tokens);
-            usage.outputTokens = num(u.output_tokens);
+            usage.inputTokens = num(u.inputTokens) ?? num(u.input_tokens);
+            usage.outputTokens = num(u.outputTokens) ?? num(u.output_tokens);
+            ctx.log(`Grok finished: ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens`);
             if (event.is_error === true) ctx.log(`grok reported an error: ${clip(String(event.result ?? ""), 200)}`);
           }
         },

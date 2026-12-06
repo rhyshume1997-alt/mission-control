@@ -11,7 +11,7 @@ import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { buildExecutors } from "./executors.ts";
+import { buildExecutors, grokMode, grokToolLine } from "./executors.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -252,4 +252,14 @@ it("refuses a repository the owner has not approved for the job's project", asyn
   } finally {
     await s.stop();
   }
+});
+
+it("Grok: read-only jobs use default mode (writes refused headless), develop jobs may edit only their worktree", () => {
+  const dirs = { worktree: "/jobs/x/worktree" };
+  assert.equal(grokMode({ profile: "read_only" }, dirs.worktree, dirs), "default");
+  assert.equal(grokMode({ profile: "develop" }, dirs.worktree, dirs), "acceptEdits");
+  assert.equal(grokMode({ profile: "develop" }, "/jobs/x/sandbox", dirs), "default", "no worktree, no edits");
+  // Shape copied from a real Grok Build 1.0.104 stream (6 December 2026); the path is shortened.
+  assert.equal(grokToolLine({ readToolCall: { args: { path: "src/stock.js" } }, startedAtMs: "1" }), "tool: read src/stock.js");
+  assert.equal(grokToolLine({ startedAtMs: "1" }), null);
 });

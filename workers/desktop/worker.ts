@@ -177,7 +177,9 @@ export function createWorker(deps: WorkerDeps) {
       if (!verdict.ok) throw new ExecError(verdict.reason, verdict.defer);
       const dirs = jobDirs(deps.dataDir, job);
       const env = (extra?: Record<string, string>) => jobEnv({ tempDir: dirs.tmp, emptyHooksDir: hooksDir, extra, source: deps.baseEnv });
-      const needsRepo = job.executor === "claude_code" || job.executor === "codex";
+      // The coding CLIs work in a checkout of the repository. Gemini and Grok were missing here at first, so they started in
+      // an empty folder and could not see the code (found 6 December 2026).
+      const needsRepo = job.executor === "claude_code" || job.executor === "codex" || job.executor === "gemini" || job.executor === "grok";
       const cwd = (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
       logger.push(`Started ${job.executor}${job.model ? ` (${job.model})` : ""}, attempt ${job.attempt}`);
       const result = await executor.run({

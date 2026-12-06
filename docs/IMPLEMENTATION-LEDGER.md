@@ -500,3 +500,5 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | 2026-12-06 | Retrieval after the ranking fix | New chat `7d9646e1`, local Qwen, Recall | Cited `94c2b2e4`; correct about the unresolved 1.005 rounding |
 | 2026-12-06 | History after a restart | Dev server stopped and started | Chat `94c2b2e4` and execution `31e794f9` reloaded intact |
 | 2026-12-06 | Gemini CLI and Grok Build, live attempt | Executions `a82f2848`, `fe4e6cc9` (Gemini), `c7487323` (Grok) | Both not signed in for CLI use. Gemini sign-in is Antigravity's; not reused. Stop tested live on `fe4e6cc9` |
+| 2026-12-06 | Grok Build live, after fixes | Execution `9473a112` | Grok read the repo and answered correctly (21,216 tokens); Claude Code accepted. Writes refused in a probe |
+| 2026-12-06 | Gemini CLI personal sign-in | Owner ran `gemini.cmd` | Refused by Google: individuals must move to Antigravity. `agy` not installed |
