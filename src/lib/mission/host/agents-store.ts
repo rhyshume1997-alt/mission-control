@@ -56,6 +56,8 @@ export type TaskRow = {
   id: string; agentId: string; title: string; input: string; kind: string; priority: number; state: TaskState; note: string;
   attempt: number; maxAttempts: number; baseDelayMs: number; timeoutMs: number; runAfter: number; budgetId: string;
   budgetRequest: BudgetRequest; route: { providerId: string; modelId: string }; params: Record<string, unknown>; startedAt: number | null; finishedAt: number | null; createdAt: number; dependsOn: string[];
+  /** Who created the task: an operator email, or "scheduler" for scheduled work. */
+  createdBy: string;
 };
 
 /** The owner's global cap on cloud spending. Every cloud run reserves against it as well as its own budget. */
@@ -92,7 +94,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     state: String(r.state) as TaskState, note: String(r.state_note), attempt: Number(r.attempt), maxAttempts: Number(r.max_attempts),
     baseDelayMs: Number(r.base_delay_ms), timeoutMs: Number(r.timeout_ms), runAfter: Number(r.run_after), budgetId: String(r.budget_id),
     budgetRequest: JSON.parse(String(r.budget_request)), route: JSON.parse(String(r.route)), params: JSON.parse(String(r.params ?? "{}")),
-    startedAt: r.started_at == null ? null : Number(r.started_at), finishedAt: r.finished_at == null ? null : Number(r.finished_at), createdAt: Number(r.created_at),
+    startedAt: r.started_at == null ? null : Number(r.started_at), finishedAt: r.finished_at == null ? null : Number(r.finished_at), createdAt: Number(r.created_at), createdBy: String(r.created_by ?? ""),
     dependsOn: db.prepare("select depends_on from agent_task_deps where task_id=? order by depends_on").all(String(r.id)).map((d) => String(d.depends_on)),
   });
   const task = (id: string): TaskRow | null => {
@@ -358,12 +360,16 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       });
     },
     /** A failed or timed-out attempt settles its whole reservation (usage is unknown) then retries only within bounds. */
-    fail(id: string, outcome: "failed" | "timed_out", why: string) {
+    fail(id: string, outcome: "failed" | "timed_out", why: string, retry = true) {
       tx(() => {
         const t = requireTask(id);
         if (t.state !== "running") fail(409, "not_running");
         settle(id, "all", `${outcome}: usage unknown, counted as spent`);
-        retryOrFinish(t, outcome, untrustedText(why).slice(0, 160));
+        if (retry) retryOrFinish(t, outcome, untrustedText(why).slice(0, 160));
+        else {
+          setState(t, outcome, untrustedText(why).slice(0, 160), { finished: clock() });
+          event(t.id, "retries_exhausted", "Not retryable.");
+        }
       });
     },
     /** Time out every running task past its deadline. Safe to call repeatedly. */
@@ -387,6 +393,9 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         const out: string[] = [];
         for (const row of db.prepare("select * from agent_tasks where state='running'").all()) {
           const t = toTask(row);
+          // A desktop worker job keeps running on the desktop across a host restart. Its lease decides: the worker renews and
+          // finishes it, or the lease expires and the job goes back to the queue with its checkpoint (persistent recovery).
+          if (t.route.providerId.startsWith("worker-") && !stopped()) continue;
           settle(t.id, "all", "restart: usage unknown, counted as spent");
           if (stopped()) setState(t, "cancelled", "Cancelled during restart recovery because global stop is engaged.", { finished: clock() });
           else retryOrFinish(t, "failed", "Interrupted by a host restart.");

@@ -31,6 +31,8 @@ import { createCommissioning, noteDevice, type HardwareView } from "./commission
 import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
+import { createWorkerRouter, workerAuthPaths } from "./worker-router.ts";
+import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
@@ -42,7 +44,7 @@ import { configuredOllama } from "./ozo-provider.ts";
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -62,6 +64,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let resilience: ReturnType<typeof createResilience>;
   let release: ReturnType<typeof createRelease>;
   let commissioning: ReturnType<typeof createCommissioning>;
+  let workers: ReturnType<typeof createWorkerRouter>;
+  let workerSweep: ReturnType<typeof setInterval> | null = null;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -117,18 +121,23 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       memory: () => { const m = hardwareView().memory; return m ? { ...m, source: m.source ?? "hardware" } : null; },
       inference,
       cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
+      workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
     });
     // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
     if (production && config.agentsTicker === true) agents.start();
+    // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
+    workers = createWorkerRouter(createWorkerStore(db, { queue: agents.workerQueue, clock: config.now }));
+    workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
+    workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers };
   return {
     get db() {
       return ctx.db;
@@ -136,7 +145,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
@@ -194,6 +203,8 @@ const BACKUP_LIMIT = 32_000_000;
 function csrfOk(request: Request, path: string, config: HostConfig): boolean {
   if (request.method === "GET" || request.method === "HEAD") return true;
   if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry" || (request.method === "POST" && ["/api/v1/network/reports", "/api/v1/network/speed-admission"].includes(path))) return true;
+  // The desktop worker authenticates with its own bearer credential, never a session cookie, on exactly these paths.
+  if (request.method === "POST" && workerAuthPaths.includes(path)) return true;
   const origin = request.headers.get("origin");
   return request.headers.get(REQUEST_HEADER) === "1" &&
     (!origin || origin === (config.publicOrigin ?? new URL(request.url).origin));
@@ -286,6 +297,15 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
           return session?.role === "operator" ? session : null;
         },
         moduleEnabled: () => ctx.platform.enabled("models"),
+      });
+    }
+    if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
+      return await ctx.workers.handle({
+        request, path, json,
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" && ctx.platform.enabled("agents") ? session : null;
+        },
       });
     }
     if (path.startsWith("/api/v1/agents/")) {

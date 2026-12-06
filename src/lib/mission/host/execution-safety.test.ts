@@ -184,7 +184,7 @@ it("cancelling during evidence gathering prevents the later inference step: the 
 });
 
 // --- token budget --------------------------------------------------------------------------------------
-const row = (budget: number | undefined, input = "short"): TaskRow => ({ id: "t-x", agentId: "a", title: "T", input, kind: "research", priority: 5, state: "queued", note: "", attempt: 0, maxAttempts: 1, baseDelayMs: 1000, timeoutMs: 1000, runAfter: 0, budgetId: "main", budgetRequest: budget === undefined ? {} : { tokens: budget }, route: { providerId: "local-x", modelId: "m" }, params: {}, startedAt: null, finishedAt: null, createdAt: 0, dependsOn: [] });
+const row = (budget: number | undefined, input = "short"): TaskRow => ({ id: "t-x", agentId: "a", title: "T", input, kind: "research", priority: 5, state: "queued", note: "", attempt: 0, maxAttempts: 1, baseDelayMs: 1000, timeoutMs: 1000, runAfter: 0, budgetId: "main", budgetRequest: budget === undefined ? {} : { tokens: budget }, route: { providerId: "local-x", modelId: "m" }, params: {}, startedAt: null, finishedAt: null, createdAt: 0, dependsOn: [], createdBy: "owner@test" });
 
 it("the token plan refuses missing or too-small budgets and never allows an output floor above half the budget", () => {
   const t = templateById.get("website-audit-specialist")!;

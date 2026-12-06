@@ -1,0 +1,281 @@
+import { admit } from "../../src/lib/mission/workers/admission.ts";
+import { gpuExecutors, workerLimits, type ExecutorInfo, type Job, type Resources } from "../../src/lib/mission/workers/protocol.ts";
+import { collectArtefacts } from "./artefacts.ts";
+import { ServerError, type Client } from "./client.ts";
+import type { WorkerConfig } from "./config.ts";
+import { emptyHooksDir, jobEnv } from "./env.ts";
+import { ExecError, type Executor } from "./executors.ts";
+import type { Probe } from "./resources.ts";
+import { WorkspaceError, jobDirs, prepareWorktree } from "./workspace.ts";
+
+type StopReason = "cancelled" | "lease_lost" | "shutdown";
+type RunningJob = { job: Job; ac: AbortController; localDeadline: number; done: Promise<void> };
+
+export type WorkerDeps = {
+  config: WorkerConfig;
+  dataDir: string;
+  client: Client;
+  executors: Executor[];
+  probe: Probe;
+  heartbeatMs?: number;
+  /** The worker's own activity log (console in normal use). */
+  say?: (line: string) => void;
+  /** The environment jobs are filtered from. Defaults to the worker's own. */
+  baseEnv?: NodeJS.ProcessEnv;
+};
+
+const LEASE_MARGIN_MS = 5_000;
+
+/** Splits, trims and redacts lines, then sends them in batches. Stops for good once the lease is lost. */
+function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (why: StopReason) => void) {
+  const lease = { leaseId: job.leaseId, leaseToken: job.leaseToken };
+  let seq = 0;
+  let queue: string[] = [];
+  let bytes = 0;
+  let capped = false;
+  let lost = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let chain: Promise<void> = Promise.resolve();
+  const redact = (s: string) => secrets.reduce((acc, secret) => (secret ? acc.split(secret).join("[redacted]") : acc), s).replace(/\b(sk-[A-Za-z0-9_-]{16,})\b/g, "[redacted]");
+
+  async function send(lines: string[]) {
+    const s = seq++;
+    for (let attempt = 0; attempt < 3 && !lost; attempt++) {
+      try {
+        const r = await client.log({ ...lease, seq: s, lines });
+        if (r.cancel) onStop("cancelled");
+        return;
+      } catch (error) {
+        if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) { lost = true; onStop("lease_lost"); return; }
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+  }
+  function flush(): Promise<void> {
+    if (timer) { clearTimeout(timer); timer = null; }
+    chain = chain.then(async () => {
+      while (queue.length && !lost) {
+        const batch = queue.slice(0, workerLimits.logLinesPerBatch);
+        queue = queue.slice(batch.length);
+        await send(batch);
+      }
+      if (lost) queue = [];
+    });
+    return chain;
+  }
+  return {
+    push(line: string) {
+      if (lost || capped) return;
+      for (let i = 0; i < Math.max(1, line.length); i += workerLimits.logLineChars) {
+        const piece = redact(line.slice(i, i + workerLimits.logLineChars));
+        bytes += Buffer.byteLength(piece) + 1;
+        if (bytes > job.limits.maxLogBytes) { capped = true; queue.push("[log limit reached on the worker]"); break; }
+        queue.push(piece);
+      }
+      if (queue.length >= workerLimits.logLinesPerBatch) void flush();
+      else if (!timer) timer = setTimeout(() => void flush(), 1000);
+    },
+    flush,
+    /** Drops anything unsent and refuses further lines (the lease is gone). */
+    close() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      lost = true;
+      queue = [];
+    },
+    get lost() { return lost; },
+  };
+}
+
+export function createWorker(deps: WorkerDeps) {
+  const heartbeatMs = deps.heartbeatMs ?? workerLimits.heartbeatMs;
+  const say = deps.say ?? (() => undefined);
+  const running = new Map<string, RunningJob>();
+  let infos: ExecutorInfo[] = [];
+  let pauseClaims = false;
+  let stopped = false;
+  let lastResources: Resources | null = null;
+  let wake: (() => void) | null = null;
+  const hooksDir = emptyHooksDir(deps.dataDir);
+
+  const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+    const t = setTimeout(done, ms);
+    function done() { clearTimeout(t); signal.removeEventListener("abort", done); wake = null; resolve(); }
+    wake = done;
+    signal.addEventListener("abort", done, { once: true });
+  });
+
+  async function refreshInfo() {
+    const env = jobEnv({ tempDir: deps.dataDir, emptyHooksDir: hooksDir, source: deps.baseEnv });
+    infos = await Promise.all(deps.executors.map((e) => e.info(env, deps.dataDir)));
+    say(`Executors: ${infos.map((i) => `${i.id} ${i.verified ? (i.version ?? "ok") : "not available"}`).join(", ") || "none enabled"}`);
+  }
+
+  /** The (executor, model) pairs this desktop could start right now. Subscription CLIs are offered for owner-started jobs only; the server and the executor both check that again. */
+  function admissiblePairs(resources: Resources) {
+    const now = Date.now();
+    const runningList = [...running.values()].map((r) => ({ executor: r.job.executor }));
+    const pairs: { executor: ExecutorInfo["id"]; model: string | null }[] = [];
+    for (const info of infos) {
+      if (!info.verified) continue;
+      const models = gpuExecutors.includes(info.id) ? info.models : [null];
+      for (const model of models) {
+        if (admit({ executor: info.id, model, ownerInitiated: true, resources, running: runningList, now }).ok) pairs.push({ executor: info.id, model });
+      }
+    }
+    return pairs.slice(0, 40);
+  }
+
+  function stopJob(leaseId: string, why: StopReason) {
+    const r = running.get(leaseId);
+    if (r && !r.ac.signal.aborted) {
+      say(`Stopping ${r.job.taskId} (${why.replace("_", " ")})`);
+      r.ac.abort(why);
+    }
+  }
+
+  async function heartbeat() {
+    try {
+      const resources = await deps.probe();
+      lastResources = resources;
+      const reply = await deps.client.heartbeat({ resources, executors: infos, running: [...running.values()].map((r) => ({ leaseId: r.job.leaseId, leaseToken: r.job.leaseToken })) });
+      pauseClaims = reply.pauseClaims;
+      for (const leaseId of reply.cancel) stopJob(leaseId, "cancelled");
+      for (const leaseId of reply.lost) stopJob(leaseId, "lease_lost");
+      for (const renewal of reply.renewed) {
+        const r = running.get(renewal.leaseId);
+        if (r) r.localDeadline = Date.now() + workerLimits.leaseMs - LEASE_MARGIN_MS;
+      }
+    } catch (error) {
+      if (error instanceof ServerError && error.unauthorised) {
+        say("Mission Control refused this worker's credential. Stopping; enrol again if it was revoked by mistake.");
+        stopped = true;
+        for (const id of running.keys()) stopJob(id, "lease_lost");
+        wake?.();
+      } else say(`Heartbeat failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    // If renewals stop arriving, stop the job before its lease runs out, so nothing runs without authority.
+    for (const [id, r] of running) if (Date.now() > r.localDeadline) stopJob(id, "lease_lost");
+  }
+
+  async function execute(job: Job, ac: AbortController) {
+    const lease = { leaseId: job.leaseId, leaseToken: job.leaseToken };
+    const stop = (why: StopReason) => { if (!ac.signal.aborted) ac.abort(why); };
+    const logger = createLogBatcher(deps.client, job, [deps.config.secret ?? "", job.leaseToken], stop);
+    const publish = async (fn: () => Promise<unknown>) => {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (logger.lost) return;
+        try { await fn(); return; } catch (error) {
+          if (error instanceof ServerError) { say(`Mission Control refused the result for ${job.taskId}: ${error.code}`); return; }
+          await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+        }
+      }
+    };
+    try {
+      const executor = deps.executors.find((e) => e.id === job.executor);
+      if (!executor) throw new ExecError(`${job.executor} is not enabled on this worker`, false);
+      const verdict = lastResources ? admit({ executor: job.executor, model: job.model, ownerInitiated: job.ownerInitiated, resources: lastResources, running: [...running.values()].filter((r) => r.job.leaseId !== job.leaseId).map((r) => ({ executor: r.job.executor })), now: Date.now() }) : { ok: true as const };
+      if (!verdict.ok) throw new ExecError(verdict.reason, verdict.defer);
+      const dirs = jobDirs(deps.dataDir, job);
+      const env = (extra?: Record<string, string>) => jobEnv({ tempDir: dirs.tmp, emptyHooksDir: hooksDir, extra, source: deps.baseEnv });
+      const needsRepo = job.executor === "claude_code" || job.executor === "codex";
+      const cwd = (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
+      logger.push(`Started ${job.executor}${job.model ? ` (${job.model})` : ""}, attempt ${job.attempt}`);
+      const result = await executor.run({
+        job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line),
+        checkpoint: async (payload) => {
+          if (logger.lost || ac.signal.aborted) return;
+          try {
+            const r = await deps.client.checkpoint({ ...lease, payload });
+            if (r.cancel) stop("cancelled");
+          } catch (error) {
+            if (error instanceof ServerError && error.leaseLost) stop("lease_lost");
+          }
+        },
+      });
+      if (ac.signal.aborted) throw new ExecError("stopped", false);
+      const { artefacts, skipped } = await collectArtefacts(dirs.out);
+      for (const s of skipped) logger.push(`Not reported as an artefact: ${s}`);
+      logger.push(`Finished: ${result.output.length} characters, ${artefacts.length} artefact(s)`);
+      await logger.flush();
+      if (ac.signal.aborted) throw new ExecError("stopped", false);
+      await publish(() => deps.client.complete({ ...lease, output: result.output, usage: result.usage, artefacts }));
+      say(`Completed ${job.taskId}`);
+    } catch (error) {
+      const why = ac.signal.aborted ? (ac.signal.reason as StopReason) : null;
+      if (why === "lease_lost" || logger.lost) {
+        logger.close();
+        say(`Lease lost for ${job.taskId}; nothing more is published for it`);
+        return;
+      }
+      const message = why === "cancelled" ? "cancelled by Mission Control"
+        : why === "shutdown" ? "the worker shut down"
+        : error instanceof Error ? error.message : String(error);
+      const retryable = why === "shutdown" ? true : why === "cancelled" ? false
+        : error instanceof ExecError ? error.retryable : !(error instanceof WorkspaceError);
+      logger.push(`Failed: ${message}`);
+      await logger.flush();
+      if (logger.lost) { say(`Lease lost for ${job.taskId}; nothing more is published for it`); return; }
+      await publish(() => deps.client.fail({ ...lease, reason: message.slice(0, 300) || "failed", retryable }));
+      say(`Failed ${job.taskId}: ${message}`);
+    }
+  }
+
+  function start(job: Job) {
+    const ac = new AbortController();
+    const entry = { job, ac, localDeadline: Date.now() + workerLimits.leaseMs - LEASE_MARGIN_MS } as RunningJob;
+    running.set(job.leaseId, entry);
+    say(`Claimed ${job.taskId} attempt ${job.attempt} for ${job.executor}`);
+    entry.done = execute(job, ac).finally(() => { running.delete(job.leaseId); wake?.(); });
+  }
+
+  return {
+    heartbeat,
+    refreshInfo,
+    admissiblePairs,
+    running: () => [...running.values()].map((r) => ({ taskId: r.job.taskId, executor: r.job.executor, leaseId: r.job.leaseId })),
+    /** One claim attempt. Returns how long to wait before the next one. */
+    async claimOnce(): Promise<number> {
+      if (stopped || pauseClaims || running.size >= 2) return heartbeatMs;
+      const resources = await deps.probe();
+      lastResources = resources;
+      const pairs = admissiblePairs(resources);
+      if (!pairs.length) return heartbeatMs;
+      const reply = await deps.client.claim({ resources, admissible: pairs });
+      if (reply.job) { start(reply.job); return 1000; }
+      return Math.max(1000, reply.retryAfterMs);
+    },
+    /** Runs until the signal aborts or the credential is refused. Idle between claims; never a busy loop. */
+    async run(signal: AbortSignal): Promise<void> {
+      await refreshInfo();
+      await heartbeat();
+      let beats = 0;
+      const timer = setInterval(() => {
+        void heartbeat();
+        if (++beats % 40 === 0) void refreshInfo();
+      }, heartbeatMs);
+      let failures = 0;
+      try {
+        while (!signal.aborted && !stopped) {
+          let wait: number;
+          try {
+            wait = await this.claimOnce();
+            failures = 0;
+          } catch (error) {
+            if (error instanceof ServerError && error.unauthorised) { stopped = true; break; }
+            failures++;
+            wait = Math.min(60_000, 2000 * 2 ** failures);
+            say(`Claim failed (${error instanceof Error ? error.message : String(error)}); waiting ${Math.round(wait / 1000)} s`);
+          }
+          await sleep(wait, signal);
+        }
+      } finally {
+        clearInterval(timer);
+        for (const id of running.keys()) stopJob(id, signal.aborted ? "shutdown" : "lease_lost");
+        await Promise.all([...running.values()].map((r) => r.done));
+      }
+    },
+    /** Waits for every running job to finish (tests). */
+    idle: () => Promise.all([...running.values()].map((r) => r.done)),
+  };
+}
+export type Worker = ReturnType<typeof createWorker>;

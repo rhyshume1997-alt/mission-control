@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it } from "node:test";
+import { createMissionHost } from "./router.ts";
+import type { HostConfig } from "./config.ts";
+
+/**
+ * The desktop worker wired into the real host: enrolment, claims through the agents queue (gates, budgets, global stop),
+ * completion, the subscription rule, in-process dispatch leaving worker jobs alone, and recovery across a host restart.
+ * The worker side is played by plain HTTP calls with a test credential; no CLI or model runs.
+ */
+const T0 = Date.UTC(2026, 5, 1, 12);
+const GIB = 1024 ** 3;
+
+function boot(dataDir: string, clock: { t: number }, host: Partial<HostConfig> = {}) {
+  return createMissionHost({
+    dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-worker-test-pw", previewSession: false, sessionMs: 3_600_000,
+    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, ...host,
+  });
+}
+
+async function client(host: ReturnType<typeof createMissionHost>) {
+  const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>
+    host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
+  const cookie = (await raw("auth/login", "POST", { "x-mc-request": "1" }, { email: "operator@localhost", password: "isolated-worker-test-pw" })).headers.get("set-cookie")!.split(";")[0]!;
+  const call = (path: string, method = "GET", body?: object) => raw(path, method, { "x-mc-request": "1", cookie }, body);
+  const worker = (auth: string) => (path: string, body: object) => raw(`workers/${path}`, "POST", { authorization: auth, "content-type": "application/json" }, body);
+  const json = async (res: Response) => (await res.json()) as any;
+  const task = async (id: string) => (await json(await call("agents/state"))).tasks.find((t: any) => t.id === id);
+  return { raw, call, worker, json, task };
+}
+
+const resources = (t: number) => ({ ramFreeBytes: 20 * GIB, ramTotalBytes: 32 * GIB, vramFreeBytes: 14 * GIB, vramTotalBytes: 16 * GIB, gpuUtil: 3, mode: "Dev", at: t });
+
+it("hands an owner-started task to the desktop worker through the agents queue, and completes it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  let host = boot(dataDir, clock);
+  try {
+    let c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    assert.equal((await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" })).status, 201);
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+
+    // Enrolment: the owner makes a single-use token, the worker swaps it for its own credential.
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    assert.match(enrolled.workerId, /^wk-/);
+    assert.equal((await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Again" })).status, 401, "single use");
+    let w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    assert.equal((await c.worker(`Bearer ${enrolled.workerId}.${"x".repeat(43)}`)("heartbeat", { resources: resources(clock.t), executors: [], running: [] })).status, 401);
+
+    const created = await c.json(await c.call("agents/tasks", "POST", {
+      agentId: "builder", title: "Add a contact section", input: "Add a contact section to the home page.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-claude_code", modelId: "default" }, params: { project: "rdh-site", repo: "rdh-site", baseBranch: "main" }, timeoutMs: 600_000, maxAttempts: 3,
+    }));
+    assert.equal((await c.call("agents/tasks", "POST", {
+      agentId: "builder", title: "Bad", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, params: { repo: "../etc" },
+    })).status, 400, "workspace parameters are validated");
+
+    // In-process dispatch never runs a desktop worker job.
+    await c.call("agents/dispatch", "POST", {});
+    assert.equal((await c.task(created.id)).state, "queued");
+
+    // A worker that cannot run Claude Code right now gets nothing.
+    let claim = await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }));
+    assert.equal(claim.job, null);
+    claim = await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }));
+    const job = claim.job;
+    assert.equal(job.taskId, created.id);
+    assert.equal(job.ownerInitiated, true);
+    assert.equal(job.attempt, 1);
+    assert.deepEqual(job.workspace, { project: "rdh-site", repo: "rdh-site", baseBranch: "main" });
+    assert.match(job.prompt, /Add a contact section to the home page\./);
+    assert.equal((await c.task(created.id)).state, "running");
+
+    // A checkpoint is kept, then the Lenovo restarts. The job keeps its running state and its lease across the restart.
+    assert.equal((await w("jobs/checkpoint", { leaseId: job.leaseId, leaseToken: job.leaseToken, payload: { sessionId: "session-fixture" } })).status, 200);
+    host.close();
+    host = boot(dataDir, clock);
+    c = await client(host);
+    w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    assert.equal((await c.task(created.id)).state, "running", "a restart does not fail work still running on the desktop");
+    const beat = await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [{ leaseId: job.leaseId, leaseToken: job.leaseToken }] }));
+    assert.equal(beat.renewed.length, 1);
+
+    // The worker stops renewing (desktop asleep). The lease expires and the task goes back to the queue with its checkpoint.
+    clock.t += 120_000;
+    await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [] }));
+    const requeued = await c.task(created.id);
+    assert.equal(requeued.state, "queued");
+    clock.t += 60_000;
+    const second = (await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
+    assert.equal(second.attempt, 2);
+    assert.deepEqual(second.resume, { sessionId: "session-fixture" }, "the interrupted session resumes, so progress is not lost");
+    assert.equal((await w("jobs/log", { leaseId: job.leaseId, leaseToken: job.leaseToken, seq: 1, lines: ["late"] })).status, 409, "the old lease is fenced off");
+
+    const done = await w("jobs/complete", {
+      leaseId: second.leaseId, leaseToken: second.leaseToken, output: "Added the contact section on branch mission/" + created.id,
+      usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [{ path: "out/summary.md", sha256: "a".repeat(64), bytes: 120, mime: "text/markdown" }],
+    });
+    assert.equal(done.status, 200);
+    const finished = await c.task(created.id);
+    assert.equal(finished.state, "succeeded");
+    const run = (await c.json(await c.call("agents/state"))).runs.find((r: any) => r.taskId === created.id);
+    assert.match(run.output, /contact section/);
+    assert.match(run.output, /out\/summary\.md/);
+    assert.match(run.costBasis, /subscription allowance; no API charge/);
+    assert.equal(run.apiUsdMicro, 0);
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("refuses subscription tools for scheduled work, pauses claims under the global stop, and stays shut without the host flag", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  let host = boot(dataDir, clock);
+  try {
+    let c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const auth = `Bearer ${enrolled.workerId}.${enrolled.secret}`;
+    let w = c.worker(auth);
+
+    // A task the scheduler created is never owner-initiated, so Claude Code refuses it outright.
+    const created = await c.json(await c.call("agents/tasks", "POST", { agentId: "builder", title: "Nightly", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" } }));
+    host.db.prepare("update agent_tasks set created_by = 'scheduler' where id = ?").run(created.id);
+    assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job, null);
+    const blocked = await c.task(created.id);
+    assert.equal(blocked.state, "blocked");
+    assert.match(blocked.note, /subscription tools only run tasks the owner started/);
+
+    // Global stop: the worker is told to stop claiming.
+    await c.call("agents/tasks", "POST", { agentId: "builder", title: "Local", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-ollama", modelId: "qwen2.5-coder:14b" } });
+    assert.equal((await c.call("agents/stop", "PUT", { engaged: true, reason: "drill" })).status, 200);
+    const beat = await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [] }));
+    assert.equal(beat.pauseClaims, true);
+    assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
+
+    // Without MC_AGENTS_WORKER_LIVE nothing is handed out, whatever the gates say.
+    host.close();
+    host = boot(dataDir, clock, { agentsWorkerLive: false });
+    c = await client(host);
+    w = c.worker(auth);
+    await c.call("agents/stop", "PUT", { engaged: false, reason: "drill over" });
+    assert.equal((await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [] }))).pauseClaims, true);
+    assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

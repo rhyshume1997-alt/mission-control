@@ -1,0 +1,148 @@
+import { z } from "zod";
+
+/**
+ * The desktop worker protocol. The desktop pulls work from Mission Control over the private network; Mission Control never
+ * connects to the desktop for agent work. Every message is validated on both sides with these schemas.
+ *
+ * Authority: a worker credential only lets a worker report its resources and claim jobs that Mission Control has already
+ * authorised. Each claimed job carries a short-lived lease; every write about the job (logs, checkpoints, the result) must
+ * present that lease, and a lease that has expired, been revoked or been superseded is refused (fencing).
+ */
+
+export const executorIds = ["ollama", "opencode", "claude_code", "codex"] as const;
+export type ExecutorId = (typeof executorIds)[number];
+/** Executors that use the owner's own subscription sign-in. They only run jobs the owner started. */
+export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "codex"];
+/** Executors that need the desktop GPU for a local model. */
+export const gpuExecutors: readonly ExecutorId[] = ["ollama", "opencode"];
+export const workerModes = ["Dev", "Everyday", "Gaming"] as const;
+export type WorkerMode = (typeof workerModes)[number];
+
+export const workerLimits = {
+  promptChars: 40_000, messages: 64, messageChars: 40_000, logLinesPerBatch: 200, logLineChars: 2000, checkpointBytes: 4096,
+  outputChars: 200_000, artefacts: 50, artefactBytes: 20 * 1024 * 1024, bodyBytes: 512 * 1024, leaseMs: 90_000, heartbeatMs: 15_000,
+  enrolmentMs: 15 * 60_000, requestsPerMinute: 240, logBytesDefault: 2 * 1024 * 1024, logRowsTotal: 200_000,
+};
+
+const id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[a-z0-9]{6,40}$`));
+export const workerIdSchema = id("wk");
+export const leaseIdSchema = id("ls");
+const secretish = z.string().regex(/^[A-Za-z0-9_-]{32,128}$/);
+const nonNegative = z.number().int().min(0);
+const modelName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/);
+
+export const enrolRequest = z.strictObject({ token: secretish, name: z.string().regex(/^[A-Za-z0-9 ._-]{2,40}$/) });
+export const enrolResponse = z.strictObject({ workerId: workerIdSchema, secret: secretish });
+
+export const resourcesSchema = z.strictObject({
+  ramFreeBytes: nonNegative,
+  ramTotalBytes: nonNegative,
+  /** Null when the GPU could not be read. Unknown is never treated as free. */
+  vramFreeBytes: nonNegative.nullable(),
+  vramTotalBytes: nonNegative.nullable(),
+  gpuUtil: z.number().min(0).max(100).nullable(),
+  mode: z.enum(workerModes),
+  at: nonNegative,
+});
+export type Resources = z.infer<typeof resourcesSchema>;
+
+export const executorInfo = z.strictObject({
+  id: z.enum(executorIds),
+  /** The version the executable reported when the worker started, or null when it could not be run. */
+  version: z.string().max(80).nullable(),
+  verified: z.boolean(),
+  models: z.array(modelName).max(32),
+});
+export type ExecutorInfo = z.infer<typeof executorInfo>;
+
+const leaseAuth = { leaseId: leaseIdSchema, leaseToken: secretish };
+
+export const heartbeatRequest = z.strictObject({
+  resources: resourcesSchema,
+  executors: z.array(executorInfo).max(executorIds.length),
+  /** Leases this worker is still working on. Each is renewed only if it is still valid. */
+  running: z.array(z.strictObject(leaseAuth)).max(4),
+});
+export const heartbeatResponse = z.strictObject({
+  /** Leases to stop at once because the owner cancelled them or the global stop is on. The worker reports the stop. */
+  cancel: z.array(leaseIdSchema).max(8),
+  /** Leases that are no longer valid (expired, revoked or superseded). The worker stops and publishes nothing more. */
+  lost: z.array(leaseIdSchema).max(8),
+  renewed: z.array(z.strictObject({ leaseId: leaseIdSchema, expiresAt: nonNegative })).max(4),
+  /** The server asks the worker not to claim anything (global stop, gate closed or worker paused). */
+  pauseClaims: z.boolean(),
+});
+
+/** An (executor, model) pair the worker has checked against its own free memory right now. */
+export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), model: modelName.nullable() });
+export const claimRequest = z.strictObject({ resources: resourcesSchema, admissible: z.array(admissiblePair).max(40) });
+
+export const messageSchema = z.strictObject({ role: z.enum(["system", "user", "assistant"]), content: z.string().max(workerLimits.messageChars) });
+export const checkpointPayload = z.record(z.string(), z.unknown()).refine((v) => Buffer.byteLength(JSON.stringify(v)) <= workerLimits.checkpointBytes, "checkpoint too large");
+export const jobSchema = z.strictObject({
+  taskId: z.string().regex(/^t-[a-z0-9-]{1,40}$/),
+  attempt: z.number().int().min(1).max(10),
+  ...leaseAuth,
+  leaseExpiresAt: nonNegative,
+  executor: z.enum(executorIds),
+  model: modelName.nullable(),
+  title: z.string().max(120),
+  /** For command-line executors. */
+  prompt: z.string().max(workerLimits.promptChars),
+  /** For model executors. */
+  messages: z.array(messageSchema).max(workerLimits.messages),
+  workspace: z.strictObject({
+    /** Project scope: the job's files live under this project only. */
+    project: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/),
+    /** An owner-approved repository id from the worker's own configuration, never a path. */
+    repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable(),
+    baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,80}$/).refine((b) => !b.includes("..") && !b.startsWith("/") && !b.startsWith("-"), "invalid branch").nullable(),
+  }),
+  limits: z.strictObject({ timeoutMs: z.number().int().min(5_000).max(3_600_000), maxOutputChars: z.number().int().min(100).max(workerLimits.outputChars), maxLogBytes: z.number().int().min(1024).max(16 * 1024 * 1024) }),
+  ownerInitiated: z.boolean(),
+  /** The last checkpoint of an earlier attempt, so interrupted work can continue (for example a Claude Code session id). */
+  resume: checkpointPayload.nullable(),
+});
+export type Job = z.infer<typeof jobSchema>;
+export const claimResponse = z.strictObject({ job: jobSchema.nullable(), retryAfterMs: z.number().int().min(0).max(600_000) });
+
+export const logAppend = z.strictObject({ ...leaseAuth, seq: z.number().int().min(0).max(1_000_000), lines: z.array(z.string().max(workerLimits.logLineChars)).min(1).max(workerLimits.logLinesPerBatch) });
+export const writeResponse = z.strictObject({ ok: z.literal(true), cancel: z.boolean() });
+export const checkpointRequest = z.strictObject({ ...leaseAuth, payload: checkpointPayload });
+
+export const artefactSchema = z.strictObject({
+  path: z.string().max(200).refine((p) => safeArtefactPath(p) !== null, "unsafe artefact path"),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  bytes: z.number().int().min(0).max(workerLimits.artefactBytes),
+  mime: z.string().regex(/^[a-z]+\/[a-z0-9.+-]{1,60}$/),
+});
+export type Artefact = z.infer<typeof artefactSchema>;
+export const usageSchema = z.strictObject({ inputTokens: nonNegative.nullable(), outputTokens: nonNegative.nullable(), source: z.enum(["subscription", "local", "api"]) });
+export type Usage = z.infer<typeof usageSchema>;
+export const completeRequest = z.strictObject({ ...leaseAuth, output: z.string().max(workerLimits.outputChars), usage: usageSchema, artefacts: z.array(artefactSchema).max(workerLimits.artefacts) });
+export const failRequest = z.strictObject({ ...leaseAuth, reason: z.string().min(1).max(300), retryable: z.boolean() });
+
+/**
+ * A safe artefact path: relative, forward slashes, no `..`, no drive letter, no leading slash or dot, limited characters.
+ * Returns the normalised path or null.
+ */
+export function safeArtefactPath(path: string): string | null {
+  if (!path || path.length > 200) return null;
+  if (path.includes("\\") || path.includes("\0")) return null;
+  if (/^[A-Za-z]:/.test(path) || path.startsWith("/")) return null;
+  const parts = path.split("/");
+  for (const part of parts) {
+    if (!part || part === "." || part === ".." || part.startsWith(".")) return null;
+    if (!/^[A-Za-z0-9 _.-]{1,80}$/.test(part)) return null;
+    if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(part)) return null;
+  }
+  return parts.join("/");
+}
+
+export const mimeByExtension: Record<string, string> = {
+  txt: "text/plain", md: "text/markdown", json: "application/json", html: "text/html", css: "text/css", js: "text/javascript", ts: "text/plain",
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", svg: "image/svg+xml", pdf: "application/pdf", csv: "text/csv",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+export const mimeFor = (path: string) => mimeByExtension[path.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";

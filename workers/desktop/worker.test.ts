@@ -1,0 +1,240 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, it } from "node:test";
+import type { QueueJob } from "../../src/lib/mission/host/worker-store.ts";
+import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
+import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
+import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
+import { createClient } from "./client.ts";
+import { configSchema, type WorkerConfig } from "./config.ts";
+import { buildExecutors } from "./executors.ts";
+import { createWorker } from "./worker.ts";
+
+/**
+ * End to end against the real worker routes and store (fake task queue), with stub command-line tools and a stub Ollama.
+ * Nothing here runs a real provider CLI or model, and nothing leaves this machine.
+ */
+const root = mkdtempSync(join(tmpdir(), "mc-worker-e2e-"));
+after(() => rmSync(root, { recursive: true, force: true }));
+const GiB = 1024 ** 3;
+const probe = async (): Promise<Resources> => ({ ramFreeBytes: 24 * GiB, ramTotalBytes: 32 * GiB, vramFreeBytes: 15 * GiB, vramTotalBytes: 16 * GiB, gpuUtil: 2, mode: "Dev", at: Date.now() });
+const fakeKey = ["sk", "ant", "fake", "y".repeat(24)].join("-");
+const baseEnv = { ...process.env, ANTHROPIC_API_KEY: fakeKey, OPENAI_API_KEY: fakeKey, MC_TEST_SECRET: "should-not-pass" };
+const until = async (what: string, check: () => boolean, ms = 15_000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+/** A stand-in for the Claude Code CLI: records what it was given, prints stream-json, and fails once unless resumed. */
+const claudeStub = join(root, "claude-stub.js");
+writeFileSync(claudeStub, `
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const args = process.argv.slice(2);
+  if (args.includes("--version")) { console.log("2.0.0 (stub)"); process.exit(0); }
+  let stdin = "";
+  process.stdin.on("data", (c) => (stdin += c));
+  process.stdin.on("end", () => {
+    const resume = args.includes("--resume") ? args[args.indexOf("--resume") + 1] : null;
+    const out = args[args.indexOf("--add-dir") + 1];
+    fs.writeFileSync(path.join(process.cwd(), "received-" + (resume ? "2" : "1") + ".json"), JSON.stringify({ args, stdin, env: process.env, cwd: process.cwd() }));
+    console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sess-abcdef123456" }));
+    if (stdin.includes("crash once") && !resume) { setTimeout(() => process.exit(3), 300); return; }
+    if (stdin.includes("hang")) { const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); fs.writeFileSync(path.join(process.cwd(), "grandchild.pid"), String(c.pid)); setInterval(() => {}, 1000); return; }
+    console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Working on it" }, { type: "tool_use", name: "Edit" }] } }));
+    fs.writeFileSync(path.join(out, "summary.md"), "# Done");
+    console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "All done" + (resume ? " after resuming" : ""), session_id: "sess-abcdef123456", usage: { input_tokens: 120, output_tokens: 30 } }));
+  });
+`);
+
+/** A stand-in for Ollama on loopback: streams NDJSON, optionally forever. */
+async function stubOllama(mode: { slow: boolean }) {
+  const closed: string[] = [];
+  const server: Server = createServer((req, res) => {
+    if (req.url === "/api/version") return void res.end(JSON.stringify({ version: "0.0.0-stub" }));
+    if (req.url === "/api/tags") return void res.end(JSON.stringify({ models: [{ name: "qwen2.5-coder:14b" }] }));
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const parsed = JSON.parse(body) as { keep_alive: string; stream: boolean };
+      assert.equal(parsed.keep_alive, "5m");
+      assert.equal(parsed.stream, true);
+      res.writeHead(200, { "content-type": "application/x-ndjson" });
+      res.on("close", () => closed.push("closed"));
+      if (!mode.slow) {
+        res.write(`${JSON.stringify({ message: { content: "Hello " } })}\n`);
+        res.end(`${JSON.stringify({ message: { content: "there" }, done: true, prompt_eval_count: 9, eval_count: 2 })}\n`);
+        return;
+      }
+      const t = setInterval(() => res.write(`${JSON.stringify({ message: { content: "x".repeat(700) } })}\n`), 40);
+      res.on("close", () => clearInterval(t));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  return { endpoint: `http://127.0.0.1:${port}`, closed, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+}
+
+async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"] } = {}) {
+  const skew = options.skew ?? { ms: 0 };
+  const server = await startTestServer(jobs, { clock: () => Date.now() + skew.ms });
+  const { token } = server.store.createEnrolment("owner@example.test");
+  const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
+  const dataDir = mkdtempSync(join(root, "data-"));
+  const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: options.repos ?? {}, executors });
+  const client = createClient(server.url, enrolled);
+  const said: string[] = [];
+  const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
+  const ac = new AbortController();
+  const running = worker.run(ac.signal);
+  return {
+    server, worker, dataDir, said, skew, enrolled,
+    jobDir: (taskId: string, project = "build-ai-here") => join(dataDir, "jobs", project, taskId),
+    stop: async () => { ac.abort(); await running; await server.close(); },
+  };
+}
+
+it("runs a local model job end to end and reports usage and logs", async () => {
+  const ollama = await stubOllama({ slow: false });
+  const s = await setup([fakeJob()], { ollama: { enabled: true, endpoint: ollama.endpoint, models: ["qwen2.5-coder:14b"] } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done");
+    const t = s.server.fq.task("t-demo1")!;
+    assert.equal(t.result?.output, "Hello there");
+    assert.deepEqual(t.result?.usage, { inputTokens: 9, outputTokens: 2, source: "local" });
+    assert.equal(t.result?.workerId, s.enrolled.workerId);
+    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Started ollama")));
+    const listed = s.server.store.list()[0] as { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
+    assert.equal(listed.online, true);
+    assert.deepEqual(listed.executors.map((e) => [e.id, e.verified, e.models]), [["ollama", true, ["qwen2.5-coder:14b"]]]);
+  } finally {
+    await s.stop();
+    await ollama.close();
+  }
+});
+
+it("runs Claude Code with a restricted environment, resumes an interrupted session and reports artefacts", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Fix the header, crash once", messages: [] });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done", 20_000);
+    const t = s.server.fq.task("t-demo1")!;
+    assert.equal(t.attempt, 2, "the first attempt failed and was retried");
+    assert.equal(t.result?.output, "All done after resuming");
+    assert.deepEqual(t.result?.usage, { inputTokens: 120, outputTokens: 30, source: "subscription" });
+    assert.deepEqual(t.result?.artefacts.map((a) => a.path), ["out/summary.md"]);
+    const first = JSON.parse(readFileSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json"), "utf8")) as { args: string[]; stdin: string; env: Record<string, string> };
+    const second = JSON.parse(readFileSync(join(s.jobDir("t-demo1"), "sandbox", "received-2.json"), "utf8")) as { args: string[] };
+    assert.equal(first.stdin, "Fix the header, crash once", "the prompt goes in on stdin, not the command line");
+    assert.ok(first.args.includes("--allowedTools") && first.args.includes("Bash(npm test:*)"));
+    assert.ok(!first.args.some((a) => /dangerously|bypass/i.test(a)));
+    assert.deepEqual(second.args.slice(second.args.indexOf("--resume"), second.args.indexOf("--resume") + 2), ["--resume", "sess-abcdef123456"]);
+    for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "MC_TEST_SECRET"]) assert.equal(first.env[k], undefined, k);
+    assert.equal(first.env.GIT_CONFIG_KEY_0, "core.hooksPath");
+    assert.equal(first.env.TEMP, join(s.jobDir("t-demo1"), "tmp"));
+    assert.ok(!JSON.stringify(first.env).includes(s.enrolled.secret), "the worker secret never reaches a job");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("propagates an owner cancel: the whole process tree is killed and the task is not completed", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "hang", messages: [] });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
+  try {
+    const pidFile = join(s.jobDir("t-demo1"), "sandbox", "grandchild.pid");
+    await until("the stub to start", () => existsSync(pidFile));
+    s.server.fq.cancel("t-demo1");
+    await until("the job to stop", () => s.worker.running().length === 0);
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    let alive = true;
+    for (let i = 0; i < 50 && alive; i++) { try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 100)); } catch { alive = false; } }
+    assert.equal(alive, false, "the grandchild must be killed with the CLI");
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+    assert.ok(!s.server.fq.calls.some((c) => c.startsWith("complete")));
+  } finally {
+    await s.stop();
+  }
+});
+
+it("stops publishing as soon as the lease is lost", async () => {
+  const ollama = await stubOllama({ slow: true });
+  const skew = { ms: 0 };
+  const s = await setup([fakeJob({ limits: { timeoutMs: 600_000, maxOutputChars: 200_000, maxLogBytes: 100_000 } })], { ollama: { enabled: true, endpoint: ollama.endpoint, models: ["qwen2.5-coder:14b"] } }, { skew });
+  try {
+    await until("logs to arrive", () => s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("generated")));
+    // Mission Control's clock jumps past the lease, so every later write is refused. Taken in the same tick, so no
+    // accepted write can slip in between.
+    // The queue is paused too, so the requeued task is not claimed again as attempt 2 during the check.
+    const accepted = s.server.store.logs("t-demo1", 1).length;
+    s.server.fq.setPaused(true);
+    skew.ms = 200_000;
+    await until("the job to stop", () => s.worker.running().length === 0);
+    // A request already in flight when the loss was noticed may still arrive; give it time, then nothing more may follow.
+    await new Promise((r) => setTimeout(r, 500));
+    const settledAt = s.server.requests.length;
+    await new Promise((r) => setTimeout(r, 1500));
+    const after = s.server.requests.slice(settledAt).filter((r) => r.includes("/jobs/"));
+    assert.deepEqual(after, [], "no job writes after the lease was lost");
+    assert.equal(s.server.store.logs("t-demo1", 1).length, accepted, "nothing was accepted after the lease expired");
+    assert.equal(s.server.fq.task("t-demo1")?.attempt, 2, "the expired attempt went back to the queue as retryable");
+    assert.ok(!s.server.fq.calls.some((c) => c.startsWith("complete")));
+    assert.ok(s.said.some((l) => l.includes("Lease lost")));
+    await until("the model stream to be closed", () => ollama.closed.length > 0);
+  } finally {
+    await s.stop();
+    await ollama.close();
+  }
+});
+
+it("works in a git worktree on a new branch with repository hooks switched off", async (t) => {
+  let git: string;
+  try { git = execFileSync("git", ["--version"], { encoding: "utf8" }); } catch { t.skip("git is not installed"); return; }
+  assert.match(git, /git version/);
+  const repo = join(root, "repo");
+  mkdirSync(repo, { recursive: true });
+  const g = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.test", ...args], { encoding: "utf8" });
+  g("init", "-q", "-b", "main");
+  writeFileSync(join(repo, "README.md"), "hello");
+  g("add", "README.md");
+  g("commit", "-q", "-m", "init");
+  const marker = join(root, "hook-ran.txt").replace(/\\/g, "/");
+  writeFileSync(join(repo, ".git", "hooks", "post-checkout"), `#!/bin/sh\necho ran >> "${marker}"\n`, { mode: 0o755 });
+  // Control: without the worker's environment the hook does run, so the check below means something.
+  g("worktree", "add", "-q", join(root, "control-wt"), "-b", "control");
+  const hookWorks = existsSync(marker);
+  if (hookWorks) rmSync(marker);
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "edit", messages: [], workspace: { project: "build-ai-here", repo: "site", baseBranch: "main" } });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } }, { repos: { site: { path: repo, projects: ["build-ai-here"] } } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done", 20_000);
+    const wt = join(s.jobDir("t-demo1"), "worktree");
+    const received = JSON.parse(readFileSync(join(wt, "received-1.json"), "utf8")) as { cwd: string };
+    assert.equal(received.cwd.toLowerCase(), wt.toLowerCase());
+    assert.equal(execFileSync("git", ["-C", wt, "branch", "--show-current"], { encoding: "utf8" }).trim(), "mission/t-demo1");
+    assert.equal(execFileSync("git", ["-C", repo, "branch", "--show-current"], { encoding: "utf8" }).trim(), "main", "the main checkout is untouched");
+    if (hookWorks) assert.equal(existsSync(marker), false, "the repository's post-checkout hook must not run");
+    else t.diagnostic("hooks do not run on this machine even without the worker, so the hook check proved nothing here");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("refuses a repository the owner has not approved for the job's project", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "edit", messages: [], workspace: { project: "tolra", repo: "site", baseBranch: "main" } });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } }, { repos: { site: { path: join(root, "repo"), projects: ["build-ai-here"] } } });
+  try {
+    await until("failure", () => s.server.fq.task("t-demo1")?.state === "failed");
+    assert.match(s.server.fq.task("t-demo1")!.failures[0]!.reason, /not approved for project tolra/);
+    assert.equal(s.server.fq.task("t-demo1")!.failures[0]!.retryable, false);
+  } finally {
+    await s.stop();
+  }
+});

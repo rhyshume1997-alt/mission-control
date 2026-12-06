@@ -395,12 +395,15 @@ describe("deployment safeguards", () => {
     assert.equal(emptyWorkflowRoots, 2);
     const emptyCommissioningSeqRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'commissioning\\_events%' escape '\\' or name like 'commissioning\\_signoffs%' escape '\\' or name like 'sqlite\\_autoindex\\_commissioning\\_signoffs%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptyCommissioningSeqRoots, 4);
+    // The desktop worker (v1.6) adds 5 tables, 2 indexes and their autoindexes, inactive here.
+    const emptyWorkerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name='workers' or name like 'worker\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_worker%' escape '\\') and rootpage>0").get()?.n);
+    assert.ok(emptyWorkerRoots >= 7, String(emptyWorkerRoots));
     const schemaSpill = 3;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
       { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - schemaSpill;
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - emptyWorkerRoots - schemaSpill;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);

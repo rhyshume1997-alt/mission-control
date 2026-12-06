@@ -20,6 +20,8 @@ import { agentWatch, activityDigest } from "../agents/recommendations.ts";
 import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, proposedMemories, type ChatTurn, type Route, type WireMessage } from "../agents/workforce.ts";
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
+import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
+import { executorIds, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -45,6 +47,8 @@ export type AgentsOptions = {
   inference?: InferenceLease;
   /** Cloud model providers. Needs `live` as well; default off and forced off in preview and simulation. */
   cloudLive?: boolean;
+  /** Desktop worker jobs may be handed out (MC_AGENTS_WORKER_LIVE with MC_AGENTS_LIVE). */
+  workerLive?: boolean;
   /** Test hook only: a local double for the guarded cloud client. */
   cloudFetcher?: Fetcher;
   /** Directory of owner-placed credential files. A cloud provider's key is the file `agents.<provider id>`. */
@@ -72,7 +76,7 @@ const workflowProvider = (now: number): Provider => ({
 });
 
 /** A task runs its workflow when it is routed to the workflow provider or carries parameters. Otherwise it is free-form. */
-const usesWorkflow = (templateId: string, providerId: string, params: Record<string, unknown>) => Boolean(workflowByTemplate[templateId]) && !("conversation" in params) && (providerId === "workflow" || Object.keys(params).length > 0);
+const usesWorkflow = (templateId: string, providerId: string, params: Record<string, unknown>) => Boolean(workflowByTemplate[templateId]) && !providerId.startsWith("worker-") && !("conversation" in params) && (providerId === "workflow" || Object.keys(params).length > 0);
 const conversationOf = (t: TaskRow) => (typeof t.params.conversation === "number" && Number.isInteger(t.params.conversation) ? t.params.conversation : null);
 const fixtureRoute: Route = { providerId: "fixture", modelId: "fixture-model" };
 const sameRoute = (a: Route | null, b: Route | null) => Boolean(a && b && a.providerId === b.providerId && a.modelId === b.modelId);
@@ -131,21 +135,29 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
    * adapter and, for any real adapter, the full route against current evidence. Anything missing fails closed.
    */
   type Verdict = { ok: boolean; reason: string; defer?: boolean };
-  function checkDispatch(t: TaskRow): Verdict {
+  /** Checks shared by in-process dispatch and desktop worker claims: agent, template, profile, group, tool policy and mode. */
+  function baseCheck(t: TaskRow) {
     const agent = store.agents().find((a) => a.id === t.agentId);
-    if (!agent || agent.status !== "active") return { ok: false, reason: "agent is not active" };
+    if (!agent || agent.status !== "active") return { ok: false as const, reason: "agent is not active" };
     const template = templateById.get(agent.templateId);
-    if (!template) return { ok: false, reason: "template is missing" };
+    if (!template) return { ok: false as const, reason: "template is missing" };
     const { profile } = wf.profile(agent.id);
-    if (!profile.enabled) return { ok: false, reason: "the agent is disabled" };
-    if (wf.groupPaused(profile.groupId)) return { ok: false, reason: "the agent's group is paused", defer: true };
+    if (!profile.enabled) return { ok: false as const, reason: "the agent is disabled" };
+    if (wf.groupPaused(profile.groupId)) return { ok: false as const, reason: "the agent's group is paused", defer: true };
     for (const tool of template.tools) {
       const d = evaluate(agent.policy, { kind: "tool", tool });
-      if (d.decision !== "allow") return { ok: false, reason: `policy: ${d.rule}` };
+      if (d.decision !== "allow") return { ok: false as const, reason: `policy: ${d.rule}` };
     }
     const mode = store.controlState().mode;
-    if (!modes[mode].permitted.includes("agent_run")) return { ok: false, reason: `${modes[mode].label} mode does not permit agent runs`, defer: true };
-    if (!inWindow(localHour(), modes[mode].window)) return { ok: false, reason: `${modes[mode].label} mode only starts work in its window`, defer: true };
+    if (!modes[mode].permitted.includes("agent_run")) return { ok: false as const, reason: `${modes[mode].label} mode does not permit agent runs`, defer: true };
+    if (!inWindow(localHour(), modes[mode].window)) return { ok: false as const, reason: `${modes[mode].label} mode only starts work in its window`, defer: true };
+    return { ok: true as const, agent, template, profile, mode };
+  }
+
+  function checkDispatch(t: TaskRow): Verdict {
+    const base = baseCheck(t);
+    if (!base.ok) return base;
+    const { agent, template, profile, mode } = base;
     const verdict = routeVerdict(t, agent.templateId, template, mode, t.route);
     if (verdict.ok || verdict.defer) return verdict;
     // The fallback is tried only from the preferred route, never escalates local work to a cloud provider, and is fully rechecked.
@@ -165,6 +177,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const t: TaskRow = { ...t0, route };
     const adapter = adapterFor(t.route.providerId);
     if (!adapter) return { ok: false, reason: "no adapter exists for this provider" };
+    // Desktop worker jobs are never run in this process; they wait for the worker to claim them.
+    if (adapter.kind === "worker") return { ok: false, reason: "waiting for the desktop worker", defer: true };
     const chat = conversationOf(t) !== null;
     const flow = !chat && usesWorkflow(templateId, t.route.providerId, t.params) ? workflowByTemplate[templateId] : undefined;
     if (flow) {
@@ -604,6 +618,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const route = (body.route ?? {}) as { providerId?: string };
         const flow = agent && typeof params === "object" && usesWorkflow(agent.templateId, String(route.providerId ?? ""), params) ? workflowByTemplate[agent.templateId] : undefined;
         if (flow) { if (!paramSchemas[flow].safeParse(params).success) return json({ error: "invalid_params", help: workflowHelp[flow] }, 400); }
+        else if (executorOf(String(route.providerId ?? "")) !== null) { if (!workerParams.safeParse(params).success) return json({ error: "invalid_params", help: "project, repo and baseBranch only" }, 400); }
         else if (typeof params !== "object" || params === null || Object.keys(params).length > 0) return json({ error: "invalid_params" }, 400);
         return json(store.createTask(user, body), 201);
       }
@@ -719,7 +734,133 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       return json({ error: "internal" }, 500);
     }
   }
+  // --- Desktop worker queue (v1.6) ------------------------------------------------------------------------------------
+  /** `worker-claude_code` → `claude_code`; anything else is not a worker route. */
+  const executorOf = (providerId: string): ExecutorId | null => {
+    const id = providerId.startsWith("worker-") ? providerId.slice("worker-".length) : "";
+    return (executorIds as readonly string[]).includes(id) ? (id as ExecutorId) : null;
+  };
+  const workerModel = (modelId: string) => (modelId === "default" ? null : modelId);
+  /** Only tasks an operator created by hand. Scheduled work is never owner-initiated. */
+  const ownerInitiated = (t: TaskRow) => t.createdBy !== "" && t.createdBy !== "scheduler";
+  const workerParams = z.strictObject({
+    project: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(),
+    repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(),
+    baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,80}$/).refine((b) => !b.includes("..") && !b.startsWith("/") && !b.startsWith("-")).optional(),
+  });
+
+  function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
+    const executor = executorOf(t.route.providerId);
+    if (executor === null) return { ok: false, reason: "not a desktop worker job", defer: true };
+    if (!options.live || options.workerLive !== true) return { ok: false, reason: "desktop worker jobs are switched off on this host (MC_AGENTS_WORKER_LIVE)", defer: true };
+    const base = baseCheck(t);
+    if (!base.ok) return base;
+    const model = workerModel(t.route.modelId);
+    if (gpuExecutors.includes(executor) && model === null) return { ok: false, reason: "a local model job must name its model" };
+    // Subscription sign-ins (Claude Code, Codex) only ever run work the owner started by hand.
+    if (subscriptionExecutors.includes(executor) && !ownerInitiated(t)) return { ok: false, reason: "subscription tools only run tasks the owner started" };
+    if (conversationOf(t) === null && !workerParams.safeParse(t.params).success) return { ok: false, reason: "the task's workspace parameters are invalid" };
+    if (!filter.pairs.some((p) => p.executor === executor && p.model === model)) return { ok: false, reason: "this worker cannot run it now", defer: true };
+    // A local model on the desktop shares Ollama with Ozo: wait while anything holds the shared inference lease.
+    if (gpuExecutors.includes(executor) && lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
+    return { ok: true, reason: "" };
+  }
+
+  function jobFor(t: TaskRow): QueueJob {
+    const executor = executorOf(t.route.providerId)!;
+    const agent = store.agents().find((a) => a.id === t.agentId)!;
+    const template = templateById.get(agent.templateId)!;
+    const conversation = conversationOf(t);
+    let prompt: string;
+    let messages: WireMessage[];
+    if (conversation !== null) {
+      const { profile, version } = wf.profile(agent.id);
+      const said = wf.message(t.agentId, conversation);
+      if (!said || said.role !== "owner") throw new Error("the conversation message is missing");
+      const history: ChatTurn[] = wf.history(t.agentId, conversation).map((m) => ({ role: m.role === "owner" ? "owner" : "agent", content: m.content }));
+      const plan = planChat({ template, profile, version, memories: wf.activeMemories(t.agentId), history, message: said.content, budgetTokens: Math.max(t.budgetRequest.tokens ?? 0, 4000), contextTokens: 8192 });
+      messages = plan.ok ? plan.messages : [{ role: "user", content: said.content }];
+      prompt = said.content;
+    } else {
+      const p = promptParts(template, t);
+      messages = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
+      prompt = `${p.preamble}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
+    }
+    const params = conversation === null ? workerParams.parse(t.params) : {};
+    return {
+      taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
+      prompt: prompt.slice(0, workerLimits.promptChars),
+      messages: messages.slice(-workerLimits.messages).map((m) => ({ role: m.role, content: m.content.slice(0, workerLimits.messageChars) })),
+      workspace: { project: params.project ?? "general", repo: params.repo ?? null, baseBranch: params.baseBranch ?? null },
+      limits: { timeoutMs: Math.max(5_000, Math.min(3_600_000, t.timeoutMs)), maxOutputChars: 40_000, maxLogBytes: workerLimits.logBytesDefault },
+      ownerInitiated: ownerInitiated(t),
+    };
+  }
+
+  /** The queue the desktop worker routes use. Claims go through the same atomic claim, budgets and global stop as everything else. */
+  const workerQueue: WorkerQueue = {
+    claim(filter) {
+      const claimed = store.claim((t) => workerCheck(t, filter));
+      if (!("task" in claimed)) return null;
+      const executor = executorOf(claimed.task.route.providerId);
+      // Taken right after the claim with no await between, as for in-process local runs.
+      if (executor !== null && gpuExecutors.includes(executor)) lease?.tryAcquireAgent(claimed.task.id);
+      try {
+        return jobFor(claimed.task);
+      } catch (error) {
+        store.fail(claimed.task.id, "failed", `could not prepare the job: ${(error as Error).message}`.slice(0, 160), false);
+        lease?.release(claimed.task.id);
+        return null;
+      }
+    },
+    complete(taskId, attempt, result) {
+      lease?.release(taskId);
+      const t = store.task(taskId);
+      if (!t || t.state !== "running" || t.attempt !== attempt) return;
+      const executor = executorOf(t.route.providerId);
+      const local = executor !== null && gpuExecutors.includes(executor);
+      const tokens = result.usage.inputTokens !== null && result.usage.outputTokens !== null ? result.usage.inputTokens + result.usage.outputTokens : null;
+      const artefacts = result.artefacts.length ? `\n\n## Artefacts (on the desktop, worker ${result.workerId})\n${result.artefacts.map((a) => `- ${a.path} (${a.bytes} bytes, ${a.mime}, sha256 ${a.sha256.slice(0, 16)}…)`).join("\n")}` : "";
+      const output = untrustedText(result.output, 40_000) + artefacts;
+      const costBasis = result.usage.source === "subscription"
+        ? `desktop worker ${result.workerId}, ${executor}: the owner's subscription allowance; no API charge recorded`
+        : result.usage.source === "local" ? `desktop worker ${result.workerId}, ${executor}: local model on the desktop; no API charge` : `desktop worker ${result.workerId}, ${executor}: reported as API use; no price recorded here`;
+      try {
+        store.transaction(() => {
+          const runId = store.complete(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: local ? "local" : "cloud", tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis, output, profileVersion: wf.profile(t.agentId).version });
+          const conversation = conversationOf(t);
+          if (conversation !== null) {
+            wf.addMessage(t.agentId, "agent", output, { taskId: t.id, runId });
+            wf.propose(t.agentId, runId, proposedMemories(output));
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof AgentsError)) throw error;
+      }
+    },
+    fail(taskId, attempt, reason, retryable) {
+      lease?.release(taskId);
+      const t = store.task(taskId);
+      if (!t || t.state !== "running" || t.attempt !== attempt) return;
+      try {
+        store.fail(taskId, "failed", `desktop worker: ${reason}`, retryable);
+        if (conversationOf(t) !== null && store.task(taskId)?.state !== "queued") wf.addMessage(t.agentId, "notice", `No reply: ${untrustedText(reason).slice(0, 200)}.`, { taskId });
+      } catch (error) {
+        if (!(error instanceof AgentsError)) throw error;
+      }
+    },
+    cancelled(taskId, attempt) {
+      const t = store.task(taskId);
+      const gone = !t || t.state !== "running" || t.attempt !== attempt || store.stopped();
+      if (gone) lease?.release(taskId);
+      return gone;
+    },
+    paused: () => store.stopped() || !store.gates().execute || !options.live || options.workerLive !== true,
+  };
+
   return Object.assign(handle, {
+    /** The desktop worker's view of the queue. */
+    workerQueue,
     /** Start the one-minute ticker. The timer is unref'd so it never keeps the process alive. */
     start() {
       if (ticker) return;

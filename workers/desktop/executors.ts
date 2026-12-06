@@ -1,0 +1,275 @@
+import { writeFileSync } from "node:fs";
+import type { ExecutorId, ExecutorInfo, Job, Usage } from "../../src/lib/mission/workers/protocol.ts";
+import { resolveInside, type WorkerConfig } from "./config.ts";
+import { runProcess, runQuick, type RunResult } from "./process.ts";
+import type { JobDirs } from "./workspace.ts";
+
+/**
+ * The four ways this desktop can run a job. Command-line executors run the official CLI the owner installed and signed in
+ * to; nothing here signs in, stores a provider credential or passes an API key. Subscription CLIs (Claude Code, Codex) only
+ * run jobs the owner started. No executor is ever given a permission-bypass flag.
+ */
+export class ExecError extends Error {
+  retryable: boolean;
+  constructor(message: string, retryable: boolean) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
+
+export type ExecContext = {
+  job: Job;
+  dirs: JobDirs;
+  /** The job's working folder: its git worktree, or its sandbox folder. */
+  cwd: string;
+  env: (extra?: Record<string, string>) => Record<string, string>;
+  signal: AbortSignal;
+  log: (line: string) => void;
+  checkpoint: (payload: Record<string, unknown>) => Promise<void>;
+};
+export type ExecResult = { output: string; usage: Usage };
+export type Executor = {
+  id: ExecutorId;
+  info: (env: Record<string, string>, cwd: string) => Promise<ExecutorInfo>;
+  run: (ctx: ExecContext) => Promise<ExecResult>;
+};
+
+/** Flags that would remove a CLI's own safety checks. Refused wherever they appear, including in the owner's prefixArgs. */
+const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|full-auto|allow-dangerously-skip-permissions)$|^(bypassPermissions|danger-full-access)$/i;
+export function assertNoBypass(args: string[]): void {
+  for (const a of args) if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
+}
+
+export const defaultClaudeTools = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(npm test:*)", "Bash(npm run lint:*)", "Bash(git status:*)", "Bash(git diff:*)"];
+
+const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
+const stripAnsi = (s: string) => s.replace(ansi, "");
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+function parseLine(line: string): Record<string, unknown> | null {
+  if (!line.startsWith("{")) return null;
+  try { return obj(JSON.parse(line)); } catch { return null; }
+}
+
+function requireOwner(job: Job, id: ExecutorId) {
+  if (!job.ownerInitiated) throw new ExecError(`${id} only runs jobs the owner started`, false);
+}
+function processFailure(r: RunResult, what: string): ExecError {
+  if (r.killed === "timeout") return new ExecError(`${what} ran past its time limit`, false);
+  if (r.killed === "aborted") return new ExecError(`${what} was stopped`, false);
+  if (r.killed === "output_limit") return new ExecError(`${what} produced more output than the job allows`, false);
+  const tail = stripAnsi(r.stderr).trim().split(/\r?\n/).slice(-1)[0] ?? "";
+  return new ExecError(`${what} exited with code ${r.code}${tail ? `: ${clip(tail, 200)}` : ""}`, true);
+}
+
+async function cliInfo(id: ExecutorId, c: { command: string; prefixArgs: string[] }, env: Record<string, string>, cwd: string, models: string[]): Promise<ExecutorInfo> {
+  const version = await runQuick(c.command, [...c.prefixArgs, "--version"], cwd, env, 15_000);
+  return { id, version: version ? clip(version.split(/\r?\n/)[0] ?? "", 80) : null, verified: version !== null, models };
+}
+
+/** Claude Code in print mode, streaming JSON, with an explicit tool list. Resumes an interrupted session from the checkpoint. */
+export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["claude_code"]>): Executor {
+  return {
+    id: "claude_code",
+    info: (env, cwd) => cliInfo("claude_code", c, env, cwd, []),
+    async run(ctx) {
+      requireOwner(ctx.job, "claude_code");
+      const tools = c.allowedTools ?? defaultClaudeTools;
+      const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, "--allowedTools", ...tools];
+      const resume = ctx.job.resume?.claudeSessionId;
+      if (typeof resume === "string" && /^[A-Za-z0-9-]{8,80}$/.test(resume)) {
+        args.push("--resume", resume);
+        ctx.log(`Resuming Claude Code session ${resume}`);
+      }
+      assertNoBypass(args);
+      let result: { text: string; isError: boolean; usage: Usage } | null = null;
+      let saved = false;
+      const pending: Promise<void>[] = [];
+      const r = await runProcess({
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
+        stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onLine: (line, stream) => {
+          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          const event = parseLine(line);
+          if (!event) return;
+          const sessionId = typeof event.session_id === "string" ? event.session_id : null;
+          if (event.type === "system" && event.subtype === "init" && sessionId && !saved) {
+            saved = true;
+            pending.push(ctx.checkpoint({ claudeSessionId: sessionId }).catch(() => undefined));
+            ctx.log(`Claude Code session ${sessionId} started`);
+          } else if (event.type === "assistant") {
+            for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
+              const p = obj(part);
+              if (p.type === "text" && typeof p.text === "string") ctx.log(clip(p.text.replace(/\s+/g, " "), 400));
+              if (p.type === "tool_use" && typeof p.name === "string") ctx.log(`tool: ${p.name}`);
+            }
+          } else if (event.type === "result") {
+            const usage = obj(event.usage);
+            result = { text: typeof event.result === "string" ? event.result : "", isError: event.is_error === true, usage: { inputTokens: num(usage.input_tokens), outputTokens: num(usage.output_tokens), source: "subscription" } };
+          }
+        },
+      });
+      await Promise.all(pending);
+      if (r.killed || r.code !== 0) throw processFailure(r, "Claude Code");
+      const final = result as { text: string; isError: boolean; usage: Usage } | null;
+      if (!final) throw new ExecError("Claude Code finished without a result", true);
+      if (final.isError) throw new ExecError(`Claude Code reported an error: ${clip(final.text, 200)}`, false);
+      return { output: clip(final.text, ctx.job.limits.maxOutputChars), usage: final.usage };
+    },
+  };
+}
+
+/** Codex in a read-only sandbox, for reviews. It may read the worktree but never change it. */
+export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>): Executor {
+  return {
+    id: "codex",
+    info: (env, cwd) => cliInfo("codex", c, env, cwd, []),
+    async run(ctx) {
+      requireOwner(ctx.job, "codex");
+      const args = [...c.prefixArgs, "exec", "--sandbox", "read-only", "--json"];
+      if (ctx.cwd !== ctx.dirs.worktree) args.push("--skip-git-repo-check");
+      args.push("-");
+      assertNoBypass(args);
+      let text = "";
+      const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+      const r = await runProcess({
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onLine: (line, stream) => {
+          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          const event = parseLine(line);
+          if (!event) return;
+          const item = obj(event.item);
+          if (event.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") text = item.text;
+          else if (event.type === "item.completed" && typeof item.type === "string") ctx.log(`codex: ${item.type}`);
+          else if (event.type === "turn.completed") {
+            const u = obj(event.usage);
+            usage.inputTokens = num(u.input_tokens);
+            usage.outputTokens = num(u.output_tokens);
+          } else if (event.type === "error" || event.type === "turn.failed") ctx.log(`codex error: ${clip(JSON.stringify(event), 300)}`);
+        },
+      });
+      if (r.killed || r.code !== 0) throw processFailure(r, "Codex");
+      if (!text.trim()) throw new ExecError("Codex finished without a final message", true);
+      return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+    },
+  };
+}
+
+/** The OpenCode configuration for one job: local Ollama only, no sharing, no shell, no web, edits off unless the owner allowed them. */
+export function openCodeConfig(model: string, endpoint: string, allowEdits: boolean): Record<string, unknown> {
+  return {
+    $schema: "https://opencode.ai/config.json",
+    model: `ollama/${model}`,
+    provider: { ollama: { npm: "@ai-sdk/openai-compatible", name: "Ollama (this desktop)", options: { baseURL: `${endpoint.replace(/\/+$/, "")}/v1` }, models: { [model]: { name: model } } } },
+    permission: { edit: allowEdits ? "allow" : "deny", bash: "deny", webfetch: "deny" },
+    share: "disabled",
+    autoupdate: false,
+    mcp: {},
+  };
+}
+
+/** OpenCode against the local Ollama model, in the job's sandbox folder with a deny-by-default configuration. */
+export function openCodeExecutor(c: NonNullable<WorkerConfig["executors"]["opencode"]>, ollamaEndpoint: string): Executor {
+  return {
+    id: "opencode",
+    info: (env, cwd) => cliInfo("opencode", c, env, cwd, c.models),
+    async run(ctx) {
+      const model = ctx.job.model;
+      if (!model || !c.models.includes(model)) throw new ExecError("this model is not enabled for OpenCode on this worker", false);
+      if (ctx.job.prompt.length > 30_000) throw new ExecError("the prompt is too long to pass to OpenCode", false);
+      const configPath = resolveInside(ctx.dirs.sandbox, "opencode.json");
+      writeFileSync(configPath, JSON.stringify(openCodeConfig(model, ollamaEndpoint, c.allowEdits), null, 2));
+      const args = [...c.prefixArgs, "run", "--model", `ollama/${model}`, ctx.job.prompt];
+      assertNoBypass(args.slice(0, -1));
+      const r = await runProcess({
+        command: c.command, args, cwd: ctx.dirs.sandbox, env: ctx.env({ OPENCODE_CONFIG: configPath, OPENCODE_DISABLE_AUTOUPDATE: "1" }),
+        timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: ctx.job.limits.maxOutputChars,
+        onLine: (line, stream) => { if (stream === "stderr" && line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); },
+      });
+      if (r.killed || r.code !== 0) throw processFailure(r, "OpenCode");
+      const output = stripAnsi(r.stdout).trim();
+      if (!output) throw new ExecError("OpenCode finished without output", true);
+      return { output, usage: { inputTokens: null, outputTokens: null, source: "local" } };
+    },
+  };
+}
+
+/** Ollama on this machine: streamed /api/chat, model kept loaded for five minutes after the job. */
+export function ollamaExecutor(c: NonNullable<WorkerConfig["executors"]["ollama"]>): Executor {
+  const base = c.endpoint.replace(/\/+$/, "");
+  return {
+    id: "ollama",
+    async info() {
+      try {
+        const version = obj(await (await fetch(`${base}/api/version`, { signal: AbortSignal.timeout(5_000) })).json()).version;
+        const tags = obj(await (await fetch(`${base}/api/tags`, { signal: AbortSignal.timeout(5_000) })).json());
+        const installed = new Set(((tags.models as unknown[] | undefined) ?? []).map((m) => String(obj(m).name ?? "")));
+        return { id: "ollama", version: typeof version === "string" ? clip(version, 80) : null, verified: true, models: c.models.filter((m) => installed.has(m)) };
+      } catch {
+        return { id: "ollama", version: null, verified: false, models: [] };
+      }
+    },
+    async run(ctx) {
+      const model = ctx.job.model;
+      if (!model || !c.models.includes(model)) throw new ExecError("this model is not enabled for Ollama on this worker", false);
+      const messages = ctx.job.messages.length ? ctx.job.messages : [{ role: "user" as const, content: ctx.job.prompt }];
+      const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.job.limits.timeoutMs)]);
+      let response: Response;
+      try {
+        response = await fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages, stream: true, keep_alive: "5m" }), signal });
+      } catch (error) {
+        if (ctx.signal.aborted) throw new ExecError("Ollama was stopped", false);
+        if (signal.aborted) throw new ExecError("Ollama ran past its time limit", false);
+        throw new ExecError(`Ollama could not be reached: ${clip(String(error), 120)}`, true);
+      }
+      if (!response.ok || !response.body) throw new ExecError(`Ollama refused the request (${response.status})`, response.status >= 500);
+      let output = "";
+      let usage: Usage = { inputTokens: null, outputTokens: null, source: "local" };
+      let buffer = "";
+      let nextLog = 2000;
+      const decoder = new TextDecoder();
+      const reader = response.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+          for (const line of lines) {
+            const event = parseLine(line.trim());
+            if (!event) continue;
+            if (typeof event.error === "string") throw new ExecError(`Ollama: ${clip(event.error, 200)}`, false);
+            const piece = obj(event.message).content;
+            if (typeof piece === "string") output += piece;
+            if (output.length > ctx.job.limits.maxOutputChars) throw new ExecError("the model produced more output than the job allows", false);
+            if (output.length >= nextLog) { ctx.log(`generated ${output.length} characters`); nextLog += 2000; }
+            if (event.done === true) usage = { inputTokens: num(event.prompt_eval_count), outputTokens: num(event.eval_count), source: "local" };
+          }
+        }
+      } catch (error) {
+        if (error instanceof ExecError) throw error;
+        if (ctx.signal.aborted) throw new ExecError("Ollama was stopped", false);
+        if (signal.aborted) throw new ExecError("Ollama ran past its time limit", false);
+        throw new ExecError(`the Ollama stream broke: ${clip(String(error), 120)}`, true);
+      } finally {
+        // Closing the stream makes Ollama stop generating when the job ends early.
+        void reader.cancel().catch(() => undefined);
+      }
+      if (!output.trim()) throw new ExecError("the model returned nothing", true);
+      return { output, usage };
+    },
+  };
+}
+
+export function buildExecutors(config: WorkerConfig): Executor[] {
+  const e = config.executors;
+  const out: Executor[] = [];
+  const endpoint = e.ollama?.endpoint ?? "http://127.0.0.1:11434";
+  if (e.ollama?.enabled) out.push(ollamaExecutor(e.ollama));
+  if (e.opencode?.enabled) out.push(openCodeExecutor(e.opencode, endpoint));
+  if (e.claude_code?.enabled) out.push(claudeCodeExecutor(e.claude_code));
+  if (e.codex?.enabled) out.push(codexExecutor(e.codex));
+  return out;
+}
