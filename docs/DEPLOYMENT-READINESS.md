@@ -7,7 +7,7 @@ Prepared 6 December 2026 for the owner's decision. **Nothing here has been deplo
 | | |
 |---|---|
 | Branch | `claude/hq-transformation` (private GitHub repository and the Lenovo's own checkout). Not merged; `main` untouched |
-| Reviewed code commit | `505a724` (this report is a documentation-only commit on top) |
+| Code commit | `c67dad2` (Develop switch and Compose settings, after ChatGPT reviewed `505a724`). This line is updated in a documentation-only commit on top; the deploy script pins that final commit |
 | Running now | `d4b4cc5` on branch `claude/overnight-implementation` |
 | Review pack | [REVIEW-PACK.md](REVIEW-PACK.md) |
 | Everything asked for, with status | [ROADMAP.md](ROADMAP.md) |
