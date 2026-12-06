@@ -11,7 +11,7 @@ import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, agyWorkdir, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -286,21 +286,25 @@ it("Antigravity: commands, web and MCP are always denied; only a develop job in 
   assert.equal(agyToolLine({ step_type: "tool", state: "ACTIVE", tool_name: "read_file" }), null);
 });
 
-it("Antigravity reads a copy of the worktree without git metadata, except in develop jobs", () => {
-  const jobRoot = join(root, "agy-view", "t-1");
-  const dirs = { root: jobRoot, worktree: join(jobRoot, "worktree") };
-  mkdirSync(join(dirs.worktree, "src"), { recursive: true });
-  writeFileSync(join(dirs.worktree, ".git"), "gitdir: C:/elsewhere/.git/worktrees/t-1\n");
-  writeFileSync(join(dirs.worktree, "src", "stock.js"), "export const x = 1;\n");
-  const view = agyWorkdir({ profile: "read_only" }, dirs.worktree, dirs);
-  assert.equal(view, join(jobRoot, "view"));
-  assert.ok(existsSync(join(view, "src", "stock.js")), "the files are there");
-  assert.ok(!existsSync(join(view, ".git")), "the pointer to git metadata outside the job is not");
-  assert.ok(existsSync(join(dirs.worktree, ".git")), "the real worktree is untouched");
-  writeFileSync(join(dirs.worktree, "src", "stock.js"), "export const x = 2;\n");
-  assert.equal(readFileSync(join(agyWorkdir({ profile: "research" }, dirs.worktree, dirs), "src", "stock.js"), "utf8"), "export const x = 2;\n", "a fresh copy each attempt");
-  assert.equal(agyWorkdir({ profile: "develop" }, dirs.worktree, dirs), dirs.worktree, "edits must land in the worktree");
-  assert.equal(agyWorkdir({ profile: "read_only" }, join(jobRoot, "sandbox"), dirs), join(jobRoot, "sandbox"), "no repository, no copy");
+it("Antigravity that is refused something mid-run says so instead of failing silently", async () => {
+  // Shape copied from agy 1.5.25 in production (6 December 2026): a refused read, then SUCCESS with no answer.
+  const agyStub = join(root, "agy-stub.js");
+  writeFileSync(agyStub, `
+    if (process.argv.includes("--version")) { console.log("1.5.25"); process.exit(0); }
+    process.stdin.resume();
+    process.stdin.on("end", () => {
+      console.log(JSON.stringify({ event: "init", conversation_id: "conv-12345678", init: { permission_mode: "request-review" } }));
+      console.error('jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.');
+      console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "", usage: { input_tokens: 10, output_tokens: 5 } } }));
+    });
+  `);
+  const job = { ...fakeJob({ executor: "gemini", model: null, ownerInitiated: true, prompt: "Review the notes", messages: [] }), profile: "read_only" as const };
+  const s = await setup([job], { gemini: { enabled: true, cli: "antigravity", command: process.execPath, prefixArgs: [agyStub], maxTurns: 10 } });
+  try {
+    await until("failure", () => s.server.fq.task("t-demo1")?.state === "failed");
+    assert.match(s.server.fq.task("t-demo1")!.failures[0]!.reason, /tried something its permissions do not allow/);
+    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line.includes("auto-denied")), "the refusal is in the activity log");
+  } finally { await s.stop(); }
 });
 
 it("research jobs may read the web but never edit, write or run commands", () => {
