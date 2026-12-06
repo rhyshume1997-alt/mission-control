@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUp, BookMarked, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, History, Lock, Paperclip, Pencil, RefreshCw, Square, X } from "lucide-react";
+import { ArrowUp, BookMarked, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
@@ -40,12 +40,24 @@ export function useModels() {
 }
 
 export type SendOptions = { choice: Choice; webSearch: boolean; recall: boolean; deep: boolean; artefactIds: string[] };
+
+/** Where delegated work can go, as the server reports it. */
+export type DelegateTargets = { agentId: string | null; repos: { id: string; project: string }[]; installed: string[] };
+export type DelegateOptions = { author: string; reviewer: string; repo: string | null; profile: "read_only" | "develop" };
+const agentTools: { id: string; label: string }[] = [
+  { id: "claude_code", label: "Claude Code" },
+  { id: "codex", label: "Codex" },
+  { id: "gemini", label: "Gemini CLI" },
+  { id: "grok", label: "Grok Build" },
+];
 type ArtefactPick = { id: string; title: string; version: number };
 
 /** The message box. Enter sends, Shift+Enter adds a line. Text files can be attached; their text goes into the message. */
-export function Composer({ onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus, initialArtefact }: {
+export function Composer({ onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus, initialArtefact, delegate }: {
   onSend: (text: string, opts: SendOptions) => void; busy: boolean; onStop?: () => void; models: ModelsState; initialChoice: Choice;
   projectPicker?: React.ReactNode; placeholder?: string; autoFocus?: boolean; initialArtefact?: string;
+  /** Present when the host can hand work to the desktop agents. */
+  delegate?: { targets: DelegateTargets; onDelegate: (text: string, opts: DelegateOptions) => void };
 }) {
   const [attached, setAttached] = useState<ArtefactPick[]>([]);
   const [picking, setPicking] = useState<ArtefactPick[] | null>(null);
@@ -62,6 +74,16 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
   const [webSearch, setWebSearch] = useState(false);
   const [recall, setRecall] = useState(false);
   const [deep, setDeep] = useState(false);
+  const [agents, setAgents] = useState(false);
+  const [plan, setPlan] = useState<DelegateOptions>({ author: "claude_code", reviewer: "codex", repo: null, profile: "read_only" });
+  const installed = delegate?.targets.installed ?? [];
+  const canDelegate = !!delegate?.targets.agentId && installed.length >= 2;
+  const delegating = agents && canDelegate;
+  const planProblem = !delegating ? null
+    : plan.author === plan.reviewer ? "Choose a different tool to review the work."
+    : !installed.includes(plan.author) || !installed.includes(plan.reviewer) ? "That tool is not installed on an online desktop worker."
+    : plan.profile === "develop" && !plan.repo ? "Making changes needs a repository; the work then happens on its own branch."
+    : null;
   const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -81,6 +103,14 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
   const submit = () => {
     const content = body() || (attached.length ? "Please look at the attached artefact." : "");
     if (!content || busy) return;
+    if (delegating) {
+      if (planProblem || content.length < 10) return;
+      delegate!.onDelegate(content, plan);
+      setText("");
+      setFiles([]);
+      setAttached([]);
+      return;
+    }
     onSend(content, { choice, webSearch: webSearch && searchable, recall, deep, artefactIds: attached.map((a) => a.id) });
     setText("");
     setFiles([]);
@@ -159,18 +189,39 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
         {toggle(webSearch && searchable, setWebSearch, "Research", Globe, searchable ? "Let Claude search and read the web, with sources" : "Web research needs a connected Claude model", !searchable)}
         {toggle(recall, setRecall, "Recall", History, "Search your other conversations and artefacts for relevant context")}
         {toggle(deep, setDeep, "Deep", Brain, "Use the deep-reasoning model for this message (costs more)")}
+        {delegate && toggle(delegating, setAgents, "Agents", Users, canDelegate ? "Hand this to the coding agents on your desktop: one does the work, another reviews it, and the result comes back here" : "Needs an online desktop worker with at least two coding tools installed", !canDelegate)}
         {projectPicker}
         <span className="ml-auto text-[11px] text-subtle tabular-nums" title="The most this reply could cost; the actual cost is usually much lower.">
-          {effective ? (cloud ? (estimate !== null ? `up to ${usd(estimate)}` : "") : "local · free") : models ? "no model connected" : ""}
+          {delegating ? "your plan allowances" : effective ? (cloud ? (estimate !== null ? `up to ${usd(estimate)}` : "") : "local · free") : models ? "no model connected" : ""}
         </span>
         {busy && onStop ? (
           <button type="button" onClick={onStop} aria-label="Stop" className="inline-flex size-9 items-center justify-center rounded-full bg-fg text-bg"><Square className="size-3.5" /></button>
         ) : (
-          <button type="button" onClick={submit} disabled={busy || !(text.trim() || files.length || attached.length)} aria-label="Send" className="inline-flex size-9 items-center justify-center rounded-full bg-accent-fill text-accent-fg disabled:opacity-40"><ArrowUp className="size-4" /></button>
+          <button type="button" onClick={submit} disabled={busy || !!planProblem || !(text.trim() || files.length || attached.length)} aria-label={delegating ? "Hand to the agents" : "Send"} className="inline-flex size-9 items-center justify-center rounded-full bg-accent-fill text-accent-fg disabled:opacity-40"><ArrowUp className="size-4" /></button>
         )}
       </div>
+      {delegating && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2.5 text-xs text-muted">
+          {select("ws-agent-author", "Work by", plan.author, (v) => setPlan((p) => ({ ...p, author: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
+          {select("ws-agent-reviewer", "reviewed by", plan.reviewer, (v) => setPlan((p) => ({ ...p, reviewer: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
+          {select("ws-agent-repo", "in", plan.repo ?? "", (v) => setPlan((p) => ({ ...p, repo: v || null, profile: v ? p.profile : "read_only" })), [{ value: "", label: "No repository" }, ...delegate!.targets.repos.map((r) => ({ value: r.id, label: r.id }))])}
+          {select("ws-agent-profile", "access", plan.profile, (v) => setPlan((p) => ({ ...p, profile: v as DelegateOptions["profile"] })), [{ value: "read_only", label: "Read only" }, { value: "develop", label: "Change files on a new branch", disabled: !plan.repo }])}
+          {planProblem && <span role="status" className="w-full text-warn">{planProblem}</span>}
+        </div>
+      )}
       {note && <p role="status" className="px-4 pb-3 text-xs text-warn">{note}</p>}
     </div>
+  );
+}
+
+function select(id: string, label: string, value: string, onChange: (v: string) => void, options: { value: string; label: string; disabled?: boolean }[]) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <label htmlFor={id}>{label}</label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="h-7 rounded-full border border-border bg-surface px-2 text-xs text-fg">
+        {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}{o.disabled && o.value !== "develop" ? " (not installed)" : ""}</option>)}
+      </select>
+    </span>
   );
 }
 
@@ -187,6 +238,11 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
   const bottom = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const { projects } = useChatList();
+  const [execs, setExecs] = useState<{ executions: { id: string; replyId: string | null; state: string; author: string; reviewer: string }[]; targets: DelegateTargets } | null>(null);
+  const loadExecs = useCallback(async () => {
+    try { setExecs(await ws("GET", `executions?chatId=${encodeURIComponent(chatId)}`)); } catch { setExecs(null); }
+  }, [chatId]);
+  useEffect(() => { void loadExecs(); }, [loadExecs]);
 
   const upsert = useCallback((m: Message) => setMessages((was) => (was.some((x) => x.id === m.id) ? was.map((x) => (x.id === m.id ? { ...x, ...m } : x)) : [...was, m])), []);
 
@@ -222,6 +278,13 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
 
   const thread = useMemo(() => threadTo(messages, chat?.headId ?? null), [messages, chat?.headId]);
   const busy = thread.some((m) => m.status === "pending" || m.status === "streaming");
+  const running = execs?.executions.find((e) => e.state === "running") ?? null;
+  // Delegated work is written by the server as the agents progress, not streamed: look again every few seconds while it runs.
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => { void load(); void loadExecs(); }, 3000);
+    return () => clearInterval(t);
+  }, [running?.id, load, loadExecs]);
   useEffect(() => { if (stick.current) bottom.current?.scrollIntoView({ block: "end" }); }, [thread.length, thread[thread.length - 1]?.content.length]);
   useEffect(() => {
     const onScroll = () => { stick.current = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120; };
@@ -249,7 +312,21 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       await navigate({ to: "/missions/$missionId", params: { missionId: r.mission.id } });
     } catch (e) { setError(e instanceof ApiError ? e.message : "The mission did not start."); }
   };
-  const stop = () => { for (const m of thread) if (m.status === "pending" || m.status === "streaming") void ws("POST", `messages/${m.id}/cancel`, {}); };
+  const handOver = async (objective: string, o: DelegateOptions) => {
+    setError(null);
+    stick.current = true;
+    try {
+      await ws("POST", "executions", { chatId, objective, repo: o.repo, profile: o.profile, author: o.author, reviewer: o.reviewer });
+      await Promise.all([load(), loadExecs()]);
+      void refreshChats();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "The work was not handed over.");
+      void load();
+    }
+  };
+  const stop = () => {
+    if (running) { void ws("POST", `executions/${running.id}/cancel`, {}).then(() => Promise.all([load(), loadExecs()])); return; }
+    for (const m of thread) if (m.status === "pending" || m.status === "streaming") void ws("POST", `messages/${m.id}/cancel`, {}); };
   const switchTo = async (id: string) => {
     const head = latestLeaf(messages, id);
     const r = await ws<{ chat: Chat }>("PATCH", `chats/${chatId}`, { headId: head });
@@ -293,11 +370,19 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           </div>
         </div>
       )}
+      {running && (
+        <p className="mt-4 flex items-center gap-2 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
+          <Users className="size-4 text-accent" />
+          The agents are working on this. The result will appear here.
+          <Link to="/executions/$executionId" params={{ executionId: running.id }} className="ml-auto text-accent underline">Watch them live</Link>
+        </p>
+      )}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
         <Composer models={models} busy={busy} onStop={stop} initialChoice={chat.choice}
           initialArtefact={attach}
+          delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o) } : undefined}
           onSend={(content, o) => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) })} />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
@@ -359,7 +444,8 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
   }
 
   const writing = m.status === "pending" || m.status === "streaming";
-  const label = m.model ?? "";
+  // A delegated reply's "model" is the author and reviewer, such as claude_code+codex.
+  const label = m.adapter === "execution" ? (m.model ?? "").split("+").map((t) => agentTools.find((a) => a.id === t)?.label ?? t).join(" + ") : m.model ?? "";
   return (
     <li className="flex gap-3">
       <img src={portrait(m.character)} alt="" className="mt-0.5 size-8 shrink-0 rounded-full border border-border bg-surface-2 object-cover object-top" />
@@ -416,6 +502,22 @@ export function NewChat({ projectId: initialProject }: { projectId?: string | nu
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const connected = models ? models.models.length > 0 : true;
+  const [targets, setTargets] = useState<DelegateTargets | null>(null);
+  useEffect(() => { void ws<{ targets: DelegateTargets }>("GET", "executions").then((r) => setTargets(r.targets)).catch(() => setTargets(null)); }, []);
+
+  const handOver = async (objective: string, o: DelegateOptions) => {
+    setSending(true);
+    setError(null);
+    try {
+      const { chat } = await ws<{ chat: Chat }>("POST", "chats", { projectId, localOnly });
+      await ws("POST", "executions", { chatId: chat.id, objective, repo: o.repo, profile: o.profile, author: o.author, reviewer: o.reviewer });
+      void refreshChats();
+      await navigate({ to: "/c/$chatId", params: { chatId: chat.id } });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "The work was not handed over.");
+      setSending(false);
+    }
+  };
 
   const start = async (content: string, o: SendOptions) => {
     setSending(true);
@@ -441,6 +543,7 @@ export function NewChat({ projectId: initialProject }: { projectId?: string | nu
         </div>
       </div>
       <Composer models={models} busy={sending} initialChoice={{ kind: "auto" }} autoFocus onSend={(c, o) => void start(c, o)}
+        delegate={targets ? { targets, onDelegate: (c, o) => void handOver(c, o) } : undefined}
         projectPicker={
           <>
             <label className="sr-only" htmlFor="ws-new-project">Project</label>

@@ -36,6 +36,8 @@ import { Route as TabletRouteImport } from './routes/tablet'
 import { Route as ArtefactsIndexRouteImport } from './routes/artefacts.index'
 import { Route as ArtefactsArtefactIdRouteImport } from './routes/artefacts.$artefactId'
 import { Route as CChatIdRouteImport } from './routes/c.$chatId'
+import { Route as ExecutionsIndexRouteImport } from './routes/executions.index'
+import { Route as ExecutionsExecutionIdRouteImport } from './routes/executions.$executionId'
 import { Route as MissionsIndexRouteImport } from './routes/missions.index'
 import { Route as MissionsMissionIdRouteImport } from './routes/missions.$missionId'
 import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
@@ -175,6 +177,16 @@ const CChatIdRoute = CChatIdRouteImport.update({
   path: '/c/$chatId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ExecutionsIndexRoute = ExecutionsIndexRouteImport.update({
+  id: '/executions/',
+  path: '/executions/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExecutionsExecutionIdRoute = ExecutionsExecutionIdRouteImport.update({
+  id: '/executions/$executionId',
+  path: '/executions/$executionId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MissionsIndexRoute = MissionsIndexRouteImport.update({
   id: '/missions/',
   path: '/missions/',
@@ -218,8 +230,10 @@ export interface FileRoutesByFullPath {
   '/tablet': typeof TabletRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
+  '/executions/$executionId': typeof ExecutionsExecutionIdRoute
   '/missions/$missionId': typeof MissionsMissionIdRoute
   '/artefacts/': typeof ArtefactsIndexRoute
+  '/executions/': typeof ExecutionsIndexRoute
   '/missions/': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
@@ -250,8 +264,10 @@ export interface FileRoutesByTo {
   '/tablet': typeof TabletRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
+  '/executions/$executionId': typeof ExecutionsExecutionIdRoute
   '/missions/$missionId': typeof MissionsMissionIdRoute
   '/artefacts': typeof ArtefactsIndexRoute
+  '/executions': typeof ExecutionsIndexRoute
   '/missions': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
@@ -283,8 +299,10 @@ export interface FileRoutesById {
   '/tablet': typeof TabletRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
+  '/executions/$executionId': typeof ExecutionsExecutionIdRoute
   '/missions/$missionId': typeof MissionsMissionIdRoute
   '/artefacts/': typeof ArtefactsIndexRoute
+  '/executions/': typeof ExecutionsIndexRoute
   '/missions/': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
@@ -317,8 +335,10 @@ export interface FileRouteTypes {
     | '/tablet'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
+    | '/executions/$executionId'
     | '/missions/$missionId'
     | '/artefacts/'
+    | '/executions/'
     | '/missions/'
     | '/api/v1/$'
   fileRoutesByTo: FileRoutesByTo
@@ -349,8 +369,10 @@ export interface FileRouteTypes {
     | '/tablet'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
+    | '/executions/$executionId'
     | '/missions/$missionId'
     | '/artefacts'
+    | '/executions'
     | '/missions'
     | '/api/v1/$'
   id:
@@ -381,8 +403,10 @@ export interface FileRouteTypes {
     | '/tablet'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
+    | '/executions/$executionId'
     | '/missions/$missionId'
     | '/artefacts/'
+    | '/executions/'
     | '/missions/'
     | '/api/v1/$'
   fileRoutesById: FileRoutesById
@@ -414,8 +438,10 @@ export interface RootRouteChildren {
   TabletRoute: typeof TabletRoute
   ArtefactsArtefactIdRoute: typeof ArtefactsArtefactIdRoute
   CChatIdRoute: typeof CChatIdRoute
+  ExecutionsExecutionIdRoute: typeof ExecutionsExecutionIdRoute
   MissionsMissionIdRoute: typeof MissionsMissionIdRoute
   ArtefactsIndexRoute: typeof ArtefactsIndexRoute
+  ExecutionsIndexRoute: typeof ExecutionsIndexRoute
   MissionsIndexRoute: typeof MissionsIndexRoute
   ApiV1SplatRoute: typeof ApiV1SplatRoute
 }
@@ -611,6 +637,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CChatIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/executions/': {
+      id: '/executions/'
+      path: '/executions'
+      fullPath: '/executions/'
+      preLoaderRoute: typeof ExecutionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/executions/$executionId': {
+      id: '/executions/$executionId'
+      path: '/executions/$executionId'
+      fullPath: '/executions/$executionId'
+      preLoaderRoute: typeof ExecutionsExecutionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/missions/': {
       id: '/missions/'
       path: '/missions'
@@ -662,8 +702,10 @@ const rootRouteChildren: RootRouteChildren = {
   TabletRoute: TabletRoute,
   ArtefactsArtefactIdRoute: ArtefactsArtefactIdRoute,
   CChatIdRoute: CChatIdRoute,
+  ExecutionsExecutionIdRoute: ExecutionsExecutionIdRoute,
   MissionsMissionIdRoute: MissionsMissionIdRoute,
   ArtefactsIndexRoute: ArtefactsIndexRoute,
+  ExecutionsIndexRoute: ExecutionsIndexRoute,
   MissionsIndexRoute: MissionsIndexRoute,
   ApiV1SplatRoute: ApiV1SplatRoute,
 }

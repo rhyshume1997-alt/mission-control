@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { autoTitle, chooseRoute, costMicro, dateGroup, fitHistory, ftsQuery, latestLeaf, looksLikeTask, looksSecret, mayRetrieve, refersToEarlierWork, siblings, spendBlock, threadTo, type ModelOption, type ThreadMessage } from "./core.ts";
+import { autoTitle, bestPassage, pickSources, sameQuestion, chooseRoute, costMicro, dateGroup, fitHistory, ftsQuery, latestLeaf, looksLikeTask, looksSecret, mayRetrieve, refersToEarlierWork, siblings, spendBlock, threadTo, type ModelOption, type ThreadMessage } from "./core.ts";
 
 const m = (id: string, parentId: string | null, role: "user" | "assistant", at: number): ThreadMessage => ({ id, parentId, role, content: id, status: "complete", createdAt: at });
 
@@ -72,4 +72,27 @@ it("plain signals: task-like requests, references to earlier work, secrets, date
   assert.equal(dateGroup(now - 3_600_000, now), "Today");
   assert.equal(dateGroup(now - 86_400_000, now), "Yesterday");
   assert.equal(dateGroup(now - 40 * 86_400_000, now), "Older");
+});
+
+it("retrieval takes the passage of a long text that matches the question, not just its start", () => {
+  const long = ["Intro about stock helpers.", "x ".repeat(900), "Codex objected that totalValue returns a string and the rounding of 1.005 is wrong.", "y ".repeat(900)].join("\n\n");
+  const p = bestPassage(long, "What did Codex object to about totalValue?", 300);
+  assert.match(p, /^…Codex objected that totalValue/);
+  assert.equal(bestPassage("short text", "anything", 300), "short text");
+  assert.equal(bestPassage(long, "?", 50), long.slice(0, 50), "no usable words: the start");
+});
+
+it("retrieval skips earlier askings of the same question and their answers, and keeps one passage per chat", () => {
+  const asked = "Earlier, Codex reviewed Claude Code's report on the exec-test repository. What did Codex object to about totalValue?";
+  assert.ok(sameQuestion(asked, "Earlier Codex reviewed Claude Code's report on the exec-test repository: what did Codex object to about totalValue?"));
+  assert.ok(!sameQuestion(asked, "Inspect the exec-test repository and write a report"));
+  // Fixture hits in keyword-search order (bm25: more negative is stronger). Shaped like the real ranking seen on 6 December 2026.
+  const hits = [
+    { id: "echo-question", chatId: "c2", rank: -29, text: asked, question: null },
+    { id: "echo-answer", chatId: "c2", rank: -26, text: "FIXTURE: an earlier, wrong answer", question: asked },
+    { id: "original", chatId: "c1", rank: -9.6, text: "FIXTURE: the delegated run's findings", question: "Inspect the exec-test repository" },
+    { id: "original-request", chatId: "c1", rank: -6.6, text: "Inspect the exec-test repository", question: null },
+    { id: "weak", chatId: "c3", rank: -2, text: "FIXTURE: barely related", question: null },
+  ];
+  assert.deepEqual(pickSources(hits, asked, { limit: 6, relative: 0.5 }).map((h) => h.id), ["original"]);
 });

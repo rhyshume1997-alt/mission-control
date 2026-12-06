@@ -10,6 +10,8 @@ export const allowedEnv = [
   "SystemRoot", "SYSTEMROOT", "SystemDrive", "SYSTEMDRIVE", "WINDIR", "windir", "ComSpec", "COMSPEC", "PATHEXT", "PATH", "Path",
   "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "USERNAME", "USER", "LOGNAME",
   "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "LANG", "LC_ALL", "TZ", "SHELL",
+  // System folder locations, not secrets. nvidia-smi cannot load NVML without ProgramFiles (found 6 December 2026).
+  "ProgramFiles", "ProgramW6432",
 ] as const;
 
 /** Never passed, even if an executor's extra environment asks for it. Their presence would switch a CLI to API billing. */

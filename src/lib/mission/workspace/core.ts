@@ -86,6 +86,59 @@ export function ftsQuery(text: string, max = 12): string | null {
   return words.slice(0, max).map((w) => `"${w.replace(/"/g, "")}"`).join(" OR ");
 }
 
+/**
+ * The part of a long text that best matches a question, for retrieval: the window of `size` characters holding the most
+ * question words (whole paragraphs where possible). Short texts come back whole. The start is kept as a tie-breaker.
+ */
+export function bestPassage(text: string, question: string, size: number): string {
+  if (text.length <= size) return text;
+  const words = (ftsQuery(question, 20) ?? "").split(" OR ").map((w) => w.replace(/"/g, "")).filter(Boolean);
+  if (!words.length) return text.slice(0, size);
+  const lower = text.toLowerCase();
+  const starts = [0, ...[...text.matchAll(/\n\s*\n/g)].map((m) => m.index! + m[0].length)];
+  let best = { at: 0, score: -1 };
+  for (const at of starts) {
+    const window = lower.slice(at, at + size);
+    const score = words.reduce((n, w) => n + (window.includes(w) ? 1 : 0), 0);
+    if (score > best.score) best = { at, score };
+  }
+  const passage = text.slice(best.at, best.at + size);
+  return best.at > 0 ? `…${passage}` : passage;
+}
+
+/** Two questions that are the same request in other words: nearly all of their meaningful words are shared. */
+export function sameQuestion(a: string, b: string): boolean {
+  const words = (t: string) => new Set((ftsQuery(t, 200) ?? "").split(" OR ").map((w) => w.replace(/"/g, "")).filter(Boolean));
+  const x = words(a), y = words(b);
+  if (x.size < 3 || y.size < 3) return false;
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / new Set([...x, ...y]).size >= 0.85;
+}
+
+/**
+ * Choose which retrieved messages to show the model. An earlier asking of the same question, or the answer given to it,
+ * is not a source: keyword search ranks such short echoes above the long original, and an earlier wrong answer would
+ * then be repeated. One passage per conversation, strongest first; much weaker matches than the best source are dropped.
+ */
+export function pickSources<T extends { chatId: string | null; rank: number; text: string; question: string | null }>(hits: T[], asked: string, opts: { limit: number; relative: number }): T[] {
+  const out: T[] = [];
+  const chats = new Set<string>();
+  let best: number | null = null;
+  for (const h of hits) {
+    if (sameQuestion(h.text, asked) || (h.question !== null && sameQuestion(h.question, asked))) continue;
+    if (h.chatId) {
+      if (chats.has(h.chatId)) continue;
+      chats.add(h.chatId);
+    }
+    // bm25 is negative; closer to zero is weaker.
+    if (best === null) best = h.rank;
+    else if (h.rank > best * opts.relative) continue;
+    out.push(h);
+    if (out.length >= opts.limit) break;
+  }
+  return out;
+}
+
 /** Which other chats a chat may read from. Chats in a project see their project; chats outside projects see other chats outside projects. */
 export function mayRetrieve(from: { projectId: string | null }, other: { projectId: string | null }, crossProject: boolean): boolean {
   if (crossProject) return true;

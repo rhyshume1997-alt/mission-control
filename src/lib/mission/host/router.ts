@@ -154,7 +154,12 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         cancel: (user, rootTaskId) => agents.cancelChain(user, rootTaskId),
         logs: (taskId) => workerStore?.logs(taskId, null, 2000) ?? [],
         stopped: () => agents.stopped(),
-        targets: () => ({ agentId: config.execAgent ?? null, repos: config.execRepos ?? [] }),
+        targets: () => ({
+          agentId: config.execAgent ?? null,
+          repos: config.execRepos ?? [],
+          // Installed and runnable on an online worker. Being signed in is only known once a job runs.
+          installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
+        }),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable

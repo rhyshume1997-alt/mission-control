@@ -50,13 +50,66 @@ Still weak:
 - The ideas are generic AI topics. Nothing public about Build AI Here itself was found, and the evidence is mostly Hacker News titles and points.
 - This is about as good as keyless search and a 14B local model get. Expect better with Claude as researcher (web search) and reviewer (a different runtime), which needs the key.
 
+## Delegated execution: chat → desktop coding agents (6 December 2026)
+
+Turn on **Agents** in the message box, pick who does the work and who reviews it (always a tool from another company),
+a repository and the access level, and send. The work goes through the agents host to the desktop worker; the combined
+findings come back into the same chat. **Execution** in the sidebar shows each session live; the Office links to it.
+
+All runs below were genuine, on the owner's desktop, signed in with the owner's Claude (Max) and ChatGPT plans through
+the official CLIs. No API key was used for them and no API charge was recorded. Claude Code reports a list-price
+equivalent (for example $0.41); that is the subscription's usage, not a bill.
+
+| Test | Result | Evidence |
+|---|---|---|
+| Claude Code signed in through the worker | **Pass, live** | Worker log: `Claude Code session … started (sign-in: Claude plan; model claude-opus-5-5)` |
+| Claude Code works, Codex reviews, Claude revises, Codex re-reviews | **Pass, live** | Execution `31e794f9`, chat `94c2b2e4`, 4 sessions, 17:12–17:15; ended "needs your decision" |
+| Started by typing in a chat (Agents on) | **Pass, live** | Execution `a371b3d9`, chat `e0b74abf`: queued 17:26:27, held by the RAM rule until 17:28:06, delivered 17:29:22 |
+| Reverse direction: Codex works, Claude Code reviews | **Pass, live** | Execution `53109a85`: Codex ran `rg` in the worktree (exit 0) and found the planted `i <= items.length` bug; Claude Code read `src/stock.js` and accepted |
+| Findings return to the originating chat | **Pass, live** | Each chat above holds the outcome, the latest review, the work, and every session id |
+| Inspect each session | **Pass, live** | Execution page: per-session tabs, live activity, output, hand-offs between agents |
+| History survives a restart | **Pass, live** | Dev server stopped and started; chat `94c2b2e4` (21,897-character delivery) and its execution reloaded |
+| Retrieval from a new chat | **Pass, live, after a fix** | Chat `7d9646e1` (local Qwen, Recall): cited `94c2b2e4` and correctly said the 1.005 rounding was still unresolved |
+| Office characters follow real work | **Pass, live** | Claude's profile lists the execution steps; each opens its session in the Execution page |
+| Read-only profile enforced | **Pass, live** | Claude Code got only Read, Glob and Grep; Codex ran with `--sandbox read-only` |
+| Budget guard | **Pass, live** | The test agent's 400,000-token budget ran out; the next step was blocked and the chat said why. I raised that test budget to 800,000 and requeued once |
+
+Fixed on the way, honestly:
+
+- **Retrieval was wrong twice.** Keyword search ranked earlier askings of the same question (and a wrong earlier answer)
+  above the original, then dropped the original. Now earlier askings and their answers are skipped, there is one passage
+  per conversation, and long replies contribute the passage that matches the question.
+- **Codex reviews could not see the repository** when the worker's data folder was under `%TEMP%`: Codex's Windows sandbox
+  account started in `C:\` (error 267). Its earlier reviews judged the report text only. The worker now warns at start-up,
+  and the test worker's data folder moved to `C:\Users\rhysh\mission-tools\worker-data`.
+- **A Private chat cannot be handed over.** The coding agents send work to their providers, so it is refused with a reason.
+
+Not done or not proven:
+
+- **Gemini CLI 0.72.0 and Grok Build 1.0.104** are installed and wired, but **not signed in**, so not live-tested. Their
+  output parsing is untested against real output.
+- **OpenCode with local Qwen** is wired in the worker but was not run in this round.
+- **Memory Centre** (importing Claude and ChatGPT exports) is **not built**.
+- **Changing files on a branch** (the "develop" access level) and **Stop during a run** are built but not demonstrated live.
+- **Not deployed.**
+
 ## What needs the owner
 
 1. Done: the Anthropic key is saved on the development server. Enter it again on the Lenovo after deployment. The app cannot see your credit balance; it tracks its own spending against the $90 cap.
 2. Approve deployment of this branch to the Lenovo.
-3. Enrol the desktop worker, for the Claude Code, Codex and Gemini command-line routes. Until then they show "needs worker".
+3. Enrol the desktop worker against the deployed server, with its data folder outside `%TEMP%`. Until then the coding agents show "needs worker" there.
+4. Optional: sign in to Gemini CLI (`& 'C:\Users\rhysh\mission-tools\gemini.cmd'`, Login with Google) and Grok Build (`& 'C:\Users\rhysh\.grok\bin\grok.exe' login`, needs SuperGrok or X Premium+), so they can be tested live.
 
 ## Tests
+
+Delegated execution round, 6 December 2026, Windows 11, Node 22.23.5:
+
+- `npm run typecheck`: pass. `npx eslint .`: 0 errors, 28 old warnings. `npx vite build`: pass (`npm run build` cannot start vite on Windows: `spawn vite ENOENT`).
+- `npm run test:mission`: 455 of 460. Test 249 failed because it lists every migration; it now includes `0019` and passes when its file is run alone (14 of 14). The full suite was not re-run after that one-line fix. The other 4 failures (213, 221, 222, 275) are the known Windows-only file-mode checks.
+- New unit tests use fixtures labelled as such: retrieval source picking, blocked-step reason, read-only tool list.
+- No dependency changed.
+
+Earlier round:
 
 - `npm run typecheck`: pass.
 - `npx vite build`: pass.

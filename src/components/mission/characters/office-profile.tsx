@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import type { CharacterManifest, CharacterId } from "@/lib/mission/characters/manifest";
@@ -11,6 +12,9 @@ export const presenceClass = { live: "text-ok", available: "text-fg", disconnect
 const statusText = { demonstrated: "Demonstrated", ready: "Ready", blocked: "Blocked", manual: "By hand only", not_offered: "Not offered" } as const;
 const capabilityText = { chat: "Chat", coding_agent: "Coding agent", code_review: "Code review", image_generation: "Images", research: "Research", multimodal_input: "Images and files in", private_local: "Private, local" } as const;
 const gb = (b: number | null | undefined) => (b == null ? "unknown" : `${(b / 1024 ** 3).toFixed(1)} GB`);
+/** Work done by a coding tool on the desktop worker has a live session view in the Execution Centre. */
+const onWorker = (providerId: string) => providerId.startsWith("worker-");
+const desktopTool: Partial<Record<CharacterId, { id: string; label: string }>> = { claude: { id: "claude_code", label: "Claude Code" }, chatgpt: { id: "codex", label: "Codex" }, gemini: { id: "gemini", label: "Gemini CLI" }, grok: { id: "grok", label: "Grok Build" } };
 const time = (t: number | null) => (t === null ? "" : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
 
 /** A character's profile. Every figure comes from the office snapshot; anything missing says unknown. */
@@ -31,12 +35,13 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
   const vendor = vendorOf[status.id];
   const capabilities = snapshot && vendor ? snapshot.capabilities.filter((x) => x.vendor === vendor) : [];
   const usage = snapshot ? usageFor(status.id, snapshot) : null;
-  const desktop = status.id === "claude" || status.id === "chatgpt" || status.id === "qwen";
+  const tool = desktopTool[status.id];
+  const desktop = !!tool || status.id === "qwen";
   const worker = snapshot?.workers.find((w) => w.online) ?? snapshot?.workers[0];
   const models = status.id === "qwen"
     ? [...new Set([...(snapshot?.workers.flatMap((w) => w.executors.filter((e) => e.id === "ollama").flatMap((e) => e.models)) ?? []), ...(snapshot?.localModels ?? [])])].filter((m) => m.toLowerCase().startsWith("qwen"))
     : status.id === "ozo" ? (snapshot?.ozo?.warmModel ? [`${snapshot.ozo.warmModel} (loaded)`] : [])
-    : status.id === "claude" || status.id === "chatgpt" ? (snapshot?.workers.flatMap((w) => w.executors.filter((e) => e.id === (status.id === "claude" ? "claude_code" : "codex")).map((e) => `${e.id === "claude_code" ? "Claude Code" : "Codex"}: ${e.verified ? "version checked" : "not verified"}`)) ?? [])
+    : tool ? (snapshot?.workers.flatMap((w) => w.executors.filter((e) => e.id === tool.id).map((e) => `${tool.label}: ${e.verified ? "installed, version checked" : "not verified"}`)) ?? [])
     : [];
 
   return (
@@ -58,7 +63,8 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
         <section className="mt-4">
           <h3 className="text-sm font-medium">Now</h3>
           {current ? (
-            <p className="mt-1 text-sm">{current.title} <span className="text-muted">({current.state.replaceAll("_", " ")}{current.startedAt ? `, since ${time(current.startedAt)}` : ""})</span></p>
+            <p className="mt-1 text-sm">{current.title} <span className="text-muted">({current.state.replaceAll("_", " ")}{current.startedAt ? `, since ${time(current.startedAt)}` : ""})</span>
+              {onWorker(current.providerId) && <Link to="/executions" search={{ task: current.id }} className="ml-2 text-accent underline">Watch the session</Link>}</p>
           ) : <p className="mt-1 text-sm text-muted">No task.</p>}
           {status.counts.queued + status.counts.waiting > 0 && <p className="text-xs text-muted">{status.counts.queued} queued, {status.counts.waiting} awaiting approval.</p>}
         </section>
@@ -67,7 +73,7 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
           <h3 className="text-sm font-medium">Recent tasks</h3>
           {tasks.length === 0 ? <p className="mt-1 text-sm text-muted">None recorded for {c.name}.</p> : (
             <ul className="mt-1 space-y-1 text-sm">
-              {tasks.map((t) => <li key={t.id} className="flex justify-between gap-2"><span className="min-w-0 truncate">{t.title}</span><span className="shrink-0 text-muted">{t.state.replaceAll("_", " ")} {time(t.finishedAt ?? t.startedAt ?? t.createdAt)}</span></li>)}
+              {tasks.map((t) => <li key={t.id} className="flex justify-between gap-2">{onWorker(t.providerId) ? <Link to="/executions" search={{ task: t.id }} className="min-w-0 truncate underline decoration-border hover:text-accent">{t.title}</Link> : <span className="min-w-0 truncate">{t.title}</span>}<span className="shrink-0 text-muted">{t.state.replaceAll("_", " ")} {time(t.finishedAt ?? t.startedAt ?? t.createdAt)}</span></li>)}
             </ul>
           )}
         </section>
@@ -76,7 +82,7 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
           <h3 className="text-sm font-medium">Capabilities</h3>
           <p className="text-xs text-muted">Shown only from evidence on this host: a tool that reported in, an installed model, approved API costs, or a run that succeeded.</p>
           {status.id === "ozo" ? <p className="mt-1 text-sm">Read-only coordinator: summarises and recommends. Cannot run commands or change anything.</p>
-            : status.id === "grok" ? <p className="mt-1 text-sm">No authorised integration. Consulted by hand in the browser.</p>
+            : status.id === "grok" && !capabilities.length ? <p className="mt-1 text-sm">{models.length ? "Grok Build, xAI's official coding CLI, is installed on the desktop worker. It works once you sign in to it there." : "No authorised integration yet."}</p>
             : (
               <ul className="mt-1 space-y-1 text-sm">
                 {capabilities.map((x) => (

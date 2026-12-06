@@ -17,7 +17,12 @@ const modelFootprints: { match: RegExp; ramBytes: number; vramBytes: number }[] 
   { match: /:(7|8)b/, ramBytes: 2 * GiB, vramBytes: 6 * GiB },
 ];
 const unknownModel = { ramBytes: 8 * GiB, vramBytes: 12 * GiB };
-const cliFootprint: Record<ExecutorId, number> = { ollama: 0, opencode: 1 * GiB, claude_code: 1.5 * GiB, codex: 1 * GiB };
+/**
+ * Memory each command-line tool needs while it runs, with room to spare. Measured on the owner's desktop on 6 December 2026:
+ * Claude Code 2.1.337 peaked at 262 MB and Codex 0.174.0 (Node wrapper plus its child) at 249 MB on a short session.
+ * The figures below are about three times that, for longer sessions that read more files.
+ */
+const cliFootprint: Record<ExecutorId, number> = { ollama: 0, opencode: 1 * GiB, claude_code: 0.75 * GiB, codex: 0.75 * GiB, gemini: 0.75 * GiB, grok: 0.75 * GiB };
 
 export function executorNeeds(executor: ExecutorId, model: string | null): { ramBytes: number; vramBytes: number } {
   if (!gpuExecutors.includes(executor)) return { ramBytes: cliFootprint[executor], vramBytes: 0 };

@@ -1,5 +1,6 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { createClient } from "./client.ts";
 import { checkServerUrl, configSchema, defaultConfigDir, loadConfig, saveConfig, type WorkerConfig } from "./config.ts";
@@ -68,6 +69,12 @@ async function main() {
   if (!config.workerId || !config.secret) throw new Error("this worker is not enrolled; run the enrol command first");
   const dataDir = config.dataDir ?? dir;
   mkdirSync(dataDir, { recursive: true });
+  // Seen on 6 December 2026: with the data folder under %TEMP%, Codex's Windows sandbox account could not start in the
+  // job's worktree, so its commands ran in C:\ and it reviewed without seeing the repository.
+  const inTemp = relative(resolve(tmpdir()).toLowerCase(), resolve(dataDir).toLowerCase());
+  if (process.platform === "win32" && !inTemp.startsWith("..") && !isAbsolute(inTemp)) {
+    say("Warning: the data folder is inside the temporary folder. Codex's Windows sandbox cannot work there, so Codex would not see the repository. Set dataDir in worker.json to a folder outside %TEMP%.");
+  }
   const env = jobEnv({ tempDir: dataDir, emptyHooksDir: emptyHooksDir(dataDir) });
   const probe = createProbe(() => config.mode, env, dataDir);
   const client = createClient(config.server, { workerId: config.workerId, secret: config.secret });

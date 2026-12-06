@@ -7,7 +7,7 @@ import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./worksp
 import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as executionTools, type ExecutionPort } from "./workspace-executions.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { inferenceLimits } from "../ozo/policy.ts";
-import { chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
+import { bestPassage, pickSources, chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
 
 type Context = {
   request: Request;
@@ -83,8 +83,8 @@ export const routeCatalogue = [
   { id: "claude_code", provider: "anthropic", label: "Claude Code (official CLI)", billing: "Uses whichever sign-in Claude Code has: a Claude plan allowance or an API key. Check which before relying on it.", executor: "claude_code" },
   { id: "codex", provider: "openai", label: "Codex CLI (official)", billing: "Uses your ChatGPT plan sign-in or an OpenAI API key, whichever Codex is signed in with.", executor: "codex" },
   { id: "opencode", provider: "local", label: "OpenCode", billing: "Free with local models; charges apply if it is pointed at a paid provider.", executor: "opencode" },
-  { id: "gemini_cli", provider: "google", label: "Gemini CLI (official)", billing: "Free tier or API billing, depending on how it is signed in.", executor: null },
-  { id: "grok_cli", provider: "xai", label: "Grok Build CLI", billing: "Depends on your xAI account. Provider terms for scripted use have not been checked yet.", executor: null },
+  { id: "gemini_cli", provider: "google", label: "Gemini CLI (official)", billing: "Your Google sign-in (free daily allowance, or your Google AI plan), or API billing if it is signed in with a key.", executor: "gemini" },
+  { id: "grok_cli", provider: "xai", label: "Grok Build (official CLI)", billing: "Your grok.com sign-in (needs SuperGrok or X Premium+), or API billing if XAI_API_KEY is used. The worker never passes an API key.", executor: "grok" },
 ] as const;
 
 export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
@@ -151,7 +151,11 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     }
     if (recall || refersToEarlierWork(text)) {
       const scope = project?.crossProject ? "all" : [projectId];
-      const hits = store.search(owner, text, { projectIds: scope, excludeChat: chatId, limit: 6, relative: 0.5 });
+      const raw = store.search(owner, text, { projectIds: scope, excludeChat: chatId, limit: 30 }).map((h) => {
+        const ex = h.kind === "message" ? store.excerpt(h.ref) : null;
+        return { ...h, text: ex?.text ?? "", question: ex?.question ?? null, ex };
+      });
+      const hits = pickSources(raw, text, { limit: 6, relative: 0.5 });
       let budget = 6000;
       for (const hit of hits) {
         if (hit.kind === "artefact") {
@@ -162,11 +166,12 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
           parts.push(`<reference source="Artefact: ${esc(hit.title)} (${new Date(hit.at).toISOString().slice(0, 10)})">\n${esc(body)}\n</reference>`);
           refs.push({ kind: "artefact", id: hit.ref, title: hit.title });
         } else {
-          const ex = store.excerpt(hit.ref);
+          const ex = hit.ex;
           if (!ex || !hit.chatId) continue;
           const other = store.chat(owner, hit.chatId);
           if (!mayRetrieve({ projectId }, { projectId: other.projectId }, !!project?.crossProject)) continue;
-          const body = `${ex.question ? `Question: ${ex.question.slice(0, 600)}\n` : ""}Text: ${ex.text.slice(0, 1800)}`.slice(0, budget);
+          // A long reply (a delegated run, a report) contributes the passage that best matches this question, not just its start.
+          const body = `${ex.question ? `Question: ${ex.question.slice(0, 600)}\n` : ""}Text: ${bestPassage(ex.text, text, 1800)}`.slice(0, budget);
           budget -= body.length;
           parts.push(`<reference source="Conversation: ${esc(other.title)} (${new Date(hit.at).toISOString().slice(0, 10)})">\n${esc(body)}\n</reference>`);
           if (!refs.some((r) => r.kind === "chat" && r.id === other.id)) refs.push({ kind: "chat", id: other.id, chatId: other.id, title: other.title });

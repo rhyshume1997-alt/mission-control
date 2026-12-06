@@ -30,6 +30,7 @@ import {
   Server,
   Settings,
   Sun,
+  TerminalSquare,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -45,7 +46,7 @@ import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client
 import { cn } from "@/lib/utils";
 
 const icons: Record<NavIcon, LucideIcon | typeof OzoMark> = {
-  home: Home, chat: MessageSquarePlus, missions: Rocket, artefacts: FileText, memory: BookMarked, connections: Cable, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
+  home: Home, chat: MessageSquarePlus, missions: Rocket, execution: TerminalSquare, artefacts: FileText, memory: BookMarked, connections: Cable, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
   projects: Briefcase, automations: Workflow, "local-ai": Cpu, systems: Gauge, fleet: Server, network: Network, backups: HardDrive,
   settings: Settings, integrations: Plug, tablet: MonitorSmartphone, lab: FlaskConical, docs: BookOpen, setup: Compass,
 };

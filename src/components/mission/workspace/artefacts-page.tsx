@@ -53,7 +53,7 @@ function ArtefactView({ id }: { id: string }) {
       await navigate({ to: "/artefacts/$artefactId", params: { artefactId: r.artefact.id } });
     } catch (e) { setNote(e instanceof ApiError ? e.message : "Not saved."); }
   };
-  const useInChat = async () => {
+  const openInChat = async () => {
     const { chat } = await ws<{ chat: Chat }>("POST", "chats", { projectId: a.projectId });
     await refreshChats();
     await navigate({ to: "/c/$chatId", params: { chatId: chat.id }, search: { attach: a.id } });
@@ -69,7 +69,7 @@ function ArtefactView({ id }: { id: string }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => void useInChat()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent-fill px-3 text-sm text-accent-fg"><MessageSquarePlus className="size-4" />Use in a new chat</button>
+          <button type="button" onClick={() => void openInChat()} className="inline-flex h-9 items-center gap-2 rounded-lg bg-accent-fill px-3 text-sm text-accent-fg"><MessageSquarePlus className="size-4" />Use in a new chat</button>
           {latest && !editing && <button type="button" onClick={() => setEditing(true)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-surface-2"><Pencil className="size-4" />Edit</button>}
           <a href={`/api/v1/workspace/artefacts/${a.id}/download`} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-surface-2"><Download className="size-4" />Download</a>
         </div>

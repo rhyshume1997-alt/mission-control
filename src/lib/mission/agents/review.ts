@@ -22,7 +22,8 @@ export type Verdict = z.infer<typeof verdictSchema>;
 export function providerFamily(providerId: string, modelId: string): string {
   if (providerId === "worker-claude_code" || providerId === "cloud-anthropic") return "anthropic";
   if (providerId === "worker-codex" || providerId === "cloud-openai") return "openai";
-  if (providerId === "cloud-gemini") return "google";
+  if (providerId === "cloud-gemini" || providerId === "worker-gemini") return "google";
+  if (providerId === "worker-grok" || providerId === "cloud-xai") return "xai";
   if (providerId === "cloud-meta") return "meta";
   if (providerId === "worker-ollama" || providerId === "worker-opencode" || providerId.startsWith("local-")) {
     const name = modelId.toLowerCase();

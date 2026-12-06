@@ -11,9 +11,9 @@ import type { WorkspaceStore } from "./workspace-store.ts";
  * no shell, an allow-listed tool set and a per-job permission profile. This module only links a chat to that chain,
  * shows its live state, and writes the result back into the chat (where it is indexed, so later chats can find it).
  */
-export const executors = ["claude_code", "codex"] as const;
+export const executors = ["claude_code", "codex", "gemini", "grok"] as const;
 export type ExecutorName = (typeof executors)[number];
-export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex" };
+export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini CLI", grok: "Grok Build" };
 
 export type ChainStep = { taskId: string; title: string; providerId: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null };
 export type ChainView = { review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] }; steps: ChainStep[] };
@@ -27,7 +27,8 @@ export type ExecutionPort = {
   /** True while the global stop is engaged. */
   stopped(): boolean;
   /** The repositories and agent this host may delegate to. */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[] };
+  /** The agent that receives delegated work, the approved repositories, and which tools an online desktop worker has installed and could run. */
+  targets(): { agentId: string | null; repos: { id: string; project: string }[]; installed: string[] };
 };
 
 export { executionMigration } from "./workspace-execution-migration.ts";
@@ -44,27 +45,29 @@ const rowFrom = (r: Row): ExecutionRow => ({
 export function sessionsFrom(lines: string[]): { tool: ExecutorName; id: string }[] {
   const out: { tool: ExecutorName; id: string }[] = [];
   for (const line of lines) {
-    const m = /^(Claude Code|Codex) session ([A-Za-z0-9-]{8,80}) started/.exec(line);
-    if (m && !out.some((s) => s.id === m[2])) out.push({ tool: m[1] === "Codex" ? "codex" : "claude_code", id: m[2]! });
+    const m = /^(Claude Code|Codex|Gemini|Grok) session ([A-Za-z0-9-]{8,80}) started/.exec(line);
+    const tool: Record<string, ExecutorName> = { "Claude Code": "claude_code", Codex: "codex", Gemini: "gemini", Grok: "grok" };
+    if (m && !out.some((s) => s.id === m[2])) out.push({ tool: tool[m[1]!]!, id: m[2]! });
   }
   return out;
 }
 
+/** Shows paths inside a job's own folder relative to it (worktree/src/stock.js), so the activity reads cleanly. */
+export function tidyPath(line: string): string {
+  return line.replace(/[A-Za-z]:[\\/]\S*?[\\/]jobs[\\/][a-z0-9-]+[\\/]t-[a-z0-9-]+[\\/]((?:worktree|sandbox|out)(?:[\\/]\S*)?)/g, (_m, rest: string) => rest.replace(/\\/g, "/"));
+}
+
 const finished = new Set(["accepted", "awaiting_owner", "owner_accepted", "owner_rejected"]);
-const toolOf = (providerId: string): ExecutorName | null => (providerId === "worker-codex" ? "codex" : providerId === "worker-claude_code" ? "claude_code" : null);
+const toolOf = (providerId: string): ExecutorName | null => { const id = providerId.replace(/^worker-/, ""); return (executors as readonly string[]).includes(id) ? (id as ExecutorName) : null; };
 
 /** The combined findings written back into the conversation. Agent output is quoted as received; it is data, not instructions. */
 export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "repo" | "id">, view: ChainView, sessions: (taskId: string) => { tool: ExecutorName; id: string }[]): string {
-  const parts: string[] = [`**Delegated work** (${e.profile === "read_only" ? "read-only" : "development in an isolated branch"}${e.repo ? `, repository \`${e.repo}\`` : ""})`, ""];
-  for (const s of view.steps) {
-    const tool = toolOf(s.providerId);
-    const name = tool ? executorLabel[tool] : s.providerId;
-    // The first step is always the work itself; later steps are named by the review chain ("Review work: …", "Revision 1: …").
-    const role = s === view.steps[0] ? "work" : /^Revision \d+:/.test(s.title) ? "revision" : /^Review (work|revision \d+):/.test(s.title) ? "independent review" : "step";
-    const ids = sessions(s.taskId).map((x) => `\`${x.id}\``).join(", ");
-    parts.push(`### ${name}: ${role}`, `Task \`${s.taskId}\` · ${s.state}${ids ? ` · session ${ids}` : ""}${s.tokens !== null ? ` · ${s.tokens.toLocaleString("en-GB")} tokens` : ""}`, "");
-    parts.push(s.output?.trim() ? s.output.trim() : `_No output: ${s.note || s.state}._`, "");
-  }
+  // The first step is always the work itself; later steps are named by the review chain ("Review work: …", "Revision 1: …").
+  const roleOf = (s: ChainStep) => (s === view.steps[0] ? "work" : /^Revision \d+:/.test(s.title) ? "revision" : /^Review (work|revision \d+):/.test(s.title) ? "independent review" : "step");
+  const nameOf = (s: ChainStep) => { const tool = toolOf(s.providerId); return tool ? executorLabel[tool] : s.providerId; };
+  const meta = (s: ChainStep) => { const ids = sessions(s.taskId).map((x) => `\`${x.id}\``).join(", "); return `Task \`${s.taskId}\` · ${s.state}${ids ? ` · session ${ids}` : ""}${s.tokens !== null ? ` · ${s.tokens.toLocaleString("en-GB")} tokens` : ""}`; };
+  const latestWork = [...view.steps].reverse().find((s) => roleOf(s) !== "independent review" && s.output) ?? null;
+  const latestReview = [...view.steps].reverse().find((s) => roleOf(s) === "independent review" && s.output) ?? null;
   const outcome = {
     accepted: "The reviewer accepted the work.",
     awaiting_owner: "This needs your decision: the review did not settle it, or a step did not finish.",
@@ -72,7 +75,21 @@ export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "rep
     owner_rejected: "You rejected the work.",
     in_progress: "Still in progress.",
   }[view.review.state] ?? view.review.state;
-  parts.push("### Outcome", `${outcome}${view.review.note && view.review.state !== "accepted" ? ` ${view.review.note}` : ""}`, "", `Both sessions, with their full activity, are on the Execution page (execution \`${e.id}\`).`);
+  const tools = [...new Set(view.steps.map(nameOf))].join(" and ");
+  // Outcome and the latest review come first: they are what the owner (and a later chat's retrieval) needs most.
+  const parts: string[] = [
+    `**Delegated work** by ${tools} (${e.profile === "read_only" ? "read-only" : "development in an isolated branch"}${e.repo ? `, repository \`${e.repo}\`` : ""}) · ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}`,
+    "", "### Outcome", `${outcome}${view.review.note && view.review.state !== "accepted" ? ` ${view.review.note}` : ""}`, "",
+  ];
+  if (latestReview) parts.push(`### Latest independent review: ${nameOf(latestReview)}`, meta(latestReview), "", latestReview.output!.trim(), "");
+  if (latestWork) parts.push(`### The work${roleOf(latestWork) === "revision" ? " (final revision)" : ""}: ${nameOf(latestWork)}`, meta(latestWork), "", latestWork.output!.trim(), "");
+  const earlier = view.steps.filter((s) => s !== latestReview && s !== latestWork);
+  if (earlier.length) {
+    parts.push("### Earlier steps");
+    for (const s of earlier) parts.push(`- ${nameOf(s)}, ${roleOf(s)}: ${meta(s)}${s.output ? `. ${roleOf(s) === "independent review" ? "Review" : "Draft"} summary: ${s.output.replace(/\s+/g, " ").trim().slice(0, 400)}${s.output.length > 400 ? "…" : ""}` : ` (${s.note || s.state})`}`);
+    parts.push("");
+  }
+  parts.push(`Every session, with its full activity and output, is on the Execution page (execution \`${e.id}\`).`);
   return parts.join("\n");
 }
 
@@ -85,7 +102,9 @@ export function progressText(view: ChainView | null, logs: (taskId: string) => s
   const name = tool ? executorLabel[tool] : current.providerId;
   const tail = logs(current.taskId).slice(-6).map((l) => `> ${l.slice(0, 240)}`).join("\n");
   const waiting = current.state === "queued" ? " (waiting for the desktop worker to pick it up)" : "";
-  return `**${name}** is ${current.state === "running" ? "working" : current.state}${waiting}: ${current.title}\n\n${tail}`;
+  // A blocked step needs the owner: say why, in the agents host's own words.
+  const why = current.state === "blocked" ? `\n\nReason: ${current.note || "not given."} It waits here until you decide in Agents and tasks, or stop it.` : "";
+  return `**${name}** is ${current.state === "running" ? "working" : current.state}${waiting}: ${current.title}${why}\n\n${tail}`;
 }
 
 export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: ExecutionPort, clock: () => number = Date.now) {
@@ -94,7 +113,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     if (!r) throw new ExecutionNotFound();
     return rowFrom(r);
   };
-  const logLines = (taskId: string) => port.logs(taskId).map((l) => l.line).reverse();
+  // The worker store returns each job's log oldest first.
+  const logLines = (taskId: string) => port.logs(taskId).map((l) => l.line);
   const sessionsOf = (taskId: string) => sessionsFrom(logLines(taskId));
 
   /** Moves every running execution on: live progress into its reply while it runs, the combined findings when it ends. */
@@ -123,6 +143,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (input.author === input.reviewer) throw new ExecutionRefused("The reviewer must be a different tool from the one doing the work.");
       if (port.stopped()) throw new ExecutionRefused("The global stop is on, so nothing new can start.");
       const chat = store.chat(user.id, chatId);
+      // Claude Code, Codex, Gemini and Grok all send the work to their providers' servers.
+      if (chat.localOnly) throw new ExecutionRefused("This conversation is private to your computer, and the coding agents send work to their providers. Start a normal chat to hand work over.");
       const targets = port.targets();
       if (!targets.agentId) throw new ExecutionRefused("No agent is set up to receive delegated work.");
       const repo = input.repo ? targets.repos.find((r) => r.id === input.repo) : null;
@@ -130,10 +152,18 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (input.profile === "develop" && !repo) throw new ExecutionRefused("Development needs an approved repository, so it can run in its own branch.");
       const project = repo?.project ?? "general";
       const exchange = store.addExchange(user.id, chatId, { parentId: chat.headId, content: input.objective });
-      const { rootTaskId } = port.delegate(user, {
-        agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: null,
-        profile: input.profile, author: input.author, reviewer: input.reviewer, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000, budgetTokens: 200_000,
-      });
+      store.setAutoTitle(chatId, input.objective);
+      let rootTaskId: string;
+      try {
+        ({ rootTaskId } = port.delegate(user, {
+          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: null,
+          profile: input.profile, author: input.author, reviewer: input.reviewer, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000, budgetTokens: 200_000,
+        }));
+      } catch (err) {
+        // The request is already in the chat: say plainly that it was not handed over, rather than leaving it waiting forever.
+        store.finish(exchange.reply.id, { status: "failed", content: `This was not handed to the agents: ${err instanceof Error ? err.message : "the agents host refused it"}` });
+        throw err;
+      }
       store.route(exchange.reply.id, "execution", `${input.author}+${input.reviewer}`, `Delegated to ${executorLabel[input.author]} on the desktop worker, reviewed independently by ${executorLabel[input.reviewer]}.`, []);
       const id = randomUUID();
       const t = clock();
@@ -157,7 +187,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       const e = get(owner, id);
       const view = port.chain(e.rootTaskId);
       const steps = (view?.steps ?? []).map((s) => {
-        const lines = port.logs(s.taskId).reverse();
+        const lines = port.logs(s.taskId).map((l) => ({ ...l, line: tidyPath(l.line) }));
         return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400) };
       });
       return { execution: e, review: view?.review ?? null, steps };

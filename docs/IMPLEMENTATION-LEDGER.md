@@ -493,3 +493,9 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | 2026-12-06 | AI workspace, tests 1 and 3 (Claude chat, switching) | Dev server with the owner's key | Streamed in 1.7 s, $0.0015; Claude then Qwen in one chat |
 | 2026-12-06 | AI workspace, test 7 (two runtimes) | Mission `9594445d` | Claude research and review, Qwen draft and revision, $0.156 |
 | 2026-12-06 | AI workspace, test 10 (spending) | Conversation cap set to $0.001, then restored | Request refused, nothing sent; total Claude spend $0.157 |
+| 2026-12-06 | Delegated execution, Claude Code ↔ Codex | Dev server, desktop worker `wk-437212eecd6474ed`, repo `exec-test` | Execution `31e794f9`: 4 genuine sessions, delivered to chat `94c2b2e4` |
+| 2026-12-06 | Hand-over typed in a chat (Agents on) | Browser pane, new chat `e0b74abf` | Execution `a371b3d9`: Claude works, Codex reviews, one revision, delivered 17:29:22 |
+| 2026-12-06 | Codex works, Claude Code reviews | Execution `53109a85` | Codex read the repo (`rg`, exit 0); Claude read `src/stock.js`; accepted |
+| 2026-12-06 | Codex sandbox and `%TEMP%` | `codex exec --sandbox read-only` in a job worktree under `%TEMP%` | Commands started in `C:\` (error 267); in `Projects` they started in the right folder. Worker now warns |
+| 2026-12-06 | Retrieval after the ranking fix | New chat `7d9646e1`, local Qwen, Recall | Cited `94c2b2e4`; correct about the unresolved 1.005 rounding |
+| 2026-12-06 | History after a restart | Dev server stopped and started | Chat `94c2b2e4` and execution `31e794f9` reloaded intact |

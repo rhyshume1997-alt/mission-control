@@ -7,7 +7,7 @@ import type { ModuleId } from "@/lib/mission/platform/modules";
 export type NavGroup = "Workspace" | "Today" | "Team" | "Machines" | "More";
 export type NavEntry = { to: string; label: string; group: NavGroup; icon: NavIcon; module?: ModuleId; hint: string };
 export type NavIcon =
-  | "home" | "chat" | "memory" | "connections" | "missions" | "artefacts" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
+  | "home" | "chat" | "memory" | "connections" | "missions" | "execution" | "artefacts" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
   | "local-ai" | "systems" | "fleet" | "network" | "backups" | "settings" | "integrations" | "tablet" | "lab" | "docs" | "setup";
 
 export const navGroups: NavGroup[] = ["Workspace", "Today", "Team", "Machines", "More"];
@@ -19,6 +19,7 @@ export const navEntries: NavEntry[] = [
   { to: "/", label: "New chat", group: "Workspace", icon: "chat", hint: "Ask anything or describe work to be done" },
   { to: "/projects", label: "Projects", group: "Workspace", icon: "projects", module: "assistant", hint: "Workspaces with their own instructions, chats and memory" },
   { to: "/missions", label: "Missions", group: "Workspace", icon: "missions", module: "assistant", hint: "Background research and deliverables, step by step" },
+  { to: "/executions", label: "Execution", group: "Workspace", icon: "execution", module: "assistant", hint: "Watch Claude Code and Codex work, live, and see what they produced" },
   { to: "/artefacts", label: "Artefacts", group: "Workspace", icon: "artefacts", module: "assistant", hint: "Documents from missions and chats, with versions" },
   { to: "/agents", label: "Agents and tasks", group: "Workspace", icon: "agents", module: "agents", hint: "Who is doing what, and the queue" },
   { to: "/approvals", label: "Approvals", group: "Workspace", icon: "approvals", module: "approvals", hint: "Decisions waiting for you" },

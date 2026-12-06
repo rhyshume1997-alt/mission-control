@@ -9,10 +9,10 @@ import { z } from "zod";
  * present that lease, and a lease that has expired, been revoked or been superseded is refused (fencing).
  */
 
-export const executorIds = ["ollama", "opencode", "claude_code", "codex"] as const;
+export const executorIds = ["ollama", "opencode", "claude_code", "codex", "gemini", "grok"] as const;
 export type ExecutorId = (typeof executorIds)[number];
 /** Executors that use the owner's own subscription sign-in. They only run jobs the owner started. */
-export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "codex"];
+export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "codex", "gemini", "grok"];
 /** Executors that need the desktop GPU for a local model. */
 export const gpuExecutors: readonly ExecutorId[] = ["ollama", "opencode"];
 export const workerModes = ["Dev", "Everyday", "Gaming"] as const;

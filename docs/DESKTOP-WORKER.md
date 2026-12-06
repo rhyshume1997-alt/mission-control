@@ -70,9 +70,19 @@ There is no force option.
 | `ollama` | Streamed `/api/chat` on `http://127.0.0.1:11434` with `keep_alive: "5m"` | The stream is closed if the job stops, so Ollama stops generating. Only models listed in `worker.json` **and** installed are offered. |
 | `opencode` | `opencode run --model ollama/<model> <prompt>` in the job's sandbox folder | The job gets its own `opencode.json`: the local Ollama provider only, `bash` and `webfetch` denied, edits denied unless `allowEdits` is true, sharing off, no MCP servers. |
 | `claude_code` | `claude -p --output-format stream-json --verbose --max-turns N --add-dir <out> --allowedTools …` | The prompt goes in on standard input. The session id from the `init` event is saved as a checkpoint, so a retry resumes with `--resume <id>` in the same worktree. Default tools: Read, Edit, Write, Glob, Grep, `Bash(npm test:*)`, `Bash(npm run lint:*)`, `Bash(git status:*)` and `Bash(git diff:*)`. |
-| `codex` | `codex exec --sandbox read-only --json -` | For reviews. It can read the worktree but not change it. |
+| `codex` | `codex exec --sandbox read-only --json -` (or `workspace-write` for a "develop" job in its own worktree) | It can read the worktree but not change it, unless the job is allowed to develop. |
+| `gemini` | `gemini --approval-mode plan --output-format stream-json -p ""` | Installed, **not signed in, not run live**. |
+| `grok` | `grok --permission-mode plan --output-format stream-json --disable-web-search --no-memory --no-subagents --prompt-file …` | Installed, **not signed in, not run live**. |
 
-The exact flags were written from the CLIs' documentation as I understand it. They have **not** been run against installed copies. Before enabling each executor, check its flags against `<cli> --help` for your installed version, and run the worker's `status` command. OpenCode's `OPENCODE_CONFIG` handling in particular should be checked.
+A read-only job gives Claude Code only Read, Glob and Grep, and denies Edit, Write, Bash and web tools.
+
+**Run live on 6 December 2026:** Claude Code 2.1.337 (signed in with the Claude plan) and Codex 0.174.0 (signed in with
+ChatGPT), in both directions, on Windows 11. See `docs/AI-WORKSPACE.md`. OpenCode, Gemini and Grok flags are still
+unverified against real runs; check them against `<cli> --help` before relying on them.
+
+**Keep the data folder out of `%TEMP%`.** Codex's Windows sandbox runs commands as a separate account. With the data
+folder under `%TEMP%` that account could not start in the job's worktree, so its commands ran in `C:\` and it could not
+see the repository (error 267). The worker warns at start-up if this is the case.
 
 ## Setting it up on the desktop
 

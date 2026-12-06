@@ -209,7 +209,7 @@ it("command-line routes report only what an enrolled worker says, and never clai
   const statusOf = async () => Object.fromEntries(((await (await call("GET", "connections")).json()).routes as { id: string; status: { state: string }; inChat: boolean }[]).map((r) => [r.id, r]));
   let routes = await statusOf();
   assert.equal(routes.claude_code.status.state, "needs_worker");
-  assert.equal(routes.grok_cli.status.state, "unsupported");
+  assert.equal(routes.grok_cli.status.state, "needs_worker", "Grok Build now has a worker runner");
   reports = [{ online: true, executors: [{ id: "claude_code", verified: true, models: [] }, { id: "codex", verified: false, models: [] }] }];
   routes = await statusOf();
   assert.equal(routes.claude_code.status.state, "available");

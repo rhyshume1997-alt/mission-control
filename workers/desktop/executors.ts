@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import type { ExecutorId, ExecutorInfo, Job, Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
@@ -35,9 +36,9 @@ export type Executor = {
 };
 
 /** Flags that would remove a CLI's own safety checks. Refused wherever they appear, including in the owner's prefixArgs. */
-const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|full-auto|allow-dangerously-skip-permissions)$|^(bypassPermissions|danger-full-access)$/i;
+const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|y|full-auto|allow-dangerously-skip-permissions|always-approve)$|^(bypassPermissions|danger-full-access|yolo)$/i;
 export function assertNoBypass(args: string[]): void {
-  for (const a of args) if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
+  for (const a of args) if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access|yolo)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
 }
 
 /** The read-only profile: look, never touch. */
@@ -289,6 +290,107 @@ export function ollamaExecutor(c: NonNullable<WorkerConfig["executors"]["ollama"
   };
 }
 
+/** A tool's own name for each profile. Neither ever approves everything; anything not allowed is refused, since nobody is there to ask. */
+const geminiMode = (job: Job, cwd: string, dirs: JobDirs) => (job.profile === "develop" && cwd === dirs.worktree ? "auto_edit" : "plan");
+const grokMode = (job: Job, cwd: string, dirs: JobDirs) => (job.profile === "develop" && cwd === dirs.worktree ? "acceptEdits" : "plan");
+
+/** Gemini CLI, headless, in plan (read-only) mode unless a develop job runs in its own worktree. Uses the owner's Google sign-in. */
+export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"]>): Executor {
+  return {
+    id: "gemini",
+    info: (env, cwd) => cliInfo("gemini", c, env, cwd, []),
+    async run(ctx) {
+      requireOwner(ctx.job, "gemini");
+      const mode = geminiMode(ctx.job, ctx.cwd, ctx.dirs);
+      // The prompt goes in on stdin; -p "" switches to headless mode and appends nothing.
+      const args = [...c.prefixArgs, "--approval-mode", mode, "--output-format", "stream-json", "-p", ""];
+      assertNoBypass(args);
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Gemini approval mode ${mode}`);
+      let text = "";
+      let session: string | null = null;
+      const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+      const r = await runProcess({
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GEMINI_CLI_NO_RELAUNCH: "true" }), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onLine: (line, stream) => {
+          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          const event = parseLine(line);
+          if (!event) return;
+          if (event.type === "init" && typeof event.session_id === "string" && !session) {
+            session = event.session_id;
+            ctx.log(`Gemini session ${session} started (model ${typeof event.model === "string" ? clip(event.model, 60) : "unknown"})`);
+          } else if (event.type === "message" && event.role === "assistant" && typeof event.content === "string") {
+            text = event.delta === true ? text + event.content : event.content;
+          } else if (event.type === "tool_use") {
+            const p = obj(event.parameters);
+            const target = [p.file_path, p.absolute_path, p.path, p.pattern, p.dir_path].find((v) => typeof v === "string") as string | undefined;
+            ctx.log(`tool: ${String(event.tool_name ?? "unknown")}${target ? ` ${clip(target, 160)}` : ""}`);
+          } else if (event.type === "tool_result" && event.status === "error") {
+            ctx.log(`tool refused or failed: ${clip(JSON.stringify(event.error ?? ""), 200)}`);
+          } else if (event.type === "result") {
+            const stats = obj(event.stats);
+            usage.inputTokens = num(stats.input_tokens);
+            usage.outputTokens = num(stats.output_tokens);
+            ctx.log(`Gemini finished: ${String(event.status ?? "?")}, ${num(stats.duration_ms) ?? "?"} ms`);
+          } else if (event.type === "error") ctx.log(`gemini error: ${clip(JSON.stringify(event), 300)}`);
+        },
+      });
+      if (r.killed || r.code !== 0) throw processFailure(r, "Gemini");
+      if (!text.trim()) throw new ExecError("Gemini finished without a final message", true);
+      return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+    },
+  };
+}
+
+/** Grok Build, headless, in plan (read-only) mode with web search, memory and subagents off. Uses the owner's grok.com sign-in. */
+export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>): Executor {
+  return {
+    id: "grok",
+    info: (env, cwd) => cliInfo("grok", c, env, cwd, []),
+    async run(ctx) {
+      requireOwner(ctx.job, "grok");
+      const mode = grokMode(ctx.job, ctx.cwd, ctx.dirs);
+      const session = randomUUID();
+      const promptFile = resolveInside(ctx.dirs.tmp, "prompt.txt");
+      writeFileSync(promptFile, ctx.job.prompt);
+      const args = [...c.prefixArgs, "--permission-mode", mode, "--output-format", "stream-json", "--disable-web-search", "--no-memory", "--no-subagents", "--max-turns", String(c.maxTurns), "--session-id", session, "--prompt-file", promptFile];
+      assertNoBypass(args);
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Grok permission mode ${mode}`);
+      ctx.log(`Grok session ${session} started`);
+      await ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
+      let text = "";
+      const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+      const r = await runProcess({
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GROK_NO_AUTO_UPDATE: "1" }), timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onLine: (line, stream) => {
+          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          const event = parseLine(line);
+          if (!event) { if (line.trim()) ctx.log(clip(stripAnsi(line), 300)); return; }
+          if (event.type === "assistant") {
+            for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
+              const p = obj(part);
+              if (p.type === "text" && typeof p.text === "string") { text = p.text; ctx.log(clip(p.text.replace(/\s+/g, " "), 400)); }
+              if (p.type === "tool_use" && typeof p.name === "string") {
+                const input = obj(p.input);
+                const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
+                ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+              }
+            }
+          } else if (event.type === "result") {
+            if (typeof event.result === "string" && event.result.trim()) text = event.result;
+            const u = obj(event.usage);
+            usage.inputTokens = num(u.input_tokens);
+            usage.outputTokens = num(u.output_tokens);
+            if (event.is_error === true) ctx.log(`grok reported an error: ${clip(String(event.result ?? ""), 200)}`);
+          }
+        },
+      });
+      if (r.killed || r.code !== 0) throw processFailure(r, "Grok");
+      if (!text.trim()) throw new ExecError("Grok finished without a final message", true);
+      return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+    },
+  };
+}
+
 export function buildExecutors(config: WorkerConfig): Executor[] {
   const e = config.executors;
   const out: Executor[] = [];
@@ -297,5 +399,7 @@ export function buildExecutors(config: WorkerConfig): Executor[] {
   if (e.opencode?.enabled) out.push(openCodeExecutor(e.opencode, endpoint));
   if (e.claude_code?.enabled) out.push(claudeCodeExecutor(e.claude_code));
   if (e.codex?.enabled) out.push(codexExecutor(e.codex));
+  if (e.gemini?.enabled) out.push(geminiExecutor(e.gemini));
+  if (e.grok?.enabled) out.push(grokExecutor(e.grok));
   return out;
 }

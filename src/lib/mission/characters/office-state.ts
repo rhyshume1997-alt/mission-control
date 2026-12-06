@@ -43,7 +43,7 @@ export type CharacterStatus = {
   counts: { running: number; waiting: number; queued: number };
 };
 
-const familyToCharacter: Record<string, CharacterId> = { anthropic: "claude", openai: "chatgpt", google: "gemini", qwen: "qwen", meta: "meta" };
+const familyToCharacter: Record<string, CharacterId> = { anthropic: "claude", openai: "chatgpt", google: "gemini", qwen: "qwen", meta: "meta", xai: "grok" };
 /** Which character a route belongs to. Fixtures and workflows belong to no character, so they never animate anyone. */
 export function characterForRoute(providerId: string, modelId: string): CharacterId | null {
   return familyToCharacter[providerFamily(providerId, modelId)] ?? null;
