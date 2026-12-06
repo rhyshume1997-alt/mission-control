@@ -90,5 +90,5 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
     if (el) { nodes.current.set(id, el); placed.current.delete(id); place(id); } else nodes.current.delete(id);
   }, [place]);
 
-  return { visuals, register };
+  return { visuals, register, world, statuses: latest };
 }

@@ -5,6 +5,7 @@
 //                                 [--renderer dom] [--width 1920] [--height 1080] [--shot office.png]
 //
 // Prints one JSON object. Needs a running dev server (a preview session is enough) and Playwright's Chromium.
+import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 
 const arg = (name, fallback) => {
@@ -37,6 +38,12 @@ try {
   await page.waitForTimeout(1500); // let images decode and the first frames settle
 
   const metric = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+  // Every Chrome process (browser, renderer, GPU, utility): canvas and WebGL work largely happens outside the page's
+  // main thread, so CPU time is summed across all of them, by process type.
+  const browserCdp = await browser.newBrowserCDPSession();
+  const processes = async () => (await browserCdp.send("SystemInfo.getProcessInfo")).processInfo;
+  const cpuByType = (list) => list.reduce((m, p) => ({ ...m, [p.type]: (m[p.type] ?? 0) + p.cpuTime }), {});
+  const cpuBefore = cpuByType(await processes());
   const before = await metric();
   const result = await page.evaluate(async (ms) => {
     const g = document.querySelector('[aria-label="Simulated office movement test"]');
@@ -44,6 +51,7 @@ try {
     const seen = {};
     const moved = {};
     const lastPos = {};
+    const heapStart = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
     const t0 = performance.now();
     let last = t0;
     await new Promise((done) => {
@@ -69,11 +77,25 @@ try {
       framesOver33ms: sorted.filter((d) => d > 33.4).length,
       activityFrames: seen,
       framesWithMovementPerCharacter: moved,
+      heapStartMB: heapStart,
       heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
       domNodes: document.getElementsByTagName("*").length,
     };
   }, seconds * 1000);
   const after = await metric();
+  const procs = await processes();
+  const cpuAfter = cpuByType(procs);
+  const cpuPercent = Object.fromEntries(Object.keys(cpuAfter).map((t) => [t, +(((cpuAfter[t] - (cpuBefore[t] ?? 0)) / seconds) * 100).toFixed(1)]));
+  cpuPercent.total = +Object.values(cpuPercent).reduce((s, v) => s + v, 0).toFixed(1);
+  // Private memory of those processes, from Windows (Get-Process PagedMemorySize64 is the private commit).
+  let privateMB = null;
+  if (process.platform === "win32") {
+    const ids = procs.map((p) => p.id).filter((id) => id > 0).join(",");
+    try {
+      const out = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${ids} -ErrorAction SilentlyContinue | Measure-Object PagedMemorySize64 -Sum).Sum`], { encoding: "utf8", windowsHide: true });
+      privateMB = +(Number(out.trim()) / 1048576).toFixed(0);
+    } catch { /* leave null */ }
+  }
   if (shot) await group.screenshot({ path: shot });
   const wall = seconds;
   console.log(JSON.stringify({
@@ -81,6 +103,8 @@ try {
     chromium: browser.version(),
     ...result,
     // Main-thread busy time as a share of one core over the run (CDP's TaskDuration, ScriptDuration, LayoutDuration).
+    chromeCpuPercentOfOneCore: cpuPercent,
+    chromePrivateMB: privateMB,
     mainThreadPercent: +(((after.TaskDuration - before.TaskDuration) / wall) * 100).toFixed(1),
     scriptPercent: +(((after.ScriptDuration - before.ScriptDuration) / wall) * 100).toFixed(1),
     layoutPercent: +(((after.LayoutDuration - before.LayoutDuration) / wall) * 100).toFixed(1),

@@ -5,6 +5,7 @@ import type { CharacterManifest, CharacterId } from "@/lib/mission/characters/ma
 import { cast } from "@/lib/mission/characters/cast";
 import { characterForRoute, usageFor, type CharacterStatus, type OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { CharacterSprite } from "./sprite";
+import { CharacterActions } from "./office-actions";
 
 const vendorOf: Partial<Record<CharacterId, string>> = { claude: "claude", chatgpt: "chatgpt", gemini: "gemini", qwen: "qwen", meta: "meta" };
 export const presenceText = { live: "Live", available: "Available", disconnected: "Disconnected", not_connected: "Not connected" } as const;
@@ -68,6 +69,8 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
           ) : <p className="mt-1 text-sm text-muted">No task.</p>}
           {status.counts.queued + status.counts.waiting > 0 && <p className="text-xs text-muted">{status.counts.queued} queued, {status.counts.waiting} awaiting approval.</p>}
         </section>
+
+        <CharacterActions manifest={manifest} status={status} />
 
         <section className="mt-4">
           <h3 className="text-sm font-medium">Recent tasks</h3>

@@ -9,6 +9,10 @@ import { CharacterSprite } from "./sprite";
 import { useCharacterManifest, useReducedMotion } from "./use-manifest";
 import { useOfficeFeed, type OfficeFeed } from "./use-office";
 import { useLivingOffice, type ActorVisual } from "./use-living-office";
+import { CanvasCharacters, PixiCharacters } from "./office-layers";
+
+/** How the characters are drawn. The office uses DOM sprites; the others are being compared in the Character lab. */
+export type OfficeRenderer = "dom" | "canvas" | "pixi";
 import { OfficeProfile, presenceClass, presenceText } from "./office-profile";
 import { RoomShell, officeArt } from "./office-art";
 import { useArtOverrides, type ArtOverrides } from "./office-art-overrides";
@@ -78,9 +82,11 @@ function useNight() {
  * One character on the floor. Where it stands and walks comes from the office simulation, which moves this element
  * directly; this component only decides what the character shows, and reacts once to each real event.
  */
-function OfficeActor({ manifest, status, visual, size, reducedMotion, register, onOpen }: {
+function OfficeActor({ manifest, status, visual, size, reducedMotion, register, onOpen, drawSprite = true }: {
   manifest: CharacterManifest; status: CharacterStatus; visual: ActorVisual | undefined; size: number; reducedMotion: boolean;
   register: (id: CharacterId, el: HTMLElement | null) => void; onOpen: (id: CharacterId) => void;
+  /** False when a canvas layer draws the characters: the button stays for clicks, labels and keyboard use. */
+  drawSprite?: boolean;
 }) {
   const member = cast[status.id];
   const [reaction, setReaction] = useState<{ state: CharacterState; key: string } | null>(null);
@@ -113,7 +119,7 @@ function OfficeActor({ manifest, status, visual, size, reducedMotion, register, 
       onClick={() => onOpen(status.id)}
     >
       <span className="office-halo" aria-hidden="true" />
-      <CharacterSprite manifest={manifest} id={status.id} state={shown} size={size} facing={visual?.facing ?? "right"} pace={member.pace} options={{ reducedMotion }} label="" replay={reaction ? 1 : 0} showSignal={status.presence === "live" && !walking} dimmed={visual?.dimmed} />
+      {drawSprite && <CharacterSprite manifest={manifest} id={status.id} state={shown} size={size} facing={visual?.facing ?? "right"} pace={member.pace} options={{ reducedMotion }} label="" replay={reaction ? 1 : 0} showSignal={status.presence === "live" && !walking} dimmed={visual?.dimmed} />}
       {shown === "sleep" && <span className="office-zz" aria-hidden="true">z z</span>}
       <span className="office-tag" aria-hidden="true"><span className="office-dot" />{name}</span>
     </button>
@@ -153,22 +159,24 @@ function Pieces({ manifest, statuses, snapshot, night, art, onOpen }: { manifest
 }
 
 /** The room with its furniture and characters. Used on the home page, the office page and the full-screen view. */
-export function OfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1 }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number }) {
+export function OfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer }) {
   const reducedMotion = useReducedMotion();
   const roomRef = useRef<HTMLDivElement>(null);
   const room = useRoomSize(roomRef);
   const { now, night } = useNight();
   const art = useArtOverrides();
   const actorSize = Math.round(Math.max(48, Math.min(150, room.w / 12.5)));
-  const { visuals, register } = useLivingOffice(statuses, { room, size: actorSize }, reducedMotion, timeScale);
+  const { visuals, register, world, statuses: liveStatuses } = useLivingOffice(statuses, { room, size: actorSize }, reducedMotion, timeScale);
   return (
     <div className="office-viewport office-scroll" role="group" aria-label={label}>
       <div ref={roomRef} className="office-room" data-night={night ? "" : undefined} data-testid="office-room">
         {art.room ? <img className="office-shell-image" src={art.room.src} alt="" draggable={false} /> : <RoomShell night={night} time={now} />}
         <Pieces manifest={manifest} statuses={statuses} snapshot={snapshot} night={night} art={art} onOpen={onOpen} />
         {room.w > 0 && statuses.map((s) => (
-          <OfficeActor key={s.id} manifest={manifest} status={s} visual={visuals[s.id]} size={actorSize} reducedMotion={reducedMotion} register={register} onOpen={onOpen} />
+          <OfficeActor key={s.id} manifest={manifest} status={s} visual={visuals[s.id]} size={actorSize} reducedMotion={reducedMotion} register={register} onOpen={onOpen} drawSprite={renderer === "dom" || reducedMotion} />
         ))}
+        {room.w > 0 && !reducedMotion && renderer === "canvas" && <CanvasCharacters manifest={manifest} world={world} statuses={liveStatuses} room={room} size={actorSize} />}
+        {room.w > 0 && !reducedMotion && renderer === "pixi" && <PixiCharacters manifest={manifest} world={world} statuses={liveStatuses} room={room} size={actorSize} />}
         <div className="office-light" aria-hidden="true" />
       </div>
     </div>
