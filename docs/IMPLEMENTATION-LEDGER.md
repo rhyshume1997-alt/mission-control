@@ -405,6 +405,7 @@ The owner asked for:
 | Agents v1.5 workforce committed (`b6f50bd`) | Profiles, groups, chat as queued tasks, isolated memory with owner approval, schedules (timezone, slot idempotency, 6 h catch-up), one shared inference lease, cloud adapters closed behind every gate, and Ozo's pressure check wired in. Reviewed by the main session: fallback never moves local work to cloud, scheduling stops under global stop and paused groups. Clean worktree on Windows: `tsc` exit 0; `test:mission` 352 tests, 348 pass, the same 4 Windows-only failures. UI built with `npx vite build`. **Not yet checked in a browser. Linux not run.** |
 | Ozo agent activity (`36458a3`) | A turn can ask for the host's own read-only digest of agent activity (an "Include agent activity" tick box). It is attached as `untrusted_agent_activity`, never taken from the browser, and refused with 409 when unavailable. Two host tests and one unit test. Clean worktree on Windows: `test:mission` 355 tests, 351 pass, the same 4 Windows-only failures. **Demonstration 3 still needs a live run with Qwen after deployment.** |
 | Both commits pushed to the Lenovo | `claude/overnight-implementation` is at `36458a3` there. The owner's deploy script switches to it. |
+| Desktop worker (`ba8f5ed`) | A pull worker built by a sub-agent (33 tests with stand-in CLIs), reviewed and wired in by the main session: migration `0016_workers.sql`, worker routes, the lease sweep, `WorkerQueue` on the agents queue and a Desktop worker panel. A new host test covers enrolment, claims, the subscription rule, the global stop, the host switch, and **a Lenovo restart in the middle of a job: the job keeps running, then resumes from its checkpoint after the lease expires**. Clean worktree on Windows: `tsc` exit 0; `test:mission` 390 tests, 386 pass, the same 4 Windows-only failures; the UI builds. **No real CLI or model has run through the worker. The executor flags still need checking against the installed versions.** |
 
 ### Adviser reviews
 - **ChatGPT, workforce layer: approved in principle.** Conditions:
@@ -456,7 +457,7 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | Business and project intelligence | **Blocked on owner tokens** (GitHub read-only token and others). The v1.2 and v1.3 workflows exist. | Unchanged. |
 | Content production | **Draft-only workflows exist.** No publishing. | Unchanged. |
 | Ozo visibility | **Built and tested, not demonstrated.** An agent watch panel, plus an optional read-only activity digest for Ozo to summarise (`36458a3`). | Live summary with Qwen after deployment. |
-| Secure Local AI connectivity (B5) | **Approach changed and approved:** a desktop pull worker over Tailscale HTTPS, not the relay. | Worker build in progress. |
+| Secure Local AI connectivity (B5) | **Built and tested with stubs, not demonstrated.** A desktop pull worker over Tailscale HTTPS (`ba8f5ed`). Ollama is not exposed. | Owner: install the CLIs, enrol the worker, then run a real job. |
 
 ## Evidence log
 
