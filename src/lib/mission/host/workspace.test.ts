@@ -190,6 +190,36 @@ it("imported Claude and ChatGPT conversations reach local models through Recall,
   assert.equal(other.hits.length, 0);
 });
 
+it("memories stay on local models unless the owner approves each one for cloud models", async () => {
+  const local = fixtureAdapter("ollama", { local: true, models: ["one"] });
+  const cloud = fixtureAdapter("cloudfix", { local: false, models: ["cloud-1"] });
+  const { call, waitDone } = setup([local, cloud]);
+  const priv = (await (await call("POST", "memories", { scope: "personal", text: "FIXTURE private: the spare key is under the blue pot." })).json()).memory;
+  assert.equal(priv.cloud, false, "a new memory is local-only by default");
+  const shared = (await (await call("POST", "memories", { scope: "personal", text: "FIXTURE shareable: sign off as Captain Teapot.", cloud: true })).json()).memory;
+  assert.equal(shared.cloud, true);
+  const ask = async (adapter: string, model: string) => {
+    const chat = (await (await call("POST", "chats", {})).json()).chat;
+    const s = await (await call("POST", `chats/${chat.id}/messages`, { content: "Hello", choice: { kind: "model", adapter, model } })).json();
+    await waitDone(s.reply.id);
+  };
+  await ask("cloudfix", "cloud-1");
+  const toCloud = JSON.stringify(cloud.seen.at(-1)!);
+  assert.match(toCloud, /Captain Teapot/);
+  assert.doesNotMatch(toCloud, /blue pot/, "a private memory never reaches a cloud model");
+  await ask("ollama", "one");
+  const toLocal = JSON.stringify(local.seen.at(-1)!);
+  assert.match(toLocal, /blue pot/);
+  assert.match(toLocal, /Captain Teapot/);
+  // Editing the text alone keeps the sharing choice; switching it off takes it back.
+  const edited = (await (await call("PUT", `memories/${shared.id}`, { scope: "personal", text: "FIXTURE shareable: sign off as Captain Teapot, briefly." })).json()).memory;
+  assert.equal(edited.cloud, true);
+  const revoked = (await (await call("PUT", `memories/${shared.id}`, { scope: "personal", text: edited.text, cloud: false })).json()).memory;
+  assert.equal(revoked.cloud, false);
+  await ask("cloudfix", "cloud-1");
+  assert.doesNotMatch(JSON.stringify(cloud.seen.at(-1)!), /Captain Teapot|blue pot/);
+});
+
 it("memories: secrets are refused; keys are stored only on the server with owner-only permissions and never returned", async () => {
   const { call, dir } = setup([]);
   const bad = await call("POST", "memories", { scope: "personal", text: "my key is sk-ant-" + "x".repeat(30) });

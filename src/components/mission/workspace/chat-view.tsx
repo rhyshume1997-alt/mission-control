@@ -452,7 +452,7 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
   const remember = async () => {
     const text = window.prompt("Save to memory (edit if you like):", m.content.slice(0, 300));
     if (!text) return;
-    try { await ws("POST", `messages/${m.id}/remember`, { text, scope: "personal" }); setRemembered("Saved to memory."); } catch (e) { setRemembered(e instanceof ApiError ? e.message : "Not saved."); }
+    try { await ws("POST", `messages/${m.id}/remember`, { text, scope: "personal" }); setRemembered("Saved to memory, local models only. Allow cloud models on the Memory page."); } catch (e) { setRemembered(e instanceof ApiError ? e.message : "Not saved."); }
   };
 
   if (m.role === "user") {

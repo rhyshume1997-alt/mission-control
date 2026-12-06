@@ -21,3 +21,15 @@ create index ws_imported_owner on ws_imported (owner, source, created_at desc);
 create virtual table ws_imported_fts using fts5(content, ref unindexed, tokenize = 'porter unicode61');
 `,
 };
+
+/**
+ * Memory sharing tiers. `cloud = 1` means the owner approved this memory for cloud models; `0` keeps it on local models
+ * only. Rows saved before this existed were already being given to cloud models by the owner's choice, so they keep 1.
+ * New memories default to 0 in the store: the owner opts each one in.
+ */
+export const memorySharingMigration = {
+  name: "0022_memory_sharing.sql",
+  sql: `
+alter table ws_memories add column cloud integer not null default 1 check (cloud in (0,1));
+`,
+};

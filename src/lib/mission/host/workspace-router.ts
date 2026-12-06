@@ -54,7 +54,7 @@ const patchSchema = z.strictObject({
   headId: id.optional(),
 });
 const projectSchema = z.strictObject({ name: z.string().min(1).max(80), instructions: z.string().max(8000).optional(), crossProject: z.boolean().optional() });
-const memorySchema = z.strictObject({ scope: z.enum(["personal", "project"]), projectId: id.nullable().optional(), text: z.string().min(1).max(1000), enabled: z.boolean().optional() });
+const memorySchema = z.strictObject({ scope: z.enum(["personal", "project"]), projectId: id.nullable().optional(), text: z.string().min(1).max(1000), enabled: z.boolean().optional(), cloud: z.boolean().optional() });
 const settingsSchema = z.strictObject({
   limits: z.strictObject({ monthMicro: z.number().int().min(0).max(1_000_000_000), chatMicro: z.number().int().min(0).max(1_000_000_000), missionMicro: z.number().int().min(0).max(1_000_000_000) }).optional(),
   models: z.strictObject({ everyday: z.string().max(120), deep: z.string().max(120), local: z.string().max(120) }).optional(),
@@ -150,7 +150,8 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     }
     if (!memoryOn) return { block: parts.join("\n\n"), refs };
     const project = projectId ? store.project(owner, projectId) : null;
-    const memories = store.memories(owner, { projectId, enabledOnly: true }).slice(0, 30);
+    // Only memories the owner approved for cloud models leave this server; local models see them all.
+    const memories = store.memories(owner, { projectId, enabledOnly: true, cloudOnly: !local }).slice(0, 30);
     if (memories.length) {
       parts.push(`<reference source="Saved memories">\n${memories.map((m) => `- ${m.text}`).join("\n")}\n</reference>`);
       for (const m of memories.slice(0, 5)) refs.push({ kind: "memory", id: m.id, title: m.text.slice(0, 60) });

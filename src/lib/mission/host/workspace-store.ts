@@ -13,7 +13,7 @@ export type MessageRow = {
 };
 export type Ref = { kind: "chat" | "artefact" | "memory" | "source" | "import"; id: string; title: string; chatId?: string; url?: string };
 export type ProjectRow = { id: string; name: string; instructions: string; crossProject: boolean; createdAt: number; updatedAt: number; archivedAt: number | null };
-export type MemoryRow = { id: string; scope: "personal" | "project"; projectId: string | null; text: string; sourceChat: string | null; enabled: boolean; createdAt: number; updatedAt: number };
+export type MemoryRow = { id: string; scope: "personal" | "project"; projectId: string | null; text: string; sourceChat: string | null; enabled: boolean; /** The owner approved this memory for cloud models; otherwise local models only. */ cloud: boolean; createdAt: number; updatedAt: number };
 export type Settings = {
   limits: { monthMicro: number; chatMicro: number; missionMicro: number };
   models: { everyday: string; deep: string; local: string };
@@ -55,7 +55,7 @@ function messageFrom(r: Row): MessageRow {
   };
 }
 const projectFrom = (r: Row): ProjectRow => ({ id: String(r.id), name: String(r.name), instructions: String(r.instructions), crossProject: bool(r.cross_project), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), archivedAt: num(r.archived_at) });
-const memoryFrom = (r: Row): MemoryRow => ({ id: String(r.id), scope: r.scope as "personal" | "project", projectId: (r.project_id as string) ?? null, text: String(r.text), sourceChat: (r.source_chat as string) ?? null, enabled: bool(r.enabled), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) });
+const memoryFrom = (r: Row): MemoryRow => ({ id: String(r.id), scope: r.scope as "personal" | "project", projectId: (r.project_id as string) ?? null, text: String(r.text), sourceChat: (r.source_chat as string) ?? null, enabled: bool(r.enabled), cloud: bool(r.cloud), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) });
 
 export class NotFound extends Error {}
 
@@ -244,11 +244,11 @@ export function createWorkspaceStore(db: DatabaseSync, clock: () => number = Dat
     archiveProject(owner: string, id: string) { ownProject(owner, id); db.prepare("update ws_projects set archived_at = ? where id = ?").run(now(), id); },
 
     // ---- Memories ----
-    memories(owner: string, filter: { projectId?: string | null; enabledOnly?: boolean } = {}): MemoryRow[] {
+    memories(owner: string, filter: { projectId?: string | null; enabledOnly?: boolean; cloudOnly?: boolean } = {}): MemoryRow[] {
       const rows = db.prepare("select * from ws_memories where owner = ? order by updated_at desc limit 500").all(owner) as Row[];
-      return rows.map(memoryFrom).filter((m) => (!filter.enabledOnly || m.enabled) && (filter.projectId === undefined || m.scope === "personal" || m.projectId === filter.projectId));
+      return rows.map(memoryFrom).filter((m) => (!filter.enabledOnly || m.enabled) && (!filter.cloudOnly || m.cloud) && (filter.projectId === undefined || m.scope === "personal" || m.projectId === filter.projectId));
     },
-    saveMemory(owner: string, input: { id?: string; scope: "personal" | "project"; projectId?: string | null; text: string; enabled?: boolean; sourceChat?: string | null; sourceMessage?: string | null }): MemoryRow {
+    saveMemory(owner: string, input: { id?: string; scope: "personal" | "project"; projectId?: string | null; text: string; enabled?: boolean; cloud?: boolean; sourceChat?: string | null; sourceMessage?: string | null }): MemoryRow {
       const text = input.text.trim().slice(0, 1000);
       if (!text) throw new Error("empty");
       if (looksSecret(text)) throw new SecretRefused();
@@ -257,12 +257,13 @@ export function createWorkspaceStore(db: DatabaseSync, clock: () => number = Dat
       if (input.id) {
         const r = db.prepare("select id from ws_memories where id = ? and owner = ?").get(input.id, owner);
         if (!r) throw new NotFound();
-        db.prepare("update ws_memories set text = ?, enabled = ?, updated_at = ? where id = ?").run(text, input.enabled === false ? 0 : 1, t, input.id);
+        db.prepare("update ws_memories set text = ?, enabled = ?, cloud = coalesce(?, cloud), updated_at = ? where id = ?").run(text, input.enabled === false ? 0 : 1, input.cloud === undefined ? null : input.cloud ? 1 : 0, t, input.id);
         return memoryFrom(db.prepare("select * from ws_memories where id = ?").get(input.id) as Row);
       }
       const id = randomUUID();
-      db.prepare("insert into ws_memories (id, owner, scope, project_id, text, source_chat, source_message, enabled, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(id, owner, input.scope, input.scope === "project" ? input.projectId! : null, text, input.sourceChat ?? null, input.sourceMessage ?? null, input.enabled === false ? 0 : 1, t, t);
+      // New memories stay on local models unless the owner approves them for cloud models.
+      db.prepare("insert into ws_memories (id, owner, scope, project_id, text, source_chat, source_message, enabled, cloud, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(id, owner, input.scope, input.scope === "project" ? input.projectId! : null, text, input.sourceChat ?? null, input.sourceMessage ?? null, input.enabled === false ? 0 : 1, input.cloud === true ? 1 : 0, t, t);
       return memoryFrom(db.prepare("select * from ws_memories where id = ?").get(id) as Row);
     },
     deleteMemory(owner: string, id: string) {
