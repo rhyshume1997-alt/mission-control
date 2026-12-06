@@ -1,0 +1,91 @@
+// Measures the living office in headless Chromium: frame rate, frame times, main-thread CPU and memory, and what the
+// characters did. Uses the Character lab's simulated movement test, so no agent has to be running.
+//
+//   node scripts/office-bench.mjs [--url http://127.0.0.1:5190] [--seconds 30] [--scenario available] [--time 16]
+//                                 [--renderer dom] [--width 1920] [--height 1080] [--shot office.png]
+//
+// Prints one JSON object. Needs a running dev server (a preview session is enough) and Playwright's Chromium.
+import { chromium } from "playwright";
+
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i > 0 && process.argv[i + 1] !== undefined ? process.argv[i + 1] : fallback;
+};
+const url = arg("url", "http://127.0.0.1:5190");
+const seconds = Number(arg("seconds", "30"));
+const scenario = arg("scenario", "available");
+const time = arg("time", "16");
+const renderer = arg("renderer", "dom");
+const width = Number(arg("width", "1920"));
+const height = Number(arg("height", "1080"));
+
+const shot = arg("shot", null);
+
+// BENCH_CHROME (a path) or BENCH_CHANNEL (for example "chrome") picks an already-installed browser, so no download is needed.
+// Either way Playwright uses a fresh temporary profile.
+const browser = await chromium.launch({ args: ["--enable-precise-memory-info"], ...(process.env.BENCH_CHROME ? { executablePath: process.env.BENCH_CHROME } : {}), ...(process.env.BENCH_CHANNEL ? { channel: process.env.BENCH_CHANNEL } : {}) });
+try {
+  const page = await browser.newPage({ viewport: { width, height } });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable");
+  await page.goto(`${url}/lab${renderer === "dom" ? "" : `?renderer=${renderer}`}`, { waitUntil: "load" });
+  const group = page.getByRole("group", { name: "Simulated office movement test" });
+  await group.waitFor({ timeout: 60_000 });
+  await group.scrollIntoViewIfNeeded();
+  await page.getByTestId("sim-scenario").selectOption(scenario);
+  await page.getByTestId("sim-time").selectOption(time);
+  await page.waitForTimeout(1500); // let images decode and the first frames settle
+
+  const metric = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
+  const before = await metric();
+  const result = await page.evaluate(async (ms) => {
+    const g = document.querySelector('[aria-label="Simulated office movement test"]');
+    const frames = [];
+    const seen = {};
+    const moved = {};
+    const lastPos = {};
+    const t0 = performance.now();
+    let last = t0;
+    await new Promise((done) => {
+      const tick = (t) => {
+        frames.push(t - last);
+        last = t;
+        for (const a of g.querySelectorAll("[data-activity]")) {
+          const id = a.dataset.testid?.replace("office-actor-", "") ?? "?";
+          seen[a.dataset.activity] = (seen[a.dataset.activity] ?? 0) + 1;
+          const pos = a.style.transform;
+          if (lastPos[id] !== undefined && lastPos[id] !== pos) moved[id] = (moved[id] ?? 0) + 1;
+          lastPos[id] = pos;
+        }
+        if (t - t0 < ms) requestAnimationFrame(tick); else done();
+      };
+      requestAnimationFrame(tick);
+    });
+    const sorted = frames.slice(1).sort((a, b) => a - b);
+    const pct = (p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))];
+    return {
+      fps: +(frames.length / (ms / 1000)).toFixed(1),
+      frameMs: { median: +pct(0.5).toFixed(1), p95: +pct(0.95).toFixed(1), p99: +pct(0.99).toFixed(1), max: +sorted[sorted.length - 1].toFixed(1) },
+      framesOver33ms: sorted.filter((d) => d > 33.4).length,
+      activityFrames: seen,
+      framesWithMovementPerCharacter: moved,
+      heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
+      domNodes: document.getElementsByTagName("*").length,
+    };
+  }, seconds * 1000);
+  const after = await metric();
+  if (shot) await group.screenshot({ path: shot });
+  const wall = seconds;
+  console.log(JSON.stringify({
+    at: new Date().toISOString(), url, renderer, scenario, timeScale: Number(time), seconds, viewport: `${width}x${height}`,
+    chromium: browser.version(),
+    ...result,
+    // Main-thread busy time as a share of one core over the run (CDP's TaskDuration, ScriptDuration, LayoutDuration).
+    mainThreadPercent: +(((after.TaskDuration - before.TaskDuration) / wall) * 100).toFixed(1),
+    scriptPercent: +(((after.ScriptDuration - before.ScriptDuration) / wall) * 100).toFixed(1),
+    layoutPercent: +(((after.LayoutDuration - before.LayoutDuration) / wall) * 100).toFixed(1),
+    styleRecalcPercent: +(((after.RecalcStyleDuration - before.RecalcStyleDuration) / wall) * 100).toFixed(1),
+  }, null, 2));
+} finally {
+  await browser.close();
+}

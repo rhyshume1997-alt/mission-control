@@ -37,7 +37,7 @@ it("maps server words to states and falls back to idle for anything unknown", ()
 
 it("uses procedural stand-ins today, and a dedicated sheet as soon as the manifest names one", () => {
   const m = served();
-  assert.deepEqual(resolveVisual(m, "claude", "walk", { reducedMotion: false }), { kind: "image", src: "characters/claude.png", motion: "step", quality: "procedural" });
+  assert.deepEqual(resolveVisual(m, "claude", "walk", { reducedMotion: false }), { kind: "image", src: "characters/claude.png", motion: null, quality: "frames-missing" }, "no fake walk from a bouncing still");
   assert.equal(resolveVisual(m, "ozo", "idle", { reducedMotion: false }).quality, "dedicated-preview");
   assert.equal(resolveVisual(m, "ozo", "think", { reducedMotion: false, experimentalPoses: true }).quality, "key-pose");
   assert.equal(resolveVisual(m, "claude", "type", { reducedMotion: true }).quality, "still", "reduced motion shows a still");
@@ -46,7 +46,7 @@ it("uses procedural stand-ins today, and a dedicated sheet as soon as the manife
   const walk = { frames: 8, frameSize: [256, 256] as [number, number], durationMs: [90, 90, 90, 90, 90, 90, 90, 90], loop: true, sheet: "sheets/claude-walk.png" };
   const next: CharacterManifest = { ...m, characters: { ...m.characters, claude: { ...m.characters.claude!, states: { walk } } } };
   assert.deepEqual(resolveVisual(parseManifest(next), "claude", "walk", { reducedMotion: false }), { kind: "strip", animation: walk, quality: "dedicated" });
-  assert.equal(resolveVisual(parseManifest(next), "chatgpt", "walk", { reducedMotion: false }).quality, "procedural", "other characters are unaffected");
+  assert.equal(resolveVisual(parseManifest(next), "chatgpt", "walk", { reducedMotion: false }).quality, "frames-missing", "other characters are unaffected");
 });
 
 it("steps frames by their own durations, looping or holding the last frame", () => {
