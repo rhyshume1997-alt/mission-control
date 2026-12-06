@@ -122,7 +122,9 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     for (const r of held) {
       const amount = Number(r.amount);
       const dim = String(r.dimension) as Dimension;
-      const used = consumed === "all" ? amount : Math.max(0, Math.floor(consumed[dim] ?? 0));
+      const reported = consumed === "all" ? amount : consumed[dim] ?? 0;
+      // A figure that is not a finite number cannot be charged truthfully, so the whole reservation is.
+      const used = Number.isFinite(reported) ? Math.max(0, Math.floor(reported)) : amount;
       const spend = Math.min(used, amount);
       db.prepare("update agent_budgets set reserved=reserved-?, spent=spent+?, updated_at=? where id=? and dimension=?").run(amount, spend, clock(), r.budget_id, dim);
       let charged = spend;
@@ -347,7 +349,12 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
 
     complete(id: string, run0: { profileVersion?: number | null; providerId: string; modelId: string; locality: "local" | "cloud" | "fixture"; tokens: number | null; apiUsdMicro: number | null; electricityUsdMicro: number | null; hardwareUsdMicro: number | null; energyWhMilli: number | null; localSeconds: number | null; costBasis: string; output: string; evalSet?: string | null; actions?: { priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string }[] }) {
       return tx(() => {
-        let run = run0;
+        // A usage figure that is not a whole, non-negative number is not a measurement: it is stored as unknown, so the
+        // step is charged its whole reservation and the figure never feeds later reservations.
+        const count = (n: number | null) => (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null);
+        const invalid = [run0.tokens !== null && count(run0.tokens) === null ? "tokens" : null, run0.apiUsdMicro !== null && count(run0.apiUsdMicro) === null ? "API cost" : null].filter(Boolean);
+        let run = { ...run0, tokens: count(run0.tokens), apiUsdMicro: count(run0.apiUsdMicro) };
+        if (invalid.length) run = { ...run, costBasis: `${run.costBasis}; reported ${invalid.join(" and ")} not a valid count, treated as unknown and charged as reserved` };
         const t = requireTask(id);
         if (t.state !== "running") fail(409, "not_running");
         const now = clock();

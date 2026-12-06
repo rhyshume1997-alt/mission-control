@@ -214,3 +214,21 @@ Earlier round:
 - `npx vite build`: pass.
 - `npm run test:mission`: 449 of 453 pass. The 4 failures (213, 221, 222, 275 subtest 5) are the known Windows-only file-mode checks.
 - Workspace tests (`src/lib/mission/host/workspace*.test.ts`): 19 of 19 pass, using fixtures labelled as such.
+
+### Reservations under stress (architecture review follow-up, 6 December 2026)
+
+The architecture review asked for the sized reservations to be checked against the hard limit, concurrent claims and
+inaccurate usage reports. What was tested, and what it showed:
+
+- **Concurrent claims.** Each agent runs one step at a time, so two steps of one execution never race. The real race is
+  two connections to one database (as two host processes would be): a test opens the same SQLite file twice, queues two
+  51,000-token steps against a 60,000 limit and claims from both. Exactly one wins; both connections see one reservation.
+  The guard is the conditional update at claim time plus the database constraint, not anything held in memory.
+- **Impossible reports from the worker** (negative, fractional or text token counts) are refused by the protocol with
+  400; nothing is charged or released, and a valid report afterwards settles normally.
+- **A figure that is not a whole, non-negative number reaching the store by another path** (NaN, negative, fractional,
+  infinite) was a real gap: `NaN` passed through the settlement maths. Now it is stored as unknown, the step is charged
+  its whole reservation, the cost basis says so, and it never feeds later reservations. The test fails without the fix.
+- **Reports that are wrong but valid** (zero, or absurdly large) cannot move a reservation outside 8,000 to 200,000, and
+  the hard limit with overrun accounting still decides what runs. Under-reporting by a tool cannot be detected here:
+  the figure is the tool's own, so it is recorded as reported, never as verified.

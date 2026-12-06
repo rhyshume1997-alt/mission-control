@@ -296,3 +296,55 @@ it("queue and agent caps are enforced", () => {
   for (let i = 0; i < n; i++) store.createTask(owner, spec());
   assert.equal(code(() => store.createTask(owner, spec())), "queue_full");
 });
+
+it("two connections to one database file, as two host processes would be, cannot reserve the same budget twice", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "agents-two-conn-"));
+  const file = join(dir, "mission.db");
+  const connect = () => {
+    const db = new DatabaseSync(file);
+    db.exec("pragma foreign_keys = ON; pragma busy_timeout = 2000; pragma journal_mode = WAL");
+    return db;
+  };
+  const one = connect();
+  one.exec("create table if not exists audit_log (id integer primary key autoincrement, at integer, actor text, action text, detail text)");
+  applyMigrations(one);
+  const two = connect();
+  try {
+    const a = createAgentsStore(one, () => 1_000_000);
+    const b = createAgentsStore(two, () => 1_000_000);
+    a.register(owner, { id: "bd-one", templateId: "website-prospect-researcher", name: "BD one" });
+    a.register(owner, { id: "bd-two", templateId: "website-prospect-researcher", name: "BD two" });
+    open(a);
+    a.setBudget(owner, "main", "tokens", 60_000);
+    // Two sized steps of 51,000 each: either fits alone, both together do not.
+    a.createTask(owner, spec({ budget: { tokens: 51_000 } }));
+    a.createTask(owner, spec({ agentId: "bd-two", budget: { tokens: 51_000 } }));
+    const results = [a.claim(allow), b.claim(allow)];
+    assert.equal(results.filter((r) => "task" in r).length, 1, "exactly one claim wins");
+    for (const store of [a, b]) assert.deepEqual(store.budgets().find((x) => x.dimension === "tokens"), { id: "main", dimension: "tokens", limit: 60_000, reserved: 51_000, spent: 0, remaining: 9_000 }, "both connections see one reservation");
+  } finally {
+    one.close();
+    two.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("a usage figure that is not a whole, non-negative number is charged as reserved and never becomes a measurement", () => {
+  const { store } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 10_000);
+  const bad = [Number.NaN, -5, 1.5, Number.POSITIVE_INFINITY];
+  for (const tokens of bad) {
+    const t = store.createTask(owner, spec());
+    assert.ok("task" in store.claim(allow));
+    store.complete(t.id, { providerId: "fixture", modelId: "fixture-model", locality: "fixture", tokens, apiUsdMicro: null, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "FIXTURE", output: "ok" });
+    const run = store.runs(t.id)[0]!;
+    assert.equal(run.tokens, null, `${tokens} is stored as unknown`);
+    assert.match(run.costBasis, /reported tokens not a valid count, treated as unknown and charged as reserved/);
+  }
+  assert.deepEqual(store.budgets().find((x) => x.dimension === "tokens"), { id: "main", dimension: "tokens", limit: 10_000, reserved: 0, spent: bad.length * 600, remaining: 10_000 - bad.length * 600 }, "each is charged its whole 600 reservation");
+  assert.deepEqual(store.measuredRuns("fixture"), [], "none feeds later reservations");
+});

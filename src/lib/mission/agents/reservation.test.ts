@@ -104,3 +104,14 @@ test("the percentile is nearest-rank", () => {
   assert.equal(percentile(Array.from({ length: 100 }, (_, i) => i + 1), 0.9), 90);
   assert.throws(() => percentile([], 0.9));
 });
+
+test("wrong usage reports cannot push a reservation outside the floor and ceiling", () => {
+  const runs = (tokens: number): MeasuredRun[] => [tokens, tokens, tokens].map((t) => ({ tokens: t, role: "author", profile: "read_only" }));
+  // A provider that reports nothing used (0) cannot shrink the next reservation below the floor.
+  const low = estimateReservation({ ...base, history: runs(0) });
+  assert.equal(low.tokens, reservationLimits.floor);
+  assert.equal(low.source, "measured");
+  // One that reports an absurd figure cannot raise it above the ceiling; the hard budget cap still decides what runs.
+  const high = estimateReservation({ ...base, history: runs(2_000_000_000) });
+  assert.equal(high.tokens, reservationLimits.ceiling);
+});

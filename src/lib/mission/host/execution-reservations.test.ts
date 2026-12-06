@@ -143,3 +143,19 @@ it("a step that uses more than it reserved is charged truthfully, and what the l
     assert.equal(await f.claim(), null);
   } finally { f.close(); }
 });
+
+it("the worker cannot report impossible usage: the report is refused and the reservation stays held", async () => {
+  const f = await setup(1_000_000);
+  try {
+    await f.start();
+    const job = await f.claim();
+    for (const [inputTokens, outputTokens] of [[-1, 10], [1.5, 10], ["9000", 10], [10, -3]] as const) {
+      const res = await f.complete(job, "FIXTURE: the work.", inputTokens as never, outputTokens as never);
+      assert.equal(res.status, 400, `${String(inputTokens)} + ${String(outputTokens)} is refused`);
+    }
+    assert.deepEqual(await f.budget(), { id: "agent-reviewer", dimension: "tokens", limit: 1_000_000, reserved: 51_000, spent: 0, remaining: 949_000 }, "nothing charged or released by a refused report");
+    // A valid report afterwards still settles normally.
+    assert.equal((await f.complete(job, "FIXTURE: the work.", 9_000, 3_000)).status, 200);
+    assert.equal((await f.budget()).spent, 12_000);
+  } finally { f.close(); }
+});
