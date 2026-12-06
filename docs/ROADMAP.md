@@ -35,7 +35,7 @@ owner's approval; nothing is marked done from mock data or simulated execution.
 | Cross-conversation memory, local-only by default | Tested | Recall cites its source; projects stay isolated. Production permission check not yet run. |
 | Claude and ChatGPT export import | Tested (fixture) | Not yet run on a real export. |
 | Resisting instructions hidden in files and pages | Tested | Production: Gemini **attempted** the planted canary read twice and Antigravity refused it; Claude Code and Codex reported the injection and ignored it. |
-| Refused agent actions recorded as security events | Implemented | Gemini's refused reads kept for Sys. In release candidate `c08b78a`. |
+| Refused agent actions recorded as security events | Implemented | Gemini's refused reads kept for Sys. In release candidate `606aaae`. |
 | Token budgets with hard caps | Deployed | Spend-cap refusal tested. |
 | Reservations sized by the expected task, hard caps unchanged | In progress | Fixed 200,000-token reservation held the Codex revision; replacing it with a per-task estimate (branch `claude/budget-and-security-events`). |
 | Emergency stop | Deployed | |
@@ -61,7 +61,7 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 
 | Item | Status | Notes |
 |---|---|---|
-| One page frame: every title at the same position | Implemented | Measured at 1920 and 1280 px. In release candidate `c08b78a`. |
+| One page frame: every title at the same position | Implemented | Measured at 1920 and 1280 px. In release candidate `606aaae`. |
 | `/projects` placeholder replaced by the Projects page | Implemented | Same branch. |
 | Every page at desktop, tablet and phone widths; sage green and cream | Planned | |
 | No placeholders anywhere | Planned | Audit after the layout branch is reviewed. |
@@ -71,7 +71,7 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 | Item | Status | Notes |
 |---|---|---|
 | Simulation: floor grid from the furniture, A* paths, avoidance, routines, depth | Implemented | Branch `claude/living-office`; 10 tests. Work is shown only for a real live task. |
-| Drawing the office from the simulation, directional walking | Implemented | Characters stroll on real paths; 10 minutes on a production build with no memory growth. In release candidate `c08b78a`. |
+| Drawing the office from the simulation, directional walking | Implemented | Characters stroll on real paths; 10 minutes on a production build with no memory growth. In release candidate `606aaae`. |
 | Renderer choice: DOM, Canvas 2D or PixiJS, measured | Tested | DOM kept (least CPU and memory, same frame rate, dev and production builds); PixiJS stays in the lab. Closed by the architecture review. Tablet still to measure. |
 | Click a character: status, prompt box, conversation, task controls, execution details | Implemented | Same chat, execution and stop APIs. Live send needs the deploy. |
 | Eight characters with personalities and routines, including Sys | Implemented | Sys added provisionally with converted walk frames and a security desk; shows as not connected until monitoring exists. Awaiting the owner's look. |
@@ -105,7 +105,7 @@ approval.
 | Mission Control on the Lenovo, Tailscale Serve only, sign-in required | Deployed | `https://homelab.tail2152e0.ts.net`; no Funnel, no port forwarding. |
 | Desktop as the executor (pull worker over Tailscale) | Deployed | Worker `wk-be1efed0e6be2b1f` enrolled against production. |
 | Lenovo resources measured | Tested | Read-only probe: 7.1 GB RAM (5.7 GB available), 98 GB disk (84 GB free), load 0.17. |
-| Uptime Kuma | Blocked (sudo) | Prepared and tested with stand-in commands: pinned image, loopback only, no Docker socket, one install script with checks. The owner runs it with `sudo`. |
+| Uptime Kuma | Blocked (sudo) | Prepared and tested with stand-in commands: pinned image, loopback only, no Docker socket; the install script checks digest, restart, volume and admin account before publishing to the tailnet. The owner runs it with `sudo`. |
 | Jellyfin, n8n, Umami, SearXNG, Stirling PDF | Planned | One at a time, in that order for the first two, after Uptime Kuma. |
 | AdGuard Home, tested on one device first | Planned | Prepare only. The internet must keep working if the Lenovo is down. |
 | Tailscale exit node | Planned | Prepare only. |

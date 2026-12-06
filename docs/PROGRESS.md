@@ -22,11 +22,11 @@ Priorities set by the owner on 6 December 2026:
 | Encrypted production backup | Needs the owner's passphrase, typed on the Backups page (`/storage`) | Waiting |
 | Tablet check | Physical device | Waiting |
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
-| Install Uptime Kuma | Needs `sudo` on the Lenovo. One script, `deploy/homelab/uptime-kuma/install.sh` (add `--serve` for the tailnet); then create your admin account straight away | Ready for you |
+| Install Uptime Kuma | Needs `sudo` on the Lenovo. Connect with `ssh -L 3001:127.0.0.1:3001`, run `deploy/homelab/uptime-kuma/install.sh`, create your admin account at `http://localhost:3001`, then run it with `--serve` for the tailnet and limit port 3443 to your devices in your tailnet rules. Steps in its README | Ready for you |
 | Jellyfin, n8n and the rest | Installing needs `sudo`; prepared one at a time after Uptime Kuma | Next |
 | Sysmon and AdGuard Home | Security and household-network changes need approval | Not requested yet |
 | Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
-| Deploy the reviewed branches | Release candidate `c08b78a` on `claude/release-candidate`: sized reservations, security events, layout, living office with Sys, Uptime Kuma files. Production deploys need your approval and `sudo` | Ready for your approval |
+| Deploy the reviewed branches | Release candidate `606aaae` on `claude/release-candidate`: sized reservations, security events, layout, living office with Sys, Uptime Kuma files. Production deploys need your approval and `sudo` | Ready for your approval |
 | Look at Sys | He is in the office provisionally (Character lab shows his frames). Keep him, or ask for changes | Waiting |
 
 ## Done
@@ -34,6 +34,7 @@ Priorities set by the owner on 6 December 2026:
 | When (UTC) | What | Evidence |
 |---|---|---|
 | 6 Dec, 23:36 | Uptime Kuma prepared for the owner (first homelab service): official image pinned by digest, listens on loopback only, no Docker socket, bounded resources; one install script that checks it is private and only publishes to the tailnet when asked | Branch `claude/homelab-uptime-kuma`; 9 tests, including the install script against stand-in commands. Not installed |
+| 7 Dec, 00:05 | Uptime Kuma installer hardened after review: checks IPv4 and IPv6 listeners, the running image digest, restart policy, data volume and non-root user; publishes to the tailnet only once an admin account exists, keeps every existing Serve address, withdraws Kuma's if Funnel is on; a failed first install removes only what it created. The new tests found and fixed a bug that would have stopped the real install | `e1dd00d`; 13 tests pass (Compose render skipped without Docker). Release candidate now `606aaae` (only homelab files changed since `c08b78a`). Not installed |
 | 6 Dec, 23:31 | Sys is in the office as the eighth character, provisionally: walks with his converted frames (seen stepping through them), stands as a walk frame of the same size, security desk, shows as not connected | `e845995`; 29 character tests; [screenshot](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/evidence/office-with-sys-2026-12-06.png) |
 | 6 Dec, 23:25 | Release candidate branch `claude/release-candidate`: production line plus layout, living office and budget branches, merged cleanly. Typecheck (app and worker) and build pass; mission suite 512 of 516 (the same 4 Windows-only file-mode checks); lint 0 errors | `3571227`, worktree `mc-release` |
 | 6 Dec, 23:23 | Sys frames: shadow patches between the legs removed; idle, walk and patrol each cycle through 6 frames in headless Chrome. Still provisional and not in the office. Idle stands about 20% taller than the walk | `c8dfb56`; [check on the floor](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/evidence/sys-frames-on-floor.png) |
@@ -66,7 +67,7 @@ Priorities set by the owner on 6 December 2026:
 
 ## Next
 
-1. Release candidate `c08b78a` waits for the owner's approval (Linux tests run on the Lenovo before any deploy).
+1. Release candidate `606aaae` waits for the owner's approval (Linux tests run on the Lenovo before any deploy).
 2. Sys reading Uptime Kuma once it is installed (status page through Qwen Ops's probe, counted in code).
 3. Homelab, one service at a time: Jellyfin next, then n8n, then AdGuard Home on one device (household DNS: separate approval).
 4. Stop test on a running mission; persistence after a restart; memory permissions in production.
