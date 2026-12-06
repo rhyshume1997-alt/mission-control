@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/mission/bits";
-import { OzoRequestError, ozoJson, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
+import { OzoRequestError, ozoJson, ozoReadiness, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
 import {
   details,
   inferenceLimits,
@@ -130,7 +130,11 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
   useEffect(() => {
     mounted.current = true;
     void refreshStatus()
-      .then(() => refreshList(0, ""))
+      .then((next) => {
+        // Show the server's real state as soon as the page opens, not "offline" until a button is pressed.
+        if (mounted.current) onActivity(ozoReadiness(next));
+        return refreshList(0, "");
+      })
       .catch(showError);
     void refreshMemories().catch(showError);
     return () => {

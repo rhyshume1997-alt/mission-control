@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { inferenceLimits, personalities, systemPrompt } from "../ozo/policy.ts";
+import { inferenceLimits, ozoAbilities, personalities, systemPrompt } from "../ozo/policy.ts";
 import { createMissionHost, type MissionHost } from "./router.ts";
 import { applyMigrations, restoreData, writeBackupFile } from "./db.ts";
 import {
@@ -729,6 +729,17 @@ it("separates personality and detail, with identical critical-incident policy ac
   ]);
   const classic = systemPrompt("classic", "standard", false);
   assert.match(classic, /British humour/);
+  // Every persona, critical or not, carries the same honest list of abilities, so a joke never becomes a claim.
+  for (const preset of Object.keys(personalities) as (keyof typeof personalities)[]) {
+    for (const critical of [false, true]) {
+      const prompt = systemPrompt(preset, "standard", critical);
+      assert.ok(prompt.includes(ozoAbilities), `${preset} critical=${critical}`);
+      assert.match(prompt, /cannot do: run commands, change settings/);
+      assert.match(prompt, /manage schedules, send messages/);
+      assert.match(prompt, /Never invent abilities/);
+      assert.doesNotMatch(prompt, /exceptionally capable/);
+    }
+  }
   assert.notEqual(classic, systemPrompt("chaos", "standard", false));
   assert.notEqual(classic, systemPrompt("classic", "brief", false));
   for (const preset of Object.keys(personalities) as (keyof typeof personalities)[]) {

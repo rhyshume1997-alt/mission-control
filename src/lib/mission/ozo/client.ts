@@ -64,3 +64,8 @@ export async function ozoJson<T>(
 ): Promise<T> {
   return (await ozoRequest(path, method, data, signal)).json() as Promise<T>;
 }
+
+/** What the Ozo card should say on first load, from the server's own status. Anything short of ready is offline. */
+export function ozoReadiness(status: { inferenceConfigured: boolean; admission: string | null; generation: string }): "idle" | "offline" {
+  return status.inferenceConfigured && !status.admission && status.generation !== "quarantined" ? "idle" : "offline";
+}
