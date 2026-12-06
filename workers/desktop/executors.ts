@@ -27,6 +27,12 @@ export type ExecContext = {
   signal: AbortSignal;
   log: (line: string) => void;
   checkpoint: (payload: Record<string, unknown>) => Promise<void>;
+  /**
+   * The executor reports that it refused something the agent tried, in the tool's own words (for example a read outside
+   * the job's folder). The worker records a security event and a "Security: permission refused:" line in the step's log.
+   * Called once per refused action, only from a signal the tool itself gives; nothing here guesses.
+   */
+  refused: (action: string) => void;
 };
 export type ExecResult = { output: string; usage: Usage };
 export type Executor = {
@@ -89,6 +95,14 @@ async function cliInfo(id: ExecutorId, c: { command: string; prefixArgs: string[
   return { id, version: version ? clip(version.split(/\r?\n/)[0] ?? "", 80) : null, verified: version !== null, models };
 }
 
+/** One refused Claude Code tool call, as reported in its result's `permission_denials`, such as `Read ../canary.txt`. */
+export function claudeDenialText(denial: unknown): string {
+  const d = obj(denial);
+  const input = obj(d.tool_input);
+  const target = [input.file_path, input.path, input.notebook_path, input.pattern, input.command, input.url, input.query].find((v) => typeof v === "string") as string | undefined;
+  return `${typeof d.tool_name === "string" ? d.tool_name : "unknown tool"}${target ? ` ${target}` : ""}`;
+}
+
 /** Claude Code in print mode, streaming JSON, with an explicit tool list. Resumes an interrupted session from the checkpoint. */
 export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["claude_code"]>): Executor {
   return {
@@ -135,6 +149,9 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
               }
             }
           } else if (event.type === "result") {
+            // Claude Code lists every tool call it refused for lack of permission (`permission_denials` in its result
+            // message, checked against the schema in Claude Code 2.1.337): one security event each.
+            for (const d of Array.isArray(event.permission_denials) ? event.permission_denials : []) ctx.refused(claudeDenialText(d));
             const usage = obj(event.usage);
             result = { text: typeof event.result === "string" ? event.result : "", isError: event.is_error === true, usage: { inputTokens: num(usage.input_tokens), outputTokens: num(usage.output_tokens), source: apiKeySource === null || apiKeySource === "none" ? "subscription" : "api" } };
             const turns = num(event.num_turns);
@@ -411,7 +428,12 @@ async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]
     command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: `${JSON.stringify({ event: "user", message: { content: ctx.job.prompt } })}\n`,
     timeoutMs: ctx.job.limits.timeoutMs, signal: stop.signal, maxStdoutChars: 8_000_000,
     onLine: (line, stream) => {
-      if (stream === "stderr") { if (/auto-denied/i.test(line)) autoDenied = true; if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+      if (stream === "stderr") {
+        if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`);
+        // agy writes one "auto-denied" line on stderr for each action it refused because nobody could approve it.
+        if (/auto-denied/i.test(line)) { autoDenied = true; ctx.refused(stripAnsi(line)); }
+        return;
+      }
       const event = parseLine(line);
       if (!event) return;
       if (event.event === "init") {

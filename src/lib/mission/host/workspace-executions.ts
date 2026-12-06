@@ -15,12 +15,12 @@ export const executors = ["claude_code", "codex", "gemini", "grok", "opencode"] 
 export type ExecutorName = (typeof executors)[number];
 export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", opencode: "OpenCode (local Qwen)" };
 
-export type ChainStep = { taskId: string; title: string; providerId: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null };
+export type ChainStep = { taskId: string; title: string; providerId: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null; reservedTokens?: number | null; reservationBasis?: string | null };
 export type ChainView = { review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] }; steps: ChainStep[] };
 
 /** What the host supplies. Every call goes through the agents host's own gates, budgets and global stop. */
 export type ExecutionPort = {
-  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string };
+  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number }): { rootTaskId: string; reviewId: string };
   chain(rootTaskId: string): ChainView | null;
   cancel(user: SessionUser, rootTaskId: string): void;
   /** The owner's note for the chain's next agent step. Throws when no agent step can follow. */
@@ -166,7 +166,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       try {
         ({ rootTaskId } = port.delegate(user, {
           agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: null,
-          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: modelFor(input.author), reviewerModel: modelFor(input.reviewer), maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000, budgetTokens: 200_000,
+          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: modelFor(input.author), reviewerModel: modelFor(input.reviewer), maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
         }));
       } catch (err) {
         // The request is already in the chat: say plainly that it was not handed over, rather than leaving it waiting forever.

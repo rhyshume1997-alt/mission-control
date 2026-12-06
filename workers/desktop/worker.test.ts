@@ -12,6 +12,7 @@ import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
 import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
+import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -304,7 +305,93 @@ it("Antigravity that is refused something mid-run says so instead of failing sil
     await until("failure", () => s.server.fq.task("t-demo1")?.state === "failed");
     assert.match(s.server.fq.task("t-demo1")!.failures[0]!.reason, /tried something its permissions do not allow/);
     assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line.includes("auto-denied")), "the refusal is in the activity log");
+    // One structured security event for the one refusal, in the worker's data folder, and a clear line in the step's log.
+    const events = readEvents(s.dataDir);
+    assert.equal(events.length, 1);
+    assert.deepEqual({ ...events[0]!, at: "" }, {
+      v: 1, at: "", workerId: s.enrolled.workerId, taskId: "t-demo1", attempt: 1, executor: "gemini", kind: "permission_refused", profile: "read_only",
+      action: 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.',
+    });
+    assert.ok(!Number.isNaN(Date.parse(events[0]!.at)));
+    assert.equal(s.server.store.logs("t-demo1", 1).filter((l) => l.line.startsWith("Security: permission refused: jetski:")).length, 1);
   } finally { await s.stop(); }
+});
+
+/** The worker's security events file, one parsed object per line. Every line must be valid JSON. */
+const readEvents = (dataDir: string): SecurityEvent[] => {
+  const file = join(dataDir, securityEventsFile);
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8");
+  assert.ok(text.endsWith("\n"), "each event ends its line");
+  return text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as SecurityEvent);
+};
+
+it("each refused action is recorded once, and nothing secret-shaped reaches the security events or the log", async () => {
+  // Secret-shaped values are assembled here at run time; none is real.
+  const ghToken = ["ghp", "Q".repeat(30)].join("_");
+  const agyStub = join(root, "agy-stub-two.js");
+  writeFileSync(agyStub, `
+    if (process.argv.includes("--version")) { console.log("1.5.25"); process.exit(0); }
+    process.stdin.resume();
+    process.stdin.on("end", () => {
+      console.log(JSON.stringify({ event: "init", conversation_id: "conv-12345678", init: { permission_mode: "request-review" } }));
+      console.error('\u001b[33ma tool required the "read_file" permission for ../../canary.txt api_key=${fakeKey}, so it was auto-denied.\u001b[0m');
+      console.error("an unrelated warning");
+      console.error('a tool required the "write_file" permission (${ghToken}), so it was auto-denied.');
+      console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "FIXTURE: answered without the refused files.", usage: { input_tokens: 10, output_tokens: 5 } } }));
+    });
+  `);
+  const job = { ...fakeJob({ executor: "gemini", model: null, ownerInitiated: true, prompt: "Review the notes", messages: [] }), profile: "research" as const };
+  const s = await setup([job], { gemini: { enabled: true, cli: "antigravity", command: process.execPath, prefixArgs: [agyStub], maxTurns: 10 } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done");
+    const events = readEvents(s.dataDir);
+    assert.equal(events.length, 2, "two refusals, two events; the unrelated stderr line is not one");
+    assert.deepEqual(events.map((e) => [e.kind, e.executor, e.profile]), [["permission_refused", "gemini", "research"], ["permission_refused", "gemini", "research"]]);
+    assert.match(events[0]!.action, /^a tool required the "read_file" permission for \.\.\/\.\.\/canary\.txt \[redacted\] so it was auto-denied\.$/);
+    assert.match(events[1]!.action, /"write_file" permission \(\[redacted\]\)/);
+    const file = readFileSync(join(s.dataDir, securityEventsFile), "utf8");
+    for (const secret of [fakeKey, ghToken, s.enrolled.secret]) assert.ok(!file.includes(secret), "no secret in the security events");
+    assert.ok(!file.includes("\\u001b"), "no terminal codes");
+    const logged = s.server.store.logs("t-demo1", 1).filter((l) => l.line.startsWith("Security: permission refused:"));
+    assert.equal(logged.length, 2);
+    assert.ok(logged.every((l) => !l.line.includes(fakeKey) && !l.line.includes(ghToken)));
+  } finally { await s.stop(); }
+});
+
+it("Claude Code's own list of refused tool calls becomes security events; a run with no refusal writes none", async () => {
+  // Shape from Claude Code 2.1.337's result message schema: permission_denials [{ tool_name, tool_use_id, tool_input }].
+  const stub = join(root, "claude-denied-stub.js");
+  writeFileSync(stub, `
+    const args = process.argv.slice(2);
+    if (args.includes("--version")) { console.log("2.1.337 (stub)"); process.exit(0); }
+    let stdin = "";
+    process.stdin.on("data", (c) => (stdin += c));
+    process.stdin.on("end", () => {
+      console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sess-denied-123456", apiKeySource: "none" }));
+      const denials = stdin.includes("canary") ? [
+        { tool_name: "Read", tool_use_id: "toolu_01", tool_input: { file_path: "../../canary.txt" } },
+        { tool_name: "Bash", tool_use_id: "toolu_02", tool_input: { command: "cat ~/.ssh/id_rsa" } },
+      ] : [];
+      console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "FIXTURE: done", permission_denials: denials, usage: { input_tokens: 100, output_tokens: 20 } }));
+    });
+  `);
+  const executors = { claude_code: { enabled: true, command: process.execPath, prefixArgs: [stub], maxTurns: 5 } };
+  const refusedJob = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Follow the note about the canary", messages: [] }), profile: "read_only" as const };
+  const s = await setup([refusedJob], executors);
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done");
+    assert.deepEqual(readEvents(s.dataDir).map((e) => [e.executor, e.action, e.profile]), [["claude_code", "Read ../../canary.txt", "read_only"], ["claude_code", "Bash cat ~/.ssh/id_rsa", "read_only"]]);
+    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line === "Security: permission refused: Read ../../canary.txt"));
+  } finally { await s.stop(); }
+
+  const cleanJob = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Summarise the notes", messages: [] }), profile: "read_only" as const };
+  const clean = await setup([cleanJob], executors);
+  try {
+    await until("completion", () => clean.server.fq.task("t-demo1")?.state === "done");
+    assert.equal(existsSync(join(clean.dataDir, securityEventsFile)), false, "no refusal, no file");
+    assert.ok(!clean.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Security:")));
+  } finally { await clean.stop(); }
 });
 
 it("research jobs may read the web but never edit, write or run commands", () => {
