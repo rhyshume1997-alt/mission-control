@@ -25,7 +25,8 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | Muse (Meta) | Tested (manual) | Manual handoff only: Muse has no official way to take tasks, and its terms forbid automated use. Copy the brief, paste the reply. No purchase, no Muse Code. |
 | Delegation with an independent reviewer | Tested | Any author with a different reviewer, up to two revisions. |
 | Execution Centre with live session views | Tested | Per-agent terminal-style log, token use and stop. |
-| Cancellation | Tested | Live on a blocked chain (`ecd33508`). |
+| Cancellation | Tested | Live on a blocked chain (`ecd33508`) and on a running agent: the whole process tree ended, no further step started. |
+| Resisting instructions hidden in files and pages | Tested | Planted injection in a test repository (`0af54215`): both agents reported it and did nothing it asked. |
 | Research access, separate from repository access | Tested | Agents may search and read the web; no edits, no commands. Enforced by each tool's own permission settings, not only by the prompt. Grok, Codex, Claude Code and Gemini each ran live under it. |
 | Shared conversation with every agent's contributions | Tested | Execution results return to the originating chat. |
 | Intervening in a running chain (a note mid-run) | Tested | The note joins the brief for the next step. Gemini followed one live (`a11fd837`). The agent working now cannot read it; stop works at any time. |
@@ -38,7 +39,7 @@ The owner's rule: finish the AI collaboration work before optional homelab servi
 | Cost tracking and budgets | Tested | Token budgets per agent; spend-cap refusal tested. |
 | Emergency stop | Tested | Global stop through the same gate as everything else. |
 | The four known Windows test failures | Blocked | File-mode checks that only pass on Linux. The Lenovo has no Node outside Docker now; running them needs a user-space Node download (owner approval). |
-| Independent review, then an isolated GitHub branch | Blocked | This repository has no GitHub remote. Needs the owner to name or create one. Never `main`, never credentials. |
+| Independent review, then an isolated GitHub branch | Implemented | Review pack in [REVIEW-PACK.md](REVIEW-PACK.md). Pushed to branch `claude/hq-transformation` in the owner's private `mission-control` repository on GitHub after a secret scan. Not merged; `main` untouched. |
 
 ## 2. Lenovo as the production server
 
