@@ -346,8 +346,31 @@ const lounge: Art = ({ night }) => (
   </svg>
 );
 
+/** Sys: a security desk with a wall of three camera monitors and a small status rack. */
+const sys: Art = ({ on }) => (
+  <svg viewBox="0 0 230 200" className="office-art">
+    {shadow(115, 194, 106)}
+    <rect x="30" y="4" width="170" height="8" rx="3" fill="var(--metal)" />
+    {[0, 1, 2].map((i) => (
+      <g key={i} transform={`translate(${34 + i * 56} 14)`}>
+        <rect width="50" height="38" rx="4" fill="var(--bezel)" />
+        <rect x="4" y="4" width="42" height="30" rx="2" className="art-screen" data-on={on ? "" : undefined} />
+        <circle cx="42" cy="8" r="2" fill="var(--terracotta)" opacity="0.8" />
+      </g>
+    ))}
+    <rect x="113" y="52" width="4" height="22" fill="var(--metal)" />
+    {desk(210, 120, 10, 76)}
+    <g transform="translate(26 70)">
+      <rect width="30" height="34" rx="3" fill="var(--bezel)" />
+      {[0, 1, 2, 3].map((i) => <rect key={i} x="5" y={5 + i * 7} width="20" height="4" rx="1.5" fill={i === 0 && on ? "var(--sage)" : "var(--metal)"} />)}
+    </g>
+    <path d="M182 82 L196 86 L196 98 Q189 106 182 108 Q175 106 168 98 L168 86Z" fill="var(--brass)" />
+    {mug(70, 98, "var(--sage)")}
+  </svg>
+);
+
 /** The built-in pieces, keyed by the same id an override in /office/art.json uses. Widths live in office-layout.ts. */
-export const officeArt: Record<PieceId, Art> = { ozo, claude, chatgpt, gemini, qwen, meta, grok, collab, approvals, lounge };
+export const officeArt: Record<PieceId, Art> = { ozo, claude, chatgpt, gemini, qwen, meta, grok, sys, collab, approvals, lounge };
 
 /** The room itself: walls, windows, skirting, an oak floor, a clock that tells the real time, and decorations. */
 export function RoomShell({ night, time }: { night: boolean; time: Date | null }) {

@@ -26,4 +26,5 @@ export const cast: Record<CharacterId, CastMember> = {
   qwen: { id: "qwen", temperament: "Steady and unflashy. Always home, never phones out.", walkSpeed: 1.2, pace: 1.12, station: "compute", channel: "Local Qwen through Ollama on the desktop. No API charge." },
   meta: { id: "meta", temperament: "Experimental and playful. Tries the odd idea first.", walkSpeed: 1.9, pace: 0.83, station: "studio", channel: "The Meta Model API once its endpoint and UK availability are confirmed, or a local Llama model." },
   grok: { id: "grok", temperament: "Fast, terse investigator. Proposed design, not final.", walkSpeed: 2.3, pace: 0.68, station: "hangar", channel: "No authorised integration. Consulted by hand in the browser." },
+  sys: { id: "sys", temperament: "Methodical security officer. Checks the logs before he believes anything.", walkSpeed: 1.4, pace: 1.1, station: "security", channel: "Not connected. Needs a verified monitoring source (planned: Uptime Kuma on the Lenovo, read through Qwen Ops's restricted probe) before Sys can report anything." },
 };

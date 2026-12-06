@@ -199,7 +199,7 @@ export function Roster({ manifest, statuses, onOpen }: { manifest: CharacterMani
   );
 }
 
-export const officeLegend = "Characters move and work only when a real record says so. Live: working on a recorded task. Available: has a working channel, nothing running. Disconnected: its channel is down. Not connected: no authorised channel yet. Idle characters stroll on real paths around the furniture and go back to work when a task arrives. Furniture is provisional artwork. No character in the office has walk frames yet, so a walking character is its still picture, not a fake step. Simulated previews are only in the Character lab.";
+export const officeLegend = "Characters move and work only when a real record says so. Live: working on a recorded task. Available: has a working channel, nothing running. Disconnected: its channel is down. Not connected: no authorised channel yet. Idle characters stroll on real paths around the furniture and go back to work when a task arrives. Furniture is provisional artwork. Only Sys has walk frames so far (provisional, converted from his reference sheet); everyone else walks as a still picture, not a fake step. Simulated previews are only in the Character lab.";
 
 export function OfficePage({ full = false }: { full?: boolean }) {
   const { manifest, error } = useCharacterManifest();

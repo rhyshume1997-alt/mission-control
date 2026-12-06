@@ -25,10 +25,12 @@ const SHEET = join(ROOT, "docs/art/sys/sys-animation-reference-pack.webp");
  * The blink row is not converted: its frames are head close-ups at a different scale, not whole-body frames.
  */
 const animations = {
-  idle: { band: [106, 243], centres: [370, 498, 625, 754, 879, 1003], durationMs: 2400, loop: true },
   walk: { band: [428, 535], centres: [381, 505, 629, 753, 872, 997], durationMs: 700, loop: true },
   patrol: { band: [573, 681], centres: [381, 505, 627, 750, 875, 997], durationMs: 900, loop: true },
 };
+// Not used: the idle row is drawn front-on and about 20% taller than the walk once the caps match, so standing still
+// would make Sys grow. Until a consistent idle exists, the still is the most upright walk or patrol frame (below).
+// idle: { band: [106, 243], centres: [370, 498, 625, 754, 879, 1003], durationMs: 2400, loop: true },
 // Not converted yet: the scanner row is drawn smaller than the walk, so it would need enlarging (which softens it), and
 // the blink row is head close-ups. Both stay as reference art.
 // scanner: { band: [720, 807], centres: [387, 533, 683, 832, 983], durationMs: 1400, loop: true },
@@ -191,8 +193,19 @@ try {
       const widths = list.map((f) => f.width), heights = list.map((f) => f.height);
       report[name] = { frames: list.length, scale: +k0.toFixed(3), capWidths: list.map((f) => f.capW), widths, heights, heightRange: Math.max(...heights) - Math.min(...heights), clippedLeftOrRight: list.some((f) => f.anchorX > cell / 2 || f.width - f.anchorX > cell / 2) };
     }
+    // The still: the narrowest walk or patrol frame (legs closest together), on its own cell with the same ground and
+    // anchor. It stands in for idle, so Sys keeps the same proportions whether he walks or stands.
+    const candidates = Object.entries(frames).flatMap(([n, l]) => l.map((f, k) => ({ f, n, k })));
+    const pick = candidates.reduce((a, b) => (b.f.width < a.f.width ? b : a));
+    const sc = Object.assign(document.createElement("canvas"), { width: cell, height: cell });
+    const st = Object.assign(document.createElement("canvas"), { width: pick.f.width, height: pick.f.height });
+    st.getContext("2d").putImageData(pick.f.image, 0, 0);
+    const k1 = scaleOf[pick.n];
+    sc.getContext("2d").drawImage(st, cell / 2 - pick.f.anchorX * k1, ground - pick.f.groundY * k1, pick.f.width * k1, pick.f.height * k1);
+    strips.still = sc.toDataURL("image/png");
+    report.still = { from: `${pick.n} frame ${pick.k + 1}`, width: pick.f.width, height: pick.f.height };
     // A check sheet: every strip on a chequerboard and on the office floor colour, so edges and alignment can be judged.
-    const rows = Object.keys(strips);
+    const rows = Object.keys(strips).filter((n) => n !== "still");
     const maxFrames = Math.max(...Object.values(frames).map((l) => l.length));
     const check = Object.assign(document.createElement("canvas"), { width: cell * maxFrames, height: cell * rows.length * 2 });
     const kx = check.getContext("2d");

@@ -9,7 +9,7 @@ import { z } from "zod";
  * used instead of the procedural fallback for that state.
  */
 export const CHARACTER_BASE = "/characters/v0.1/";
-export const characterIds = ["ozo", "claude", "chatgpt", "gemini", "qwen", "meta", "grok"] as const;
+export const characterIds = ["ozo", "claude", "chatgpt", "gemini", "qwen", "meta", "grok", "sys"] as const;
 export type CharacterId = (typeof characterIds)[number];
 export const stateIds = ["idle", "blink", "walk", "run", "sleep", "wake", "think", "type", "read", "research", "draw", "build", "review", "pass", "receive", "task", "celebrate", "frustrated", "mistake", "confused", "wait", "wave"] as const;
 export type CharacterState = (typeof stateIds)[number];
@@ -53,7 +53,7 @@ export const manifestSchema = z.object({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   frameSize: z.tuple([z.number().int(), z.number().int()]),
   groundAnchor: z.tuple([z.number().int(), z.number().int()]),
-  characters: z.record(z.string(), character).refine((c) => characterIds.every((id) => id in c), "all seven characters are required"),
+  characters: z.record(z.string(), character).refine((c) => characterIds.every((id) => id in c), "all eight characters are required"),
   states: z.record(z.string(), stateSpec).refine((s) => stateIds.every((id) => id in s), "all states are required"),
   notes: z.array(z.string().max(600)).max(20).default([]),
 });

@@ -14,7 +14,7 @@ section 7) can show characters genuinely walking rather than stills moving acros
 | Grok | Yes (proposed design, no approved turnaround) | Idle, 9 frames | None |
 | Qwen | Yes | None (procedural breathing only) | None |
 | Meta | Yes | None (procedural breathing only) | None |
-| Sys | Not yet (the idle strip's first frame can serve) | **Idle, walk and patrol, 6 frames each, provisional**: converted from the reference sheet on 6 December 2026 ([public/characters/v0.1/sys/README.md](../public/characters/v0.1/sys/README.md)); awaiting the owner's look | Reference only |
+| Sys | A walk frame serves as his still | **Walk and patrol, 6 frames each, provisional**: converted from the reference sheet on 6 December 2026 ([public/characters/v0.1/sys/README.md](../public/characters/v0.1/sys/README.md)); walk used in the office; the idle row is not used (drawn about 20% taller than the walk); awaiting the owner's look | Reference only |
 
 A "key pose" is one drawing. Swapping between key poses is not a walk cycle.
 
@@ -30,10 +30,10 @@ These states have **no frames for any character** today:
 
 Also missing: a run cycle (only Ozo has a run still), and investigate (only Sys has reference frames for this).
 
-Sys's idle, walk and patrol frames are converted (cut out, background removed, one 136 px cell, shared ground line;
-see the Character lab). Sys is the only character with a real walk cycle. His blink (head close-ups) and scanner frames
-are not converted. He is not yet in the office: that needs the eighth-character work, and his presence would show as
-not connected until his monitoring exists.
+Sys's walk and patrol frames are converted (cut out, background removed, one 118 px cell, shared ground line; see the
+Character lab), and he is in the office as the eighth character, at a security desk between Grok's watch station and
+the lounge. He is the only character with a real walk cycle. He shows as not connected until a verified monitoring
+source exists, so he never appears to be working. Still needed: a consistent idle, blink and scanner frames.
 
 ## Rule
 
