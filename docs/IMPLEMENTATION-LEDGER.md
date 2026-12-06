@@ -484,3 +484,9 @@ Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `COD
 | 2026-12-06 | llama.cpp `-lm none -b 2048 -ub 2048` | Same bench script, 3,369-token prompt | 356 tok/s prompt reading, 57 tok/s generation |
 | 2026-12-06 | Ozo branch on Linux | Lenovo, Node 22.23.5 | tsc clean; 335 of 335; 17 of 17; collectors OK |
 | 2026-12-06 | Idle stop | `start-qwen4.ps1 -IdleMinutes 1` | Stopped 75 s after the last request |
+| 2026-12-06 | AI workspace, test 2 (local only) | Dev server, usage endpoint | 33 local requests, cost 0, Anthropic spend 0 |
+| 2026-12-06 | AI workspace, tests 4 and 5 (memory, isolation) | Dev server, two sandbox projects, Qwen | Recall found the sandbox code name with a reference; project B found nothing |
+| 2026-12-06 | AI workspace, test 6 (research mission) | Missions `98a9bc8e`, `5358336d`, local only | Completed; real sources only; claim check flagged 1 line (a false flag, since fixed in `64a83f6`) |
+| 2026-12-06 | AI workspace, test 8 (resume) | Mission `2ac02bda`, server stopped mid-step | Taken over by the new runner, completed |
+| 2026-12-06 | AI workspace, tests 9 and 11 (artefact reuse, office) | Dev server | Artefact read in a new chat with a reference; office "Live · 1 working" during a mission |
+| 2026-12-06 | AI workspace checks at `64a83f6` | `npm run typecheck`, `npx vite build`, `npm run test:mission` | Pass; pass; 449 of 453 (the 4 known Windows file-mode failures) |
