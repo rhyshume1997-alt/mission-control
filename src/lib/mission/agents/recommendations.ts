@@ -78,3 +78,23 @@ export function agentWatch(i: WatchInput): AgentWatch {
   const budgetsNearLimit = i.budgets.filter((b) => b.limit > 0 && b.remaining / b.limit < 0.2).map((b) => `${b.id} ${b.dimension}: ${b.remaining} of ${b.limit} left`);
   return { rows, budgetsNearLimit, untrusted: true };
 }
+
+/**
+ * A compact plain-text digest of the agent watch for Ozo. Built by the host from its own records, never from the browser, and
+ * handed to the model as untrusted data: it reports state and cannot ask Ozo to do anything.
+ */
+export function activityDigest(w: AgentWatch, now: number, maxBytes = 2000): string {
+  const ago = (t: number | null) => (t === null ? "never" : `${Math.max(0, Math.round((now - t) / 60_000))} min ago`);
+  const lines = [
+    `Agents: ${w.rows.length}. Runs in the last 24 h: ${w.rows.reduce((n, r) => n + r.runs24h, 0)}. Failures: ${w.rows.reduce((n, r) => n + r.failures24h, 0)}. Pending approvals: ${w.rows.reduce((n, r) => n + r.approvals, 0)}.`,
+    ...w.rows.map((r) => `- ${r.name} (${r.status}): ${r.runs24h} runs, last ${ago(r.lastRunAt)}; ${r.failures24h} failed, ${r.blocked} blocked, ${r.waitingLong} waiting long, ${r.approvals} approvals, ${r.proposals} memory proposals${r.notes.length ? `; ${r.notes.join(" | ")}` : ""}`),
+    ...(w.budgetsNearLimit.length ? [`Budgets near their limit: ${w.budgetsNearLimit.join("; ")}`] : []),
+  ];
+  let out = "";
+  for (const line of lines) {
+    const next = out ? `${out}\n${line}` : line;
+    if (new TextEncoder().encode(next).length > maxBytes) return `${out}\n(more agents omitted)`;
+    out = next;
+  }
+  return out;
+}

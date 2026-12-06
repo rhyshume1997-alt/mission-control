@@ -76,6 +76,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           return null;
         }
       },
+      /** Agent activity for Ozo to summarise. Read-only; the agents host is created below and read only when asked. */
+      agentActivity: () => (agents ? agents.activity() : null),
       ...ozoOptions,
     });
     network = createNetwork(db, config.dataDir, config.platformSimulation === true);

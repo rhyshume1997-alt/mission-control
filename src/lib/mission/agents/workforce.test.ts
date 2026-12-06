@@ -151,3 +151,14 @@ it("Ozo's agent watch summarises each agent from records only and quotes task te
   assert.deepEqual([w.rows[1]!.waitingLong, w.rows[1]!.approvals, w.rows[1]!.lastRunAt], [0, 0, null]);
   assert.deepEqual(w.budgetsNearLimit, ["agent-scout tokens: 1000 of 10000 left"]);
 });
+
+it("Ozo's activity digest states counts per agent and stays within its byte limit", async () => {
+  const { activityDigest } = await import("./recommendations.ts");
+  const now = 1_000_000_000;
+  const row = (i: number) => ({ agentId: `a${i}`, name: `Agent ${i}`, status: "active", runs24h: i, lastRunAt: now - 5 * 60_000, failures24h: 0, blocked: 0, waitingLong: 0, approvals: 0, proposals: 0, notes: [] });
+  const small = activityDigest({ rows: [row(1)], budgetsNearLimit: [], untrusted: true }, now);
+  assert.equal(small, "Agents: 1. Runs in the last 24 h: 1. Failures: 0. Pending approvals: 0.\n- Agent 1 (active): 1 runs, last 5 min ago; 0 failed, 0 blocked, 0 waiting long, 0 approvals, 0 memory proposals");
+  const big = activityDigest({ rows: Array.from({ length: 60 }, (_, i) => row(i)), budgetsNearLimit: [], untrusted: true }, now, 600);
+  assert.ok(new TextEncoder().encode(big).length <= 640);
+  assert.match(big, /\(more agents omitted\)$/);
+});

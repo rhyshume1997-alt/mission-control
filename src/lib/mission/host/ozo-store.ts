@@ -56,6 +56,8 @@ export const turnInput = z
       .max(5)
       .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
     critical: z.boolean(),
+    /** Ask the host to attach its own read-only digest of agent activity, as untrusted data. */
+    agentActivity: z.boolean().optional(),
   })
   .refine((input) => Boolean(input.prompt) !== Boolean(input.retryOf));
 type ChatInput = z.infer<typeof chatInput>;
@@ -356,7 +358,7 @@ export function createOzoStore(
         "delete from ozo_memories where owner = ? and workspace = ? and (? is null or id = ?)",
       ).run(owner, workspace, id ?? null, id ?? null);
     },
-    begin(owner: string, id: string, input: TurnInput, selectedModel: Model) {
+    begin(owner: string, id: string, input: TurnInput, selectedModel: Model, agentActivity: string | null = null) {
       return transaction(() => {
         const conversation = chat(owner, id);
         if (conversation.model !== selectedModel.name)
@@ -393,14 +395,24 @@ export function createOzoStore(
         });
         const memoryContext = memories.length ? JSON.stringify(memories) : "";
         if (size(memoryContext) > 512) throw new PlatformError(413, "ozo_memory_context_limit");
+        if (input.agentActivity && agentActivity === null)
+          throw new PlatformError(409, "ozo_agent_activity_unavailable");
+        const activity = input.agentActivity ? agentActivity : null;
+        if (activity !== null && size(activity) > 2048)
+          throw new PlatformError(413, "ozo_context_limit");
         const system = systemPrompt(conversation.personality, conversation.detail, input.critical);
         const start: ChatMessage[] = [{ role: "system", content: system }];
         // The structured text below has user role and conveys no system authority.
         const turn: ChatMessage = {
           role: "user",
-          content: memoryContext
-            ? JSON.stringify({ request: prompt, untrusted_saved_memory: memories })
-            : prompt,
+          content:
+            memoryContext || activity !== null
+              ? JSON.stringify({
+                  request: prompt,
+                  ...(memoryContext ? { untrusted_saved_memory: memories } : {}),
+                  ...(activity !== null ? { untrusted_agent_activity: activity } : {}),
+                })
+              : prompt,
         };
         const estimate = (message: ChatMessage) => size(message.content) + 32;
         let estimated = 256 + estimate(start[0]!) + estimate(turn);

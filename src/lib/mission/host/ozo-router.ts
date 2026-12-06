@@ -31,6 +31,8 @@ export type OzoOptions = {
    */
   pressure?: () => string | null;
   pressureCheckMs?: number;
+  /** The host's read-only digest of agent activity, attached to a turn only when the owner asks. Null when unavailable. */
+  agentActivity?: () => string | null;
 };
 
 /** How long Ozo asks the runtime to keep its model loaded after a reply (owner decision, 6 December 2026). */
@@ -399,7 +401,15 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
               if (admission()) return ctx.json({ error: "ozo_offline" }, 503);
               const selected = installed.find((entry) => entry.name === name);
               if (!selected) return ctx.json({ error: "ozo_model_unavailable" }, 409);
-              const run = store.begin(owner, id, input, selected);
+              let activity: string | null = null;
+              if (input.agentActivity) {
+                try {
+                  activity = options.agentActivity?.() ?? null;
+                } catch {
+                  activity = null;
+                }
+              }
+              const run = store.begin(owner, id, input, selected, activity);
               return stream(
                 ctx,
                 owner,

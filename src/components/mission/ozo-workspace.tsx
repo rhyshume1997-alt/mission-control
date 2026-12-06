@@ -62,6 +62,7 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
   const [category, setCategory] = useState<Memory["category"]>("fact");
   const [prompt, setPrompt] = useState("");
   const [critical, setCritical] = useState(false);
+  const [agentActivity, setAgentActivity] = useState(false);
   const [partial, setPartial] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -190,6 +191,7 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
     const request = {
       ...(retryOf ? { retryOf } : { prompt: prompt.trim() }),
       critical,
+      ...(agentActivity ? { agentActivity: true } : {}),
       memories:
         status?.memoryEnabled && chat.use_memory
           ? effectiveMemories.map((item) => ({ id: item.id, version: item.updated_at }))
@@ -598,6 +600,14 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
                 onChange={(event) => setCritical(event.target.checked)}
               />
               Critical incident
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={agentActivity}
+                onChange={(event) => setAgentActivity(event.target.checked)}
+              />
+              Include agent activity (read-only summary of the workforce)
             </label>
             {status?.memoryEnabled && !!chat.use_memory && (
               <fieldset className="space-y-1">

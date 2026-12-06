@@ -682,6 +682,42 @@ describe("Ozo private host", () => {
     const audit = host.db.prepare("select action, detail from audit_log where action like 'Ozo model unloaded%'").all();
     assert.equal(audit.length, 1);
   });
+
+  it("attaches the host's own agent activity digest as untrusted data, only when the owner asks", async () => {
+    const seen: string[] = [];
+    await provision({
+      provider: {
+        models: async () => [fixtureModel],
+        chat: async (_model, messages, hooks) => {
+          hooks.started();
+          seen.push(String(messages[messages.length - 1]?.content ?? ""));
+          hooks.delta("Fixture summary");
+          hooks.terminated();
+        },
+      },
+    });
+    const id = await createChat();
+    let response = await call(resource(id, "/generate"), "POST", input("plain question"));
+    assert.match(await response.text(), /"type":"completed"/);
+    assert.equal(seen[0], "plain question", "no activity unless the owner asks");
+    response = await call(resource(id, "/generate"), "POST", { ...input("summarise the agents"), agentActivity: true });
+    assert.match(await response.text(), /"type":"completed"/);
+    const turn = JSON.parse(seen[1]!) as { request: string; untrusted_agent_activity: string };
+    assert.equal(turn.request, "summarise the agents");
+    assert.match(turn.untrusted_agent_activity, /^Agents: \d+\. Runs in the last 24 h: \d+/);
+    assert.equal(seen.length, 2);
+  });
+
+  it("refuses an agent activity request when the host has no activity to give", async () => {
+    await provision({
+      agentActivity: () => null,
+      provider: { models: async () => [fixtureModel], chat: async () => assert.fail("must not generate") },
+    });
+    const id = await createChat();
+    const response = await call(resource(id, "/generate"), "POST", { ...input("summarise"), agentActivity: true });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "ozo_agent_activity_unavailable" });
+  });
 });
 
 it("separates personality and detail, with identical critical-incident policy across presets", () => {

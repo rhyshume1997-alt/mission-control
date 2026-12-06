@@ -44,6 +44,7 @@ export async function ozoRequest(
         "Storage limit reached. Review or delete history before starting another turn.",
       ozo_memory_changed: "A selected memory changed. Review and select the entries again.",
       ozo_memory_context_limit: "The selected memories exceed the context budget.",
+      ozo_agent_activity_unavailable: "Agent activity is not available on this host.",
       ozo_invalid_input: "Check the fields and message size.",
       unauthorized: "Your session has ended.",
     };

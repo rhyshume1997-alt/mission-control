@@ -16,6 +16,7 @@ import { RuntimeError } from "../ai/contracts.ts";
 import { ollamaSnapshot, type Transport } from "../ai/ollama.ts";
 import { BudgetError, promptParts, runOllamaChat, runOllamaTask, tokenPlan } from "./agents-ollama.ts";
 import { createWorkforceStore } from "./agents-workforce-store.ts";
+import { agentWatch, activityDigest } from "../agents/recommendations.ts";
 import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, proposedMemories, type ChatTurn, type Route, type WireMessage } from "../agents/workforce.ts";
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
@@ -731,6 +732,17 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     /** One tick now (tests and the commissioning check). */
     tick,
+    /** A read-only digest of agent activity for Ozo, from the host's own records. */
+    activity(): string {
+      const now = clock();
+      const agents = store.agents();
+      const w = agentWatch({
+        now, agents: agents.map((a) => ({ id: a.id, status: a.status, name: a.name })),
+        displayNames: Object.fromEntries(agents.map((a) => [a.id, wf.profile(a.id).profile.displayName])),
+        tasks: store.tasks(), runs: store.runs(), budgets: store.budgets(), approvals: store.approvals(), proposedMemories: wf.proposedCount(),
+      });
+      return activityDigest(w, now);
+    },
   });
 }
 export type AgentsHandler = ReturnType<typeof createAgents>;
