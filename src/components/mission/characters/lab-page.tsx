@@ -7,6 +7,7 @@ import { CharacterSprite } from "./sprite";
 import { useCharacterManifest, useReducedMotion } from "./use-manifest";
 import { clockSubscribers } from "./clock";
 import { OfficeSimPreview } from "./office-sim-preview";
+import { SysPreview } from "./sys-preview";
 
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
 const qualityText = {
@@ -120,6 +121,8 @@ export function CharacterLabPage() {
       )}
 
       {manifest && <OfficeSimPreview manifest={manifest} />}
+
+      <SysPreview />
 
       {manifest && (
         <Panel title="Walk test">
