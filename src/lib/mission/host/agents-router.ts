@@ -21,7 +21,7 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
-import { executorIds, jobProfiles, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId } from "../workers/protocol.ts";
+import { accessNote, executorIds, jobProfiles, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -101,10 +101,17 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (!root) throw new AgentsError(409, "review_root_missing");
     const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
     const inherited = executorOf(next.route.providerId) !== null ? root.params : {};
-    // A reviewer reads the same worktree but may never change it, whatever the work under review was allowed to do.
-    const keepParams = next.kind === "review" && "profile" in inherited ? { ...inherited, profile: "read_only" } : inherited;
+    // A reviewer reads the same worktree but may never change it, whatever the work under review was allowed to do. A
+    // research reviewer keeps web access so it can check the sources it is reviewing.
+    const reviewProfile = (inherited as { profile?: string }).profile === "research" ? "research" : "read_only";
+    const keepParams = next.kind === "review" && "profile" in inherited ? { ...inherited, profile: reviewProfile } : inherited;
+    // The reviewer judges the work against what the author was allowed to do, so a refused file write is not a fault.
+    const authorProfile = (inherited as { profile?: string }).profile;
+    const input = next.kind === "review" && (authorProfile === "research" || authorProfile === "read_only")
+      ? `${next.input}\n\nThe author worked under these rules: ${accessNote(authorProfile)}\nDo not count anything those rules did not allow (such as saving a file) as a fault in the work.`
+      : next.input;
     return store.createTask(actor, {
-      agentId: root.agentId, title: `${next.title}: ${root.title}`.slice(0, 120), input: next.input, priority: root.priority, budgetId: root.budgetId,
+      agentId: root.agentId, title: `${next.title}: ${root.title}`.slice(0, 120), input, priority: root.priority, budgetId: root.budgetId,
       budget: root.budgetRequest, route: next.route, timeoutMs: root.timeoutMs, maxAttempts: root.maxAttempts, params: keepParams,
     }).id;
   };
@@ -857,8 +864,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       prompt = said.content;
     } else {
       const p = promptParts(template, t);
-      messages = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
-      prompt = `${p.preamble}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
+      const access = accessNote(workerParams.parse(t.params).profile ?? "read_only");
+      messages = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n${access}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
+      prompt = `${p.preamble}\n\n${access}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
     }
     const params = conversation === null ? workerParams.parse(t.params) : {};
     return {
@@ -941,16 +949,16 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
-    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "develop"; author: ExecutorId; reviewer: ExecutorId; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string } {
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile });
       return store.transaction(() => {
         const t = store.createTask(user, {
           agentId: input.agentId, title: input.title, input: input.objective, budgetId: `agent-${input.agentId}`, budget: { tokens: input.budgetTokens },
-          route: { providerId: `worker-${input.author}`, modelId: "default" }, params, timeoutMs: input.timeoutMs, maxAttempts: 2,
+          route: { providerId: `worker-${input.author}`, modelId: input.authorModel ?? "default" }, params, timeoutMs: input.timeoutMs, maxAttempts: 2,
         });
-        const reviewId = reviews.open(t.id, t.route, { reviewer: { providerId: `worker-${input.reviewer}`, modelId: "default" }, maxRevisions: input.maxRevisions, criteria: "" }, t.input, user.email);
+        const reviewId = reviews.open(t.id, t.route, { reviewer: { providerId: `worker-${input.reviewer}`, modelId: input.reviewerModel ?? "default" }, maxRevisions: input.maxRevisions, criteria: "" }, t.input, user.email);
         return { rootTaskId: t.id, reviewId };
       });
     },
@@ -977,6 +985,10 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       const t = store.task(current);
       if (t && (t.state === "queued" || t.state === "running")) { store.cancel(user, current); abortTask(current); }
       reviews.reconcile((id) => store.task(id)?.state ?? null);
+    },
+    /** The owner's note for the next step of a running delegated chain. */
+    noteChain(user: SessionUser, rootTaskId: string, text: string) {
+      return reviews.addNote(rootTaskId, text, user.email);
     },
     /** Start the one-minute ticker. The timer is unref'd so it never keeps the process alive. */
     start() {

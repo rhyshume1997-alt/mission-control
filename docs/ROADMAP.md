@@ -1,13 +1,92 @@
 # Roadmap
 
-1. **Foundation.** Interface, tablet panel, labelled demonstration data. Done.
-2. **Host foundation.** SQLite, sessions, sync, collector protocol, Windows and Ubuntu agents, backup and restore. Implemented and tested here. Not installed on hardware.
-3. **Local AI.** Ollama inventory and NVIDIA metrics from a real `nvidia-smi` run. Chat only after a private endpoint is configured.
-4. **Business, read-only.** GitHub, Vercel, uptime, n8n history. Credentials stay separate from the homelab.
-5. **Remote access.** Tailscale, then a deny-by-default channel for Wake-on-LAN and approved workflow runs.
-6. **Machine storage.** Live disk trends beyond collector samples, backup jobs for the PCs, restore tests with evidence. The app database backup already exists.
-7. **Product.** Modular enough for Build AI Here. Still private by default.
+One list of everything the owner has asked for, so nothing is lost between sessions.
+Evidence for each "Tested" entry is in [IMPLEMENTATION-LEDGER.md](IMPLEMENTATION-LEDGER.md) and [AI-WORKSPACE.md](AI-WORKSPACE.md).
 
-The in-app capability register is the list of what each area may do. "Implemented" does not mean a machine is connected.
-- v0.6 Local AI Intelligence: runtime inventory, compatibility estimator, catalogue, routing and Ozo explainer behind independent gates. Software only, see [LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md).
-- v0.7 first slice: business agent library, provider registry, routing, workforce roles, handovers, operating modes, usage, evaluation and daily briefing as tested libraries. See [AGENT-LIBRARY-V0.7.md](AGENT-LIBRARY-V0.7.md). Inactive until commissioned.
+**Status words**
+
+- **Planned**: agreed, not built.
+- **Implemented**: code exists and unit tests pass.
+- **Tested**: shown working live on the desktop dev server, with real providers or real data.
+- **Deployed**: running on the Lenovo. The Lenovo currently runs `d4b4cc5`. Nothing newer is deployed.
+- **Blocked**: needs the owner (a password, an approval or a decision). The blocker is named.
+
+The owner's rule: finish the AI collaboration work before optional homelab services.
+
+## 1. AI collaboration (do first)
+
+| Item | Status | Notes |
+|---|---|---|
+| Claude Code through the desktop worker | Tested | Subscription sign-in, no API key. |
+| Codex through the desktop worker | Tested | Read-only sandbox enforced. `--search` for research. |
+| Gemini through the Antigravity CLI (`agy`) | Tested | Both directions with Claude Code (`aca115b4`, `04f39208`). Deny rules probed live. |
+| Grok Build | Tested | Writes refused live. A run that ends without a result now fails instead of being charged as unknown. |
+| OpenCode with local Qwen | Implemented | Reaches `qwen2.5-coder:14b` (2,046 tokens in, 231 out). Qwen writes tool calls as text, so it cannot use tools. Use it for reviews and writing, not repository work. |
+| Muse (Meta) | Tested (manual) | Manual handoff only: Muse has no official way to take tasks, and its terms forbid automated use. Copy the brief, paste the reply. No purchase, no Muse Code. |
+| Delegation with an independent reviewer | Tested | Any author with a different reviewer, up to two revisions. |
+| Execution Centre with live session views | Tested | Per-agent terminal-style log, token use and stop. |
+| Cancellation | Tested | Live on a blocked chain (`ecd33508`). |
+| Research access, separate from repository access | Implemented, live test in progress | Agents may search and read the web; no edits, no commands. Enforced by each tool's own permission settings, not only by the prompt. |
+| Shared conversation with every agent's contributions | Implemented | Execution results return to the originating chat. |
+| Intervening in a running chain (send a note mid-run) | Planned | Stop works today. A mid-run instruction is not built. |
+| Agents for writing, research and business tasks (no repository) | Implemented | Research and read-only jobs run without a repository. |
+| Persistent conversation history | Tested | Reloaded intact after a restart. |
+| Cross-conversation memory | Tested | Recall cites the source conversation; projects stay isolated. |
+| Claude and ChatGPT export import into memory | Planned | Must stay local and never be sent to a provider automatically. |
+| Multi-provider Build AI Here research mission, delivered to the chat | Planned | After the research access test. Real sources only. |
+| Characters linked to real activity | Implemented, partly tested | The office shows real tasks and workers only. |
+| Cost tracking and budgets | Tested | Token budgets per agent; spend-cap refusal tested. |
+| Emergency stop | Tested | Global stop through the same gate as everything else. |
+| The four known Windows test failures | Planned | File-mode checks that only pass on Linux. To be validated on the Lenovo. |
+| Independent review, then an isolated GitHub branch | Blocked | This repository has no GitHub remote. Needs the owner to name or create one. Never `main`, never credentials. |
+
+## 2. Lenovo as the production server
+
+| Item | Status | Notes |
+|---|---|---|
+| App, database, memory, queue and artefacts on the Lenovo | Deployed (older build) | Running `d4b4cc5` in Docker. |
+| Desktop as the executor (pull worker over Tailscale) | Implemented | The worker runs on the desktop against the dev server. Not yet enrolled against the Lenovo. |
+| Tailscale Serve with MagicDNS, no Funnel, no port forwarding | Planned | Needs owner approval to switch on. |
+| App sign-in on top of network access | Deployed | Operator sign-in is already required. |
+| Auto-restart, worker reconnect, queued work waits | Implemented | Docker restart policy; the worker retries. Offline agents are shown as offline. |
+| Encrypted off-box backups | Blocked (B2) | Needs the owner's passphrase and a destination. Local encrypted backup tested. |
+| Log rotation, disk limits, health monitoring | Planned | |
+| Update and rollback procedure | Implemented (docs) | The owner deploy script pins the expected commit. |
+| Notifications (ntfy or similar, no flooding) | Planned | |
+
+## 3. Phone and tablet
+
+| Item | Status | Notes |
+|---|---|---|
+| PWA: Ozo icon, manifest, no caching of sensitive data | Planned | |
+| Layouts for the Samsung tablet and iPhone | Planned | Main pages work but are not tuned. |
+| Tablet page: Wake Lock and night dimming | Implemented | Existing `/tablet` page. |
+| Kiosk Mode: full-screen office, activity, terminal, approvals, health, reconnect, partial refresh, burn-in protection, touch controls, view rotation, clock, service launcher, switch to the workspace | Planned | Builds on `/tablet` and `/office`. |
+
+## 4. Homelab services (after section 1)
+
+| Item | Status | Notes |
+|---|---|---|
+| Jellyfin: hardware acceleration and direct play review, NAS-ready | Planned | |
+| n8n for Digital Growth Studio (enquiries, onboarding, prospect research, monitoring, reports, content) | Blocked (B1) | Needs `sudo` and Docker on the Lenovo. Check the Sustainable Use Licence first. Agents may only trigger approved workflows. |
+| Uptime Kuma for internal services and client sites | Planned | |
+| Official images, persistent volumes, restart policies, Tailscale-only | Planned | Applies to every service above. |
+
+## 5. Network protection (prepare only)
+
+Nothing here changes household DNS, DHCP, firewall rules or routing without a tested migration and rollback plan and the owner's approval.
+
+| Item | Status | Notes |
+|---|---|---|
+| Router, topology and Tailscale audit (read-only) | Planned | |
+| AdGuard Home, tested on one device first | Planned | The internet must keep working if the Lenovo goes down. |
+| Tailscale exit node | Planned | |
+| Network dashboard; ntopng evaluation; OPNsense assessment | Planned | Assessment only. No interception of encrypted traffic. |
+
+## 6. Later additions
+
+All **Planned**: Umami, SearXNG, Stirling PDF, website auditing, client monitoring and monthly reports, prospect research and leads, subscription tracking, electricity cost, NAS integration.
+
+## Earlier foundation (done)
+
+Interface, tablet panel, SQLite host, sessions, collectors, backup and restore, Local AI inventory (v0.6, [LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md)), business agent library (v0.7, [AGENT-LIBRARY-V0.7.md](AGENT-LIBRARY-V0.7.md)), workflows and the Ozo relay. The in-app capability register lists what each area may do; "Implemented" does not mean a machine is connected.

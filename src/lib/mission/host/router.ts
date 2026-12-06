@@ -152,6 +152,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         delegate: (user, input) => agents.delegate(user, input),
         chain: (rootTaskId) => agents.chain(rootTaskId),
         cancel: (user, rootTaskId) => agents.cancelChain(user, rootTaskId),
+        note: (user, rootTaskId, text) => agents.noteChain(user, rootTaskId, text),
         logs: (taskId) => workerStore?.logs(taskId, null, 2000) ?? [],
         stopped: () => agents.stopped(),
         targets: () => ({
@@ -159,6 +160,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           repos: config.execRepos ?? [],
           // Installed and runnable on an online worker. Being signed in is only known once a job runs.
           installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
+          // Models each verified executor offers on an online worker (OpenCode needs one: it runs a local model).
+          models: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? []).filter((x) => x.verified && x.models.length).map((x) => [x.id, x.models]))),
         }),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],

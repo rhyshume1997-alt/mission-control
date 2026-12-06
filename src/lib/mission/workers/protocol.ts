@@ -16,8 +16,20 @@ export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "cod
 /** Executors that need the desktop GPU for a local model. */
 export const gpuExecutors: readonly ExecutorId[] = ["ollama", "opencode"];
 export const workerModes = ["Dev", "Everyday", "Gaming"] as const;
-export const jobProfiles = ["read_only", "develop"] as const;
+/** read_only: read files. research: read files and the web. develop: edit inside its own worktree. None runs a free shell. */
+export const jobProfiles = ["read_only", "research", "develop"] as const;
 export type JobProfile = (typeof jobProfiles)[number];
+
+/**
+ * What a job may do, told to the agent up front. Without it an agent asked to save a file tries, is refused (nobody can
+ * approve a headless run), and some tools then end the turn with no answer (Grok Build did, 6 December 2026). The worker
+ * enforces the limits either way; this only keeps the agent from wasting the run.
+ */
+export function accessNote(profile: JobProfile): string {
+  if (profile === "develop") return "Access for this run: you may read and edit files in this repository's own branch. You cannot push, and shell commands are limited.";
+  const web = profile === "research" ? "You may search the web and read web pages, and read files in this folder." : "You may read files in this folder. You have no web access.";
+  return `Access for this run: ${web} You cannot create, edit or delete files, and you cannot run commands. Do not try; any such request is refused. Put your whole answer, including anything you were asked to save, in your final reply.`;
+}
 export type WorkerMode = (typeof workerModes)[number];
 
 export const workerLimits = {

@@ -92,6 +92,28 @@ export function createReviewStore(db: DatabaseSync, clock: () => number = Date.n
       update(chain.id, { phase: "author", current_task_id: next, revisions: round, last_verdict: verdictJson }, { taskId, step: "revise", detail: `${step.why} On work ${workDigest(String(raw.last_author_output ?? ""))}. Revision task ${next}.` });
     },
 
+    /**
+     * The owner steers a chain that is still running. The note joins the brief, so the next agent step (a review, or a
+     * revision if the reviewer asks for one) reads it as the owner's instruction. The step running now cannot see it: a
+     * headless session takes no input once it has started. Refused when no agent step can follow.
+     */
+    addNote(rootTaskId: string, text: string, by: string): { next: "review" | "revision" } {
+      const r = row("select * from agent_reviews where root_task_id=? and state='in_progress' order by updated_at desc limit 1", rootTaskId);
+      if (!r) throw new AgentsError(409, "chain_not_running");
+      const chain = toChain(r);
+      if (chain.phase === "author" && !chain.reviewerRoute) throw new AgentsError(409, "no_agent_step_left");
+      if (chain.phase === "review" && chain.revisions >= chain.maxRevisions) throw new AgentsError(409, "no_agent_step_left");
+      const note = untrustedText(text).trim().slice(0, 1000);
+      if (!note) throw new AgentsError(400, "note_empty");
+      const at = new Date(clock()).toISOString().slice(11, 16);
+      const brief = `${String(r.brief)}\n\nOwner's note, added during the run (${at} UTC):\n${note}`;
+      if (brief.length > reviewLimits.briefChars) throw new AgentsError(409, "brief_full");
+      db.prepare("update agent_reviews set brief=? where id=?").run(brief, chain.id);
+      update(chain.id, {}, { taskId: chain.currentTaskId, step: "owner_note", detail: note });
+      writeAudit(db, by, "Note added to a running chain", chain.id);
+      return { next: chain.phase === "author" ? "review" : "revision" };
+    },
+
     /** A step that ended without success (failed, timed out, cancelled) hands the chain to the owner. */
     reconcile(taskState: (taskId: string) => string | null) {
       for (const r of db.prepare("select * from agent_reviews where state='in_progress'").all()) {

@@ -68,18 +68,32 @@ There is no force option.
 | Executor | What runs | Notes |
 | --- | --- | --- |
 | `ollama` | Streamed `/api/chat` on `http://127.0.0.1:11434` with `keep_alive: "5m"` | The stream is closed if the job stops, so Ollama stops generating. Only models listed in `worker.json` **and** installed are offered. |
-| `opencode` | `opencode run --model ollama/<model> <prompt>` in the job's sandbox folder | The job gets its own `opencode.json`: the local Ollama provider only, `bash` and `webfetch` denied, edits denied unless `allowEdits` is true, sharing off, no MCP servers. |
+| `opencode` | `opencode-cli run --standalone --archived --format json --model ollama/<model> <prompt>` in the job's folder | **Run live 6 December 2026** with OpenCode 2.4.5 (the existing desktop app's own CLI) and `qwen2.5-coder:14b`. `--standalone` keeps it off the desktop app's background service. The job gets its own `opencode.json`: the local Ollama provider only, `bash` and `webfetch` denied, edits only for a develop job in its own worktree, sharing off, no MCP servers. `--auto` is refused as a bypass flag. Qwen 2.5 Coder writes its tool calls as plain text, so it cannot read files through OpenCode: use it to review or write from the text it is given. |
 | `claude_code` | `claude -p --output-format stream-json --verbose --max-turns N --add-dir <out> --allowedTools …` | The prompt goes in on standard input. The session id from the `init` event is saved as a checkpoint, so a retry resumes with `--resume <id>` in the same worktree. Default tools: Read, Edit, Write, Glob, Grep, `Bash(npm test:*)`, `Bash(npm run lint:*)`, `Bash(git status:*)` and `Bash(git diff:*)`. |
 | `codex` | `codex exec --sandbox read-only --json -` (or `workspace-write` for a "develop" job in its own worktree) | It can read the worktree but not change it, unless the job is allowed to develop. |
 | `gemini` | With `"cli": "antigravity"`: `agy --print= --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <session-only JSON>` | **Run live 6 December 2026** with agy 1.5.25, signed in with the owner's Google account. The prompt goes in on standard input. Session-only deny rules refuse shell commands, web, browser and MCP for every job, and file writes unless a develop job runs in its own worktree (`--mode accept-edits`). The run is stopped if agy reports any permission mode but `request-review`. `--mode plan` is not used: it does nothing once slash commands are off. agy updates itself in the background; there is no documented switch to stop that. The older Gemini CLI (`"cli": "gemini-cli"`) is kept, but Google no longer lets it sign in with a personal account. |
-| `grok` | `grok --permission-mode default` (or `acceptEdits` to develop) `--output-format stream-json --disable-web-search --no-memory --no-subagents --prompt-file …` | **Run live 6 December 2026.** "default" refuses every write headless but still answers; "plan" replies with a plan instead. Works in the job's checkout. |
+| `grok` | `grok --permission-mode default` (or `acceptEdits` to develop) `--output-format stream-json --disable-web-search` (left off for research) `--no-memory --no-subagents --prompt-file …` | **Run live 6 December 2026.** "default" refuses every write headless but still answers; "plan" replies with a plan instead. Works in the job's checkout. |
 
 A read-only job gives Claude Code only Read, Glob and Grep, and denies Edit, Write, Bash and web tools.
 
+**Research jobs** may search and read the web, and nothing else: no edits, no commands, no browser control. Each tool
+enforces this with its own settings, not only the prompt:
+
+| Tool | Research setting |
+| --- | --- |
+| Claude Code | Read, Glob, Grep, WebSearch, WebFetch allowed; Edit, Write, MultiEdit, NotebookEdit, Bash and Task denied |
+| Codex | `--search` with `--sandbox read-only` |
+| Antigravity (Gemini) | `read_url(*)` allowed (which also allows its web search); commands, writes, browser and MCP still denied |
+| Grok Build | Web search left on; "default" permission mode still refuses every write |
+
+Every job's prompt also says what the agent may do, so it answers in its reply instead of trying a refused action. A
+reviewer of research work keeps web access to check sources, and is told what the author was allowed to do, so a refused
+file write is not counted as a fault. A Grok run that ends without its result event (it can stop after a refused action)
+now fails instead of being charged its whole reservation as unknown usage.
+
 **Run live on 6 December 2026:** Claude Code 2.1.337 (signed in with the Claude plan) and Codex 0.174.0 (signed in with
-ChatGPT), in both directions, on Windows 11. Grok Build and the Antigravity CLI were run live the same day. See
-`docs/AI-WORKSPACE.md`. OpenCode flags are still unverified against a real run; check them against `<cli> --help` before
-relying on them.
+ChatGPT), in both directions, on Windows 11. Grok Build, the Antigravity CLI and OpenCode were run live the same day. See
+`docs/AI-WORKSPACE.md`.
 
 **Keep the data folder out of `%TEMP%`.** Codex's Windows sandbox runs commands as a separate account. With the data
 folder under `%TEMP%` that account could not start in the job's worktree, so its commands ran in `C:\` and it could not

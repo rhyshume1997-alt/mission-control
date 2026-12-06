@@ -7,6 +7,7 @@ import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./worksp
 import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as executionTools, type ExecutionPort } from "./workspace-executions.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { inferenceLimits } from "../ozo/policy.ts";
+import { handoffMessage, handoffModel, handoffProviders, handoffReason, type HandoffProvider } from "../workspace/handoff.ts";
 import { bestPassage, pickSources, chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
 
 type Context = {
@@ -68,6 +69,8 @@ export function characterFor(adapter: string | null, model: string | null): stri
   if (adapter === "google") return "gemini";
   if (adapter === "xai") return "grok";
   if (adapter === "ollama") return /llama/i.test(model ?? "") ? "meta" : "qwen";
+  // Manual handoffs: Muse is Meta's agent.
+  if (adapter === "handoff" && /^Muse/.test(model ?? "")) return "meta";
   return "ozo";
 }
 
@@ -461,13 +464,35 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
           if (!rid && method === "GET") { executions.sync(); return ctx.json({ executions: executions.list(owner, ctx.url.searchParams.get("chatId")), targets: executions.targets() }); }
           if (!rid && method === "POST") {
             const tool = z.enum(executionTools);
-            const input = z.strictObject({ chatId: id, objective: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: z.enum(["read_only", "develop"]).default("read_only"), author: tool.default("claude_code"), reviewer: tool.default("codex"), maxRevisions: z.number().int().min(0).max(2).default(1) }).parse(await body());
+            const input = z.strictObject({ chatId: id, objective: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: z.enum(["read_only", "research", "develop"]).default("read_only"), author: tool.default("claude_code"), reviewer: tool.default("codex"), maxRevisions: z.number().int().min(0).max(2).default(1) }).parse(await body());
             const execution = executions.start(user, input.chatId, input);
             writeAudit(db, user.email, "Execution started", `${execution.id} ${input.author} reviewed by ${input.reviewer}, ${input.profile}${input.repo ? `, ${input.repo}` : ""}`);
             return ctx.json({ execution }, 201);
           }
           if (rid && !action && method === "GET") { executions.sync(); return ctx.json(executions.detail(owner, rid)); }
           if (rid && action === "cancel" && method === "POST") { writeAudit(db, user.email, "Execution stopped", rid); return ctx.json({ execution: executions.cancel(user, rid) }); }
+          if (rid && action === "note" && method === "POST") {
+            const input = z.strictObject({ text: z.string().trim().min(3).max(1000) }).parse(await body());
+            return ctx.json(executions.note(user, rid, input.text));
+          }
+        }
+        if (area === "handoffs" && method === "POST" && (!rid || rid === "paste")) {
+          // Manual handoff: Mission Control writes a brief and records the reply the owner pastes back. It never contacts
+          // the provider (see handoff.ts for why).
+          const provider = z.enum(Object.keys(handoffProviders) as [HandoffProvider, ...HandoffProvider[]]);
+          const input = rid === "paste"
+            ? z.strictObject({ chatId: id, provider, content: z.string().trim().min(1).max(100_000) }).parse(await body())
+            : z.strictObject({ chatId: id, provider, objective: z.string().trim().min(3).max(8000) }).parse(await body());
+          const chat = store.chat(owner, input.chatId);
+          if (chat.localOnly) return ctx.json({ error: "refused", message: "This conversation is private to your computer. Handing it to another assistant would take it off this computer." }, 409);
+          const pasted = "content" in input;
+          const exchange = store.addExchange(owner, input.chatId, { parentId: chat.headId, content: pasted ? `${handoffProviders[input.provider].label}'s reply, pasted by you.` : input.objective });
+          if (!pasted) store.setAutoTitle(input.chatId, input.objective);
+          store.route(exchange.reply.id, "handoff", pasted ? handoffModel.pasted(input.provider) : handoffModel.brief(input.provider), handoffReason(input.provider, pasted ? "pasted" : "brief"), []);
+          store.finish(exchange.reply.id, { status: "complete", content: pasted ? input.content : handoffMessage(input.provider, input.objective) });
+          store.event({ chatId: input.chatId, kind: pasted ? "handoff_pasted" : "handoff_started", detail: { provider: input.provider, reply: exchange.reply.id } });
+          writeAudit(db, user.email, pasted ? "Handoff reply pasted" : "Handoff brief written", `${input.provider}, chat ${input.chatId}`);
+          return ctx.json({ user: exchange.user, reply: present(store.message(exchange.reply.id)!) }, 201);
         }
         if (area === "artefacts") {
           if (!rid && method === "GET") return ctx.json({ artefacts: missions.artefacts.list(owner) });

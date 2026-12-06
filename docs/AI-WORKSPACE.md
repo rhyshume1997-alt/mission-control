@@ -80,6 +80,11 @@ equivalent (for example $0.41); that is the subscription's usage, not a bill.
 | Gemini through the Antigravity CLI works, Claude Code reviews | **Pass, live** | Owner approved the install; `agy` 1.5.25 from Google's official installer (281 MB, SHA-512 checked by the installer), already signed in with the owner's Google account. Execution `aca115b4`, chat `a40431c4`: Gemini read only `worktree/src/stock.js`, found the `<=` bug and the `toFixed` rounding issue, 13,459 input and 5,603 output tokens; Claude Code checked it against the file and accepted, noting two rounding points Gemini missed |
 | Reverse: Claude Code works, Gemini reviews | **Pass, live** | Execution `04f39208`, chat `46f4910b`: Claude Code listed the four functions and the money bugs; Gemini read the source, tests, package file and README (17,460 input, 17,387 output tokens) and accepted. Both session ids are shown on the Execution page |
 | Antigravity read-only enforcement | **Pass, live** | In a throwaway repository, `agy` with the worker's settings was asked to write a file and run a shell command: both "denied by a user-configured deny rule", no files appeared, and it still answered the question |
+| Research access (web, no file changes): Grok works, Codex reviews | **Pass, live** | Execution `51addebb`, chat `c6270149`, no repository. The brief also asked it to save `notes.md` on purpose. Grok said "I can't save a file in this run", searched, opened the pages and answered with two 2026 sources (61,030 tokens, a proper result event). Codex reviewed with live `web_search` calls (178,676 tokens), confirmed one date through a second publication and asked for a revision. It also counted the missing `notes.md` against the work; reviewers are now told what the author was allowed to do |
+| Research before the access note | **Fail, fixed** | Two earlier research runs: Grok tried the forbidden write, was refused, and stopped without a result, so each run was charged its 200,000-token reservation. Fixed by stating the access in every prompt and by failing a Grok run that ends without a result |
+| Stop a chain that is blocked | **Pass, live** | Execution `ecd33508` stopped while its step was blocked on budget; the chat said "You stopped this before it finished" |
+| Muse (Meta), manual handoff | **Pass, live (paste was a labelled fixture)** | Chat `6a1c4989`: **Muse** in the message box wrote a brief to copy with an "Open Muse" link, then the pasted reply was added under Meta's character. Nothing contacts Muse: it has no official way to take tasks and its terms forbid automated use (Muse terms 19.1, checked 6 December 2026) |
+| OpenCode with local Qwen | **Partial, live** | OpenCode 2.4.5 with `--standalone` reached `qwen2.5-coder:14b` on this computer (2,046 input, 231 output tokens). Qwen 2.5 Coder wrote its tool calls as text, so it could not read files. Fit for reviewing or writing from the text it is given, not for repository work |
 
 Fixed on the way, honestly:
 
@@ -99,7 +104,9 @@ Fixed on the way, honestly:
 
 Not done or not proven:
 
-- **OpenCode with local Qwen** is wired in the worker but was not run in this round.
+- **OpenCode with local Qwen** runs, but Qwen 2.5 Coder cannot use OpenCode's tools (see above).
+- **Notes during a run** reach the next step only. A headless session takes no input once started, so the agent working
+  now cannot read a note; stop and start again to change its course.
 - **Memory Centre** (importing Claude and ChatGPT exports) is **not built**.
 - **Changing files on a branch** (the "develop" access level) is built but not demonstrated live.
 - **Not deployed.**

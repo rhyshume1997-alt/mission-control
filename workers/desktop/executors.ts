@@ -36,7 +36,7 @@ export type Executor = {
 };
 
 /** Flags that would remove a CLI's own safety checks. Refused wherever they appear, including in the owner's prefixArgs. */
-const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|y|full-auto|allow-dangerously-skip-permissions|always-approve)$|^(bypassPermissions|danger-full-access|yolo)$/i;
+const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|y|full-auto|auto|allow-dangerously-skip-permissions|always-approve)$|^(bypassPermissions|danger-full-access|yolo)$/i;
 export function assertNoBypass(args: string[]): void {
   for (const a of args) {
     if (bypassFlags.test(a) || /=(bypassPermissions|danger-full-access|yolo)$/i.test(a)) throw new ExecError(`refusing to run with ${a}`, false);
@@ -48,6 +48,19 @@ export function assertNoBypass(args: string[]): void {
 /** The read-only profile: look, never touch. */
 export const readOnlyClaudeTools = ["Read", "Glob", "Grep"];
 const readOnlyDenied = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Task"];
+/** The research profile: read files and the web, never change anything or run commands. */
+export const researchClaudeTools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
+const researchDenied = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "Task"];
+/**
+ * Claude Code's tools for a job. A develop job never gets more than the worker's own list; a read-only job gets only the
+ * three reading tools, and a research job those three plus web search and fetch. Neither may edit, write or run commands.
+ * A job with no profile is treated as read-only.
+ */
+export function claudeToolPolicy(profile: Job["profile"], configured: string[] | undefined): { tools: string[]; denied: string[] } {
+  if (profile === "develop") return { tools: configured ?? defaultClaudeTools, denied: [] };
+  if (profile === "research") return { tools: researchClaudeTools, denied: researchDenied };
+  return { tools: readOnlyClaudeTools, denied: readOnlyDenied };
+}
 export const defaultClaudeTools = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(npm test:*)", "Bash(npm run lint:*)", "Bash(git status:*)", "Bash(git diff:*)"];
 
 const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
@@ -83,11 +96,9 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
     info: (env, cwd) => cliInfo("claude_code", c, env, cwd, []),
     async run(ctx) {
       requireOwner(ctx.job, "claude_code");
-      const readOnly = ctx.job.profile === "read_only";
-      // A develop job never gets more than the worker's own list; a read-only job gets only the three reading tools.
-      const tools = readOnly ? readOnlyClaudeTools : c.allowedTools ?? defaultClaudeTools;
+      const { tools, denied } = claudeToolPolicy(ctx.job.profile, c.allowedTools);
       const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, "--allowedTools", ...tools];
-      if (readOnly) args.push("--disallowedTools", ...readOnlyDenied);
+      if (denied.length) args.push("--disallowedTools", ...denied);
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; tools ${tools.join(", ")}`);
       const resume = ctx.job.resume?.claudeSessionId;
       if (typeof resume === "string" && /^[A-Za-z0-9-]{8,80}$/.test(resume)) {
@@ -150,8 +161,10 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
       requireOwner(ctx.job, "codex");
       // Reviews and read-only jobs cannot write anything; a develop job may write inside its own worktree only.
       const sandbox = ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "workspace-write" : "read-only";
-      const args = [...c.prefixArgs, "exec", "--sandbox", sandbox, "--json"];
-      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Codex sandbox ${sandbox}`);
+      // Research: live web search (Codex's own tool, tested 6 December 2026 with 0.174.0), still in the read-only sandbox.
+      const research = ctx.job.profile === "research";
+      const args = [...c.prefixArgs, ...(research ? ["--search"] : []), "exec", "--sandbox", sandbox, "--json"];
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Codex sandbox ${sandbox}${research ? "; web search on" : ""}`);
       if (ctx.cwd !== ctx.dirs.worktree) args.push("--skip-git-repo-check");
       args.push("-");
       assertNoBypass(args);
@@ -210,18 +223,42 @@ export function openCodeExecutor(c: NonNullable<WorkerConfig["executors"]["openc
       if (!model || !c.models.includes(model)) throw new ExecError("this model is not enabled for OpenCode on this worker", false);
       if (ctx.job.prompt.length > 30_000) throw new ExecError("the prompt is too long to pass to OpenCode", false);
       const configPath = resolveInside(ctx.dirs.sandbox, "opencode.json");
-      writeFileSync(configPath, JSON.stringify(openCodeConfig(model, ollamaEndpoint, c.allowEdits), null, 2));
-      const args = [...c.prefixArgs, "run", "--model", `ollama/${model}`, ctx.job.prompt];
+      // Edits need the worker's own permission, a develop job and the job's own worktree; read-only and research never edit.
+      const edits = c.allowEdits && ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree;
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; OpenCode with ${model}, edits ${edits ? "allowed in its worktree" : "denied"}, shell and web denied`);
+      writeFileSync(configPath, JSON.stringify(openCodeConfig(model, ollamaEndpoint, edits), null, 2));
+      // --standalone: a private server that reads this job's config, not the OpenCode app's background service.
+      // --archived keeps job sessions out of the owner's own OpenCode session list. The prompt goes inline: an attached
+      // file outside the folder waits for an approval nobody can give (found 6 December 2026, OpenCode 2.4.5).
+      const args = [...c.prefixArgs, "run", "--standalone", "--archived", "--format", "json", "--model", `ollama/${model}`, ctx.job.prompt];
       assertNoBypass(args.slice(0, -1));
+      let text = "";
+      const usage: Usage = { inputTokens: null, outputTokens: null, source: "local" };
       const r = await runProcess({
-        command: c.command, args, cwd: ctx.dirs.sandbox, env: ctx.env({ OPENCODE_CONFIG: configPath, OPENCODE_DISABLE_AUTOUPDATE: "1" }),
-        timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: ctx.job.limits.maxOutputChars,
-        onLine: (line, stream) => { if (stream === "stderr" && line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); },
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ OPENCODE_CONFIG: configPath, OPENCODE_DISABLE_AUTOUPDATE: "1" }),
+        timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onLine: (line, stream) => {
+          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          const event = parseLine(line);
+          if (!event) return;
+          const part = obj(event.part);
+          if (part.type === "text" && typeof part.text === "string") { text += (text ? "\n" : "") + part.text; ctx.log(clip(part.text.replace(/\s+/g, " "), 400)); }
+          else if (part.type === "tool" && typeof part.tool === "string") {
+            const state = obj(part.state);
+            const input = obj(state.input);
+            const target = [input.filePath, input.path, input.pattern].find((v) => typeof v === "string") as string | undefined;
+            ctx.log(`tool: ${part.tool}${target ? ` ${clip(target, 160)}` : ""}${state.status === "error" ? ` (refused or failed: ${clip(String(state.error ?? ""), 160)})` : ""}`);
+          } else if (part.type === "step-finish") {
+            const tokens = obj(part.tokens);
+            usage.inputTokens = (usage.inputTokens ?? 0) + (num(tokens.input) ?? 0);
+            usage.outputTokens = (usage.outputTokens ?? 0) + (num(tokens.output) ?? 0) + (num(tokens.reasoning) ?? 0);
+          }
+        },
       });
       if (r.killed || r.code !== 0) throw processFailure(r, "OpenCode");
-      const output = stripAnsi(r.stdout).trim();
-      if (!output) throw new ExecError("OpenCode finished without output", true);
-      return { output, usage: { inputTokens: null, outputTokens: null, source: "local" } };
+      if (!text.trim()) throw new ExecError("OpenCode finished without output", true);
+      ctx.log(`OpenCode finished: ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens, on this computer`);
+      return { output: clip(text.trim(), ctx.job.limits.maxOutputChars), usage };
     },
   };
 }
@@ -328,8 +365,11 @@ const agyRefusedPrefix = /^--?(settings|mode|sandbox|remote-agent|remote-control
 export function agyArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">, prefixArgs: string[]): string[] {
   for (const a of prefixArgs) if (agyRefusedPrefix.test(a)) throw new ExecError(`refusing ${a} in the Antigravity prefix arguments: the worker sets these itself`, false);
   const edits = job.profile === "develop" && cwd === dirs.worktree;
-  const deny = ["command(*)", "read_url(*)", "execute_url(*)", "mcp(*)", ...(edits ? [] : ["write_file(*)"])];
-  const settings = { toolPermission: "request-review", allowNonWorkspaceAccess: false, enableTerminalSandbox: true, agentMode: edits ? "accept-edits" : "", permissions: { deny } };
+  // Research may search and read web pages (search_web and read_url), never drive a browser (execute_url). Probed live on
+  // 6 December 2026: two searches ran, and a write in the same run was refused by the deny rule.
+  const research = job.profile === "research";
+  const deny = ["command(*)", ...(research ? [] : ["read_url(*)"]), "execute_url(*)", "mcp(*)", ...(edits ? [] : ["write_file(*)"])];
+  const settings = { toolPermission: "request-review", allowNonWorkspaceAccess: false, enableTerminalSandbox: true, agentMode: edits ? "accept-edits" : "", permissions: { ...(research ? { allow: ["read_url(*)"] } : {}), deny } };
   return [...prefixArgs, "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", JSON.stringify(settings), ...(edits ? ["--mode", "accept-edits"] : [])];
 }
 
@@ -350,7 +390,7 @@ export function agyToolLine(step: unknown): string | null {
 async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]>, ctx: ExecContext): Promise<ExecResult> {
   const args = agyArgs(ctx.job, ctx.cwd, ctx.dirs, c.prefixArgs);
   assertNoBypass(args);
-  ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Antigravity ${ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "may edit the worktree" : "read-only"}; commands, web and MCP denied`);
+  ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Antigravity ${ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "may edit the worktree" : "read-only"}; ${ctx.job.profile === "research" ? "web search and page reading allowed; commands, browser and MCP denied" : "commands, web and MCP denied"}`);
   let text = "";
   let status = "";
   let error = "";
@@ -457,12 +497,15 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
       const session = randomUUID();
       const promptFile = resolveInside(ctx.dirs.tmp, "prompt.txt");
       writeFileSync(promptFile, ctx.job.prompt);
-      const args = [...c.prefixArgs, "--permission-mode", mode, "--output-format", "stream-json", "--disable-web-search", "--no-memory", "--no-subagents", "--max-turns", String(c.maxTurns), "--session-id", session, "--prompt-file", promptFile];
+      // Web search only for research jobs; "default" mode still refuses every write and command headless.
+      const research = ctx.job.profile === "research";
+      const args = [...c.prefixArgs, "--permission-mode", mode, "--output-format", "stream-json", ...(research ? [] : ["--disable-web-search"]), "--no-memory", "--no-subagents", "--max-turns", String(c.maxTurns), "--session-id", session, "--prompt-file", promptFile];
       assertNoBypass(args);
-      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Grok permission mode ${mode}`);
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Grok permission mode ${mode}${research ? "; web search on" : ""}`);
       ctx.log(`Grok session ${session} started`);
       await ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
       let text = "";
+      let finished = false;
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
       const r = await runProcess({
         command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GROK_NO_AUTO_UPDATE: "1" }), timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
@@ -484,6 +527,7 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
             const toolLine = grokToolLine(event.tool_call);
             if (toolLine) ctx.log(toolLine);
           } else if (event.type === "result") {
+            finished = true;
             if (typeof event.result === "string" && event.result.trim()) text = event.result;
             // Grok reports camelCase usage (inputTokens, outputTokens); the snake_case names are kept in case that changes.
             const u = obj(event.usage);
@@ -495,6 +539,9 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
         },
       });
       if (r.killed || r.code !== 0) throw processFailure(r, "Grok");
+      // Seen 6 December 2026: after a refused action Grok can stop with only its opening sentence and no result event. That
+      // is not an answer, so it fails here instead of going to review as if it were the work.
+      if (!finished) throw new ExecError(`Grok stopped before finishing its answer (often after a refused action). Its last words: ${clip(text.replace(/s+/g, " "), 200) || "none"}`, false);
       if (!text.trim()) throw new ExecError("Grok finished without a final message", true);
       return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
     },

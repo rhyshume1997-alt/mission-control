@@ -5,9 +5,9 @@ import { cn } from "@/lib/utils";
 import { ApiError, portrait, ws } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
 
-type Tool = "claude_code" | "codex" | "gemini" | "grok";
+type Tool = "claude_code" | "codex" | "gemini" | "grok" | "opencode";
 type ExecutionRow = {
-  id: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "develop";
+  id: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop";
   author: Tool; reviewer: Tool; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number;
   review?: string | null; steps?: { taskId: string; title: string; tool: Tool | null; state: string; startedAt: number | null; finishedAt: number | null }[];
 };
@@ -17,8 +17,8 @@ type Step = {
 };
 type Detail = { execution: ExecutionRow; review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] } | null; steps: Step[] };
 
-export const toolLabel: Record<Tool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build" };
-export const toolCharacter: Record<Tool, string> = { claude_code: "claude", codex: "chatgpt", gemini: "gemini", grok: "grok" };
+export const toolLabel: Record<Tool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", opencode: "OpenCode (local Qwen)" };
+export const toolCharacter: Record<Tool, string> = { claude_code: "claude", codex: "chatgpt", gemini: "gemini", grok: "grok", opencode: "qwen" };
 const stateLabel: Record<string, string> = { queued: "Waiting for the desktop", running: "Working", succeeded: "Done", done: "Done", failed: "Failed", cancelled: "Stopped", timed_out: "Timed out", delivered: "Delivered to the chat", stopped: "Stopped" };
 const tone = (s: string) => (s === "succeeded" || s === "done" || s === "delivered" ? "text-ok" : s === "failed" || s === "timed_out" ? "text-bad" : s === "running" ? "text-accent" : "text-muted");
 const reviewLabel: Record<string, string> = { in_progress: "In progress", accepted: "Accepted by the reviewer", awaiting_owner: "Needs your decision", owner_accepted: "You accepted it", owner_rejected: "You rejected it" };
@@ -75,6 +75,8 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
+  const [note, setNote] = useState("");
+  const [noteState, setNoteState] = useState<string | null>(null);
   const term = useRef<HTMLPreElement>(null);
   const load = () => ws<Detail>("GET", `executions/${id}`).then((r) => { setD(r); setError(null); }).catch((e: unknown) => setError(e instanceof ApiError && e.status === 404 ? "This run does not exist." : "Could not load the run."));
   useEffect(() => { void load(); }, [id]);
@@ -96,6 +98,17 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
     await load();
     onChanged();
   };
+  const sendNote = async () => {
+    setNoteState("Sending…");
+    try {
+      const r = await ws<{ next: "review" | "revision" }>("POST", `executions/${id}/note`, { text: note });
+      setNote("");
+      setNoteState(`Added. The ${r.next === "review" ? "reviewer" : "next revision"} will read it as part of your brief.`);
+      await load();
+    } catch (err) {
+      setNoteState(err instanceof ApiError && err.message ? err.message : "Could not add the note.");
+    }
+  };
 
   return (
     <div className="flex flex-col gap-5">
@@ -111,7 +124,7 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
           </div>
         </div>
         <p className="mt-2 text-xs text-subtle">
-          {e.profile === "read_only" ? "Read-only: the agents may read and search files, nothing else." : "Development: edits are allowed only inside this run's own git branch. Nothing is pushed."}
+          {e.profile === "read_only" ? "Read-only: the agents may read and search files, nothing else." : e.profile === "research" ? "Research: the agents may search and read the web and read files. No edits, no commands, no browser control." : "Development: edits are allowed only inside this run's own git branch. Nothing is pushed."}
           {e.repo ? ` Repository: ${e.repo}.` : ""} Uses your Claude and ChatGPT plan sign-ins on the desktop; no API charge is recorded.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -121,6 +134,16 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
           <ArrowRight className="size-3 text-subtle" />
           <span className="rounded-lg bg-surface-2 px-2 py-1.5">Result back to the chat</span>
         </div>
+        {e.state === "running" && (
+          <form className="mt-3 flex flex-col gap-2" onSubmit={(ev) => { ev.preventDefault(); void sendNote(); }}>
+            <label htmlFor="exec-note" className="text-xs font-medium">Note for the next agent</label>
+            <div className="flex flex-wrap gap-2">
+              <input id="exec-note" value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={1000} placeholder="For example: only use sources from 2026" className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 text-sm" />
+              <button type="submit" disabled={note.trim().length < 3} className="inline-flex h-9 items-center rounded-lg border border-border px-3 text-sm hover:bg-surface-2 disabled:opacity-50">Add note</button>
+            </div>
+            <p className="text-xs text-subtle" aria-live="polite">{noteState ?? "The agent working now cannot read it. The next step (the review, or a revision) gets it as part of your brief. To change course now, stop and start again."}</p>
+          </form>
+        )}
       </header>
 
       <section aria-label="Sessions">
@@ -165,7 +188,7 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
         <section aria-label="Hand-offs between agents">
           <h3 className="mb-2 text-sm font-semibold">Hand-offs between agents</h3>
           <ol className="flex flex-col gap-1 text-xs text-muted">
-            {d.review.history.map((h, i) => <li key={i}><span className="tabular-nums text-subtle">{clock(h.at)}</span> · {h.detail}</li>)}
+            {d.review.history.map((h, i) => <li key={i}><span className="tabular-nums text-subtle">{clock(h.at)}</span> · {h.step === "owner_note" ? <><strong>Your note:</strong> {h.detail}</> : h.detail}</li>)}
           </ol>
         </section>
       )}

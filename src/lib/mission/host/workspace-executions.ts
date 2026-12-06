@@ -11,29 +11,31 @@ import type { WorkspaceStore } from "./workspace-store.ts";
  * no shell, an allow-listed tool set and a per-job permission profile. This module only links a chat to that chain,
  * shows its live state, and writes the result back into the chat (where it is indexed, so later chats can find it).
  */
-export const executors = ["claude_code", "codex", "gemini", "grok"] as const;
+export const executors = ["claude_code", "codex", "gemini", "grok", "opencode"] as const;
 export type ExecutorName = (typeof executors)[number];
-export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build" };
+export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", opencode: "OpenCode (local Qwen)" };
 
 export type ChainStep = { taskId: string; title: string; providerId: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null };
 export type ChainView = { review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] }; steps: ChainStep[] };
 
 /** What the host supplies. Every call goes through the agents host's own gates, budgets and global stop. */
 export type ExecutionPort = {
-  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string };
+  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string };
   chain(rootTaskId: string): ChainView | null;
   cancel(user: SessionUser, rootTaskId: string): void;
+  /** The owner's note for the chain's next agent step. Throws when no agent step can follow. */
+  note(user: SessionUser, rootTaskId: string, text: string): { next: "review" | "revision" };
   logs(taskId: string): { attempt: number; line: string; at: number }[];
   /** True while the global stop is engaged. */
   stopped(): boolean;
   /** The repositories and agent this host may delegate to. */
   /** The agent that receives delegated work, the approved repositories, and which tools an online desktop worker has installed and could run. */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[]; installed: string[] };
+  targets(): { agentId: string | null; repos: { id: string; project: string }[]; installed: string[]; models?: Partial<Record<string, string[]>> };
 };
 
 export { executionMigration } from "./workspace-execution-migration.ts";
 
-export type ExecutionRow = { id: string; owner: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "develop"; author: ExecutorName; reviewer: ExecutorName; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number };
+export type ExecutionRow = { id: string; owner: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number };
 type Row = Record<string, unknown>;
 const rowFrom = (r: Row): ExecutionRow => ({
   id: String(r.id), owner: String(r.owner), chatId: String(r.chat_id), replyId: (r.reply_id as string) ?? null, rootTaskId: String(r.root_task_id), objective: String(r.objective),
@@ -79,7 +81,7 @@ export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "rep
   const tools = [...new Set(view.steps.map(nameOf))].join(" and ");
   // Outcome and the latest review come first: they are what the owner (and a later chat's retrieval) needs most.
   const parts: string[] = [
-    `**Delegated work** by ${tools} (${e.profile === "read_only" ? "read-only" : "development in an isolated branch"}${e.repo ? `, repository \`${e.repo}\`` : ""}) · ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}`,
+    `**Delegated work** by ${tools} (${e.profile === "read_only" ? "read-only" : e.profile === "research" ? "research: web and files, no changes" : "development in an isolated branch"}${e.repo ? `, repository \`${e.repo}\`` : ""}) · ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}`,
     "", "### Outcome", `${outcome}${view.review.note && view.review.state !== "accepted" ? ` ${view.review.note}` : ""}`, "",
   ];
   if (latestReview) parts.push(`### Latest independent review: ${nameOf(latestReview)}`, meta(latestReview), "", latestReview.output!.trim(), "");
@@ -140,11 +142,12 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     sync,
     close() { clearInterval(timer); },
     targets: () => port.targets(),
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number }): ExecutionRow {
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number }): ExecutionRow {
       if (input.author === input.reviewer) throw new ExecutionRefused("The reviewer must be a different tool from the one doing the work.");
       if (port.stopped()) throw new ExecutionRefused("The global stop is on, so nothing new can start.");
       const chat = store.chat(user.id, chatId);
-      // Claude Code, Codex, Gemini and Grok all send the work to their providers' servers.
+      // Claude Code, Codex, Gemini and Grok all send the work to their providers' servers; only OpenCode stays on this computer,
+      // and the reviewer must be a different tool, so a private chat can never be handed over.
       if (chat.localOnly) throw new ExecutionRefused("This conversation is private to your computer, and the coding agents send work to their providers. Start a normal chat to hand work over.");
       const targets = port.targets();
       if (!targets.agentId) throw new ExecutionRefused("No agent is set up to receive delegated work.");
@@ -152,13 +155,17 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (input.repo && !repo) throw new ExecutionRefused("That repository is not approved for delegated work.");
       if (input.profile === "develop" && !repo) throw new ExecutionRefused("Development needs an approved repository, so it can run in its own branch.");
       const project = repo?.project ?? "general";
+      // OpenCode runs a local model, so it needs a model the worker has enabled; the cloud tools use their own default.
+      const localModel = targets.models?.opencode?.[0] ?? null;
+      if ((input.author === "opencode" || input.reviewer === "opencode") && !localModel) throw new ExecutionRefused("OpenCode has no local model enabled on the desktop worker.");
+      const modelFor = (tool: ExecutorName) => (tool === "opencode" ? localModel : null);
       const exchange = store.addExchange(user.id, chatId, { parentId: chat.headId, content: input.objective });
       store.setAutoTitle(chatId, input.objective);
       let rootTaskId: string;
       try {
         ({ rootTaskId } = port.delegate(user, {
           agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: null,
-          profile: input.profile, author: input.author, reviewer: input.reviewer, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000, budgetTokens: 200_000,
+          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: modelFor(input.author), reviewerModel: modelFor(input.reviewer), maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000, budgetTokens: 200_000,
         }));
       } catch (err) {
         // The request is already in the chat: say plainly that it was not handed over, rather than leaving it waiting forever.
@@ -192,6 +199,17 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400) };
       });
       return { execution: e, review: view?.review ?? null, steps };
+    },
+    note(user: SessionUser, id: string, text: string) {
+      const e = get(user.id, id);
+      if (e.state !== "running") throw new ExecutionRefused("This execution has finished, so there is no next step to give a note to.");
+      try { return port.note(user, e.rootTaskId, text); } catch (err) {
+        const code = err instanceof Error ? err.message : "";
+        if (code === "no_agent_step_left") throw new ExecutionRefused("No agent step is left in this chain, so nobody would read the note. Stop it and start again with a new brief instead.");
+        if (code === "brief_full") throw new ExecutionRefused("The brief is full. Stop it and start again with a shorter brief.");
+        if (code === "chain_not_running") throw new ExecutionRefused("This chain is no longer running.");
+        throw err;
+      }
     },
     cancel(user: SessionUser, id: string) {
       const e = get(user.id, id);

@@ -11,7 +11,7 @@ import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, ExecError, grokMode, grokToolLine } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -121,7 +121,8 @@ it("runs a local model job end to end and reports usage and logs", async () => {
 });
 
 it("runs Claude Code with a restricted environment, resumes an interrupted session and reports artefacts", async () => {
-  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Fix the header, crash once", messages: [] });
+  // A develop job, so it gets the worker's own tool list; a job with no profile is treated as read-only.
+  const job = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Fix the header, crash once", messages: [] }), profile: "develop" as const };
   const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
   try {
     await until("completion", () => s.server.fq.task("t-demo1")?.state === "done", 20_000);
@@ -283,4 +284,23 @@ it("Antigravity: commands, web and MCP are always denied; only a develop job in 
   assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "src/stock.js" } } }), "tool: read_file src/stock.js");
   assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo x" }, error: { type: "denied", message: "denied by a user-configured deny rule" } } }), "tool: run_command echo x (refused: denied by a user-configured deny rule)");
   assert.equal(agyToolLine({ step_type: "tool", state: "ACTIVE", tool_name: "read_file" }), null);
+});
+
+it("research jobs may read the web but never edit, write or run commands", () => {
+  const research = claudeToolPolicy("research", ["Read", "Edit", "Bash(npm test:*)"]);
+  assert.deepEqual(research.tools, ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "the worker's develop list is not used");
+  for (const t of ["Edit", "Write", "Bash", "Task"]) assert.ok(research.denied.includes(t), t);
+  const ro = claudeToolPolicy("read_only", undefined);
+  assert.ok(ro.denied.includes("WebSearch") && ro.denied.includes("WebFetch"), "read-only has no web");
+  assert.deepEqual(claudeToolPolicy(undefined, ["Edit"]), ro, "no profile means read-only");
+  assert.deepEqual(claudeToolPolicy("develop", ["Read", "Edit"]).tools, ["Read", "Edit"]);
+  const dirs = { worktree: "/jobs/x/worktree" };
+  const args = agyArgs({ profile: "research" }, "/jobs/x/sandbox", dirs, []);
+  const settings = JSON.parse(args[args.indexOf("--settings") + 1]!) as { permissions: { allow?: string[]; deny: string[] } };
+  assert.deepEqual(settings.permissions.allow, ["read_url(*)"]);
+  assert.deepEqual(settings.permissions.deny, ["command(*)", "execute_url(*)", "mcp(*)", "write_file(*)"], "no commands, browser, MCP or writes");
+  const roSettings = JSON.parse(agyArgs({ profile: "read_only" }, "/jobs/x/sandbox", dirs, [])[args.indexOf("--settings") + 1]!) as { permissions: { allow?: string[]; deny: string[] } };
+  assert.equal(roSettings.permissions.allow, undefined);
+  assert.ok(roSettings.permissions.deny.includes("read_url(*)"), "read-only has no web");
+  assert.doesNotThrow(() => assertNoBypass(args));
 });
