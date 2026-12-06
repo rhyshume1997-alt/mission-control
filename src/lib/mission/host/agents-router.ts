@@ -21,7 +21,7 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
-import { accessNote, executorIds, jobProfiles, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId } from "../workers/protocol.ts";
+import { accessNote, executorIds, jobProfiles, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -31,7 +31,8 @@ import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
 import { createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
 import { capabilityRegistry } from "../agents/capabilities.ts";
-import { AgentsError, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
+import { estimateReservation, stepRole, type StepRole } from "../agents/reservation.ts";
+import { AgentsError, agentLimits, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
   /** Develop access (an agent editing its own branch). Off unless the host switches it on; read-only and research are unaffected. */
@@ -94,6 +95,18 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const clock = options.clock ?? Date.now;
   const store = createAgentsStore(db, clock);
   const reviews = createReviewStore(db, clock);
+  const asProfile = (p: unknown): JobProfile | null => ((jobProfiles as readonly string[]).includes(String(p)) ? (p as JobProfile) : null);
+  /**
+   * The token reservation for one delegated desktop-worker step, sized from its tool, role, access, repository, prompt
+   * size and the tool's recent measured usage. Only the requested amount changes: the claim still reserves it atomically
+   * against the approved limit and refuses at the cap, exactly as for any other task.
+   */
+  const sizeStep = (providerId: string, role: StepRole, params: Record<string, unknown>, promptChars: number) => {
+    const tool = executorOf(providerId);
+    if (tool === null) throw new AgentsError(400, "not_a_worker_route");
+    const history = store.measuredRuns(providerId).map((r) => ({ tokens: r.tokens, role: stepRole(r.title), profile: asProfile(r.profile) }));
+    return estimateReservation({ tool, role, profile: asProfile(params.profile) ?? "read_only", repo: typeof params.repo === "string" && params.repo.length > 0, promptChars: Math.min(promptChars, agentLimits.inputChars), history });
+  };
   /**
    * The next task in a review chain: same agent, budget, limits and workspace as the root task, created as the person who
    * started the chain, so an owner-started chain stays owner-started and a scheduled one never becomes so.
@@ -112,10 +125,13 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const input = next.kind === "review" && (authorProfile === "research" || authorProfile === "read_only")
       ? `${next.input}\n\nThe author worked under these rules: ${accessNote(authorProfile)}\nDo not count anything those rules did not allow (such as saving a file) as a fault in the work.`
       : next.input;
+    // A chain whose first step was sized by the estimator sizes each later step for its own tool and role. A chain the
+    // owner gave a fixed budget keeps it for every step.
+    const sized = executorOf(next.route.providerId) !== null && store.reservationBasis(root.id) !== null ? sizeStep(next.route.providerId, next.kind === "review" ? "reviewer" : "revision", keepParams, input.length) : null;
     return store.createTask(actor, {
       agentId: root.agentId, title: `${next.title}: ${root.title}`.slice(0, 120), input, priority: root.priority, budgetId: root.budgetId,
-      budget: root.budgetRequest, route: next.route, timeoutMs: root.timeoutMs, maxAttempts: root.maxAttempts, params: keepParams,
-    }).id;
+      budget: sized ? { ...root.budgetRequest, tokens: sized.tokens } : root.budgetRequest, route: next.route, timeoutMs: root.timeoutMs, maxAttempts: root.maxAttempts, params: keepParams,
+    }, sized?.basis).id;
   };
   /** Every completion goes through here so a review chain can take its next step in the same transaction. */
   function completeTask(id: string, run: Parameters<typeof store.complete>[1]): string {
@@ -962,16 +978,18 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
-    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; budgetTokens: number }): { rootTaskId: string; reviewId: string } {
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
       const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile });
       return store.transaction(() => {
+        // Sized by the task (tool, access, repository, brief, measured history), not one fixed figure for every step.
+        const sized = sizeStep(`worker-${input.author}`, "author", params, input.objective.length);
         const t = store.createTask(user, {
-          agentId: input.agentId, title: input.title, input: input.objective, budgetId: `agent-${input.agentId}`, budget: { tokens: input.budgetTokens },
+          agentId: input.agentId, title: input.title, input: input.objective, budgetId: `agent-${input.agentId}`, budget: { tokens: sized.tokens },
           route: { providerId: `worker-${input.author}`, modelId: input.authorModel ?? "default" }, params, timeoutMs: input.timeoutMs, maxAttempts: 2,
-        });
+        }, sized.basis);
         const reviewId = reviews.open(t.id, t.route, { reviewer: { providerId: `worker-${input.reviewer}`, modelId: input.reviewerModel ?? "default" }, maxRevisions: input.maxRevisions, criteria: "" }, t.input, user.email);
         return { rootTaskId: t.id, reviewId };
       });
@@ -987,7 +1005,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const task = store.task(id);
         if (!task) return null;
         const run = store.runs(id)[0] ?? null;
-        return { taskId: id, title: task.title, providerId: task.route.providerId, state: task.state, note: task.note, createdAt: task.createdAt, startedAt: task.startedAt, finishedAt: task.finishedAt, output: run?.output ?? null, tokens: run?.tokens ?? null, costBasis: run?.costBasis ?? null };
+        // Measured tokens (the run's reported usage) and the reservation (requested before the run, with how it was sized) stay separate.
+        return { taskId: id, title: task.title, providerId: task.route.providerId, state: task.state, note: task.note, createdAt: task.createdAt, startedAt: task.startedAt, finishedAt: task.finishedAt, output: run?.output ?? null, tokens: run?.tokens ?? null, costBasis: run?.costBasis ?? null, reservedTokens: task.budgetRequest.tokens ?? null, reservationBasis: store.reservationBasis(id) };
       }).filter((s): s is NonNullable<typeof s> => s !== null);
       return { review: { id: review.id, state: review.state, phase: review.phase, revisions: review.revisions, note: review.note, verdict: review.lastVerdict, history: review.history }, steps };
     },

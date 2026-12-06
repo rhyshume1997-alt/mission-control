@@ -231,7 +231,11 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     task,
     events: (taskId?: string) => db.prepare(taskId ? "select * from agent_events where task_id=? order by seq desc limit 200" : "select * from agent_events order by seq desc limit 200").all(...(taskId ? [taskId] : [])).map((e) => ({ at: Number(e.at), taskId: String(e.task_id), kind: String(e.kind), detail: String(e.detail) })),
 
-    createTask(user: SessionUser, raw: unknown): TaskRow {
+    /**
+     * `reservationBasis`, when given, says how the token reservation was sized (an estimate, not a measurement). It is
+     * recorded as the task's "reservation" event, so measured, estimated and reserved tokens stay distinguishable.
+     */
+    createTask(user: SessionUser, raw: unknown, reservationBasis?: string): TaskRow {
       const input = taskInput.parse(raw);
       return tx(() => {
         const agent = db.prepare("select status, template_id from agents where id=?").get(input.agentId) ?? fail(404, "unknown_agent");
@@ -251,6 +255,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         );
         for (const dep of input.dependsOn) db.prepare("insert into agent_task_deps values (?,?)").run(id, dep);
         event(id, "created", `priority ${input.priority}; ${input.dependsOn.length} dependencies`);
+        if (reservationBasis) event(id, "reservation", `${input.budget.tokens ?? 0} tokens reserved; ${reservationBasis}`.slice(0, 600));
         writeAudit(db, user.email, "Agent task created", `${id} agent=${input.agentId}`);
         return requireTask(id);
       });
@@ -437,6 +442,19 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         const res = db.prepare("update agent_approvals set state='used' where task_id=? and action=? and digest=? and state='granted' and expires_at>=?").run(taskId, action, digest, clock());
         return Number(res.changes) === 1;
       });
+    },
+    /** Measured tokens of recent successful runs on one route, newest first. Runs whose usage was unknown are left out. */
+    measuredRuns: (providerId: string, limit = 200) => db.prepare(
+      "select r.tokens, t.title, t.params from agent_runs r join agent_tasks t on t.id=r.task_id where r.provider_id=? and r.outcome='succeeded' and r.tokens is not null order by r.finished_at desc, r.id limit ?",
+    ).all(providerId, limit).map((r) => {
+      let profile: unknown = null;
+      try { profile = (JSON.parse(String(r.params ?? "{}")) as { profile?: unknown }).profile ?? null; } catch { /* unreadable params: no profile */ }
+      return { tokens: Number(r.tokens), title: String(r.title), profile: typeof profile === "string" ? profile : null };
+    }),
+    /** How a task's token reservation was sized, when it was estimated rather than set by the owner. */
+    reservationBasis: (taskId: string) => {
+      const r = db.prepare("select detail from agent_events where task_id=? and kind='reservation' order by seq desc limit 1").get(taskId);
+      return r ? String(r.detail) : null;
     },
     approvals: () => db.prepare("select * from agent_approvals order by created_at desc limit 200").all().map((a) => ({ id: String(a.id), taskId: String(a.task_id), action: String(a.action), state: String(a.state), expiresAt: Number(a.expires_at) })),
 

@@ -13,7 +13,7 @@ type ExecutionRow = {
 };
 type Step = {
   taskId: string; title: string; providerId: string; tool: Tool | null; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
-  output: string | null; tokens: number | null; costBasis: string | null; sessions: { tool: Tool; id: string }[]; activity: { attempt: number; line: string; at: number }[];
+  output: string | null; tokens: number | null; costBasis: string | null; reservedTokens?: number | null; reservationBasis?: string | null; sessions: { tool: Tool; id: string }[]; activity: { attempt: number; line: string; at: number }[];
 };
 type Detail = { execution: ExecutionRow; review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] } | null; steps: Step[] };
 
@@ -165,7 +165,8 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
                 <span className={tone(shown.state)}>{stateLabel[shown.state] ?? shown.state}</span>
                 {shown.sessions.map((x) => <span key={x.id}> · session <code>{x.id}</code></span>)}
                 {shown.startedAt ? ` · started ${clock(shown.startedAt)}` : ""}{shown.finishedAt ? ` · finished ${clock(shown.finishedAt)}` : ""}
-                {shown.tokens !== null ? ` · ${shown.tokens.toLocaleString("en-GB")} tokens` : ""}
+                {shown.tokens !== null ? ` · ${shown.tokens.toLocaleString("en-GB")} tokens used` : ""}
+                {shown.reservedTokens != null ? <span title={shown.reservationBasis ?? "Set by the owner"}> · {shown.reservedTokens.toLocaleString("en-GB")} reserved{shown.reservationBasis?.includes("measured:") ? " (from measured runs)" : shown.reservationBasis ? " (estimated)" : ""}</span> : null}
               </span>
               <span>task {shown.taskId}</span>
             </div>
