@@ -4,23 +4,29 @@ import type { ModuleId } from "@/lib/mission/platform/modules";
  * The navigation map, in plain English. Each destination appears once. A destination tied to a module is shown only
  * when the session can see that module, exactly as before; this file only changes names, grouping and order.
  */
-export type NavGroup = "Today" | "Team" | "Machines" | "More";
+export type NavGroup = "Workspace" | "Today" | "Team" | "Machines" | "More";
 export type NavEntry = { to: string; label: string; group: NavGroup; icon: NavIcon; module?: ModuleId; hint: string };
 export type NavIcon =
-  | "home" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
+  | "home" | "chat" | "memory" | "connections" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
   | "local-ai" | "systems" | "fleet" | "network" | "backups" | "settings" | "integrations" | "tablet" | "lab" | "docs" | "setup";
 
-export const navGroups: NavGroup[] = ["Today", "Team", "Machines", "More"];
+export const navGroups: NavGroup[] = ["Workspace", "Today", "Team", "Machines", "More"];
+
+/** Groups the sidebar folds away under "More pages", so conversations stay near the top. */
+export const foldedGroups: NavGroup[] = ["Today", "Team", "Machines", "More"];
 
 export const navEntries: NavEntry[] = [
-  { to: "/", label: "Home", group: "Today", icon: "home", module: "overview", hint: "Your briefing and what needs you" },
-  { to: "/office", label: "Office", group: "Today", icon: "office", hint: "Watch the team at work" },
-  { to: "/approvals", label: "Approvals", group: "Today", icon: "approvals", module: "approvals", hint: "Decisions waiting for you" },
+  { to: "/", label: "New chat", group: "Workspace", icon: "chat", hint: "Ask anything or describe work to be done" },
+  { to: "/projects", label: "Projects", group: "Workspace", icon: "projects", module: "assistant", hint: "Workspaces with their own instructions, chats and memory" },
+  { to: "/agents", label: "Agents and missions", group: "Workspace", icon: "agents", module: "agents", hint: "Who is doing what, and the queue" },
+  { to: "/approvals", label: "Approvals", group: "Workspace", icon: "approvals", module: "approvals", hint: "Decisions waiting for you" },
+  { to: "/office", label: "Office", group: "Workspace", icon: "office", hint: "Watch the team at work" },
+  { to: "/memory", label: "Memory", group: "Workspace", icon: "memory", module: "assistant", hint: "What Mission Control remembers, and where it came from" },
+  { to: "/connections", label: "Connections", group: "Workspace", icon: "connections", module: "assistant", hint: "AI providers, keys, local models and spending limits" },
   { to: "/activity", label: "Activity", group: "Today", icon: "activity", hint: "Everything that happened, with sources" },
   { to: "/notifications", label: "Notifications", group: "Today", icon: "notifications", module: "notifications", hint: "Alerts from your systems" },
   { to: "/assistant", label: "Ozo", group: "Team", icon: "ozo", module: "assistant", hint: "Talk to your companion" },
-  { to: "/agents", label: "Agents and tasks", group: "Team", icon: "agents", module: "agents", hint: "Who is doing what, and the queue" },
-  { to: "/businesses", label: "Projects", group: "Team", icon: "projects", module: "business", hint: "Businesses and their work" },
+  { to: "/businesses", label: "Businesses", group: "Team", icon: "projects", module: "business", hint: "Businesses and their work" },
   { to: "/automations", label: "Automations", group: "Team", icon: "automations", module: "automations", hint: "Scheduled and repeatable jobs" },
   { to: "/ai", label: "Local AI", group: "Machines", icon: "local-ai", module: "models", hint: "Models on your own computers" },
   { to: "/systems", label: "Systems", group: "Machines", icon: "systems", hint: "How your machines are doing" },
@@ -40,6 +46,7 @@ export const phoneBar = ["/", "/office", "/approvals", "/agents"];
 
 /** The page the current path belongs to, for the header title and the active link. */
 export function currentEntry(pathname: string): NavEntry | undefined {
+  if (pathname.startsWith("/c/")) return { ...navEntries[0]!, label: "Conversation" };
   if (pathname === "/") return navEntries[0];
   return [...navEntries].filter((e) => e.to !== "/" && (pathname === e.to || pathname.startsWith(`${e.to}/`))).sort((a, b) => b.to.length - a.to.length)[0];
 }

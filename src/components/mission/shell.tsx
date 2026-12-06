@@ -1,6 +1,9 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
+  BookMarked,
   BookOpen,
+  Cable,
+  ChevronDown,
   Bell,
   Bot,
   Briefcase,
@@ -16,10 +19,12 @@ import {
   Home,
   ListTree,
   Menu,
+  MessageSquarePlus,
   Moon,
   MonitorSmartphone,
   Network,
   Plug,
+  Search,
   Server,
   Settings,
   Sun,
@@ -32,16 +37,18 @@ import { useMission } from "@/lib/mission/store";
 import { getSync, startSync, subscribeSync } from "@/lib/mission/sync-client";
 import { OzoMark } from "@/components/mission/ozo";
 import { moduleLabel } from "@/lib/mission/platform/modules";
-import { currentEntry, navEntries, navGroups, phoneBar, type NavEntry, type NavIcon } from "@/components/mission/nav";
+import { currentEntry, foldedGroups, navEntries, navGroups, phoneBar, type NavEntry, type NavIcon } from "@/components/mission/nav";
+import { ChatList, SearchDialog } from "@/components/mission/workspace/chat-list";
 import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
 
 const icons: Record<NavIcon, LucideIcon | typeof OzoMark> = {
-  home: Home, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
+  home: Home, chat: MessageSquarePlus, memory: BookMarked, connections: Cable, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
   projects: Briefcase, automations: Workflow, "local-ai": Cpu, systems: Gauge, fleet: Server, network: Network, backups: HardDrive,
   settings: Settings, integrations: Plug, tablet: MonitorSmartphone, lab: FlaskConical, docs: BookOpen, setup: Compass,
 };
 const SIDEBAR_KEY = "mc-sidebar-collapsed";
+const FOLD_KEY = "mc-sidebar-more-open";
 
 function NavLink({ item, active, collapsed, onClick }: { item: NavEntry; active: boolean; collapsed: boolean; onClick?: () => void }) {
   const Icon = icons[item.icon];
@@ -78,8 +85,22 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   const [clock, setClock] = useState("");
   const [syncDetail, setSyncDetail] = useState("Checking the server");
   const [collapsed, setCollapsed] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
   useEffect(() => {
-    try { setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1"); } catch { /* private mode: stay expanded */ }
+    try {
+      setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1");
+      setMoreOpen(localStorage.getItem(FOLD_KEY) === "1");
+    } catch { /* private mode: defaults */ }
+  }, []);
+  const toggleMore = () => setMoreOpen((was) => {
+    try { localStorage.setItem(FOLD_KEY, was ? "0" : "1"); } catch { /* not saved */ }
+    return !was;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setSearching(true); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
   // The old "Compact" switch hid the sidebar entirely. It is now the collapsed sidebar, which can always be reopened.
   useEffect(() => {
@@ -125,7 +146,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   const session = usePlatformSession();
   const visibleNav = navEntries
     .filter((item) => !item.module || moduleVisible(item.module, session.modules))
-    .map((item) => item.module === "assistant"
+    .map((item) => item.to === "/assistant"
       ? { ...item, label: moduleLabel("assistant", session.modules?.find((entry) => entry.id === "assistant")?.configuration) }
       : item);
   const here = currentEntry(pathname);
@@ -195,15 +216,37 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
               collapsed ? "w-16" : "w-60",
             )}
           >
-            <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto">
-              {visibleGroups.map((group) => (
-                <div key={group} className="flex flex-col gap-0.5">
-                  {!collapsed && <p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">{group}</p>}
-                  {visibleNav.filter((item) => item.group === group).map((item) => (
-                    <NavLink key={item.to} item={item} active={isActive(item)} collapsed={collapsed} />
-                  ))}
-                </div>
-              ))}
+            <div className="flex flex-col gap-0.5">
+              <Link to="/" title="New chat" aria-label={collapsed ? "New chat" : undefined}
+                className={cn("mb-1 flex h-10 items-center gap-3 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-fg shadow-card hover:bg-surface-2", collapsed && "justify-center px-0")}>
+                <MessageSquarePlus className="size-[18px] shrink-0" />{!collapsed && "New chat"}
+              </Link>
+              <button type="button" onClick={() => setSearching(true)} title="Search conversations (Ctrl+K)" aria-label={collapsed ? "Search conversations" : undefined}
+                className={cn("flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-nav-active/60 hover:text-fg", collapsed && "justify-center px-0")}>
+                <Search className="size-[18px] shrink-0" />{!collapsed && <>Search<kbd className="ml-auto text-[10px] text-subtle">Ctrl K</kbd></>}
+              </button>
+            </div>
+            <div className="mt-3 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+              <div className="flex flex-col gap-0.5">
+                {visibleNav.filter((item) => item.group === "Workspace" && item.to !== "/").map((item) => (
+                  <NavLink key={item.to} item={item} active={isActive(item)} collapsed={collapsed} />
+                ))}
+              </div>
+              {!collapsed && <div><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList /></div>}
+              <div className="flex flex-col gap-0.5">
+                <button type="button" onClick={toggleMore} aria-expanded={moreOpen} title="Every other page"
+                  className={cn("flex h-9 items-center gap-2 rounded-lg px-3 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase hover:text-fg", collapsed && "justify-center px-0")}>
+                  {collapsed ? <Menu className="size-4" /> : <>More pages<ChevronDown className={cn("ml-auto size-4 transition-transform", moreOpen && "rotate-180")} /></>}
+                </button>
+                {moreOpen && visibleGroups.filter((group) => foldedGroups.includes(group)).map((group) => (
+                  <div key={group} className="flex flex-col gap-0.5">
+                    {!collapsed && <p className="px-3 pt-2 pb-1 text-[10px] font-semibold tracking-[0.12em] text-subtle uppercase">{group}</p>}
+                    {visibleNav.filter((item) => item.group === group).map((item) => (
+                      <NavLink key={item.to} item={item} active={isActive(item)} collapsed={collapsed} />
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
             <button
               type="button"
@@ -231,7 +274,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
                   className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", active ? "font-medium text-fg" : "text-muted")}
                 >
                   <span className={cn("grid h-7 w-12 place-items-center rounded-full", active && "bg-nav-active")}><Icon className="size-[18px]" /></span>
-                  {item.label === "Agents and tasks" ? "Agents" : item.label}
+                  {item.label === "Agents and missions" ? "Agents" : item.label === "New chat" ? "Chat" : item.label}
                 </Link>
               );
             })}
@@ -242,8 +285,11 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
           </div>
         </nav>
       )}
+      <SearchDialog open={searching} onOpenChange={setSearching} />
       <Dialog open={more} onOpenChange={setMore} title="Go to">
         <div className="flex flex-col gap-3">
+          <button type="button" onClick={() => { setMore(false); setSearching(true); }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-surface-2"><Search className="size-[18px]" />Search conversations</button>
+          <section aria-label="Chats"><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList onNavigate={() => setMore(false)} /></section>
           {visibleGroups.map((group) => (
             <section key={group} aria-label={group}>
               <p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">{group}</p>

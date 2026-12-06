@@ -65,7 +65,21 @@ export function characterFor(adapter: string | null, model: string | null): stri
   return "ozo";
 }
 
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number };
+export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[] };
+
+/**
+ * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
+ * jobs the owner started, with no shell and no permission-bypass flags. Status comes from what an enrolled worker
+ * last reported; nothing here is assumed from an app merely being installed.
+ */
+export const routeCatalogue = [
+  { id: "claude_code", provider: "anthropic", label: "Claude Code (official CLI)", billing: "Uses whichever sign-in Claude Code has: a Claude plan allowance or an API key. Check which before relying on it.", executor: "claude_code" },
+  { id: "codex", provider: "openai", label: "Codex CLI (official)", billing: "Uses your ChatGPT plan sign-in or an OpenAI API key, whichever Codex is signed in with.", executor: "codex" },
+  { id: "opencode", provider: "local", label: "OpenCode", billing: "Free with local models; charges apply if it is pointed at a paid provider.", executor: "opencode" },
+  { id: "gemini_cli", provider: "google", label: "Gemini CLI (official)", billing: "Free tier or API billing, depending on how it is signed in.", executor: null },
+  { id: "grok_cli", provider: "xai", label: "Grok Build CLI", billing: "Depends on your xAI account. Provider terms for scripted use have not been checked yet.", executor: null },
+] as const;
 
 export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const clock = options.clock ?? Date.now;
@@ -388,7 +402,20 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
         if (area === "connections") {
           if (!rid && method === "GET") {
             const { status } = await modelOptions(owner, ctx.url.searchParams.get("fresh") === "1");
-            return ctx.json({ adapters: options.adapters.map((a) => ({ id: a.id, provider: a.provider, method: a.method, label: a.label, status: status[a.id] ?? { state: "unavailable", detail: "Not checked." }, keySavedAt: a.method === "api" ? keySavedAt(options.secretsDir, a.provider) : null })) });
+            const workers = options.workers?.() ?? [];
+            const routes = routeCatalogue.map((r) => {
+              const reporting = r.executor ? workers.filter((w) => w.executors.some((e) => e.id === r.executor && e.verified)) : [];
+              const state = !r.executor ? "unsupported" : workers.length === 0 ? "needs_worker" : reporting.some((w) => w.online) ? "available" : reporting.length ? "offline" : "not_found";
+              const detail = {
+                unsupported: "The desktop worker has no runner for this tool yet.",
+                needs_worker: "No desktop worker is enrolled. Enrolling it is an owner step (see the desktop worker guide).",
+                available: "The desktop worker reports this tool and is online. It runs only jobs you start, from Agents and missions.",
+                offline: "The desktop worker reported this tool but is offline now.",
+                not_found: "The desktop worker is enrolled but did not report this tool as installed and working.",
+              }[state];
+              return { id: r.id, provider: r.provider, label: r.label, billing: r.billing, method: "worker" as const, status: { state, detail }, inChat: false };
+            });
+            return ctx.json({ adapters: options.adapters.map((a) => ({ id: a.id, provider: a.provider, method: a.method, label: a.label, status: status[a.id] ?? { state: "unavailable", detail: "Not checked." }, keySavedAt: a.method === "api" ? keySavedAt(options.secretsDir, a.provider) : null })), routes });
           }
           if (rid && action === "key" && method === "PUT") {
             const shape = keyShape[rid];

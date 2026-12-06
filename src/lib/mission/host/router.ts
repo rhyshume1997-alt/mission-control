@@ -148,6 +148,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       secretsDir,
       prices: () => anthropicPrices,
       clock: config.now,
+      workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable
         ? [
             anthropicAdapter({ secretsDir, prices: () => anthropicPrices }),

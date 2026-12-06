@@ -18,18 +18,22 @@ import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as AutomationsRouteImport } from './routes/automations'
 import { Route as BusinessesRouteImport } from './routes/businesses'
 import { Route as CommissioningRouteImport } from './routes/commissioning'
+import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
 import { Route as LabRouteImport } from './routes/lab'
+import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NetworkRouteImport } from './routes/network'
 import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OfficeRouteImport } from './routes/office'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
 import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as TabletRouteImport } from './routes/tablet'
+import { Route as CChatIdRouteImport } from './routes/c.$chatId'
 import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -77,6 +81,11 @@ const CommissioningRoute = CommissioningRouteImport.update({
   path: '/commissioning',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectionsRoute = ConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DevicesRoute = DevicesRouteImport.update({
   id: '/devices',
   path: '/devices',
@@ -95,6 +104,11 @@ const IntegrationsRoute = IntegrationsRouteImport.update({
 const LabRoute = LabRouteImport.update({
   id: '/lab',
   path: '/lab',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MemoryRoute = MemoryRouteImport.update({
+  id: '/memory',
+  path: '/memory',
   getParentRoute: () => rootRouteImport,
 } as any)
 const NetworkRoute = NetworkRouteImport.update({
@@ -117,6 +131,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
   path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProjectsRoute = ProjectsRouteImport.update({
+  id: '/projects',
+  path: '/projects',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -137,6 +156,11 @@ const TabletRoute = TabletRouteImport.update({
   path: '/tablet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CChatIdRoute = CChatIdRouteImport.update({
+  id: '/c/$chatId',
+  path: '/c/$chatId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
   id: '/api/v1/$',
   path: '/api/v1/$',
@@ -153,18 +177,22 @@ export interface FileRoutesByFullPath {
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/commissioning': typeof CommissioningRoute
+  '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
   '/lab': typeof LabRoute
+  '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
+  '/projects': typeof ProjectsRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/c/$chatId': typeof CChatIdRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRoutesByTo {
@@ -177,18 +205,22 @@ export interface FileRoutesByTo {
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/commissioning': typeof CommissioningRoute
+  '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
   '/lab': typeof LabRoute
+  '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
+  '/projects': typeof ProjectsRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/c/$chatId': typeof CChatIdRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRoutesById {
@@ -202,18 +234,22 @@ export interface FileRoutesById {
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/commissioning': typeof CommissioningRoute
+  '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
   '/lab': typeof LabRoute
+  '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
+  '/projects': typeof ProjectsRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/c/$chatId': typeof CChatIdRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRouteTypes {
@@ -228,18 +264,22 @@ export interface FileRouteTypes {
     | '/automations'
     | '/businesses'
     | '/commissioning'
+    | '/connections'
     | '/devices'
     | '/docs'
     | '/integrations'
     | '/lab'
+    | '/memory'
     | '/network'
     | '/notifications'
     | '/office'
     | '/onboarding'
+    | '/projects'
     | '/settings'
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/c/$chatId'
     | '/api/v1/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -252,18 +292,22 @@ export interface FileRouteTypes {
     | '/automations'
     | '/businesses'
     | '/commissioning'
+    | '/connections'
     | '/devices'
     | '/docs'
     | '/integrations'
     | '/lab'
+    | '/memory'
     | '/network'
     | '/notifications'
     | '/office'
     | '/onboarding'
+    | '/projects'
     | '/settings'
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/c/$chatId'
     | '/api/v1/$'
   id:
     | '__root__'
@@ -276,18 +320,22 @@ export interface FileRouteTypes {
     | '/automations'
     | '/businesses'
     | '/commissioning'
+    | '/connections'
     | '/devices'
     | '/docs'
     | '/integrations'
     | '/lab'
+    | '/memory'
     | '/network'
     | '/notifications'
     | '/office'
     | '/onboarding'
+    | '/projects'
     | '/settings'
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/c/$chatId'
     | '/api/v1/$'
   fileRoutesById: FileRoutesById
 }
@@ -301,18 +349,22 @@ export interface RootRouteChildren {
   AutomationsRoute: typeof AutomationsRoute
   BusinessesRoute: typeof BusinessesRoute
   CommissioningRoute: typeof CommissioningRoute
+  ConnectionsRoute: typeof ConnectionsRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
   IntegrationsRoute: typeof IntegrationsRoute
   LabRoute: typeof LabRoute
+  MemoryRoute: typeof MemoryRoute
   NetworkRoute: typeof NetworkRoute
   NotificationsRoute: typeof NotificationsRoute
   OfficeRoute: typeof OfficeRoute
   OnboardingRoute: typeof OnboardingRoute
+  ProjectsRoute: typeof ProjectsRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
   SystemsRoute: typeof SystemsRoute
   TabletRoute: typeof TabletRoute
+  CChatIdRoute: typeof CChatIdRoute
   ApiV1SplatRoute: typeof ApiV1SplatRoute
 }
 
@@ -381,6 +433,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CommissioningRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/connections': {
+      id: '/connections'
+      path: '/connections'
+      fullPath: '/connections'
+      preLoaderRoute: typeof ConnectionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/devices': {
       id: '/devices'
       path: '/devices'
@@ -407,6 +466,13 @@ declare module '@tanstack/react-router' {
       path: '/lab'
       fullPath: '/lab'
       preLoaderRoute: typeof LabRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/memory': {
+      id: '/memory'
+      path: '/memory'
+      fullPath: '/memory'
+      preLoaderRoute: typeof MemoryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/network': {
@@ -437,6 +503,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/projects': {
+      id: '/projects'
+      path: '/projects'
+      fullPath: '/projects'
+      preLoaderRoute: typeof ProjectsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -465,6 +538,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TabletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/c/$chatId': {
+      id: '/c/$chatId'
+      path: '/c/$chatId'
+      fullPath: '/c/$chatId'
+      preLoaderRoute: typeof CChatIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/$': {
       id: '/api/v1/$'
       path: '/api/v1/$'
@@ -485,18 +565,22 @@ const rootRouteChildren: RootRouteChildren = {
   AutomationsRoute: AutomationsRoute,
   BusinessesRoute: BusinessesRoute,
   CommissioningRoute: CommissioningRoute,
+  ConnectionsRoute: ConnectionsRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
   IntegrationsRoute: IntegrationsRoute,
   LabRoute: LabRoute,
+  MemoryRoute: MemoryRoute,
   NetworkRoute: NetworkRoute,
   NotificationsRoute: NotificationsRoute,
   OfficeRoute: OfficeRoute,
   OnboardingRoute: OnboardingRoute,
+  ProjectsRoute: ProjectsRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,
   SystemsRoute: SystemsRoute,
   TabletRoute: TabletRoute,
+  CChatIdRoute: CChatIdRoute,
   ApiV1SplatRoute: ApiV1SplatRoute,
 }
 export const routeTree = rootRouteImport

@@ -222,3 +222,28 @@
   width: min(36rem, calc(100% - 2rem));
   max-height: 85dvh;
 }
+
+/* Model replies in the AI workspace. Built from React elements only (see workspace/markdown.tsx). */
+.ws-prose {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.ws-prose > * + * { margin-top: 0.75rem; }
+.ws-prose h3 { font-size: 1.0625rem; font-weight: 600; margin-top: 1.25rem; }
+.ws-prose h4, .ws-prose h5 { font-size: 0.9375rem; font-weight: 600; margin-top: 1rem; }
+.ws-prose ul { list-style: disc; padding-left: 1.4rem; }
+.ws-prose ol { list-style: decimal; padding-left: 1.4rem; }
+.ws-prose li + li { margin-top: 0.3rem; }
+.ws-prose a { color: var(--mc-accent); text-decoration: underline; text-underline-offset: 2px; }
+.ws-prose blockquote { border-left: 3px solid var(--mc-border-strong); padding-left: 0.9rem; color: var(--mc-muted); }
+.ws-prose hr { border: 0; border-top: 1px solid var(--mc-border); }
+.ws-prose :not(pre) > code { font-family: var(--font-mono); font-size: 0.85em; background: var(--mc-surface-2); border-radius: 0.3rem; padding: 0.1rem 0.3rem; }
+.ws-code { font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.55; background: var(--mc-surface-2); border: 1px solid var(--mc-border); border-radius: 0.75rem; padding: 0.85rem 1rem; overflow-x: auto; white-space: pre; }
+.ws-table { overflow-x: auto; }
+.ws-table table { border-collapse: collapse; font-size: 0.875rem; min-width: 100%; }
+.ws-table th, .ws-table td { border: 1px solid var(--mc-border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.ws-table th { background: var(--mc-surface-2); font-weight: 600; }
+.ws-caret { display: inline-block; width: 0.5rem; height: 1rem; margin-left: 0.15rem; vertical-align: text-bottom; background: var(--mc-accent); animation: ws-blink 1s steps(2, start) infinite; }
+@keyframes ws-blink { to { visibility: hidden; } }
+@media (prefers-reduced-motion: reduce) { .ws-caret { animation: none; } }

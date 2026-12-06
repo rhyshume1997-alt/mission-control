@@ -398,12 +398,15 @@ describe("deployment safeguards", () => {
     // The desktop worker (v1.6) adds 5 tables, 2 indexes and their autoindexes, inactive here.
     const emptyWorkerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name='workers' or name like 'worker\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_worker%' escape '\\') and rootpage>0").get()?.n);
     assert.ok(emptyWorkerRoots >= 7, String(emptyWorkerRoots));
+    // The AI workspace (0018) adds its tables, indexes, autoindexes and the full-text index's shadow tables, all empty here.
+    const emptyWorkspaceRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'ws\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_ws\\_%' escape '\\') and rootpage>0").get()?.n);
+    assert.ok(emptyWorkspaceRoots >= 14, String(emptyWorkspaceRoots));
     const schemaSpill = 3;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
       { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - emptyWorkerRoots - schemaSpill;
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - emptyWorkerRoots - emptyWorkspaceRoots - schemaSpill;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);

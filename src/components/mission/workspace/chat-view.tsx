@@ -1,0 +1,411 @@
+import { Link, useNavigate } from "@tanstack/react-router";
+import { ArrowUp, BookMarked, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, History, Lock, Paperclip, Pencil, RefreshCw, Square, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { cn } from "@/lib/utils";
+import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
+import { Markdown } from "./markdown";
+
+type ModelsState = { models: ModelOption[]; status: Record<string, { state: string; detail: string }>; preferences: Settings["models"] } | null;
+
+/** Conversation path from the first message to the head, following parent links. */
+function threadTo(all: Message[], head: string | null): Message[] {
+  const byId = new Map(all.map((m) => [m.id, m]));
+  const out: Message[] = [];
+  let at = head ? byId.get(head) : undefined;
+  const seen = new Set<string>();
+  while (at && !seen.has(at.id)) { seen.add(at.id); out.push(at); at = at.parentId ? byId.get(at.parentId) : undefined; }
+  return out.reverse();
+}
+function latestLeaf(all: Message[], from: string): string {
+  let id = from;
+  for (let g = 0; g < 5000; g++) {
+    const kids = all.filter((m) => m.parentId === id).sort((a, b) => b.createdAt - a.createdAt);
+    if (!kids[0]) return id;
+    id = kids[0].id;
+  }
+  return id;
+}
+
+const choiceKey = (c: Choice) => (c.kind === "model" ? `${c.adapter}|${c.model}` : c.kind);
+const choiceFrom = (key: string): Choice => (key === "auto" || key === "local" ? { kind: key } : { kind: "model", adapter: key.split("|")[0]!, model: key.split("|").slice(1).join("|") });
+
+export function useModels() {
+  const [state, setState] = useState<ModelsState>(null);
+  useEffect(() => {
+    let live = true;
+    ws<NonNullable<ModelsState>>("GET", "models").then((s) => { if (live) setState(s); }).catch(() => { if (live) setState({ models: [], status: {}, preferences: { everyday: "", deep: "", local: "" } }); });
+    return () => { live = false; };
+  }, []);
+  return state;
+}
+
+export type SendOptions = { choice: Choice; webSearch: boolean; recall: boolean; deep: boolean };
+
+/** The message box. Enter sends, Shift+Enter adds a line. Text files can be attached; their text goes into the message. */
+export function Composer({ onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus }: {
+  onSend: (text: string, opts: SendOptions) => void; busy: boolean; onStop?: () => void; models: ModelsState; initialChoice: Choice;
+  projectPicker?: React.ReactNode; placeholder?: string; autoFocus?: boolean;
+}) {
+  const [text, setText] = useState("");
+  const [choice, setChoice] = useState<Choice>(initialChoice);
+  const [webSearch, setWebSearch] = useState(false);
+  const [recall, setRecall] = useState(false);
+  const [deep, setDeep] = useState(false);
+  const [files, setFiles] = useState<{ name: string; text: string }[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  useEffect(() => setChoice(initialChoice), [choiceKey(initialChoice)]);
+  useEffect(() => { const el = area.current; if (!el) return; el.style.height = "auto"; el.style.height = `${Math.min(el.scrollHeight, 320)}px`; }, [text]);
+
+  const list = models?.models ?? [];
+  const picked = choice.kind === "model" ? list.find((m) => m.adapter === choice.adapter && m.model === choice.model) : null;
+  const auto = choice.kind === "auto" ? list.find((m) => !m.local && m.model === (deep ? models?.preferences.deep : models?.preferences.everyday)) ?? list.find((m) => m.local) : null;
+  const effective = choice.kind === "local" ? list.find((m) => m.local) : picked ?? auto;
+  const cloud = effective && !effective.local ? effective : null;
+  const searchable = !!cloud && cloud.adapter === "anthropic";
+  const body = () => [text.trim(), ...files.map((f) => `<attachment name="${f.name.replace(/"/g, "'")}">\n${f.text}\n</attachment>`)].filter(Boolean).join("\n\n");
+  const estimate = cloud?.price ? Math.ceil(estimateTokens(body()) * cloud.price.inputPerM + 8000 * cloud.price.outputPerM + (webSearch && searchable ? 50_000 : 0)) : null;
+
+  const submit = () => {
+    const content = body();
+    if (!content || busy) return;
+    onSend(content, { choice, webSearch: webSearch && searchable, recall, deep });
+    setText("");
+    setFiles([]);
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
+  };
+  const attach = async (list: FileList | null) => {
+    setNote(null);
+    for (const f of Array.from(list ?? [])) {
+      if (f.size > 400_000) { setNote(`${f.name} is too large (400 KB at most).`); continue; }
+      if (!/\.(txt|md|markdown|csv|json|ts|tsx|js|py|html|css|yml|yaml|log|xml)$/i.test(f.name) && !f.type.startsWith("text/")) { setNote(`${f.name}: only text files can be attached for now. Images and PDFs are not supported yet.`); continue; }
+      const t = await f.text();
+      setFiles((was) => [...was, { name: f.name, text: t }]);
+    }
+  };
+
+  const toggle = (on: boolean, set: (v: boolean) => void, label: string, Icon: typeof Globe, title: string, disabled = false) => (
+    <button type="button" aria-pressed={on} disabled={disabled} title={title} onClick={() => set(!on)}
+      className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors disabled:opacity-45", on ? "border-accent bg-accent-fill text-accent-fg" : "border-border bg-surface text-muted hover:text-fg")}>
+      <Icon className="size-3.5" />{label}
+    </button>
+  );
+
+  return (
+    <div className="rounded-2xl border border-border-strong bg-surface shadow-card focus-within:border-accent">
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-2 px-4 pt-3">
+          {files.map((f, i) => (
+            <span key={i} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs">
+              <Paperclip className="size-3" />{f.name}
+              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles((was) => was.filter((_, n) => n !== i))}><X className="size-3" /></button>
+            </span>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={area}
+        value={text}
+        autoFocus={autoFocus}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={onKey}
+        rows={1}
+        placeholder={placeholder ?? "Ask anything, or describe the work you want done"}
+        aria-label="Message"
+        className="block max-h-80 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-6 outline-none placeholder:text-subtle"
+      />
+      <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void attach(e.target.files); e.target.value = ""; }} />
+        <button type="button" title="Attach text files" aria-label="Attach text files" onClick={() => fileInput.current?.click()} className="inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"><Paperclip className="size-4" /></button>
+        <label className="sr-only" htmlFor="ws-model">Model</label>
+        <select id="ws-model" value={choiceKey(choice)} onChange={(e) => setChoice(choiceFrom(e.target.value))}
+          className="h-8 max-w-56 rounded-full border border-border bg-surface px-3 text-xs text-fg">
+          <option value="auto">Auto{auto ? ` (${auto.label})` : ""}</option>
+          <option value="local">Local only</option>
+          {list.map((m) => <option key={`${m.adapter}|${m.model}`} value={`${m.adapter}|${m.model}`}>{m.label}{m.local ? " · local" : ""}</option>)}
+        </select>
+        {toggle(webSearch && searchable, setWebSearch, "Research", Globe, searchable ? "Let Claude search and read the web, with sources" : "Web research needs a connected Claude model", !searchable)}
+        {toggle(recall, setRecall, "Recall", History, "Search your other conversations and artefacts for relevant context")}
+        {toggle(deep, setDeep, "Deep", Brain, "Use the deep-reasoning model for this message (costs more)")}
+        {projectPicker}
+        <span className="ml-auto text-[11px] text-subtle tabular-nums" title="The most this reply could cost; the actual cost is usually much lower.">
+          {effective ? (cloud ? (estimate !== null ? `up to ${usd(estimate)}` : "") : "local · free") : models ? "no model connected" : ""}
+        </span>
+        {busy && onStop ? (
+          <button type="button" onClick={onStop} aria-label="Stop" className="inline-flex size-9 items-center justify-center rounded-full bg-fg text-bg"><Square className="size-3.5" /></button>
+        ) : (
+          <button type="button" onClick={submit} disabled={busy || !(text.trim() || files.length)} aria-label="Send" className="inline-flex size-9 items-center justify-center rounded-full bg-accent-fill text-accent-fg disabled:opacity-40"><ArrowUp className="size-4" /></button>
+        )}
+      </div>
+      {note && <p role="status" className="px-4 pb-3 text-xs text-warn">{note}</p>}
+    </div>
+  );
+}
+
+/** One conversation. Replies keep being written on the server if this page is closed; reopening picks them up again. */
+export function ChatView({ chatId }: { chatId: string }) {
+  const [chat, setChat] = useState<Chat | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [suggest, setSuggest] = useState<string[] | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const models = useModels();
+  const following = useRef(new Map<string, AbortController>());
+  const bottom = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const { projects } = useChatList();
+
+  const upsert = useCallback((m: Message) => setMessages((was) => (was.some((x) => x.id === m.id) ? was.map((x) => (x.id === m.id ? { ...x, ...m } : x)) : [...was, m])), []);
+
+  const watch = useCallback((reply: Message) => {
+    if (following.current.has(reply.id)) return;
+    const ctrl = new AbortController();
+    following.current.set(reply.id, ctrl);
+    void follow(reply.id, (e) => {
+      if (e.type === "snapshot") upsert({ ...e.message, content: e.content, status: e.message.status === "pending" && e.content ? "streaming" : e.message.status });
+      else if (e.type === "route") setMessages((was) => was.map((x) => (x.id === reply.id ? { ...x, adapter: e.adapter, model: e.model, routeReason: e.reason, refs: e.refs, character: e.character } : x)));
+      else if (e.type === "delta") setMessages((was) => was.map((x) => (x.id === reply.id ? { ...x, content: x.content + e.text, status: "streaming" } : x)));
+      else if (e.type === "done" && e.message) { upsert({ ...e.message, live: false }); void refreshChats(); }
+    }, ctrl.signal).catch(() => { /* stopped watching */ }).finally(() => following.current.delete(reply.id));
+  }, [upsert]);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await ws<{ chat: Chat; messages: Message[] }>("GET", `chats/${chatId}`);
+      setChat(r.chat);
+      setMessages(r.messages);
+      setError(null);
+      for (const m of r.messages) if (m.live || m.status === "pending" || m.status === "streaming") watch(m);
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 404 ? "This conversation does not exist or was deleted." : "Could not load this conversation.");
+    }
+  }, [chatId, watch]);
+
+  useEffect(() => {
+    void load();
+    const map = following.current;
+    return () => { for (const c of map.values()) c.abort(); map.clear(); };
+  }, [load]);
+
+  const thread = useMemo(() => threadTo(messages, chat?.headId ?? null), [messages, chat?.headId]);
+  const busy = thread.some((m) => m.status === "pending" || m.status === "streaming");
+  useEffect(() => { if (stick.current) bottom.current?.scrollIntoView({ block: "end" }); }, [thread.length, thread[thread.length - 1]?.content.length]);
+  useEffect(() => {
+    const onScroll = () => { stick.current = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120; };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  const send = async (body: Record<string, unknown>) => {
+    setError(null);
+    stick.current = true;
+    try {
+      const r = await ws<{ user: Message; reply: Message; suggestMission: string[] | null }>("POST", `chats/${chatId}/messages`, body);
+      setMessages((was) => [...was.filter((m) => m.id !== r.user.id), r.user, r.reply]);
+      setChat((c) => (c ? { ...c, headId: r.reply.id } : c));
+      setSuggest(r.suggestMission);
+      watch(r.reply);
+      void refreshChats();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "The message was not sent.");
+    }
+  };
+  const stop = () => { for (const m of thread) if (m.status === "pending" || m.status === "streaming") void ws("POST", `messages/${m.id}/cancel`, {}); };
+  const switchTo = async (id: string) => {
+    const head = latestLeaf(messages, id);
+    const r = await ws<{ chat: Chat }>("PATCH", `chats/${chatId}`, { headId: head });
+    setChat(r.chat);
+  };
+  const setProject = async (projectId: string | null) => {
+    const r = await ws<{ chat: Chat }>("PATCH", `chats/${chatId}`, { projectId });
+    setChat(r.chat);
+    void refreshChats();
+  };
+
+  if (error && !chat) return <p role="alert" className="mx-auto mt-16 max-w-xl text-center text-muted">{error} <Link to="/" className="text-accent underline">Start a new chat</Link></p>;
+  if (!chat) return <p className="mx-auto mt-16 max-w-xl text-center text-sm text-muted" role="status">Loading the conversation…</p>;
+  const project = projects.find((p) => p.id === chat.projectId);
+
+  return (
+    <div className="mx-auto flex min-h-[calc(100dvh-9rem)] max-w-3xl flex-col">
+      <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted">
+        <FolderOpen className="size-3.5" />
+        <label className="sr-only" htmlFor="ws-chat-project">Project</label>
+        <select id="ws-chat-project" value={chat.projectId ?? ""} onChange={(e) => void setProject(e.target.value || null)} className="h-7 rounded-full border border-border bg-surface px-2 text-xs" title="Moving a chat changes which project's memory it can see and which chats can see it.">
+          <option value="">No project</option>
+          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+        {chat.localOnly && <span className="inline-flex items-center gap-1 rounded-full bg-surface-2 px-2 py-0.5"><Lock className="size-3" />Local only</span>}
+        {project && <span className="text-subtle">Uses {project.name}'s instructions and memory</span>}
+      </div>
+      <ol className="flex flex-1 flex-col gap-6" aria-label="Messages" aria-live="polite">
+        {thread.map((m) => (
+          <MessageItem key={m.id} m={m} all={messages} editing={editing === m.id} onEdit={() => setEditing(m.id)} onCancelEdit={() => setEditing(null)}
+            onSubmitEdit={(text) => { setEditing(null); void send({ content: text, parentId: m.parentId, choice: chat.choice }); }}
+            onRegenerate={() => void send({ regenerateOf: m.id, choice: chat.choice })} onSwitch={(id) => void switchTo(id)} />
+        ))}
+      </ol>
+      {suggest && (
+        <div className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
+          This looks like substantial work ({suggest.join(", ")}). Missions that run several agents in the background are being built next; for now the chosen model answers here.
+          <button type="button" className="ml-2 text-xs text-muted underline" onClick={() => setSuggest(null)}>Dismiss</button>
+        </div>
+      )}
+      {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
+      <div ref={bottom} className="h-4" />
+      <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
+        <Composer models={models} busy={busy} onStop={stop} initialChoice={chat.choice}
+          onSend={(content, o) => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep })} />
+        <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
+      </div>
+    </div>
+  );
+}
+
+function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRegenerate, onSwitch }: {
+  m: Message; all: Message[]; editing: boolean; onEdit: () => void; onCancelEdit: () => void; onSubmitEdit: (t: string) => void; onRegenerate: () => void; onSwitch: (id: string) => void;
+}) {
+  const [draft, setDraft] = useState(m.content);
+  const [copied, setCopied] = useState(false);
+  const [remembered, setRemembered] = useState<string | null>(null);
+  const sibs = all.filter((x) => x.parentId === m.parentId && x.role === m.role).sort((a, b) => a.createdAt - b.createdAt);
+  const at = sibs.findIndex((x) => x.id === m.id);
+  const branch = sibs.length > 1 && (
+    <span className="inline-flex items-center gap-0.5 text-[11px] text-subtle tabular-nums">
+      <button type="button" aria-label="Previous version" disabled={at <= 0} onClick={() => onSwitch(sibs[at - 1]!.id)} className="rounded p-0.5 hover:bg-surface-2 disabled:opacity-30"><ChevronLeft className="size-3.5" /></button>
+      {at + 1} of {sibs.length}
+      <button type="button" aria-label="Next version" disabled={at >= sibs.length - 1} onClick={() => onSwitch(sibs[at + 1]!.id)} className="rounded p-0.5 hover:bg-surface-2 disabled:opacity-30"><ChevronRight className="size-3.5" /></button>
+    </span>
+  );
+  const copy = async () => { await navigator.clipboard.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const remember = async () => {
+    const text = window.prompt("Save to memory (edit if you like):", m.content.slice(0, 300));
+    if (!text) return;
+    try { await ws("POST", `messages/${m.id}/remember`, { text, scope: "personal" }); setRemembered("Saved to memory."); } catch (e) { setRemembered(e instanceof ApiError ? e.message : "Not saved."); }
+  };
+
+  if (m.role === "user") {
+    return (
+      <li className="group flex flex-col items-end gap-1">
+        {editing ? (
+          <div className="w-full max-w-[85%] rounded-2xl border border-accent bg-surface p-3">
+            <label className="sr-only" htmlFor={`edit-${m.id}`}>Edit message</label>
+            <textarea id={`edit-${m.id}`} value={draft} onChange={(e) => setDraft(e.target.value)} rows={4} className="w-full resize-y bg-transparent text-[15px] outline-none" />
+            <div className="mt-2 flex justify-end gap-2">
+              <button type="button" onClick={onCancelEdit} className="h-8 rounded-full px-3 text-sm text-muted hover:bg-surface-2">Cancel</button>
+              <button type="button" onClick={() => draft.trim() && onSubmitEdit(draft.trim())} className="h-8 rounded-full bg-accent-fill px-3 text-sm text-accent-fg">Send edited</button>
+            </div>
+          </div>
+        ) : (
+          <div className="max-w-[85%] rounded-2xl rounded-br-md bg-nav-active px-4 py-2.5 text-[15px] leading-6 whitespace-pre-wrap">{m.content.replace(/<attachment name="([^"]*)">[\s\S]*?<\/attachment>/g, "📎 $1")}</div>
+        )}
+        <div className="flex items-center gap-2 opacity-70 group-hover:opacity-100">
+          {branch}
+          {!editing && <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-surface-2"><Pencil className="size-3" />Edit</button>}
+        </div>
+      </li>
+    );
+  }
+
+  const writing = m.status === "pending" || m.status === "streaming";
+  const label = m.model ?? "";
+  return (
+    <li className="flex gap-3">
+      <img src={portrait(m.character)} alt="" className="mt-0.5 size-8 shrink-0 rounded-full border border-border bg-surface-2 object-cover object-top" />
+      <div className="min-w-0 flex-1">
+        <p className="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted">
+          <span className="font-medium text-fg">{label || (writing ? "Choosing a model…" : "No model")}</span>
+          {m.routeReason && <span className="text-subtle">{m.routeReason}</span>}
+        </p>
+        {m.content ? <Markdown text={m.content} /> : writing ? <p className="text-sm text-muted" role="status">Thinking…</p> : null}
+        {writing && m.content && <span className="ws-caret" aria-hidden="true" />}
+        {m.status === "failed" && <p role="alert" className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">{m.error ?? "The reply failed."}</p>}
+        {m.status === "interrupted" && <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{m.error ?? "This reply was interrupted."}</p>}
+        {m.status === "cancelled" && <p className="mt-2 text-xs text-muted">Stopped.</p>}
+        {m.refs.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Context and sources used">
+            {m.refs.map((r) => r.kind === "chat" ? (
+              <Link key={r.kind + r.id} to="/c/$chatId" params={{ chatId: r.chatId ?? r.id }} className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:text-fg"><History className="size-3 shrink-0" />{r.title}</Link>
+            ) : r.kind === "source" ? (
+              <a key={r.kind + r.id} href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:text-fg"><Globe className="size-3 shrink-0" />{r.title}</a>
+            ) : (
+              <span key={r.kind + r.id} className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface-2 px-2.5 py-1 text-[11px] text-muted"><BookMarked className="size-3 shrink-0" />{r.kind === "memory" ? "Memory: " : "Artefact: "}{r.title}</span>
+            ))}
+          </div>
+        )}
+        {!writing && (
+          <div className="mt-2 flex flex-wrap items-center gap-1 text-[11px] text-subtle">
+            {branch}
+            <button type="button" onClick={() => void copy()} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg">{copied ? <Check className="size-3" /> : <Copy className="size-3" />}{copied ? "Copied" : "Copy"}</button>
+            <button type="button" onClick={onRegenerate} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg"><RefreshCw className="size-3" />Regenerate</button>
+            {m.status === "complete" && <button type="button" onClick={() => void remember()} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg"><BookMarked className="size-3" />Remember</button>}
+            {(m.inputTokens !== null || m.outputTokens !== null) && <span className="ml-1 tabular-nums" title="Tokens in and out">{m.inputTokens ?? "?"} in · {m.outputTokens ?? "?"} out</span>}
+            <span className="tabular-nums">{m.adapter === "ollama" ? "· local, no charge" : m.costMicro ? `· ${usd(m.costMicro)}` : ""}</span>
+            {remembered && <span role="status" className="ml-2">{remembered}</span>}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** The start page: greeting, the message box front and centre, and a project picker. Sending creates the chat. */
+export function NewChat({ projectId: initialProject }: { projectId?: string | null }) {
+  const navigate = useNavigate();
+  const models = useModels();
+  const { projects } = useChatList();
+  const [projectId, setProjectId] = useState<string | null>(initialProject ?? null);
+  const [localOnly, setLocalOnly] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const connected = models ? models.models.length > 0 : true;
+
+  const start = async (content: string, o: SendOptions) => {
+    setSending(true);
+    setError(null);
+    try {
+      const { chat } = await ws<{ chat: Chat }>("POST", "chats", { projectId, choice: o.choice, localOnly });
+      await ws("POST", `chats/${chat.id}/messages`, { content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep });
+      void refreshChats();
+      await navigate({ to: "/c/$chatId", params: { chatId: chat.id } });
+    } catch (e) {
+      setError(e instanceof ApiError ? (e.code === "not_found" ? "The assistant module is switched off. Turn it on in Settings." : e.message) : "Could not start the chat.");
+      setSending(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto flex min-h-[calc(100dvh-10rem)] max-w-3xl flex-col justify-center gap-6">
+      <div className="flex items-center gap-3">
+        <img src={portrait("ozo")} alt="" className="size-12 rounded-full border border-border bg-surface-2 object-cover object-top" />
+        <div>
+          <h1 className="text-2xl font-medium tracking-tight">{greeting}. What do you want done?</h1>
+          <p className="text-sm text-muted">Ask a question or describe a piece of work. Mission Control picks a suitable model, or you can choose.</p>
+        </div>
+      </div>
+      <Composer models={models} busy={sending} initialChoice={{ kind: "auto" }} autoFocus onSend={(c, o) => void start(c, o)}
+        projectPicker={
+          <>
+            <label className="sr-only" htmlFor="ws-new-project">Project</label>
+            <select id="ws-new-project" value={projectId ?? ""} onChange={(e) => setProjectId(e.target.value || null)} className="h-8 max-w-40 rounded-full border border-border bg-surface px-3 text-xs" title="A project's instructions and memory apply to its chats">
+              <option value="">No project</option>
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <button type="button" aria-pressed={localOnly} onClick={() => setLocalOnly(!localOnly)} title="Keep this whole conversation on your own computer"
+              className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs", localOnly ? "border-accent bg-accent-fill text-accent-fg" : "border-border bg-surface text-muted hover:text-fg")}><Lock className="size-3.5" />Private</button>
+          </>
+        } />
+      {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+      {models && !connected && (
+        <p className="rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
+          No model is connected yet. <Link to="/connections" className="text-accent underline">Open Connections</Link> to add your Claude API key or check your local models.
+        </p>
+      )}
+    </div>
+  );
+}

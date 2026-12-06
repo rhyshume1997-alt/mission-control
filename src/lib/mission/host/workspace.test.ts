@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, it } from "node:test";
 import { applyMigrations } from "./db.ts";
 import type { SessionUser } from "./auth.ts";
-import { createWorkspace } from "./workspace-router.ts";
+import { createWorkspace, type WorkerReport } from "./workspace-router.ts";
 import type { Adapter, Turn } from "./workspace-adapters.ts";
 
 const dirs: string[] = [];
@@ -37,7 +37,7 @@ function fixtureAdapter(id: string, opts: { local: boolean; models: string[]; sl
   };
 }
 
-function setup(adapters: Adapter[]) {
+function setup(adapters: Adapter[], workers?: () => WorkerReport[]) {
   const dir = mkdtempSync(join(tmpdir(), "mc-ws-"));
   dirs.push(dir);
   const db = new DatabaseSync(":memory:");
@@ -45,7 +45,7 @@ function setup(adapters: Adapter[]) {
   applyMigrations(db);
   db.prepare("insert into users (id, email, password_hash, role, created_at) values ('u1', 'owner@localhost', 'x', 'operator', 0)").run();
   db.prepare("insert into users (id, email, password_hash, role, created_at) values ('u2', 'other@localhost', 'x', 'operator', 0)").run();
-  const ws = createWorkspace(db, { adapters, secretsDir: join(dir, "secrets"), prices: () => ({ "cloud-1": { inputPerM: 2, outputPerM: 10 } }) });
+  const ws = createWorkspace(db, { adapters, secretsDir: join(dir, "secrets"), prices: () => ({ "cloud-1": { inputPerM: 2, outputPerM: 10 } }), workers });
   const call = async (method: string, path: string, body?: object, who = "u1") => {
     const user: SessionUser = { id: who, email: `${who}@localhost`, role: "operator", sessionId: "s", expiresAt: Infinity, preview: false };
     const request = new Request(`http://127.0.0.1/api/v1/workspace/${path}`, { method });
@@ -201,4 +201,20 @@ it("with no model connected, the reply explains that instead of pretending", asy
   const r = await waitDone(s.reply.id);
   assert.equal(r.status, "failed");
   assert.match(r.error!, /No model is connected/);
+});
+
+it("command-line routes report only what an enrolled worker says, and never claim chat can use them", async () => {
+  let reports: WorkerReport[] = [];
+  const { call } = setup([fixtureAdapter("local-1", { local: true, models: ["small"] })], () => reports);
+  const statusOf = async () => Object.fromEntries(((await (await call("GET", "connections")).json()).routes as { id: string; status: { state: string }; inChat: boolean }[]).map((r) => [r.id, r]));
+  let routes = await statusOf();
+  assert.equal(routes.claude_code.status.state, "needs_worker");
+  assert.equal(routes.grok_cli.status.state, "unsupported");
+  reports = [{ online: true, executors: [{ id: "claude_code", verified: true, models: [] }, { id: "codex", verified: false, models: [] }] }];
+  routes = await statusOf();
+  assert.equal(routes.claude_code.status.state, "available");
+  assert.equal(routes.codex.status.state, "not_found", "an unverified executor is not available");
+  reports = [{ online: false, executors: [{ id: "claude_code", verified: true, models: [] }] }];
+  assert.equal((await statusOf()).claude_code.status.state, "offline");
+  for (const r of Object.values(routes)) assert.equal(r.inChat, false);
 });
