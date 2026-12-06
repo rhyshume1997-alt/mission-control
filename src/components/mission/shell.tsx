@@ -3,6 +3,7 @@ import {
   BookMarked,
   BookOpen,
   Cable,
+  FileText,
   ChevronDown,
   Bell,
   Bot,
@@ -25,6 +26,7 @@ import {
   Network,
   Plug,
   Search,
+  Rocket,
   Server,
   Settings,
   Sun,
@@ -43,7 +45,7 @@ import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client
 import { cn } from "@/lib/utils";
 
 const icons: Record<NavIcon, LucideIcon | typeof OzoMark> = {
-  home: Home, chat: MessageSquarePlus, memory: BookMarked, connections: Cable, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
+  home: Home, chat: MessageSquarePlus, missions: Rocket, artefacts: FileText, memory: BookMarked, connections: Cable, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
   projects: Briefcase, automations: Workflow, "local-ai": Cpu, systems: Gauge, fleet: Server, network: Network, backups: HardDrive,
   settings: Settings, integrations: Plug, tablet: MonitorSmartphone, lab: FlaskConical, docs: BookOpen, setup: Compass,
 };
@@ -274,7 +276,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
                   className={cn("flex h-14 flex-col items-center justify-center gap-1 text-[11px]", active ? "font-medium text-fg" : "text-muted")}
                 >
                   <span className={cn("grid h-7 w-12 place-items-center rounded-full", active && "bg-nav-active")}><Icon className="size-[18px]" /></span>
-                  {item.label === "Agents and missions" ? "Agents" : item.label === "New chat" ? "Chat" : item.label}
+                  {item.label === "Agents and tasks" ? "Agents" : item.label === "New chat" ? "Chat" : item.label}
                 </Link>
               );
             })}

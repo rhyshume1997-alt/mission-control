@@ -336,7 +336,7 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         at: (ctx.config.now ?? Date.now)(),
         ozo: ctx.ozo.snapshot(),
         workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
-        ...ctx.agents.office(),
+        ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
@@ -860,4 +860,9 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
   if (!created.ok) return json({ error: created.error }, 400);
   writeAudit(ctx.db, user.email, "Viewer created", body.email.trim().toLowerCase());
   return json({ id: created.id, role: "viewer" });
+}
+
+/** The office shows agent tasks and AI workspace activity together. Both are real records; neither is invented. */
+function mergeOffice<T extends { tasks: unknown[]; runs: unknown[]; reviews: unknown[] }>(agents: T, workspace: { tasks: object[]; runs: object[]; reviews: object[] }): T {
+  return { ...agents, tasks: [...agents.tasks, ...workspace.tasks], runs: [...agents.runs, ...workspace.runs], reviews: [...agents.reviews, ...workspace.reviews] };
 }

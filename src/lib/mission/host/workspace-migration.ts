@@ -109,6 +109,8 @@ create table ws_missions (
   deadline_at integer not null,
   error text,
   result text,
+  lease_owner text,
+  lease_until integer,
   created_at integer not null,
   updated_at integer not null,
   finished_at integer

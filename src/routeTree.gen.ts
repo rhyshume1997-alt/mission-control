@@ -33,7 +33,11 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
 import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as TabletRouteImport } from './routes/tablet'
+import { Route as ArtefactsIndexRouteImport } from './routes/artefacts.index'
+import { Route as ArtefactsArtefactIdRouteImport } from './routes/artefacts.$artefactId'
 import { Route as CChatIdRouteImport } from './routes/c.$chatId'
+import { Route as MissionsIndexRouteImport } from './routes/missions.index'
+import { Route as MissionsMissionIdRouteImport } from './routes/missions.$missionId'
 import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -156,9 +160,29 @@ const TabletRoute = TabletRouteImport.update({
   path: '/tablet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ArtefactsIndexRoute = ArtefactsIndexRouteImport.update({
+  id: '/artefacts/',
+  path: '/artefacts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtefactsArtefactIdRoute = ArtefactsArtefactIdRouteImport.update({
+  id: '/artefacts/$artefactId',
+  path: '/artefacts/$artefactId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CChatIdRoute = CChatIdRouteImport.update({
   id: '/c/$chatId',
   path: '/c/$chatId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MissionsIndexRoute = MissionsIndexRouteImport.update({
+  id: '/missions/',
+  path: '/missions/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MissionsMissionIdRoute = MissionsMissionIdRouteImport.update({
+  id: '/missions/$missionId',
+  path: '/missions/$missionId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
@@ -192,7 +216,11 @@ export interface FileRoutesByFullPath {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
+  '/missions/$missionId': typeof MissionsMissionIdRoute
+  '/artefacts/': typeof ArtefactsIndexRoute
+  '/missions/': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRoutesByTo {
@@ -220,7 +248,11 @@ export interface FileRoutesByTo {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
+  '/missions/$missionId': typeof MissionsMissionIdRoute
+  '/artefacts': typeof ArtefactsIndexRoute
+  '/missions': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRoutesById {
@@ -249,7 +281,11 @@ export interface FileRoutesById {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
+  '/missions/$missionId': typeof MissionsMissionIdRoute
+  '/artefacts/': typeof ArtefactsIndexRoute
+  '/missions/': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRouteTypes {
@@ -279,7 +315,11 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/artefacts/$artefactId'
     | '/c/$chatId'
+    | '/missions/$missionId'
+    | '/artefacts/'
+    | '/missions/'
     | '/api/v1/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -307,7 +347,11 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/artefacts/$artefactId'
     | '/c/$chatId'
+    | '/missions/$missionId'
+    | '/artefacts'
+    | '/missions'
     | '/api/v1/$'
   id:
     | '__root__'
@@ -335,7 +379,11 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/artefacts/$artefactId'
     | '/c/$chatId'
+    | '/missions/$missionId'
+    | '/artefacts/'
+    | '/missions/'
     | '/api/v1/$'
   fileRoutesById: FileRoutesById
 }
@@ -364,7 +412,11 @@ export interface RootRouteChildren {
   StorageRoute: typeof StorageRoute
   SystemsRoute: typeof SystemsRoute
   TabletRoute: typeof TabletRoute
+  ArtefactsArtefactIdRoute: typeof ArtefactsArtefactIdRoute
   CChatIdRoute: typeof CChatIdRoute
+  MissionsMissionIdRoute: typeof MissionsMissionIdRoute
+  ArtefactsIndexRoute: typeof ArtefactsIndexRoute
+  MissionsIndexRoute: typeof MissionsIndexRoute
   ApiV1SplatRoute: typeof ApiV1SplatRoute
 }
 
@@ -538,11 +590,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TabletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/artefacts/': {
+      id: '/artefacts/'
+      path: '/artefacts'
+      fullPath: '/artefacts/'
+      preLoaderRoute: typeof ArtefactsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artefacts/$artefactId': {
+      id: '/artefacts/$artefactId'
+      path: '/artefacts/$artefactId'
+      fullPath: '/artefacts/$artefactId'
+      preLoaderRoute: typeof ArtefactsArtefactIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/c/$chatId': {
       id: '/c/$chatId'
       path: '/c/$chatId'
       fullPath: '/c/$chatId'
       preLoaderRoute: typeof CChatIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/missions/': {
+      id: '/missions/'
+      path: '/missions'
+      fullPath: '/missions/'
+      preLoaderRoute: typeof MissionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/missions/$missionId': {
+      id: '/missions/$missionId'
+      path: '/missions/$missionId'
+      fullPath: '/missions/$missionId'
+      preLoaderRoute: typeof MissionsMissionIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/$': {
@@ -580,7 +660,11 @@ const rootRouteChildren: RootRouteChildren = {
   StorageRoute: StorageRoute,
   SystemsRoute: SystemsRoute,
   TabletRoute: TabletRoute,
+  ArtefactsArtefactIdRoute: ArtefactsArtefactIdRoute,
   CChatIdRoute: CChatIdRoute,
+  MissionsMissionIdRoute: MissionsMissionIdRoute,
+  ArtefactsIndexRoute: ArtefactsIndexRoute,
+  MissionsIndexRoute: MissionsIndexRoute,
   ApiV1SplatRoute: ApiV1SplatRoute,
 }
 export const routeTree = rootRouteImport

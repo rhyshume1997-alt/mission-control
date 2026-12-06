@@ -7,7 +7,7 @@ import type { ModuleId } from "@/lib/mission/platform/modules";
 export type NavGroup = "Workspace" | "Today" | "Team" | "Machines" | "More";
 export type NavEntry = { to: string; label: string; group: NavGroup; icon: NavIcon; module?: ModuleId; hint: string };
 export type NavIcon =
-  | "home" | "chat" | "memory" | "connections" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
+  | "home" | "chat" | "memory" | "connections" | "missions" | "artefacts" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
   | "local-ai" | "systems" | "fleet" | "network" | "backups" | "settings" | "integrations" | "tablet" | "lab" | "docs" | "setup";
 
 export const navGroups: NavGroup[] = ["Workspace", "Today", "Team", "Machines", "More"];
@@ -18,7 +18,9 @@ export const foldedGroups: NavGroup[] = ["Today", "Team", "Machines", "More"];
 export const navEntries: NavEntry[] = [
   { to: "/", label: "New chat", group: "Workspace", icon: "chat", hint: "Ask anything or describe work to be done" },
   { to: "/projects", label: "Projects", group: "Workspace", icon: "projects", module: "assistant", hint: "Workspaces with their own instructions, chats and memory" },
-  { to: "/agents", label: "Agents and missions", group: "Workspace", icon: "agents", module: "agents", hint: "Who is doing what, and the queue" },
+  { to: "/missions", label: "Missions", group: "Workspace", icon: "missions", module: "assistant", hint: "Background research and deliverables, step by step" },
+  { to: "/artefacts", label: "Artefacts", group: "Workspace", icon: "artefacts", module: "assistant", hint: "Documents from missions and chats, with versions" },
+  { to: "/agents", label: "Agents and tasks", group: "Workspace", icon: "agents", module: "agents", hint: "Who is doing what, and the queue" },
   { to: "/approvals", label: "Approvals", group: "Workspace", icon: "approvals", module: "approvals", hint: "Decisions waiting for you" },
   { to: "/office", label: "Office", group: "Workspace", icon: "office", hint: "Watch the team at work" },
   { to: "/memory", label: "Memory", group: "Workspace", icon: "memory", module: "assistant", hint: "What Mission Control remembers, and where it came from" },
@@ -42,7 +44,7 @@ export const navEntries: NavEntry[] = [
 ];
 
 /** The phone bar: the four things worth one thumb, then everything else under More. */
-export const phoneBar = ["/", "/office", "/approvals", "/agents"];
+export const phoneBar = ["/", "/missions", "/office", "/approvals"];
 
 /** The page the current path belongs to, for the header title and the active link. */
 export function currentEntry(pathname: string): NavEntry | undefined {

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { writeAudit, type SessionUser } from "./auth.ts";
 import { AdapterError, keySavedAt, keyShape, removeKey, writeKey, type Adapter, type AdapterModel, type Turn } from "./workspace-adapters.ts";
 import { createWorkspaceStore, defaultSettings, NotFound, SecretRefused, type MessageRow, type Ref, type Settings } from "./workspace-store.ts";
+import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./workspace-missions.ts";
+import { researchTools, type Tool } from "./workspace-tools.ts";
 import { chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
 
 type Context = {
@@ -33,6 +35,7 @@ const sendSchema = z.strictObject({
   deep: z.boolean().optional(),
   webSearch: z.boolean().optional(),
   recall: z.boolean().optional(),
+  artefactIds: z.array(id).max(5).optional(),
 });
 const patchSchema = z.strictObject({
   title: z.string().min(1).max(120).optional(),
@@ -66,7 +69,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
 }
 
 export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[] };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean };
 
 /**
  * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
@@ -116,16 +119,26 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     return optionsCache;
   }
 
+  const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
+  missions.recover();
+  if (options.runMissions !== false && options.adapters.length) missions.start();
+
   function publish(replyId: string, event: object) {
     const l = live.get(replyId);
     if (l) for (const fn of l.subscribers) fn(event);
   }
 
   /** Context from elsewhere: memories always (when memory is on), other chats and artefacts when asked or referred to. */
-  function gatherContext(owner: string, chatId: string, projectId: string | null, text: string, recall: boolean, memoryOn: boolean): { block: string; refs: Ref[] } {
-    if (!memoryOn) return { block: "", refs: [] };
+  function gatherContext(owner: string, chatId: string, projectId: string | null, text: string, recall: boolean, memoryOn: boolean, attached: string[] = []): { block: string; refs: Ref[] } {
     const refs: Ref[] = [];
     const parts: string[] = [];
+    // Artefacts the owner attached on purpose are always included, memory switch or not.
+    for (const aid of attached) {
+      const { artefact } = missions.artefacts.get(owner, aid);
+      parts.push(`<reference source="Artefact: ${esc(artefact.title)} (version ${artefact.version})">\n${esc(artefact.content.slice(0, 20_000))}\n</reference>`);
+      refs.push({ kind: "artefact", id: artefact.id, title: `${artefact.title} (v${artefact.version})` });
+    }
+    if (!memoryOn) return { block: parts.join("\n\n"), refs };
     const project = projectId ? store.project(owner, projectId) : null;
     const memories = store.memories(owner, { projectId, enabledOnly: true }).slice(0, 30);
     if (memories.length) {
@@ -174,7 +187,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   }
 
   /** Write one reply in the background. It keeps going if the browser closes; the stream endpoint just watches it. */
-  async function generate(owner: string, chatId: string, reply: MessageRow, flags: { choice?: Choice; deep?: boolean; webSearch?: boolean; recall?: boolean }) {
+  async function generate(owner: string, chatId: string, reply: MessageRow, flags: { choice?: Choice; deep?: boolean; webSearch?: boolean; recall?: boolean; artefactIds?: string[] }) {
     const abort = new AbortController();
     const entry: LiveReply = { text: "", subscribers: new Set(), abort, owner };
     live.set(reply.id, entry);
@@ -194,7 +207,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
       const option = chosen.option;
       route = { adapter: option.adapter, model: option.model, option };
       const project = chat.projectId ? store.project(owner, chat.projectId) : null;
-      const context = gatherContext(owner, chatId, chat.projectId, latest.content, !!flags.recall, chat.memory);
+      const context = gatherContext(owner, chatId, chat.projectId, latest.content, !!flags.recall, chat.memory, flags.artefactIds ?? []);
       refs = context.refs;
       const webSearch = !!flags.webSearch && option.adapter === "anthropic";
       const system = systemPrompt(option, project?.instructions ?? null, webSearch);
@@ -288,8 +301,48 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   return {
     store,
     /** Read-only, for the office: replies being written now, by which adapter. No content. */
+    missions,
+    /**
+     * Read-only records for the Digital Office: what is running now and what finished recently, by route. No prompts or
+     * outputs. Chat replies and mission steps are real work; a self review is shown as one model working, not a pair.
+     */
+    office(): { tasks: object[]; runs: object[]; reviews: object[] } {
+      const at = clock();
+      const route = (adapter: string) => (adapter === "anthropic" ? "cloud-anthropic" : adapter === "ollama" ? "local-ollama" : `workspace-${adapter}`);
+      const tasks: object[] = [];
+      const runs: object[] = [];
+      const reviews: object[] = [];
+      for (const [replyId] of live.entries()) {
+        const m = store.message(replyId);
+        if (!m?.adapter || !m.model) continue;
+        tasks.push({ id: `ws-reply-${m.id}`, agentId: "workspace", title: "Answering in a chat", kind: "chat", state: "running", providerId: route(m.adapter), modelId: m.model, createdAt: m.createdAt, startedAt: m.createdAt, finishedAt: null });
+      }
+      const steps = db.prepare("select s.id, s.role, s.adapter, s.model, s.state, s.started_at, s.finished_at, s.input_tokens, s.output_tokens, s.cost_micro, m.id mission_id, m.title, m.plan from ws_steps s join ws_missions m on m.id = s.mission_id where s.adapter != 'tools' and (s.state = 'running' or (s.finished_at is not null and s.finished_at > ?)) order by s.finished_at desc limit 200").all(at - 86_400_000) as Record<string, string | number | null>[];
+      for (const s of steps) {
+        const id = `ws-step-${String(s.id)}`;
+        const base = { id, agentId: "workspace", title: `Mission: ${String(s.title).slice(0, 60)} (${String(s.role)})`, kind: s.role === "analyse" ? "research" : "writing", providerId: route(String(s.adapter)), modelId: String(s.model), createdAt: Number(s.started_at ?? at), startedAt: (s.started_at as number) ?? null };
+        if (s.state === "running") {
+          tasks.push({ ...base, state: "running", finishedAt: null });
+          const plan = JSON.parse(String(s.plan)) as { team?: { selfReview: boolean; writer: { adapter: string; model: string }; reviewer: { adapter: string; model: string } } };
+          if (s.role === "review" && plan.team && !plan.team.selfReview) {
+            reviews.push({ id: `ws-review-${String(s.mission_id)}`, state: "in_progress", phase: "review", currentTaskId: id, rootTaskId: `ws-mission-${String(s.mission_id)}`, revisions: 0, authorRoute: { providerId: route(plan.team.writer.adapter), modelId: plan.team.writer.model }, reviewerRoute: { providerId: route(plan.team.reviewer.adapter), modelId: plan.team.reviewer.model }, updatedAt: at });
+          }
+        } else if (s.state === "done") {
+          runs.push({ id, taskId: id, providerId: base.providerId, modelId: base.modelId, locality: s.adapter === "ollama" ? "local" : "cloud", finishedAt: Number(s.finished_at), outcome: "succeeded", tokens: s.input_tokens === null ? null : Number(s.input_tokens) + Number(s.output_tokens ?? 0), apiUsdMicro: Number(s.cost_micro ?? 0) || null });
+        } else if (s.state === "failed") {
+          tasks.push({ ...base, state: "failed", finishedAt: Number(s.finished_at) });
+        }
+      }
+      const replies = db.prepare("select id, adapter, model, status, input_tokens, output_tokens, cost_micro, updated_at from ws_messages where role = 'assistant' and adapter is not null and status in ('complete','failed') and updated_at > ? order by updated_at desc limit 200").all(at - 86_400_000) as Record<string, string | number | null>[];
+      for (const r of replies) {
+        const id = `ws-reply-${String(r.id)}`;
+        if (r.status === "complete") runs.push({ id, taskId: id, providerId: route(String(r.adapter)), modelId: String(r.model), locality: r.adapter === "ollama" ? "local" : "cloud", finishedAt: Number(r.updated_at), outcome: "succeeded", tokens: r.input_tokens === null ? null : Number(r.input_tokens) + Number(r.output_tokens ?? 0), apiUsdMicro: Number(r.cost_micro ?? 0) || null });
+        else tasks.push({ id, agentId: "workspace", title: "A chat reply", kind: "chat", state: "failed", providerId: route(String(r.adapter)), modelId: String(r.model), createdAt: Number(r.updated_at), startedAt: Number(r.updated_at), finishedAt: Number(r.updated_at) });
+      }
+      return { tasks, runs, reviews };
+    },
     activity(): { replyId: string; owner: string }[] { return [...live.entries()].map(([replyId, l]) => ({ replyId, owner: l.owner })); },
-    close() { for (const l of live.values()) l.abort.abort(); },
+    close() { for (const l of live.values()) l.abort.abort(); missions.close(); },
     async handle(ctx: Context): Promise<Response> {
       const user = ctx.user();
       if (!user) return ctx.json({ error: "unauthorized" }, 401);
@@ -351,7 +404,8 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
               exchange = store.addExchange(owner, rid, { parentId, content: input.content });
             }
             if (input.choice) store.updateChat(owner, rid, { choice: input.choice });
-            void generate(owner, rid, exchange.reply, { choice: input.choice, deep: input.deep, webSearch: input.webSearch, recall: input.recall });
+            for (const aid of input.artefactIds ?? []) missions.artefacts.get(owner, aid);
+            void generate(owner, rid, exchange.reply, { choice: input.choice, deep: input.deep, webSearch: input.webSearch, recall: input.recall, artefactIds: input.artefactIds });
             const hint = input.content ? looksLikeTask(input.content) : { task: false, reasons: [] };
             return ctx.json({ user: present(exchange.user), reply: present(exchange.reply), suggestMission: hint.task ? hint.reasons : null }, 202);
           }
@@ -368,6 +422,44 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
             const m = store.ownedMessage(owner, rid);
             const chat = store.chat(owner, m.chatId);
             return ctx.json({ memory: store.saveMemory(owner, { scope: input.scope, projectId: chat.projectId, text: input.text, sourceChat: chat.id, sourceMessage: m.id }) }, 201);
+          }
+        }
+        if (area === "missions") {
+          if (!rid && method === "GET") return ctx.json({ missions: missions.list(owner), runner: missions.runner() });
+          if (!rid && method === "POST") {
+            const input = z.strictObject({ objective: z.string().min(10).max(4000), title: z.string().max(120).optional(), chatId: id.nullable().optional(), projectId: id.nullable().optional(), localOnly: z.boolean().optional(), maxRounds: z.number().int().min(1).max(3).optional() }).parse(await body());
+            const mission = await missions.create(owner, input);
+            writeAudit(db, user.email, "Mission started", mission.id);
+            return ctx.json({ mission }, 201);
+          }
+          if (rid === "cancel-all" && !action && method === "POST") {
+            const n = missions.cancelAll(owner);
+            writeAudit(db, user.email, "All missions stopped", String(n));
+            return ctx.json({ cancelled: n });
+          }
+          if (rid && !action && method === "GET") return ctx.json(missions.get(owner, rid));
+          if (rid && action === "cancel" && method === "POST") { writeAudit(db, user.email, "Mission cancelled", rid); return ctx.json({ mission: missions.cancel(owner, rid) }); }
+          if (rid && action === "retry" && method === "POST") return ctx.json({ mission: missions.retry(owner, rid) });
+        }
+        if (area === "artefacts") {
+          if (!rid && method === "GET") return ctx.json({ artefacts: missions.artefacts.list(owner) });
+          if (!rid && method === "POST") {
+            const input = z.strictObject({ title: z.string().min(1).max(200), kind: z.enum(["markdown", "text", "json", "code", "csv"]), content: z.string().min(1).max(500_000), chatId: id.nullable().optional(), fromMessage: id.optional() }).parse(await body());
+            let projectId: string | null = null;
+            if (input.chatId) projectId = store.chat(owner, input.chatId).projectId;
+            if (input.fromMessage) store.ownedMessage(owner, input.fromMessage);
+            return ctx.json({ artefact: missions.artefacts.create(owner, { title: input.title, kind: input.kind, content: input.content, chatId: input.chatId ?? null, projectId }) }, 201);
+          }
+          if (rid && !action && method === "GET") return ctx.json(missions.artefacts.get(owner, rid));
+          if (rid && !action && method === "PUT") {
+            const input = z.strictObject({ title: z.string().min(1).max(200).optional(), content: z.string().min(1).max(500_000).optional() }).parse(await body());
+            return ctx.json({ artefact: missions.artefacts.revise(owner, rid, input) });
+          }
+          if (rid && action === "download" && method === "GET") {
+            const { artefact } = missions.artefacts.get(owner, rid);
+            const ext = { markdown: "md", text: "txt", json: "json", code: "txt", csv: "csv" }[artefact.kind] ?? "txt";
+            const name = `${artefact.title.replace(/[^\w\- ]+/g, "").trim().slice(0, 80) || "artefact"}-v${artefact.version}.${ext}`;
+            return new Response(artefact.content, { status: 200, headers: { "content-type": `${artefact.kind === "json" ? "application/json" : artefact.kind === "csv" ? "text/csv" : "text/plain"}; charset=utf-8`, "content-disposition": `attachment; filename="${name}"`, "x-content-type-options": "nosniff", "cache-control": "no-store" } });
           }
         }
         if (area === "projects") {
@@ -436,7 +528,9 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
         }
         return ctx.json({ error: "not_found" }, 404);
       } catch (error) {
-        if (error instanceof NotFound) return ctx.json({ error: "not_found" }, 404);
+        if (error instanceof NotFound || error instanceof MissionNotFound) return ctx.json({ error: "not_found" }, 404);
+        if (error instanceof NoModel) return ctx.json({ error: "no_model", message: "No model is connected, so a mission cannot start. Open Connections." }, 409);
+        if (error instanceof StaleVersion) return ctx.json({ error: "stale_version", message: "A newer version exists. Open the latest version and edit that." }, 409);
         if (error instanceof SecretRefused) return ctx.json({ error: "looks_secret", message: "That looks like a password or key, so it was not saved." }, 400);
         if (error instanceof z.ZodError) return ctx.json({ error: "invalid_input" }, 400);
         if (error instanceof SyntaxError) return ctx.json({ error: "invalid_json" }, 400);

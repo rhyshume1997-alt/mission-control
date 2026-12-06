@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ArrowUp, BookMarked, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, History, Lock, Paperclip, Pencil, RefreshCw, Square, X } from "lucide-react";
+import { ArrowUp, BookMarked, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, History, Lock, Paperclip, Pencil, RefreshCw, Square, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
@@ -39,13 +39,24 @@ export function useModels() {
   return state;
 }
 
-export type SendOptions = { choice: Choice; webSearch: boolean; recall: boolean; deep: boolean };
+export type SendOptions = { choice: Choice; webSearch: boolean; recall: boolean; deep: boolean; artefactIds: string[] };
+type ArtefactPick = { id: string; title: string; version: number };
 
 /** The message box. Enter sends, Shift+Enter adds a line. Text files can be attached; their text goes into the message. */
-export function Composer({ onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus }: {
+export function Composer({ onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus, initialArtefact }: {
   onSend: (text: string, opts: SendOptions) => void; busy: boolean; onStop?: () => void; models: ModelsState; initialChoice: Choice;
-  projectPicker?: React.ReactNode; placeholder?: string; autoFocus?: boolean;
+  projectPicker?: React.ReactNode; placeholder?: string; autoFocus?: boolean; initialArtefact?: string;
 }) {
+  const [attached, setAttached] = useState<ArtefactPick[]>([]);
+  const [picking, setPicking] = useState<ArtefactPick[] | null>(null);
+  useEffect(() => {
+    if (!initialArtefact) return;
+    void ws<{ artefact: ArtefactPick }>("GET", `artefacts/${initialArtefact}`).then((r) => setAttached([{ id: r.artefact.id, title: r.artefact.title, version: r.artefact.version }])).catch(() => {});
+  }, [initialArtefact]);
+  const openPicker = async () => {
+    if (picking) { setPicking(null); return; }
+    try { setPicking((await ws<{ artefacts: ArtefactPick[] }>("GET", "artefacts")).artefacts); } catch { setPicking([]); }
+  };
   const [text, setText] = useState("");
   const [choice, setChoice] = useState<Choice>(initialChoice);
   const [webSearch, setWebSearch] = useState(false);
@@ -68,11 +79,12 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
   const estimate = cloud?.price ? Math.ceil(estimateTokens(body()) * cloud.price.inputPerM + 8000 * cloud.price.outputPerM + (webSearch && searchable ? 50_000 : 0)) : null;
 
   const submit = () => {
-    const content = body();
+    const content = body() || (attached.length ? "Please look at the attached artefact." : "");
     if (!content || busy) return;
-    onSend(content, { choice, webSearch: webSearch && searchable, recall, deep });
+    onSend(content, { choice, webSearch: webSearch && searchable, recall, deep, artefactIds: attached.map((a) => a.id) });
     setText("");
     setFiles([]);
+    setAttached([]);
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
@@ -96,8 +108,14 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
 
   return (
     <div className="rounded-2xl border border-border-strong bg-surface shadow-card focus-within:border-accent">
-      {files.length > 0 && (
+      {(files.length > 0 || attached.length > 0) && (
         <div className="flex flex-wrap gap-2 px-4 pt-3">
+          {attached.map((a) => (
+            <span key={a.id} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs" title="The whole artefact is given to the model as a reference">
+              <FileText className="size-3" />{a.title} (v{a.version})
+              <button type="button" aria-label={`Remove ${a.title}`} onClick={() => setAttached((was) => was.filter((x) => x.id !== a.id))}><X className="size-3" /></button>
+            </span>
+          ))}
           {files.map((f, i) => (
             <span key={i} className="inline-flex items-center gap-1 rounded-lg bg-surface-2 px-2 py-1 text-xs">
               <Paperclip className="size-3" />{f.name}
@@ -120,6 +138,17 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
       <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void attach(e.target.files); e.target.value = ""; }} />
         <button type="button" title="Attach text files" aria-label="Attach text files" onClick={() => fileInput.current?.click()} className="inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"><Paperclip className="size-4" /></button>
+        <span className="relative">
+          <button type="button" title="Use an artefact" aria-label="Use an artefact" aria-expanded={!!picking} onClick={() => void openPicker()} className="inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"><FileText className="size-4" /></button>
+          {picking && (
+            <div role="menu" className="absolute bottom-full left-0 z-40 mb-2 max-h-72 w-72 overflow-y-auto rounded-xl border border-border bg-surface p-1 shadow-raised">
+              {picking.length === 0 && <p className="px-3 py-2 text-xs text-muted">No artefacts yet.</p>}
+              {picking.map((a) => (
+                <button key={a.id} type="button" role="menuitem" onClick={() => { setAttached((was) => (was.some((x) => x.id === a.id) || was.length >= 5 ? was : [...was, a])); setPicking(null); }} className="block w-full truncate rounded-lg px-3 py-2 text-left text-sm hover:bg-surface-2">{a.title} <span className="text-[11px] text-subtle">v{a.version}</span></button>
+              ))}
+            </div>
+          )}
+        </span>
         <label className="sr-only" htmlFor="ws-model">Model</label>
         <select id="ws-model" value={choiceKey(choice)} onChange={(e) => setChoice(choiceFrom(e.target.value))}
           className="h-8 max-w-56 rounded-full border border-border bg-surface px-3 text-xs text-fg">
@@ -137,7 +166,7 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
         {busy && onStop ? (
           <button type="button" onClick={onStop} aria-label="Stop" className="inline-flex size-9 items-center justify-center rounded-full bg-fg text-bg"><Square className="size-3.5" /></button>
         ) : (
-          <button type="button" onClick={submit} disabled={busy || !(text.trim() || files.length)} aria-label="Send" className="inline-flex size-9 items-center justify-center rounded-full bg-accent-fill text-accent-fg disabled:opacity-40"><ArrowUp className="size-4" /></button>
+          <button type="button" onClick={submit} disabled={busy || !(text.trim() || files.length || attached.length)} aria-label="Send" className="inline-flex size-9 items-center justify-center rounded-full bg-accent-fill text-accent-fg disabled:opacity-40"><ArrowUp className="size-4" /></button>
         )}
       </div>
       {note && <p role="status" className="px-4 pb-3 text-xs text-warn">{note}</p>}
@@ -146,11 +175,12 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
 }
 
 /** One conversation. Replies keep being written on the server if this page is closed; reopening picks them up again. */
-export function ChatView({ chatId }: { chatId: string }) {
+export function ChatView({ chatId, attach }: { chatId: string; attach?: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [suggest, setSuggest] = useState<string[] | null>(null);
+  const [suggest, setSuggest] = useState<{ reasons: string[]; text: string } | null>(null);
+  const navigate = useNavigate();
   const [editing, setEditing] = useState<string | null>(null);
   const models = useModels();
   const following = useRef(new Map<string, AbortController>());
@@ -206,12 +236,18 @@ export function ChatView({ chatId }: { chatId: string }) {
       const r = await ws<{ user: Message; reply: Message; suggestMission: string[] | null }>("POST", `chats/${chatId}/messages`, body);
       setMessages((was) => [...was.filter((m) => m.id !== r.user.id), r.user, r.reply]);
       setChat((c) => (c ? { ...c, headId: r.reply.id } : c));
-      setSuggest(r.suggestMission);
+      setSuggest(r.suggestMission && typeof body.content === "string" ? { reasons: r.suggestMission, text: body.content } : null);
       watch(r.reply);
       void refreshChats();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "The message was not sent.");
     }
+  };
+  const runMission = async (objective: string) => {
+    try {
+      const r = await ws<{ mission: { id: string } }>("POST", "missions", { objective: objective.slice(0, 4000), chatId, projectId: chat?.projectId ?? null, localOnly: chat?.localOnly ?? false });
+      await navigate({ to: "/missions/$missionId", params: { missionId: r.mission.id } });
+    } catch (e) { setError(e instanceof ApiError ? e.message : "The mission did not start."); }
   };
   const stop = () => { for (const m of thread) if (m.status === "pending" || m.status === "streaming") void ws("POST", `messages/${m.id}/cancel`, {}); };
   const switchTo = async (id: string) => {
@@ -250,15 +286,19 @@ export function ChatView({ chatId }: { chatId: string }) {
       </ol>
       {suggest && (
         <div className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
-          This looks like substantial work ({suggest.join(", ")}). Missions that run several agents in the background are being built next; for now the chosen model answers here.
-          <button type="button" className="ml-2 text-xs text-muted underline" onClick={() => setSuggest(null)}>Dismiss</button>
+          <p>This looks like substantial work ({suggest.reasons.join(", ")}). The chosen model is answering here. A mission would instead search public sources, draft with citations, get a review and save an artefact, in the background.</p>
+          <div className="mt-2 flex gap-2">
+            <button type="button" onClick={() => void runMission(suggest.text)} className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent-fill px-3 text-xs text-accent-fg"><Rocket className="size-3.5" />Run as a mission</button>
+            <button type="button" className="text-xs text-muted underline" onClick={() => setSuggest(null)}>Dismiss</button>
+          </div>
         </div>
       )}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
         <Composer models={models} busy={busy} onStop={stop} initialChoice={chat.choice}
-          onSend={(content, o) => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep })} />
+          initialArtefact={attach}
+          onSend={(content, o) => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) })} />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
     </div>
@@ -281,6 +321,14 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
     </span>
   );
   const copy = async () => { await navigator.clipboard.writeText(m.content); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const [saved, setSaved] = useState<string | null>(null);
+  const saveArtefact = async () => {
+    const first = m.content.split("\n").find((l) => l.trim())?.replace(/^#+\s*/, "").trim() ?? "Saved reply";
+    try {
+      const r = await ws<{ artefact: { id: string } }>("POST", "artefacts", { title: first.slice(0, 80), kind: "markdown", content: m.content, chatId: m.chatId, fromMessage: m.id });
+      setSaved(r.artefact.id);
+    } catch (e) { setRemembered(e instanceof ApiError ? e.message : "Not saved."); }
+  };
   const remember = async () => {
     const text = window.prompt("Save to memory (edit if you like):", m.content.slice(0, 300));
     if (!text) return;
@@ -329,6 +377,8 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
           <div className="mt-3 flex flex-wrap gap-1.5" aria-label="Context and sources used">
             {m.refs.map((r) => r.kind === "chat" ? (
               <Link key={r.kind + r.id} to="/c/$chatId" params={{ chatId: r.chatId ?? r.id }} className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:text-fg"><History className="size-3 shrink-0" />{r.title}</Link>
+            ) : r.kind === "artefact" ? (
+              <Link key={r.kind + r.id} to="/artefacts/$artefactId" params={{ artefactId: r.id }} className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:text-fg"><FileText className="size-3 shrink-0" />Artefact: {r.title}</Link>
             ) : r.kind === "source" ? (
               <a key={r.kind + r.id} href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex max-w-64 items-center gap-1 truncate rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] text-muted hover:text-fg"><Globe className="size-3 shrink-0" />{r.title}</a>
             ) : (
@@ -342,6 +392,8 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
             <button type="button" onClick={() => void copy()} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg">{copied ? <Check className="size-3" /> : <Copy className="size-3" />}{copied ? "Copied" : "Copy"}</button>
             <button type="button" onClick={onRegenerate} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg"><RefreshCw className="size-3" />Regenerate</button>
             {m.status === "complete" && <button type="button" onClick={() => void remember()} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg"><BookMarked className="size-3" />Remember</button>}
+            {m.status === "complete" && (saved ? <Link to="/artefacts/$artefactId" params={{ artefactId: saved }} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 underline"><FileText className="size-3" />Saved as an artefact</Link>
+              : <button type="button" onClick={() => void saveArtefact()} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-surface-2 hover:text-fg"><FileText className="size-3" />Save as artefact</button>)}
             {(m.inputTokens !== null || m.outputTokens !== null) && <span className="ml-1 tabular-nums" title="Tokens in and out">{m.inputTokens ?? "?"} in · {m.outputTokens ?? "?"} out</span>}
             <span className="tabular-nums">{m.adapter === "ollama" ? "· local, no charge" : m.costMicro ? `· ${usd(m.costMicro)}` : ""}</span>
             {remembered && <span role="status" className="ml-2">{remembered}</span>}
