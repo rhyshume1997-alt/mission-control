@@ -22,18 +22,20 @@ Priorities set by the owner on 6 December 2026:
 | Encrypted production backup | Needs the owner's passphrase, typed on the Backups page (`/storage`) | Waiting |
 | Tablet check | Physical device | Waiting |
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
-| Installing Sysmon, AdGuard Home, Uptime Kuma, Jellyfin, n8n | Installs and network changes need approval | Not requested yet |
+| Homelab services (Uptime Kuma, Jellyfin, n8n, Umami, SearXNG, Stirling PDF) | Installing on the Lenovo needs `sudo`, which only you can type. Compose files will be prepared for you to run | Preparing |
+| Sysmon and AdGuard Home | Security and household-network changes need approval | Not requested yet |
 | Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
-| Agent token budget | `pull-request-reviewer` has used 804,382 of its 1,000,000 tokens; each step reserves 200,000, so the Codex mission's revision step is held. ChatGPT's review advises against simply raising it: size reservations by task instead (planned below). Raising it meanwhile is your call | Decision |
+| Agent token budget | Decided: reservations sized by the expected task, hard caps kept. Being built on a branch; deploying it needs your approval | In progress |
 | Review the layout branch | `claude/layout-consistency` (`fc94ce0`), not merged or deployed | Waiting |
-| Start Qwen Ops at logon | A scheduled task is a standing change to Windows; until then the runner and adapter run only while this session keeps them going | Not requested yet |
-| Restricted SSH key for Qwen's homelab check | Adds a key to the Lenovo's `authorized_keys`, limited to one read-only command. A credential change, so the probe is off until approved | Waiting |
-| Install PixiJS for the renderer comparison | A new dependency (MIT) is a download; Canvas 2D and the current DOM renderer need nothing new | Waiting |
 
 ## Done
 
 | When (UTC) | What | Evidence |
 |---|---|---|
+| 6 Dec, 22:35 | Single authoritative roadmap in the directive's 11 sections, with statuses | [ROADMAP.md](ROADMAP.md) |
+| 6 Dec, 22:33 | Qwen miscounted the Lenovo's services (28 reported as 25). The probe now returns counts itself, and an unreadable list gives no count rather than a wrong one | Probe re-run: 28 services, containers `null` |
+| 6 Dec, 22:28 | Qwen Ops supervised and started at logon (approved): one copy only, hidden, no administrator rights; adapter and runner restart within 2 s if killed | Cold start from the Startup shortcut; kill and restart tests |
+| 6 Dec, 22:15 | Restricted SSH key for Qwen (approved): its own key, forced to one read-only script on the Lenovo. A shell, a terminal and port forwarding were all refused; the personal key was not used | Live refusal tests; homelab check 2 of 2 steps verified |
 | 6 Dec, 22:00 | Living office simulation core on branch `claude/living-office`: floor grid from the furniture, A* paths with no corner cutting, walking at each character's own speed, strolls for idle characters only, avoidance, depth. Work is shown only for a real live task. Not yet drawn on the page | 10 new tests pass; typecheck and lint clean |
 | 6 Dec, 21:58 | Architecture review (ChatGPT) approved the direction with conditions. Applied now: Qwen's SSH probe switched off, interrupted queue tasks never rerun, adapter rejects unexpected arguments | Queue re-tested after restart |
 | 6 Dec, 21:52 | Qwen Ops: OpenCode 2.4.5 (the desktop app's own CLI) with local `qwen2.5-coder:14b`, its own data folder, deny-by-default permissions and a persistent task queue with grounded results. Qwen created, read and ran PowerShell for real; a non-listed command, a read and a write outside its folder and a chained command were all refused by OpenCode | `mission-tools/qwen-ops/README.md` on the desktop |
@@ -49,11 +51,11 @@ Priorities set by the owner on 6 December 2026:
 
 ## Running now
 
-- Qwen Ops runner and its adapter (background, this session). Delegated so far: the operations check (6 of 6 steps verified) and a hand-over test (allowed step verified, `whoami` refused).
+- Qwen Ops supervisor, runner and adapter (start at logon, hidden). Delegated so far: the operations check (6 of 6 steps verified) and a hand-over test (allowed step verified, `whoami` refused).
 
 ## Next
 
-1. Draw the living office from the simulation (current DOM sprites first), then measure CPU and memory; Canvas 2D comparison; PixiJS once its install is approved.
+1. Draw the living office from the simulation, then measure CPU, memory and frame times for the DOM, Canvas 2D and PixiJS renderers (PixiJS install approved, branch only).
 2. Token reservations sized by task and provider, with measured, estimated and reserved tokens shown separately (review advice).
 3. Show refused agent actions (such as Gemini's blocked canary read) in the execution history; keep the injection fixture as a regression test.
 4. Stop test on a running mission; persistence after a restart; memory permissions in production.

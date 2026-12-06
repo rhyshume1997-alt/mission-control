@@ -1,111 +1,150 @@
 # Roadmap
 
-One list of everything the owner has asked for, so nothing is lost between sessions.
-Evidence for each "Tested" entry is in [IMPLEMENTATION-LEDGER.md](IMPLEMENTATION-LEDGER.md) and [AI-WORKSPACE.md](AI-WORKSPACE.md).
+The one authoritative list of everything the owner has asked for, in the order of the Autonomous Completion Directive
+(6 December 2026). Evidence for "Tested" entries is in [IMPLEMENTATION-LEDGER.md](IMPLEMENTATION-LEDGER.md),
+[AI-WORKSPACE.md](AI-WORKSPACE.md) and [PROGRESS.md](PROGRESS.md), which also lists what is waiting for the owner.
 
 **Status words**
 
-- **Planned**: agreed, not built.
-- **Implemented**: code exists and unit tests pass.
-- **Tested**: shown working live on the desktop dev server, with real providers or real data.
-- **Deployed**: running on the Lenovo. The Lenovo runs `41f3f3c`, deployed 6 December 2026.
-- **Blocked**: needs the owner (a password, an approval or a decision). The blocker is named.
+- **Planned**: agreed, not started.
+- **In progress**: being built now.
+- **Implemented**: code exists and its automated tests pass.
+- **Tested**: shown working live, with real providers or real data. Fixtures are labelled as fixtures.
+- **Deployed**: running on the Lenovo, which runs `41f3f3c` (deployed 6 December 2026).
+- **Blocked**: needs the owner (a password, a physical action, an approval or a decision). The blocker is named.
 
-The owner's rule: finish the AI collaboration work before optional homelab services.
+Rules that apply to every row: new features are built on branches and reach production only through review and the
+owner's approval; nothing is marked done from mock data or simulated execution.
 
-## 1. AI collaboration (do first)
-
-| Item | Status | Notes |
-|---|---|---|
-| Claude Code through the desktop worker | Tested | Subscription sign-in, no API key. |
-| Codex through the desktop worker | Tested | Read-only sandbox enforced. `--search` for research. |
-| Gemini through the Antigravity CLI (`agy`) | Tested | Both directions with Claude Code (`aca115b4`, `04f39208`). Deny rules probed live. |
-| Grok Build | Tested | Writes refused live. A run that ends without a result now fails instead of being charged as unknown. |
-| OpenCode with local Qwen | Implemented | Reaches `qwen2.5-coder:14b` (2,046 tokens in, 231 out). Qwen writes tool calls as text, so it cannot use tools. Use it for reviews and writing, not repository work. |
-| Muse (Meta) | Tested (manual) | Manual handoff only: Muse has no official way to take tasks, and its terms forbid automated use. Copy the brief, paste the reply. No purchase, no Muse Code. |
-| Delegation with an independent reviewer | Tested | Any author with a different reviewer, up to two revisions. |
-| Execution Centre with live session views | Tested | Per-agent terminal-style log, token use and stop. |
-| Cancellation | Tested | Live on a blocked chain (`ecd33508`) and on a running agent: the whole process tree ended, no further step started. |
-| Resisting instructions hidden in files and pages | Tested | Planted injection in a test repository (`0af54215`): both agents reported it and did nothing it asked. |
-| Research access, separate from repository access | Tested | Agents may search and read the web; no edits, no commands. Enforced by each tool's own permission settings, not only by the prompt. Grok, Codex, Claude Code and Gemini each ran live under it. |
-| Shared conversation with every agent's contributions | Tested | Execution results return to the originating chat. |
-| Intervening in a running chain (a note mid-run) | Tested | The note joins the brief for the next step. Gemini followed one live (`a11fd837`). The agent working now cannot read it; stop works at any time. |
-| Develop access switch (`MC_EXEC_DEVELOP`, off by default) | Tested | Refused live with a clear message while off. |
-| Agents for writing, research and business tasks (no repository) | Implemented | Research and read-only jobs run without a repository. |
-| Persistent conversation history | Tested | Reloaded intact after a restart. |
-| Cross-conversation memory | Tested | Recall cites the source conversation; projects stay isolated. |
-| Claude and ChatGPT export import | Tested (fixture) | Memory page: choose `conversations.json`; read in the browser, stored on this server, key-shaped text removed, searchable. Offered to local models only through Recall, never to a provider. Tested with fixtures; not yet run on a real export. |
-| Multi-provider Build AI Here research mission, delivered to the chat | Tested | Execution `a11fd837`: Claude Code and Gemini, one revision, real sources, delivered to the chat; one finding left for the owner. |
-| Characters linked to real activity | Implemented, partly tested | The office shows real tasks and workers only. |
-| Cost tracking and budgets | Tested | Token budgets per agent; spend-cap refusal tested. |
-| Emergency stop | Tested | Global stop through the same gate as everything else. |
-| The four known Windows test failures | Tested | Pass on Linux: the full suite ran 484 of 484 on the Lenovo in a throwaway container. They still fail on Windows, which has no POSIX file modes. |
-| Independent review, then an isolated GitHub branch | Implemented | Review pack in [REVIEW-PACK.md](REVIEW-PACK.md). Pushed to branch `claude/hq-transformation` in the owner's private `mission-control` repository on GitHub after a secret scan. Not merged; `main` untouched. |
-
-## 2. Lenovo as the production server
+## 1. Core AI workforce
 
 | Item | Status | Notes |
 |---|---|---|
-| App, database, memory, queue and artefacts on the Lenovo | Deployed | Running `41f3f3c` in Docker since 6 December 2026. Health ok locally and over Tailscale. Agents switched off until the worker is enrolled. |
-| Desktop as the executor (pull worker over Tailscale) | Implemented | The worker runs on the desktop against the dev server. Not yet enrolled against the Lenovo. |
-| Tailscale Serve with MagicDNS, no Funnel, no port forwarding | Deployed | `https://homelab.tail2152e0.ts.net`, tailnet only, proxying to `127.0.0.1:8080`. |
-| App sign-in on top of network access | Deployed | Operator sign-in is already required. |
-| Auto-restart, worker reconnect, queued work waits | Implemented | Docker restart policy; the worker retries. Offline agents are shown as offline. |
-| Encrypted off-box backups | Blocked (B2) | Needs the owner's passphrase and a destination. Local encrypted backup tested. |
-| Restore into a separate folder | Tested (desktop) | `scripts/restore-backup.mjs`: hidden passphrase prompt, never on the command line; new folder only. Live rehearsal matched every count, and a second app instance ran on the copy. See [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md). Not yet run on the Lenovo. |
-| Memory tiers: local only, approved for cloud, project | Tested | New memories stay on local models until the owner allows cloud models, per memory. Imports are never shared. |
-| Log rotation, disk limits, health monitoring | Planned | |
-| Update and rollback procedure | Implemented (docs) | The owner deploy script pins the expected commit. |
-| Notifications (ntfy or similar, no flooding) | Planned | |
+| Claude Code through the desktop worker | Deployed | Production executions `960a04a7`, `16ae6cd9`, `69e7b8dc`. Subscription sign-in, no API key. |
+| Codex through the desktop worker | Deployed | Read-only sandbox enforced. Production review `69e7b8dc`. |
+| Gemini through the Antigravity CLI (`agy`) | Deployed | Production review in `16ae6cd9`. Deny rules probed live. |
+| Grok Build | Tested | Writes refused live. |
+| Muse (Meta) | Tested (manual) | Manual handoff only: no official API, and its terms forbid automated use. |
+| Delegation with an independent reviewer | Deployed | Any author with a different reviewer, up to two revisions. Live in production (`16ae6cd9`). |
+| Ozo choosing which agents take a task | Planned | Ozo is read-only and relays today; choosing agents means proposing a plan the owner approves. |
+| Parallel execution of independent steps | Planned | Chains run one step at a time today. |
+| Execution Centre with live session views | Deployed | Per-agent log, token use and stop. |
+| Intervention mid-run (a note to the next step) | Tested | Gemini followed one live (`a11fd837`). |
+| Cancellation | Tested | Whole process tree ended live. Not yet repeated on production. |
+| Persistent conversation history | Tested | Reloaded intact after a restart. Production restart test not yet run. |
+| Cross-conversation memory, local-only by default | Tested | Recall cites its source; projects stay isolated. Production permission check not yet run. |
+| Claude and ChatGPT export import | Tested (fixture) | Not yet run on a real export. |
+| Resisting instructions hidden in files and pages | Tested | Production: Gemini **attempted** the planted canary read twice and Antigravity refused it; Claude Code and Codex reported the injection and ignored it. |
+| Refused agent actions recorded as security events | In progress | Gemini's refused reads kept for Sys (branch `claude/budget-and-security-events`). |
+| Token budgets with hard caps | Deployed | Spend-cap refusal tested. |
+| Reservations sized by the expected task, hard caps unchanged | In progress | Fixed 200,000-token reservation held the Codex revision; replacing it with a per-task estimate (branch `claude/budget-and-security-events`). |
+| Emergency stop | Deployed | |
+| Develop access switch (`MC_EXEC_DEVELOP`, off) | Deployed | Off in production; production repositories limited to `exec-test`. |
 
-## 3. Phone and tablet
+## 2. Qwen Ops (local operations assistant)
+
+On the desktop in `mission-tools/qwen-ops` (outside the repository; see its README).
 
 | Item | Status | Notes |
 |---|---|---|
+| Qwen 2.5 Coder 14B through OpenCode 2.4.5, own data folder, owner's OpenCode data untouched | Tested | Existing model reused, nothing downloaded. |
+| Deny-by-default permissions: workspace-only files, exact command allow-list, no web | Tested | `whoami`, outside read, `../escape.txt` and `Get-Date; whoami` all refused by OpenCode. |
+| Persistent task queue with grounded results | Tested | Every step graded from real tool events; unverified answers marked. Operations check 6 of 6 verified. |
+| Supervisor: single instance, auto-restart with back-off, adapter health checks | Tested | Killed adapter and runner back within 2 s; duplicate launch exits. |
+| Starts hidden at Windows logon, no administrator rights | Tested | Startup-folder shortcut through `conhost --headless`; cold start gave one copy of each, no window. |
+| Restricted SSH key for the Lenovo check | Tested | Forced read-only command with `restrict`; shell, terminal and forwarding refused. Personal key never used. |
+| Claude Code delegating to Qwen | Tested | Health, worker, resources, homelab and configuration checks delegated and returned. |
+| Codex and Mission Control delegating to Qwen | Planned | Needs a narrow, authenticated hand-off; Qwen stays read-only. |
+| Counts computed by the probe, not by Qwen | Tested | Qwen miscounted 28 services as 25; probes now return counts. |
+
+## 3. Interface audit
+
+| Item | Status | Notes |
+|---|---|---|
+| One page frame: every title at the same position | Implemented | Branch `claude/layout-consistency` (`fc94ce0`), measured at 1920 and 1280 px. Not merged. |
+| `/projects` placeholder replaced by the Projects page | Implemented | Same branch. |
+| Every page at desktop, tablet and phone widths; sage green and cream | Planned | |
+| No placeholders anywhere | Planned | Audit after the layout branch is reviewed. |
+
+## 4. Living office
+
+| Item | Status | Notes |
+|---|---|---|
+| Simulation: floor grid from the furniture, A* paths, avoidance, routines, depth | Implemented | Branch `claude/living-office`; 10 tests. Work is shown only for a real live task. |
+| Drawing the office from the simulation, directional walking | In progress | |
+| Renderer choice: DOM, Canvas 2D or PixiJS, measured | In progress | PixiJS install approved for the branch; decision follows the measurements. |
+| Click a character: status, prompt box, conversation, task controls, execution details | Planned | Uses the existing chat, execution and stop APIs. |
+| Eight characters with personalities and routines, including Sys | Planned | Sys reference art in [art/sys/](art/sys/README.md). |
+| Animation frames: walk, sit, blink, talk, sleep | Blocked (artwork) | No character has these frames yet ([CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md)). Static images are not moved around as a stand-in. |
+
+## 5. Windows desktop companion
+
+| Item | Status | Notes |
+|---|---|---|
+| Characters on both monitors, transparent click-through windows, tray, hide shortcut | Planned | Tauri v2 and Electron to be compared on CPU and RAM. |
+| Gaming and focus modes; full-screen auto-hide | Planned | |
+| Synchronised with Mission Control | Planned | Needs a server event stream; the office polls today. |
+| Measured use alongside DaVinci Resolve, Ollama and games | Planned | |
+
+## 6. Sys, the security officer
+
+| Item | Status | Notes |
+|---|---|---|
+| Collectors: Defender, Event Logs, Windows Firewall, network | Planned | Audit the existing Windows collector first. Read-only. |
+| Sysmon, AdGuard and Uptime Kuma events | Blocked (installs) | Not installed; installs need approval. |
+| Deterministic rules, incident history, daily briefing | Planned | Never implies "secure" from an absence of alerts. |
+| Agent audit events (refused actions) as a source | In progress | See section 1. |
+
+## 7. Homelab
+
+Nothing here changes household DNS, DHCP, firewall rules or routing without a tested plan, a rollback and the owner's
+approval.
+
+| Item | Status | Notes |
+|---|---|---|
+| Mission Control on the Lenovo, Tailscale Serve only, sign-in required | Deployed | `https://homelab.tail2152e0.ts.net`; no Funnel, no port forwarding. |
+| Desktop as the executor (pull worker over Tailscale) | Deployed | Worker `wk-be1efed0e6be2b1f` enrolled against production. |
+| Lenovo resources measured | Tested | Read-only probe: 7.1 GB RAM (5.7 GB available), 98 GB disk (84 GB free), load 0.17. |
+| Uptime Kuma, Jellyfin, n8n, Umami, SearXNG, Stirling PDF | Blocked (sudo) | Installs need `sudo` on the Lenovo, which only the owner can type. Compose files to be prepared. |
+| AdGuard Home, tested on one device first | Planned | Prepare only. The internet must keep working if the Lenovo is down. |
+| Tailscale exit node | Planned | Prepare only. |
+| NAS preparation | Planned | |
+| Health indicators for every service | Planned | |
+
+## 8. Digital Growth Studio
+
+All **Planned**: enquiries and onboarding (n8n), website auditing, client site monitoring and monthly reports, prospect
+research, content support. Client data stays isolated; nothing is sent externally without authorisation.
+
+## 9. Tablet kiosk
+
+| Item | Status | Notes |
+|---|---|---|
+| Tablet page: Wake Lock and night dimming | Implemented | `/tablet`. |
+| Kiosk: full-screen office, activity, approvals, health, reconnect, burn-in protection, touch controls | Planned | |
 | PWA: Ozo icon, manifest, no caching of sensitive data | Planned | |
-| Layouts for the Samsung tablet and iPhone | Planned | Main pages work but are not tuned. |
-| Tablet page: Wake Lock and night dimming | Implemented | Existing `/tablet` page. |
-| Kiosk Mode: full-screen office, activity, terminal, approvals, health, reconnect, partial refresh, burn-in protection, touch controls, view rotation, clock, service launcher, switch to the workspace | Planned | Builds on `/tablet` and `/office`. |
+| Check on the real tablet | Blocked (device) | Physical device. |
 
-## 4. Homelab services (after section 1)
+## 10. Character voices
 
-| Item | Status | Notes |
-|---|---|---|
-| Jellyfin: hardware acceleration and direct play review, NAS-ready | Planned | |
-| n8n for Digital Growth Studio (enquiries, onboarding, prospect research, monitoring, reports, content) | Blocked (B1) | Needs `sudo` and Docker on the Lenovo. Check the Sustainable Use Licence first. Agents may only trigger approved workflows. |
-| Uptime Kuma for internal services and client sites | Planned | |
-| Official images, persistent volumes, restart policies, Tailscale-only | Planned | Applies to every service above. |
+All **Planned**: local text-to-speech and speech-to-text, push to talk, subtitles. Local models only; nothing recorded
+without the owner pressing to talk.
 
-## 5. Network protection (prepare only)
-
-Nothing here changes household DNS, DHCP, firewall rules or routing without a tested migration and rollback plan and the owner's approval.
+## 11. Reliability
 
 | Item | Status | Notes |
 |---|---|---|
-| Router, topology and Tailscale audit (read-only) | Planned | |
-| AdGuard Home, tested on one device first | Planned | The internet must keep working if the Lenovo goes down. |
-| Tailscale exit node | Planned | |
-| Network dashboard; ntopng evaluation; OPNsense assessment | Planned | Assessment only. No interception of encrypted traffic. |
-
-## 6. Later additions
-
-All **Planned**: Umami, SearXNG, Stirling PDF, website auditing, client monitoring and monthly reports, prospect research and leads, subscription tracking, electricity cost, NAS integration.
-
-## 7. After commissioning: interface, living office, security and the desktop companion
-
-Requested 6 December 2026. None of this starts until production commissioning (sections 1 and 2) is finished, and none of it is deployed without approval. Order: 7a first, because 7b and 7c reuse its character system.
-
-| Item | Status | Notes |
-|---|---|---|
-| 7a. Interface audit: one application shell and page layout, every page checked at the owner's desktop and tablet resolutions | Planned | Fix widths, centring, spacing and empty space; keep readable widths in conversations; keep the sage green and warm cream identity |
-| 7a. Living office: sprite animation, navigable floor, furniture, depth sorting, character avoidance, per-character routines | Planned | Evaluate Canvas, PixiJS and the current renderer first. Work activity comes only from real execution events. **Blocked on artwork**: no character has walk, sit or blink frames yet ([CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md)) |
-| 7a. Click any character: activity, recent work, permissions, prompt box, live session, collaboration, stop | Planned | Uses the existing chat, execution and stop APIs |
-| 7a. Sys, the eighth character | Planned | Reference art in [art/sys/](art/sys/README.md). Reference sheets, not runtime sprites: frames must be converted first |
-| 7b. Security intelligence: Defender, Event Logs, Sysmon, Windows Firewall, network and device data, AdGuard, Tailscale, Uptime Kuma, audit and backup status | Planned | Audit the existing Windows collector and network code first. Deterministic rules; local Qwen for selected events only; no routine cloud calls; read-only; approval before any remediation; raw telemetry stays local. Sysmon, AdGuard and Uptime Kuma are not installed (installs need approval) |
-| 7b. Sys backed by that monitoring: patrols, incidents, daily briefing, tablet dashboard, coverage and unknown states shown | Planned | Never implies "secure" from an absence of alerts. Tested with harmless simulated events and the EICAR test file only |
-| 7c. Windows desktop companion: characters roaming both monitors, click-through outside characters, tray, hide shortcut, full-screen auto-hide | Planned | Evaluate Tauri v2 against Electron (transparent windows, CPU, RAM). Uses the authenticated APIs over Tailscale; stores no provider credentials; closing it never cancels missions. Needs a server event stream, which does not exist yet (the office polls) |
-| 7c. Measured CPU, RAM and GPU use alongside DaVinci Resolve, Ollama and full-screen games | Planned | |
+| Local encrypted backup | Tested | |
+| Restore into a separate folder | Tested (desktop) | Not yet run on the Lenovo. |
+| Encrypted off-box backups | Blocked (passphrase) | Needs the owner's passphrase and a destination. |
+| Health monitoring, log rotation, disk limits | Planned | |
+| Dependency and provider checks; maintenance report | Planned | |
+| Update and rollback procedure | Implemented (docs) | The deploy script pins the expected commit. |
+| Notifications without flooding | Planned | |
+| Portability (move to new hardware) | Planned | |
 
 ## Earlier foundation (done)
 
-Interface, tablet panel, SQLite host, sessions, collectors, backup and restore, Local AI inventory (v0.6, [LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md)), business agent library (v0.7, [AGENT-LIBRARY-V0.7.md](AGENT-LIBRARY-V0.7.md)), workflows and the Ozo relay. The in-app capability register lists what each area may do; "Implemented" does not mean a machine is connected.
+Interface, tablet panel, SQLite host, sessions, collectors, backup and restore, Local AI inventory (v0.6,
+[LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md)), business agent library (v0.7, [AGENT-LIBRARY-V0.7.md](AGENT-LIBRARY-V0.7.md)),
+workflows and the Ozo relay.
