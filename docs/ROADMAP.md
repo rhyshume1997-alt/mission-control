@@ -91,6 +91,21 @@ Nothing here changes household DNS, DHCP, firewall rules or routing without a te
 
 All **Planned**: Umami, SearXNG, Stirling PDF, website auditing, client monitoring and monthly reports, prospect research and leads, subscription tracking, electricity cost, NAS integration.
 
+## 7. After commissioning: interface, living office, security and the desktop companion
+
+Requested 6 December 2026. None of this starts until production commissioning (sections 1 and 2) is finished, and none of it is deployed without approval. Order: 7a first, because 7b and 7c reuse its character system.
+
+| Item | Status | Notes |
+|---|---|---|
+| 7a. Interface audit: one application shell and page layout, every page checked at the owner's desktop and tablet resolutions | Planned | Fix widths, centring, spacing and empty space; keep readable widths in conversations; keep the sage green and warm cream identity |
+| 7a. Living office: sprite animation, navigable floor, furniture, depth sorting, character avoidance, per-character routines | Planned | Evaluate Canvas, PixiJS and the current renderer first. Work activity comes only from real execution events. **Blocked on artwork**: no character has walk, sit or blink frames yet ([CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md)) |
+| 7a. Click any character: activity, recent work, permissions, prompt box, live session, collaboration, stop | Planned | Uses the existing chat, execution and stop APIs |
+| 7a. Sys, the eighth character | Planned | Reference art in [art/sys/](art/sys/README.md). Reference sheets, not runtime sprites: frames must be converted first |
+| 7b. Security intelligence: Defender, Event Logs, Sysmon, Windows Firewall, network and device data, AdGuard, Tailscale, Uptime Kuma, audit and backup status | Planned | Audit the existing Windows collector and network code first. Deterministic rules; local Qwen for selected events only; no routine cloud calls; read-only; approval before any remediation; raw telemetry stays local. Sysmon, AdGuard and Uptime Kuma are not installed (installs need approval) |
+| 7b. Sys backed by that monitoring: patrols, incidents, daily briefing, tablet dashboard, coverage and unknown states shown | Planned | Never implies "secure" from an absence of alerts. Tested with harmless simulated events and the EICAR test file only |
+| 7c. Windows desktop companion: characters roaming both monitors, click-through outside characters, tray, hide shortcut, full-screen auto-hide | Planned | Evaluate Tauri v2 against Electron (transparent windows, CPU, RAM). Uses the authenticated APIs over Tailscale; stores no provider credentials; closing it never cancels missions. Needs a server event stream, which does not exist yet (the office polls) |
+| 7c. Measured CPU, RAM and GPU use alongside DaVinci Resolve, Ollama and full-screen games | Planned | |
+
 ## Earlier foundation (done)
 
 Interface, tablet panel, SQLite host, sessions, collectors, backup and restore, Local AI inventory (v0.6, [LOCAL-AI-V0.6.md](LOCAL-AI-V0.6.md)), business agent library (v0.7, [AGENT-LIBRARY-V0.7.md](AGENT-LIBRARY-V0.7.md)), workflows and the Ozo relay. The in-app capability register lists what each area may do; "Implemented" does not mean a machine is connected.
