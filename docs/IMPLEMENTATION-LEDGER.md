@@ -426,15 +426,26 @@ The owner asked for:
   - delegation inherits privacy, permissions and budget, and never adds authority;
   - review must inspect real artefacts and test evidence.
 - **ChatGPT, subscription automation: a commissioning blocker.** Subscription CLI jobs (Claude Code, Codex) run only when the owner starts them. Recurring autonomous subscription jobs stay off until verified.
-- **Grok, research. These are claims, not yet checked against official pages:**
-  - `claude -p` headless works with a Max login.
-  - The "$100 monthly Claude credit" is a Max API credit used through a Console API key. It covers the API, not interactive Claude Code.
-  - Codex CLI supports ChatGPT-plan sign-in and `codex exec`.
-  - ChatGPT plans include no general API access.
-  - Google AI Pro includes about $10 a month of Gemini API credit, which needs billing set up.
-  - Gemini CLI's free personal tier ended in 2026.
-  - Meta Muse is a consumer app, and a separate Meta model API may be available in the UK.
-  - The cheapest scripted images come from Gemini or OpenAI image APIs, at roughly $0.01 to $0.04 per image.
+- **Grok, research.** Its claims were checked against official vendor pages on 6 December 2026 by a separate research pass.
+  Results:
+
+| Claim | Result on official pages |
+|---|---|
+| `claude -p` works with a Max sign-in | **Verified, with conditions.** It uses the plan's limits. `--bare` mode needs an API key. If `ANTHROPIC_API_KEY` is set, Claude Code bills the API instead (support.claude.com, 30 October 2026). Limits assume ordinary individual use. |
+| $100 a month of credit with Max | **Verified.** It is API credit claimed by linking a Console organisation. It covers the API, the Agent SDK and `claude -p` only when run with that organisation's key, **not interactive Claude Code**. It stops at zero unless auto-reload is on. |
+| Codex CLI with a ChatGPT plan, `codex exec` | **Verified.** It uses plan limits. The docs prefer API keys for automation. |
+| ChatGPT plans include the API | **Contradicted.** ChatGPT and the API are billed separately. |
+| Google AI Pro includes Gemini API credit | **Verified: $10 a month.** It needs a Cloud Billing account and $5 prepaid. A free API tier remains for some Flash models. Image models are paid. |
+| Gemini CLI free personal tier | **Contradicted as stated.** Free individual access moved to "Antigravity CLI" on 18 June 2026. |
+| Meta Llama API at `api.llama.com` | **Contradicted.** It was wound down in July 2026. Meta's **Muse** models are on the paid Meta Model API (`api.meta.ai/v1`, about $1.25 per million input tokens and $4.25 per million output tokens for Spark). The chat path and UK availability are **not confirmed**. |
+| Cheapest images | **Partly verified.** OpenAI low quality is about $0.006 per image (historical table). Google Flash image models are about $0.034, or $0.017 on Batch. |
+| API request shapes | OpenAI and Gemini are confirmed. Anthropic prefers `Authorization: Bearer`, with `x-api-key` the legacy form. `2023-06-01` is still listed as a version. |
+
+Code changed to match (see below):
+- The Meta adapter now points at `api.meta.ai` and is **blocked**, because its endpoint is unconfirmed.
+- The Anthropic adapter sends `Authorization: Bearer`.
+
+Owner rule that follows: never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `CODEX_API_KEY` where subscription CLIs run, or they silently switch to paid API billing.
 
 ### Mandate review against delivered functionality
 | Area | Status | Evidence or next step |

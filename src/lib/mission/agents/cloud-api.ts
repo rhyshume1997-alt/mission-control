@@ -8,11 +8,17 @@ import type { WireMessage } from "./workforce.ts";
  *
  * Endpoints and request shapes must be re-checked against each vendor's official documentation when the owner commissions it.
  */
+/**
+ * `endpointConfirmed` records whether the request path was confirmed on the vendor's official documentation (checked
+ * 6 December 2026). An unconfirmed endpoint is a commissioning blocker, so nothing is sent to a guessed URL.
+ * Meta: the Llama API (api.llama.com) was wound down in July 2026; Meta's Muse models are served by the paid Meta Model
+ * API at https://api.meta.ai/v1, described as OpenAI-compatible, but its chat path and UK availability were not confirmed.
+ */
 export const cloudVendors = {
-  openai: { label: "ChatGPT models (OpenAI API)", host: "api.openai.com" },
-  anthropic: { label: "Claude models (Anthropic API)", host: "api.anthropic.com" },
-  google: { label: "Gemini models (Google Gemini API)", host: "generativelanguage.googleapis.com" },
-  meta: { label: "Llama models (Meta Llama API, OpenAI-compatible endpoint)", host: "api.llama.com" },
+  openai: { label: "ChatGPT models (OpenAI API)", host: "api.openai.com", endpointConfirmed: true },
+  anthropic: { label: "Claude models (Anthropic API)", host: "api.anthropic.com", endpointConfirmed: true },
+  google: { label: "Gemini models (Google Gemini API)", host: "generativelanguage.googleapis.com", endpointConfirmed: true },
+  meta: { label: "Muse models (Meta Model API, unconfirmed endpoint)", host: "api.meta.ai", endpointConfirmed: false },
 } as const;
 export type CloudVendor = keyof typeof cloudVendors;
 export const cloudVendorIds = Object.keys(cloudVendors) as CloudVendor[];
@@ -41,11 +47,12 @@ export function buildCloudRequest(vendor: CloudVendor, model: string, messages: 
     return { url: `https://${host}/v1/chat/completions`, headers: {}, auth: { authorization: `Bearer ${key}` }, json: { model, messages, max_completion_tokens: maxTokens, stream: false } };
   }
   if (vendor === "meta") {
-    return { url: `https://${host}/compat/v1/chat/completions`, headers: {}, auth: { authorization: `Bearer ${key}` }, json: { model, messages, max_completion_tokens: maxTokens, stream: false } };
+    return { url: `https://${host}/v1/chat/completions`, headers: {}, auth: { authorization: `Bearer ${key}` }, json: { model, messages, max_completion_tokens: maxTokens, stream: false } };
   }
   const { system, turns } = alternate(messages);
   if (vendor === "anthropic") {
-    return { url: `https://${host}/v1/messages`, headers: { "anthropic-version": "2023-06-01" }, auth: { "x-api-key": key }, json: { model, max_tokens: maxTokens, system, messages: turns } };
+    // Bearer is Anthropic's preferred header (x-api-key is the legacy fallback). The version is pinned to the one tested.
+    return { url: `https://${host}/v1/messages`, headers: { "anthropic-version": "2023-06-01" }, auth: { authorization: `Bearer ${key}` }, json: { model, max_tokens: maxTokens, system, messages: turns } };
   }
   return {
     url: `https://${host}/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers: {}, auth: { "x-goog-api-key": key },
@@ -101,6 +108,7 @@ export function cloudBlockers(c: CloudCheck): string[] {
   const p = c.provider;
   if (!p) return [...out, "the provider is not registered"];
   if (p.locality !== "cloud" || !isCloudVendor(p.vendor)) out.push("the provider is not a supported cloud vendor");
+  else if (!cloudVendors[p.vendor].endpointConfirmed) out.push("the vendor's API endpoint has not been confirmed in its official documentation");
   if (p.integration !== "official_api" && p.integration !== "openai_compatible") out.push("the provider has no documented API integration");
   if (p.billing.kind !== "metered_api") out.push("the provider is not set up as a metered API");
   if (p.status !== "connected" || p.verifiedAt === null) out.push("the provider has not been commissioned (status connected and verified by the owner)");

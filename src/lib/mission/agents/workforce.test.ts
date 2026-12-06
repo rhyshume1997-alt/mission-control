@@ -92,7 +92,8 @@ it("each cloud vendor gets its documented request shape and the key only in a he
   const gemini = buildCloudRequest("google", "m", messages, 256, key).json as any;
   assert.deepEqual(gemini.contents.map((m: any) => m.role), ["user", "model", "user"]);
   assert.equal(gemini.generationConfig.maxOutputTokens, 256);
-  assert.match(buildCloudRequest("meta", "m", messages, 256, key).url, /api\.llama\.com\/compat\/v1\/chat\/completions$/);
+  assert.match(buildCloudRequest("meta", "m", messages, 256, key).url, /^https:\/\/api\.meta\.ai\/v1\/chat\/completions$/);
+  assert.equal(buildCloudRequest("anthropic", "m", messages, 256, key).auth.authorization, `Bearer ${key}`);
 });
 
 it("replies are parsed per vendor, usage is read where reported, and an empty reply is refused", () => {
@@ -120,6 +121,8 @@ it("cloud presets are disabled, priceless and blocked for every reason until the
   assert.deepEqual(cloudBlockers({ ...base, requestedUsdMicro: 10_500 }), []);
   assert.ok(cloudBlockers({ ...base, requestedUsdMicro: 10_499 })[0]!.includes("worst-case"));
   assert.ok(cloudBlockers({ ...base, requestedUsdMicro: 10_500, capRemaining: 100 }).some((b) => b.includes("cap does not cover")));
+  const meta = providerSchema.parse({ ...ready, id: "cloud-meta", vendor: "meta", integration: "openai_compatible" });
+  assert.deepEqual(cloudBlockers({ ...base, provider: meta, requestedUsdMicro: 10_500 }), ["the vendor's API endpoint has not been confirmed in its official documentation"]);
 });
 
 it("Ozo's agent watch summarises each agent from records only and quotes task text as untrusted", async () => {

@@ -138,3 +138,15 @@ Credentials go in files under the integration secrets directory (`docs/BUSINESS-
   ```
 
   64 GB would remove this limit; that is a purchase, so it is your decision.
+
+## 11. Subscription tools: avoid surprise charges
+
+Checked on official pages on 6 December 2026:
+- **Claude Code** (`claude -p`) and **Codex** (`codex exec`) use your plan's allowance when you are signed in with your plan.
+- **Never set `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `CODEX_API_KEY`** on the desktop where they run. If one is set, these tools switch to pay-per-use API billing without asking.
+- The Claude Max $100 monthly credit and the Google AI Pro $10 Gemini credit are **API credit only**.
+  - The Claude credit doesn't cover interactive Claude Code.
+  - Leave auto-reload off. The credit then simply stops at zero.
+- ChatGPT Plus and Pro include **no API access**.
+- Mission Control's cloud adapters stay off until you add a key, record prices from the vendor's price list, review its data terms and approve a budget.
+- Meta's adapter stays blocked, because its endpoint could not be confirmed.

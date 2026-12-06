@@ -266,7 +266,7 @@ it("cloud providers are blocked by default with every reason, and a commissioned
     assert.equal(done.state, "succeeded", done.note);
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.url, "https://api.anthropic.com/v1/messages");
-    assert.ok(calls[0]!.auth["x-api-key"]);
+    assert.match(calls[0]!.auth.authorization ?? "", /^Bearer /);
     const cost = 1000 * 3 + 100 * 15;
     const budgets = (await on.state()).budgets;
     assert.equal(budgets.find((b: any) => b.id === "agent-scout" && b.dimension === "api_usd_micro").spent, cost);
