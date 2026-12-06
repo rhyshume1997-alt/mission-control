@@ -40,11 +40,13 @@ import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
+import { createWorkspace } from "./workspace-router.ts";
+import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -67,6 +69,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workers: ReturnType<typeof createWorkerRouter>;
   let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
+  let workspace: ReturnType<typeof createWorkspace>;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -137,11 +140,31 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
+    // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
+    const reachable = config.platformSimulation !== true && !config.previewSession;
+    const localRuntime = ozoOptions.provider ?? (reachable && config.workspaceOllama ? loopbackOllama(config.workspaceOllama) : undefined);
+    const secretsDir = config.integrationSecretDir ?? join(config.dataDir, "integration-secrets");
+    workspace = createWorkspace(db, {
+      secretsDir,
+      prices: () => anthropicPrices,
+      clock: config.now,
+      adapters: reachable
+        ? [
+            anthropicAdapter({ secretsDir, prices: () => anthropicPrices }),
+            ollamaAdapter({
+              provider: () => localRuntime,
+              via: ozoOptions.provider ? "the private relay to your desktop" : "this computer",
+              // Interactive, like Ozo, but it never interrupts a generation that is already running.
+              lease: { acquire: (id) => { if (inference.busy()) return false; inference.acquireOzo(id); return true; }, release: (id) => inference.release(id) },
+            }),
+          ]
+        : [],
+    });
   } catch (error) {
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
   return {
     get db() {
       return ctx.db;
@@ -149,7 +172,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { if (workerSweep) clearInterval(workerSweep); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
@@ -383,6 +406,10 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         },
         collector: () => collectorFromBearer(ctx, request),
       });
+    }
+    if (path.startsWith("/api/v1/workspace/")) {
+      return await ctx.workspace.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),
+        allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, 256_000) });
     }
     if (path.startsWith("/api/v1/ozo/")) {
       return await ctx.ozo.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),

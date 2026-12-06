@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
+import { workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   {
@@ -529,6 +530,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   // Desktop worker (agents v1.6): enrolled workers, fenced job leases, job logs and resume checkpoints. Additive.
   workerMigration,
   reviewMigration,
+  workspaceMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

@@ -25,6 +25,8 @@ export type HostConfig = {
   businessLive?: boolean;
   /** Directory of owner-placed credential files, one per workspace and integration. Never inside an API. */
   integrationSecretDir?: string;
+  /** A loopback Ollama for the AI workspace when Mission Control runs on the same machine (http://127.0.0.1:11434). */
+  workspaceOllama?: string;
   /** Test hook only: replaces the guarded network client with a local double. */
   businessFetcher?: import("./integration-http.ts").Fetcher;
   /** Test hook only: memory evidence for local-model dispatch. Production derives it from authorised hardware observations. */
@@ -74,6 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     agentsWorkerLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AGENTS_LIVE === "1" && env.MC_AGENTS_WORKER_LIVE === "1",
     businessLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_BUSINESS_LIVE === "1",
     integrationSecretDir: env.MC_INTEGRATION_SECRET_DIR?.trim() || undefined,
+    workspaceOllama: env.MC_WS_OLLAMA_LOOPBACK?.trim() || undefined,
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
