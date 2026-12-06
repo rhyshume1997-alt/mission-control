@@ -29,10 +29,13 @@ Lenovo, so only the owner can do it.
 With `--serve` it also:
 
 1. refuses while no admin account exists. If the check cannot tell and you have created one, run
-   `install.sh --serve --admin-account-exists`;
-2. publishes with `tailscale serve --bg --https=3443`, which adds one address and leaves the others alone;
-3. withdraws that address again and stops if Funnel (public access) is on for the machine;
-4. stops if any address that was published before (Mission Control's) is missing afterwards.
+   `install.sh --serve --admin-account-exists`. That flag is your confirmation: no agent may pass it for you;
+2. refuses if port 3443 on Tailscale Serve already carries anything else, and changes nothing if it already carries
+   Kuma;
+3. saves the current Serve setup to `/var/backups/uptime-kuma/tailscale-serve-before-<time>.json` (readable by root
+   only), then publishes with `tailscale serve --bg --https=3443`, which adds one address and leaves the others alone;
+4. withdraws that address again and stops if Funnel (public access) is on for the machine;
+5. stops if any address that was published before (Mission Control's) is missing afterwards.
 
 It is safe to run again: an existing install is re-checked, not recreated. If a check fails on a first install, it
 removes only the container and network it created; the data volume is always kept, and an install that existed before
@@ -67,6 +70,17 @@ To back it up, stop it first so the database is not mid-write, then use the same
 1. `sudo deploy/homelab/uptime-kuma/install.sh --stop`
 2. `sudo MC_DATA_VOLUME=uptime-kuma_kuma-data deploy/volume-backup.sh`
 3. `sudo deploy/homelab/uptime-kuma/install.sh`
+
+## If a Serve address goes missing
+
+`--serve` stops and names the address if one that was published before is gone afterwards. It does not try to repair
+Tailscale itself. To put things back:
+
+1. Look at what was there: `sudo cat /var/backups/uptime-kuma/tailscale-serve-before-<time>.json`, and what is there now:
+   `tailscale serve status`.
+2. Withdraw Kuma's address: `sudo tailscale serve --https=3443 off`.
+3. Re-add Mission Control's address the way it was first published: `sudo tailscale serve --bg http://127.0.0.1:8080`.
+4. Check `tailscale serve status` matches the saved copy, then open Mission Control from another device.
 
 ## Known limits
 
