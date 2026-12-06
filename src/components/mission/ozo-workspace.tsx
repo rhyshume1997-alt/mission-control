@@ -133,6 +133,12 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
       .then((next) => {
         // Show the server's real state as soon as the page opens, not "offline" until a button is pressed.
         if (mounted.current) onActivity(ozoReadiness(next));
+        // Load the approved model list too, so a new conversation can pick its model without an extra click.
+        if (ozoReadiness(next) === "idle") {
+          void ozoJson<Inventory>("models")
+            .then((result) => { if (mounted.current) setInventory(result); })
+            .catch(() => undefined);
+        }
         return refreshList(0, "");
       })
       .catch(showError);
