@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   Compass,
   Cpu,
+  FlaskConical,
   HardDrive,
   LayoutDashboard,
   ListTree,
@@ -44,6 +45,7 @@ const nav: NavItem[] = [
   { to: "/activity", label: "Activity", icon: ListTree, group: "Today" },
   { to: "/integrations", label: "Integrations", icon: Plug, group: "System" },
   { to: "/tablet", label: "Tablet", icon: MonitorSmartphone, group: "System" },
+  { to: "/lab", label: "Character lab", icon: FlaskConical, group: "System" },
   { to: "/docs", label: "Docs", icon: BookOpen, group: "System" },
   { to: "/onboarding", label: "Setup", icon: Compass, group: "System" },
 ];
