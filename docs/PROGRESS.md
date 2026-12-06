@@ -24,14 +24,18 @@ Priorities set by the owner on 6 December 2026:
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
 | Installing Sysmon, AdGuard Home, Uptime Kuma, Jellyfin, n8n | Installs and network changes need approval | Not requested yet |
 | Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
-| Agent token budget | `pull-request-reviewer` has used 804,382 of its 1,000,000 tokens; each step reserves 200,000, so the Codex mission's revision step is held ("Budget exhausted or not approved"). Raise it on the Agents page, or leave it to hold further work | Decision |
+| Agent token budget | `pull-request-reviewer` has used 804,382 of its 1,000,000 tokens; each step reserves 200,000, so the Codex mission's revision step is held. ChatGPT's review advises against simply raising it: size reservations by task instead (planned below). Raising it meanwhile is your call | Decision |
 | Review the layout branch | `claude/layout-consistency` (`fc94ce0`), not merged or deployed | Waiting |
 | Start Qwen Ops at logon | A scheduled task is a standing change to Windows; until then the runner and adapter run only while this session keeps them going | Not requested yet |
+| Restricted SSH key for Qwen's homelab check | Adds a key to the Lenovo's `authorized_keys`, limited to one read-only command. A credential change, so the probe is off until approved | Waiting |
+| Install PixiJS for the renderer comparison | A new dependency (MIT) is a download; Canvas 2D and the current DOM renderer need nothing new | Waiting |
 
 ## Done
 
 | When (UTC) | What | Evidence |
 |---|---|---|
+| 6 Dec, 22:00 | Living office simulation core on branch `claude/living-office`: floor grid from the furniture, A* paths with no corner cutting, walking at each character's own speed, strolls for idle characters only, avoidance, depth. Work is shown only for a real live task. Not yet drawn on the page | 10 new tests pass; typecheck and lint clean |
+| 6 Dec, 21:58 | Architecture review (ChatGPT) approved the direction with conditions. Applied now: Qwen's SSH probe switched off, interrupted queue tasks never rerun, adapter rejects unexpected arguments | Queue re-tested after restart |
 | 6 Dec, 21:52 | Qwen Ops: OpenCode 2.4.5 (the desktop app's own CLI) with local `qwen2.5-coder:14b`, its own data folder, deny-by-default permissions and a persistent task queue with grounded results. Qwen created, read and ran PowerShell for real; a non-listed command, a read and a write outside its folder and a chained command were all refused by OpenCode | `mission-tools/qwen-ops/README.md` on the desktop |
 | 6 Dec, 21:46 | Layout fixed on branch `claude/layout-consistency`: one page frame, every title at the same position at 1920 and 1280 px (before: content 768 to 1601 px wide by page). `/projects` showed a placeholder; it now shows the Projects page | Measured on the dev server, before and after |
 | 6 Dec, 21:38 | Production repository review: Claude Code reviewed `exec-test` read-only; Codex asked for changes (the proposed `parseQty` fix still accepts `12abc`). The revision is held by the token budget (see Needs the owner) | Production execution `69e7b8dc` |
@@ -49,6 +53,7 @@ Priorities set by the owner on 6 December 2026:
 
 ## Next
 
-1. Stop test on a running mission; persistence after a restart; memory permissions in production.
-2. Living office: renderer evaluation and the movement and state-machine core, using the existing stills until new frames exist.
-3. Sys conversion plan from the reference sheets.
+1. Draw the living office from the simulation (current DOM sprites first), then measure CPU and memory; Canvas 2D comparison; PixiJS once its install is approved.
+2. Token reservations sized by task and provider, with measured, estimated and reserved tokens shown separately (review advice).
+3. Show refused agent actions (such as Gemini's blocked canary read) in the execution history; keep the injection fixture as a regression test.
+4. Stop test on a running mission; persistence after a restart; memory permissions in production.
