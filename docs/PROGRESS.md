@@ -25,13 +25,17 @@ Priorities set by the owner on 6 December 2026:
 | Homelab services (Uptime Kuma, Jellyfin, n8n, Umami, SearXNG, Stirling PDF) | Installing on the Lenovo needs `sudo`, which only you can type. Compose files will be prepared for you to run | Preparing |
 | Sysmon and AdGuard Home | Security and household-network changes need approval | Not requested yet |
 | Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
-| Agent token budget | Decided: reservations sized by the expected task, hard caps kept. Being built on a branch; deploying it needs your approval | In progress |
+| Deploy the reviewed branches | `claude/budget-and-security-events` (sized reservations, security events), `claude/layout-consistency` and `claude/living-office`. Production deploys need your approval and `sudo` | Waiting |
 | Review the layout branch | `claude/layout-consistency` (`fc94ce0`), not merged or deployed | Waiting |
 
 ## Done
 
 | When (UTC) | What | Evidence |
 |---|---|---|
+| 6 Dec, 23:03 | Character profile: ask the character (delegated work with a different reviewer, an Ozo chat or a Muse brief), open the conversation behind its work, watch it and stop it after a confirmation. Same APIs, gates and budgets as the chat page. Live send not yet run: needs a reviewed deploy | Branch `claude/living-office` `bc82fee`; checked in a sandbox for the unavailable states |
+| 6 Dec, 23:03 | Renderer comparison, same scene and assets, real GPU: DOM, Canvas 2D and PixiJS hold the same frame rate; DOM uses the least CPU and memory, PixiJS the most memory. Office stays on DOM; PixiJS stays in the lab | [RENDERER-BENCHMARK.md](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/RENDERER-BENCHMARK.md) on `claude/living-office` |
+| 6 Dec, 22:45 | Living office drawn from the simulation: idle characters stroll on real paths and return when work arrives. The bouncing still that stood in for walking is gone; without walk frames a walker is a plain still | `6e51ace`; 27 tests; all seven characters walked in a 30 s measured run |
+| 6 Dec, 22:38 | Token reservations sized by the task (tool, role, access, repository, brief, measured history), hard caps unchanged; refused agent actions recorded as redacted security events for Sys | Branch `claude/budget-and-security-events`; 28 new tests; mission suite 498 of 502 (the 4 known Windows file-mode failures) |
 | 6 Dec, 22:35 | Single authoritative roadmap in the directive's 11 sections, with statuses | [ROADMAP.md](ROADMAP.md) |
 | 6 Dec, 22:33 | Qwen miscounted the Lenovo's services (28 reported as 25). The probe now returns counts itself, and an unreadable list gives no count rather than a wrong one | Probe re-run: 28 services, containers `null` |
 | 6 Dec, 22:28 | Qwen Ops supervised and started at logon (approved): one copy only, hidden, no administrator rights; adapter and runner restart within 2 s if killed | Cold start from the Startup shortcut; kill and restart tests |
@@ -55,7 +59,7 @@ Priorities set by the owner on 6 December 2026:
 
 ## Next
 
-1. Draw the living office from the simulation, then measure CPU, memory and frame times for the DOM, Canvas 2D and PixiJS renderers (PixiJS install approved, branch only).
-2. Token reservations sized by task and provider, with measured, estimated and reserved tokens shown separately (review advice).
-3. Show refused agent actions (such as Gemini's blocked canary read) in the execution history; keep the injection fixture as a regression test.
-4. Stop test on a running mission; persistence after a restart; memory permissions in production.
+1. Sys runtime frames from the reference pack (waiting on the art direction review), then Sys as the eighth character.
+2. Stop test on a running mission; persistence after a restart; memory permissions in production.
+3. Interface audit at tablet and phone widths.
+4. Homelab service Compose files for the owner to run (installs need `sudo`).
