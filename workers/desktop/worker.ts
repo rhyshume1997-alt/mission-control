@@ -5,6 +5,7 @@ import { ServerError, type Client } from "./client.ts";
 import type { WorkerConfig } from "./config.ts";
 import { emptyHooksDir, jobEnv } from "./env.ts";
 import { ExecError, type Executor } from "./executors.ts";
+import { appendSecurityEvent, securityEvent } from "./security-events.ts";
 import type { Probe } from "./resources.ts";
 import { WorkspaceError, jobDirs, prepareWorktree } from "./workspace.ts";
 
@@ -160,7 +161,15 @@ export function createWorker(deps: WorkerDeps) {
   async function execute(job: Job, ac: AbortController) {
     const lease = { leaseId: job.leaseId, leaseToken: job.leaseToken };
     const stop = (why: StopReason) => { if (!ac.signal.aborted) ac.abort(why); };
-    const logger = createLogBatcher(deps.client, job, [deps.config.secret ?? "", job.leaseToken], stop);
+    const secrets = [deps.config.secret ?? "", job.leaseToken];
+    const logger = createLogBatcher(deps.client, job, secrets, stop);
+    // A refusal reported by the executor: a durable local record (append-only JSONL in the data folder) and a clear line
+    // in the step's log, which the server keeps with the execution's history.
+    const refused = (action: string) => {
+      const event = securityEvent({ workerId: deps.config.workerId, job, action, secrets });
+      logger.push(`Security: permission refused: ${event.action}`);
+      try { appendSecurityEvent(deps.dataDir, event); } catch (error) { say(`Could not record a security event for ${job.taskId}: ${error instanceof Error ? error.message : String(error)}`); }
+    };
     const publish = async (fn: () => Promise<unknown>) => {
       for (let attempt = 0; attempt < 5; attempt++) {
         if (logger.lost) return;
@@ -183,7 +192,7 @@ export function createWorker(deps: WorkerDeps) {
       const cwd = (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
       logger.push(`Started ${job.executor}${job.model ? ` (${job.model})` : ""}, attempt ${job.attempt}`);
       const result = await executor.run({
-        job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line),
+        job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line), refused,
         checkpoint: async (payload) => {
           if (logger.lost || ac.signal.aborted) return;
           try {

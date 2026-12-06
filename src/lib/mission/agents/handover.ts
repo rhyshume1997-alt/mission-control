@@ -25,7 +25,7 @@ export class HandoverError extends Error {
 }
 
 /** Patterns for credentials that must never be placed in a prompt. Matches are reported by field only. */
-const secretPatterns = [
+export const secretPatterns = [
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/, /github_pat_[A-Za-z0-9_]{20,}/, /\bsk-[A-Za-z0-9_-]{20,}/, /\bAKIA[0-9A-Z]{16}\b/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /\bbearer\s+[A-Za-z0-9._~+/-]{20,}/i,
   /\b(?:password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S{8,}/i, /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
