@@ -118,6 +118,14 @@ try {
           pieces.push({ n, minX, maxX, minY, maxY });
         }
         const main = pieces.reduce((a, b) => (b.n > a.n ? b : a));
+        // Around the feet the sheet's ground shadow and the gaps between the legs are enclosed by the figure, so the
+        // flood fill cannot reach them. In the bottom fifth only (no eyes or highlights there), light, unsaturated
+        // pixels are background too.
+        const footTop = main.minY + (main.maxY - main.minY) * 0.8;
+        for (let y = Math.ceil(footTop); y <= main.maxY; y++) for (let x = main.minX; x <= main.maxX; x++) {
+          const p = y * w + x, i = at(x, y);
+          if (!outside[p] && lum(i) > 150 && sat(i) < 40) outside[p] = 1;
+        }
         // A piece wider than the figure (a panel's title bar) is never part of it.
         const keep = new Set(pieces.map((pc, i) => (pc === main || (pc.n > 40 && pc.maxX - pc.minX < main.maxX - main.minX && pc.maxX >= main.minX - 2 && pc.minX <= main.maxX + 2 && pc.maxY >= main.minY - 2 && pc.minY <= main.maxY + 2) ? i : -1)).filter((i) => i >= 0));
         let minX = w, maxX = 0, minY = h, maxY = 0;

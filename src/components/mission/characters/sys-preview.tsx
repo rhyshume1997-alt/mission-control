@@ -5,9 +5,9 @@ import { subscribe } from "./clock";
 
 /** Sys's frames converted from the reference sheet (public/characters/v0.1/sys/README.md). Provisional until approved. */
 const strips: { name: string; animation: Animation }[] = [
-  { name: "Idle", animation: { frames: 6, frameSize: [138, 138], durationMs: [400, 400, 400, 400, 400, 400], loop: true, sheet: "sys/sys-idle.png" } },
-  { name: "Walk", animation: { frames: 6, frameSize: [138, 138], durationMs: [117, 117, 117, 117, 117, 117], loop: true, sheet: "sys/sys-walk.png" } },
-  { name: "Patrol", animation: { frames: 6, frameSize: [138, 138], durationMs: [150, 150, 150, 150, 150, 150], loop: true, sheet: "sys/sys-patrol.png" } },
+  { name: "Idle", animation: { frames: 6, frameSize: [136, 136], durationMs: [400, 400, 400, 400, 400, 400], loop: true, sheet: "sys/sys-idle.png" } },
+  { name: "Walk", animation: { frames: 6, frameSize: [136, 136], durationMs: [117, 117, 117, 117, 117, 117], loop: true, sheet: "sys/sys-walk.png" } },
+  { name: "Patrol", animation: { frames: 6, frameSize: [136, 136], durationMs: [150, 150, 150, 150, 150, 150], loop: true, sheet: "sys/sys-patrol.png" } },
 ];
 
 function Strip({ animation, size }: { animation: Animation; size: number }) {

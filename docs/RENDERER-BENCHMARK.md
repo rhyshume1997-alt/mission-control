@@ -35,6 +35,27 @@ own process timers; memory is the private memory of those processes from Windows
 No renderer dropped a frame over 33 ms. All seven characters walked in every run (about 1,800 walking frames per
 minute). Page main-thread time was 8.3 to 8.9% of a core for all three.
 
+## Production build (same day, one 60-second round each, then 10 minutes of DOM)
+
+The dev numbers above use unminified React in development mode. The same comparison was rerun against a production
+build (`vite build`, served by `node .output/server/index.mjs` on 127.0.0.1 in a sandbox preview session, office code as
+of `bc82fee`), after a 5-second warm-up of each renderer, same Chrome, same flags. Raw results:
+`docs/evidence/bench-2026-12-06/prod-*.json`.
+
+| Renderer | Frame rate | Frame time p95 | Worst frame | Chrome CPU, % of one core | GPU process CPU | Chrome private memory |
+|---|---|---|---|---|---|---|
+| DOM | 57.1 fps | 18.1 ms | 22.8 ms | **11.8** | 4.9 | **493 MB** |
+| Canvas 2D | 57.2 fps | 18.1 ms | 22.2 ms | 14.7 | 7.0 | 587 MB |
+| PixiJS | 57.3 fps | 18.1 ms | 29.7 ms | 15.2 | 7.1 | 557 MB |
+
+Page main-thread time fell to 3.2 to 3.9% of a core (from 8.3 to 8.9% in development). The order is unchanged: DOM is
+cheapest on CPU and memory. One round each, so treat differences of a few percent as noise.
+
+**Endurance, DOM, 10 minutes at real speed (time 1×):** 57.0 fps, p95 18.1 ms, one frame over 33 ms (39.2 ms) in about
+34,000. JavaScript heap 11.0 MB at the start and 9.9 MB at the end; 927 DOM nodes at the end, the same as the 60-second
+run, so no growth was seen. Whole-Chrome CPU 8.9% of one core, private memory 429 MB. Every character moved (about 2,000
+to 3,400 moving frames each). A few seconds of unit tests ran on the same machine during this run.
+
 ## Reading it
 
 - With eight characters the drawing is a small part of the cost; the page itself (React, the polling feed, the idle
@@ -51,8 +72,7 @@ minute). Page main-thread time was 8.3 to 8.9% of a core for all three.
   or `office-bench.mjs` can be pointed at it with remote debugging.
 - **Thermals**: needs hardware sensors over a long run on each device; the loads here are light (under a fifth of one
   core in total).
-- **Production build**: these are dev-server numbers (unminified React in development mode), so absolute figures are
-  pessimistic; the comparison between renderers holds.
+- **Battery behaviour and automatic reconnection on the tablet**: need the device too (see the tablet line above).
 
 ## Known differences in the canvas renderers (lab only)
 

@@ -30,7 +30,7 @@ These states have **no frames for any character** today:
 
 Also missing: a run cycle (only Ozo has a run still), and investigate (only Sys has reference frames for this).
 
-Sys's idle, walk and patrol frames are converted (cut out, background removed, one 138 px cell, shared ground line;
+Sys's idle, walk and patrol frames are converted (cut out, background removed, one 136 px cell, shared ground line;
 see the Character lab). Sys is the only character with a real walk cycle. His blink (head close-ups) and scanner frames
 are not converted. He is not yet in the office: that needs the eighth-character work, and his presence would show as
 not connected until his monitoring exists.
