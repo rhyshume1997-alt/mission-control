@@ -18,7 +18,11 @@ export function useKioskFeed(fixture: OfficeSnapshot | null): FeedState {
   const [feed, dispatch] = useReducer(reduceFeed, fixture, (f) => (f ? reduceFeed(initialFeed(), { type: "fixture", snapshot: f, at: Date.now() }) : initialFeed()));
 
   useEffect(() => {
-    if (fixture) return;
+    if (fixture) {
+      // Keep the stand-in reading fresh so it does not age out while a screenshot is prepared.
+      const id = setInterval(() => dispatch({ type: "fixture", snapshot: { ...fixture, at: Date.now() }, at: Date.now() }), 5_000);
+      return () => clearInterval(id);
+    }
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let controller: AbortController | null = null;

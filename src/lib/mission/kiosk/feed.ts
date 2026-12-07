@@ -12,6 +12,8 @@ export type FeedState = {
   failures: number;
   nextTryAt: number | null;
   signedOut: boolean;
+  /** A 401 or 404 was seen. Stays true through later timeouts and 503s; only a successful poll clears it. Service addresses stay hidden while true. */
+  authLost: boolean;
   online: boolean;
   trusted: boolean;
 };
@@ -24,17 +26,17 @@ export type FeedEvent =
   | { type: "online" }
   | { type: "fixture"; snapshot: OfficeSnapshot; at: number };
 
-export const initialFeed = (): FeedState => ({ snapshot: null, lastOkAt: null, failures: 0, nextTryAt: null, signedOut: false, online: true, trusted: false });
+export const initialFeed = (): FeedState => ({ snapshot: null, lastOkAt: null, failures: 0, nextTryAt: null, signedOut: false, authLost: false, online: true, trusted: false });
 
 export function reduceFeed(state: FeedState, event: FeedEvent): FeedState {
   switch (event.type) {
     case "ok":
     case "fixture":
-      return { snapshot: event.snapshot, lastOkAt: event.at, failures: 0, nextTryAt: null, signedOut: false, online: true, trusted: true };
+      return { snapshot: event.snapshot, lastOkAt: event.at, failures: 0, nextTryAt: null, signedOut: false, authLost: false, online: true, trusted: true };
     case "failed":
       return { ...state, failures: event.failures, nextTryAt: event.nextTryAt, online: event.online, signedOut: false, trusted: false };
     case "signed-out":
-      return { ...state, signedOut: true, online: true, nextTryAt: event.nextTryAt, trusted: false };
+      return { ...state, signedOut: true, authLost: true, online: true, nextTryAt: event.nextTryAt, trusted: false };
     case "offline":
       return { ...state, online: false, nextTryAt: null, trusted: false };
     case "online":

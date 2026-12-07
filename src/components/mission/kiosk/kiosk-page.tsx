@@ -58,7 +58,8 @@ export function KioskPage({ useFixture = false }: { useFixture?: boolean }) {
     return () => { alive = false; };
   }, [wanted]);
   if (wanted && !fixture) return null;
-  return <KioskScreen fixture={fixture?.snapshot ?? null} banner={fixture?.banner ?? null} />;
+  // Derived from the current address each render: removing ?fixture=1 remounts on the real feed.
+  return <KioskScreen key={wanted ? "fixture" : "live"} fixture={wanted ? (fixture?.snapshot ?? null) : null} banner={wanted ? (fixture?.banner ?? null) : null} />;
 }
 
 const panelIds = (id: PanelId) => ({ tab: `kiosk-tab-${id}`, panel: `kiosk-panel-${id}` });
@@ -88,8 +89,10 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
     });
   }, []);
 
+  const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    const id = setInterval(() => setRotation((r) => tick(r, Date.now(), settings)), 1000);
+    // A panel is never taken away while focus is inside it: each second spent there extends the pause.
+    const id = setInterval(() => setRotation((r) => (mainRef.current?.contains(document.activeElement) ? touched(r, Date.now(), settings) : tick(r, Date.now(), settings))), 1000);
     return () => clearInterval(id);
   }, [settings]);
   useEffect(() => {
@@ -116,7 +119,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
   );
   const view: SysMonitoringView | null | undefined = current ? snapshot?.monitoring : monitoringUnreachable();
   // The service addresses are shown only after this page has been signed in at least once and is not signed out now.
-  const servicesVisible = feed.lastOkAt !== null && !feed.signedOut;
+  const servicesVisible = feed.lastOkAt !== null && !feed.authLost;
   const tiles = serviceTiles(view, conn.phase);
   const headline = monitoringHeadline(view);
   const approvals = pendingApprovals(snapshot);
@@ -124,6 +127,8 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
   const openStatus = open ? statuses.find((s) => s.id === open) : undefined;
   const dim = loaded ? dimState(new Date(now), settings, wakingUntil) : { dimmed: false };
   const covered = dim.dimmed || showSettings;
+  // Night covers everything: Settings is closed, not just hidden, so Shift+Tab cannot reach it.
+  useEffect(() => { if (dim.dimmed) setShowSettings(false); }, [dim.dimmed]);
   // Throttled: focus, key and scroll events can arrive in bursts and must not each cause a render.
   const lastPause = useRef(0);
   const pauseRotation = () => {
@@ -166,7 +171,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div role="tablist" aria-label="Kiosk panels" className="flex flex-1 gap-2">
             {settings.panels.map((id) => (
-              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panelIds(id).panel} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-28 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
+              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panel === id ? panelIds(id).panel : undefined} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-28 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
             ))}
           </div>
           <button type="button" className="inline-flex h-12 items-center gap-2 rounded-xl border border-border px-4 text-base" onClick={() => setShowSettings(true)}><Settings className="size-5" /> Settings</button>
@@ -176,7 +181,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
         {conn.phase === "signed-out" ? <Link to="/" className="mt-2 inline-flex h-12 items-center rounded-xl bg-accent-fill px-5 text-base text-accent-fg">Open Mission Control to sign in</Link> : null}
       </header>
 
-      <main id={panelIds(panel).panel} role="tabpanel" aria-labelledby={panelIds(panel).tab} className="kiosk-body p-4" aria-live="off">
+      <main ref={mainRef} id={panelIds(panel).panel} role="tabpanel" aria-labelledby={panelIds(panel).tab} className="kiosk-body p-4" aria-live="off">
         {panel === "office" ? (
           <div className="kiosk-office grid gap-3">
             {error ? <p role="alert" className="text-sm text-bad">The character manifest could not be loaded ({error}).</p> : null}
@@ -190,7 +195,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
 
       {manifest && openStatus ? <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={closeProfile} /> : null}
     </div>
-      {showSettings ? <KioskSettingsPanel settings={settings} set={set} wake={wake} retryWake={retryWake} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} onClose={() => setShowSettings(false)} /> : null}
+      {showSettings && !dim.dimmed ? <KioskSettingsPanel settings={settings} set={set} wake={wake} retryWake={retryWake} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} onClose={() => setShowSettings(false)} /> : null}
       {dim.dimmed ? <NightLayer level={settings.dimLevel} seconds={settings.wakeTouchSeconds} onWake={() => setWakingUntil(wakeUntil(Date.now(), settings.wakeTouchSeconds))} /> : null}
     </>
   );

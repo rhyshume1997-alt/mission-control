@@ -39,7 +39,10 @@ for (const size of sizes) {
     const ui = measured.filter((m) => !m.room);
     check(`${size.name}/${panel}: every control outside the office room is at least 44 px`, ui.every((m) => m.w >= 44 && m.h >= 44), JSON.stringify(ui.filter((m) => m.w < 44 || m.h < 44)));
     const rooms = measured.filter((m) => m.room);
-    if (rooms.length) targets.push({ size: size.name, panel, officeHotspots: rooms.length, smallest: `${Math.min(...rooms.map((m) => m.w))}x${Math.min(...rooms.map((m) => m.h))}`, largest: `${Math.max(...rooms.map((m) => m.w))}x${Math.max(...rooms.map((m) => m.h))}`, note: "drawn to scale; not stretched to 44 px" });
+    if (rooms.length) {
+      check(`${size.name}/${panel}: every office hotspot is at least 44 px`, rooms.every((m) => m.w >= 44 && m.h >= 44), JSON.stringify(rooms.filter((m) => m.w < 44 || m.h < 44)));
+      targets.push({ size: size.name, panel, officeHotspots: rooms.length, smallest: `${Math.min(...rooms.map((m) => m.w))}x${Math.min(...rooms.map((m) => m.h))}`, largest: `${Math.max(...rooms.map((m) => m.w))}x${Math.max(...rooms.map((m) => m.h))}` });
+    }
   }
   // Tabs: roles, panel association, arrow keys.
   await page.getByRole("tab", { name: "Office" }).focus();
@@ -80,6 +83,38 @@ for (const size of sizes) {
   await p2.keyboard.press("Enter");
   check(`${size.name}: Enter wakes the screen and content is no longer inert`, (await p2.locator(".kiosk-night").count()) === 0 && (await p2.evaluate(() => document.querySelector(".kiosk").inert === false)));
   await c2.close();
+}
+
+// Night starting while Settings is open closes Settings; Shift+Tab cannot reach covered controls.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+  const page = await context.newPage();
+  await seed(page, { rotate: false, dimEnabled: false, wakeLock: false });
+  await page.goto(`${base}/kiosk?fixture=1`, { waitUntil: "networkidle" });
+  await page.waitForSelector("[data-testid=kiosk-connection]");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.locator("#k-end").fill("23:59");
+  await page.locator("#k-start").fill("00:00");
+  await page.getByText("Dim at night").click();
+  await page.waitForSelector(".kiosk-night");
+  check("dimming while Settings is open closes the Settings dialog", (await page.locator("[role=dialog]").count()) === 0);
+  for (let i = 0; i < 12; i++) await page.keyboard.press("Shift+Tab");
+  check("Shift+Tab from the wake button cannot reach any covered control", await page.evaluate(() => { const a = document.activeElement; return !a || a === document.body || a.classList.contains("kiosk-night") || !a.closest("[role=dialog], .kiosk"); }));
+  await context.close();
+}
+
+// Rotation never removes the panel that has focus.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+  const page = await context.newPage();
+  await seed(page, { rotate: true, rotateSeconds: 10, pauseAfterTouchSeconds: 10, dimEnabled: false, wakeLock: false });
+  await page.goto(`${base}/kiosk?fixture=1`, { waitUntil: "networkidle" });
+  await page.waitForSelector("ul[aria-label='Who is doing what'] button");
+  await page.locator("ul[aria-label='Who is doing what'] button").first().focus();
+  await page.waitForTimeout(26000);
+  check("rotation: focus inside the Office panel keeps it on screen well past its interval and pause", (await page.getByRole("tab", { name: "Office" }).getAttribute("aria-selected")) === "true" && (await page.evaluate(() => !!document.activeElement?.closest("ul[aria-label='Who is doing what']"))));
+  check("inactive tabs do not reference an absent panel", await page.evaluate(() => [...document.querySelectorAll("[role=tab]")].every((t) => !t.getAttribute("aria-controls") || document.getElementById(t.getAttribute("aria-controls")))));
+  await context.close();
 }
 
 // Rotation pauses on keyboard use.
@@ -140,6 +175,10 @@ for (const size of sizes) {
   await page.getByRole("tab", { name: "Services" }).click();
   check("signed out: service addresses are hidden", (await page.getByTestId("kiosk-services-hidden").count()) === 1 && !(await page.locator("body").innerText()).includes("3443"));
   await page.screenshot({ path: join(outDir, "kiosk-1280x800-script-signed-out.png") });
+  mode = "abort"; // a later timeout must not unlock the addresses
+  await waitText(page, "kiosk-connection", /Reconnecting/, 50000);
+  await page.waitForTimeout(1500);
+  check("after a 401 then a failed poll: addresses still hidden", (await page.getByTestId("kiosk-services-hidden").count()) === 1 && !(await page.locator("body").innerText()).includes("3443"));
   mode = "ok";
   await waitText(page, "kiosk-connection", /Connected/, 75000);
   check("recovery after sign-out: Connected again", true);

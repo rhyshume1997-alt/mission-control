@@ -161,6 +161,17 @@ test("a suspended tab that resumes long after its last success is not Connected"
   assert.notEqual(connectionStatus({ ...h, current: feedIsCurrent(h, later), now: later }).phase, "live");
 });
 
+test("once a 401 is seen, addresses stay locked through later failures until a poll succeeds", () => {
+  let st = reduceFeed(healthy(), { type: "signed-out", nextTryAt: T0 + 30_000 });
+  assert.equal(st.authLost, true);
+  st = reduceFeed(st, { type: "failed", failures: 1, nextTryAt: T0 + 2000, online: true });
+  assert.equal(st.signedOut, false);
+  assert.equal(st.authLost, true, "a timeout or 503 does not clear it");
+  st = reduceFeed(reduceFeed(st, { type: "offline" }), { type: "online" });
+  assert.equal(st.authLost, true);
+  assert.equal(reduceFeed(st, { type: "ok", snapshot: snap, at: T0 + 5000 }).authLost, false);
+});
+
 // ---- service-state mapping ----
 const mon = (name: string, state: MonitorState, id: number | null = 1): Monitor => ({ id, name, state, lastBeatAt: T0, lastOnlineAt: state === "online" ? T0 : null, uptime24: 1 });
 function view(monitors: Monitor[], patch: Partial<SysMonitoringView> = {}): SysMonitoringView {
