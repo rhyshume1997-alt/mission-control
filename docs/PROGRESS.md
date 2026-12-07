@@ -87,7 +87,13 @@ Priorities set by the owner on 6 December 2026:
 
 ## Next
 
-1. Isometric (Sims-like, 2.5D) office prototype in PixiJS with a fresh benchmark, on `claude/office-isometric` (a background agent, started 10:09); then Ozo's animations end to end, then the other characters, then a Windows desktop companion. Separate workstream: it does not hold up the homelab.
-2. Homelab, one service at a time, each on its own isolated Docker network where practical: Jellyfin next, then n8n, then AdGuard Home on one device (household DNS: separate approval).
-3. Stop test on a running mission; persistence after a restart; memory permissions in production.
-4. Interface audit at tablet and phone widths.
+Sprint plan from the architecture review (ChatGPT, 7 Dec 12:20), owner asked to push as far as possible. Owner-only steps are collected into ONE maintenance session at the end; household DNS, DHCP and firewall changes stay a separate approval. Qwen keeps its read-only permissions (no sudo: review advised against a sudoers rule for now).
+
+1. Homelab preparation: finish n8n (key exposure fix, independent review), a synthetic-data demo workflow, AdGuard Home preparation for one test device (encrypted DNS, recovery, router compatibility notes), Tailscale exit-node notes kept apart from DNS, plans only for Umami and SearXNG. Jellyfin stays paused until the owner gives a media folder.
+2. Living office: isometric prototype fixes and a reproducible character asset pipeline (background agent from 12:25); Ozo first end to end once his sprite sheets exist; performance work only after real sprites (review: target 60 fps desktop, 30 fps or better tablet).
+3. Windows desktop companion prototype (transparent, multi-monitor, click-through, pauses during games; no services or startup changes without approval).
+4. Agent workforce audit against the roadmap: delegation, cancellation, recovery, continuity; spending limits kept.
+5. Tablet headquarters: kiosk mode, reconnection, wake lock, night dimming, device checklist.
+6. One owner maintenance session with exact commands, each with its own check and recovery.
+
+Still open from before: stop test on a running mission; persistence after a restart; memory permissions in production; interface audit at tablet and phone widths.
