@@ -118,11 +118,13 @@ it("clip frames follow the pack's durations; a missing clip gets a static stand-
   assert.equal(chooseClip(null, 0, clips), null);
 });
 
-it("the hand points used to seat Ozo and Claude are what their typing frames measure", async () => {
+it("the hand points used to seat pack characters are what their typing frames measure", async () => {
   const { PACK_REACH } = await import("./pack-v02.ts");
-  for (const id of ["ozo", "claude"] as const) {
-    const atlas = JSON.parse(read(`public/characters/v0.2/characters/${id}/atlas.json`).toString("utf8")) as { frames: Record<string, { frame: { x: number; y: number } }>; animations: Record<string, string[]> };
-    const png = decodePng(read(`public/characters/v0.2/characters/${id}/atlas.png`));
+  const dirs = { ozo: "v0.2/characters/ozo", claude: "v0.2/characters/claude", chatgpt: "v0.3/chatgpt", gemini: "v0.3/gemini", qwen: "v0.3/qwen", meta: "v0.3/meta", sys: "v0.3/sys" } as const;
+  assert.deepEqual(Object.keys(PACK_REACH).sort(), Object.keys(dirs).sort(), "every hand point is measured here");
+  for (const [id, dir] of Object.entries(dirs) as [keyof typeof dirs, string][]) {
+    const atlas = JSON.parse(read(`public/characters/${dir}/atlas.json`).toString("utf8")) as { frames: Record<string, { frame: { x: number; y: number } }>; animations: Record<string, string[]> };
+    const png = decodePng(read(`public/characters/${dir}/atlas.png`));
     const points = atlas.animations.type_NE!.map((name) => {
       const { x: fx, y: fy } = atlas.frames[name]!.frame;
       for (let x = 255; x >= 0; x--) {

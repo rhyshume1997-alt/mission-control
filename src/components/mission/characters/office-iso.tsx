@@ -15,9 +15,11 @@ import {
   type DeskScreen, type IncidentCheck, type IsoPose, type ReadingStamps, type ScreenCheck,
 } from "@/lib/mission/characters/office-behaviour";
 import {
-  DESK_TOP, PACK_REACH, PACK_V02_BASE, chooseClip, clipMs, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, standUpHold, usesPack,
-  type ClipChoice, type Motion, type PackManifest,
+  DESK_TOP, PACK_REACH, chooseClip, clipMs, floorDeltaToScreen, nextHeading, nextMotion, rearFacing, standUpHold,
+  type ClipChoice, type Motion,
 } from "@/lib/mission/characters/pack-v02";
+import type { OfficePack } from "@/lib/mission/characters/office-pack";
+import { loadOfficePacks } from "./office-pack-loader";
 import { presenceText } from "./office-profile";
 import { useReducedMotion } from "./use-manifest";
 import { useLivingOffice, type ActorVisual } from "./use-living-office";
@@ -44,7 +46,8 @@ import "./office-iso.css";
  * (Ozo's provisional draft: walk south-east and north-east, sit down and seated typing north-east), the heading picks
  * the strip and west-facing headings mirror it (`resolveIsoVisual`). Everyone else has one drawn view (front-on, facing
  * right), mirrored for left; Sys walks with his own provisional frames; the rest move as a still, never with a faked
- * step. Ozo sits and types only while a real task of his runs.
+ * step. Ozo sits and types only while a real task of his runs. Once the animation packs load (`office-pack.ts`), every
+ * character a pack animates is drawn from its clips instead: pack v0.2 for Ozo and Claude, v0.3 for the six others.
  */
 
 type Props = {
@@ -527,7 +530,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         scene.addChild(c);
         extras.push({ id, box: o.box ?? { u0: f.u - r, u1: f.u + r, v0: f.v - r, v1: f.v + r }, container: c, pack: o.pack });
       };
-      // Pack v0.2 sitters (rear-facing) sit where their measured hands reach the desk (`reachSeat`), so their chair is
+      // Pack sitters (rear-facing) sit where their measured hands reach the desk (`reachSeat`), so their chair is
       // there: the seat under them, and the backrest on its own, sorted in front of them.
       const packSeats = new Map<CharacterId, { station: FloorPoint; seat: FloorPoint; facing: "NE" | "NW" }>();
       for (const piece of pieces) {
@@ -632,22 +635,22 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         return actor;
       };
 
-      // Animation pack v0.2 (pack-v02.ts): its manifest, then each pack character's atlas on its own, once the scene is
-      // up. Until a character's atlas has arrived (or if it cannot be loaded) that character is drawn from v0.1 as before.
-      let pack: PackManifest | null = null;
+      // Animation packs (office-pack.ts): v0.2 for Ozo and Claude, v0.3 (rigged) for the others it has. The manifests,
+      // then each pack character's atlas on its own, once the scene is up. Until a character's atlas has arrived (or if
+      // it cannot be loaded) that character is drawn from v0.1 as before.
+      let pack: OfficePack | null = null;
       const packSheets = new Map<CharacterId, Spritesheet>();
       void (async () => {
-        try {
-          const res = await fetch(`${PACK_V02_BASE}manifest.json`);
-          if (!res.ok || destroyed) return;
-          pack = parsePackManifest(await res.json());
-          for (const id of characterIds) {
-            if (!usesPack(pack, id)) continue;
-            PIXI.Assets.load<Spritesheet>(`${PACK_V02_BASE}${pack.characters[id]!.atlas}`)
-              .then((sheet) => { if (!destroyed) packSheets.set(id, sheet); })
-              .catch(() => { /* stays on v0.1 */ });
-          }
-        } catch { pack = null; }
+        const loaded = await loadOfficePacks();
+        if (destroyed) return;
+        pack = loaded.office;
+        for (const id of characterIds) {
+          const p = pack[id];
+          if (!p?.drives) continue;
+          PIXI.Assets.load<Spritesheet>(p.atlasUrl)
+            .then((sheet) => { if (!destroyed) packSheets.set(id, sheet); })
+            .catch(() => { /* stays on v0.1 */ });
+        }
       })();
 
       const typing = Object.fromEntries(statuses.map((s) => [s.id, hasTypingFrames(manifest, s.id)])) as Record<CharacterId, boolean>;
@@ -684,7 +687,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const status = all.find((s) => s.id === agent.id);
           const actor = actorFor(agent.id);
           const packSheet = packSheets.get(agent.id);
-          const packClips = packSheet ? pack?.characters[agent.id]?.clips : undefined;
+          const packClips = packSheet ? pack?.[agent.id]?.clips : undefined;
           const pose = isoPose(agent, status, { typingFrames: (typing[agent.id] ?? false) || !!packClips?.type_NE || !!packClips?.type_NW, checking: agent.id === "sys" && sysChecking, inspecting: agent.id === "sys" && sysInspecting });
           screenModes[agent.id] = deskScreen(status, agent.id === "sys" && (sysChecking || sysInspecting));
           const v = visualFor(agent, status);
@@ -729,7 +732,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           // real task runs; standing up plays sitting down in reverse.
           const opts = { reducedMotion, preferStrip: true };
           const atDesk = seatedPoses.has(pose);
-          // Animation pack v0.2 (Ozo and Claude, once loaded): the clip follows the pose and the path; see pack-v02.ts.
+          // Animation packs (v0.2 for Ozo and Claude, v0.3 for the others, once loaded): the clip follows the pose and the path; see pack-v02.ts.
           // Not used once settled on the sofa (resting, asleep, not connected): the pack has no clip for that, so the v0.1
           // drawing, seated, as before. A disconnection cancels any sitting or typing at once: the character walks off.
           let packChoice: ClipChoice = null;
@@ -746,6 +749,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
               dozing: pose === "idle-doze",
               react: agent.react && (pose === "celebrating" || pose === "frustrated") ? { action: agent.react.state, key: agent.react.key } : null,
               action: pose === "inspecting" ? "inspect" : pose === "idle-drink" ? "drink" : pose === "talking" && status?.partner ? (status.state === "review" ? "talk" : "listen") : null,
+              walkAs: pose === "patrolling" ? "patrol" : null,
             }, packClips);
             packChoice = chooseClip(actor.motion, now, packClips);
             // Stay at the desk while standing up plays, before walking off (office-sim.ts `standUp`).
@@ -840,7 +844,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             if (btn) { btn.dataset.pose = pose; btn.title = `${c.name}: ${poseLabel[pose]}`; }
           }
           // Which art is on screen, for checking: a pack clip, a static stand-in for a missing clip, or the v0.1 drawing.
-          const art = packChoice ? (packChoice.kind === "clip" ? `pack v0.2 ${packChoice.clip}` : `pack v0.2 ${packChoice.clip} (still: ${packChoice.missing} frames missing)`)
+          const art = packChoice ? (packChoice.kind === "clip" ? `pack ${pack?.[agent.id]?.source ?? ""} ${packChoice.clip}` : `pack ${pack?.[agent.id]?.source ?? ""} ${packChoice.clip} (still: ${packChoice.missing} frames missing)`)
             : visual.kind === "strip" ? `v0.1 ${visual.animation.sheet}` : `v0.1 still (${visual.quality})`;
           const artBtn = buttons.current.get(agent.id);
           if (artBtn && artBtn.dataset.art !== art) artBtn.dataset.art = art;

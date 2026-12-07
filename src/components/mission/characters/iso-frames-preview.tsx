@@ -3,6 +3,8 @@ import { Panel } from "@/components/mission/bits";
 import { CHARACTER_BASE, characterIds, frameAt, isoDirections, stateIds, type Animation, type CharacterManifest } from "@/lib/mission/characters/manifest";
 import { PACK_V02_BASE, packDirections, parsePackManifest, usesPack, type PackManifest } from "@/lib/mission/characters/pack-v02";
 import { subscribe } from "./clock";
+import type { OfficePack } from "@/lib/mission/characters/office-pack";
+import { loadOfficePacks } from "./office-pack-loader";
 
 const directionName = { se: "south-east", ne: "north-east" } as const;
 const mirrorName = { se: "south-west (mirrored)", ne: "north-west (mirrored)" } as const;
@@ -82,9 +84,11 @@ export function IsoFramesPreview({ manifest, reducedMotion }: { manifest: Charac
 /** Which clips the owner's animation pack v0.2 has for each character, and what the isometric office does with them. */
 function PackSummary({ manifest }: { manifest: CharacterManifest }) {
   const [pack, setPack] = useState<PackManifest | null | "error">(null);
+  const [v03, setV03] = useState<OfficePack | null>(null);
   useEffect(() => {
     let live = true;
     fetch(`${PACK_V02_BASE}manifest.json`).then((r) => r.json()).then((j) => { if (live) setPack(parsePackManifest(j)); }).catch(() => { if (live) setPack("error"); });
+    void loadOfficePacks().then((p) => { if (live) setV03(p.office); });
     return () => { live = false; };
   }, []);
   if (pack === null) return null;
@@ -105,9 +109,11 @@ function PackSummary({ manifest }: { manifest: CharacterManifest }) {
               <strong>{name(id)}:</strong>{" "}
               {usesPack(pack, id)
                 ? `the isometric office uses the pack: ${clips.length} clips (walk and stand in four directions; sit, seated, typing and standing up facing north-east and north-west${mirrored.length ? `; ${mirrored.length} of them are mirrored in the pack` : ""}).${missing.length ? ` Frames missing: ${missing.join(", ")}.` : ""} Typing plays only while a task is recorded.`
-                : clips.length
-                  ? `only ${clips.join(", ")} in the pack; the office keeps v0.1, and walking shows a still marked "frames missing".`
-                  : `not in the pack; the office keeps v0.1.`}
+                : v03?.[id]?.source === "v0.3" && v03[id]!.drives
+                  ? `pack v0.2 has only ${clips.join(", ") || "nothing"} for this character, so the isometric office uses pack v0.3 (rigged animation, ${Object.keys(v03[id]!.clips).length} clips); see the clip registry.`
+                  : clips.length
+                    ? `only ${clips.join(", ")} in the pack; the office keeps v0.1, and walking shows a still marked "frames missing".`
+                    : `not in the pack; the office keeps v0.1.`}
             </li>
           );
         })}

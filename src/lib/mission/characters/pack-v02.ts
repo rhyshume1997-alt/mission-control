@@ -75,10 +75,15 @@ export function usesPack(m: PackManifest | null, id: CharacterId): boolean {
 /**
  * Where the hands are in each pack character's typing frames (`type_NE`), in frame pixels: the rightmost solid
  * column (alpha 128 or more) and the mean row of its solid pixels, as the median over the clip's frames. Measured from
- * the atlases; pack-v02.test.ts measures them again so they cannot drift from the art. The north-west clips are
- * these frames mirrored.
+ * the atlases (pack v0.2 for Ozo and Claude, v0.3 for the others); pack-v02.test.ts measures them again so they cannot
+ * drift from the art. The north-west clips are these frames mirrored.
  */
-export const PACK_REACH: Partial<Record<CharacterId, [number, number]>> = { ozo: [210, 167], claude: [201, 163] };
+export const PACK_REACH: Partial<Record<CharacterId, [number, number]>> = {
+  ozo: [210, 167], claude: [201, 163],
+  // Pack v0.3 (rigged). Grok has none: his rightmost solid pixels are his headset, not a hand, so he sits at his
+  // station without being moved towards the desk.
+  chatgpt: [201, 164], gemini: [189, 151], qwen: [229, 162], meta: [214, 165], sys: [225, 180],
+};
 /** The office's desk top, in tiles above the floor (the placeholder desks in office-iso.tsx). */
 export const DESK_TOP = 0.78;
 
@@ -127,12 +132,17 @@ export type MotionInput = {
   /** Not drawn from the pack at all now (on the sofa without sofa clips, absent, disconnected): any transition is dropped at once. */
   elsewhere: boolean;
   reducedMotion: boolean;
-  /** Seated and dozing (simulated idle life): `sleep_*` if the character has it, otherwise `seated_*`. */
+  /**
+   * Seated and dozing (simulated idle life): `sleep_*` for the seat's view if the character has it, otherwise
+   * `seated_*`. A front-facing `sleep` (pack v0.3) is not used at a rear-facing seat: it would turn its back on the desk.
+   */
   dozing?: boolean;
   /** A reaction to a real finished or failed run, once per key: `celebrate_*` or `frustrated_*` if the character has it. */
   react?: { action: "celebrate" | "frustrated"; key: string } | null;
   /** A standing action with its own clip if the character has one (`inspect` for Sys, `drink`); otherwise it stands. */
   action?: string | null;
+  /** A walk with its own clips if the character has them (`patrol` for Sys on his round); otherwise `walk_*`. */
+  walkAs?: string | null;
 };
 
 /** What a clip resolves to: the clip itself, a static stand-in for a missing one, or nothing in the pack. */
@@ -174,12 +184,14 @@ function motionFor(prev: Motion | null, i: MotionInput, clips: Record<string, Pa
   if (i.elsewhere) return null;
   const start = (kind: MotionKind, name: string): Motion => (prev && prev.kind === kind && prev.clip === name ? prev : { kind, clip: name, startedAt: i.now });
   const dir = toPackDirection(i.heading);
+  // An action's clip for this direction, or its one front-facing clip if that is all the pack has (pack v0.3).
+  const named = (action: string): string | null => (clips[`${action}_${dir}`] ? `${action}_${dir}` : clips[action] ? action : null);
   if (i.reducedMotion) {
     // Still frames only, and no transitions.
     return i.atDesk && !i.moving ? start("seated", `seated_${i.desk}`) : start("stand", `stand_${dir}`);
   }
   // Walking cancels everything else at once.
-  if (i.moving) return start("walk", `walk_${dir}`);
+  if (i.moving) return start("walk", i.walkAs && clips[`${i.walkAs}_${dir}`] ? `${i.walkAs}_${dir}` : `walk_${dir}`);
   const done = (m: Motion) => { const c = clips[m.clip]; return !c || i.now - m.startedAt >= total(c); };
   if (i.atDesk) {
     if (prev?.kind === "sit" && !done(prev)) return prev;
@@ -190,17 +202,19 @@ function motionFor(prev: Motion | null, i: MotionInput, clips: Record<string, Pa
   }
   // Not at the seat and not moving: stand up once if just seated there, then stand.
   if (prev && (prev.kind === "seated" || prev.kind === "type" || prev.kind === "sit")) {
-    return start("standup", `standup_${prev.clip.slice(-2)}`);
+    const seat = prev.clip.slice(-2);
+    return start("standup", `standup_${(packDirections as readonly string[]).includes(seat) ? seat : i.desk}`);
   }
   if (prev?.kind === "standup" && !done(prev)) return prev;
   // A reaction to a real event: its clip once, then standing; without the clip, nothing from the pack (the office
   // shows the character's existing v0.1 reaction instead).
   if (i.react && prev?.played !== i.react.key) {
-    const name = `${i.react.action}_${dir}`;
-    if (prev?.kind === "react" && prev.clip === name) return done(prev) ? { kind: "stand", clip: `stand_${dir}`, startedAt: i.now, played: i.react.key } : prev;
-    return clips[name] ? { kind: "react", clip: name, startedAt: i.now, played: prev?.played } : null;
+    if (prev?.kind === "react" && (prev.clip === `${i.react.action}_${dir}` || prev.clip === i.react.action)) return done(prev) ? { kind: "stand", clip: `stand_${dir}`, startedAt: i.now, played: i.react.key } : prev;
+    const name = named(i.react.action);
+    return name ? { kind: "react", clip: name, startedAt: i.now, played: prev?.played } : null;
   }
-  if (i.action && clips[`${i.action}_${dir}`]) return start("act", `${i.action}_${dir}`);
+  const act = i.action ? named(i.action) : null;
+  if (act) return start("act", act);
   return start("stand", `stand_${dir}`);
 }
 
