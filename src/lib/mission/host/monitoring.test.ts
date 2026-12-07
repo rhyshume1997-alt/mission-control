@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { createMissionHost } from "./router.ts";
 import { KEEP_PER_COLLECTOR, ingestMonitoring } from "./monitoring-store.ts";
+import { normalizeTelemetry } from "./telemetry.ts";
 
 const T0 = Date.UTC(2026, 11, 7, 9);
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -117,6 +118,81 @@ it("history is bounded per collector but the newest successful reading is always
     assert.equal(rows.ok, 1);
     s.clock.t = T0 + (KEEP_PER_COLLECTOR + 5) * 1000;
     assert.equal((await s.office()).lastSuccessfulAt, T0);
+  } finally {
+    s.done();
+  }
+});
+
+// Release 2 acceptance checks (review, 7 December 2026): compatibility, failure isolation, freshness, collector restart.
+it("compatibility: an older collector without monitoring is unaffected, and an older server ignores the new field", async () => {
+  const s = await setup();
+  try {
+    const lenovo = await s.enrol("ubuntu");
+    const legacy = { hostname: "lenovo", cpu: { percent: 4, tempC: null }, memory: { usedBytes: 1, totalBytes: 2 }, errors: [] };
+    const res = await lenovo.post(legacy);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.equal(body.stored, true);
+    assert.equal("monitoring" in body, false, "no monitoring answer for a collector that sent none");
+    assert.equal((await s.office()).presence, "not_connected");
+    // The released server (ebf991b) stores telemetry through this same normalizeTelemetry, unchanged on this branch:
+    // it keeps only the fields it knows, so a new collector's monitoring field changes nothing there.
+    const withMonitoring = { ...legacy, monitoring: kumaReport(s.clock.t, [{ id: 1, name: "A", state: "online" }]) };
+    assert.deepEqual(normalizeTelemetry(withMonitoring), normalizeTelemetry(legacy));
+  } finally {
+    s.done();
+  }
+});
+
+it("failure isolation: a monitoring write that fails never loses the core telemetry in the same request", async () => {
+  const s = await setup();
+  try {
+    const lenovo = await s.enrol("ubuntu");
+    s.host.db.exec("create trigger fail_monitoring before insert on monitoring_observations begin select raise(abort, 'disk full'); end;");
+    const res = await lenovo.post({ hostname: "lenovo-isolated", cpu: { percent: 4 }, monitoring: kumaReport(s.clock.t, [{ id: 1, name: "A", state: "online" }]) });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as any;
+    assert.equal(body.stored, true, "core telemetry stored");
+    assert.deepEqual(body.monitoring, { stored: false, error: "storage" });
+    const fleet = (await (await s.call("fleet")).json()) as { collectors: { payload: { hostname: string } }[] };
+    assert.equal(fleet.collectors[0]?.payload.hostname, "lenovo-isolated");
+    assert.equal((await s.office()).presence, "not_connected", "nothing half-written is shown");
+  } finally {
+    s.done();
+  }
+});
+
+it("freshness: an old observation sent again is not current, whatever time it arrives", async () => {
+  const s = await setup();
+  try {
+    const lenovo = await s.enrol("ubuntu");
+    const old = kumaReport(s.clock.t - 10 * 60_000, [{ id: 1, name: "Mission Control", state: "online" }]);
+    await lenovo.post({ cpu: { percent: 1 }, monitoring: old });
+    const view = await s.office();
+    assert.equal(view.status, "unavailable");
+    assert.match(view.reason, /no report from the Lenovo for over 3 minutes/);
+    assert.equal(view.counts, null, "no figures from an old observation");
+  } finally {
+    s.done();
+  }
+});
+
+it("collector restart: stale stays stale, and a silent collector is never shown as healthy", async () => {
+  const s = await setup();
+  try {
+    const lenovo = await s.enrol("ubuntu");
+    const staleRow = { id: 1, name: "Jellyfin", state: "stale", lastBeatAt: iso(s.clock.t - 15 * 60_000), lastOnlineAt: iso(s.clock.t - 15 * 60_000), uptime24: null };
+    const report = (at: number) => ({ ...kumaReport(at, []), monitors: [staleRow], counts: { ...kumaReport(at, []).counts, stale: 1 } });
+    await lenovo.post({ cpu: { percent: 1 }, monitoring: report(s.clock.t) });
+    assert.match((await s.office()).reason, /1 stale/);
+    s.clock.t += 4 * 60_000; // the collector restarts and sends nothing for four minutes
+    assert.equal((await s.office()).status, "unavailable");
+    await lenovo.post({ cpu: { percent: 1 }, monitoring: report(s.clock.t) }); // first report after the restart
+    const view = await s.office();
+    assert.equal(view.status, "current");
+    assert.equal(view.counts.stale, 1);
+    assert.equal(view.counts.online, 0);
+    assert.doesNotMatch(view.reason, /online\./);
   } finally {
     s.done();
   }

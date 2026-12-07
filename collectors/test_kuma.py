@@ -75,6 +75,17 @@ class Classify(unittest.TestCase):
         relaxed = {**SECTION, "staleAfterSec": 900}
         self.assertEqual(kuma.summarise(page((1, "A")), history, NOW, relaxed)["monitors"][0]["state"], "online")
 
+    def test_the_same_old_heartbeat_read_again_later_never_becomes_current(self):
+        # Kuma caches its status page and a paused monitor keeps its last beat, so the same answer can be read again.
+        # Staleness comes from the heartbeat's own time against the clock now, never from when it was fetched.
+        history = beats(m1=[beat(1, 60)])  # online, a minute old at NOW
+        page_ = page((1, "Mission Control"))
+        self.assertEqual(kuma.summarise(page_, history, NOW, SECTION)["monitors"][0]["state"], "online")
+        for later in (601, 3600, 86400):  # the same answer, read again later
+            row = kuma.summarise(page_, history, NOW + later, SECTION)["monitors"][0]
+            self.assertEqual(row["state"], "stale", later)
+            self.assertEqual(row["lastBeatAt"], kuma.iso(NOW - 60), "the heartbeat keeps its own time")
+
     def test_iso_times_from_other_databases_are_read_too(self):
         history = {"heartbeatList": {"1": [{"status": 1, "time": kuma.iso(NOW - 30)}]}, "uptimeList": {}}
         self.assertEqual(kuma.summarise(page((1, "A")), history, NOW, SECTION)["monitors"][0]["state"], "online")
