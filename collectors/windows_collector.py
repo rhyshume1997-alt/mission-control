@@ -516,16 +516,30 @@ def collect_hardware(deadline=None):
     return hardware_envelope(rows, data.get("boot"), time.monotonic() - started, collection.report(), RUN_ID, identities)
 
 
+def observe_security(section: dict) -> dict:
+    """Sys's optional Windows security reading (windows_security.py), unelevated, through the bounded reader above."""
+    import windows_security  # only when the section is on, so an older install without the file still runs
+
+    powershell = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe")
+    return windows_security.observe(section, windows_read, powershell=powershell)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Mission Control Windows collector")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="Print one sample and do not post it")
+    parser.add_argument("--security-dry-run", action="store_true",
+                        help="Print one Windows security reading and do not post it (needs no collector.json)")
     args = parser.parse_args()
     if args.dry_run:
         json.dump(collect(), sys.stdout, indent=2)
         sys.stdout.write("\n")
         return 0
-    return run_collector(collect, args.once, collect_hardware)
+    if args.security_dry_run:
+        json.dump(observe_security({"intervalSec": 300}), sys.stdout, indent=2)
+        sys.stdout.write("\n")
+        return 0
+    return run_collector(collect, args.once, collect_hardware, security_observe=observe_security)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ import { providerFamily } from "../agents/review.ts";
 import type { CapabilityEntry, VendorId } from "../agents/capabilities.ts";
 import { characterIds, type CharacterId, type CharacterState } from "./manifest.ts";
 import type { SysMonitoringView } from "../sys/monitoring.ts";
+import type { SysWindowsSecurityView } from "../sys/windows-security.ts";
 
 /**
  * The office's state machine. A pure function from the host's own records to what each character is doing. Nothing here
@@ -27,6 +28,8 @@ export type OfficeSnapshot = {
   inferenceBusy: boolean;
   /** Sys's Uptime Kuma view, computed by the host from collector reports. Absent on older hosts. */
   monitoring?: SysMonitoringView | null;
+  /** Sys's desktop security reading (Defender, firewall, event counts). Absent on older hosts. */
+  windowsSecurity?: SysWindowsSecurityView | null;
 };
 
 /** live: working now. available: can work, nothing running. disconnected: has a channel that is down. not_connected: no authorised channel. */
@@ -61,11 +64,12 @@ function channelPresence(id: CharacterId, s: OfficeSnapshot): { presence: Exclud
     if (s.ozo.admission) return { presence: "disconnected", reason: `Ozo is paused: ${s.ozo.admission.replaceAll("_", " ")}.` };
     return { presence: "available", reason: "Ready. Read-only." };
   }
-  // Sys reports only from verified monitoring; until a source is connected he has nothing true to say.
+  // Sys reports only from verified sources; until one is connected he has nothing true to say. He is available while
+  // any connected source is current, and each connected source speaks for itself, so an unavailable one is never hidden.
   if (id === "sys") {
-    const m = s.monitoring;
-    if (!m) return { presence: "not_connected", reason: "No verified monitoring source is connected yet, so Sys reports nothing." };
-    return { presence: m.presence, reason: m.reason };
+    const sources = [s.monitoring, s.windowsSecurity].filter((v) => !!v && v.status !== "not_connected") as (SysMonitoringView | SysWindowsSecurityView)[];
+    if (!sources.length) return { presence: "not_connected", reason: "No verified monitoring source is connected yet, so Sys reports nothing." };
+    return { presence: sources.some((v) => v.presence === "available") ? "available" : "disconnected", reason: sources.map((v) => v.reason).join(" ") };
   }
   const vendor = vendorOf[id];
   if (!vendor) return { presence: "not_connected", reason: "No authorised integration." };

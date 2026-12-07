@@ -21,6 +21,7 @@ import { openDatabase, restoreData, writeBackupFile } from "./db.ts";
 import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
+import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -357,6 +358,7 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
         ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
         monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
+        windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
@@ -812,10 +814,18 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ? ingestMonitoring(ctx.db, collector.id, body.monitoring, now)
       : { stored: false, error: "not_accepted" };
   }
+  // Sys's Windows security reading likewise: its own savepoint, only from a Windows collector, never from a preview.
+  let windowsSecurity: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "windowsSecurity")) {
+    windowsSecurity = collector.platform === "windows" && !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestWindowsSecurity(ctx.db, collector.id, body.windowsSecurity, now)
+      : { stored: false, error: "not_accepted" };
+  }
   return json({
     ok: true,
     stored: Boolean(normalized),
     ...(monitoring && { monitoring }),
+    ...(windowsSecurity && { windowsSecurity }),
     ...(hardware && { hardware: hardware.duplicate ? { stored: false, duplicate: true } : hardware.error ? { stored: false, error: hardware.error } : { stored: true } }),
     ...(normalized && { errors: normalized.errors }),
   });

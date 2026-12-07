@@ -90,7 +90,7 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 
 | Item | Status | Notes |
 |---|---|---|
-| Collectors: Defender, Event Logs, Windows Firewall, network | Planned | Audit the existing Windows collector first. Read-only. |
+| Collectors: Defender, Event Logs, Windows Firewall, network | Defender, Firewall and Event Logs built on `claude/sys-windows-sources`, not yet demonstrated; network planned | Read-only, no admin. See [SYS-WINDOWS-SOURCES.md](SYS-WINDOWS-SOURCES.md). |
 | Sysmon, AdGuard and Uptime Kuma events | Blocked (installs) | Not installed; installs need approval. |
 | Deterministic rules, incident history, daily briefing | Planned | Never implies "secure" from an absence of alerts. |
 | Agent audit events (refused actions) as a source | In progress | See section 1. |

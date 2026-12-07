@@ -7,6 +7,7 @@ import { characterForRoute, usageFor, type CharacterStatus, type OfficeSnapshot 
 import { CharacterSprite } from "./sprite";
 import { CharacterActions } from "./office-actions";
 import { SysMonitoring } from "./office-sys-monitoring";
+import { SysWindowsSecurity } from "./office-sys-windows-security";
 
 const vendorOf: Partial<Record<CharacterId, string>> = { claude: "claude", chatgpt: "chatgpt", gemini: "gemini", qwen: "qwen", meta: "meta" };
 export const presenceText = { live: "Live", available: "Available", disconnected: "Disconnected", not_connected: "Not connected" } as const;
@@ -72,6 +73,7 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
         </section>
 
         {status.id === "sys" && <SysMonitoring view={snapshot?.monitoring} />}
+        {status.id === "sys" && <SysWindowsSecurity view={snapshot?.windowsSecurity} />}
 
         <CharacterActions manifest={manifest} status={status} />
 

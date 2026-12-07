@@ -115,3 +115,17 @@ it("Sys follows the host's monitoring view: at his desk only while the reading i
   // An older host sends no monitoring field: Sys stays not connected.
   assert.equal(by(snap({ monitoring: undefined })).sys.presence, "not_connected");
 });
+
+it("Sys is available while either source is current, and an unavailable source is still said", () => {
+  const security = { source: "windows-security" as const, device: "desktop", status: "current" as const, presence: "available" as const, reason: "Desktop security: 1 thing to look at. 1 part not read.", lastReportAt: NOW, lastSuccessfulAt: NOW, reading: null, attention: [], notRead: [] };
+  let s = by(snap({ windowsSecurity: security }));
+  assert.equal(s.sys.presence, "available");
+  assert.equal(s.sys.reason, security.reason);
+  const kumaDown = { source: "uptime-kuma" as const, status: "unavailable" as const, presence: "disconnected" as const, reason: "Monitoring unavailable: Kuma did not answer.", statusPage: "homelab", lastReportAt: NOW, lastSuccessfulAt: null, counts: null, monitors: [], truncated: false };
+  s = by(snap({ monitoring: kumaDown, windowsSecurity: security }));
+  assert.equal(s.sys.presence, "available");
+  assert.equal(s.sys.reason, `${kumaDown.reason} ${security.reason}`);
+  s = by(snap({ monitoring: kumaDown, windowsSecurity: { ...security, status: "unavailable", presence: "disconnected", reason: "Desktop security reading unavailable: no recent reading from the desktop." } }));
+  assert.equal(s.sys.presence, "disconnected");
+  assert.equal(by(snap({ windowsSecurity: { ...security, status: "not_connected", presence: "not_connected" } })).sys.presence, "not_connected");
+});
