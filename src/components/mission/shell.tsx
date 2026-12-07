@@ -44,6 +44,7 @@ import { currentEntry, foldedGroups, navEntries, navGroups, phoneBar, type NavEn
 import { ChatList, SearchDialog } from "@/components/mission/workspace/chat-list";
 import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
+import { VoiceDock } from "@/components/mission/voice/voice-dock";
 
 const icons: Record<NavIcon, LucideIcon | typeof OzoMark> = {
   home: Home, chat: MessageSquarePlus, missions: Rocket, execution: TerminalSquare, artefacts: FileText, memory: BookMarked, connections: Cable, office: Building2, approvals: ClipboardCheck, activity: ListTree, notifications: Bell, ozo: OzoMark, agents: Bot,
@@ -167,7 +168,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
     </div>
   );
 
-  if (bare) return <div className="min-h-dvh bg-bg text-fg">{visible ? children : unavailable}</div>;
+  if (bare) return <div className="min-h-dvh bg-bg text-fg">{visible ? children : unavailable}<VoiceDock /></div>;
 
   return (
     <div className="min-h-dvh bg-bg text-fg">
@@ -314,6 +315,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
           </Link>
         </div>
       ) : null}
+      <VoiceDock />
     </div>
   );
 }

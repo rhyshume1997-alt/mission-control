@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { PageIntro, Panel, SourceMark } from "@/components/mission/bits";
 import { useMission } from "@/lib/mission/store";
 import { CommissioningCentre } from "@/components/mission/commissioning-centre";
+import { VoiceSettingsPanel } from "@/components/mission/voice/voice-panel";
 import { downloadBackup, getSync, login, logout, restoreBackup, subscribeSync } from "@/lib/mission/sync-client";
 
 export function SettingsPage() {
@@ -134,6 +135,7 @@ export function SettingsPage() {
             </label>
           </div>
         </Panel>
+        <div className="md:col-span-2"><VoiceSettingsPanel /></div>
         <Panel title="Tablet panel">
           <label className="grid gap-1 text-sm">
             <Label>Dimming</Label>
