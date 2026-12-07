@@ -196,3 +196,16 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Two bugs were found and passed to the project-conversations work:
   - a named-tool command as the first message on "New chat" isn't relayed;
   - "forward that to X" isn't recognised.
+
+## 7 Dec 2026, 23:55: progress updates and morning briefing
+
+- `claude/ozo-briefing` 5672bec, pushed. One templated inbox line per state change, from recorded jobs and hop proposals:
+  - finished;
+  - did not finish;
+  - needs a decision;
+  - hop waiting for approval;
+  - still running after 10 minutes, once only.
+- The morning briefing is generated daily at 07:30 Europe/London (the owner can change the time). It covers what's waiting for the owner, jobs by project, Sys incidents and the Kuma service report. Sources that aren't connected show as unavailable. No model is needed.
+- Migration 0038. test:mission: 846 of 850 pass; the 4 failures are the known Windows ones. Typecheck clean.
+- The browser check of the briefing panel: NOT RUN. It happens when the branches are merged.
+- Updates need the Notifications module switched on, which is now on the home checklist.

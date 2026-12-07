@@ -37,6 +37,11 @@ This is the one list of things only you can do. Everything else carries on witho
 1. **Desktop companion:** when it's ready, run it once. Windows may ask whether to allow it. Then link it to Mission Control with the read-only code that Settings shows.
 2. **Home server installs:** follow `docs/HOMELAB-SUDO-CARD.md`, one service at a time (Umami, SearXNG, Stirling PDF, n8n, then AdGuard last on one test device). Allow about 20 to 30 minutes each.
 
-## 5. The tablet
+## 5. Settings in Mission Control (2 minutes, after the next release is live)
+
+1. Settings, Modules: switch on **Notifications**. Ozo's progress updates and the "morning briefing is ready" message only appear when it's on.
+2. On the Ozo page, check the briefing time. It's 07:30 unless you change it.
+
+## 6. The tablet
 
 1. Open Mission Control's kiosk page on the Samsung tablet, add it to the home screen, and check that the screen stays awake.
