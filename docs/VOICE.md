@@ -42,6 +42,16 @@ Phonon 31M English: GitHub organisation `gradium-ai` (site gradium.ai, repo `xn-
 
 The eight cast voice files, the full list and the casting table are in the voice plan. Moonshine small streaming English (`quantized_26_11_07`, nine files, 224,388,014 bytes) matched the published MD5 for every file; SHA-256 values were recorded locally.
 
+## Tests run (desktop, 7 December 2026, commit 984cd9f)
+
+- `node --test src/lib/mission/voice/*.test.ts src/lib/mission/host/voice-host.test.ts`: 19 tests, 19 pass (adapter contract against the fixture engine and a loopback fixture HTTP server, queue and cache limits, transcription size, format and duration caps, zeroed buffers, no file written, route permissions and same-origin writes, kiosk refusals, genuine-event verifier on reduced tables with the real column names).
+- `node --test` on `host.test.ts`, `release-host.test.ts`, `resilience-host.test.ts`: 25 tests, 24 pass; the one failure is the known Windows-only "deployment safeguards" test.
+- ESLint on the voice files: clean.
+- TypeScript: a narrowed `tsc --noEmit` over the voice files, the router, the settings page and the shell was clean. The full `npm run typecheck` was queued behind other heavy jobs and not run.
+
 ## Not run
 
-See the final report for this branch. In short: no real engine has been executed yet.
+- Any real engine. Executing the downloaded Phonon binary was refused by the tool's permission classifier, so there is no real-engine end to end run, no real RTF or RAM benchmark, no STT latency figures and no audition WAVs. Nothing here is Tested (desktop) against a real engine.
+- The full `npm run typecheck`, `npm test`, a Vite build and any browser test of the dock and the settings panel.
+- The Lenovo overlay (`deploy/voice/`) was never run; the `PTTS_*` variable names and whisper-server flags are unverified.
+- Security alerts are not wired to speech until Sys's incident store is merged. The speaking-animation bus has no subscriber yet. One-device-plays audio ownership is not built (a hidden page does not play).
