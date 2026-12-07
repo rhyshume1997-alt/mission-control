@@ -96,7 +96,9 @@ const name = "jellyfin-jellyfin-1";
 const MC = '{"Web":{"homelab:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8080"}}},"homelab:3443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3001"}}}}}';
 const BOTH = '{"Web":{"homelab:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8080"}}},"homelab:3443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3001"}}},"homelab:8920":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8096"}}}}}';
 const NO_KUMA = '{"Web":{"homelab:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8080"}}},"homelab:8920":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8096"}}}}}';
-const POSTURE = "net=jellyfin_jellyfin privileged=false drop=ALL add= opts=no-new-privileges:true";
+const POSTURE = "privileged=false drop=ALL add= opts=no-new-privileges:true";
+const NETS = "jellyfin_jellyfin|jellyfin_jellyfin ";
+const MOUNT_SET = "volume:/config volume:/cache bind:/media ";
 const D = "$";
 const stubs = {
   id: String.raw`echo "$SC_UID"`,
@@ -106,19 +108,26 @@ const stubs = {
   docker: String.raw`case "$*" in
   "compose version") exit 0;;
   *" up -d"*) touch "$SC_DIR/up"; echo "render-gid=${D}{JELLYFIN_RENDER_GID:-none} media=$JELLYFIN_MEDIA_DIR volume=$JELLYFIN_CONFIG_VOLUME" >> "$SC_DIR/calls.log";;
-  *" down"*|"stop "*) rm -f "$SC_DIR/up";;
+  *" down"*) if [ "$SC_DOWN_FAILS" = 1 ]; then exit 1; fi; rm -f "$SC_DIR/up"; touch "$SC_DIR/removed";;
+  "stop "*) rm -f "$SC_DIR/up";;
+  "info"*) echo "${D}{SC_DOCKER_ROOT:-/var/lib/docker}";;
   "volume inspect"*Labels*) echo "${D}{SC_PROJECT:-<no value>}";;
   "volume inspect"*) case " ${D}{SC_VOLUMES:-jellyfin_jellyfin-config} " in *" $3 "*) exit 0;; *) exit 1;; esac;;
   "run "*) [ "$SC_HAS_DB" != 0 ];;
   *"volume="*) printf '%s\n' ${name} $SC_VOLUME_USERS;;
-  "network inspect"*) echo "${D}{SC_MEMBERS:-${name} }";;
+  "ps -a --filter network="*) printf '%s
+' ${D}{SC_MEMBERS:-${name}};;
+  "ps -q"*) if [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
   *'"/config"'*) if [ -f "$SC_DIR/up" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/up" ] && [ -n "$JELLYFIN_CONFIG_VOLUME" ]; then echo "$JELLYFIN_CONFIG_VOLUME"; else echo "${D}{SC_IN_USE:-jellyfin_jellyfin-config}"; fi;;
   *'"/media"'*) echo "${D}{SC_MEDIA_SRC:-$JELLYFIN_MEDIA_DIR}|${D}{SC_MEDIA_RW:-false}";;
   *" logs"*) echo "(logs)";;
-  "ps -a"*) if [ "$SC_EXISTED" = 1 ] || [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
+  "ps -a"*) if [ "$SC_PS_FAIL" = 1 ]; then exit 1; fi; if { [ "$SC_EXISTED" = 1 ] && [ ! -f "$SC_DIR/removed" ]; } || [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
   *RestartPolicy*) echo "$SC_POLICY";;
   *NetworkSettings.Ports*) echo "$SC_BINDINGS";;
-  *HostConfig.NetworkMode*) echo "$SC_POSTURE";;
+  *NetworkSettings.Networks*) echo "$SC_NETS";;
+  *HostConfig.Privileged*) echo "$SC_POSTURE";;
+  *HostConfig.Devices*) if [ -n "$SC_DEVICES" ]; then echo "$SC_DEVICES"; elif [ -n "$JELLYFIN_RENDER_GID" ]; then echo "/dev/dri/renderD128:/dev/dri/renderD128 "; else echo; fi;;
+  *"{{.Type}}"*) echo "$SC_MOUNT_SET";;
   *Mounts*) echo "/var/lib/docker/volumes/jellyfin_jellyfin-config/_data /var/lib/docker/volumes/jellyfin_jellyfin-cache/_data $JELLYFIN_MEDIA_DIR $SC_EXTRA_MOUNT";;
   "image inspect"*) echo "jellyfin/jellyfin@$SC_DIGEST";;
   *"{{.Image}}"*) echo sha256:0123;;
@@ -163,7 +172,9 @@ function runInstall(args, s = {}) {
     SC_EXTRA_MOUNT: s.socket ? "/var/run/docker.sock" : "", SC_DIGEST: s.digest ?? pinned,
     SC_CONTAINER_UID: String(s.containerUid ?? 1000), SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "200",
     SC_WIZARD: s.wizard ?? "true", SC_BEFORE: s.before ?? MC, SC_AFTER: s.after ?? BOTH,
-    SC_BINDINGS: s.bindings ?? "8096/tcp=127.0.0.1:8096 ", SC_POSTURE: s.posture ?? POSTURE, SC_MEMBERS: s.members ?? "",
+    SC_BINDINGS: s.bindings ?? "8096/tcp=127.0.0.1:8096 ", SC_POSTURE: s.posture ?? POSTURE, SC_MEMBERS: s.members ?? "", SC_NETS: s.nets ?? NETS, SC_MOUNT_SET: s.mountSet ?? MOUNT_SET,
+    SC_DEVICES: s.devices ?? "", SC_DOCKER_ROOT: s.dockerRoot === "inMedia" ? `${media}/docker` : (s.dockerRoot ?? ""), SC_PS_FAIL: s.psFail ? "1" : "0",
+    SC_DOWN_FAILS: s.downFails ? "1" : "0",
     SC_MEDIA_SRC: s.mediaSrc ?? "", SC_MEDIA_RW: s.mediaRw ?? "", SC_MEDIA_WRITABLE: s.mediaWritable ? "1" : "0",
     SC_MEDIA_READABLE: s.mediaReadable === false ? "0" : "1", SC_GPU_OPEN: s.gpuOpen === false ? "0" : "1",
     SC_PROFILES: String(s.profiles ?? 5), SC_STAT: s.gpu ? (s.stat ?? "character special file|993") : "",
@@ -267,12 +278,13 @@ test("install script: anything published or listening beyond loopback stops it, 
     { bindings: "8096/tcp=0.0.0.0:8096 " }, { bindings: "8096/tcp=127.0.0.1:8096 8096/tcp=:::8096 " },
     { bindings: "8096/tcp=127.0.0.1:8096 7359/udp=0.0.0.0:7359 " }, { bindings: "" },
     { listen: "0.0.0.0:8096" }, { listen: "127.0.0.1:8096 [::]:8096" }, { listen: "*:8096" }, { listen: "100.64.0.5:8096" },
-    { posture: POSTURE.replace("net=jellyfin_jellyfin", "net=host") },
+    { nets: "host|host " }, { nets: "jellyfin_jellyfin|jellyfin_jellyfin mission-control_default " }, { nets: "bridge|bridge " },
   ];
   for (const s of exposures) {
     const r = runInstall([], { ...s, existed: true, recordedMedia: true });
     assert.notEqual(r.status, 0, JSON.stringify(s));
-    assert.match(r.out, /so it was stopped and removed \(the volumes are kept\)\. Nothing is exposed/, JSON.stringify(s));
+    assert.match(r.out, /taking Jellyfin down so nothing stays exposed \(the volumes are kept\)/, JSON.stringify(s));
+    assert.match(r.out, /Removed Jellyfin's container and network; the settings and cache volumes are kept/, JSON.stringify(s));
     assert.ok(removed(r), JSON.stringify(s));
     assert.doesNotMatch(r.calls, /down -v|volume rm/);
     assert.equal(r.state, null);
@@ -291,7 +303,10 @@ test("install script: a failed first install removes only what it created; a fai
     [{ writable: false }, /cannot write to its settings/], [{ mediaRw: "true" }, /mounted writable/],
     [{ mediaWritable: true }, /can write to the media folder/], [{ mediaReadable: false }, /cannot read .*chmod o\+rx/],
     [{ mediaSrc: "/srv/other" }, /media folder mounted is '\/srv\/other'/],
-    [{ members: `${name} other-app-1 ` }, /shared with other containers \(jellyfin-jellyfin-1 other-app-1\)/],
+    [{ members: `${name} other-app-1` }, /shared with other containers \(jellyfin-jellyfin-1 other-app-1\)/],
+    [{ posture: POSTURE.replace("no-new-privileges:true", "no-new-privileges:false") }, /no-new-privileges is not set/],
+    [{ mountSet: MOUNT_SET + "bind:/run " }, /mounts other than its settings, cache and media/],
+    [{ devices: "/dev/dri/card0:/dev/dri/card0 " }, /has devices '\/dev\/dri\/card0/],
     [{ posture: POSTURE.replace("privileged=false", "privileged=true") }, /runs privileged/],
     [{ posture: POSTURE.replace("drop=ALL", "drop=") }, /not every capability is dropped/],
     [{ posture: POSTURE.replace("add=", "add=NET_ADMIN") }, /capabilities added/],
@@ -362,7 +377,7 @@ test("install script: --serve publishes to the tailnet only on 8920 and keeps Mi
   assert.match(ok.out, /existing addresses kept/);
   const lost = runInstall(["--serve"], { after: NO_KUMA });
   assert.notEqual(lost.status, 0);
-  assert.match(lost.out, /existing Tailscale Serve address \("Proxy":"http:\/\/127\.0\.0\.1:3001"\) is missing/);
+  assert.match(lost.out, /existing Tailscale Serve entry \(("\/":\{"Proxy":"http:\/\/127\.0\.0\.1:3001"|"homelab:3443":\{"Handlers")\) is missing/);
   assert.match(lost.out, /The setup before is saved in .*tailscale-serve-before-.*\.json/);
 });
 
@@ -446,4 +461,90 @@ test("install script: records the verified volume, and moves onto a restored cop
     assert.ok(!started(r), JSON.stringify(s));
     assert.equal(r.state, null, "nothing recorded on a refusal");
   }
+});
+
+test("install script (review fixes): --admin-account-exists never overrides Jellyfin saying the wizard is open", bashOpts, () => {
+  const r = runInstall(["--serve", "--admin-account-exists"], { wizard: "false" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /finish the setup wizard first/);
+  assert.doesNotMatch(r.calls, /serve --bg/);
+});
+
+test("install script (review fixes): too many options, or Docker not answering, change nothing", bashOpts, () => {
+  const extra = runInstall(["--serve", "--admin-account-exists", "--now"]);
+  assert.notEqual(extra.status, 0);
+  assert.match(extra.out, /too many options/);
+  assert.doesNotMatch(extra.calls, /docker/);
+  const noDocker = runInstall([], { psFail: true, existed: true, recordedMedia: true });
+  assert.notEqual(noDocker.status, 0);
+  assert.match(noDocker.out, /Docker did not answer \(docker ps failed\); nothing was changed/);
+  assert.ok(!started(noDocker));
+  assert.ok(!removed(noDocker), "an install that may exist is never taken for a new one");
+});
+
+test("install script (review fixes): --stop works whatever the record says, and names the volume actually in use", bashOpts, () => {
+  for (const recorded of ["jellyfin_jellyfin-config", "../etc", "jellyfin_jellyfin-restored"]) {
+    const r = runInstall(["--stop"], { existed: true, recorded, inUse: "jellyfin_jellyfin-moved" });
+    assert.equal(r.status, 0, `${recorded}: ${r.out}`);
+    assert.match(r.calls, /docker stop jellyfin-jellyfin-1/);
+    assert.match(r.out, /MC_DATA_VOLUME=jellyfin_jellyfin-moved deploy\/volume-backup\.sh/);
+  }
+});
+
+test("install script (review fixes): media folders that are hidden, or hold Docker's data, are refused", bashOpts, () => {
+  const exists = (p) => spawnSync("bash", ["-c", '[ -d "$1" ]', "_", p]).status === 0; // Git Bash has no /var/log
+  const system = ["/var/log", "/var/tmp", "/snap", "/usr/share"].filter(exists).map((m) => [{ media: m }, /a system folder/]);
+  assert.ok(system.length > 0, "at least one system folder to try");
+  for (const [s, message] of [...system, [{ dockerRoot: "inMedia" }, /Docker's data or this script's records/]]) {
+    const r = runInstall([], s);
+    assert.notEqual(r.status, 0, JSON.stringify(s));
+    assert.match(r.out, message, JSON.stringify(s));
+    assert.ok(!started(r), JSON.stringify(s));
+  }
+  const tmp = mkdtempSync(join(tmpdir(), "jellyfin-hidden-"));
+  try {
+    mkdirSync(join(tmp, ".ssh"));
+    const r = runInstall([], { media: posix(join(tmp, ".ssh")) });
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /a hidden folder/);
+    assert.ok(!started(r));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("install script (review fixes): a container that cannot be removed is stopped, and the script says so", bashOpts, () => {
+  const r = runInstall([], { http: "000", downFails: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /Could not remove Jellyfin's container, so it was stopped instead/);
+  assert.doesNotMatch(r.out, /Removed Jellyfin's container/);
+  assert.match(r.calls, /docker stop jellyfin-jellyfin-1/);
+});
+
+test("install script (review fixes): Funnel already on is refused before publishing, and withdraws an existing address", bashOpts, () => {
+  const funnel = (j) => j.replace('{"Web"', '{"AllowFunnel":{"homelab:443":true},"Web"');
+  const fresh = runInstall(["--serve"], { before: funnel(MC) });
+  assert.notEqual(fresh.status, 0);
+  assert.match(fresh.out, /Funnel is on for this machine, so Jellyfin is not published/);
+  assert.doesNotMatch(fresh.calls, /serve --bg|--https=8920 off/);
+  const already = runInstall(["--serve"], { before: funnel(BOTH) });
+  assert.notEqual(already.status, 0, "already published is not a pass while Funnel is on");
+  assert.match(already.calls, /tailscale serve --https=8920 off/);
+  assert.doesNotMatch(already.out, /Already published/);
+});
+
+test("install script (review fixes): a lost raw TCP forward, path or address is caught, not only a lost proxy", bashOpts, () => {
+  const tcp = '{"TCP":{"443":{"HTTPS":true},"2222":{"TCPForward":"127.0.0.1:22"}},' + MC.slice(1);
+  const tcpAfter = '{"TCP":{"443":{"HTTPS":true}},' + BOTH.slice(1);
+  const lostTcp = runInstall(["--serve"], { before: tcp, after: tcpAfter });
+  assert.notEqual(lostTcp.status, 0);
+  assert.match(lostTcp.out, /existing Tailscale Serve entry \("2222":\{"TCPForward"\) is missing/);
+  // Kuma's address gone, though its target is still proxied from a different address: the host:port is missed.
+  const moved = BOTH.replace('"homelab:3443"', '"homelab:4443"');
+  const lostAddress = runInstall(["--serve"], { after: moved });
+  assert.notEqual(lostAddress.status, 0);
+  assert.match(lostAddress.out, /existing Tailscale Serve entry \("homelab:3443":\{"Handlers"\) is missing/);
+  const notAdded = runInstall(["--serve"], { after: MC });
+  assert.notEqual(notAdded.status, 0);
+  assert.match(notAdded.out, /Jellyfin's address on port 8920 is not in Tailscale Serve after publishing/);
 });
