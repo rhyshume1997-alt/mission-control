@@ -1,0 +1,39 @@
+# SearXNG settings for the homelab: one private user, reached only through Tailscale. install.sh fills in the two
+# __PLACEHOLDERS__ and writes the result to /etc/homelab-searxng/settings.yml (readable by SearXNG's user only). Everything
+# not named here keeps SearXNG's own default (use_default_settings).
+use_default_settings: true
+
+general:
+  instance_name: "Private search"
+  # No statistics page and no open-metrics endpoint.
+  enable_metrics: false
+  debug: false
+
+search:
+  # Typing in the box does not send each keystroke to a search engine's autocomplete.
+  autocomplete: ""
+  safe_search: 0
+  # Web pages only. The JSON format is off: switching it on (so a program can query this instance) is a separate,
+  # reviewed change, because anything that can reach the port could then pull results through your connection.
+  formats:
+    - html
+
+server:
+  secret_key: "__SECRET_KEY__"
+  base_url: "__BASE_URL__"
+  # Private, single user: the limiter (bot protection that needs a Valkey/Redis cache and a trusted proxy header) is
+  # off, which is why no cache container is run. The port is loopback only, and the tailnet is the gate.
+  limiter: false
+  # Features designed for a public instance (stats, public tracking of engines, the public-instance banners) stay off.
+  public_instance: false
+  # Images are fetched by the server, so your browser never contacts the image hosts directly.
+  image_proxy: true
+  method: "GET"
+
+# Nothing that talks to a cache: no Valkey.
+valkey:
+  url: false
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 10.0
