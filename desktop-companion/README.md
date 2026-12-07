@@ -225,8 +225,9 @@ Test-only switches: `--demo`, `--exit-after <s>`, `--hide-after <s>`, `--report 
 Anything not listed here was not run. All on the owner's PC (Windows 11 Home 10.0.26300, two 3840×2160 monitors at
 150%, .NET Framework 4.8 csc), 7 December 2026.
 
-**Unit tests**: `powershell -ExecutionPolicy Bypass -File .	est.ps1` at 467b36b: 84 tests, 21,388 assertions passed,
-0 failed, in 8 seconds (at 6574a09: 84 tests, 21,382 assertions, twice). The interactive client's tests run against a local fixture server on 127.0.0.1 whose replies
+**Unit tests**: `powershell -ExecutionPolicy Bypass -File .\test.ps1` at 467b36b: 84 tests, 21,388 assertions passed,
+0 failed, in 8 seconds (at 6574a09, twice: 84 tests, 21,382 assertions, 0 failed). The interactive client's tests run
+against a local fixture server on 127.0.0.1 whose replies
 are FIXTURES shaped like `docs/COMPANION-API.md`: credential shape, untrusted text, parsing, the host id check, the
 decision body (exactly `{grant, version}`, `x-mc-request`, no `Origin`), a 409 leading to a fresh list with nothing
 resent, 401 stopping and 429 waiting with no requests, conversations, the NDJSON stream (split lines and a split
