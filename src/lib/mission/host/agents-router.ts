@@ -25,7 +25,8 @@ import { accessNote, executorIds, jobProfiles, subscriptionExecutors, gpuExecuto
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
-import { reviewPrompt } from "../agents/review.ts";
+import { reviewPrompt, revisionPrompt } from "../agents/review.ts";
+import { approvalDigest } from "../workspace/plan.ts";
 import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
@@ -856,6 +857,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,80}$/).refine((b) => !b.includes("..") && !b.startsWith("/") && !b.startsWith("-")).optional(),
     /** Read-only unless the owner asked for development, which also needs a repository (so it runs in its own worktree). */
     profile: z.enum(jobProfiles).optional(),
+    /** For a part of an approved plan: the digest of what the owner approved (`approvalDigest`), checked at every claim. */
+    approval: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   }).refine((p) => p.profile !== "develop" || p.repo !== undefined, "development needs a repository");
 
   /** True when a job asks for development while the host has it switched off. Checked at creation and again at claim. */
@@ -895,6 +898,40 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     return { prompt, messages };
   }
 
+  /**
+   * The texts a delegated part's steps receive: the author's in full, and the reviewer's and the reviser's as templates with
+   * marked slots for what a run adds. Built exactly as `delegate`, `spawnStep` and the review chain build them.
+   */
+  function briefsFrom(template: NonNullable<ReturnType<typeof templateById.get>>, input: { title: string; brief: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } {
+    const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), profile: input.profile });
+    const author = workerPrompt(template, { title: input.title, input: input.brief, params }).prompt.slice(0, workerLimits.promptChars);
+    const reviewProfile = input.profile === "research" ? "research" : "read_only";
+    const review = reviewPrompt({ brief: input.brief, work: "[SLOT: the work under review, quoted as data, exactly as the tool returned it]", round: 1 });
+    const reviewInput = input.profile === "research" || input.profile === "read_only"
+      ? `${review}\n\nThe author worked under these rules: ${accessNote(input.profile)}\nDo not count anything those rules did not allow (such as saving a file) as a fault in the work.`
+      : review;
+    const reviewer = workerPrompt(template, { title: `Review work: ${input.title}`.slice(0, 120), input: untrustedText(reviewInput, agentLimits.inputChars), params: { ...params, profile: reviewProfile } }).prompt.slice(0, workerLimits.promptChars);
+    const revisionInput = revisionPrompt({ brief: input.brief, previous: "[SLOT: the previous work, quoted as data]", findings: [{ severity: "major", summary: "[SLOT: each finding from the independent reviewer, quoted as data]" }], round: 1 });
+    const revision = workerPrompt(template, { title: `Revision 1: ${input.title}`.slice(0, 120), input: untrustedText(revisionInput, agentLimits.inputChars), params }).prompt.slice(0, workerLimits.promptChars);
+    return { author, reviewer, revision };
+  }
+
+  /** Refuses a step of an approved part if what it would receive, or where it would go, differs from the approval. */
+  function checkApproval(t: TaskRow, approval: string): void {
+    const chain = reviews.forTask(t.id);
+    const root = chain ? store.task(chain.rootTaskId) : t;
+    const author = root ? executorOf(root.route.providerId) : null;
+    const reviewer = chain?.reviewerRoute ? executorOf(chain.reviewerRoute.providerId) : null;
+    const agent = root ? store.agents().find((a) => a.id === root.agentId) : undefined;
+    const template = agent ? templateById.get(agent.templateId) : undefined;
+    if (!root || !author || !reviewer || !template) throw new Error("the approved plan part this step belongs to could not be found");
+    const p = workerParams.parse(root.params);
+    const profile = p.profile ?? "read_only";
+    const briefs = briefsFrom(template, { title: root.title, brief: root.input, project: p.project ?? "general", repo: p.repo ?? null, profile });
+    const now = approvalDigest({ agentId: root.agentId, project: p.project ?? "general", repo: p.repo ?? null, profile, author, reviewer, briefs });
+    if (now !== approval) throw new Error("what this step would receive changed after the owner approved the plan, so it was not sent");
+  }
+
   function jobFor(t: TaskRow): QueueJob {
     const executor = executorOf(t.route.providerId)!;
     const agent = store.agents().find((a) => a.id === t.agentId)!;
@@ -912,6 +949,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       prompt = said.content;
     } else ({ prompt, messages } = workerPrompt(template, t));
     const params = conversation === null ? workerParams.parse(t.params) : {};
+    if (conversation === null && "approval" in params && params.approval) checkApproval(t, params.approval);
     return {
       taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
       prompt: prompt.slice(0, workerLimits.promptChars),
@@ -992,11 +1030,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
-    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number }): { rootTaskId: string; reviewId: string } {
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
-      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile });
+      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile, ...(input.approval ? { approval: input.approval } : {}) });
       return store.transaction(() => {
         // Sized by the task (tool, access, repository, brief, measured history), not one fixed figure for every step.
         const sized = sizeStep(`worker-${input.author}`, "author", params, input.objective.length);
@@ -1010,24 +1048,15 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     /**
      * The exact text each desktop tool would receive for a delegated step, built the way `delegate` and the review chain
-     * build it: the author's prompt in full, and the reviewer's with a placeholder where the author's work will go. For the
-     * owner to read before approving a plan. Creates nothing.
+     * build it: the author's prompt in full, and the reviewer's and the reviser's with marked slots for what a run adds. For
+     * the owner to read before approving a plan. Creates nothing.
      */
-    previewBriefs(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string } | null {
+    previewBriefs(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
       const agent = store.agents().find((a) => a.id === input.agentId);
       const template = agent ? templateById.get(agent.templateId) : undefined;
       if (!template) return null;
-      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), profile: input.profile });
       const title = untrustedText(input.objective.replace(/\s+/g, " ").slice(0, 100)).slice(0, agentLimits.titleChars);
-      const brief = untrustedText(input.objective, agentLimits.inputChars);
-      const author = workerPrompt(template, { title, input: brief, params }).prompt.slice(0, workerLimits.promptChars);
-      const reviewProfile = input.profile === "research" ? "research" : "read_only";
-      const review = reviewPrompt({ brief, work: "[The first tool's work is placed here when it finishes.]", round: 1 });
-      const reviewInput = input.profile === "research" || input.profile === "read_only"
-        ? `${review}\n\nThe author worked under these rules: ${accessNote(input.profile)}\nDo not count anything those rules did not allow (such as saving a file) as a fault in the work.`
-        : review;
-      const reviewer = workerPrompt(template, { title: `Review work: ${title}`.slice(0, 120), input: untrustedText(reviewInput, agentLimits.inputChars), params: { ...params, profile: reviewProfile } }).prompt.slice(0, workerLimits.promptChars);
-      return { author, reviewer };
+      return briefsFrom(template, { title, brief: untrustedText(input.objective, agentLimits.inputChars), project: input.project, repo: input.repo, profile: input.profile });
     },
     /** One delegated chain as recorded: the review state and every step with its task, run and output. Read-only. */
     chain(rootTaskId: string) {
@@ -1041,7 +1070,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         if (!task) return null;
         const run = store.runs(id)[0] ?? null;
         // Measured tokens (the run's reported usage) and the reservation (requested before the run, with how it was sized) stay separate.
-        return { taskId: id, title: task.title, providerId: task.route.providerId, state: task.state, note: task.note, createdAt: task.createdAt, startedAt: task.startedAt, finishedAt: task.finishedAt, output: run?.output ?? null, tokens: run?.tokens ?? null, costBasis: run?.costBasis ?? null, reservedTokens: task.budgetRequest.tokens ?? null, reservationBasis: store.reservationBasis(id) };
+        return { taskId: id, title: task.title, providerId: task.route.providerId, modelId: task.route.modelId, state: task.state, note: task.note, createdAt: task.createdAt, startedAt: task.startedAt, finishedAt: task.finishedAt, output: run?.output ?? null, tokens: run?.tokens ?? null, costBasis: run?.costBasis ?? null, reservedTokens: task.budgetRequest.tokens ?? null, reservationBasis: store.reservationBasis(id) };
       }).filter((s): s is NonNullable<typeof s> => s !== null);
       return { review: { id: review.id, state: review.state, phase: review.phase, revisions: review.revisions, note: review.note, verdict: review.lastVerdict, history: review.history }, steps };
     },

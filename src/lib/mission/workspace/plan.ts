@@ -126,6 +126,17 @@ export function planDigest(p: { steps: Pick<PlanStep, "objective" | "author" | "
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 
+/**
+ * What one approved part binds: the agent and workspace it goes to, its tools and access, and the full text each step
+ * receives. The reviewer's and the reviser's texts are their templates with marked slots for the data a run adds (the
+ * work under review, the reviewer's findings, notes the owner adds while it runs). The host checks it again whenever it
+ * hands a step of that part to a worker, so nothing reaches a tool that differs from what the owner approved.
+ */
+export type ApprovedPart = { agentId: string; project: string; repo: string | null; profile: string; author: string; reviewer: string; briefs: { author: string; reviewer: string; revision: string } };
+export function approvalDigest(a: ApprovedPart): string {
+  return createHash("sha256").update(JSON.stringify([a.agentId, a.project, a.repo, a.profile, a.author, a.reviewer, a.briefs.author, a.briefs.reviewer, a.briefs.revision])).digest("hex");
+}
+
 /** Steps that may start now: waiting, every earlier part they wait for accepted, within the parallel limit. */
 export function readySteps(steps: { idx: number; state: string; after: number[]; outcome: string }[], maxParallel: number): { start: number[]; skip: { idx: number; why: string }[] } {
   const accepted = (o: string) => o === "accepted" || o === "owner_accepted";

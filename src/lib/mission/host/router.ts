@@ -43,7 +43,8 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
-import { refusingTools } from "./workspace-executions.ts";
+import { workerRefusal } from "./workspace-executions.ts";
+import { planStoppedFor } from "./workspace-plans.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
@@ -138,7 +139,10 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
     if (production && config.agentsTicker === true) agents.start();
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
-    workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
+    // A step of a stopped plan counts as cancelled for the worker routes (start, heartbeat, log, checkpoint, result), even
+    // if its chain was created concurrently with the stop.
+    const agentQueue = agents.workerQueue;
+    workerStore = createWorkerStore(db, { queue: { ...agentQueue, cancelled: (taskId, attempt) => agentQueue.cancelled(taskId, attempt) || planStoppedFor(db, taskId) }, clock: config.now });
     workers = createWorkerRouter(workerStore);
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
@@ -170,8 +174,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           online: (workerStore?.list() ?? []).some((w) => w.revokedAt === null && w.online),
           // The owner's per-agent setting: how many delegated steps may run at once (1 unless raised to 2).
           parallel: config.execAgent ? agents.workerSteps(config.execAgent) : 1,
-          // The worker's own admission rule on what it last reported: a tool it would refuse now (memory, GPU, job limit).
-          refusing: refusingTools(workerStore?.list() ?? [], config.now?.() ?? Date.now()),
+          // The worker's own admission rule on what it last reported, for the step's own tool and model (memory, GPU, job limit).
+          refusal: workerRefusal(workerStore?.list() ?? [], config.now?.() ?? Date.now()),
         }),
         holder: (taskId) => {
           const lease = workerStore?.leaseFor(taskId) ?? null;

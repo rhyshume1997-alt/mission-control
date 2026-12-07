@@ -459,7 +459,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
 /** A plan Ozo proposed for this chat, as the server holds it. */
 type AgentPlan = {
   id: string; state: "proposed" | "running" | "finished" | "cancelled" | "discarded"; maxParallel: number; digest: string; notes: string[];
-  steps: { idx: number; objective: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string; briefs?: { author: string; reviewer: string } | null }[];
+  steps: { idx: number; objective: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string; briefs?: { author: string; reviewer: string; revision: string } | null }[];
 };
 const profileLabel: Record<string, string> = { read_only: "read only", research: "research: web, no file changes", develop: "changes on a new branch" };
 const stepState: Record<string, string> = { waiting: "waiting", running: "running", done: "finished", skipped: "not started", stopped: "stopped" };
@@ -489,6 +489,8 @@ function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "di
                 <>
                   <FullText label={`Exactly what ${s.authorLabel} receives`} text={s.briefs.author} />
                   <FullText label={`Exactly what ${s.reviewerLabel} receives to review it (the work goes where marked)`} text={s.briefs.reviewer} />
+                  <FullText label={`What ${s.authorLabel} receives if the reviewer asks for a revision (its previous work and the reviewer's findings go where marked, as data)`} text={s.briefs.revision} />
+                  <p className="text-[11px] text-subtle">Approving covers these texts and where they go. The marked places are filled only with the tools' own output, the reviewer's findings and any note you add while it runs; nothing else is added, and a step whose text or destination changes is not sent.</p>
                 </>
               ) : <FullText label="The brief for this part" text={s.objective} />}
               <p className="text-xs text-muted">{s.authorLabel}, reviewed by {s.reviewerLabel} · {profileLabel[s.profile] ?? s.profile}{s.repo ? ` · ${s.repo}` : ""}{p.state !== "proposed" ? ` · ${stepState[s.state] ?? s.state}${s.outcome && s.state !== "running" ? ` (${s.outcome.replaceAll("_", " ")})` : ""}` : ""}</p>

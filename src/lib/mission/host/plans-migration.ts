@@ -63,11 +63,25 @@ create table ws_plan_steps (
 
 /**
  * A plan part links to at most one execution, and an execution to at most one part. Dispatch claims the part and creates
- * its chain in one transaction; this index is the database's own guarantee behind that.
+ * its chain in one transaction; these triggers are the database's own guarantee behind that for every link made or
+ * changed from now on. Links already in a database are kept exactly as they are, duplicates included: a unique index
+ * would refuse to build over them and stop the host from starting (found in the RC3 review). The index is not unique,
+ * so it only speeds up the lookups the triggers and the plan stop make.
  */
 export const planDispatchMigration = {
   name: "0027_plan_dispatch.sql",
   sql: `
-create unique index ws_plan_steps_execution on ws_plan_steps (execution_id) where execution_id is not null;
+create index ws_plan_steps_execution on ws_plan_steps (execution_id) where execution_id is not null;
+create trigger ws_plan_steps_execution_insert before insert on ws_plan_steps
+when new.execution_id is not null and exists (select 1 from ws_plan_steps where execution_id = new.execution_id)
+begin
+  select raise(abort, 'UNIQUE constraint failed: ws_plan_steps.execution_id (a new link)');
+end;
+create trigger ws_plan_steps_execution_update before update of execution_id on ws_plan_steps
+when new.execution_id is not null and new.execution_id is not old.execution_id
+  and exists (select 1 from ws_plan_steps where execution_id = new.execution_id and not (plan_id = new.plan_id and idx = new.idx))
+begin
+  select raise(abort, 'UNIQUE constraint failed: ws_plan_steps.execution_id (a changed link)');
+end;
 `,
 };

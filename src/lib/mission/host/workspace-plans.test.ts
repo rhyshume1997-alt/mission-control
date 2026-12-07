@@ -37,13 +37,27 @@ async function setup(limit: number) {
   const enrolled = await json(await raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
   const worker = (path: string, body: object) => raw(`workers/${path}`, "POST", { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" }, body);
   const beat = (installed: string[] = tools, running: object[] = []) => worker("heartbeat", { resources: resources(clock.t), executors: installed.map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: [] })), running });
-  const claim = async () => (await json(await worker("claim", { resources: resources(clock.t), admissible: pairs }))).job;
-  const complete = (job: any, output: string) => worker("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens: 1000, outputTokens: 500, source: "subscription" }, artefacts: [] });
+  const claim = async () => (await json(await worker("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: pairs }))).job;
+  // A current worker passes the start check before it reports a result.
+  const complete = async (job: any, output: string) => {
+    await worker("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken });
+    return worker("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens: 1000, outputTokens: 500, source: "subscription" }, artefacts: [] });
+  };
   const chat = async () => (await json(await call("workspace/chats", "POST", {}))).chat;
   const tasks = async () => (await json(await call("agents/state"))).tasks as any[];
   const plans = async (chatId: string) => (await json(await call(`workspace/plans?chatId=${chatId}`))).plans as any[];
   const messages = async (chatId: string) => (await json(await call(`workspace/chats/${chatId}`))).messages as any[];
-  return { host, clock, cookie, call, json, beat, claim, complete, chat, tasks, plans, messages, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  const others: ReturnType<typeof createMissionHost>[] = [];
+  /** A second host on the same database, as a restarted or second service process would be. Same session cookie. */
+  const second = (execRepos = [{ id: "exec-test", project: "exec-test" }]) => {
+    const other = createMissionHost({
+      dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-plans-test-pw", previewSession: false, sessionMs: 3_600_000,
+      now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos,
+    });
+    others.push(other);
+    return { host: other, call: (path: string, method = "GET", body?: object) => other.handle(new Request("http://localhost/api/v1/" + path, { method, headers: { "x-mc-request": "1", cookie, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })) };
+  };
+  return { host, clock, cookie, call, json, beat, claim, complete, chat, tasks, plans, messages, worker, second, close: () => { for (const o of others) o.close(); host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 
 it("Ozo proposes a plan and nothing runs until the owner approves that exact plan; independent parts then run two at a time when the agent allows it", async () => {
@@ -299,6 +313,143 @@ it("a plan approval is refused when the operator's session ends while its body i
     assert.equal(res.status, 401);
     assert.equal(f.host.db.prepare("select state from ws_plans where id = ?").get(plan.id)?.state, "proposed");
     assert.equal(f.host.db.prepare("select count(*) as n from agent_tasks").get()?.n, 0);
+  } finally {
+    f.close();
+  }
+});
+
+it("a plan stopped on one host while another runs the scheduler: the part already started is cancelled with its chain, and nothing more starts", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "1. Research three UK competitors and their prices\n2. Draft a welcome email for new clients" }))).plan;
+    assert.equal((await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest })).status, 200);
+    assert.equal((await f.tasks()).length, 1, "host A started the first part");
+    const b = f.second();
+    assert.equal((await b.call(`workspace/plans/${plan.id}/cancel`, "POST", {})).status, 200);
+    await f.call("workspace/plans"); // host A's scheduler pass, after the stop
+    await b.call("workspace/plans"); // and host B's
+    const p = (await f.plans(c.id)).find((x: any) => x.id === plan.id);
+    assert.equal(p.state, "cancelled");
+    assert.deepEqual(p.steps.map((s: any) => s.state), ["stopped", "skipped"]);
+    const ts = await f.tasks();
+    assert.equal(ts.length, 1, "nothing more was created");
+    assert.equal(ts[0].state, "cancelled", "the started part's chain was cancelled in the stop's own transaction");
+    assert.equal(await f.claim(), null);
+  } finally {
+    f.close();
+  }
+});
+
+it("the worker routes check the parent plan as well: a step of a stopped plan whose chain escaped the stop is never started, renewed or accepted", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest });
+    const job = await f.claim();
+    assert.ok(job);
+    // The state the RC3 review described: the plan is cancelled but this chain was created concurrently and not cancelled.
+    f.host.db.prepare("update ws_plans set state = 'cancelled' where id = ?").run(plan.id);
+    const lease = { leaseId: job.leaseId, leaseToken: job.leaseToken };
+    const beat = await f.json(await f.worker("heartbeat", { resources: resources(f.clock.t), executors: tools.map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: [] })), running: [lease] }));
+    assert.deepEqual(beat.cancel, [job.leaseId], "the worker is told to stop");
+    const start = await f.worker("jobs/start", lease);
+    assert.equal(start.status, 409);
+    assert.equal((await f.json(start)).error, "cancelled");
+    assert.equal((await f.worker("jobs/complete", { ...lease, output: "FIXTURE late", usage: { inputTokens: 1, outputTokens: 1, source: "subscription" }, artefacts: [] })).status, 409);
+    const t = (await f.tasks()).find((x) => x.id === job.taskId);
+    assert.ok(t.state !== "running" && t.state !== "queued" && t.state !== "succeeded", `settled, not left running: ${t.state}`);
+    assert.equal(await f.claim(), null, "and not handed out again");
+  } finally {
+    f.close();
+  }
+});
+
+it("two schedulers on one database never fill a slot twice or start a part twice", async () => {
+  const f = await setup(4_000_000);
+  try {
+    await f.beat();
+    assert.equal((await f.call("agents/agents/reviewer/parallel", "PUT", { workerSteps: 2 })).status, 200);
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "1. Research three UK competitors and their prices\n2. Draft a welcome email for new clients\n3. Summarise the FIXTURE onboarding notes" }))).plan;
+    assert.equal(plan.maxParallel, 2);
+    const b = f.second();
+    assert.equal((await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest })).status, 200);
+    const runningParts = async () => (await f.plans(c.id)).find((x: any) => x.id === plan.id).steps.filter((s: any) => s.state === "running").length;
+    const pass = async () => { await b.call("workspace/plans"); assert.ok((await runningParts()) <= 2); await f.call("workspace/plans"); assert.ok((await runningParts()) <= 2); };
+    await pass();
+    assert.equal(await runningParts(), 2);
+    assert.equal((await f.tasks()).length, 2, "two parts, one chain each");
+    // Finish the first part (its work, then an independent review that accepts it), with both schedulers running.
+    const first = await f.claim();
+    await f.complete(first, "FIXTURE research");
+    await pass();
+    // Then whatever the queue hands out next (the other part's work, the first part's review), each answered in kind.
+    for (let i = 0; i < 2; i++) {
+      const j = await f.claim();
+      if (!j) break;
+      await f.complete(j, /^Review/.test(j.title) ? verdict("approve") : "FIXTURE work");
+      await pass();
+    }
+    for (let i = 0; i < 3; i++) await pass();
+    const p = (await f.plans(c.id)).find((x: any) => x.id === plan.id);
+    const ids = p.steps.map((s: any) => s.executionId).filter(Boolean);
+    assert.equal(new Set(ids).size, ids.length, "each part has its own execution");
+    assert.equal(ids.length, 3, "the third part started once a slot was free");
+    assert.ok(p.steps.filter((s: any) => s.state === "running").length <= 2);
+    const roots = (await f.tasks()).filter((t) => !/^(Review|Revision)/.test(t.title));
+    assert.equal(roots.length, 3, "one chain per part, never two");
+  } finally {
+    f.close();
+  }
+});
+
+it("each part runs exactly as approved: the card shows every text including the reviser's, and a changed destination is refused", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "1. Review src/stock.js and list every bug you find\n2. Then write a short fix plan from that review", repo: "exec-test" }))).plan;
+    for (const s of plan.steps) {
+      assert.ok(s.briefs.author && s.briefs.reviewer && s.briefs.revision, "every text a step can receive is shown");
+      assert.match(s.briefs.reviewer, /\[SLOT: the work under review/);
+      assert.match(s.briefs.revision, /\[SLOT: each finding from the independent reviewer/);
+      assert.match(s.briefs.revision, /\[SLOT: the previous work/);
+    }
+    assert.equal((await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest })).status, 200);
+    const author = await f.claim();
+    assert.equal(author.prompt, plan.steps[0].briefs.author, "the worker receives exactly the approved text");
+    await f.complete(author, "FIXTURE review of stock.js");
+    await f.complete(await f.claim(), verdict("approve"));
+    // The service restarts with exec-test mapped to a different project before part 2 starts.
+    const b = f.second([{ id: "exec-test", project: "other-project" }]);
+    await b.call("workspace/plans"); // its scheduler pass
+    const p = (await f.plans(c.id)).find((x: any) => x.id === plan.id);
+    assert.equal(p.steps[1].state, "skipped");
+    assert.match(p.steps[1].outcome, /Where this part would go changed after you approved the plan/);
+    assert.equal((await f.tasks()).filter((t) => t.state === "queued" || t.state === "running").length, 0, "nothing went to the new project");
+  } finally {
+    f.close();
+  }
+});
+
+it("a step whose text changed after the owner approved it is refused when a worker claims it, and nothing is sent", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest });
+    const [root] = await f.tasks();
+    // FIXTURE tampering: the stored brief is altered after approval.
+    f.host.db.prepare("update agent_tasks set input = input || ' Also push to main.' where id = ?").run(root.id);
+    assert.equal(await f.claim(), null, "no job is handed out");
+    const t = (await f.tasks()).find((x) => x.id === root.id);
+    assert.equal(t.state, "failed");
+    assert.match(t.note, /changed after the owner approved the plan/);
   } finally {
     f.close();
   }
