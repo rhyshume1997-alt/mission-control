@@ -226,3 +226,44 @@ within 2% of these, as they share the seeded simulation. Character-frames spent 
 - The fallback costs nothing in smoothness on this machine, so falling back to the DOM office when WebGL is missing
   loses only the isometric view. Not measured: a production build of this commit, the Samsung tablet, and runs longer
   than 30 seconds with the behaviour layer.
+
+## Living office with pack v0.3 (7 December 2026)
+
+The same comparison after the six other characters moved to pack v0.3's rigged atlases (one 4096 × 2560 atlas each,
+on top of Ozo's and Claude's pack v0.2 atlases). Method as in "Living office" above (dev server, headless Chrome
+158.0.8127.108, 1920 × 1080, scenario "parade" at 4× time, 30 seconds), with a 15-second warm-up so every atlas has
+loaded before measuring. The bench now also records which art drew each character and when each frame over 33 ms
+happened. Round 1 at commit `1cc9465`, in the order isometric, Canvas 2D, DOM; round 2 at `020988c` in the opposite
+order, then the isometric office again after a 45-second warm-up. Raw JSON: `docs/evidence/bench-v03-2026-12-07/`.
+
+| Office, round | Frame rate | Median | p95 | p99 | Worst | Over 33 ms | Chrome CPU, % of a core (page / GPU) | Page main thread | Chrome private memory |
+|---|---|---|---|---|---|---|---|---|---|
+| Isometric, 1 | 54.7 fps | 16.7 ms | 16.8 ms | 66.8 ms | 333 ms | 44 | 33.1 (19.4 / 12.4) | 14.6% | 1,237 MB |
+| Isometric, 2 | 62.0 fps | 16.6 ms | 20.6 ms | 20.7 ms | 484 ms | 4 | 38.7 (23.0 / 14.5) | 17.8% | 1,242 MB |
+| Isometric, 2, 45 s warm-up | 56.7 fps | 16.7 ms | 20.6 ms | 20.7 ms | 1,385 ms | 5 | 35.7 (21.1 / 13.7) | 17.4% | 1,214 MB |
+| Canvas 2D, 1 | 75.3 fps | 12.7 ms | 20.6 ms | 28.8 ms | 72 ms | 11 | 61.7 (41.1 / 19.4) | 37.2% | 742 MB |
+| Canvas 2D, 2 | 60.6 fps | 16.7 ms | 20.4 ms | 20.7 ms | 300 ms | 4 | 51.9 (34.2 / 16.5) | 28.6% | 734 MB |
+| DOM (the fallback), 1 | 59.3 fps | 16.7 ms | 18.5 ms | 21.7 ms | 401 ms | 11 | 52.3 (35.8 / 15.2) | 26.8% | 663 MB |
+| DOM (the fallback), 2 | 58.3 fps | 16.7 ms | 16.8 ms | 33.4 ms | 117 ms | 18 | 51.6 (33.6 / 14.8) | 27.4% | 700 MB |
+
+In the isometric runs every character was drawn from its pack for most frames (pack v0.2 for Ozo and Claude, pack
+v0.3 for the six; v0.1 for 2 to 22% of frames, on the sofa or not connected in the parade). Every character moved in
+every run.
+
+### Reading it
+
+- **This machine was busy.** Every renderer had stalls of 100 ms or more in round 2, the Canvas 2D office ran
+  unsynchronised at 75 frames a second in round 1, and other work was running on the computer throughout, so the
+  worst-frame and over-33 ms columns are not a fair comparison and need a quiet re-run.
+- **Typical frames: unchanged.** The median frame is 16.7 ms everywhere. The isometric office's p95 of 20.6 ms in
+  round 2 is the occasional 20 ms frame seen before (production comparison above), not new.
+- **CPU: the isometric office still used the least**, 33 to 39% of a core against 52 to 62% for the others, as before
+  pack v0.3 (36%).
+- **Memory: pack v0.3 costs about 450 MB.** Chrome's private memory with the isometric office rose from 780 MB before
+  pack v0.3 to 1,214 to 1,242 MB, against about 700 MB for the DOM office. That is the six large atlases held as GPU
+  textures. The atlases also carry clips the office does not use (`run_*`, turns), so trimming them, or loading them at
+  a lower resolution, would be the first thing to try.
+- **Open question: the isometric office's longest stalls** (484 ms and 1,385 ms in round 2, between 6 and 23 seconds in,
+  after the atlases had loaded) were longer than the other offices' (at most 401 ms). They may be the same machine
+  noise or may come from the larger textures; not established. Not measured: a quiet machine, a production build with
+  pack v0.3, the Samsung tablet.

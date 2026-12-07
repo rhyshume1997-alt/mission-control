@@ -131,8 +131,10 @@ the page draws the standard DOM office instead and says why. The DOM and Canvas 
 ## Performance
 
 With all eight characters walking, the isometric office held 60 frames a second with no frame over 33 ms and used the
-least CPU of the three offices, but the most memory (about 115 MB more than the DOM office). Figures, method and
-limits: `docs/RENDERER-BENCHMARK.md`, "Living office".
+least CPU of the three offices, but the most memory (about 115 MB more than the DOM office). With pack v0.3 it still
+used the least CPU, but about 450 MB more memory than before (the six large atlases), and it had some long stalls not
+yet explained on a busy machine. Figures, method and limits: `docs/RENDERER-BENCHMARK.md`, "Living office" and
+"Living office with pack v0.3".
 
 ## Limits
 
@@ -165,6 +167,9 @@ furniture is placeholder art. In `docs/evidence/living-office-fixture-2026-12-07
   `patrol_NE`, tagged "Idle (walking a round)"), `life-review-1920.png` and `v03-review-closeup-gemini.png` (Claude
   and Gemini at the table, side by side), `life-visit-1920.png` (ChatGPT visiting, to one side),
   `life-reduced-1920.png` (reduced motion: still `stand_*` frames only, no walking seen in 20 seconds at 16×),
+  `life-reactions-1920.png` and `reaction-claude-closeup.png` (commit `020988c`: Ozo's finished run and Claude's
+  failed one, 0.4 s in, both shown with their v0.1 reactions as neither pack has those clips; before `ccaeb0e`
+  fetched v0.1 pictures up front, Claude was missing for the first moment),
   `lab-clip-registry-notes.png`, `lab-clip-registry-chatgpt.png` and `lab-clip-registry-sys.png` (the lab's labels,
   derived views and notes), `office-no-webgl-fallback-1280.png` (no WebGL: the standard office with its reason and
   without the isometric note) and `timeline.json`.
