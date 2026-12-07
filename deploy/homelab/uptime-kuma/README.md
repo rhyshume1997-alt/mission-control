@@ -23,7 +23,7 @@ Lenovo, so only the owner can do it.
 3. waits until it answers on `127.0.0.1:3001`;
 4. checks every listener on port 3001, IPv4 and IPv6, is loopback, and stops it if not (even one that existed before);
 5. checks the running image is the pinned digest, the restart policy is `unless-stopped` (so it returns after a reboot),
-   no Docker socket is mounted, it runs as a non-root user, and it can write to its data volume;
+   no Docker socket is mounted, it runs as a non-root user, and its data is on the expected volume and writable;
 6. reports whether an admin account exists yet.
 
 With `--serve` it also:
@@ -62,14 +62,40 @@ that were measured, never ones a model estimated.
 
 ## Stop, back up or roll back
 
-`install.sh --stop` stops and removes the container and keeps the data volume (`uptime-kuma_kuma-data`). Running
-`install.sh` again brings it back with the same data. Removing the data is a separate, deliberate step, not offered here.
+`install.sh --stop` stops the container and keeps it and its data volume (`uptime-kuma_kuma-data`). Running
+`install.sh` again starts it with the same data. Removing the data is a separate, deliberate step, not offered here.
 
-To back it up, stop it first so the database is not mid-write, then use the same backup script as Mission Control:
+To back it up, stop it first so the database is not mid-write, then use the same backup script as Mission Control.
+The backup is checked (gzip and file count) and checksummed before it is kept:
+
+1. `sudo deploy/homelab/uptime-kuma/install.sh --stop`. It prints the backup command for the volume Kuma is on now,
+   which is `uptime-kuma_kuma-data` unless you have restored. Run that command, not one from memory.
+2. `sudo MC_DATA_VOLUME=uptime-kuma_kuma-data deploy/volume-backup.sh ~/kuma-backups` (the printed command)
+3. `sudo deploy/homelab/uptime-kuma/install.sh`
+
+The backups folder is readable by root only: list it with `sudo ls -l ~/kuma-backups`.
+
+## Restore
+
+A restore goes into a NEW volume; the current one is never overwritten, so you can always go back to it.
 
 1. `sudo deploy/homelab/uptime-kuma/install.sh --stop`
-2. `sudo MC_DATA_VOLUME=uptime-kuma_kuma-data deploy/volume-backup.sh`
-3. `sudo deploy/homelab/uptime-kuma/install.sh`
+2. `sudo MC_DATA_VOLUME=uptime-kuma_kuma-data deploy/volume-restore.sh ~/kuma-backups/<backup>.tgz uptime-kuma_kuma-restored`
+   (it checks the checksum, the archive and its paths first, and refuses a volume name already in use)
+3. `sudo UPTIME_KUMA_DATA_VOLUME=uptime-kuma_kuma-restored deploy/homelab/uptime-kuma/install.sh` moves Kuma onto the
+   restored copy and runs every check above. Before moving, it refuses a volume that does not exist (a typo), one that
+   holds no Kuma database (`kuma.db`, so a half-finished restore), one that belongs to another Compose project or is
+   used by another container. Nothing changes when it refuses.
+4. Open Kuma and check the monitors and their history are there.
+
+Once the checks pass, the volume Kuma is on is recorded in `/etc/uptime-kuma/data-volume` (root only). Later runs, and
+`--stop`, use that volume, even if the container is removed or pruned. If the container and the record ever disagree,
+`install.sh` stops and asks you to name the volume. To go back:
+`sudo UPTIME_KUMA_DATA_VOLUME=uptime-kuma_kuma-data deploy/homelab/uptime-kuma/install.sh`.
+
+**Rehearse it once**, right after adding the first monitors: back up, restore into `uptime-kuma_kuma-rehearsal`, move
+onto it, check the monitors are there, then go back to `uptime-kuma_kuma-data`. Remove the rehearsal volume by hand
+later (`sudo docker volume rm uptime-kuma_kuma-rehearsal`) once you have seen it work.
 
 ## If a Serve address goes missing
 
@@ -88,9 +114,13 @@ Tailscale itself. To put things back:
   owner runs it, and recorded then.
 - Host networking is a deliberate exception for monitoring: Kuma shares the Lenovo's network so it can check
   loopback-only services such as Mission Control on `127.0.0.1:8080`. It is bound to `127.0.0.1` by
-  `UPTIME_KUMA_HOST`, and `install.sh` checks that. Services added later (Jellyfin, n8n, AdGuard) get their own
-  isolated networks.
+  `UPTIME_KUMA_HOST`, and `install.sh` checks that. This exception is Kuma's alone and was approved for monitoring:
+  Mission Control's own networking is not changed, and services added later (Jellyfin, n8n, AdGuard) get their own
+  isolated Docker networks wherever practical.
 - The admin-account check reads Kuma's own first-connection message; it is tested against stand-ins, not a live Kuma.
   If it cannot tell, `--serve` refuses until you confirm with `--admin-account-exists`.
+- Moving onto a restored volume is tested with stand-ins only. It relies on Docker Compose recreating the container when
+  the volume name changes; if Compose ever does not, `install.sh` stops at its volume check and records nothing, and the
+  old volume is untouched. The restore rehearsal is where this is first seen working.
 - The root filesystem is not set read-only: whether Kuma 2.5 runs that way has not been verified.
 - The slim image has no built-in browser, so "real browser" monitors are not available. Nothing planned needs them.
