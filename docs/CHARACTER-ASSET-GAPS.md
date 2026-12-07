@@ -40,3 +40,32 @@ source exists, so he never appears to be working. Still needed: a consistent idl
 Where frames are missing, the office shows the character's still or nearest key pose and says so in the Character Lab.
 It never fakes a walk by bouncing or rotating a still, and the lab's status for each state reads "frames missing"
 until real frames are added.
+
+## For the isometric office: what Ozo needs first (proposed, 7 December 2026)
+
+The isometric prototype (`/office?renderer=iso`) draws every character with its one front-on picture, mirrored for
+left, legs hidden when seated. To make Ozo the first character complete end to end, these sheets are needed. Two drawn
+directions are enough: **south-east** (three-quarter front, facing the viewer's right) and **north-east** (three-quarter
+back, facing the viewer's right); south-west and north-west are the same sheets mirrored. Every frame on the existing
+256 × 256 cell with the ground point at (128, 244), transparent PNG strips, one duration per frame, as in the manifest
+today.
+
+| State | South-east frames | North-east frames | Loop | Used when |
+|---|---|---|---|---|
+| Idle (standing) | 8 | 1 (held) | yes | Available at his console, lingering on a stroll |
+| Walk | 8 | 8 | yes | Any move on the floor (strolls and moves a record causes) |
+| Turn (south-east to north-east) | 3 | (same frames reversed) | no | Changing direction on the spot; optional |
+| Sit down | 4 | 4 | no | Arriving at his chair; standing up plays it in reverse |
+| Seated idle | 6 | 6 | yes | Seated, nothing running |
+| Seated typing or working | 6 | 6 | yes | A real task or answer running (north-east when facing his screen) |
+| Look at screens (standing) | 4 | 4 | yes | Reading a screen; Sys's check uses the same pattern |
+| Wait (held pose) | 6 | 0 | yes | At the approvals station |
+| Talk or review | 6 | 6 | yes | At the collaboration table |
+| Sleep (seated or on the sofa) | 6 | 0 | yes | Disconnected |
+| Celebrate | 8 | 0 | no | Once per real finished run |
+| Frustrated | 8 | 0 | no | Once per real failed run |
+
+Total: 73 south-east frames and 35 north-east frames (108 frames in 19 strips). The minimum to look right is walk
+(both directions, 16 frames), seated typing (north-east, 6) and sit down (north-east, 4): 26 frames. The manifest will
+need a direction key per state (for example `states.walk.directions.se`) before the north-east sheets can be used; that
+is a small schema change with its own test.

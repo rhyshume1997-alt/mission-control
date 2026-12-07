@@ -79,3 +79,70 @@ to 3,400 moving frames each). A few seconds of unit tests ran on the same machin
 The canvas layer sits above the furniture and name tags, so a walker passes over the sofa instead of behind it, and
 one-shot reactions and procedural poses are not drawn. Making either canvas renderer production-ready would mean
 drawing the furniture on the canvas too.
+
+## Isometric prototype: DOM office against the isometric PixiJS office (7 December 2026)
+
+Branch `claude/office-isometric`, office code as of `a51f76d` plus the benchmark script changes committed with these
+results. This is a different comparison from the one above: the earlier runs changed only how the eight characters were
+drawn, over the same SVG furniture. Here the **whole scene** differs: the DOM office (SVG room and furniture, DOM
+character sprites) against the isometric prototype (room, furniture, screens, shadows and characters all drawn by
+PixiJS 8.23.0 in WebGL, with transparent DOM buttons kept over the characters for clicks and keyboard use). Both are
+driven by the same simulation on the same made-up statuses.
+
+### Method
+
+- Production build (`vite build` with `VITE_AUTH_ENABLED=false VITE_GROK_EXTENSIONS=0`, the values the build wrapper
+  would set; the wrapper itself cannot start Vite on Windows), served by `node .output/server/index.mjs` on 127.0.0.1
+  in a sandbox preview session with an empty temporary data directory. No real data.
+- `node scripts/office-bench.mjs --renderer dom|iso --seconds 60 --warmup 5`, with `BENCH_CHANNEL=chrome`: headless
+  Chrome 158.0.8127.108, fresh temporary profile. Scenario "everyone available" at 16× time, so there is plenty of
+  walking. WebGL reported `ANGLE (NVIDIA GeForce RTX 5080, Direct3D11)`, so nothing fell back to software rendering.
+- Desktop: 1920 × 1080. Tablet-sized: 1280 × 800 with Chrome's 4× CPU throttling (`--cpu 4`). Throttling slows only
+  the CPU; it does not imitate a tablet's GPU.
+- Two rounds of each, the second in the opposite order. Then 10 minutes of the isometric office at real speed.
+- CPU is summed over every Chrome process from Chrome's own process timers, as a percentage of one core; memory is
+  the private memory of those processes from Windows. Raw JSON: `docs/evidence/bench-iso-2026-12-07/`.
+
+### Results (round 1 / round 2)
+
+| Office | Viewport | Frame rate | Frame time p95 | Worst frame | Frames over 33 ms | Chrome CPU, % of one core | GPU process CPU | Page main thread | Chrome private memory | JS heap at end |
+|---|---|---|---|---|---|---|---|---|---|---|
+| DOM | 1920 × 1080 | 60.0 / 59.6 fps | **16.8 / 16.8 ms** | 33.2 / 20.8 ms | 0 / 0 | 21.9 / 19.8 | 8.9 / 8.2 | 7.6 / 6.5% | 492 / 498 MB | 9.1 / 9.3 MB |
+| Isometric | 1920 × 1080 | 60.0 / 57.4 fps | 16.8 / 20.6 ms | 17.0 / 20.9 ms | 0 / 0 | 19.2 / 19.0 | 9.0 / 8.7 | 6.1 / 6.3% | 512 / 467 MB | 19.1 / 16.9 MB |
+| DOM | 1280 × 800, CPU 4× | 60.0 / 59.3 fps | **16.8 / 18.5 ms** | 17.3 / 20.8 ms | 0 / 0 | 118.5 / 117.0 | 8.0 / 7.4 | 26.5 / 25.9% | 402 / 410 MB | 14.5 / 13.4 MB |
+| Isometric | 1280 × 800, CPU 4× | 57.7 / 58.4 fps | 20.6 / 20.5 ms | 20.8 / 20.9 ms | 0 / 0 | 117.2 / 116.5 | 8.0 / 7.9 | 26.1 / 26.3% | 411 / 403 MB | 18.8 / 19.0 MB |
+
+All eight characters walked in every run. The DOM office had 982 elements on the page, the isometric one 355 (its
+room is one canvas instead of SVG).
+
+**Endurance, isometric, 10 minutes at real speed (time 1×), 1920 × 1080:** 57.3 fps, p95 20.6 ms, worst frame 21.3 ms,
+no frame over 33 ms in about 34,000. JavaScript heap 19.5 MB at the start and 19.6 MB at the end; 355 elements at the
+end, as at the start, so no growth was seen. Whole-Chrome CPU 14.7% of one core (GPU process 7.0), private memory
+503 MB. Every character moved (about 1,600 to 3,000 moving frames each). For comparison, the DOM office's 10-minute run
+on 6 December (an older build, above) was 57.0 fps, p95 18.1 ms, 8.9% CPU and 429 MB.
+
+### Reading it
+
+- **Smoothness: the isometric office loses, slightly.** Its frame rate stays within about 4% of the DOM office's and
+  it never dropped a frame over 33 ms, but in three of its four runs (and in the endurance run) about one frame in
+  twenty took a 20 ms slot instead of 16.7 ms, where the DOM office stayed at 16.8 ms in three of four. On screen that
+  is an occasional missed refresh, not a stutter. The cause was not investigated; the likeliest is the WebGL canvas's
+  extra presentation step on frames where PixiJS redraws.
+- **CPU: a draw.** Whole-Chrome CPU was 1 to 3 points lower for the isometric office on the desktop (19 against 20 to
+  22% of a core), and the same under 4× throttling. Differences this small are within run-to-run noise. Under
+  throttling both read about 117% because Chrome's throttling itself is counted as renderer CPU; those figures only
+  compare with each other, not with the unthrottled ones.
+- **Memory: a draw for the whole browser** (467 to 512 MB against 492 to 498 MB on the desktop, about 405 MB each when
+  throttled), with about 7 to 10 MB more JavaScript heap for PixiJS and the scene.
+- Compared with the flat comparison above, drawing the whole room in WebGL costs no more than drawing it as SVG,
+  because the static room and furniture are built once and the canvas is redrawn only when something visible changes.
+- Before any decision to adopt it: run the same comparison on the Samsung tablet itself (remote debugging), since
+  4× CPU throttling on this desktop says nothing about the tablet's GPU, and look into the 20 ms frames.
+
+### Screenshots (fixture data only)
+
+- `docs/evidence/office-iso-desktop-1920-2026-12-07.png`: the isometric office at 1920 × 1080, Character lab,
+  "Mixed" simulated situation. **Fixture data only, no real records**: Claude seated at his desk on a simulated task,
+  ChatGPT at the approvals station for a simulated approval (badge 1), Grok not connected on the sofa (dimmed), Sys
+  looking at his screens after a simulated monitoring reading, the rest available. All furniture is placeholder art.
+- `docs/evidence/office-iso-tablet-1280-2026-12-07.png`: the same at 1280 × 800, fixture data only.

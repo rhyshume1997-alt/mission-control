@@ -19,3 +19,20 @@ Rules for a replacement piece:
 - Its width on screen comes from `pieceWidth` in `src/lib/mission/characters/office-layout.ts`; the image's own aspect ratio sets its height.
 - The room image covers the whole 16:10 room; the wall should end about 30% of the way down.
 - Live effects (lit screens, blinking rack lights, the approvals badge) belong to the built-in pieces. A replacement image is static unless it is a sprite sheet added through the character pack.
+
+## Isometric prototype: placeholder art
+
+The isometric office (`/office?renderer=iso`, or the Character lab's Renderer menu) is a prototype. **Everything in its
+room is provisional placeholder art**, drawn procedurally in code as plain isometric boxes in the colours above
+(`src/components/mission/characters/office-iso.tsx`, functions `drawShell`, `drawPiece`, `desk`, `monitor`, `chair`,
+`books`, `plant`): floor tiles, walls, windows, sign, desks, monitors, chairs, server racks, bookcase, planning board,
+easel, sofa, table, approvals kiosk and plants. `art.json` does not apply to it yet.
+
+- Each piece stands on exactly the floor cells the simulation treats as blocked, so finished artwork for a piece must
+  fit that footprint (`pieceBox` in `src/lib/mission/characters/office-iso.ts`).
+- The projection is 2:1 isometric: one floor tile is twice as wide as it is high on screen.
+- Characters are the existing pictures. Only one view of each exists, so a character facing left is its picture
+  mirrored, and one walking away from the viewer still shows its front. Seated characters are their picture with the
+  legs hidden at seat height; there are no sitting or typing frames yet.
+- Live effects come only from real records: lit and labelled desk screens (working on a recorded task, available,
+  disconnected, not connected), rack lights while inference really runs, the approvals badge count.
