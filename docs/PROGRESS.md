@@ -174,3 +174,16 @@ Still open from before: stop test on a running mission; persistence after a rest
 
   Neither reached 90% on every required category, and part of the shortfall was the test's own schema. A re-run with a tighter schema is in progress. Explicit commands and project names will be parsed without a model.
 - Started: a live demo with real providers (Claude reply, Ozo hop, Codex on "yes") and persistent project conversations (`claude/ozo-projects`).
+
+## 7 Dec 2026, 22:10: Ozo's local model chosen
+
+- Round 2 used 33 prompts covering only the cases that reach the model, with a tighter schema, a 4,096-token context, thinking off and a 30 s keep-alive.
+- **qwen3.5:4b-q4_K_M (3.3 GB) passes:**
+  - follow-up routing, extraction, ambiguity, summaries and progress lines all scored 100%;
+  - median 559 ms, p95 1.9 s;
+  - adds about 4 GB of GPU memory while loaded.
+- The 2B fails: follow-up routing 50%, extraction 75%.
+- Neither model sets a "needs another tool" flag. Image, research and review hand-offs use keyword rules instead.
+- Explicit commands, project names and "send that reply to X" are parsed without a model. Confirm-before-forward stays, because the test set is small.
+- Both models are unloaded (`ollama ps` is empty). qwen4 was not touched.
+- Evidence: scratchpad `ozo-model-bench/results.md`.
