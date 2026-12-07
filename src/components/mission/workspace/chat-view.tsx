@@ -1,7 +1,9 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, BookMarked, ClipboardPaste, ExternalLink, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, Hand, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { briefFrom, handoffProviders } from "@/lib/mission/workspace/handoff";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { parseNamedTool } from "@/lib/mission/workspace/relay";
+import { ReplyRelay } from "./reply-relay";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
@@ -351,6 +353,19 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       void load();
     }
   };
+  // The owner named a tool ("hand this to Codex: ..."): their own words go straight to it. Ozo only carries them.
+  const relaySend = async (text: string) => {
+    setError(null);
+    stick.current = true;
+    try {
+      await ws("POST", "relay/send", { chatId, text, repo: null, profile: "read_only" });
+      await Promise.all([load(), loadExecs()]);
+      void refreshChats();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "The work was not handed over.");
+      void load();
+    }
+  };
   const handOff = async (objective: string) => {
     setError(null);
     stick.current = true;
@@ -419,11 +434,17 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
         {project && <span className="text-subtle">Uses {project.name}'s instructions and memory</span>}
       </div>
       <ol className="flex flex-1 flex-col gap-6" aria-label="Messages" aria-live="polite">
-        {thread.map((m) => (
-          <MessageItem key={m.id} m={m} all={messages} editing={editing === m.id} onEdit={() => setEditing(m.id)} onCancelEdit={() => setEditing(null)}
-            onSubmitEdit={(text) => { setEditing(null); void send({ content: text, parentId: m.parentId, choice: chat.choice }); }}
-            onRegenerate={() => void send({ regenerateOf: m.id, choice: chat.choice })} onSwitch={(id) => void switchTo(id)} onPaste={(t) => void paste(t)} />
-        ))}
+        {thread.map((m) => {
+          const ran = m.adapter === "execution" ? execs?.executions.find((x) => x.replyId === m.id) : undefined;
+          return (
+            <Fragment key={m.id}>
+              <MessageItem m={m} all={messages} editing={editing === m.id} onEdit={() => setEditing(m.id)} onCancelEdit={() => setEditing(null)}
+                onSubmitEdit={(text) => { setEditing(null); void send({ content: text, parentId: m.parentId, choice: chat.choice }); }}
+                onRegenerate={() => void send({ regenerateOf: m.id, choice: chat.choice })} onSwitch={(id) => void switchTo(id)} onPaste={(t) => void paste(t)} />
+              {ran && ran.state !== "running" && <ReplyRelay exec={ran} installed={execs?.targets.installed ?? []} onError={setError} onStarted={() => { stick.current = true; void Promise.all([load(), loadExecs()]); void refreshChats(); }} />}
+            </Fragment>
+          );
+        })}
       </ol>
       {suggest && (
         <div className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
@@ -449,7 +470,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           initialArtefact={attach}
           delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o), onPropose: (text, repo) => void propose(text, repo) } : undefined}
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
-          onSend={(content, o) => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) })} />
+          onSend={(content, o) => (execs && parseNamedTool(content) ? void relaySend(content) : void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) }))} />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
     </div>

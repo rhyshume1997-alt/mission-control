@@ -7,6 +7,8 @@ import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./worksp
 import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as executionTools, type ExecutionPort } from "./workspace-executions.ts";
 import { createPlans, PlanNotFound } from "./workspace-plans.ts";
 import { planTools } from "../workspace/plan.ts";
+import { createRelay } from "./workspace-relay.ts";
+import { relayTools } from "../workspace/relay.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { createImportStore } from "./workspace-imports.ts";
 import { importLimits } from "../workspace/imports.ts";
@@ -135,6 +137,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const imports = createImportStore(db, clock);
   const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
   const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
+  const relay = executions ? createRelay(db, executions, plans) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -509,6 +512,26 @@ ${esc(body)}
           if (rid && action === "note" && method === "POST") {
             const input = z.strictObject({ text: z.string().trim().min(3).max(1000) }).parse(await body());
             return ctx.json(executions.note(user, rid, input.text));
+          }
+        }
+        if (area === "relay") {
+          // Owner-directed relay: the owner's own words go to the tool they name; Ozo only carries them. Every path ends in an ordinary delegated execution.
+          if (!relay) return ctx.json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
+          const tool = z.enum(relayTools);
+          const profile = z.enum(["read_only", "research", "develop"]);
+          if (rid === "send" && method === "POST") {
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only") }).parse(await body());
+            return ctx.json(relay.send(user, input.chatId, input), 201);
+          }
+          if (rid === "follow-up" && method === "POST") {
+            const input = z.strictObject({ executionId: id, message: z.string().trim().min(3).max(2000), preview: z.boolean().default(false) }).parse(await body());
+            if (input.preview) return ctx.json({ brief: relay.followUpPreview(user, input.executionId, input.message) });
+            return ctx.json({ execution: relay.followUp(user, input.executionId, input) }, 201);
+          }
+          if (rid === "forward" && method === "POST") {
+            const input = z.strictObject({ executionId: id, to: tool, note: z.string().trim().max(2000).default(""), profile: profile.optional(), preview: z.boolean().default(false) }).parse(await body());
+            if (input.preview) return ctx.json({ brief: relay.forwardPreview(user, input.executionId, input.note) });
+            return ctx.json({ execution: relay.forward(user, input.executionId, input) }, 201);
           }
         }
         if (area === "plans") {
