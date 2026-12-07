@@ -24,8 +24,10 @@ Lenovo, so only the owner can do it. Nothing in this folder has run against a re
 
 1. Pick the media folder, for example `/srv/media` with `films`, `series` and `music` inside. It must be readable by
    user 1000 (on Ubuntu that is normally your own account: check with `id -nu 1000`). A folder that is world-readable
-   (`ls -ld` shows `r-x` in the last three places) is fine. `install.sh` refuses `/`, a whole home folder, system
-   folders and broad roots such as `/srv` or `/mnt` on their own.
+   (`ls -ld` shows `r-x` in the last three places) is fine. `install.sh` refuses `/`, a folder that is or holds a home
+   folder, a hidden folder (such as `.ssh`), system folders (all of `/var` included), a folder that is, holds or sits
+   inside Docker's data, and broad roots such as `/srv` or `/mnt` on their own. A folder inside your home, such as
+   `/home/<you>/Videos`, is fine.
 2. Optional, for hardware transcoding: check the GPU device is there with `ls -l /dev/dri/`. You should see
    `renderD128` owned by the `render` group. If it is missing, Jellyfin still works and transcodes in software.
 
@@ -58,19 +60,22 @@ encoding** on. Do not tick low-power encoding until it is measured: it needs fir
 
 Without `--serve` it:
 
-1. refuses to run without `sudo`, with an unknown option, or if a program other than Jellyfin already holds port 8096;
-2. refuses a media folder that is missing, not a full path, a system folder, a whole home folder or a broad root
-   (links are followed first, so a link to `/etc` is refused too);
+1. refuses to run without `sudo`, with an unknown or extra option, if Docker does not answer, or if a program other
+   than Jellyfin already holds port 8096;
+2. refuses a media folder that is missing, not a full path, hidden, a system folder, a home folder or one holding
+   homes, Docker's data, or a broad root (links are followed first, so a link to `/etc` or a linked `/home` is caught);
 3. looks at `/dev/dri/renderD128` (read-only) and adds `compose.intel-gpu.yml` only if it is a device owned by a
    group other than root;
 4. starts the pinned image, pulling it only if it is missing, and waits up to 3 minutes for `/health` to answer;
-5. checks Docker publishes only `127.0.0.1:8096`, every listener on port 8096 (IPv4 and IPv6) is loopback, and it is on
-   its own network shared with no other container; if any of that fails it stops and removes the container (never the
-   volumes), even one that existed before;
-6. checks it is not privileged, has every capability dropped and none added, has `no-new-privileges`, runs the pinned
-   digest, restarts after a reboot (`unless-stopped`), has no Docker socket, runs as a non-root user, has its settings
-   on the expected volume, can write its settings and cache, and has the media folder mounted read-only, unwritable
-   and readable;
+5. checks Docker publishes only `127.0.0.1:8096`, every listener on port 8096 (IPv4 and IPv6) is loopback, and it is
+   attached to its own network and no other, shared with no other container (running or stopped); if any of that fails
+   it takes the container down (never the volumes), even one that existed before, and checks it really went: if it
+   cannot be removed it is stopped, and if it cannot be stopped the script says so plainly;
+6. checks it is not privileged, has every capability dropped and none added, has `no-new-privileges` set to true, has
+   no device but the render device (and that only with the GPU), runs the pinned digest, restarts after a reboot
+   (`unless-stopped`), has exactly three mounts (settings, cache, media: so no Docker socket under any path), runs as
+   a non-root user, has its settings on the expected volume, can write its settings and cache, and has the media
+   folder mounted read-only, unwritable and readable;
 7. reports whether the GPU is usable by Jellyfin's user and how many VA-API profiles it lists (reported, not required);
 8. records the verified settings volume and media folder in `/etc/homelab-jellyfin/` (root only);
 9. reports whether the setup wizard is finished.
@@ -78,13 +83,18 @@ Without `--serve` it:
 With `--serve` it also:
 
 1. refuses while the setup wizard is not finished. If the check cannot tell and you have finished it, run
-   `install.sh --serve --admin-account-exists`. That flag is your confirmation: no agent may pass it for you;
-2. refuses if port 8920 on Tailscale Serve already carries anything else, and changes nothing if it already carries
+   `install.sh --serve --admin-account-exists`. That flag is your confirmation: no agent may pass it for you. It never
+   overrides Jellyfin itself saying the wizard is still open;
+2. refuses while Funnel (public access) is on anywhere on the machine, and withdraws Jellyfin's address if it was
+   already published;
+3. refuses if port 8920 on Tailscale Serve already carries anything else, and changes nothing if it already carries
    Jellyfin;
-3. saves the current Serve setup to `/var/backups/homelab-jellyfin/tailscale-serve-before-<time>.json` (root only),
+4. saves the current Serve setup to `/var/backups/homelab-jellyfin/tailscale-serve-before-<time>.json` (root only),
    then publishes with `tailscale serve --bg --https=8920`, which adds one address and leaves the others alone;
-4. withdraws that address again and stops if Funnel (public access) is on for the machine;
-5. stops if any address published before (Mission Control's on 443, Kuma's on 3443) is missing afterwards.
+5. withdraws that address again and stops if Funnel has been switched on meanwhile;
+6. stops if anything published before is missing afterwards: each address (host and port, such as Mission Control's on
+   443 and Kuma's on 3443), each port, each raw TCP forward, and each path with its target; and checks Jellyfin's own
+   address is there.
 
 It is safe to run again: an existing install is re-checked, not recreated. If a check fails on a first install, it
 removes only the container and network it created; the volumes are always kept, and an install that existed before is
@@ -129,7 +139,9 @@ Record each result, with the date, wherever the homelab's measurements are kept.
 
 ## Stop, back up or roll back
 
-`install.sh --stop` stops the container and keeps it, its settings and its cache. Running `install.sh` again starts it
+`install.sh --stop` stops the container and keeps it, its settings and its cache. It works even when the record in
+`/etc/homelab-jellyfin/` is missing or disagrees with the container, and prints the backup command for the volume the
+container actually uses. Running `install.sh` again starts it
 with the same data. Removing the data is a separate, deliberate step, not offered here.
 
 Only the settings volume is backed up: the cache rebuilds itself, and your media is your own files, which this does not
@@ -204,5 +216,15 @@ Tailscale itself. To put things back:
 - The GPU check passes only `renderD128`, the first GPU. A second GPU, or one that appears under another name, is not
   used. If the GPU is added or removed later, running `install.sh` again changes the container to match.
 - The root filesystem is not set read-only: whether Jellyfin 12.4 runs that way has not been verified.
+- The media folder is mounted read-only, and `install.sh` checks that at its top level. A disk mounted further inside
+  it (for example `/srv/media/usb` as its own mount) is also read-only only on Docker 25 or newer with a 5.12 or newer
+  kernel, which has not been checked on the Lenovo. Keep other disks' mount points outside
+  the media folder, or check with `sudo docker exec jellyfin-jellyfin-1 touch /media/usb/x` (it must fail).
+- The Serve checks read `tailscale serve status --json` as text (no `jq` on the Lenovo). They are tested against
+  stand-in JSON in the shape Tailscale writes today, not against a live Tailscale. A change to that format could make
+  them miss something (Funnel, or a lost address), so after `--serve` read `tailscale serve status` yourself and check
+  Mission Control, Kuma and Jellyfin are all listed and Funnel is off.
+- `JELLYFIN_STATE_DIR`, `JELLYFIN_DRI_DIR` and `JELLYFIN_SERVE_BACKUP_DIR` exist so the tests can run without root.
+  `sudo` does not pass them through unless you name them, so leave them unset.
 - Hardware tone mapping (HDR to SDR) uses OpenCL on Intel, which needs the same render device and is included in the
   image, but it is not measured. Low-power encoding is left off until measured.
