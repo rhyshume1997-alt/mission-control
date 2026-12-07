@@ -184,6 +184,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           return { online: Boolean(w && w.revokedAt === null && w.online), stale: lease.expiresAt <= (config.now?.() ?? Date.now()) };
         },
         measured: () => agents.measured(),
+        estimate: (input) => agents.estimateStep(input),
+        budgetLeft: () => (config.execAgent ? agents.tokensLeft(config.execAgent) : null),
         briefs: (input) => agents.previewBriefs(input),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],

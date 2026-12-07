@@ -17,7 +17,7 @@ const T0 = Date.UTC(2026, 11, 7, 18);
 const GIB = 1024 ** 3;
 const tools = ["claude_code", "codex", "gemini", "grok"];
 const password = "isolated-upgrade-test-pw";
-const UPGRADE = ["0027_plan_dispatch.sql", "0030_start_check_and_holds.sql"];
+const UPGRADE = ["0027_plan_dispatch.sql", "0030_start_check_and_holds.sql", "0035_workforce_completion.sql"];
 
 /** Every row of every table, in rowid order, with exactly the columns the table has now. */
 function snapshot(db: DatabaseSync, skip: string[] = []): Map<string, { columns: string[]; rows: unknown[] }> {
@@ -100,7 +100,9 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     conn.exec("pragma foreign_keys = ON");
     conn.exec(`drop trigger ws_plan_steps_execution_insert; drop trigger ws_plan_steps_execution_update; drop index ws_plan_steps_execution;
       drop table agent_budget_holds; alter table ws_plan_steps drop column approved; alter table worker_leases drop column started_at;
-      delete from schema_migrations where name in ('0027_plan_dispatch.sql', '0030_start_check_and_holds.sql');`);
+      drop table agent_chain_holds; alter table ws_plan_steps drop column selection; alter table ws_plan_steps drop column output_artefact;
+      alter table ws_plans drop column result_decision; alter table ws_plans drop column result_note; alter table ws_plans drop column result_by; alter table ws_plans drop column result_at;
+      delete from schema_migrations where name in ('0027_plan_dispatch.sql', '0030_start_check_and_holds.sql', '0035_workforce_completion.sql');`);
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a
     // part of another legacy plan pointing at it as well.
     const linked = conn.prepare("select execution_id from ws_plan_steps where execution_id is not null limit 1").get() as { execution_id: string };
@@ -139,7 +141,7 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     const migrations = after.get("schema_migrations")!;
     after.delete("schema_migrations");
     assert.deepEqual(after, new Map([...before].filter(([t]) => t !== "schema_migrations").map(([t, v]) => [t, v.rows])), "every row and every value kept");
-    assert.deepEqual(migrations.slice(0, before.get("schema_migrations")!.rows.length), before.get("schema_migrations")!.rows, "only the two new migrations are recorded");
+    assert.deepEqual(migrations.slice(0, before.get("schema_migrations")!.rows.length), before.get("schema_migrations")!.rows, "only the new migrations are recorded");
     assert.deepEqual(migrations.slice(before.get("schema_migrations")!.rows.length).map((r) => (r as { name: string }).name), UPGRADE);
     assert.equal(duplicates(), 4, "legacy duplicate links are kept as they were");
     // New or changed links are guarded.

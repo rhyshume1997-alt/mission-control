@@ -454,3 +454,50 @@ it("a step whose text changed after the owner approved it is refused when a work
     f.close();
   }
 });
+
+it("selection uses the host's evidence: budget fit with sized reservations, the worker's refusals, and the owner's choice with a reason", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const objective = "Review src/stock.js and list every bug you find, then write a short fix plan from that review";
+    let plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective, repo: "exec-test" }))).plan;
+    assert.equal(plan.steps.length, 2, "prose with 'then' is two parts");
+    assert.deepEqual(plan.steps[1].after, [0]);
+    const sel = plan.steps[0].selection;
+    assert.equal(sel.by, "ozo");
+    assert.ok(sel.score > 0 && sel.parts.some((p: any) => p.name === "capability") && sel.parts.some((p: any) => p.name === "budget"));
+    assert.ok(sel.reservedTokens > 0, "the pair's reservation is sized as the agents host would size it");
+    assert.equal(sel.budgetLeft, 2_000_000);
+    assert.equal(plan.steps[1].selection.budgetLeft, 2_000_000 - sel.reservedTokens, "the second part counts what the first would reserve");
+    assert.ok(plan.steps[0].reasons.some((r: string) => /^Next best:/.test(r)), "runners-up are on the card");
+
+    // The owner picks other tools for part 1, with a reason. It becomes a new plan marked as the owner's choice.
+    const author = plan.steps[0].author === "codex" ? "grok" : "codex";
+    const reviewer = author === "codex" ? "gemini" : "codex";
+    const res = await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest, changes: [{ idx: 0, author, reviewer, reason: "FIXTURE: Codex knows this repository best" }] });
+    assert.equal(res.status, 200, await res.clone().text());
+    const mine = (await f.json(res)).plan;
+    assert.equal(mine.state, "proposed");
+    assert.deepEqual(mine.steps[0].selection, { by: "owner", reason: "FIXTURE: Codex knows this repository best" });
+    assert.match(mine.steps[0].reasons.join(" "), /Tools chosen by you[\s\S]*Your reason: FIXTURE: Codex knows/);
+    assert.equal(mine.steps[1].selection.by, "ozo", "parts the owner did not change keep Ozo's score");
+    assert.match(mine.steps[1].reasons.join(" "), /Waits for part 1/);
+
+    // A budget too small for any pair blocks the proposal with the figures, and nothing is created.
+    await f.call("agents/budgets", "PUT", { id: "agent-reviewer", dimension: "tokens", limit: 10_000 });
+    plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    assert.equal(plan.state, "discarded");
+    assert.match(plan.notes.join(" "), /Blocked: Part 1: no pair of tools fits the agent's token budget/);
+
+    // The worker refusing a tool now (its own admission rule: too little free memory reported) keeps it out.
+    await f.call("agents/budgets", "PUT", { id: "agent-reviewer", dimension: "tokens", limit: 2_000_000 });
+    await f.worker("heartbeat", { resources: { ...resources(f.clock.t), ramFreeBytes: 0 }, executors: tools.map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: [] })), running: [] });
+    plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    assert.equal(plan.state, "discarded", "no pair the worker would accept now");
+    assert.match(plan.notes.join(" "), /no pair of tools online can do this part/);
+    assert.equal((await f.tasks()).length, 0);
+  } finally {
+    f.close();
+  }
+});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { chooseAgents, planDigest, profileFor, proposePlan, readySteps, splitObjective } from "./plan.ts";
+import { selectPair } from "./selection.ts";
 
 // Every request and count below is a FIXTURE. No tool or model runs here.
 const all = ["claude_code", "codex", "gemini", "grok", "opencode"];
@@ -76,4 +77,58 @@ it("parts start within the limit, wait for the parts they follow, and are skippe
   assert.deepEqual(skipped.start, []);
   assert.match(skipped.skip[0]!.why, /Part 1 did not end accepted/);
   assert.equal(readySteps([{ ...w(0), state: "stopped" }, w(1, [0])], 2).skip.length, 1);
+});
+
+it("prose written as a sequence becomes parts in order; a part that names part N waits for it; each says why", () => {
+  const s = splitObjective("Research three UK competitors and their prices, then write a one-page summary for the owner");
+  assert.deepEqual(s.parts.map((p) => p.text), ["Research three UK competitors and their prices", "Write a one-page summary for the owner"]);
+  assert.deepEqual(s.parts.map((p) => p.after), [[], [0]]);
+  assert.match(s.parts[1]!.why.join(" "), /Waits for part 1/);
+  assert.equal(splitObjective("If the build fails then tell me which test broke and why").parts.length, 1, "a bare 'then' without punctuation does not split");
+  assert.equal(splitObjective("Fix it, then test it").parts.length, 1, "pieces under ten characters do not split");
+  assert.equal(splitObjective("List the open bugs in the tracker. After that, rank them by how often they occur. And then draft fixes for the top two").parts.length, 3);
+  const listed = splitObjective("1. Review src/stock.js and list every bug\n2. Draft release notes for the next version\n3. Check the release notes against the bugs from part 1");
+  assert.deepEqual(listed.parts.map((p) => p.after), [[], [], [0]]);
+  assert.match(listed.parts[2]!.why.join(" "), /names "part 1"/);
+  assert.deepEqual(splitObjective("- Summarise the meeting notes from Monday\n- Using those, draft three follow-up emails").parts[1]!.after, [0]);
+});
+
+it("selection scores every pair with named parts, excludes what cannot run or fit, and breaks ties on a fixed order", () => {
+  const base = { kind: "code" as const, repo: true, available: ["claude_code", "codex", "gemini", "grok"], measured: {}, busy: [] as string[], budgetLeft: null };
+  const a = selectPair(base);
+  assert.deepEqual([a.chosen!.author, a.chosen!.reviewer], ["claude_code", "codex"]);
+  assert.deepEqual(a.chosen!.parts.map((p) => p.name), ["capability", "evidence", "budget"]);
+  assert.equal(a.chosen!.score, 40 + 20);
+  assert.ok(a.runnersUp.length > 0 && a.runnersUp.every((r) => r.score <= a.chosen!.score));
+  assert.deepEqual(selectPair(base), a, "the same inputs always give the same choice");
+  // The worker refuses Claude Code now (its own admission rule), so it is excluded with the worker's reason.
+  const refused = selectPair({ ...base, refusal: (t) => (t === "claude_code" ? "not enough free memory" : null) });
+  assert.equal(refused.chosen!.author, "codex");
+  assert.match(refused.excluded.map((e) => e.why).join(" "), /would refuse it now \(not enough free memory\)/);
+  // Budget fit: FIXTURE reservation sizes. Pairs that would not fit are excluded and say how much they need.
+  const size: Record<string, number> = { claude_code: 50_000, codex: 110_000, gemini: 50_000, grok: 40_000 };
+  const tight = selectPair({ ...base, budgetLeft: 100_000, estimate: (t) => size[t]! });
+  assert.ok(tight.chosen!.reservedTokens! <= 100_000);
+  assert.ok(!["codex"].includes(tight.chosen!.author) && tight.chosen!.reviewer !== "codex", "Codex needs more than is left");
+  assert.match(tight.excluded.map((e) => e.why).join(" "), /would reserve 160,000 tokens; 100,000 are left/);
+  const none = selectPair({ ...base, budgetLeft: 10_000, estimate: (t) => size[t]! });
+  assert.equal(none.chosen, null);
+  assert.equal(none.budget.needed, 90_000, "the cheapest pair it could not fit");
+  // Gemini as a repository author carries the caution; evidence refines but never overturns a capability level.
+  const gem = selectPair({ ...base, available: ["gemini", "grok"], measured: { gemini: 9 } });
+  assert.ok(gem.chosen!.parts.some((p) => p.name === "caution") || gem.chosen!.author !== "gemini");
+  const evidence = selectPair({ ...base, measured: { codex: 50 } });
+  assert.equal(evidence.chosen!.author, "claude_code");
+});
+
+it("a plan's budget fit counts the parts before it, and a plan no pair can fit is blocked with the figures", () => {
+  const size = () => 40_000;
+  const two = "Launch prep:\n1. Research three UK competitors and their prices\n2. Draft a welcome email for new clients";
+  const ok = proposePlan({ objective: two, repo: null, available: all, online: true, measured: {}, workerSteps: 2, budgetLeft: 170_000, estimate: size });
+  assert.equal(ok.blockers.length, 0);
+  assert.equal(ok.steps[0]!.selection?.by, "ozo");
+  assert.deepEqual(ok.steps.map((s) => s.selection && s.selection.by === "ozo" ? s.selection.budgetLeft : null), [170_000, 90_000]);
+  assert.match(ok.steps[0]!.reasons.join(" "), /Score \d+/);
+  const short = proposePlan({ objective: two, repo: null, available: all, online: true, measured: {}, workerSteps: 2, budgetLeft: 120_000, estimate: size });
+  assert.match(short.blockers.join(" "), /Part 2: no pair of tools fits the agent's token budget \(80,000 tokens needed at least, 40,000 left/);
 });

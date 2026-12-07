@@ -1090,6 +1090,19 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     /** How many delegated desktop-worker steps this agent may run at once (the owner's setting, 1 or 2). */
     workerSteps: (agentId: string) => store.workerSteps(agentId),
+    /**
+     * The token reservation one delegated step would request, sized exactly as `delegate` and the review chain size it.
+     * For plan selection's budget fit. Creates and reserves nothing.
+     */
+    estimateStep(input: { tool: ExecutorId; role: "author" | "reviewer"; profile: "read_only" | "research" | "develop"; repo: string | null; promptChars: number }): number {
+      const reviewProfile = input.role === "reviewer" ? (input.profile === "research" ? "research" : "read_only") : input.profile;
+      return sizeStep(`worker-${input.tool}`, input.role, { profile: reviewProfile, ...(input.repo ? { repo: input.repo } : {}) }, input.promptChars).tokens;
+    },
+    /** Tokens left on an agent's delegated-work budget (limit less reserved and spent), or null when it has no token limit. */
+    tokensLeft(agentId: string): number | null {
+      const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens");
+      return b ? b.remaining : null;
+    },
     /** Succeeded, non-fixture runs per desktop-worker tool on this host: the evidence a plan proposal cites. */
     measured(): Record<string, number> {
       const out: Record<string, number> = {};

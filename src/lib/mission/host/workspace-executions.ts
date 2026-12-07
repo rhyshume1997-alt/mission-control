@@ -42,6 +42,10 @@ export type ExecutionPort = {
   holder?(taskId: string): { online: boolean; stale?: boolean } | null;
   /** Completed real runs per desktop tool on this host (evidence for plan proposals). */
   measured?(): Record<string, number>;
+  /** The token reservation one step would request (plan selection's budget fit). Creates nothing. */
+  estimate?(input: { tool: ExecutorName; role: "author" | "reviewer"; profile: "read_only" | "research" | "develop"; repo: string | null; promptChars: number }): number | null;
+  /** Tokens left on the delegated-work agent's budget, or null when it has no token limit. */
+  budgetLeft?(): number | null;
   /** The exact text the author and the reviewer would receive for a delegated step. Creates nothing. */
   briefs?(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null;
 };

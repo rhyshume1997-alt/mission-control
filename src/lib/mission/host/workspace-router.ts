@@ -522,7 +522,7 @@ ${esc(body)}
           if (rid && !action && method === "GET") return ctx.json({ plan: plans.get(owner, rid) });
           if (rid && action === "approve" && method === "POST") {
             const tool = z.enum(planTools);
-            const input = z.strictObject({ digest: z.string().regex(/^[a-f0-9]{16}$/), changes: z.array(z.strictObject({ idx: z.number().int().min(0).max(3), author: tool.optional(), reviewer: tool.optional() })).max(4).optional() }).parse(await body());
+            const input = z.strictObject({ digest: z.string().regex(/^[a-f0-9]{16}$/), changes: z.array(z.strictObject({ idx: z.number().int().min(0).max(3), author: tool.optional(), reviewer: tool.optional(), reason: z.string().trim().max(300).optional() })).max(4).optional() }).parse(await body());
             return ctx.json({ plan: plans.approve(user, rid, input) });
           }
           if (rid && action === "discard" && method === "POST") return ctx.json({ plan: plans.discard(user, rid) });

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeAudit, type SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
 import { ExecutionRefused, type ExecutionPort, type Executions } from "./workspace-executions.ts";
-import { approvalDigest, planDigest, planLimits, planToolLabel, planTools, proposePlan, readySteps, type PlanProfile, type PlanStep, type PlanTool } from "../workspace/plan.ts";
+import { approvalDigest, planDigest, planLimits, planToolLabel, planTools, proposePlan, readySteps, type PlanProfile, type PlanStep, type PlanTool, type StepSelection } from "../workspace/plan.ts";
 
 /**
  * Agent plans in a chat. Ozo proposes which agents take each part of a request (rule-based, from what the desktop worker
@@ -26,6 +26,7 @@ const planFrom = (r: Row): PlanRow => ({
 const stepFrom = (r: Row): PlanStepRow => ({
   idx: Number(r.idx), objective: String(r.objective), author: String(r.author) as PlanTool, reviewer: String(r.reviewer) as PlanTool, profile: String(r.profile) as PlanProfile, repo: (r.repo as string) ?? null,
   after: JSON.parse(String(r.after)) as number[], reasons: JSON.parse(String(r.reasons)) as string[], state: String(r.state) as PlanStepRow["state"], executionId: (r.execution_id as string) ?? null, outcome: String(r.outcome),
+  selection: r.selection ? JSON.parse(String(r.selection)) as StepSelection : null,
 });
 
 export class PlanNotFound extends Error {}
@@ -90,8 +91,8 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
     db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, null, null, ?, ?)")
       .run(id, owner, chatId, objective.slice(0, planLimits.objectiveChars), state, maxParallel, digest, JSON.stringify(notes), t, t);
     for (const s of steps) {
-      db.prepare("insert into ws_plan_steps (plan_id, idx, objective, author, reviewer, profile, repo, after, reasons, state, execution_id, outcome) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', null, '')")
-        .run(id, s.idx, s.objective, s.author, s.reviewer, s.profile, s.repo, JSON.stringify(s.after), JSON.stringify(s.reasons));
+      db.prepare("insert into ws_plan_steps (plan_id, idx, objective, author, reviewer, profile, repo, after, reasons, state, execution_id, outcome, selection) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', null, '', ?)")
+        .run(id, s.idx, s.objective, s.author, s.reviewer, s.profile, s.repo, JSON.stringify(s.after), JSON.stringify(s.reasons), s.selection ? JSON.stringify(s.selection) : null);
     }
   };
   // While a plan waits for approval the owner sees every brief in full, exactly as each tool will receive it.
@@ -193,7 +194,14 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
       const targets = port.targets();
       if (!targets.agentId) throw new ExecutionRefused("No agent is set up to receive delegated work.");
       if (input.repo && !targets.repos.some((r) => r.id === input.repo)) throw new ExecutionRefused("That repository is not approved for delegated work.");
-      const proposal = proposePlan({ objective: input.objective, repo: input.repo, available: targets.installed, online: targets.online ?? targets.installed.length > 0, measured: port.measured?.() ?? {}, workerSteps: targets.parallel ?? 1 });
+      // Ozo's choice per part is scored from evidence the host holds now: what the worker has verified and would accept,
+      // completed runs here, and whether the agent's token budget can hold each pair's sized reservations.
+      const proposal = proposePlan({
+        objective: input.objective, repo: input.repo, available: targets.installed, online: targets.online ?? targets.installed.length > 0, measured: port.measured?.() ?? {}, workerSteps: targets.parallel ?? 1,
+        refusal: targets.refusal ? (tool) => targets.refusal!(tool, null) : undefined,
+        budgetLeft: port.budgetLeft?.() ?? null,
+        estimate: port.estimate ? (tool, role, profile, repo, promptChars) => port.estimate!({ tool, role, profile, repo, promptChars }) : undefined,
+      });
       const id = randomUUID();
       const t = clock();
       const digest = digestOf(proposal.steps, proposal.maxParallel);
@@ -211,7 +219,7 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
      * proposal with its own digest, which the owner then approves as shown. Every choice is checked as if the owner had
      * picked it in the message box; development access is never added here.
      */
-    approve(user: SessionUser, id: string, input: { digest: string; changes?: { idx: number; author?: PlanTool; reviewer?: PlanTool }[] }) {
+    approve(user: SessionUser, id: string, input: { digest: string; changes?: { idx: number; author?: PlanTool; reviewer?: PlanTool; reason?: string }[] }) {
       const p = get(user.id, id);
       if (p.state !== "proposed") throw new ExecutionRefused("This plan is no longer waiting for approval.");
       if (input.digest !== p.digest) throw new ExecutionRefused("The plan changed since you looked at it. Open it again before approving.");
@@ -241,7 +249,13 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
           if (!setPlan(id, "proposed", "discarded")) throw new ExecutionRefused("This plan is no longer waiting for approval.");
           insertProposal(nextId, p.owner, p.chatId, p.objective, "proposed", p.maxParallel, finalDigest,
             [...p.notes, changes.length ? "You changed the tools for this plan. Check it and approve this version to start it." : "What a tool would receive has changed since this plan was proposed. Check it and approve this version to start it."].slice(-12),
-            steps.map((s) => ({ ...s, reasons: changes.some((c) => c.idx === s.idx) ? ["Tools chosen by you."] : s.reasons })), t);
+            steps.map((s) => {
+              const c = changes.find((x) => x.idx === s.idx);
+              if (!c) return s;
+              // The owner's own choice replaces Ozo's score on the card; the reason is theirs, kept as data.
+              const reason = c.reason?.trim() || "No reason given.";
+              return { ...s, reasons: [`Tools chosen by you: ${planToolLabel(s.author)} does the work, ${planToolLabel(s.reviewer)} reviews it.`, `Your reason: ${reason}`, ...s.reasons.filter((r) => r.startsWith("Waits for part"))], selection: { by: "owner" as const, reason } };
+            }), t);
         });
         writeAudit(db, user.email, "Agent plan changed", `${id} to ${nextId} digest ${finalDigest}: ${steps.map((s) => `${s.idx + 1} ${s.author}/${s.reviewer} ${s.profile}`).join("; ")}`.slice(0, 600));
         store.event({ chatId: p.chatId, kind: "plan_proposed", detail: { plan: nextId, replaces: id, steps: steps.length, blockers: 0 } });

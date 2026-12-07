@@ -407,8 +407,8 @@ it("migrations 0025 to 0030 only add tables, columns and an index: a database fr
   const t = before.createTask(owner, spec());
   const tables = () => db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((r) => String(r.name));
   const was = tables();
-  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql", "0030_start_check_and_holds.sql"]);
-  assert.deepEqual(tables().filter((n) => !was.includes(n)).sort(), ["agent_budget_holds", "agent_parallel", "ws_plan_steps", "ws_plans"]);
+  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql", "0030_start_check_and_holds.sql", "0035_workforce_completion.sql"]);
+  assert.deepEqual(tables().filter((n) => !was.includes(n)).sort(), ["agent_budget_holds", "agent_chain_holds", "agent_parallel", "ws_plan_steps", "ws_plans"]);
   const after = createAgentsStore(db, () => 1_000_000);
   assert.equal(after.task(t.id)?.state, "queued", "existing tasks are untouched");
   assert.equal(after.budgets().find((b) => b.id === "main")?.limit, 5000);

@@ -367,11 +367,11 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       await loadPlans();
     } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not propose a plan."); }
   };
-  const decidePlan = async (p: AgentPlan, action: "approve" | "discard" | "cancel") => {
+  const decidePlan = async (p: AgentPlan, action: "approve" | "discard" | "cancel", changes?: PlanChange[]) => {
     setError(null);
     stick.current = true;
     try {
-      await ws("POST", `plans/${p.id}/${action}`, action === "approve" ? { digest: p.digest } : {});
+      await ws("POST", `plans/${p.id}/${action}`, action === "approve" ? { digest: p.digest, ...(changes?.length ? { changes } : {}) } : {});
       await Promise.all([load(), loadExecs(), loadPlans()]);
       void refreshChats();
     } catch (e) {
@@ -441,7 +441,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           <Link to="/executions/$executionId" params={{ executionId: running.id }} className="ml-auto text-accent underline">Watch them live</Link>
         </p>
       )}
-      {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
+      {shownPlan && <PlanCard p={shownPlan} installed={execs?.targets.installed ?? []} onDecide={(a, changes) => void decidePlan(shownPlan, a, changes)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
@@ -459,8 +459,12 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
 /** A plan Ozo proposed for this chat, as the server holds it. */
 type AgentPlan = {
   id: string; state: "proposed" | "running" | "finished" | "cancelled" | "discarded"; maxParallel: number; digest: string; notes: string[];
-  steps: { idx: number; objective: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string; briefs?: { author: string; reviewer: string; revision: string } | null }[];
+  steps: { idx: number; objective: string; author: string; reviewer: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string; briefs?: { author: string; reviewer: string; revision: string } | null;
+    selection?: { by: "ozo"; score: number; excluded: { author: string; reviewer: string | null; why: string }[] } | { by: "owner"; reason: string } | null }[];
 };
+/** The owner's own choice for a part: saved as a new plan to approve, never started directly. */
+type PlanChange = { idx: number; author: string; reviewer: string; reason: string };
+const planToolChoices = agentTools.filter((t) => t.id !== "opencode");
 const profileLabel: Record<string, string> = { read_only: "read only", research: "research: web, no file changes", develop: "changes on a new branch" };
 const stepState: Record<string, string> = { waiting: "waiting", running: "running", done: "finished", skipped: "not started", stopped: "stopped" };
 const planTitle = (p: AgentPlan) => p.state === "proposed" ? "Ozo's plan: waiting for your approval" : p.state === "running" ? "Plan running"
@@ -476,7 +480,13 @@ function FullText({ label, text }: { label: string; text: string }) {
 }
 
 /** Ozo's proposal, or the plan's progress once approved. Nothing runs until the owner presses Approve. */
-function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "discard" | "cancel") => void }) {
+function PlanCard({ p, installed, onDecide }: { p: AgentPlan; installed: string[]; onDecide: (a: "approve" | "discard" | "cancel", changes?: PlanChange[]) => void }) {
+  const [choice, setChoice] = useState<Record<number, PlanChange>>({});
+  useEffect(() => { setChoice({}); }, [p.id]);
+  const changed = Object.values(choice).filter((c) => { const s = p.steps.find((x) => x.idx === c.idx); return s && (s.author !== c.author || s.reviewer !== c.reviewer); });
+  const pick = (s: AgentPlan["steps"][number], patch: Partial<PlanChange>) =>
+    setChoice((cur) => ({ ...cur, [s.idx]: { idx: s.idx, author: cur[s.idx]?.author ?? s.author, reviewer: cur[s.idx]?.reviewer ?? s.reviewer, reason: cur[s.idx]?.reason ?? "", ...patch } }));
+  const tools = planToolChoices.map((t) => <option key={t.id} value={t.id} disabled={!installed.includes(t.id)}>{t.label}{installed.includes(t.id) ? "" : " (not available)"}</option>);
   return (
     <section aria-label="Ozo's plan" className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
       <h3 className="font-medium">{planTitle(p)}</h3>
@@ -495,6 +505,21 @@ function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "di
               ) : <FullText label="The brief for this part" text={s.objective} />}
               <p className="text-xs text-muted">{s.authorLabel}, reviewed by {s.reviewerLabel} · {profileLabel[s.profile] ?? s.profile}{s.repo ? ` · ${s.repo}` : ""}{p.state !== "proposed" ? ` · ${stepState[s.state] ?? s.state}${s.outcome && s.state !== "running" ? ` (${s.outcome.replaceAll("_", " ")})` : ""}` : ""}</p>
               {p.state === "proposed" && s.reasons.length > 0 && <ul className="mt-0.5 list-disc pl-5 text-[11px] text-subtle">{s.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
+              {p.state === "proposed" && s.selection?.by === "ozo" && s.selection.excluded.length > 0 && (
+                <details className="mt-0.5 text-[11px] text-subtle"><summary>Not considered ({s.selection.excluded.length})</summary>
+                  <ul className="list-disc pl-5">{s.selection.excluded.map((e, i) => <li key={i}>{e.why}</li>)}</ul>
+                </details>
+              )}
+              {p.state === "proposed" && (
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
+                  <label htmlFor={`plan-${p.id}-${s.idx}-author`}>Your choice: work by</label>
+                  <select id={`plan-${p.id}-${s.idx}-author`} value={choice[s.idx]?.author ?? s.author} onChange={(e) => pick(s, { author: e.target.value })} className="rounded border border-border bg-surface px-1 py-0.5">{tools}</select>
+                  <label htmlFor={`plan-${p.id}-${s.idx}-reviewer`}>reviewed by</label>
+                  <select id={`plan-${p.id}-${s.idx}-reviewer`} value={choice[s.idx]?.reviewer ?? s.reviewer} onChange={(e) => pick(s, { reviewer: e.target.value })} className="rounded border border-border bg-surface px-1 py-0.5">{tools}</select>
+                  <label htmlFor={`plan-${p.id}-${s.idx}-reason`} className="sr-only">Your reason</label>
+                  <input id={`plan-${p.id}-${s.idx}-reason`} value={choice[s.idx]?.reason ?? ""} maxLength={300} placeholder="Your reason (optional)" onChange={(e) => pick(s, { reason: e.target.value })} className="min-w-40 flex-1 rounded border border-border bg-surface px-1.5 py-0.5" />
+                </div>
+              )}
             </li>
           );
         })}
@@ -502,7 +527,10 @@ function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "di
       <ul className="mt-2 flex flex-col gap-0.5 text-xs text-muted">{p.notes.map((n, i) => <li key={i} className={n.startsWith("Blocked:") ? "text-warn" : undefined}>{n}</li>)}</ul>
       {p.state === "proposed" && (
         <div className="mt-3 flex gap-2">
-          <button type="button" onClick={() => onDecide("approve")} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-xs text-accent-fg">Approve this plan and start</button>
+          {changed.length > 0
+            ? <button type="button" onClick={() => onDecide("approve", changed)} title="Saves the plan with your choices as a new plan. Nothing starts until you approve that one."
+                className="inline-flex h-8 items-center rounded-lg border border-border px-3 text-xs">Save my choices as a new plan</button>
+            : <button type="button" onClick={() => onDecide("approve")} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-xs text-accent-fg">Approve this plan and start</button>}
           <button type="button" onClick={() => onDecide("discard")} className="text-xs text-muted underline">Discard</button>
         </div>
       )}
