@@ -613,6 +613,16 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         }
         return t;
       };
+      // v0.1 pictures load on first use. Fetch every character's now, so a short v0.1 moment (a reaction a pack
+      // character has no clip for) does not start with the character missing while its picture loads.
+      for (const id of characterIds) {
+        for (const state of Object.keys(manifest.states) as CharacterState[]) {
+          for (const rm of [false, true]) {
+            const v = resolveVisual(manifest, id, state, { reducedMotion: rm, preferStrip: true });
+            image(v.kind === "strip" ? v.animation.sheet : v.src);
+          }
+        }
+      }
       const tagStyle = { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "600" as const, fontSize: Math.max(9, Math.min(14, P.tile * 0.1)), fill: 0xffffff };
       const actorFor = (id: CharacterId): Actor => {
         let actor = actors.get(id);
