@@ -1,0 +1,12 @@
+{
+  "name": "mc-growth-audit-runner",
+  "private": true,
+  "type": "module",
+  "description": "Runs Lighthouse site audits for Mission Control's Digital Growth Studio. Kept apart from the main package so the production image does not carry a browser tool.",
+  "engines": { "node": ">=22.19" },
+  "scripts": { "test": "node --test runner.test.mjs" },
+  "dependencies": {
+    "chrome-launcher": "1.2.3",
+    "lighthouse": "13.7.0"
+  }
+}

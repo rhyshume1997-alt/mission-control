@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
+import { growthMigration } from "./growth-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
@@ -539,6 +540,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   memorySharingMigration,
   monitoringMigration,
   windowsSecurityMigration,
+  // Digital Growth Studio (0032): enquiries, clients, sites and audits. Additive. 0025 to 0031 belong to other branches.
+  growthMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

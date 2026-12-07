@@ -37,6 +37,7 @@ import { createWorkerRouter, workerAuthPaths } from "./worker-router.ts";
 import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
+import { createGrowth, growthCredentialPaths } from "./growth-router.ts";
 import { createResilience } from "./resilience-router.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
@@ -48,7 +49,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; growth: ReturnType<typeof createGrowth>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -65,6 +66,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let ai: ReturnType<typeof createAi>;
   let agents: ReturnType<typeof createAgents>;
   let business: ReturnType<typeof createBusiness>;
+  let growth: ReturnType<typeof createGrowth>;
   let resilience: ReturnType<typeof createResilience>;
   let release: ReturnType<typeof createRelease>;
   let commissioning: ReturnType<typeof createCommissioning>;
@@ -114,6 +116,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     };
     commissioning = createCommissioning(db, config, { clock: config.now, hardware: hardwareView });
     business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
+    growth = createGrowth(db, { clock: config.now });
     agents = createAgents(db, {
       live: config.agentsLive === true && production,
       developLive: config.execDevelop === true && production,
@@ -185,7 +188,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, growth: growth!, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
   return {
     get db() {
       return ctx.db;
@@ -253,6 +256,8 @@ function csrfOk(request: Request, path: string, config: HostConfig): boolean {
   if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry" || (request.method === "POST" && ["/api/v1/network/reports", "/api/v1/network/speed-admission"].includes(path))) return true;
   // The desktop worker authenticates with its own bearer credential, never a session cookie, on exactly these paths.
   if (request.method === "POST" && workerAuthPaths.includes(path)) return true;
+  // Growth Studio intake and the audit runner authenticate with their own bearer credentials, never a session cookie.
+  if (request.method === "POST" && growthCredentialPaths.includes(path)) return true;
   const origin = request.headers.get("origin");
   return request.headers.get(REQUEST_HEADER) === "1" &&
     (!origin || origin === (config.publicOrigin ?? new URL(request.url).origin));
@@ -378,6 +383,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
           return session?.role === "operator" ? session : null;
         },
         moduleEnabled: () => ctx.platform.enabled("agents"),
+      });
+    }
+    if (path.startsWith("/api/v1/growth/")) {
+      return await ctx.growth({
+        request, path, json, read: () => readJson(request, 48 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+        moduleEnabled: () => ctx.platform.enabled("business"),
       });
     }
     if (path.startsWith("/api/v1/business/")) {
