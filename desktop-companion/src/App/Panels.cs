@@ -11,6 +11,7 @@ namespace MissionControlCompanion
     {
         static readonly Color Back = Color.FromArgb(27, 31, 39), Muted = Color.FromArgb(160, 170, 185), Edge = Color.FromArgb(70, 80, 96);
         readonly string link;
+        string link2;
 
         public InfoPanel(PanelModel m, Color accent, double scale, Action openInteractive)
         {
@@ -33,6 +34,14 @@ namespace MissionControlCompanion
             flow.Controls.Add(MakeLabel(m.Headline, 13, FontStyle.Regular, Color.White, inner, scale));
             if (!string.IsNullOrEmpty(m.Detail)) flow.Controls.Add(MakeLabel(m.Detail, 11.5, FontStyle.Regular, Muted, inner, scale));
             if (!string.IsNullOrEmpty(m.Progress)) flow.Controls.Add(MakeLabel(m.Progress, 11.5, FontStyle.Regular, Muted, inner, scale));
+            foreach (var row in m.Rows)
+            {
+                flow.Controls.Add(Gap(scale));
+                flow.Controls.Add(MakeLabel(row.Label, 10.5, FontStyle.Regular, Muted, inner, scale));
+                var value = MakeLabel(row.Value, row.Mono ? 11 : 12, FontStyle.Regular, Color.White, inner, scale);
+                if (row.Mono) value.Font = new Font("Consolas", (float)(11 * scale), FontStyle.Regular, GraphicsUnit.Pixel);
+                flow.Controls.Add(value);
+            }
             if (!string.IsNullOrEmpty(m.ArtNote)) { flow.Controls.Add(Gap(scale)); flow.Controls.Add(MakeLabel(m.ArtNote, 10.5, FontStyle.Italic, Muted, inner, scale)); }
             if (!string.IsNullOrEmpty(m.InteractiveNote)) { flow.Controls.Add(Gap(scale)); flow.Controls.Add(MakeLabel(m.InteractiveNote, 10.5, FontStyle.Regular, Muted, inner, scale)); }
             if (openInteractive != null)
@@ -45,10 +54,17 @@ namespace MissionControlCompanion
             if (m.LinkUrl != null)
             {
                 var a = new LinkLabel { Text = m.LinkText, AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
-                a.LinkClicked += delegate { OpenLink(); };
+                a.LinkClicked += delegate { OpenLink(link); };
                 flow.Controls.Add(a);
             }
-            else flow.Controls.Add(MakeLabel("Set Mission Control's address from the tray menu (Connect) to get a link here.", 11, FontStyle.Regular, Muted, inner, scale));
+            if (m.Link2Url != null)
+            {
+                link2 = m.Link2Url;
+                var b2 = new LinkLabel { Text = m.Link2Text, AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
+                b2.LinkClicked += delegate { OpenLink(link2); };
+                flow.Controls.Add(b2);
+            }
+            if (m.LinkUrl == null) flow.Controls.Add(MakeLabel("Set Mission Control's address from the tray menu (Connect) to get a link here.", 11, FontStyle.Regular, Muted, inner, scale));
             flow.Controls.Add(MakeLabel("Esc or click elsewhere to close. The companion is read-only.", 10, FontStyle.Regular, Muted, inner, scale));
             Controls.Add(flow);
             flow.PerformLayout();
@@ -66,10 +82,10 @@ namespace MissionControlCompanion
 
         static Control Gap(double scale) { return new Panel { Height = (int)Math.Round(6 * scale), Width = 1, BackColor = Back, Margin = new Padding(0) }; }
 
-        void OpenLink()
+        void OpenLink(string target)
         {
             Uri u;
-            if (link == null || !Uri.TryCreate(link, UriKind.Absolute, out u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp)) return;
+            if (target == null || !Uri.TryCreate(target, UriKind.Absolute, out u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp)) return;
             try { Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); }
             catch (Exception e) { Log.Write("Could not open the browser: " + e.GetType().Name); }
             Close();

@@ -44,21 +44,39 @@ namespace MissionControlCompanion.Core
         public static Behaviour For(string id, FeedState feed, CompanionConfig cfg, bool hasWalkFrames, bool reducedMotion)
         {
             var b = new Behaviour();
-            b.LinkPath = "/office";
+            // Everyone's link goes to Ozo's page, where the conversation is; Sys's goes to the security page.
+            b.LinkPath = id == "sys" ? "/security" : "/assistant";
             bool canMove = !reducedMotion && (hasWalkFrames || cfg.StillsMayGlide);
             if (!cfg.Visible(id)) { b.Shown = false; b.Headline = "Hidden in settings."; return b; }
 
-            if (id == "ozo")
+            if (id == "ozo" && feed.Mode == FeedMode.Live && feed.Snapshot != null)
             {
-                // Ozo appears only to say that approvals are waiting. With no live feed there is nothing true to say.
-                b.LinkPath = "/approvals";
-                int pending = feed.Mode == FeedMode.Live && feed.Snapshot != null ? feed.Snapshot.ApprovalsPending : 0;
-                b.Shown = pending > 0;
-                b.Activity = Activity.Waiting;
-                b.Badge = Badge.Wait;
+                // Ozo is always on the desktop. Approvals waiting come first; otherwise his own reported state.
+                b.Shown = true;
                 b.Still = reducedMotion;
-                b.Headline = pending == 1 ? "1 approval is waiting for you." : pending + " approvals are waiting for you.";
-                b.Detail = "Open Mission Control to review them. The companion cannot approve anything.";
+                int pending = feed.Snapshot.ApprovalsPending;
+                var ozo = feed.Snapshot.Find("ozo");
+                if (pending > 0)
+                {
+                    b.Activity = Activity.Waiting;
+                    b.Badge = Badge.Wait;
+                    b.Headline = pending == 1 ? "1 approval is waiting for you." : pending + " approvals are waiting for you.";
+                    b.Detail = "Open Ozo to ask about " + (pending == 1 ? "it" : "them") + ". The companion cannot approve anything.";
+                    return b;
+                }
+                if (ozo == null) { b.Activity = Activity.Idle; b.Headline = "No report for Ozo."; return b; }
+                b.Headline = Phrase(ozo);
+                b.Detail = CountsLine(ozo);
+                switch (ozo.Presence)
+                {
+                    case Presence.Live:
+                        if (ozo.State == "think") { b.Activity = Activity.Working; b.Badge = Badge.Work; }
+                        else b.Activity = Activity.Idle;
+                        break;
+                    case Presence.Available: b.Activity = Activity.Idle; b.MayStroll = canMove; break;
+                    case Presence.Disconnected: b.Activity = Activity.Sleeping; b.Badge = Badge.Sleep; b.Still = true; break;
+                    default: b.Activity = Activity.Absent; b.Dimmed = true; b.Still = true; break;
+                }
                 return b;
             }
 
@@ -84,6 +102,18 @@ namespace MissionControlCompanion.Core
                     b.Headline = "Lost contact with Mission Control";
                     b.Detail = (feed.Why ?? "No recent update.") + " The last report no longer drives anyone.";
                     return b;
+            }
+
+            if (id == "sys" && feed.Snapshot != null && feed.Snapshot.Sys != null && feed.Snapshot.Sys.OpenIncidents > 0)
+            {
+                // Sys speaks only for a genuine open incident Mission Control reports, in numbers and its closed severity words.
+                var a = feed.Snapshot.Sys;
+                b.Activity = Activity.Idle;
+                b.Badge = Badge.Failed;
+                b.MayStroll = false;
+                b.Headline = Plural(a.OpenIncidents, "open incident") + (a.HighestSeverity == null ? "." : ", the most serious rated " + a.HighestSeverity + ".");
+                b.Detail = a.ConfirmedThreat ? "At least one is a confirmed threat. Open the security page to see it." : "Open the security page for the details.";
+                return b;
             }
 
             var st = feed.Snapshot == null ? null : feed.Snapshot.Find(id);

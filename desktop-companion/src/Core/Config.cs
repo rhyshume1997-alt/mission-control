@@ -29,7 +29,7 @@ namespace MissionControlCompanion.Core
         /// </summary>
         public bool StillsMayGlide = false;
         public bool HideNotConnected = false;
-        public int PollSeconds = 5;
+        public int PollSeconds = 10;
         /// <summary>Process image names that never pause the companion for full screen (for ambiguous apps).</summary>
         public List<string> NeverPauseApps = new List<string>();
         /// <summary>Gaming mode switched on by hand: everything hidden until it is switched off.</summary>
@@ -47,7 +47,19 @@ namespace MissionControlCompanion.Core
         public bool WindowEdges = true;
         /// <summary>Strolling characters may walk the whole floor of their monitor(s), not just near their own spot.</summary>
         public bool FreeRoam = true;
+        /// <summary>
+        /// What a character does once its real work has finished: "linger" stays for LingerSeconds, "disappear" goes at once,
+        /// "office" goes back to the office (it is hidden here; the office is where Mission Control shows it).
+        /// </summary>
+        public string Finished = "linger";
+        public int LingerSeconds = 30;
+        /// <summary>
+        /// Characters can be clicked and dragged without Interact mode. Only the drawn pixels take the mouse: the transparent
+        /// parts, and everything else on the desktop, still receive it. Off makes them click-through until Interact mode.
+        /// </summary>
+        public bool AlwaysClickable = true;
 
+        public static readonly string[] FinishedModes = { "linger", "disappear", "office" };
         public static readonly string[] FocusModes = { "off", "ozo", "all" };
         public static readonly string[] Modes = { "desktop", "floating" };
 
@@ -139,6 +151,10 @@ namespace MissionControlCompanion.Core
             if (hide != null && Hotkey.TryParse(hide, out parsed) && !Hotkey.Same(hide, c.InteractHotkey)) c.HideHotkey = Hotkey.Normalise(hide);
             c.WindowEdges = Json.Bool(root, "windowEdges", c.WindowEdges);
             c.FreeRoam = Json.Bool(root, "freeRoam", c.FreeRoam);
+            var finished = Json.Str(root, "finished");
+            if (Array.IndexOf(FinishedModes, finished) >= 0) c.Finished = finished;
+            c.LingerSeconds = (int)Clamp(Json.Num(root, "lingerSeconds", c.LingerSeconds), 5, 600);
+            c.AlwaysClickable = Json.Bool(root, "alwaysClickable", c.AlwaysClickable);
             return c;
         }
 
@@ -191,7 +207,10 @@ namespace MissionControlCompanion.Core
             b.Append(first ? "},\n" : " },\n");
             b.Append("  \"hideHotkey\": ").Append(Json.Quote(HideHotkey)).Append(",\n");
             b.Append("  \"windowEdges\": ").Append(WindowEdges ? "true" : "false").Append(",\n");
-            b.Append("  \"freeRoam\": ").Append(FreeRoam ? "true" : "false").Append("\n");
+            b.Append("  \"freeRoam\": ").Append(FreeRoam ? "true" : "false").Append(",\n");
+            b.Append("  \"finished\": ").Append(Json.Quote(Finished)).Append(",\n");
+            b.Append("  \"lingerSeconds\": ").Append(LingerSeconds.ToString(CultureInfo.InvariantCulture)).Append(",\n");
+            b.Append("  \"alwaysClickable\": ").Append(AlwaysClickable ? "true" : "false").Append("\n");
             b.Append("}\n");
             return b.ToString();
         }

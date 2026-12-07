@@ -68,6 +68,42 @@ namespace MissionControlCompanion.Core
             return s.Length > max ? t + "…" : t;
         }
 
+        /// <summary>
+        /// Server text for the click panel, as plain text: control characters (newlines too unless keepLines), direction
+        /// overrides, zero-width and other invisible format characters removed, runs of spaces collapsed, then capped.
+        /// </summary>
+        public static string Plain(string s, int max, bool keepLines)
+        {
+            if (s == null) return null;
+            var b = new StringBuilder(Math.Min(s.Length, max + 8));
+            bool space = false, truncated = false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                char ch = s[i];
+                if (ch == '\r') { if (i + 1 < s.Length && s[i + 1] == '\n') continue; ch = '\n'; }
+                if (ch == '\n' && keepLines)
+                {
+                    while (b.Length > 0 && b[b.Length - 1] == ' ') b.Length--;
+                    if (b.Length > 0 && b[b.Length - 1] != '\n') b.Append('\n');
+                    space = false;
+                    continue;
+                }
+                if (char.IsControl(ch) || ch == '\t') ch = ' ';
+                else if (IsInvisible(ch)) continue;
+                if (ch == ' ' || char.IsWhiteSpace(ch)) { space = b.Length > 0 && b[b.Length - 1] != '\n'; continue; }
+                if (space) { b.Append(' '); space = false; }
+                if (b.Length >= max) { truncated = true; break; }
+                b.Append(ch);
+            }
+            var t = b.ToString().Trim();
+            return truncated ? t + "…" : t;
+        }
+
+        static bool IsInvisible(char ch)
+        {
+            return (ch >= '​' && ch <= '‏') || (ch >= '‪' && ch <= '‮') || (ch >= '⁠' && ch <= '⁯') || ch == '﻿' || ch == '­';
+        }
+
         public static string Quote(string s)
         {
             var b = new StringBuilder("\"");
@@ -132,7 +168,58 @@ namespace MissionControlCompanion.Core
                 foreach (var existing in snap.Statuses) if (existing.Id == id) duplicate = true;
                 if (!duplicate) snap.Statuses.Add(st);
             }
+            // The click panel's real task details. Optional (an older host has none); malformed items are skipped, never guessed at.
+            var work = Json.Arr(Json.Get(root, "work"));
+            if (work != null)
+                foreach (var item in work)
+                {
+                    if (snap.Work.Count >= MaxWork) break;
+                    var w = ParseWork(Json.Obj(item));
+                    if (w != null) snap.Work.Add(w);
+                }
+            snap.Sys = ParseSys(Json.Obj(Json.Get(root, "sys")));
             return snap;
+        }
+
+        public const int MaxWork = 16;
+        public const int TitleMax = 100, ProjectMax = 40, UpdateMax = 200, OutputMax = 600;
+        static readonly string[] WorkStatesKnown = { "running", "waiting_for_owner", "queued" };
+        static readonly string[] Severities = { "info", "low", "medium", "high", "critical" };
+
+        static WorkItem ParseWork(Dictionary<string, object> o)
+        {
+            if (o == null) return null;
+            var who = Json.Str(o, "character");
+            if (who == null || !Cast.IsKnown(who) || who == "ozo") return null;
+            var state = OneOf(Json.Str(o, "state"), WorkStatesKnown);
+            if (state == null) return null;
+            var w = new WorkItem { Character = who, State = state };
+            w.Title = Json.Plain(Json.Str(o, "title"), TitleMax, false);
+            if (string.IsNullOrEmpty(w.Title)) w.Title = "Untitled task";
+            w.Project = Json.Plain(Json.Str(o, "project"), ProjectMax, false);
+            if (string.IsNullOrEmpty(w.Project)) w.Project = null;
+            w.StartedAt = (long)Math.Max(0, Json.Num(o, "startedAt", 0));
+            var update = Json.Obj(Json.Get(o, "update"));
+            if (update != null)
+            {
+                w.UpdateText = Json.Plain(Json.Str(update, "text"), UpdateMax, false);
+                if (string.IsNullOrEmpty(w.UpdateText)) w.UpdateText = null;
+                else w.UpdateAt = (long)Math.Max(0, Json.Num(update, "at", 0));
+            }
+            w.Output = Json.Plain(Json.Str(o, "output"), OutputMax, true);
+            if (string.IsNullOrEmpty(w.Output)) w.Output = null;
+            // Ours, from the closed state: the server's own flag is not trusted to disagree with it.
+            w.WaitingForOwner = state == "waiting_for_owner";
+            return w;
+        }
+
+        static SysAlert ParseSys(Dictionary<string, object> o)
+        {
+            if (o == null) return null;
+            double n;
+            if (!Json.TryNumber(Json.Get(o, "openIncidents"), out n)) return null;
+            var a = new SysAlert { OpenIncidents = Count(n), HighestSeverity = OneOf(Json.Str(o, "highestSeverity"), Severities), ConfirmedThreat = Json.Bool(o, "confirmedThreat", false) };
+            return a;
         }
 
         /// <summary>The office's state words (src/lib/mission/characters/manifest.ts stateIds).</summary>

@@ -124,7 +124,7 @@ namespace MissionControlCompanion.Tests
             foreach (var id in Cast.Ids)
             {
                 var b = StateMapping.For(id, feed, cfg, Walks(id), false);
-                if (id == "ozo") { True(!b.Shown, "Ozo stays away in demo: no approvals are known"); continue; }
+                if (id == "ozo") { True(b.Shown, "Ozo is always there, even in demo"); continue; }
                 True(b.Shown, id + " shown in demo");
                 Eq(Activity.Idle, b.Activity, id + " idles in demo");
                 Eq(Badge.None, b.Badge, id + " has no work badge in demo");
@@ -156,7 +156,7 @@ namespace MissionControlCompanion.Tests
                     var b = StateMapping.For(id, feed, cfg, Walks(id), false);
                     True(b.Activity != Activity.Working, id + " not working in " + feed.Mode);
                     True(b.Badge != Badge.Work, id + " no work badge in " + feed.Mode);
-                    if (id == "ozo") True(!b.Shown, "Ozo hidden in " + feed.Mode + " even if old approvals existed");
+                    if (id == "ozo") { True(b.Shown, "Ozo is there in " + feed.Mode); True(b.Activity == Activity.Idle && b.Badge == Badge.None, "but old approvals no longer drive him in " + feed.Mode); };
                 }
         }
 
@@ -197,7 +197,7 @@ namespace MissionControlCompanion.Tests
             Eq(Activity.Waiting, sys.Activity, "queued waits");
             True(!sys.MayStroll, "queued does not stroll");
             Eq(Activity.Working, StateMapping.For("meta", feed, cfg, false, false).Activity, "reviewing is work");
-            True(!StateMapping.For("ozo", feed, cfg, true, false).Shown, "Ozo hidden with no approvals");
+            True(StateMapping.For("ozo", feed, cfg, true, false).Shown, "Ozo is there with no approvals");
             var missing = StateMapping.For("claude", feed, cfg, true, false);
             Eq("No report for this character.", missing.Headline, "missing status");
             True(!missing.MayStroll, "missing status stays put");
@@ -210,15 +210,15 @@ namespace MissionControlCompanion.Tests
             True(!StateMapping.For("grok", Live(0, S("grok", Presence.NotConnected, "idle", "x")), cfg, false, false).Shown, "hidden when asked");
         }
 
-        static void Test_OzoAppearsForPendingApprovals()
+        static void Test_OzoIsAlwaysThere()
         {
             var cfg = CompanionConfig.Defaults();
             var two = StateMapping.For("ozo", Live(2), cfg, true, false);
             True(two.Shown, "shown with approvals");
             Eq("2 approvals are waiting for you.", two.Headline, "plural");
-            Eq("/approvals", two.LinkPath, "links to approvals");
+            Eq("/assistant", two.LinkPath, "links to Ozo");
             Eq("1 approval is waiting for you.", StateMapping.For("ozo", Live(1), cfg, true, false).Headline, "singular");
-            True(!StateMapping.For("ozo", Live(0), cfg, true, false).Shown, "hidden with none");
+            True(StateMapping.For("ozo", Live(0), cfg, true, false).Shown, "still there with none");
             cfg.Characters["ozo"] = false;
             True(!StateMapping.For("ozo", Live(5), cfg, true, false).Shown, "hidden when turned off");
         }
@@ -697,7 +697,7 @@ namespace MissionControlCompanion.Tests
             var old = Connected(out t);
             old.Complete(t, Ok(Snap(T0, 1, S("claude", Presence.Live, "build", "Working: X"))), 0, T0 + FeedMachine.MaxAgeMs + 1);
             True(old.State.Mode != FeedMode.Live, "an old report is not live");
-            True(!StateMapping.For("ozo", old.State, CompanionConfig.Defaults(), true, false).Shown, "and its approvals do not show Ozo");
+            True(StateMapping.For("ozo", old.State, CompanionConfig.Defaults(), true, false).Badge == Badge.None, "and its approvals do not drive Ozo");
             // Small clock skew either way is fine; a lot is not.
             var skew = Connected(out t);
             skew.Complete(t, Ok(Snap(T0 + 30000, 0)), 0, T0);
@@ -1505,16 +1505,16 @@ namespace MissionControlCompanion.Tests
             var m = PanelModel.For("claude", "Claude", "Builder", b, feed, "art note", "https://mission.example");
             Eq("Claude — Builder", m.Title, "title");
             Eq("1 running · 0 waiting for approval · 2 queued", m.Progress, "genuine counts");
-            Eq("https://mission.example/office", m.LinkUrl, "link to the office");
-            Eq("Open in Mission Control", m.LinkText, "link text");
+            Eq("https://mission.example/assistant", m.LinkUrl, "link to Ozo");
+            Eq("Open in Ozo", m.LinkText, "link text");
             var oz = PanelModel.For("ozo", "Ozo", "", StateMapping.For("ozo", feed, cfg, true, false), feed, null, "https://mission.example");
-            Eq("https://mission.example/approvals", oz.LinkUrl, "Ozo links to approvals");
+            Eq("https://mission.example/assistant", oz.LinkUrl, "Ozo links to his page");
+            Eq("https://mission.example/approvals", oz.Link2Url, "and, with approvals waiting, to approvals");
+            Eq("Open Ozo", oz.LinkText, "Open Ozo");
             Eq("Ozo", oz.Title, "no dash without a role");
             True(PanelModel.For("claude", "Claude", "", b, feed, null, "http://evil.example").LinkUrl == null, "no link for an address the companion refuses");
             var demo = PanelModel.For("claude", "Claude", "", StateMapping.For("claude", FeedState.Demo(null), cfg, true, false), FeedState.Demo(null), null, "");
             True(demo.Progress == null && demo.LinkUrl == null, "demo: no progress, no link");
-            Eq(PanelModel.NeedsInteractiveAccess, m.InteractiveNote, "interactive actions are marked as needing interactive access");
-            True(m.AllText().Contains(m.InteractiveNote), "and that note is part of the checked text");
         }
     }
 }

@@ -17,7 +17,7 @@ namespace MissionControlCompanion
     {
         public bool Demo;
         public int ExitAfter, HideAfter;
-        public string Report, ArtDir, ConfigPath, DataDir;
+        public string Report, ArtDir, ConfigPath, DataDir, StoreUrl;
         /// <summary>Test only: drop characters at screen points (feet), as a drag would, after start-up.</summary>
         public List<PlaceRequest> Places = new List<PlaceRequest>();
 
@@ -35,6 +35,7 @@ namespace MissionControlCompanion
                 else if (a == "--art") o.ArtDir = next();
                 else if (a == "--config") o.ConfigPath = next();
                 else if (a == "--data") o.DataDir = next();
+                else if (a == "--store-token") o.StoreUrl = next();
                 else if (a == "--place")
                 {
                     string id = next(); int x, y;
@@ -61,6 +62,7 @@ namespace MissionControlCompanion
         {
             var opts = Options.Parse(args);
             if (opts.DataDir != null) Paths.Override = Path.GetFullPath(opts.DataDir);
+            if (opts.StoreUrl != null) return StoreToken(opts);
             InstallCrashHandlers();
             DpiMode = EnableDpiAwareness();
             WerExcluded = ExcludeFromErrorReporting();
@@ -79,6 +81,33 @@ namespace MissionControlCompanion
                 finally { c.Dispose(); }
                 return c.ExitCode;
             }
+        }
+
+        /// <summary>
+        /// Headless enrolment, the same steps as Tray, Connect: `MissionControlCompanion.exe --store-token https://host` with the
+        /// read-only token on standard input. The address and token are checked as the dialog checks them, the token goes into
+        /// the same DPAPI store (tied to that address) and the address into the settings. Nothing is printed or logged.
+        /// Exit codes: 0 stored, 10 address refused, 11 not a token, 12 could not be stored.
+        /// </summary>
+        static int StoreToken(Options opts)
+        {
+            string url = opts.StoreUrl.Trim().TrimEnd('/');
+            if (CompanionConfig.CheckUrl(url) != null || TokenBinding.Origin(url) == null) return 10;
+            string token = null;
+            try { token = Console.In.ReadLine(); } catch (Exception) { }
+            token = token == null ? "" : token.Trim();
+            if (!CompanionConfig.TokenLooksValid(token) || InteractiveToken.LooksValid(token)) return 11;
+            try
+            {
+                string path = opts.ConfigPath ?? Paths.Config;
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var c = File.Exists(path) ? CompanionConfig.Parse(File.ReadAllText(path)) : CompanionConfig.Defaults();
+                c.MissionControlUrl = url;
+                TokenStore.Save(url, token);
+                File.WriteAllText(path, c.Serialize(), new UTF8Encoding(false));
+                return 0;
+            }
+            catch (Exception) { return 12; }
         }
 
         /// <summary>
@@ -216,6 +245,7 @@ namespace MissionControlCompanion
         Native.WinEventProc hookProc;
         IntPtr hook;
         bool interact, reducedMotion, interactKeyOk, hideKeyOk, disposed, userHidden, reported;
+        readonly MissionControlCompanion.Core.Appearance appear = new MissionControlCompanion.Core.Appearance();
         PauseDecision pause;
         string screenSignature, lastFeedLine;
         long lastTick;
@@ -228,6 +258,8 @@ namespace MissionControlCompanion
 
         string ConfigPath { get { return opts.ConfigPath ?? Paths.Config; } }
         bool Floating { get { return cfg.Mode == "floating"; } }
+        /// <summary>Characters take the mouse on their drawn pixels only (never focus): always, or only in Interact mode.</summary>
+        bool Clickable { get { return interact || cfg.AlwaysClickable; } }
         bool FramesArePhysical { get { return Program.DpiMode.StartsWith("per-monitor"); } }
 
         public bool Start()
@@ -589,6 +621,7 @@ namespace MissionControlCompanion
 
         void OnFeedChanged()
         {
+            appear.Update(feed.State, clock.ElapsedMilliseconds);
             RefreshBehaviours();
             // A timeline of what was shown, for the report: our own closed-list words and counts only.
             var st = feed.State;
@@ -612,7 +645,7 @@ namespace MissionControlCompanion
             anim.Start();
         }
 
-        bool ShowsNow(Runtime r) { return r.Placed && r.B != null && r.B.Shown && Focus.Allows(cfg.FocusMode, r.Id) && !pause.Paused; }
+        bool ShowsNow(Runtime r) { return r.Placed && r.B != null && r.B.Shown && Focus.Allows(cfg.FocusMode, r.Id) && !pause.Paused && appear.Present(r.Id, clock.ElapsedMilliseconds, cfg); }
 
         /// <summary>The span a character may stroll in now, as the Walker's slot (absolute pixels).</summary>
         Slot RangeFor(Runtime r)
@@ -709,7 +742,7 @@ namespace MissionControlCompanion
                 }
                 if (!r.Win.Visible)
                 {
-                    r.Win.SetClickThrough(!interact);
+                    r.Win.SetClickThrough(!Clickable);
                     r.Win.Show();
                     r.Win.KeepOnTop();
                 }
@@ -788,6 +821,9 @@ namespace MissionControlCompanion
             feed.CheckAge();
             slow.Interval = pause.Paused ? 3000 : 2000;
             if (pause.Paused) return;
+            // A character that finished and has lingered long enough goes now, with no new report needed.
+            long nowMs = clock.ElapsedMilliseconds;
+            foreach (var r in chars.Values) if (r.Win.Visible && !appear.Present(r.Id, nowMs, cfg)) { Tick(); break; }
             // A window whose last compositor update failed is repainted whole on the next tick; others stay on top.
             bool any = false;
             foreach (var r in chars.Values) if (r.Win.Visible && r.Win.NeedsFullRedraw) any = true;
@@ -906,7 +942,7 @@ namespace MissionControlCompanion
         void ToggleInteract()
         {
             interact = !interact;
-            foreach (var r in chars.Values) r.Win.SetClickThrough(!interact);
+            foreach (var r in chars.Values) r.Win.SetClickThrough(!Clickable);
             label.SetClickThrough(!interact);
             if (!interact) ClosePanel();
             UpdateTray();
@@ -950,7 +986,7 @@ namespace MissionControlCompanion
             try { accent = ColorTranslator.FromHtml(r.Art.Colour); } catch (Exception) { accent = Color.White; }
             string artNote = r.Art.ArtNote;
             if (!r.Art.HasWalk && cfg.StillsMayGlide) artNote += " Gliding is on in settings: it may move as an unchanged still.";
-            var model = PanelModel.For(r.Id, r.Art.Name, r.Art.Role, r.B, feed.State, artNote, cfg.MissionControlUrl);
+            var model = PanelModel.For(r.Id, r.Art.Name, r.Art.Role, r.B, feed.State, artNote, cfg.MissionControlUrl, appear, clock.ElapsedMilliseconds, cfg);
             if (interactive != null) model.InteractiveNote = PanelModel.InteractiveAvailable;
             ShowPanel(model, accent, r.Scale, new Point(r.WinX + r.WinW / 2, r.WinY));
         }
@@ -1022,7 +1058,7 @@ namespace MissionControlCompanion
                 string cid = id;
                 var a = arts[id];
                 var sub = new ToolStripMenuItem(a.Name + (cfg.Visible(id) ? "" : " (hidden)"));
-                sub.DropDownItems.Add(Item("Show" + (id == "ozo" ? " (appears when approvals wait)" : ""), cfg.Visible(id), () => { cfg.Characters[cid] = !cfg.Visible(cid); SaveConfig(); RefreshBehaviours(); Relayout(true); }));
+                sub.DropDownItems.Add(Item("Show" + (id == "ozo" ? " (always there)" : " (only while its work is active)"), cfg.Visible(id), () => { cfg.Characters[cid] = !cfg.Visible(cid); SaveConfig(); RefreshBehaviours(); Relayout(true); }));
                 var size = new ToolStripMenuItem("Size");
                 foreach (var p in new[] { 75, 100, 125, 150 })
                 {
@@ -1046,9 +1082,16 @@ namespace MissionControlCompanion
 
             var focus = new ToolStripMenuItem("Focus");
             focus.DropDownItems.Add(Item("Off: everyone", cfg.FocusMode == "off", () => SetFocus("off")));
-            focus.DropDownItems.Add(Item("Only Ozo (approvals)", cfg.FocusMode == "ozo", () => SetFocus("ozo")));
+            focus.DropDownItems.Add(Item("Only Ozo", cfg.FocusMode == "ozo", () => SetFocus("ozo")));
             focus.DropDownItems.Add(Item("Hide everyone", cfg.FocusMode == "all", () => SetFocus("all")));
             menu.Items.Add(focus);
+
+            var fin = new ToolStripMenuItem("When a character's work finishes");
+            fin.DropDownItems.Add(Item("Stay for about " + cfg.LingerSeconds + " seconds", cfg.Finished == "linger", () => SetFinished("linger")));
+            fin.DropDownItems.Add(Item("Disappear at once", cfg.Finished == "disappear", () => SetFinished("disappear")));
+            fin.DropDownItems.Add(Item("Go back to the office (hidden here)", cfg.Finished == "office", () => SetFinished("office")));
+            menu.Items.Add(fin);
+            menu.Items.Add(Item("Click characters without Interact mode", cfg.AlwaysClickable, () => { cfg.AlwaysClickable = !cfg.AlwaysClickable; SaveConfig(); foreach (var r in chars.Values) r.Win.SetClickThrough(!Clickable); UpdateTray(); }));
 
             var gaming = new ToolStripMenuItem("Gaming");
             gaming.DropDownItems.Add(Item("Pause automatically for full-screen apps and games", cfg.PauseOnFullScreen, () => { cfg.PauseOnFullScreen = !cfg.PauseOnFullScreen; SaveConfig(); EvaluatePause(); }));
@@ -1080,6 +1123,14 @@ namespace MissionControlCompanion
             Note("Mode switched to " + mode + ".");
         }
 
+        void SetFinished(string how)
+        {
+            cfg.Finished = how;
+            SaveConfig();
+            foreach (var r in chars.Values) if (r.Win.Visible && !appear.Present(r.Id, clock.ElapsedMilliseconds, cfg)) { Tick(); break; }
+            UpdateTray();
+        }
+
         void SetFocus(string focus)
         {
             cfg.FocusMode = focus;
@@ -1109,7 +1160,7 @@ namespace MissionControlCompanion
             RegisterHotkeys();
             feed.Configure(cfg, opts.Demo);
             ConfigureInteractive();
-            foreach (var r in chars.Values) r.Placed = false;
+            foreach (var r in chars.Values) { r.Placed = false; r.Win.SetClickThrough(!Clickable); }
             screenSignature = null;
             Relayout(true);
             EvaluatePause();

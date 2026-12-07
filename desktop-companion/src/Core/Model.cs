@@ -50,17 +50,55 @@ namespace MissionControlCompanion.Core
         public int Running, Waiting, Queued;
     }
 
-    /// <summary>The proposed read-only companion feed (see README, "Server follow-up").</summary>
+    /// <summary>
+    /// One real task a character is on, for its click panel. State is one of our own constants (running, waiting_for_owner,
+    /// queued). The text fields are Mission Control's words (the task's title and project, the worker's own log lines):
+    /// untrusted, so they are cleaned of control, direction-override and zero-width characters and capped when read, shown
+    /// only as plain text in the panel, kept in memory only, and never logged, saved or put in the report.
+    /// </summary>
+    public sealed class WorkItem
+    {
+        public string Character, State;
+        public string Title, Project;
+        /// <summary>Unix milliseconds, 0 when unknown.</summary>
+        public long StartedAt;
+        public string UpdateText;
+        public long UpdateAt;
+        public string Output;
+        public bool WaitingForOwner;
+    }
+
+    /// <summary>Sys's genuine alert signal: counts and a closed severity word, never an incident's text.</summary>
+    public sealed class SysAlert
+    {
+        public int OpenIncidents;
+        /// <summary>info, low, medium, high or critical; otherwise null.</summary>
+        public string HighestSeverity;
+        public bool ConfirmedThreat;
+    }
+
+    /// <summary>The read-only companion feed (GET /api/v1/office/companion).</summary>
     public sealed class FeedSnapshot
     {
         public long At;
         public int ApprovalsPending;
         public List<CharacterStatus> Statuses = new List<CharacterStatus>();
+        public List<WorkItem> Work = new List<WorkItem>();
+        public SysAlert Sys;
         public CharacterStatus Find(string id)
         {
             foreach (var s in Statuses) if (s.Id == id) return s;
             return null;
         }
+        /// <summary>The character's most important unfinished task: running first, then waiting for the owner, then queued.</summary>
+        public WorkItem WorkFor(string id)
+        {
+            WorkItem best = null;
+            foreach (var w in Work)
+                if (w.Character == id && (best == null || Rank(w.State) < Rank(best.State))) best = w;
+            return best;
+        }
+        static int Rank(string state) { return state == "running" ? 0 : state == "waiting_for_owner" ? 1 : 2; }
     }
 
     /// <summary>
