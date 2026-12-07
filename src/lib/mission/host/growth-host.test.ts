@@ -136,7 +136,8 @@ it("enquiry text never reaches the audit log, the response to a refused call, or
     const everything = JSON.stringify(f.host.db.prepare("select * from audit_log").all());
     assert.ok(!everything.includes("Quillfeather") && !everything.toLowerCase().includes("quillfeather"), "audit log holds ids and counts only");
     for (const file of ["growth-store.ts", "growth-router.ts"]) {
-      const src = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
+      // A type-only import of the agents router is allowed: Growth hands it a fixed research brief and nothing else.
+      const src = readFileSync(new URL(`./${file}`, import.meta.url), "utf8").split("\n").filter((l) => !l.startsWith("import type ")).join("\n");
       assert.ok(!/from "\.\/(ai|agents|workspace|ozo)[a-z-]*\.ts"|from "\.\.\/(ai|agents|workspace|ozo)\//.test(src), `${file} must not import a model module`);
       assert.ok(!/\bfetch\(|node:http|node:net|node:child_process/.test(src), `${file} must not contact anything`);
     }

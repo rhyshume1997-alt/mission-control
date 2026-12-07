@@ -404,7 +404,7 @@ describe("deployment safeguards", () => {
     // Sys's monitoring (0023) and Windows security (0024) each add a table and two indexes, empty here.
     const emptySysRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'monitoring\\_observations%' escape '\\' or name like 'windows\\_security%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptySysRoots, 6);
-    // Digital Growth Studio (0032) adds 6 tables, 6 indexes and their autoindexes, empty here.
+    // Digital Growth Studio (0032) adds 7 tables, their indexes and their autoindexes, empty here.
     const emptyGrowthRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'growth\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_growth\\_%' escape '\\') and rootpage>0").get()?.n);
     assert.ok(emptyGrowthRoots >= 12, String(emptyGrowthRoots));
     const schemaSpill = 3;

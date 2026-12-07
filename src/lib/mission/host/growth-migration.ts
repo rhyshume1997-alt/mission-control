@@ -86,5 +86,15 @@ create table growth_audits (
 ) strict;
 create index growth_audits_site on growth_audits(site_id, requested_at);
 create index growth_audits_state on growth_audits(state, requested_at);
+create table growth_research (
+  id text primary key,
+  workspace_id text not null references business_workspaces(id),
+  kind text not null check (kind in ('prospect', 'competitor')),
+  subject text not null,
+  task_id text not null,
+  requested_at integer not null,
+  requested_by text not null
+) strict;
+create index growth_research_ws on growth_research(workspace_id, requested_at);
 `,
 };

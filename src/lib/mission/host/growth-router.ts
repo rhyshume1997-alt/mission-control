@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { ZodError, z } from "zod";
 import type { SessionUser } from "./auth.ts";
+import type { SysMonitoringView } from "../sys/monitoring.ts";
+import { siteUptime } from "../growth/uptime.ts";
+import { monthlyReportHtml } from "../growth/report.ts";
+import { checkSubject, researchBrief, researchKinds, researchTemplate } from "../growth/research.ts";
+import type { createAgents } from "./agents-router.ts";
 import { GrowthError, createGrowthStore, type CredentialAuth } from "./growth-store.ts";
 import { enquiryUpdate, intakeBody } from "../growth/enquiry.ts";
 
@@ -21,6 +26,7 @@ const ws = "([a-z][a-z0-9-]{1,31})";
 const text = (max: number, min = 0) => z.string().max(max * 2).transform((s) => s.replace(/[\u0000-\u001f\u007f]/g, " ").trim()).pipe(z.string().min(min).max(max));
 const clientInput = z.strictObject({ name: text(120, 2), website: text(200).default(""), notes: text(2000).default("") });
 const clientPatch = z.strictObject({ name: text(120, 2).optional(), website: text(200).optional(), notes: text(2000).optional(), archived: z.boolean().optional() });
+const researchInput = z.strictObject({ kind: z.enum(researchKinds), subject: z.string().max(400), agentId: z.string().regex(/^[a-z0-9][a-z0-9-]{2,39}$/) });
 const siteInput = z.strictObject({ label: text(80, 2), url: z.string().max(400), clientId: z.string().regex(/^cl-[a-f0-9]{12}$/).nullable().default(null), kumaMonitor: text(80).default("") });
 const credentialInput = z.strictObject({ kind: z.enum(["enquiry_intake", "audit_runner"]), name: text(60, 2) });
 
@@ -31,8 +37,13 @@ const credentialInput = z.strictObject({ kind: z.enum(["enquiry_intake", "audit_
  *   A session cookie does nothing on those paths and a credential does nothing on the owner routes.
  * Nothing in this module can contact an external service, and nothing here reaches a model.
  */
-export function createGrowth(db: DatabaseSync, options: { clock?: () => number } = {}) {
+export function createGrowth(db: DatabaseSync, options: { clock?: () => number; monitoring?: () => SysMonitoringView; agents?: () => ReturnType<typeof createAgents> } = {}) {
   const store = createGrowthStore(db, options.clock ?? Date.now);
+
+  const withUptime = <T extends { kumaMonitor: string }>(sites: T[]) => {
+    const view = options.monitoring?.() ?? null;
+    return sites.map((s) => ({ ...s, uptime: view ? siteUptime(s.kumaMonitor, view) : null }));
+  };
 
   async function credentialRoute(ctx: Context, route: string): Promise<Response> {
     const { request, json } = ctx;
@@ -76,8 +87,27 @@ export function createGrowth(db: DatabaseSync, options: { clock?: () => number }
       if (m === "GET") {
         if (rest === "enquiries") return json({ enquiries: store.enquiries(space, { status: query.get("status") ?? undefined, due: query.get("due") === "1" }), counts: store.enquiryCounts(space) });
         if (rest === "clients") return json({ clients: store.clients(space) });
-        if (rest === "sites") return json({ sites: store.sites(space) });
+        if (rest === "sites") return json({ sites: withUptime(store.sites(space)), uptimeSource: "Sys, from Uptime Kuma through the collector. Growth Studio never calls Kuma." });
         if (rest === "credentials") return json({ credentials: store.credentials(space) });
+        if (rest === "research") {
+          const agents = options.agents?.();
+          const opts = agents ? agents.briefOptions(Object.values(researchTemplate)) : { gateOpen: false, stopped: false, agents: [] };
+          return json({
+            research: store.research(space).map((r) => ({ ...r, task: agents?.briefStatus(r.taskId) ?? null })),
+            options: { ...opts, templates: researchTemplate },
+            notes: ["Each request is an ordinary agent task with a fixed brief. Nothing from your enquiries or clients is in it.", "Anything an agent writes back is a draft. It has not been checked. Use synthetic or sector-level subjects only; no real people."],
+          });
+        }
+        if (rest === "report") {
+          const month = query.get("month") ?? new Date((options.clock ?? Date.now)()).toISOString().slice(0, 7);
+          const data = store.reportData(space, month);
+          const view = options.monitoring?.() ?? null;
+          const html = monthlyReportHtml({
+            business: data.business, month: data.month, generatedAt: (options.clock ?? Date.now)(), enquiries: data.enquiries,
+            sites: data.sites.map((x) => ({ label: x.label, url: x.url, failedAudits: x.failedAudits, uptime: view ? siteUptime(x.kumaMonitor, view) : null, audits: x.audits.map((a) => ({ finishedAt: a.finishedAt, scores: a.summary?.scores ?? { performance: null, accessibility: null, seo: null, bestPractices: null }, failing: a.summary?.failing.length ?? 0 })) })),
+          });
+          return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "content-disposition": `attachment; filename="report-${space}-${month}.html"`, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" } });
+        }
         const hist = /^sites\/(site-[a-f0-9]{12})\/audits$/.exec(rest);
         if (hist) return json({ audits: store.auditHistory(space, hist[1]!) });
         return json({ error: "not_found" }, 404);
@@ -99,6 +129,24 @@ export function createGrowth(db: DatabaseSync, options: { clock?: () => number }
       if (rest === "clients" && m === "POST") return json({ client: store.createClient(user, space, clientInput.parse(body)) }, 201);
       const cl = /^clients\/(cl-[a-f0-9]{12})$/.exec(rest);
       if (cl && m === "PUT") return json({ client: store.updateClient(user, space, cl[1]!, clientPatch.parse(body)) });
+      if (rest === "research" && m === "POST") {
+        const input = researchInput.parse(body);
+        const subject = checkSubject(input.subject);
+        if (!subject.ok) return json({ error: "invalid_subject", reason: subject.reason }, 400);
+        const agents = options.agents?.();
+        if (!agents) return json({ error: "agents_unavailable" }, 409);
+        const agent = agents.briefOptions([researchTemplate[input.kind]]).agents.find((a) => a.id === input.agentId);
+        if (!agent) return json({ error: "agent_not_suitable" }, 400);
+        const brief = researchBrief(input.kind, subject.subject);
+        try {
+          const { taskId } = agents.queueBrief(user, { agentId: agent.id, title: brief.title, input: brief.input });
+          return json({ research: store.recordResearch(user, space, input.kind, subject.subject, taskId) }, 201);
+        } catch (error) {
+          const status = (error as { status?: number }).status;
+          if (typeof status === "number") return json({ error: String((error as Error).message) }, status);
+          throw error;
+        }
+      }
       if (rest === "sites" && m === "POST") return json({ site: store.addSite(user, space, siteInput.parse(body)) }, 201);
       const site = /^sites\/(site-[a-f0-9]{12})\/(audit|archive)$/.exec(rest);
       if (site && m === "POST") {

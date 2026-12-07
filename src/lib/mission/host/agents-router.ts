@@ -994,6 +994,34 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         return { rootTaskId: t.id, reviewId };
       });
     },
+    /**
+     * A fixed-brief task for Growth Studio, created exactly as if the owner had made it on the Agents page: the agent's own
+     * preferred route and budget, the same gates and the same global stop. It carries no workspace data, only the brief.
+     */
+    queueBrief(user: SessionUser, input: { agentId: string; title: string; input: string }): { taskId: string } {
+      if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
+      if (store.stopped()) throw new AgentsError(409, "global_stop");
+      const { profile } = wf.profile(input.agentId);
+      const route = profile.preferred ?? fixtureRoute;
+      const tokens = profile.chatBudgetTokens;
+      const cloud = worstCloudMicro(route, tokens, Math.min(1024, Math.floor(tokens / 2)));
+      const t = store.createTask(user, {
+        agentId: input.agentId, title: input.title, input: input.input, budgetId: `agent-${input.agentId}`,
+        budget: cloud > 0 ? { tokens, api_usd_micro: cloud } : { tokens }, route, timeoutMs: profile.timeoutSeconds * 1000, maxAttempts: 2, params: {},
+      });
+      return { taskId: t.id };
+    },
+    /** Active agents built from the given templates, and whether work can be queued now. Read-only. */
+    briefOptions(templateIds: string[]) {
+      return { gateOpen: store.gates().schedule, stopped: store.stopped(), agents: store.agents().filter((a) => a.status === "active" && templateIds.includes(a.templateId)).map((a) => ({ id: a.id, name: a.name, templateId: a.templateId })) };
+    },
+    /** The state and output of one task, for the page that queued it. Output is agent-written and unchecked. */
+    briefStatus(taskId: string) {
+      const t = store.task(taskId);
+      if (!t) return null;
+      const run = store.runs(taskId)[0] ?? null;
+      return { state: t.state, note: t.note, providerId: t.route.providerId, output: run?.output ?? null, locality: run?.locality ?? null };
+    },
     /** One delegated chain as recorded: the review state and every step with its task, run and output. Read-only. */
     chain(rootTaskId: string) {
       reviews.reconcile((id) => store.task(id)?.state ?? null);

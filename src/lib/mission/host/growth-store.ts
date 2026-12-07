@@ -187,6 +187,43 @@ export function createGrowthStore(db: DatabaseSync, clock: () => number = Date.n
       return clientRow(db.prepare("select * from growth_clients where id = ?").get(id)!);
     },
 
+
+    // ---- monthly report data: aggregates only, never enquiry text ----
+    reportData(ws: string, month: string) {
+      needWorkspace(ws);
+      if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month)) fail(400, "invalid_month");
+      const [y, mo] = month.split("-").map(Number) as [number, number];
+      const from = Date.UTC(y, mo - 1, 1);
+      const to = Date.UTC(mo === 12 ? y + 1 : y, mo === 12 ? 0 : mo, 1);
+      const business = db.prepare("select name from business_workspaces where id = ?").get(ws);
+      const byStatus: Record<string, number> = Object.fromEntries(enquiryStatuses.map((s) => [s, 0]));
+      const byFit: Record<string, number> = { strong: 0, possible: 0, weak: 0 };
+      let received = 0; let synthetic = 0;
+      for (const r of db.prepare("select status, fit_band, synthetic from growth_enquiries where workspace_id = ? and received_at >= ? and received_at < ?").all(ws, from, to)) {
+        received++; byStatus[String(r.status)] = (byStatus[String(r.status)] ?? 0) + 1; byFit[String(r.fit_band)] = (byFit[String(r.fit_band)] ?? 0) + 1; if (r.synthetic === 1) synthetic++;
+      }
+      const sites = db.prepare("select * from growth_sites where workspace_id = ? and archived = 0 order by label").all(ws).map((r) => {
+        const done = db.prepare("select * from growth_audits where site_id = ? and state = 'done' and finished_at >= ? and finished_at < ? order by finished_at").all(String(r.id), from, to).map(auditRow);
+        const failed = Number(db.prepare("select count(*) as n from growth_audits where site_id = ? and state = 'failed' and finished_at >= ? and finished_at < ?").get(String(r.id), from, to)?.n);
+        return { ...siteRow(r), audits: done, failedAudits: failed };
+      });
+      return { workspaceId: ws, business: String(business?.name ?? ws), month, enquiries: { received, synthetic, byStatus, byFit, followUpsDue: this.enquiryCounts(ws).followUpsDue ?? 0 }, sites };
+    },
+
+    // ---- research requests (the work itself is an agent task) ----
+    recordResearch(user: SessionUser, ws: string, kind: "prospect" | "competitor", subject: string, taskId: string) {
+      needWorkspace(ws);
+      const id = `rs-${randomBytes(8).toString("hex")}`;
+      db.prepare("insert into growth_research (id, workspace_id, kind, subject, task_id, requested_at, requested_by) values (?,?,?,?,?,?,?)").run(id, ws, kind, subject, taskId, clock(), user.email);
+      db.prepare("delete from growth_research where workspace_id = ? and id in (select id from growth_research where workspace_id = ? order by requested_at desc limit -1 offset 50)").run(ws, ws);
+      writeAudit(db, user.email, "Growth research queued", `${ws} ${id} ${taskId}`);
+      return { id, kind, subject, taskId };
+    },
+    research(ws: string) {
+      needWorkspace(ws);
+      return db.prepare("select * from growth_research where workspace_id = ? order by requested_at desc limit 50").all(ws).map((r) => ({ id: String(r.id), kind: String(r.kind), subject: String(r.subject), taskId: String(r.task_id), requestedAt: Number(r.requested_at), requestedBy: String(r.requested_by) }));
+    },
+
     // ---- sites and audits ----
     sites(ws: string) {
       needWorkspace(ws);

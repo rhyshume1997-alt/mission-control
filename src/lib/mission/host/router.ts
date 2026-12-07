@@ -116,7 +116,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     };
     commissioning = createCommissioning(db, config, { clock: config.now, hardware: hardwareView });
     business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
-    growth = createGrowth(db, { clock: config.now });
+    growth = createGrowth(db, { clock: config.now, monitoring: () => latestMonitoring(db, (config.now ?? Date.now)()), agents: () => agents });
     agents = createAgents(db, {
       live: config.agentsLive === true && production,
       developLive: config.execDevelop === true && production,
