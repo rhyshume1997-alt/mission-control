@@ -1,0 +1,89 @@
+# n8n: the homelab's workflow automation, for the first Digital Growth Studio automations. Prepared by Mission
+# Control's agents, not yet run. The owner installs it (needs sudo) with install.sh beside this file:
+#
+#   sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net deploy/homelab/n8n/install.sh
+#
+# Private by design:
+# - Its own Docker network (n8n_n8n), not host networking: it shares nothing with Mission Control, Kuma or Jellyfin.
+#   It may reach the internet for the services your workflows call; nothing can reach it except through the one port
+#   below.
+# - That port is bound to 127.0.0.1 only: nothing on the LAN or the internet can reach it. Publish it to the tailnet
+#   with Tailscale Serve (install.sh --serve; never Funnel, no router port forwarding).
+# - Runs as user 1000:1000 (the image's own "node" user), not root, with every capability dropped and
+#   no-new-privileges. No Docker socket, and nothing from the host is mounted: its data is one named volume.
+# - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
+# - No telemetry, banners, version checks or template library: the settings under "environment" switch off every call
+#   n8n makes to its own servers by default. They are set here, not in the key file, so they are reviewed with this
+#   file and editing the key file cannot switch them back on (Compose gives "environment" precedence over env_file).
+#
+# The encryption key and this machine's tailnet address live in /etc/homelab-n8n/n8n.env (root only, 0600), written
+# by install.sh. Never run "docker compose config" or a bare "docker inspect" on n8n where others can see the output:
+# both print the key.
+name: n8n
+services:
+  n8n:
+    # 3.4.5 is the "stable" tag on Docker Hub on 7 December 2026; the digest is the multi-platform index for that tag.
+    image: n8nio/n8n:3.4.5@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d
+    # 1000:1000 is the image's "node" user, and matches deploy/volume-restore.sh, which hands a restored volume to it.
+    user: "1000:1000"
+    networks:
+      - n8n
+    ports:
+      - "127.0.0.1:5678:5678"
+    env_file:
+      - path: ${HOMELAB_N8N_ENV_FILE:-/etc/homelab-n8n/n8n.env}
+        required: true
+    environment:
+      # Inside the container only: the host publishes the port on 127.0.0.1 alone (above). IPv4, because this network
+      # has no IPv6.
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      N8N_PORT: "5678"
+      DB_TYPE: sqlite
+      GENERIC_TIMEZONE: Europe/London
+      TZ: Europe/London
+      N8N_SECURE_COOKIE: "true"
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      # Nothing sent to n8n's servers: telemetry, the personalisation survey, version and "what's new" checks, banners
+      # and the template library (templates are off: browsing them calls api.n8n.io, and an imported template can carry
+      # code and credential prompts nobody here reviewed; import a workflow file by hand instead).
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_WHATS_NEW_ENABLED: "false"
+      N8N_DYNAMIC_BANNERS_ENABLED: "false"
+      N8N_HIRING_BANNER_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      # Community nodes are packages installed from npm at run time: unreviewed code inside n8n. Off.
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+    volumes:
+      - data:/home/node/.n8n
+    healthcheck:
+      # n8n's own liveness answer. Node is in the image for certain; wget and curl may not be.
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:5678/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  n8n:
+    name: n8n_n8n
+    enable_ipv6: false
+volumes:
+  data:
+    # Workflows, credentials (encrypted), execution history and the SQLite database, plus n8n's own settings file,
+    # which also holds the encryption key. Fixed name; install.sh sets HOMELAB_N8N_DATA_VOLUME only to move n8n onto a
+    # restored copy (README.md, "Restore").
+    name: ${HOMELAB_N8N_DATA_VOLUME:-n8n_n8n-data}
