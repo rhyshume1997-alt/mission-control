@@ -133,6 +133,8 @@
     font-size: 0.9375rem;
     line-height: 1.5;
     text-rendering: optimizeLegibility;
+    /* Native sliders, checkboxes and radios in the theme's forest (sage in dark), not the browser's blue. */
+    accent-color: var(--mc-accent);
   }
 
   button:not(:disabled),
@@ -151,6 +153,43 @@
   :focus-visible {
     outline: 2px solid var(--mc-accent);
     outline-offset: 2px;
+  }
+
+  /*
+   * Touch screens (the Galaxy Tab and the iPhone): every control is at least 44 px in each direction. Mouse and
+   * trackpad layouts are untouched. :where() keeps these rules below every utility class, so a page can still opt out.
+   * Inline links in running text are unaffected: min-height does not apply to inline boxes.
+   */
+  @media (pointer: coarse) {
+    :where(button:not([role="switch"]), [role="button"], [role="tab"], a, select,
+      input:not([type="checkbox"], [type="radio"], [type="hidden"])) {
+      min-height: 44px;
+    }
+    /* A disclosure keeps its marker, so it grows with padding rather than a minimum height. */
+    :where(summary) {
+      padding-block: 0.75rem;
+    }
+    :where(button:not([role="switch"]), [role="button"]) {
+      min-width: 44px;
+    }
+    :where(label:has(input[type="checkbox"], input[type="radio"])) {
+      min-height: 44px;
+      align-items: center;
+    }
+    :where(input[type="checkbox"], input[type="radio"]) {
+      width: 1.25rem;
+      height: 1.25rem;
+      flex: none;
+    }
+    /* A switch keeps its drawn size; an invisible band above and below makes the touch area 44 px tall. */
+    :where([role="switch"]) {
+      position: relative;
+    }
+    :where([role="switch"])::before {
+      content: "";
+      position: absolute;
+      inset: -9px -2px;
+    }
   }
 
   ::selection {

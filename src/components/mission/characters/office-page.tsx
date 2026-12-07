@@ -218,9 +218,9 @@ export function OfficePage({ full = false }: { full?: boolean }) {
       <div className="flex items-center gap-3">
         <p role="status" className={`text-sm ${line.tone === "ok" ? "text-ok" : "text-warn"}`}>{line.text}</p>
         {full ? (
-          <Link to="/office" className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm hover:bg-surface-2"><Minimize2 className="size-4" /> Leave full screen</Link>
+          <Link to="/office" className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Minimize2 className="size-4" /> Leave full screen</Link>
         ) : (
-          <Link to="/office" search={{ view: "full" }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm hover:bg-surface-2"><Maximize2 className="size-4" /> Full screen</Link>
+          <Link to="/office" search={{ view: "full" }} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Maximize2 className="size-4" /> Full screen</Link>
         )}
       </div>
     </header>

@@ -36,6 +36,8 @@
 
 /* Furniture: anchored at the bottom centre of its box. A piece with an owner is a hotspot for that owner's profile. */
 .office-piece { position: absolute; translate: -50% -100%; padding: 0; border: 0; background: none; display: block; line-height: 0; }
+/* Furniture and characters are drawn to scale, so the touch-screen minimum size must not stretch them. */
+.office-piece, .office-actor { min-width: 0; min-height: 0; }
 button.office-piece { cursor: pointer; border-radius: 10px; transition: filter 150ms var(--ease-out); }
 button.office-piece:hover { filter: brightness(1.04) drop-shadow(0 4px 10px rgb(74 52 30 / 0.18)); }
 button.office-piece:focus-visible { outline: 2px solid var(--mc-accent); outline-offset: 3px; }

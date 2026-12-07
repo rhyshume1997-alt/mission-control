@@ -85,8 +85,8 @@ export function StoragePage() {
             </div>
           </form>
           <p className="mt-3 text-xs text-muted">
-            Storage alerts use the CPU threshold setting only as a placeholder preference ({alertCpuPct}% is
-            for compute, on Settings). Disk alerts cannot fire without a reading.
+            There is no disk alert threshold: disk alerts need a disk reading first. The {alertCpuPct}% alert on
+            Settings is for CPU only.
           </p>
           <ul className="mt-3 grid gap-2">
             {backups.length === 0 ? <li className="text-sm text-muted">No backup notes.</li> : null}

@@ -92,7 +92,11 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   const [searching, setSearching] = useState(false);
   useEffect(() => {
     try {
-      setCollapsed(localStorage.getItem(SIDEBAR_KEY) === "1");
+      // A touch tablet in portrait (under 1024 px) starts with the narrow sidebar so pages, and the office, get the
+      // width. A narrow desktop window keeps the full sidebar. Once the sidebar is opened or closed on a device, that
+      // choice wins.
+      const stored = localStorage.getItem(SIDEBAR_KEY);
+      setCollapsed(stored === null ? window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches : stored === "1");
       setMoreOpen(localStorage.getItem(FOLD_KEY) === "1");
     } catch { /* private mode: defaults */ }
   }, []);
@@ -170,7 +174,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2">Skip to content</a>
       <header className="sticky top-0 z-30 border-b border-border bg-bg/95 backdrop-blur-sm">
         <div className="flex h-14 items-center gap-3 px-3 md:px-5">
-          <Link to="/" className="flex min-w-0 items-center gap-2" aria-label="Mission Control home">
+          <Link to="/" className="flex min-w-11 items-center justify-center gap-2 sm:justify-start" aria-label="Mission Control home">
             <span className="grid size-8 place-items-center rounded-lg bg-forest text-[11px] font-semibold tracking-wide text-[var(--mc-ivory)]">MC</span>
             <span className="hidden text-sm font-semibold tracking-tight sm:inline">Mission Control</span>
           </Link>
