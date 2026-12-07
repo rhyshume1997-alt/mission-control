@@ -85,22 +85,35 @@ Personalities are one table, `personalities` in `office-idle.ts`:
 
 ## Clips and the registry
 
-`clip-registry.ts` builds, from the animation pack's manifest alone, each character's clips: name, action, direction,
-frames, frame rate, anchor, loop or once, and how it was made (original frames, rigged animation or procedural
-effect, from the clip's `technique` or `method` if the art pipeline writes one, otherwise its quality and source). A
-character with an atlas and any `walk_*` clip is drawn from the pack; everyone else keeps v0.1. When the art pipeline
-adds clips for ChatGPT, Gemini, Grok, Qwen, Meta or Sys to the manifest and their atlas, the office and the lab use
-them with no code change (tested with a manifest that gains ChatGPT clips).
+**Which pack.** `office-pack.ts` picks each character's pack from the manifests alone: pack v0.2 (original frames) for
+any character it animates, which is Ozo and Claude; otherwise pack v0.3 (rigged animation, `public/characters/v0.3/`)
+for any character it has with a walk clip, which is ChatGPT, Gemini, Grok, Qwen, Meta and Sys; otherwise v0.1. Each
+manifest is read on its own, so if one cannot be read its characters keep v0.1 and the other still applies (tested).
+The standard DOM office, which is also the isometric office's fallback, keeps v0.1 for everyone.
 
-Which clip plays (`nextMotion`): `walk_*` while moving; `sit_*` once then `seated_*` at a seat (the desk's rear-facing
-view, or south-west on the sofa when the character has `sit_SW` and `seated_SW`; otherwise its v0.1 seated drawing
-there); `type_*` only during real work; `sleep_*` when dozing, else `seated_*`; `standup_*` once before walking off;
-`celebrate_*` or `frustrated_*` once per real event; `inspect_*`, `drink_*`, `talk_*` and `listen_*` while doing those;
-otherwise `stand_*`.
+`clip-registry.ts` builds each character's clips from that: name, action, direction, frames, frame rate, anchor, loop
+or once, how it was made (pack v0.3 says so per clip as its `kind`; for v0.2 it comes from the clip's `technique` or
+`method` if written, otherwise its quality and source), whether the view is derived, and the pack's note. When the art
+pipeline adds clips to a manifest and its atlas, the office and the lab use them with no code change (tested with a
+manifest that gains ChatGPT clips).
+
+Which clip plays (`nextMotion`): `walk_*` while moving (`patrol_*` for Sys on his idle round, when he has it); `sit_*`
+once then `seated_*` at a seat (the desk's rear-facing view, or south-west on the sofa when the character has `sit_SW`
+and `seated_SW`; otherwise its v0.1 seated drawing there); `type_*` only during real work; `sleep_*` for the seat's
+view when dozing, else `seated_*`; `standup_*` once before walking off; `celebrate` or `frustrated` once per real event;
+`inspect`, `drink`, `talk` and `listen` while doing those; otherwise `stand_*`. For each of those actions the
+directional clip (`celebrate_SE`) is used if there is one, else the pack's single front-facing clip (`celebrate`); a
+front-facing `sleep` is not used at a desk, where it would face away from the screens. A reaction with no clip shows
+the character's v0.1 reaction.
+
+Sys uses `patrol_*` only while walking his round, which is simulated idle life, and `inspect` only while the host's
+Sys signal reports open incidents (the rule above, unchanged).
 
 The Character lab (`/lab`) has a **Clip registry** panel: every catalogue clip for every character, with direction,
-frame count, frame rate, anchor, loop or once, how it was made and an animated preview, and "not produced yet" for each
-empty slot. Its office movement test has situations for reactions, a simulated Sys incident and "everyone walking".
+frame count, frame rate, anchor, loop or once, how it was made ("original frames", "rigged animation", "procedural
+effect", or "missing" with "not produced yet"), "derived view" where it applies, the pack's own note and an animated
+preview. Above the table it lists pack v0.3's known weaknesses: derived back views, squeeze turns (not played), sitting
+and typing drawn standing, single front-facing reactions and talk, no measurable hand for Grok, no sofa clips. Its office movement test has situations for reactions, a simulated Sys incident and "everyone walking".
 
 ## Reduced motion
 
@@ -124,8 +137,11 @@ limits: `docs/RENDERER-BENCHMARK.md`, "Living office".
 
 - The drinks cooler is drawn only in the isometric office; the standard office shows characters standing by the back
   wall there.
-- Only Ozo and Claude have directional clips today; the others walk as their v0.1 drawing until the art pipeline adds
-  theirs. No character has sofa, sleep, reaction, inspect, drink, talk or listen clips yet, so those use v0.1 or stand.
-- Dozing at a desk uses the seated drawing (`seated_*`, or the v0.1 sleep pose) until `sleep_*` clips exist.
-- On the sofa, a character without `sit_SW` and `seated_SW` (everyone today) shows its v0.1 idle picture placed on the
-  seat, which for most characters is a standing figure. It is not animated to look seated.
+- Pack v0.3 is provisional rigged art. Back views are derived from the front art for all but Sys; sitting lowers the
+  standing figure and seated or typing figures stand, so at a desk they look as if they stand at the chair; reactions,
+  talk, listen and inspect face the front whatever the heading. Turn clips exist but are not played.
+- Nobody has a frustrated clip, a drink clip or sofa clips, so a failure shows the v0.1 reaction, the cooler visit
+  stands, and on the sofa a character shows its v0.1 idle picture placed on the seat (a standing figure for most).
+- Dozing at a desk uses the seated view (`seated_*`, or the v0.1 sleep pose) until a `sleep_*` clip for the desk's
+  view exists.
+- Grok is seated at his station without being moved towards the desk: his typing frames have no measurable hand.
