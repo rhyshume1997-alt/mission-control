@@ -1,0 +1,94 @@
+# Stirling PDF: private PDF tools (merge, split, compress, convert, redact) for the homelab. Prepared by Mission
+# Control's agents, not yet run. The owner installs it (needs sudo) with install.sh beside this file:
+#
+#   sudo deploy/homelab/stirling-pdf/install.sh
+#
+# Private by design:
+# - Published on 127.0.0.1:8081 only (container port 8080). Reach it from your other devices with Tailscale Serve
+#   (install.sh --serve, HTTPS port 9443; never Funnel, no router port forward).
+# - Its own Docker network (stirling-pdf_stirling-pdf), not host networking; no other container shares it.
+# - The "ultra-lite" image: Java and the core PDF tools only (no OCR and no LibreOffice, so no Office conversions), the
+#   smallest of the official variants. It keeps no accounts and no database: the tailnet is its only gate (README.md).
+# - Telemetry and analytics are switched off by the settings below. Whether this version honours every name is checked
+#   after install (README.md, "Measurements"), because those names were read from Stirling's documentation, not seen
+#   running.
+# - Uploads live in memory-backed, size-bounded temporary folders (tmpfs): they vanish when the container stops and
+#   never reach the Lenovo's disk. Only /configs (settings, a few MB) is a volume.
+# - Start-up: the image's own start script begins as root to prepare its folders, then runs Stirling itself as the
+#   unprivileged id in PUID/PGID (10063, no account on the Lenovo) with setpriv. Because of that, and unlike the other
+#   services here, it is given back exactly five capabilities after "cap_drop: ALL" (chown, fowner, dac_read_search,
+#   setuid, setgid), and the root filesystem is not read-only (the script writes links into /usr/local/bin). The Java process
+#   itself holds no capability. install.sh checks that it really runs as 10063. no-new-privileges is on; no Docker socket.
+# - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
+name: stirling-pdf
+services:
+  stirling-pdf:
+    # 3.5.0 ultra-lite: the multi-platform index digest read from Docker Hub (stirlingtools/stirling-pdf) on 7 December
+    # 2026, the same as the "latest-ultra-lite" tag then.
+    image: stirlingtools/stirling-pdf:3.5.0-ultra-lite@sha256:352d0e8cbaca82ac59989875456935a33a554882f15466b5d6f93142ff9b0043
+    container_name: stirling-pdf
+    networks:
+      - stirling-pdf
+    ports:
+      - "127.0.0.1:8081:8080"
+    environment:
+      # The unprivileged id Stirling runs as after the start script has prepared its folders (see above).
+      PUID: "10063"
+      PGID: "10063"
+      TZ: Europe/London
+      # No analytics, no metrics endpoint, no login module and none of the "additional features" (these are the
+      # documented names; verified after install).
+      SYSTEM_ENABLEANALYTICS: "false"
+      METRICS_ENABLED: "false"
+      DISABLE_ADDITIONAL_FEATURES: "true"
+      SECURITY_ENABLELOGIN: "false"
+    volumes:
+      - configs:/configs
+    tmpfs:
+      # Everything that holds a visitor's documents is memory-backed and bounded. tmpfs counts against mem_limit.
+      - /tmp:size=192m,mode=1777
+      - /storage:size=64m,mode=0755
+      - /pipeline:size=16m,mode=0755
+      - /customFiles:size=16m,mode=0755
+      - /logs:size=32m,mode=0755
+      - /home/stirlingpdfuser:size=16m,mode=0755
+      # A Java crash dump would fill the settings volume; it is sent to a 1 MB memory folder instead.
+      - /configs/heap_dumps:size=1m,mode=0755
+    healthcheck:
+      # bash is in the image (its start script needs it). No curl needed.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/v1/info/status HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200'"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_READ_SEARCH
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: stirling-pdf
+networks:
+  stirling-pdf:
+    name: stirling-pdf_stirling-pdf
+    enable_ipv6: false
+    labels:
+      homelab.installer: stirling-pdf
+volumes:
+  configs:
+    # Stirling's settings only (a few MB). Fixed name; never removed by anything here.
+    name: stirling-pdf_configs
