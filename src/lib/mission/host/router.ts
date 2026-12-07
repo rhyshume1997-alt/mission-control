@@ -44,6 +44,7 @@ import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
+import { createCompanionCredentials, companionScopes } from "./companion-credentials.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed } from "../characters/companion-view.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
@@ -51,7 +52,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; viewerDevices: ReturnType<typeof createViewerDevices> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -188,7 +189,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, viewerDevices: createViewerDevices(db, { clock: config.now }) };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, viewerDevices: createViewerDevices(db, { clock: config.now }), companion: createCompanionCredentials(db, { clock: config.now }) };
   return {
     get db() {
       return ctx.db;
@@ -372,6 +373,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals));
     }
     if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
+    if (path === "/api/v1/companion-credentials" || path.startsWith("/api/v1/companion-credentials/")) return await companionCredentials(ctx, request, path, method);
+    if (path.startsWith("/api/v1/companion/")) return await companionRoute(ctx, request, url, path, method);
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
       return await ctx.workers.handle({
         request, path, json,
@@ -926,15 +929,33 @@ function officeSnapshot(ctx: Ctx): OfficeSnapshot {
 }
 
 /**
- * Operator only (session, request header and same origin, as every operator write): list, create and revoke viewer
- * devices. Not tied to a module, so a device can always be revoked. A preview session cannot create or revoke.
+ * The guard in front of every method on the device-credential management routes, reads included: a signed-in operator
+ * that is not a preview session, the request header, and proof the request comes from this origin. A foreign Origin is
+ * refused; with no Origin, the browser's Sec-Fetch-Site must say same-origin or none. A client that sends neither header
+ * is refused here, unlike the general operator write check (csrfOk), which accepts a missing Origin. That wider gap in
+ * csrfOk is left as it is; it is noted in docs/SECURITY.md.
  */
-async function viewerDevices(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+function deviceAdmin(ctx: Ctx, request: Request): SessionUser | Response {
   const user = userFromRequest(ctx, request);
   if (user?.role !== "operator") return json({ error: "not_found" }, 404);
+  if (user.preview) return json({ error: "preview" }, 403);
+  if (request.headers.get(REQUEST_HEADER) !== "1") return json({ error: "csrf" }, 403);
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    if (origin !== (ctx.config.publicOrigin ?? new URL(request.url).origin)) return json({ error: "csrf" }, 403);
+  } else {
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== "same-origin" && site !== "none") return json({ error: "csrf" }, 403);
+  }
+  return user;
+}
+
+/** Operator only, behind deviceAdmin: list, create and revoke viewer devices. Not tied to a module, so a device can always be revoked. */
+async function viewerDevices(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+  const user = deviceAdmin(ctx, request);
+  if (isResponse(user)) return user;
   if (path === "/api/v1/viewer-devices" && method === "GET") return json({ devices: ctx.viewerDevices.list() });
   if (method !== "POST") return json({ error: "not_found" }, 404);
-  if (user.preview) return json({ error: "preview" }, 403);
   const body = (await readJson(request, 2048)) as { name?: unknown };
   if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   if (path === "/api/v1/viewer-devices") {
@@ -944,6 +965,84 @@ async function viewerDevices(ctx: Ctx, request: Request, path: string, method: s
   }
   const revoke = /^\/api\/v1\/viewer-devices\/(vd-[0-9a-f]{16})\/revoke$/.exec(path);
   if (revoke) return ctx.viewerDevices.revoke(revoke[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  return json({ error: "not_found" }, 404);
+}
+
+/** Operator only, behind deviceAdmin: list, create, rotate and revoke interactive companion credentials. */
+async function companionCredentials(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+  const user = deviceAdmin(ctx, request);
+  if (isResponse(user)) return user;
+  if (path === "/api/v1/companion-credentials" && method === "GET") return json({ hostId: ctx.companion.hostId(), credentials: ctx.companion.list() });
+  if (method !== "POST") return json({ error: "not_found" }, 404);
+  const body = (await readJson(request, 2048)) as { name?: unknown; expiresInDays?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (path === "/api/v1/companion-credentials") {
+    if (body.expiresInDays !== undefined && typeof body.expiresInDays !== "number") return json({ error: "invalid_expiry" }, 400);
+    const created = ctx.companion.create({ name: typeof body.name === "string" ? body.name : "", expiresInDays: body.expiresInDays as number | undefined }, user);
+    if ("error" in created) return json({ error: created.error }, created.error === "capacity" ? 409 : 400);
+    return json(created, 201);
+  }
+  const action = /^\/api\/v1\/companion-credentials\/(cc-[0-9a-f]{16})\/(rotate|revoke)$/.exec(path);
+  if (action?.[2] === "rotate") { const rotated = ctx.companion.rotate(action[1]!, user.email); return rotated ? json(rotated) : json({ error: "not_found" }, 404); }
+  if (action?.[2] === "revoke") return ctx.companion.revoke(action[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  return json({ error: "not_found" }, 404);
+}
+
+/** The Ozo routes an interactive companion credential may reach: chat and the prompt. Not memory, settings or deletion. */
+const companionOzo: { method: string; pattern: RegExp }[] = [
+  { method: "GET", pattern: /^status$/ },
+  { method: "GET", pattern: /^models$/ },
+  { method: "GET", pattern: /^conversations$/ },
+  { method: "POST", pattern: /^conversations$/ },
+  { method: "GET", pattern: /^conversations\/[A-Za-z0-9_-]{1,80}$/ },
+  { method: "POST", pattern: /^conversations\/[A-Za-z0-9_-]{1,80}\/(generate|cancel)$/ },
+];
+
+/**
+ * The interactive companion: chat with Ozo, send a prompt, list and decide pending approvals. Only an interactive
+ * companion credential is accepted (never a session cookie, a viewer-device token, a collector or a worker), and it acts
+ * as the operator who created it, with the device named in every decision it records.
+ */
+async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string, method: string): Promise<Response> {
+  const auth = ctx.companion.authenticate(request.headers.get("authorization"));
+  if (!auth.ok) {
+    const headers = new Headers();
+    if (auth.status === 429) headers.set("retry-after", "60");
+    return json({ error: auth.status === 429 ? "rate_limited" : "unauthorised" }, auth.status, headers);
+  }
+  const header = request.headers.get("authorization");
+  const sessionId = `companion:${auth.credential.id}`;
+  // The operator it acts for, re-checked on every call a handler makes, so a revocation mid-request takes effect.
+  const acting = (): SessionUser | null => {
+    const again = ctx.companion.authenticate(header, { touch: false });
+    return again.ok ? { id: again.user.id, email: `${again.user.email} (companion ${again.credential.id})`.slice(0, 120), role: "operator", sessionId, expiresAt: again.credential.expiresAt, preview: false } : null;
+  };
+  const route = path.slice("/api/v1/companion/".length);
+  if (route === "session" && method === "GET") {
+    return json({ hostId: ctx.companion.hostId(), credential: { id: auth.credential.id, name: auth.credential.name, expiresAt: auth.credential.expiresAt }, scopes: companionScopes });
+  }
+  if (route === "approvals" && method === "GET") {
+    if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+    const now = (ctx.config.now ?? Date.now)();
+    const rows = ctx.db.prepare(
+      `select a.id, a.action, a.expires_at, t.id as task_id, t.title, t.agent_id from agent_approvals a join agent_tasks t on t.id = a.task_id
+       where a.state = 'pending' and a.expires_at > ? order by a.created_at asc limit 50`,
+    ).all(now) as { id: string; action: string; expires_at: number; task_id: string; title: string; agent_id: string }[];
+    return json({ approvals: rows.map((r) => ({ id: r.id, action: r.action, expiresAt: r.expires_at, task: { id: r.task_id, title: r.title.slice(0, 80), agentId: r.agent_id } })) });
+  }
+  const decide = /^approvals\/(ap-[a-z0-9-]{1,40})\/decide$/.exec(route);
+  if (decide && method === "POST") {
+    return await ctx.agents({
+      request, path: `/api/v1/agents/approvals/${decide[1]}/decide`, json, read: () => readJson(request, 1024),
+      operator: acting, moduleEnabled: () => ctx.platform.enabled("agents"),
+    });
+  }
+  if (route.startsWith("ozo/")) {
+    const sub = route.slice("ozo/".length);
+    if (!companionOzo.some((r) => r.method === method && r.pattern.test(sub))) return json({ error: "not_found" }, 404);
+    return await ctx.ozo.handle({ request, path: `/api/v1/ozo/${sub}`, url, json, user: acting,
+      allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, 32768) });
+  }
   return json({ error: "not_found" }, 404);
 }
 

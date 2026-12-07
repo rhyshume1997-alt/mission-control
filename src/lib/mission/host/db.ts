@@ -7,6 +7,7 @@ import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
 import { viewerDeviceMigration } from "./viewer-devices.ts";
+import { companionCredentialMigration } from "./companion-credentials.ts";
 import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -541,6 +542,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   monitoringMigration,
   windowsSecurityMigration,
   viewerDeviceMigration,
+  companionCredentialMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

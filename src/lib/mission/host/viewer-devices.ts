@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { writeAudit } from "./auth.ts";
 import { newToken } from "./crypto.ts";
+import { createCredentialLimiter } from "./credential-limiter.ts";
 
 /**
  * Viewer devices: a named, revocable, read-only credential for a display such as the Windows desktop companion. It is
@@ -10,10 +11,10 @@ import { newToken } from "./crypto.ts";
  *
  * The token is `<id>.<secret>` (`vd-` and 16 hex characters, a dot, then 43 base64url characters). It is shown once, at
  * creation. Like a desktop worker's secret, only a salted SHA-256 of the secret is stored, and the comparison is
- * constant-time. Failed attempts are counted and, past a limit, refused for a while without checking anything.
+ * constant-time. A valid token is never refused because of other callers' failures; see credential-limiter.ts.
  */
 export const viewerDeviceMigration = {
-  name: "0027_viewer_devices.sql",
+  name: "0028_viewer_devices.sql",
   sql: `
     create table viewer_devices (
       id text primary key check (id glob 'vd-[0-9a-f]*' and length(id) = 19),
@@ -36,8 +37,10 @@ type Row = { id: string; name: string; scope: "office_companion"; salt: string; 
 export const viewerDeviceLimits = {
   /** Devices that are not revoked. A display or two is the purpose; a long list would be a mistake. */
   maxActive: 8,
-  /** Failed attempts (any device, any reason) allowed in one window before every attempt is refused until it ends. */
-  failuresPerWindow: 30,
+  /** Failed attempts per bucket (one device id, or all missing, malformed and unknown credentials) before they get 429. */
+  failuresPerBucket: 30,
+  /** Failed attempts from everyone before every failing caller gets 429. A valid token is never affected. */
+  failuresGlobal: 300,
   windowMs: 15 * 60_000,
   /** Failures written to the audit log individually in one window. The rest are summarised once, so they cannot flood it. */
   auditedFailuresPerWindow: 5,
@@ -45,14 +48,17 @@ export const viewerDeviceLimits = {
   requestsPerMinute: 60,
   /** last_used_at is written at most this often per device. */
   touchMs: 30_000,
+  /** Hard bounds on the limiter's in-memory state. */
+  maxDeviceEntries: 64,
+  maxFailureBuckets: 64,
 } as const;
 
 const TOKEN = /^Bearer (vd-[0-9a-f]{16})\.([A-Za-z0-9_-]{43})$/;
 
-function secretHash(salt: string, secret: string): string {
+export function secretHash(salt: string, secret: string): string {
   return createHash("sha256").update(`${salt}:${secret}`).digest("hex");
 }
-function sameHex(a: string, b: string): boolean {
+export function sameHex(a: string, b: string): boolean {
   const x = Buffer.from(a, "hex");
   const y = Buffer.from(b, "hex");
   return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
@@ -67,24 +73,14 @@ export function createViewerDevices(db: DatabaseSync, options: { clock?: () => n
   // A secret to compare against when the id is unknown, so an unknown id costs the same work as a wrong secret.
   const decoySalt = randomBytes(16).toString("hex");
   const decoyHash = secretHash(decoySalt, newToken());
-  let bucket = { start: clock(), failures: 0, audited: 0, summarised: false };
-  const perDevice = new Map<string, number[]>();
-
-  function currentWindow() {
-    const now = clock();
-    if (now - bucket.start >= viewerDeviceLimits.windowMs || now < bucket.start) bucket = { start: now, failures: 0, audited: 0, summarised: false };
-    return bucket;
-  }
-
-  function fail(detail: string): ViewerAuth {
-    const w = currentWindow();
-    w.failures += 1;
-    if (w.audited < viewerDeviceLimits.auditedFailuresPerWindow) {
-      w.audited += 1;
-      audit("viewer-device", "Viewer device refused", detail);
-    }
-    return { ok: false, status: 401 };
-  }
+  const limiter = createCredentialLimiter({
+    clock, audit, actor: "viewer-device", label: "Viewer device",
+    requestsPerMinute: viewerDeviceLimits.requestsPerMinute, failuresPerBucket: viewerDeviceLimits.failuresPerBucket,
+    failuresGlobal: viewerDeviceLimits.failuresGlobal, windowMs: viewerDeviceLimits.windowMs,
+    auditedFailuresPerWindow: viewerDeviceLimits.auditedFailuresPerWindow,
+    maxDeviceEntries: viewerDeviceLimits.maxDeviceEntries, maxFailureBuckets: viewerDeviceLimits.maxFailureBuckets,
+  });
+  const fail = (bucket: string, detail: string): ViewerAuth => ({ ok: false, status: limiter.failure(bucket, detail) });
 
   return {
     /** Operator: a new device. The token is returned here once and never again. */
@@ -113,36 +109,26 @@ export function createViewerDevices(db: DatabaseSync, options: { clock?: () => n
       if (!/^vd-[0-9a-f]{16}$/.test(id)) return false;
       const changed = db.prepare("update viewer_devices set revoked_at = ?, revoked_by = ? where id = ? and revoked_at is null").run(clock(), actor.slice(0, 120), id);
       if (Number(changed.changes) !== 1) return false;
+      limiter.forget(id);
       audit(actor, "Viewer device revoked", id);
       return true;
     },
 
     /**
-     * The companion route only: `Authorization: Bearer vd-….<secret>`. While too many attempts have failed in the current
-     * window, every attempt is refused (429) without looking at the credential, and that is audited once.
+     * The companion route only: `Authorization: Bearer vd-….<secret>`. The credential is always checked; a valid one is
+     * limited only by its own request budget. A failure is throttled in its own bucket (see credential-limiter.ts).
      */
     authenticate(header: string | null): ViewerAuth {
-      const w = currentWindow();
-      if (w.failures >= viewerDeviceLimits.failuresPerWindow) {
-        if (!w.summarised) {
-          w.summarised = true;
-          audit("viewer-device", "Viewer device attempts paused", `${w.failures} failed attempts in ${viewerDeviceLimits.windowMs / 60_000} minutes; refusing all until the window ends`);
-        }
-        return { ok: false, status: 429 };
-      }
-      if (!header) return fail("No credential");
+      if (!header) return fail("anonymous", "No credential");
       const m = TOKEN.exec(header);
-      if (!m) return fail("Malformed credential");
+      if (!m) return fail("anonymous", "Malformed credential");
       const row = db.prepare("select * from viewer_devices where id = ?").get(m[1]!) as Row | undefined;
       const matches = sameHex(row?.secret_hash ?? decoyHash, secretHash(row?.salt ?? decoySalt, m[2]!));
-      if (!row) return fail("Unknown device");
-      if (!matches) return fail(`${row.id} wrong secret`);
-      if (row.revoked_at !== null) return fail(`${row.id} revoked`);
+      if (!row) return fail("anonymous", "Unknown device");
+      if (!matches) return fail(row.id, `${row.id} wrong secret`);
+      if (row.revoked_at !== null) return fail(row.id, `${row.id} revoked`);
+      if (!limiter.allow(row.id)) return { ok: false, status: 429 };
       const now = clock();
-      const hits = (perDevice.get(row.id) ?? []).filter((t) => now - t < 60_000 && t <= now);
-      if (hits.length >= viewerDeviceLimits.requestsPerMinute) { perDevice.set(row.id, hits); return { ok: false, status: 429 }; }
-      hits.push(now);
-      perDevice.set(row.id, hits);
       if (row.last_used_at === null || now - row.last_used_at >= viewerDeviceLimits.touchMs || now < row.last_used_at) {
         db.prepare("update viewer_devices set last_used_at = ? where id = ?").run(now, row.id);
         if (row.last_used_at === null) audit("viewer-device", "Viewer device first used", `${row.id} ${row.name}`);
@@ -150,6 +136,9 @@ export function createViewerDevices(db: DatabaseSync, options: { clock?: () => n
       }
       return { ok: true, device: view(row) };
     },
+
+    /** For tests: how much limiter state is held. */
+    limiterState: () => limiter.state(),
   };
 }
 export type ViewerDevices = ReturnType<typeof createViewerDevices>;
