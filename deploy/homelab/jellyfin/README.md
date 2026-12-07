@@ -1,0 +1,208 @@
+# Jellyfin
+
+The homelab's media server: films, series and music from a folder on the Lenovo, played on your own devices through
+the tailnet.
+
+**Status: prepared and tested here with stand-in commands, not yet installed.** Installing needs `sudo` on the
+Lenovo, so only the owner can do it. Nothing in this folder has run against a real Docker or a real Jellyfin yet.
+
+## What it is
+
+| | |
+|---|---|
+| Image | `jellyfin/jellyfin:12.4.20261026-211555`, pinned by digest in `compose.yml` (upgrades are a reviewed change to that file) |
+| Address on the Lenovo | `http://127.0.0.1:8096`, loopback only |
+| Address on the tailnet | `https://<lenovo>:8920` after `--serve` (Mission Control has 443, Uptime Kuma 3443) |
+| Network | its own Docker network, `jellyfin_jellyfin`; not host networking |
+| User | `1000:1000`, every capability dropped, `no-new-privileges`, no Docker socket |
+| Settings | volume `jellyfin_jellyfin-config` (users, watch history, library database, artwork) |
+| Cache | volume `jellyfin_jellyfin-cache` (thumbnails, transcodes in progress; rebuilt if lost) |
+| Media | your folder, mounted read-only at `/media`: Jellyfin can never change or delete a file in it |
+| Intel GPU | `/dev/dri/renderD128` passed in as a device with its group when present (`compose.intel-gpu.yml`), never privileged |
+
+## Before you start
+
+1. Pick the media folder, for example `/srv/media` with `films`, `series` and `music` inside. It must be readable by
+   user 1000 (on Ubuntu that is normally your own account: check with `id -nu 1000`). A folder that is world-readable
+   (`ls -ld` shows `r-x` in the last three places) is fine. `install.sh` refuses `/`, a whole home folder, system
+   folders and broad roots such as `/srv` or `/mnt` on their own.
+2. Optional, for hardware transcoding: check the GPU device is there with `ls -l /dev/dri/`. You should see
+   `renderD128` owned by the `render` group. If it is missing, Jellyfin still works and transcodes in software.
+
+## Install (owner, once)
+
+1. Connect to the Lenovo with a tunnel for the first setup: `ssh -L 8096:127.0.0.1:8096 <lenovo>`.
+2. From the repository folder there, run
+   `sudo JELLYFIN_MEDIA_DIR=/srv/media deploy/homelab/jellyfin/install.sh`. Nothing is published yet.
+3. On the desktop, open `http://localhost:8096` (it goes through the tunnel) and finish the setup wizard: create your
+   admin account with a strong password and add a library for each folder under `/media`. Until the wizard is finished,
+   whoever reaches the page first could take the server over, which is why it is not published before.
+4. In **Dashboard > Users**, open your account and tick **Hide this user from login screens**, so the sign-in page
+   does not list account names.
+5. Run `sudo deploy/homelab/jellyfin/install.sh --serve` to publish it to your tailnet at `https://<lenovo>:8920`.
+6. In your tailnet access rules (grants), limit port 8920 on the Lenovo to your own devices.
+7. In Uptime Kuma, add a monitor: **HTTP(s) - Keyword**, `http://127.0.0.1:8096/health`, keyword `Healthy`, every 60 s.
+   Kuma shares the Lenovo's network, so it reaches Jellyfin's loopback port directly.
+
+The media folder is remembered (in `/etc/homelab-jellyfin/media-dir`, root only), so later runs need no
+`JELLYFIN_MEDIA_DIR`. To change it, run again with the new one; the script says it is changing it.
+
+### Hardware transcoding
+
+If `install.sh` reports `Intel GPU: usable by Jellyfin's user; VA-API lists N profiles`, turn it on in
+**Dashboard > Playback > Transcoding**: hardware acceleration **Intel QuickSync (QSV)** (or **VA-API** if QSV fails),
+device `/dev/dri/renderD128`, then tick the codecs the measurements below show working. Leave **Enable hardware
+encoding** on. Do not tick low-power encoding until it is measured: it needs firmware that not every Intel chip loads.
+
+### What `install.sh` does
+
+Without `--serve` it:
+
+1. refuses to run without `sudo`, with an unknown option, or if a program other than Jellyfin already holds port 8096;
+2. refuses a media folder that is missing, not a full path, a system folder, a whole home folder or a broad root
+   (links are followed first, so a link to `/etc` is refused too);
+3. looks at `/dev/dri/renderD128` (read-only) and adds `compose.intel-gpu.yml` only if it is a device owned by a
+   group other than root;
+4. starts the pinned image, pulling it only if it is missing, and waits up to 3 minutes for `/health` to answer;
+5. checks Docker publishes only `127.0.0.1:8096`, every listener on port 8096 (IPv4 and IPv6) is loopback, and it is on
+   its own network shared with no other container; if any of that fails it stops and removes the container (never the
+   volumes), even one that existed before;
+6. checks it is not privileged, has every capability dropped and none added, has `no-new-privileges`, runs the pinned
+   digest, restarts after a reboot (`unless-stopped`), has no Docker socket, runs as a non-root user, has its settings
+   on the expected volume, can write its settings and cache, and has the media folder mounted read-only, unwritable
+   and readable;
+7. reports whether the GPU is usable by Jellyfin's user and how many VA-API profiles it lists (reported, not required);
+8. records the verified settings volume and media folder in `/etc/homelab-jellyfin/` (root only);
+9. reports whether the setup wizard is finished.
+
+With `--serve` it also:
+
+1. refuses while the setup wizard is not finished. If the check cannot tell and you have finished it, run
+   `install.sh --serve --admin-account-exists`. That flag is your confirmation: no agent may pass it for you;
+2. refuses if port 8920 on Tailscale Serve already carries anything else, and changes nothing if it already carries
+   Jellyfin;
+3. saves the current Serve setup to `/var/backups/homelab-jellyfin/tailscale-serve-before-<time>.json` (root only),
+   then publishes with `tailscale serve --bg --https=8920`, which adds one address and leaves the others alone;
+4. withdraws that address again and stops if Funnel (public access) is on for the machine;
+5. stops if any address published before (Mission Control's on 443, Kuma's on 3443) is missing afterwards.
+
+It is safe to run again: an existing install is re-checked, not recreated. If a check fails on a first install, it
+removes only the container and network it created; the volumes are always kept, and an install that existed before is
+never removed except when it is exposed beyond loopback or off its own network. It never resets Tailscale Serve, uses
+Funnel, opens a router port, writes to the media folder, or touches DNS, the firewall, or any other container, network
+or volume.
+
+## Resource expectations
+
+These are estimates from how Jellyfin usually behaves, **not measurements** on the Lenovo. The limits in `compose.yml`
+are a ceiling, not a reservation.
+
+| | Expected | Limit |
+|---|---|---|
+| Memory | about 250-500 MB idle; more during a library scan | 2 GB (`mem_limit`) |
+| CPU | near zero idle; a library scan or a software transcode can use both CPUs it is allowed | 2 CPUs (`cpus`) |
+| Processes | well under a hundred threads | 512 (`pids_limit`) |
+| Settings volume | tens of MB at first, growing with artwork and thumbnails (can reach several GB for a large library) | none |
+| Cache volume | grows during transcodes (a few GB for a long film); Jellyfin cleans old transcodes | none |
+| Logs | Docker's log at most 30 MB (3 x 10 MB); Jellyfin's own logs in the settings volume, rotated by Jellyfin | |
+
+With the Intel GPU in use, a 1080p transcode should cost a small share of one CPU; in software it can take both
+allowed CPUs, and two software transcodes at once may stutter. Direct play (no transcode) costs almost nothing.
+
+## Measurements to take after install
+
+Record each result, with the date, wherever the homelab's measurements are kept. Until then every row is NOT MEASURED.
+
+| What | How | Result |
+|---|---|---|
+| Health | `curl -s http://127.0.0.1:8096/health` answers `Healthy` | NOT MEASURED |
+| Not on the LAN | from another device on the home network (not the tailnet), `http://<lenovo LAN address>:8096` must fail | NOT MEASURED |
+| Tailnet only | from a tailnet device, `https://<lenovo>:8920` signs in; with Tailscale off on that device it must fail | NOT MEASURED |
+| Idle use | `sudo docker stats --no-stream jellyfin-jellyfin-1` a few minutes after start | NOT MEASURED |
+| Library scan | the same during the first scan, and how long the scan took | NOT MEASURED |
+| VA-API | `sudo docker exec jellyfin-jellyfin-1 /usr/lib/jellyfin-ffmpeg/vainfo --display drm --device /dev/dri/renderD128` lists the H.264, HEVC (and AV1 if the chip has it) profiles | NOT MEASURED |
+| Hardware transcode | play a file at a lower quality to force a transcode; **Dashboard** shows the session as transcoding with hardware, and `docker stats` CPU stays low | NOT MEASURED |
+| Software transcode | the same with hardware acceleration off, to know the fallback cost | NOT MEASURED |
+| Volume sizes | `sudo docker system df -v \| grep jellyfin` | NOT MEASURED |
+| After a reboot | `sudo reboot`, then Jellyfin answers again without being started by hand | NOT MEASURED |
+| Backup and restore | the rehearsal under "Restore" below | NOT MEASURED |
+
+## Stop, back up or roll back
+
+`install.sh --stop` stops the container and keeps it, its settings and its cache. Running `install.sh` again starts it
+with the same data. Removing the data is a separate, deliberate step, not offered here.
+
+Only the settings volume is backed up: the cache rebuilds itself, and your media is your own files, which this does not
+copy. Back up the media folder separately if it is not already. Stop Jellyfin first so its database is not mid-write,
+then use the same backup script as Mission Control. The backup is checked (gzip and file count) and checksummed before
+it is kept:
+
+1. `sudo deploy/homelab/jellyfin/install.sh --stop`. It prints the backup command for the volume Jellyfin is on now,
+   which is `jellyfin_jellyfin-config` unless you have restored. Run that command, not one from memory.
+2. `sudo MC_DATA_VOLUME=jellyfin_jellyfin-config deploy/volume-backup.sh ~/jellyfin-backups` (the printed command)
+3. `sudo deploy/homelab/jellyfin/install.sh`
+
+The backups folder is readable by root only: list it with `sudo ls -l ~/jellyfin-backups`. With a large library the
+backup can be several GB, mostly artwork.
+
+## Restore
+
+A restore goes into a NEW volume; the current one is never overwritten, so you can always go back to it.
+
+1. `sudo deploy/homelab/jellyfin/install.sh --stop`
+2. `sudo MC_DATA_VOLUME=jellyfin_jellyfin-config deploy/volume-restore.sh ~/jellyfin-backups/<backup>.tgz jellyfin_jellyfin-restored`
+   (it checks the checksum, the archive and its paths first, refuses a volume name already in use, and hands the files
+   to user 1000, which is Jellyfin's user). Ignore the "Next" steps it prints: those are Mission Control's.
+3. `sudo JELLYFIN_CONFIG_VOLUME=jellyfin_jellyfin-restored deploy/homelab/jellyfin/install.sh` moves Jellyfin onto the
+   restored copy and runs every check above. Before moving, it refuses a volume that does not exist (a typo), one that
+   holds no Jellyfin settings (`config/system.xml` and `data/jellyfin.db`, so a half-finished restore), one that belongs
+   to another Compose project, or one used by another container. Nothing changes when it refuses.
+4. Open Jellyfin and check your account, libraries and watch history are there.
+
+Once the checks pass, the volume Jellyfin is on is recorded in `/etc/homelab-jellyfin/config-volume` (root only). Later
+runs, and `--stop`, use that volume, even if the container is removed or pruned. If the container and the record ever
+disagree, `install.sh` stops and asks you to name the volume. To go back:
+`sudo JELLYFIN_CONFIG_VOLUME=jellyfin_jellyfin-config deploy/homelab/jellyfin/install.sh`.
+
+**Rehearse it once**, right after the first library scan: back up, restore into `jellyfin_jellyfin-rehearsal`, move
+onto it, check your account and libraries are there, then go back to `jellyfin_jellyfin-config`. Remove the rehearsal
+volume by hand later (`sudo docker volume rm jellyfin_jellyfin-rehearsal`) once you have seen it work.
+
+## If a Serve address goes missing
+
+`--serve` stops and names the address if one that was published before is gone afterwards. It does not try to repair
+Tailscale itself. To put things back:
+
+1. Look at what was there: `sudo cat /var/backups/homelab-jellyfin/tailscale-serve-before-<time>.json`, and what is
+   there now: `tailscale serve status`.
+2. Withdraw Jellyfin's address: `sudo tailscale serve --https=8920 off`.
+3. Re-add the missing address the way it was first published: Mission Control with
+   `sudo tailscale serve --bg http://127.0.0.1:8080`, Uptime Kuma with
+   `sudo tailscale serve --bg --https=3443 http://127.0.0.1:3001`.
+4. Check `tailscale serve status` matches the saved copy, then open Mission Control from another device.
+
+## Known limits
+
+- Not run anywhere yet. The container start, the health answer, the user id, the GPU and the wizard check are verified
+  by `install.sh` when the owner runs it, and by the measurements above.
+- Version 12.4 is the newest stable tag on Docker Hub on 7 December 2026. The settings layout the restore check relies
+  on (`config/system.xml`, `data/jellyfin.db`) and the wizard flag (`StartupWizardCompleted` in
+  `/System/Info/Public`) are Jellyfin's long-standing ones, but are not yet seen on 12.4 itself. If the wizard check
+  cannot tell, `--serve` refuses until you confirm with `--admin-account-exists`; if the restore check ever refuses a
+  good backup, nothing has changed and the original volume is still in use.
+- Jellyfin sees every visitor as coming from Docker's network gateway, because the port is published through Docker
+  and Tailscale Serve sits in front. So it treats everyone as "local" and its own per-address limits and logs show the
+  gateway, not the device. The tailnet access rules are what limit who can reach it. Telling Jellyfin to trust the
+  proxy's forwarded address (**Dashboard > Networking > Known proxies**) is possible later but not set up or tested.
+- Only the HTTP port is published. Discovery on the home network (UDP 7359) and DLNA are not available, by design:
+  apps connect by the tailnet address instead. Every device that plays from Jellyfin must be on the tailnet.
+- It can reach the internet for artwork and film details. Its network is not internal, because Docker cannot publish
+  a port from an internal network.
+- The media folder must be readable by user 1000. If your media belongs to another account, make it readable (for
+  example a shared group, or `chmod o+rx` on folders and `o+r` on files) rather than changing the user in
+  `compose.yml`: the restore script hands restored files to 1000.
+- The GPU check passes only `renderD128`, the first GPU. A second GPU, or one that appears under another name, is not
+  used. If the GPU is added or removed later, running `install.sh` again changes the container to match.
+- The root filesystem is not set read-only: whether Jellyfin 12.4 runs that way has not been verified.
+- Hardware tone mapping (HDR to SDR) uses OpenCL on Intel, which needs the same render device and is included in the
+  image, but it is not measured. Low-power encoding is left off until measured.
