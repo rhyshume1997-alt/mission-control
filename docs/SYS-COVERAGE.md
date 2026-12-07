@@ -337,6 +337,15 @@ pages during fixed-size churn", was this branch's: migration 0029's empty tables
 the page budget the way the other modules' are. Fixed in the test (it now counts Sys's incident roots, at least 19);
 `node --test src/lib/mission/host/host.test.ts` afterwards: 13 tests, 12 pass, 1 fail (the known WAL snapshot mode).
 
-NOT RUN: the e2e checks (shared machine; the browser check above covers the Security page); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
+After the review fixes (c9fbfc0): `node --test src/lib/mission/host/sys-ask.test.ts` 12/12 (adds: a forged subject
+cannot end the block or add a row; a remote alias is left out of the list and refused by its details before any chat;
+redirects refused; action claims flagged; 45-second limit); Sys and Ozo suites 133/133; `node --test
+src/lib/mission/host/workspace*.test.ts` 29/29. Through the gate: `npx tsc --noEmit` no errors; `npm test` mission
+tests 638, 634 pass, 4 fail (only the four known Windows-only permission-bit failures), another group 59/59,
+collectors PASS. The remote-alias check is tested with a fixture only: no cloud model is installed on this desktop's
+Ollama (its tags list three local Qwen models with no remote fields), and no model was loaded.
+
+NOT RUN: the e2e checks (shared machine; the browser check above covers the Security page); the browser check after
+c9fbfc0 (the page change is two lines of text and one warning); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
 and the schema fixture is transcribed from Microsoft's documentation, not generated from a binary). Nothing has run
 against a live Mission Control or the Lenovo.
