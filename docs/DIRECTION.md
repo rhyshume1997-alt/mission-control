@@ -1,3 +1,5 @@
+> **Superseded on 7 Dec 2026 by the owner's definitive directive** (`docs/DEFINITIVE-DIRECTIVE.md`). Where the two differ, the directive wins. Kept for history.
+
 # Mission Control: what we actually want (7 Dec 2026)
 
 This is the agreed direction, so that work stops going round in circles. It overrides older plans where they disagree.
