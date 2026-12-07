@@ -304,7 +304,7 @@ it("a session that ends while model discovery is pending creates no mission (RC3
   const pending = new Promise<void>((r) => { answer = r; });
   let asked = false;
   const base = fixtureModel("ollama", true);
-  const slow: Adapter = { ...base, async models() { asked = true; await pending; return base.models(); } };
+  const slow: Adapter = { ...base, async models(signal: AbortSignal) { asked = true; await pending; return base.models(signal); } };
   const { db, ws } = setup([slow]);
   let session = "s1";
   const user = (): SessionUser | null => (session ? { id: "u1", email: "u1@localhost", role: "operator", sessionId: session, expiresAt: Infinity, preview: false } : null);
