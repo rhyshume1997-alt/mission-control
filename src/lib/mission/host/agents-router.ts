@@ -1166,7 +1166,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       return {
         tasks: store.tasks().slice(0, 200).map((t) => ({ id: t.id, agentId: t.agentId, title: t.title.slice(0, 80), kind: t.kind, state: t.state, providerId: t.route.providerId, modelId: t.route.modelId, createdAt: t.createdAt, startedAt: t.startedAt, finishedAt: t.finishedAt })),
         runs: store.runs().slice(0, 200).map((r) => ({ id: r.id, taskId: r.taskId, providerId: r.providerId, modelId: r.modelId, locality: r.locality, finishedAt: r.finishedAt, outcome: r.outcome, tokens: r.tokens, apiUsdMicro: r.apiUsdMicro })),
-        approvals: store.approvals().map((a) => ({ id: a.id, taskId: a.taskId, state: a.state })),
+        approvals: store.approvals().map((a) => ({ id: a.id, taskId: a.taskId, state: a.state, kind: a.action })),
         reviews: reviews.list().map((r) => ({ id: r.id, state: r.state, phase: r.phase, currentTaskId: r.currentTaskId, rootTaskId: r.rootTaskId, revisions: r.revisions, authorRoute: r.authorRoute, reviewerRoute: r.reviewerRoute, updatedAt: r.updatedAt })),
         capabilities: capabilitiesNow(),
         localModels: providers.filter((p) => p.id.startsWith("local-")).flatMap((p) => p.models.map((x) => x.id)),

@@ -20,7 +20,7 @@ Priorities set by the owner on 6 December 2026:
 | Item | Why only the owner | Status |
 |---|---|---|
 | Encrypted production backup | Needs the owner's passphrase, typed on the Backups page (`/storage`) | Waiting |
-| Tablet check | Physical device | Waiting |
+| Tablet check | Physical device. Run `docs/TABLET-ACCEPTANCE.md` on `/kiosk` | Waiting |
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
 | Homelab services (Uptime Kuma, Jellyfin, n8n, Umami, SearXNG, Stirling PDF) | Installing on the Lenovo needs `sudo`, which only you can type. Compose files will be prepared for you to run | Preparing |
 | Sysmon and AdGuard Home | Security and household-network changes need approval | Not requested yet |

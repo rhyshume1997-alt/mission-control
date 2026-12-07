@@ -1,0 +1,18 @@
+{
+  "id": "/kiosk",
+  "name": "Mission Control Headquarters",
+  "short_name": "HQ",
+  "description": "The permanent tablet headquarters screen for Mission Control.",
+  "start_url": "/kiosk",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#f5f1e8",
+  "theme_color": "#a8b5a2",
+  "icons": [
+    { "src": "/kiosk-icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/kiosk-icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/kiosk-icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

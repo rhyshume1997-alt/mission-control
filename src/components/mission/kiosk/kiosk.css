@@ -1,0 +1,12 @@
+/* Kiosk layout. Tokens and theme come from the app; nothing here sets a colour of its own except the night overlay. */
+.kiosk { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--mc-bg); --kiosk-chrome: 130px; }
+.kiosk-body { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* The office fills the width, or the height when that is the limit, keeping the room's 16:10 shape. */
+.kiosk-office .office-viewport { width: min(100%, calc((100dvh - var(--kiosk-chrome) - 100px) * 1.6)); margin-inline: auto; }
+.kiosk-office .office-scroll .office-room { width: 100%; }
+.kiosk-night { position: fixed; inset: 0; z-index: 90; display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: #000; cursor: pointer; transition: opacity 600ms ease; }
+.kiosk-night[data-level="soft"] { opacity: 0.5; }
+.kiosk-night[data-level="medium"] { opacity: 0.72; }
+.kiosk-night[data-level="deep"] { opacity: 0.88; }
+.kiosk-night-note { position: fixed; z-index: 91; inset-inline: 0; bottom: 24px; text-align: center; color: #fff; opacity: 0.6; font-size: 0.875rem; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .kiosk-night { transition: none; } }
