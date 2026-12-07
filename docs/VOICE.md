@@ -1,0 +1,47 @@
+# Character voices
+
+Status key: Implemented, Tested (unit, host, fixture), Tested (desktop) = run against a real engine on the owner's desktop, Deployed = running on the Lenovo.
+Right now: Implemented and Tested with a labelled fixture engine. **Not Tested (desktop) against a real engine. Not Deployed.** See "Not run" below.
+
+## What it does
+
+- `src/lib/mission/voice/`: the adapter interface (`engine.ts`), an HTTP adapter for loopback engines, a labelled fixture engine, a bounded priority queue,
+  an in-memory phrase cache, the speakable-text filter, the service, WAV and envelope helpers, push-to-talk capture helpers and the speaking-animation bus.
+- `src/lib/mission/host/voice-router.ts` and `voice-store.ts`: operator-only routes under `/api/v1/voice/` (state, settings, speak, events, audio, transcribe, queue).
+  Writes need the same-origin header like every other route. Migration `0031_voice_settings.sql` holds one row of settings.
+- `src/components/mission/voice/`: the dock (subtitles, global mute, hold to talk) mounted in the shell, the voices panel in Settings, the audio player.
+- `deploy/voice/`: an overlay compose file, a CPU-feature check and the owner's checklist.
+
+## Rules the code enforces
+
+- Only real events are spoken: an approval that is pending, or a task that has succeeded or failed. The host checks the id against the agent tables, and speaks a fixed phrase for the character. There is no "progress" event. A spoken reply is the operator's own request.
+- Kiosk surface (`x-mc-surface: kiosk`, sent by the tablet pages) gets fixed phrases only: replies, settings changes and the microphone are refused with 403.
+- Push to talk: the microphone is requested on press and every track is stopped on release or after 30 seconds. The upload is 16 kHz mono 16-bit WAV, at most 1,000,000 bytes, 0.3 to 30 seconds. It is read with a byte cap, never written to disk, and the buffer is zeroed afterwards. Rejected clips never reach the engine.
+- The engine URL must be http on 127.0.0.1, localhost or [::1]. With none configured, or with the voice muted, the line still appears as a subtitle, saying why it was not spoken.
+- The phrase cache is in memory only (24 MB, 200 entries, 2 MB per entry); the host keeps the last 12 utterances (12 MB) for playback.
+
+## Speaking-animation hook
+
+```ts
+import { speakingBus } from "@/lib/mission/voice/speaking";
+const off = speakingBus.subscribe("ozo", ({ speaking, level }) => { /* level is 0 to 1, follows the amplitude envelope */ });
+```
+
+The office code was not edited. Nothing subscribes yet.
+
+## Engine and files (verified on the desktop)
+
+Phonon 31M English: GitHub organisation `gradium-ai` (site gradium.ai, repo `xn-ptts`, release v0.8.1 published 4 December 2026 by CI, commits GPG-verified), Hugging Face `gradium/phonon-31m-en` (420,510 downloads, created 19 October 2026). Licence files read: Apache-2.0 on the model repo, MIT and Apache-2.0 on the runtime. Neither organisation has the platform's verified badge. The Windows binary is not code-signed.
+
+| File | Bytes | SHA-256 (matches the published value) |
+|---|---|---|
+| `model.q8.gguf` | 64,512,352 | `a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae` |
+| `phonon-mimi/model.safetensors` | 41,227,148 | `1a31d01ce2b87704baf3333a22432e449f9be61e497f8b5e107a5d9407994bdb` |
+| `ptts-0.8.1-x86_64-pc-windows-msvc.zip` | 7,905,881 | `a579f68532ddc6f563d04e51d4e4051848bd80ecd87c51928a69cdf1e6bef35b` |
+| `ggml-base.en-q5_1.bin` | 59,721,011 | `4baf70dd0d7c4247ba2b81fafd9c01005ac77c2f9ef064e00dcf195d0e2fdd2f` |
+
+The eight cast voice files, the full list and the casting table are in the voice plan. Moonshine small streaming English (`quantized_26_11_07`, nine files, 224,388,014 bytes) matched the published MD5 for every file; SHA-256 values were recorded locally.
+
+## Not run
+
+See the final report for this branch. In short: no real engine has been executed yet.
