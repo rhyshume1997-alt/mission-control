@@ -1038,6 +1038,12 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       } catch (error) {
         if (nested) { db.exec("rollback to worker_complete"); db.exec("release worker_complete"); }
         if (!(error instanceof AgentsError)) throw error;
+        // The worker's lease ends as completed in the same transaction, so the task must not be left running with no
+        // lease: it fails, plainly, with the reason the result could not be recorded. The tool ran, so it is charged.
+        if (store.task(t.id)?.state === "running") {
+          store.fail(t.id, "failed", `the result arrived but could not be recorded (${error.message})`, false);
+          if (conversationOf(t) !== null) wf.addMessage(t.agentId, "notice", `No reply: the result could not be recorded (${error.message}).`, { taskId: t.id });
+        }
       }
     },
     fail(taskId, attempt, reason, retryable, nothingRan) {
