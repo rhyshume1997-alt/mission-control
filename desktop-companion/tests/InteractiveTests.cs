@@ -455,6 +455,7 @@ namespace MissionControlCompanion.Tests
             using (var f = new Fixture((r, s, me) =>
             {
                 if (r.Path == "/api/v1/companion/session") Reply(s, 200, SessionBody(HostA), null);
+                else if (r.Path == "/api/v1/companion/ozo/models") Reply(s, 200, "{\"models\":[{\"name\":\"bad name\"},{\"name\":\"qwen3:cloud\"},{\"name\":\"fixture:local\",\"digest\":\"x\"},{\"name\":\"fixture:local\"},{\"name\":\"other:7b\"}],\"status\":\"available\"}", null);
                 else if (r.Path == "/api/v1/companion/ozo/conversations" && r.Method == "GET") Reply(s, 200, "{\"rows\":[{\"id\":\"c-1\",\"title\":\"FIXTURE chat\",\"updated_at\":1765100000000,\"model\":\"m\"}],\"next\":false}", null);
                 else if (r.Path == "/api/v1/companion/ozo/conversations" && r.Method == "POST") Reply(s, 201, "{\"id\":\"c-2\",\"title\":\"FIXTURE new\",\"model\":\"\",\"personality\":\"classic\",\"detail\":\"standard\",\"use_memory\":false,\"updated_at\":1765100000000}", null);
                 else if (r.Path == "/api/v1/companion/ozo/conversations/c-1") Reply(s, 200, "{\"conversation\":{\"id\":\"c-1\",\"title\":\"FIXTURE chat\"},\"rows\":[{\"id\":\"u-1\",\"prompt\":\"FIXTURE hello\",\"reply\":\"FIXTURE hi\",\"status\":\"complete\",\"created_at\":1765100000000}],\"next\":false}", null);
@@ -466,11 +467,20 @@ namespace MissionControlCompanion.Tests
                 True(list.Ok && list.Value.Rows.Count == 1, "listed");
                 var get = f.Seen.Last(x => x.Path == "/api/v1/companion/ozo/conversations");
                 Eq("page=0&q=hello%20there", get.Query, "page and search sent escaped");
-                var made = Done(c.CreateConversationAsync("A first message\nwith two lines", CancellationToken.None));
+                var models = Done(c.ModelsAsync(CancellationToken.None));
+                True(models.Ok, "models listed");
+                Eq("fixture:local,other:7b", models.Ok ? string.Join(",", models.Value) : "", "malformed, cloud and repeated names left out");
+                int beforeModel = f.Seen.Count;
+                Eq(ApiProblem.OzoModelUnavailable, Done(c.CreateConversationAsync("x", "", CancellationToken.None)).Problem, "never created without a model (Mission Control refuses every reply for one)");
+                Eq(ApiProblem.OzoModelUnavailable, Done(c.CreateConversationAsync("x", "remote:x", CancellationToken.None)).Problem, "nor with a remote one");
+                Thread.Sleep(100);
+                Eq(beforeModel, f.Seen.Count, "nothing sent for them");
+                var made = Done(c.CreateConversationAsync("A first message\nwith two lines", "fixture:local", CancellationToken.None));
                 Eq("c-2", made.Value.Id, "created");
                 var post = f.Seen.Last(x => x.Method == "POST");
                 var body = Json.Obj(Json.Parse(post.Body, 4096));
                 Eq(false, Json.Bool(body, "useMemory", true), "useMemory is false");
+                Eq("fixture:local", Json.Str(body, "model"), "with the chosen model");
                 Eq("A first message with two lines", Json.Str(body, "title"), "title from the message, one line");
                 Eq("1", post.Header("x-mc-request"), "CSRF header");
                 var hist = Done(c.ConversationAsync("c-1", 0, CancellationToken.None));

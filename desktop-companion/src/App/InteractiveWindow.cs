@@ -251,7 +251,12 @@ namespace MissionControlCompanion
             {
                 if (currentConversation == null)
                 {
-                    var made = await client.CreateConversationAsync(text, life.Token);
+                    // A new conversation needs one of the installed models; the first one Mission Control lists is used.
+                    var models = await client.ModelsAsync(life.Token);
+                    if (IsDisposed) return;
+                    if (!models.Ok) { Problem(chatStatus, models.Problem); return; }
+                    if (models.Value.Count == 0) { Problem(chatStatus, ApiProblem.OzoOffline); return; }
+                    var made = await client.CreateConversationAsync(text, models.Value[0], life.Token);
                     if (IsDisposed) return;
                     if (!made.Ok) { Problem(chatStatus, made.Problem); return; }
                     currentConversation = made.Value.Id;

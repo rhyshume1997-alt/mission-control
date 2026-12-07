@@ -258,6 +258,28 @@ namespace MissionControlCompanion.Core
         public static bool IsId(string s) { return s != null && IdRx.IsMatch(s); }
         public static bool IsVersion(string s) { return s != null && Hex64.IsMatch(s); }
 
+        static readonly Regex ModelRx = new Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]*:[a-zA-Z0-9][a-zA-Z0-9._-]*$", RegexOptions.CultureInvariant);
+
+        /// <summary>The host's model name rule: name:tag, at most 100 characters, never a cloud or remote model.</summary>
+        public static bool IsModel(string s)
+        {
+            return s != null && s.Length <= 100 && ModelRx.IsMatch(s) && s.IndexOf("cloud", StringComparison.OrdinalIgnoreCase) < 0 && s.IndexOf("remote", StringComparison.OrdinalIgnoreCase) < 0;
+        }
+
+        /// <summary>{"models":[{"name":"..."}],"status":...}: the names that pass IsModel, at most 50.</summary>
+        public static List<string> Models(string text)
+        {
+            var arr = Json.Arr(Json.Get(Root(text, 256 * 1024), "models"));
+            if (arr == null) throw new FormatException("no models");
+            var list = new List<string>();
+            foreach (var o in arr)
+            {
+                var name = Json.Str(Json.Obj(o), "name");
+                if (IsModel(name) && !list.Contains(name) && list.Count < 50) list.Add(name);
+            }
+            return list;
+        }
+
         static Dictionary<string, object> Root(string text, int max)
         {
             var root = Json.Obj(Json.Parse(text, max));
@@ -784,9 +806,20 @@ namespace MissionControlCompanion.Core
             return Run(Call("GET", Prefix + "ozo/conversations", q, null), true, CompanionParse.Conversations, ct);
         }
 
-        public Task<Outcome<ConversationRow>> CreateConversationAsync(string title, CancellationToken ct)
+        /// <summary>GET ozo/models: the installed models' names (checked against the host's own name rule).</summary>
+        public Task<Outcome<List<string>>> ModelsAsync(CancellationToken ct)
         {
-            var body = "{\"title\":" + Json.Quote(ChatFlow.TitleFrom(title)) + ",\"model\":\"\",\"personality\":\"classic\",\"detail\":\"standard\",\"useMemory\":false}";
+            return Run(Call("GET", Prefix + "ozo/models", null, null), true, CompanionParse.Models, ct);
+        }
+
+        /// <summary>
+        /// Creates a conversation for one installed model (Mission Control refuses to generate for a conversation without
+        /// one), never with saved memory.
+        /// </summary>
+        public Task<Outcome<ConversationRow>> CreateConversationAsync(string title, string model, CancellationToken ct)
+        {
+            if (!CompanionParse.IsModel(model)) return Task.FromResult(new Outcome<ConversationRow> { Problem = ApiProblem.OzoModelUnavailable });
+            var body = "{\"title\":" + Json.Quote(ChatFlow.TitleFrom(title)) + ",\"model\":" + Json.Quote(model) + ",\"personality\":\"classic\",\"detail\":\"standard\",\"useMemory\":false}";
             return Run(Call("POST", Prefix + "ozo/conversations", null, body), true, CompanionParse.Created, ct);
         }
 
