@@ -145,3 +145,13 @@ Still open from before: stop test on a running mission; persistence after a rest
 7 Dec, night: the owner has their own working Growth Studio outside Mission Control and asked for Mission Control's version to be removed. RC3 restored to the pre-Growth state (`028c9cf`, tree identical to `e893e21`); `claude/growth-studio` kept frozen. RC3 now holds the Kuma installer, workforce audit, office v0.3 with trim, kiosk and Sys. Final regression running.
 
 7 Dec, night: owner decision: Mission Control is a hub first. Ozo becomes a Cowork-style coordinator: it delegates one request to one existing tool through the reviewed desktop link and reports back. The remaining workforce machinery (section 3 (b) to (f): plan handover, parallel delegation, automatic review loops, live views) is dropped; the parked work stays in stashes on `claude/workforce-audit`. Ozo v1 started from RC3 `028c9cf`.
+
+## 7 Dec 2026, 21:35: providers, storage and the home checklist
+
+- Antigravity CLI 1.5.25 is already installed (`AppData\Local\agy\bin`, on the user PATH) and signed in. A headless test replied "READY". No reinstall.
+- OpenCode database: healthy (8 sessions). The error came from the outdated npm `opencode` 1.19.6, which cannot read the newer schema. Use the desktop app's CLI 2.4.5. Nothing was changed or deleted.
+- ChatGPT: the sign-in is an owner action in the OpenCode desktop app (OpenAI, then Sign in with ChatGPT). No billed API is enabled.
+- Muse: only paid routes (Muse Code plan or the pay-as-you-go API), or the local Muse Glimmer 30B, which is too heavy to keep loaded. Manual hand-over for now. Images: manual hand-over too.
+- Ollama unique storage, measured from the manifests: qwen4 36.98 GB (shares nothing); qwen2.5-coder:14b 8.99 GB; 14b-ops reuses the same weights (about 0 extra); qwen3.5 4B 3.32 GB; qwen3.5 2B 1.95 GB. No deletion without the owner's approval.
+- `docs/HOME-CHECKLIST.md` written (284c452): the owner's sign-ins, approvals and device steps in one place.
+- Ozo v1 follow-ups committed on `claude/ozo-v1` (3a92c1a); its tests are running. The Qwen benchmark and the desktop companion are still running.
