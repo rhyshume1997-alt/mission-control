@@ -974,6 +974,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   return Object.assign(handle, {
     /** The desktop worker's view of the queue. */
     workerQueue,
+    /** True while the owner's global stop is engaged (Qwen Ops tasks stop for it too). */
+    globalStopped: () => store.stopped(),
     /**
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.

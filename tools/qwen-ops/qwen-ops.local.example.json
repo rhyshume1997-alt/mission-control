@@ -1,0 +1,11 @@
+{
+  "missionControlUrl": "https://mission-control.example.ts.net",
+  "workerLog": "C:/Users/<you>/mission-tools/worker-prod-run.log",
+  "workerCommandMatch": "workers/desktop/main.ts run --config C:/Users/<you>/mission-tools/worker-prod",
+  "sshKey": "C:/Users/<you>/.ssh/id_ed25519_qwen_probe",
+  "sshTarget": "<user>@homelab",
+  "repoDocs": "C:/Users/<you>/Projects/mission-control/docs",
+  "heavyScript": "C:/path/to/heavy.sh",
+  "repos": { "mission-control": "C:/Users/<you>/Projects/mission-control" },
+  "opencodeCli": "C:/Users/<you>/AppData/Local/Programs/ai.opencode.desktop/resources/opencode-cli.exe"
+}

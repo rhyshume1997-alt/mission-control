@@ -1,0 +1,10 @@
+# Machine-specific settings, the encrypted credential, and everything Qwen Ops produces at run time.
+qwen-ops.local.json
+state/
+queue/
+reports/
+workspace/
+data/
+# OpenCode settings and the Modelfile are the owner's working configuration, copied in at cut-over, never committed.
+opencode.json
+Modelfile

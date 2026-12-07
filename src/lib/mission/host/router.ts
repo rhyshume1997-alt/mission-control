@@ -35,6 +35,8 @@ import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
 import { createWorkerRouter, workerAuthPaths } from "./worker-router.ts";
 import { createWorkerStore } from "./worker-store.ts";
+import { createOpsRouter, opsWorkerAuthPaths } from "./ops-router.ts";
+import { createOpsStore } from "./ops-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
@@ -48,7 +50,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; ops: ReturnType<typeof createOpsRouter> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -71,6 +73,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workers: ReturnType<typeof createWorkerRouter>;
   let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
+  let ops: ReturnType<typeof createOpsRouter>;
   let workspace: ReturnType<typeof createWorkspace>;
   try {
     ensureOperator(db, config);
@@ -139,8 +142,11 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
     workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
     workers = createWorkerRouter(workerStore);
-    workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
+    workerSweep = setInterval(() => { try { workers.sweep(); ops?.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
+    // Qwen Ops: its own scoped credential and leases. The agents' global stop pauses it too; the agents' execute gate does
+    // not, because these are local operations from a closed allowlist, not agent runs. Swept with the worker timer.
+    ops = createOpsRouter(createOpsStore(db, { clock: config.now, paused: () => agents.globalStopped() }));
     resilience = createResilience(db, config, { clock: config.now });
     release = createRelease(db, config, { clock: config.now });
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
@@ -185,7 +191,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, ops: ops! };
   return {
     get db() {
       return ctx.db;
@@ -253,6 +259,8 @@ function csrfOk(request: Request, path: string, config: HostConfig): boolean {
   if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry" || (request.method === "POST" && ["/api/v1/network/reports", "/api/v1/network/speed-admission"].includes(path))) return true;
   // The desktop worker authenticates with its own bearer credential, never a session cookie, on exactly these paths.
   if (request.method === "POST" && workerAuthPaths.includes(path)) return true;
+  // The same for the Qwen Ops worker, with its own credential, on exactly its paths.
+  if (request.method === "POST" && opsWorkerAuthPaths.includes(path)) return true;
   const origin = request.headers.get("origin");
   return request.headers.get(REQUEST_HEADER) === "1" &&
     (!origin || origin === (config.publicOrigin ?? new URL(request.url).origin));
@@ -363,6 +371,15 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
       return await ctx.workers.handle({
+        request, path, json,
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" && ctx.platform.enabled("agents") ? session : null;
+        },
+      });
+    }
+    if (path === "/api/v1/ops" || path.startsWith("/api/v1/ops/")) {
+      return await ctx.ops.handle({
         request, path, json,
         operator: () => {
           const session = userFromRequest(ctx, request);
