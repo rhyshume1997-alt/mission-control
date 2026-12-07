@@ -323,7 +323,13 @@ The coverage summary's wording was changed after the screenshots (it now says "1
 tested on fixtures only, because that count overlaps the others); typechecked after the change, browser not re-run.
 A real local Qwen answer was not exercised: Qwen is paused for memory; the tests use a stand-in model.
 
-NOT RUN: the full `npm test` suite and the e2e checks (shared machine, heavy steps
-limited to one at a time); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
+Full suite, once, through the gate: `npm test` at 8f23397: mission tests 635, 630 pass, 5 fail; another group 59/59;
+collectors 161 OK. Four failures are the known Windows-only permission-bit ones (business-live credential file,
+two commissioning steps, the WAL snapshot mode in host.test.ts). The fifth, "bounds collector history and reuses SQLite
+pages during fixed-size churn", was this branch's: migration 0029's empty tables and indexes were not counted against
+the page budget the way the other modules' are. Fixed in the test (it now counts Sys's incident roots, at least 19);
+`node --test src/lib/mission/host/host.test.ts` afterwards: 13 tests, 12 pass, 1 fail (the known WAL snapshot mode).
+
+NOT RUN: the e2e checks (shared machine; the browser check above covers the Security page); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
 and the schema fixture is transcribed from Microsoft's documentation, not generated from a binary). Nothing has run
 against a live Mission Control or the Lenovo.
