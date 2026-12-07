@@ -249,7 +249,7 @@ it("through the host: only a signed-in operator with the request header creates,
     for (const [name] of ok.headers) assert.equal(name.toLowerCase().startsWith("access-control-"), false, `no CORS header (${name})`);
     const text = await ok.text();
     const feed = parseLikeCompanion(text);
-    assert.deepEqual(Object.keys(feed).sort(), ["approvalsPending", "at", "statuses", "work"]);
+    assert.deepEqual(Object.keys(feed).sort(), ["approvalsPending", "at", "statuses", "sys", "work"]);
     assert.equal(feed.at, T0);
     assert.equal(feed.approvalsPending, 1);
     assert.equal(feed.statuses.length, 8);

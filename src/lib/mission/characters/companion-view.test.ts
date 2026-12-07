@@ -55,5 +55,5 @@ it("counts only pending approvals and keeps one status per known character", () 
   assert.equal(feed.approvalsPending, 2);
   assert.equal(feed.at, 1_765_100_000_000);
   assert.deepEqual(feed.statuses.map((s) => s.id), [...characterIds]);
-  assert.deepEqual(Object.keys(feed).sort(), ["approvalsPending", "at", "statuses", "work"]);
+  assert.deepEqual(Object.keys(feed).sort(), ["approvalsPending", "at", "statuses", "sys", "work"]);
 });

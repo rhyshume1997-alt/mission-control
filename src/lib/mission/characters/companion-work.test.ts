@@ -41,3 +41,10 @@ it("the feed carries the work list, and an empty one when there is none", () => 
   const work = companionWork({ tasks: [task({})] }, { project: () => null, lines: () => [] });
   assert.equal(companionFeed(1, [], [], work).work.length, 1);
 });
+
+it("sys: only counts, a closed severity word and one flag; any other text in the signal is dropped", async () => {
+  const { companionSys } = await import("./companion-view.ts");
+  assert.equal(companionSys(null), null);
+  assert.deepEqual(companionSys({ openIncidents: 2, highestSeverity: "high", confirmedThreat: false }), { openIncidents: 2, highestSeverity: "high", confirmedThreat: false });
+  assert.deepEqual(companionSys({ openIncidents: -3, highestSeverity: "Disk full on home-nas", confirmedThreat: "yes" }), { openIncidents: 0, highestSeverity: null, confirmedThreat: false });
+});

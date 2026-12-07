@@ -41,7 +41,17 @@ export type CompanionWork = {
   waitingForOwner: boolean;
 };
 
-export type CompanionFeed = { at: number; approvalsPending: number; statuses: CompanionStatus[]; work: CompanionWork[] };
+/** Sys's genuine alert signal: counts and a closed severity word, never an incident's text. Null when the host has none. */
+export type CompanionSys = { openIncidents: number; highestSeverity: string | null; confirmedThreat: boolean };
+
+export type CompanionFeed = { at: number; approvalsPending: number; statuses: CompanionStatus[]; work: CompanionWork[]; sys: CompanionSys | null };
+
+const severities = ["info", "low", "medium", "high", "critical"];
+export function companionSys(signal: { openIncidents?: unknown; highestSeverity?: unknown; confirmedThreat?: unknown } | null | undefined): CompanionSys | null {
+  if (!signal) return null;
+  const highest = typeof signal.highestSeverity === "string" && severities.includes(signal.highestSeverity) ? signal.highestSeverity : null;
+  return { openIncidents: count(signal.openIncidents), highestSeverity: highest, confirmedThreat: signal.confirmedThreat === true };
+}
 
 export const workLimits = { title: 100, project: 40, update: 200, output: 600, outputLines: 6, perCharacter: 2, total: 16 } as const;
 
@@ -127,11 +137,12 @@ export function companionStatus(s: CharacterStatus): CompanionStatus | null {
 }
 
 /** The companion's whole reply. `approvals` is the snapshot's list; only those in state `pending` are counted, as the office does. */
-export function companionFeed(at: number, statuses: CharacterStatus[], approvals: { state: string }[], work: CompanionWork[] = []): CompanionFeed {
+export function companionFeed(at: number, statuses: CharacterStatus[], approvals: { state: string }[], work: CompanionWork[] = [], sys: CompanionSys | null = null): CompanionFeed {
   return {
     at,
     approvalsPending: approvals.filter((a) => a.state === "pending").length,
     statuses: statuses.map(companionStatus).filter((s): s is CompanionStatus => s !== null),
     work,
+    sys,
   };
 }
