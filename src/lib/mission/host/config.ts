@@ -48,6 +48,11 @@ export type HostConfig = {
   agentsCloudFetcher?: import("./integration-http.ts").Fetcher;
   /** Run the agent scheduler and dispatcher ticker. On in a production build only; tests opt in explicitly. */
   agentsTicker?: boolean;
+  /** Loopback speech engines (Phonon or Kokoro for speech, whisper.cpp for transcription). Unset means subtitles only. */
+  voiceTtsUrl?: string;
+  voiceSttUrl?: string;
+  /** Test hook only: replaces the HTTP engine (the labelled fixture engine). */
+  voiceEngine?: import("../voice/engine.ts").VoiceEngine;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
@@ -90,6 +95,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     execDevelop: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_EXEC_DEVELOP === "1",
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
+    voiceTtsUrl: env.MC_VOICE_TTS_URL?.trim() || undefined,
+    voiceSttUrl: env.MC_VOICE_STT_URL?.trim() || undefined,
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
   };
 }

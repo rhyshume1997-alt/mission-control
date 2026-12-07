@@ -38,6 +38,10 @@ import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
+import { createVoiceRouter, type VoiceHandler } from "./voice-router.ts";
+import { createVoiceStore, createVerifier } from "./voice-store.ts";
+import { createVoiceService } from "../voice/service.ts";
+import { createHttpEngine, type VoiceEngine } from "../voice/engine.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
@@ -48,7 +52,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; voice: VoiceHandler };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -72,6 +76,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
   let workspace: ReturnType<typeof createWorkspace>;
+  let voice: VoiceHandler;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -142,6 +147,15 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });
+    {
+      // The engine is a separate loopback process. With none configured the voice service shows subtitles and says so.
+      let engine: VoiceEngine | null = config.voiceEngine ?? null;
+      if (!engine && !config.previewSession && config.platformSimulation !== true && (config.voiceTtsUrl || config.voiceSttUrl)) {
+        try { engine = createHttpEngine({ ttsUrl: config.voiceTtsUrl, sttUrl: config.voiceSttUrl }); } catch { engine = null; }
+      }
+      const voiceStore = createVoiceStore(db, config.now ?? Date.now);
+      voice = createVoiceRouter(createVoiceService({ engine, load: voiceStore.load, clock: config.now, verify: createVerifier(db) }), voiceStore);
+    }
     release = createRelease(db, config, { clock: config.now });
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
     const reachable = config.platformSimulation !== true && !config.previewSession;
@@ -185,7 +199,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, voice: voice! };
   return {
     get db() {
       return ctx.db;
@@ -388,6 +402,15 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
           return session?.role === "operator" ? session : null;
         },
         moduleEnabled: () => ctx.platform.enabled("business"),
+      });
+    }
+    if (path.startsWith("/api/v1/voice/")) {
+      return await ctx.voice({
+        request, path, json, read: () => readJson(request, 8 * 1024), bytes: (max) => readBytes(request, max),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
       });
     }
     if (path.startsWith("/api/v1/resilience/")) {
