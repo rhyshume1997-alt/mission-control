@@ -22,8 +22,15 @@ export type OfficeCharacterPack = {
    * front-facing idle, which the Character lab lists but the office leaves on v0.1.
    */
   drives: boolean;
-  /** The atlas.json's URL. */
+  /** The full atlas.json's URL: every clip, for the Character lab. */
   atlasUrl: string;
+  /**
+   * What the isometric office loads: a trimmed atlas with only the clips it plays (`officeClips`), a fraction of the
+   * memory. Without a separate one (pack v0.2, or a manifest that predates it) it is the full atlas.
+   */
+  officeAtlasUrl: string;
+  /** The clips the office can play from `officeAtlasUrl`. */
+  officeClips: Record<string, PackClip>;
   clips: Record<string, PackClip>;
   /** How each clip was made, in the pack's own words where it says (v0.3), otherwise from its provenance (v0.2). */
   kinds: Record<string, ClipKind | null>;
@@ -56,6 +63,8 @@ export function combinePacks(v02: PackManifest | null, v03: PackV03Manifest | nu
       source: "v0.3",
       drives: true,
       atlasUrl: `${PACK_V03_BASE}${b.atlas}`,
+      officeAtlasUrl: `${PACK_V03_BASE}${b.officeAtlas ?? b.atlas}`,
+      officeClips: b.officeAtlas && b.officeClips ? Object.fromEntries(b.officeClips.filter((n) => clips[n]).map((n) => [n, clips[n]!])) : clips,
       clips,
       kinds: Object.fromEntries(Object.entries(b.clips).map(([n, c]) => [n, c.kind])),
       derived: Object.fromEntries(Object.entries(b.clips).map(([n, c]) => [n, c.derived ?? false])),
@@ -66,5 +75,5 @@ export function combinePacks(v02: PackManifest | null, v03: PackV03Manifest | nu
 }
 
 const v02Entry = (atlas: string, clips: Record<string, PackClip>, drives: boolean): OfficeCharacterPack => ({
-  source: "v0.2", drives, atlasUrl: `${PACK_V02_BASE}${atlas}`, clips, kinds: Object.fromEntries(Object.keys(clips).map((n) => [n, null])), derived: {}, notes: {},
+  source: "v0.2", drives, atlasUrl: `${PACK_V02_BASE}${atlas}`, officeAtlasUrl: `${PACK_V02_BASE}${atlas}`, officeClips: clips, clips, kinds: Object.fromEntries(Object.keys(clips).map((n) => [n, null])), derived: {}, notes: {},
 });

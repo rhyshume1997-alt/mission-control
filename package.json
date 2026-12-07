@@ -25,6 +25,7 @@
     "test:rig": "node --test scripts/character-rig/rig.test.mjs",
     "rig:render": "node scripts/character-rig/render.mjs",
     "rig:qc": "node scripts/character-rig/qc.mjs",
+    "rig:office": "node scripts/character-rig/office-atlas.mjs",
     "package": "node scripts/package-release.mjs",
     "rehearse": "node scripts/rehearse-install.mjs"
   },

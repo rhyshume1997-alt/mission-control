@@ -927,7 +927,29 @@
      "note": "arms up and pumped twice; feet stay planted"
     }
    },
-   "missing": []
+   "missing": [],
+   "officeAtlas": "chatgpt/atlas-office.json",
+   "officeClips": [
+    "walk_SE",
+    "stand_SE",
+    "walk_SW",
+    "stand_SW",
+    "walk_NE",
+    "stand_NE",
+    "walk_NW",
+    "stand_NW",
+    "sit_NE",
+    "seated_NE",
+    "type_NE",
+    "standup_NE",
+    "sit_NW",
+    "seated_NW",
+    "type_NW",
+    "standup_NW",
+    "talk",
+    "listen",
+    "celebrate"
+   ]
   },
   "gemini": {
    "displayName": "Gemini",
@@ -1830,7 +1852,29 @@
      "note": "arms up and pumped twice; feet stay planted"
     }
    },
-   "missing": []
+   "missing": [],
+   "officeAtlas": "gemini/atlas-office.json",
+   "officeClips": [
+    "walk_SE",
+    "stand_SE",
+    "walk_SW",
+    "stand_SW",
+    "walk_NE",
+    "stand_NE",
+    "walk_NW",
+    "stand_NW",
+    "sit_NE",
+    "seated_NE",
+    "type_NE",
+    "standup_NE",
+    "sit_NW",
+    "seated_NW",
+    "type_NW",
+    "standup_NW",
+    "talk",
+    "listen",
+    "celebrate"
+   ]
   },
   "grok": {
    "displayName": "Grok",
@@ -2733,7 +2777,29 @@
      "note": "arms up and pumped twice; feet stay planted"
     }
    },
-   "missing": []
+   "missing": [],
+   "officeAtlas": "grok/atlas-office.json",
+   "officeClips": [
+    "walk_SE",
+    "stand_SE",
+    "walk_SW",
+    "stand_SW",
+    "walk_NE",
+    "stand_NE",
+    "walk_NW",
+    "stand_NW",
+    "sit_NE",
+    "seated_NE",
+    "type_NE",
+    "standup_NE",
+    "sit_NW",
+    "seated_NW",
+    "type_NW",
+    "standup_NW",
+    "talk",
+    "listen",
+    "celebrate"
+   ]
   },
   "meta": {
    "displayName": "Meta (Muse)",
@@ -3636,7 +3702,29 @@
      "note": "arms up and pumped twice; feet stay planted"
     }
    },
-   "missing": []
+   "missing": [],
+   "officeAtlas": "meta/atlas-office.json",
+   "officeClips": [
+    "walk_SE",
+    "stand_SE",
+    "walk_SW",
+    "stand_SW",
+    "walk_NE",
+    "stand_NE",
+    "walk_NW",
+    "stand_NW",
+    "sit_NE",
+    "seated_NE",
+    "type_NE",
+    "standup_NE",
+    "sit_NW",
+    "seated_NW",
+    "type_NW",
+    "standup_NW",
+    "talk",
+    "listen",
+    "celebrate"
+   ]
   },
   "qwen": {
    "displayName": "Qwen",
@@ -4539,7 +4627,29 @@
      "note": "arms up and pumped twice; feet stay planted"
     }
    },
-   "missing": []
+   "missing": [],
+   "officeAtlas": "qwen/atlas-office.json",
+   "officeClips": [
+    "walk_SE",
+    "stand_SE",
+    "walk_SW",
+    "stand_SW",
+    "walk_NE",
+    "stand_NE",
+    "walk_NW",
+    "stand_NW",
+    "sit_NE",
+    "seated_NE",
+    "type_NE",
+    "standup_NE",
+    "sit_NW",
+    "seated_NW",
+    "type_NW",
+    "standup_NW",
+    "talk",
+    "listen",
+    "celebrate"
+   ]
   },
   "sys": {
    "displayName": "Sys",
@@ -5608,7 +5718,34 @@
      "note": "stops, scans left and right, nods"
     }
    },
-   "missing": []
+   "missing": [],
+   "officeAtlas": "sys/atlas-office.json",
+   "officeClips": [
+    "walk_SE",
+    "stand_SE",
+    "walk_SW",
+    "stand_SW",
+    "walk_NE",
+    "stand_NE",
+    "walk_NW",
+    "stand_NW",
+    "sit_NE",
+    "seated_NE",
+    "type_NE",
+    "standup_NE",
+    "sit_NW",
+    "seated_NW",
+    "type_NW",
+    "standup_NW",
+    "talk",
+    "listen",
+    "celebrate",
+    "patrol_SE",
+    "patrol_SW",
+    "patrol_NE",
+    "patrol_NW",
+    "inspect"
+   ]
   }
  }
 }

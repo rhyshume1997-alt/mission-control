@@ -70,7 +70,7 @@ export function ClipRegistryPreview({ manifest, reducedMotion }: { manifest: Cha
       if (!v02 && !v03) { setPack("error"); return; }
       setPack(office);
       for (const id of characterIds) {
-        const url = office[id]?.atlasUrl;
+        const url = office[id]?.atlasUrl; // the full atlas: the lab shows every clip
         if (!url) continue;
         fetch(url).then((r) => r.json()).then((a: Atlas) => { if (live) setAtlases((x) => ({ ...x, [id]: a })); }).catch(() => {});
       }
