@@ -5,10 +5,11 @@
 #
 # This file publishes the admin page (and the first-run wizard) on 127.0.0.1:3000 and nothing else. DNS is published by
 # compose.dns.yml, which install.sh always adds, and which starts on LOOPBACK (127.0.0.1:53) only. It moves to the
-# Lenovo's Tailscale address only when every one of these holds: the admin account exists, the config's allowlist names
-# exactly one valid Tailscale device and its upstreams are the reviewed encrypted ones, Docker's direct routing is off,
-# the reviewed ingress filter (ingress.nft.in) is loaded (or the owner has said in so many words to go without it), and
-# no earlier client-source check found the device's address rewritten. A restart, a restore or a changed config
+# Lenovo's Tailscale address only when every one of these holds (validate.sh, the one validator): the admin account
+# exists, the config's allowlist names exactly one valid Tailscale device and its upstreams are the reviewed encrypted
+# ones, Docker's direct-routing protection is on, the owner has confirmed the Tailscale grant (--confirm-grant), and a
+# correlated client-source probe (--check-clients) found the device's own address, with unexpired evidence for this very
+# container. A restart, a restore or a changed config
 # therefore never opens DNS beyond loopback by itself.
 #
 # Private by design:

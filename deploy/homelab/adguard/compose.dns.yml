@@ -5,9 +5,10 @@
 # 0.0.0.0 or the home-network address by mistake. systemd-resolved keeps 127.0.0.53 and 127.0.0.54 on port 53; an
 # explicit address does not clash with them.
 #
-# A destination address is not an ingress filter: Docker documents that, with IP forwarding on, a port published to a
-# specific host address can still be reached through another interface by a host that routes to that address. That is
-# what ingress.nft.in (reviewed, applied by the owner, never by install.sh) closes.
+# A destination address is not a firewall: Docker documents that, with IP forwarding on, a port published to a
+# specific host address can still be reached through another interface by a host that routes to that address, unless
+# Docker's direct-routing protection is on. validate.sh checks that protection (fail closed); the owner's Tailscale grant
+# and AdGuard's allowed_clients are the other two controls (README.md, "Design notes").
 services:
   adguard:
     ports:

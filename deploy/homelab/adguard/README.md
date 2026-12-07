@@ -9,8 +9,8 @@ firewall or a real AdGuard Home yet. [INTEGRATION-CHECKLIST.md](INTEGRATION-CHEC
 finds that out, step by step, with the output to expect; every line in it is **NOT RUN** until you have done it.
 
 Files: `install.sh` (the only script that changes things), `compose.yml` and `compose.dns.yml`, `dns-seed.yaml`,
-`ingress.nft.in` (firewall rules for you to load), `tailnet-grants.example.hujson` (access rules for you to apply),
-`boot.sh` and `homelab-adguard.service` (start at boot), `image/Dockerfile` and `compose.nocap.yml` (a fallback),
+`validate.sh` (the one pre-start validator) and `config-check.py` (its strict config reader), `tailnet-grants.example.hujson`
+(access rules for you to apply), `boot.sh` and `homelab-adguard.service` (start at boot), `image/Dockerfile` and `compose.nocap.yml` (a fallback),
 [INTEGRATION-CHECKLIST.md](INTEGRATION-CHECKLIST.md), [HOUSEHOLD-ROLLOUT.md](HOUSEHOLD-ROLLOUT.md) (a later, separate
 decision) and [EXIT-NODE.md](EXIT-NODE.md).
 
@@ -20,7 +20,7 @@ decision) and [EXIT-NODE.md](EXIT-NODE.md).
 |---|---|
 | Image | `adguard/adguardhome:v1.0.1`, pinned by digest in `compose.yml` (the "latest" tag on Docker Hub on 7 December 2026; digest read from the Docker Hub registry the same day; upgrades are a reviewed change to that file) |
 | Admin page | `http://127.0.0.1:3000` on the Lenovo, loopback only; on the tailnet at `https://<lenovo>:4443` after `--serve` (Mission Control has 443, Uptime Kuma 3443, Jellyfin 8920, n8n 5443) |
-| DNS | the host's port 53, TCP and UDP, onto AdGuard's **port 5353 inside the container** (unprivileged, so no capability is needed to bind it). It starts on **loopback only** (`127.0.0.1`) and moves to the Lenovo's Tailscale address (100.x) only after every check below passes. Never `0.0.0.0`, never the home-network address |
+| DNS | the host's port 53, TCP and UDP, onto AdGuard's **port 5353 inside the container** (unprivileged, so no capability is needed to bind it). It starts on **loopback only** (`127.0.0.1`) and moves to the Lenovo's Tailscale address (100.x) only after your Tailscale grant is confirmed and `--check-clients` has proved the device's own address is seen ("Design notes"). Never `0.0.0.0`, never the home-network address |
 | Network | its own Docker network, `adguard_adguard`; not host networking |
 | User | `10060:10060`, an id that is no account on the Lenovo; **every capability dropped, none added, no sysctl**; `no-new-privileges`; no Docker socket; not privileged |
 | Data | volume `adguard_adguard-data` (settings in `conf/`, query log, statistics and filter lists in `work/`) |
@@ -60,14 +60,14 @@ capabilities `chown` needs.
 - publishes the admin page on the Lenovo's own loopback (port 3000), and DNS on loopback (port 53) and, later, on the
   Lenovo's Tailscale address (port 53);
 - writes small records in `/etc/homelab-adguard/` (the volume name, the user id, the Tailscale address, the test
-  device's address, a lock file, the config fragment it wrote, and the result of the client-address check). None is a secret;
+  device's address, a lock file, the config fragment it wrote, your grant confirmation, and the short-lived client-address
+  evidence). None is a secret;
 - with `--apply-seed`: edits AdGuard's own config inside its volume (encrypted upstreams, one allowed device);
 - with `--serve`: adds one Tailscale Serve address, port 4443, for the admin page.
 
 **Never changes:** the router, its DNS or DHCP settings; any other device's DNS; the tailnet's DNS settings in the
 Tailscale admin console (MagicDNS, global nameservers, "override local DNS"); the Lenovo's own DNS (`systemd-resolved`
-is left running and untouched); **the firewall** (it prints the reviewed rules for you to load and checks, read-only,
-that they are there); **Docker's daemon settings**; **systemd units** (you install the one provided); Tailscale's policy
+is left running and untouched); **the firewall** (no rule is added, changed or removed; there is no firewall step); **Docker's daemon settings**; **systemd units** (you install the one provided); Tailscale's policy
 (you apply the example); Tailscale's own setup beyond adding the one Serve address (never Funnel, never a reset of Serve;
 existing addresses are checked to still be there); any container, network or volume it did not create; the Docker
 socket (never mounted).
@@ -79,7 +79,7 @@ socket (never mounted).
 2. Tailscale up on the Lenovo (`tailscale ip -4` prints a 100.x address).
 3. Pick the **one test device** and find its Tailscale address (Tailscale app, or `tailscale ip -4` on a computer). It
    is the only device AdGuard will answer.
-4. Read `dns-seed.yaml`, `compose.yml`, `ingress.nft.in` and `tailnet-grants.example.hujson`.
+4. Read `dns-seed.yaml`, `compose.yml`, `validate.sh` and `tailnet-grants.example.hujson`.
 
 ## Install (owner, once)
 
@@ -98,12 +98,14 @@ The full session with the expected output of every step is [INTEGRATION-CHECKLIS
    file and fallbacks, limits AdGuard to answering that one device (plus its own loopback), keeps a copy of the config
    it replaced (`conf/AdGuardHome.yaml.before-seed-<time>` in the volume), reads every key back and only then swaps the
    file in, starts AdGuard again and re-runs every check. If writing fails, the old settings stay and AdGuard is started
-   again. Everything is still on loopback here, so the gap between the wizard and this step is private.
-5. **Ingress filter** (below) and **tailnet access rules** (below), both applied by you. Then
-   `sudo deploy/homelab/adguard/install.sh` again: with the reviewed config, direct routing off and the filter loaded,
-   DNS moves to the Tailscale address.
-6. Point the one device at it, then `sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --check-clients`
-   ("Client addresses" below).
+   again, but only through the shared validator. Everything is still on loopback here, so the gap between the wizard and this
+   step is private.
+5. **Tailnet access rules** (below): apply the grant, then prove from an unauthorised device that port 53 times out. Then
+   `sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --confirm-grant` records that you did.
+6. `sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --check-clients` publishes DNS on the
+   Tailscale address for this check only, asks you to look up a random name from the test device, finds that exact query in
+   AdGuard's query log and confirms it came from the device's own address ("Client addresses"). Only then does DNS stay on
+   the Tailscale address. Point the device at it ("Point one device at it").
 7. Optional: `sudo deploy/homelab/adguard/install.sh --serve` publishes the admin page to your tailnet at
    `https://<lenovo>:4443` (refused until the account exists). Limit port 4443 to your own devices.
 8. Install the unit ("Start at boot") so it comes back after a restart.
@@ -113,10 +115,12 @@ What `install.sh` does and refuses, in order:
 1. refuses without `sudo`, on Docker older than 28, without a Tailscale address, if the user id is an account here, if
    another run holds the lock, if a container or network of the same name is not its own (no `homelab.owner` label), if
    something other than systemd-resolved's stub already listens on port 53, or anything on 3000;
-2. **before anything starts**, reads AdGuard's config through a read-only helper: a config with **no admin user** (an
-   admin page with no login), one it cannot read, or one whose ports are not 3000 and 5353 is refused, and a container
+2. **before anything starts**, reads AdGuard's config through a read-only helper and parses it with `config-check.py`: a
+   config with **no admin user** (an admin page with no login), one it cannot read or fully understand, or one whose ports
+   are not 3000 and 5353 is refused, and a container
    already running with it is stopped (and checked to have stopped). Only a genuinely fresh first run (no config) may
-   start without an account, and only while nothing in Tailscale Serve proxies to `127.0.0.1:3000`;
+   start without an account, and only if Tailscale Serve's setup was read and parsed and explicitly shows nothing proxying to
+   `127.0.0.1:3000` (an unreadable answer is a refusal);
 3. starts the pinned image, pulling it only if missing, with each of TCP 53, UDP 53 and TCP 3000 probed on its own (a
    failed probe stops the run; it is never read as "nothing listening");
 4. checks Docker's published ports are exactly `127.0.0.1:3000` and `<bind>:53` (TCP and UDP, onto 5353) and takes
@@ -130,71 +134,114 @@ What `install.sh` does and refuses, in order:
 It is safe to run again. If a check fails on a first install it removes only the container and network **it created**
 (by id; never the data volume, never a project-wide `down`). An interrupt (Ctrl-C, a dropped SSH session) runs the same
 cleanup, and every state it can leave is private: the admin page and DNS are on loopback until every check has passed.
+Cleanup acts only on ids it recorded: a container this run started or replaced is stopped (and checked) after a failure,
+and a container it stopped to change the settings is started again only if the shared validator passes.
 
-## Ingress filter (owner applies; `install.sh` never touches the firewall)
+## Design notes
 
-Docker documents that a port published to one host address can still be reached through another interface by a host that
-routes to that address, when IP forwarding is on. So a bind address is not a firewall. `ingress.nft.in` is a reviewed
-table that drops everything for port 53 of the Lenovo's Tailscale address except the one test device arriving on
-`tailscale0`, plus anything forwarded to the container's published ports from elsewhere.
+No custom firewall. An earlier draft shipped an nftables ingress table, `--print-ingress`, `--check-ingress` and a waiver
+variable. They were dropped: the check was a substring match, the rules could drop reply traffic, and a rule set written
+without a Lenovo to test on is a risk of its own. What stands instead:
 
-1. `sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --print-ingress > /tmp/adguard-ingress.nft`
-2. Read it. Check it with `sudo nft -c -f /tmp/adguard-ingress.nft` (checks syntax, loads nothing).
-3. Load it: `sudo nft -f /tmp/adguard-ingress.nft`. Check: `sudo deploy/homelab/adguard/install.sh --check-ingress`.
-4. It does not survive a reboot unless you also include it in your firewall's own configuration (for example
-   `/etc/nftables.conf`); loading it by hand is enough for the test, and `install.sh` keeps DNS on loopback after a
-   reboot until it is loaded again.
-5. Remove it: `sudo nft delete table inet homelab_adguard`.
+1. **Your Tailscale grant** (first lock). Only the test device may reach the Lenovo on port 53 (TCP and UDP).
+   `tailnet-grants.example.hujson`. This is the outer boundary, and only you can apply it. `--confirm-grant` records that you
+   did; the script cannot see your policy, so the record is your statement, and the checklist makes you prove it first.
+2. **AdGuard's `allowed_clients`** (second lock, independent): exactly one tailnet device plus its own loopback, no
+   subnets, no duplicates. Checked by the typed reader on the real config at every start.
+3. **Docker's direct-routing protection** (third layer). A bind address is not a firewall: with IP forwarding on, a port
+   published to one host address can be reached by a host that routes to it, unless Docker's direct-routing protection is
+   on (Engine 28 and later: it is, by default). The validator resolves the *running* daemon's real settings (the process
+   arguments, `--config-file` if given, else `/etc/docker/daemon.json`, and the network's options) and **fails closed**: no
+   daemon process found, an unreadable settings file, a failed network listing or inspection, `--allow-direct-routing`,
+   `allow-direct-routing: true`, `trusted_host_interfaces` or an unprotected gateway mode all refuse.
 
-`ingress.nft.in` is **NOT RUN**: the rules were written without a Lenovo to test on. The checklist proves them with TCP and
-UDP lookups from the test device (answered), another tailnet device (refused) and the home network (refused).
-Without the filter DNS stays on loopback; to go without it, at your own risk, set
-`HOMELAB_ADGUARD_NO_INGRESS_FILTER=yes-the-owner-accepts-this` (the run then prints a warning).
+**One validator** (`validate.sh`), used by `install.sh`, `--serve`, the rollback after a failed `--apply-seed`, `boot.sh` and
+the unit. It decides whether the container may start as it is, and fails closed. It checks: the exact saved port bindings
+equal loopback, or equal exactly the current Tailscale address; the typed config is the reviewed one; direct routing is
+protected; the restart policy is `no`; and, for a Tailscale binding, your confirmed grant and valid, unexpired client-source
+evidence for the current container, volume, device and address. Anything else leaves DNS on loopback or the container
+stopped. There is no waiver. `sudo deploy/homelab/adguard/install.sh --validate` runs it read-only.
 
-Docker's direct routing must also be off. `install.sh` refuses to run if `/etc/docker/daemon.json` sets
-`allow-direct-routing` true, if `dockerd` runs with `--allow-direct-routing`, or if the network has options that enable it.
-There is no bypass for this one.
+**Config reader.** `config-check.py` (Python 3 standard library only, run with `python3 -I`) parses AdGuard's YAML properly
+enough to be exact: quoted keys, `[]`, quoted and empty values, a duplicate key anywhere is an error, and flow style, anchors,
+aliases, tags, block scalars and tabs are refused rather than guessed at. It checks encrypted upstreams only, no
+`upstream_dns_file`, no `fallback_dns`, plain IPv4 bootstrap, `allowed_clients`, and **rejects any persistent client with its
+own `upstreams`** (a per-client override would bypass the reviewed list). The same reader is used to read the seed back.
+Risk: a real AdGuard config may contain a construct the strict reader refuses; it then fails closed and says why (the
+checklist finds out on the Lenovo).
+
+**Client source** is a correlated probe, not a log scan. `--check-clients` makes a random name
+(`<12 hex>.adguard-check.invalid`), publishes DNS on the Tailscale address for the check only, asks you to look it up from the
+test device, and finds that exact query among complete records in AdGuard's query log (a partial line is ignored). It passes
+only if every record for that name came from the device's own address. It then writes evidence bound to the container id,
+volume, device, Tailscale address and nonce, valid for 7 days. A failed or inconclusive check puts DNS back on loopback and
+removes the evidence. After the 7 days (or if the container is recreated, the volume or device changes) the evidence no longer
+matches: `boot.sh` leaves a Tailscale-bound container stopped, and `install.sh` puts DNS back on loopback, until you repeat
+`--check-clients`. The probe runs while DNS is on loopback by that temporary Tailscale publication, restricted by
+`allowed_clients` to the single device, and only after `--confirm-grant`.
+
+**Serve.** `--serve` is refused unless the shared gate passes. Tailscale's command can change a whole HTTPS port but not one
+exact handler with a precondition, so nothing is ever rolled back by port: if the result is not what was expected (Funnel on,
+the setup is not before-plus-exactly-the-new-address, publishing failed), the entry is left in place, the conflict is
+reported and the script stops. The saved copy of the earlier setup is in `/var/backups/homelab-adguard/`.
+
+**Boot.** `boot.sh` runs through `/bin/bash`, has mode 100755, takes the same lock as `install.sh`, and starts or stops the
+container by its verified id and ownership label.
+
+## Docker's direct routing
+
+(see Design notes, third layer). There is no bypass for it.
 
 ## Tailnet access rules (owner applies)
 
-The first of two independent locks (the second is AdGuard's own `allowed_clients`): `tailnet-grants.example.hujson` is a
+The first of the independent controls (the second is AdGuard's own `allowed_clients`): `tailnet-grants.example.hujson` is a
 grant that lets the one test device reach the Lenovo on TCP and UDP 53 and nothing else, with tests. Back up the current
 policy first; a grant only adds access, so if the policy still allows everything it changes nothing until you narrow it.
 Nothing applies it for you.
+
+**Prove it before DNS is published.** With nothing listening on the Tailscale address yet, a device the grant does NOT allow
+sees a **timeout** on port 53 (Tailscale drops it), while an allowed device sees **connection refused** (the Lenovo answers,
+nothing is there). From an unauthorised tailnet device, run `nslookup example.com <TS>` (or `nc -vz <TS> 53`): a timeout proves
+the grant blocks; "refused" means it does not. Fix the policy until it times out, then run `--confirm-grant`.
 
 ## Client addresses: does AdGuard see the device's own address?
 
 `allowed_clients` only works if AdGuard sees the device's real Tailscale address. Docker can rewrite a client's address
 on the way into a container (a userland proxy, or masquerading), after which every client looks like the bridge gateway.
 Then the allowlist refuses the device, or someone is tempted to allow the gateway or a whole subnet, which would let
-everything through. **Never do that.** `--check-clients` reads AdGuard's query log (`work/data/querylog.json`, written to
-disk about once a minute) after the device has made some lookups:
+everything through. **Never do that.** The check is a correlated probe ("Design notes"):
 
-- **OK** (exit 0): queries from the device's own 100.x address and no other client. Writes `client-source-ok`.
-- **NOT OK** (exit 1): any other address in the log. Writes `/etc/homelab-adguard/client-source-bad`, and from then on
-  `install.sh` keeps DNS on loopback.
-- **NOT YET** (exit 2): nothing from the device logged yet; look up some names, wait two minutes, run it again.
+1. `sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --check-clients` (after `--confirm-grant`).
+2. It prints a name such as `<nonce>.adguard-check.invalid` and the command to run on the test device:
+   `nslookup <nonce>.adguard-check.invalid <TS>`. (The name does not exist; AdGuard logs the query either way.)
+3. It waits (up to 5 minutes; `HOMELAB_ADGUARD_PROBE_WAIT`), reading the query log (`work/data/querylog.json`, written to
+   disk about once a minute). If the query is not there yet it stops AdGuard for a moment so the log reaches the disk, and
+   reads once more.
+   - **OK** (exit 0): the query came from the device's own 100.x address and from no other. Evidence is stored.
+   - **NOT OK** (exit 1): that query was logged from another address. DNS goes back on loopback, no evidence is kept.
+   - **NOT YET** (exit 1): the name was not found, so nothing is proven; DNS goes back on loopback. Try again.
 
 If NOT OK, the fix that keeps the restrictions: turn off Docker's userland proxy (`"userland-proxy": false` in
 `/etc/docker/daemon.json`, then restart Docker; this is a global Docker setting that affects every container, so it is
 yours to decide, and `install.sh` never edits it), after which Docker's own NAT rules preserve the source address for
 traffic arriving on `tailscale0`. If that is not acceptable, the alternative is host networking for this one container
 with AdGuard bound to the Tailscale address on a high port and port 53 redirected to it by a rule you review; that
-needs a changed `compose.yml` and a reviewed change to the port checks. Remove `client-source-bad` after the fix, then
-check again. Which fix works has **not** been verified here: it depends on the real Docker 29 on the Lenovo.
+needs a changed `compose.yml` and a reviewed change to the port checks. Then run `--check-clients` again. Which fix works
+has **not** been verified here: it depends on the real Docker 29 on the Lenovo.
 
 ## Start at boot (owner installs the unit)
 
 The container's restart policy is `no`, so Docker never starts it before Tailscale has its address. `boot.sh` waits (up to
 five minutes) until Docker answers and `tailscale ip -4` returns the address recorded in `/etc/homelab-adguard/ts-ip`,
-then starts the existing container; it creates and changes nothing. It does not touch Docker's start-up. To install:
+then runs the shared validator and starts the existing container by id only if it passes (otherwise it stays stopped and
+says why); it creates and changes nothing. It does not touch Docker's start-up. To install:
 
 1. Edit the `ExecStart=` path in `homelab-adguard.service` to where the repository is.
 2. `sudo cp deploy/homelab/adguard/homelab-adguard.service /etc/systemd/system/` then `sudo systemctl daemon-reload`.
 3. `sudo systemctl enable --now homelab-adguard.service` (starts now if it is not running).
 4. Check: `systemctl status homelab-adguard.service`, `sudo docker ps`.
 
-After `--stop`, the unit would start it again at the next boot; `sudo systemctl disable homelab-adguard.service` to stop
+The unit runs `boot.sh` through `/bin/bash` and stops through `boot.sh --stop`. After `--stop`, the unit would start it again at the next boot; `sudo systemctl disable homelab-adguard.service` to stop
 that. If Tailscale never comes up, the unit gives up and AdGuard stays stopped: the test device then has no DNS (see
 "Put the test device back").
 
@@ -243,8 +290,7 @@ start adguard-adguard-1`) on the Lenovo to bring AdGuard back.
 Running `install.sh` again starts it with the same data. Removing the data is a separate, deliberate step, not offered
 here. To take it away entirely later (after putting the device back): `--stop`, disable the unit, then you may remove the
 container, network and volume by hand once you are sure; nothing else depends on them. Remove its Serve address with
-`sudo tailscale serve --https=4443 off`, the firewall table with `sudo nft delete table inet homelab_adguard`, and the
-grant from the tailnet policy.
+`sudo tailscale serve --https=4443 off`, and the grant from the tailnet policy.
 
 ### Back up
 
@@ -277,8 +323,8 @@ rehearsal volume by hand later (`sudo docker volume rm adguard_adguard-rehearsal
 ## If a Serve address goes missing
 
 `--serve` reads Tailscale Serve's setup as JSON, changes only the one address it publishes, and stops and names anything
-that was there before and is gone afterwards. It withdraws only what it just published, and only if that is still exactly
-what it published. It does not try to repair Tailscale itself. To put things back:
+that was there before and is gone afterwards. It does **not** undo anything by port: if the result is not what it expected, the
+entry is left in place and reported. It does not try to repair Tailscale itself. To put things back:
 
 1. Look at what was there: `sudo cat /var/backups/homelab-adguard/tailscale-serve-before-<time>.json`, and what is there
    now: `tailscale serve status`.
@@ -296,13 +342,18 @@ folder changes the router or DHCP. A note on a Tailscale exit node, a separate t
 
 - Not run anywhere yet. Stand-in tests cover the script's decisions; they cannot prove the real kernel's, Docker's or
   AdGuard's behaviour: that the image's binary starts with every capability dropped (see "Why port 5353 inside" and the
-  fallback), that the host's port 53 is bound to the address stated only, that `ingress.nft.in` blocks what it says,
+  fallback), that the host's port 53 is bound to the address stated only, that your Tailscale grant blocks other devices,
   that AdGuard sees the device's real address, and that a real lookup is answered. The checklist finds out.
-- The config patch relies on AdGuard's config having a top-level `dns:` section with the keys `upstream_dns`,
+- `config-check.py` is a strict reader written for AdGuard's block-style config; a real config using a construct it refuses
+  (flow style, anchors) is refused, not guessed at. Not confirmed against a real AdGuard config.
+- The seed patch (`seed-patch.awk`) relies on AdGuard's config having a top-level `dns:` section with the keys `upstream_dns`,
   `bootstrap_dns`, `upstream_dns_file`, `fallback_dns`, `allowed_clients` and `port`, as in AdGuard's source. It is tested on
   a labelled fixture, not a file written by a real AdGuard. If the section is not a plain block it refuses and changes nothing.
-- The query-log check assumes `work/data/querylog.json` with an `"IP"` field per line, as in AdGuard's source; not
-  confirmed against a real one.
+- The client-source probe assumes `work/data/querylog.json`, one JSON object per line with `"IP"` and `"QH"` fields, as in
+  AdGuard's source; not confirmed against a real one.
+- Your grant confirmation is your statement; the script cannot read the tailnet policy.
+- The firewall is not touched and there is no custom ingress filter by design ("Design notes"); the grant, `allowed_clients`
+  and Docker's direct-routing protection are the controls.
 - DNS over HTTPS and TLS hide lookups from the home network and the ISP; the resolver (Quad9, Cloudflare) still sees
   them. The bootstrap addresses are plain DNS but are used only to find those two resolvers' own addresses.
 - The admin-account check reads AdGuard's own config file (a `users` entry). AdGuard's wizard writes it only when you
