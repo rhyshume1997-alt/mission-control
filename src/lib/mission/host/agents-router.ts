@@ -31,6 +31,7 @@ import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
 import { createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
 import { capabilityRegistry } from "../agents/capabilities.ts";
+import { active as activeState } from "../agents/task-state.ts";
 import { estimateReservation, stepRole, type StepRole } from "../agents/reservation.ts";
 import { AgentsError, agentLimits, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
@@ -567,6 +568,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         groups: wf.groups(),
         profiles: Object.fromEntries(store.agents().map((a) => { const p = wf.profile(a.id); return [a.id, { ...p, scheduleText: describeSchedule(p.profile.schedule) }]; })),
         usage: wf.usage(),
+        /** Per agent: how many delegated desktop-worker steps may run at once (1 unless the owner raised it to 2). */
+        parallel: Object.fromEntries(store.agents().map((a) => [a.id, store.workerSteps(a.id)])),
         proposedMemories: wf.proposedCount(),
         cloud: { live: cloudOpen(), capBudget: cloudCapBudget, presets: cloudPresets(), keys: Object.fromEntries(providersNow().filter((p) => isCloudRoute(p.id)).map((p) => [p.id, keyPresent(p.id)])) },
         lease: lease?.holders() ?? [],
@@ -669,6 +672,12 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (group && m === "DELETE") { wf.deleteGroup(user, group[1]!); return json({ ok: true }); }
       const status = /^agents\/([a-z0-9-]{3,40})\/status$/.exec(route);
       if (status && m === "PUT") { store.setAgentStatus(user, status[1]!, z.enum(["active", "paused", "retired"]).parse(body.status)); return json({ ok: true }); }
+      const parallel = /^agents\/([a-z0-9][a-z0-9-]{2,39})\/parallel$/.exec(route);
+      if (parallel && m === "PUT") {
+        const { workerSteps } = z.strictObject({ workerSteps: z.number().int().min(1).max(agentLimits.runningTotal) }).parse(body);
+        store.setWorkerSteps(user, parallel[1]!, workerSteps);
+        return json({ ok: true, workerSteps: store.workerSteps(parallel[1]!) });
+      }
       if (route === "budgets" && m === "PUT") {
         const parsed = z.strictObject({ id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,39}$/), dimension: z.enum(dimensions), limit: z.number().int().min(0) }).parse(body);
         store.setBudget(user, parsed.id, parsed.dimension, parsed.limit);
@@ -1012,13 +1021,28 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     /** True while the global stop is engaged. */
     stopped: () => store.stopped(),
-    /** Cancels whichever step of a delegated chain is running now. */
+    /**
+     * Cancels whichever step of a delegated chain is in hand: running, queued, blocked (for example on its budget) or
+     * waiting for an approval. A blocked step left behind could otherwise be returned to the queue later and run for a
+     * chain the owner had stopped.
+     */
     cancelChain(user: SessionUser, rootTaskId: string) {
       const review = reviews.forTask(rootTaskId);
       const current = review && review.rootTaskId === rootTaskId ? review.currentTaskId : rootTaskId;
       const t = store.task(current);
-      if (t && (t.state === "queued" || t.state === "running")) { store.cancel(user, current); abortTask(current); }
+      if (t && activeState(t.state)) { store.cancel(user, current); abortTask(current); }
       reviews.reconcile((id) => store.task(id)?.state ?? null);
+    },
+    /** How many delegated desktop-worker steps this agent may run at once (the owner's setting, 1 or 2). */
+    workerSteps: (agentId: string) => store.workerSteps(agentId),
+    /** Succeeded, non-fixture runs per desktop-worker tool on this host: the evidence a plan proposal cites. */
+    measured(): Record<string, number> {
+      const out: Record<string, number> = {};
+      for (const r of store.runs()) {
+        const tool = executorOf(r.providerId);
+        if (tool !== null && r.outcome === "succeeded" && r.locality !== "fixture") out[tool] = (out[tool] ?? 0) + 1;
+      }
+      return out;
     },
     /** The owner's note for the next step of a running delegated chain. */
     noteChain(user: SessionUser, rootTaskId: string, text: string) {

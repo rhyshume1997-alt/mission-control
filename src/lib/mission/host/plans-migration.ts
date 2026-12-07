@@ -1,0 +1,62 @@
+/**
+ * Agent plans and per-agent parallel steps. Both migrations only add tables; nothing existing changes. Kept free of
+ * imports so db.ts can load it.
+ */
+
+/**
+ * How many delegated desktop-worker steps one agent may have running at once (1 or 2). An agent with no row keeps the
+ * old rule of one at a time. Conversations and in-process runs are always one at a time per agent, whatever this says.
+ */
+export const agentParallelMigration = {
+  name: "0025_agent_parallel.sql",
+  sql: `
+create table agent_parallel (
+  agent_id text primary key references agents(id),
+  worker_steps integer not null check (worker_steps between 1 and 2),
+  updated_at integer not null,
+  updated_by text not null
+) strict;
+`,
+};
+
+/**
+ * A plan Ozo proposes for a chat: which agents take each part of the owner's request, in what order, and how many run
+ * at once. Nothing runs until the owner approves the exact plan (its digest). Each approved step becomes an ordinary
+ * delegated execution with an independent reviewer.
+ */
+export const planMigration = {
+  name: "0026_workspace_plans.sql",
+  sql: `
+create table ws_plans (
+  id text primary key,
+  owner text not null references users(id),
+  chat_id text not null references ws_chats(id) on delete cascade,
+  objective text not null,
+  state text not null check (state in ('proposed','running','finished','cancelled','discarded')),
+  max_parallel integer not null check (max_parallel between 1 and 2),
+  digest text not null,
+  notes text not null,
+  approved_by text,
+  approved_at integer,
+  created_at integer not null,
+  updated_at integer not null
+) strict;
+create index ws_plans_chat on ws_plans (owner, chat_id, created_at desc);
+create index ws_plans_state on ws_plans (state);
+create table ws_plan_steps (
+  plan_id text not null references ws_plans(id) on delete cascade,
+  idx integer not null check (idx between 0 and 3),
+  objective text not null,
+  author text not null,
+  reviewer text not null,
+  profile text not null check (profile in ('read_only','research','develop')),
+  repo text,
+  after text not null,
+  reasons text not null,
+  state text not null check (state in ('waiting','running','done','skipped','stopped')),
+  execution_id text,
+  outcome text not null default '',
+  primary key (plan_id, idx)
+) strict;
+`,
+};

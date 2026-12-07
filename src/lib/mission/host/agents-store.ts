@@ -161,6 +161,17 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     } else event(t.id, "retries_exhausted", decision.reason);
   }
 
+  /** The owner's setting for how many delegated desktop-worker steps one agent may run at once. No row means one. */
+  const workerSteps = (agentId: string) => {
+    const n = Number(db.prepare("select worker_steps from agent_parallel where agent_id=?").get(agentId)?.worker_steps ?? 1);
+    return Math.min(Math.max(1, Number.isInteger(n) ? n : 1), agentLimits.runningTotal);
+  };
+  /**
+   * The per-agent running cap for a task. Delegated desktop-worker steps (not conversations) may use the agent's parallel
+   * setting; everything else stays one at a time per agent. The total cap, budgets and the worker's own admission still apply.
+   */
+  const perAgentCap = (t: TaskRow) => (t.route.providerId.startsWith("worker-") && !("conversation" in t.params) ? workerSteps(t.agentId) : agentLimits.runningPerAgent);
+
   return {
     transaction: tx,
     gates,
@@ -214,6 +225,15 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       if (row.status === "retired") fail(409, "retired");
       db.prepare("update agents set status=? where id=?").run(status, id);
       writeAudit(db, user.email, "Agent status changed", `${id} ${status}`);
+    },
+    workerSteps,
+    /** The owner allows one agent's delegated desktop-worker steps to run one or two at a time. Audited. */
+    setWorkerSteps(user: SessionUser, id: string, steps: number) {
+      if (!Number.isInteger(steps) || steps < 1 || steps > agentLimits.runningTotal) fail(400, "invalid");
+      const row = db.prepare("select status from agents where id=?").get(id) ?? fail(404, "not_found");
+      if (row.status === "retired") fail(409, "retired");
+      db.prepare("insert into agent_parallel values (?,?,?,?) on conflict(agent_id) do update set worker_steps=excluded.worker_steps, updated_at=excluded.updated_at, updated_by=excluded.updated_by").run(id, steps, clock(), user.email);
+      writeAudit(db, user.email, "Agent parallel steps set", `${id} ${steps}`);
     },
 
     budgets: () => db.prepare("select * from agent_budgets order by id, dimension").all().map((r) => ({ id: String(r.id), dimension: String(r.dimension) as Dimension, limit: Number(r.limit_amount), reserved: Number(r.reserved), spent: Number(r.spent), remaining: Number(r.limit_amount) - Number(r.reserved) - Number(r.spent) })),
@@ -298,7 +318,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
            order by t.priority desc, t.run_after, t.created_at, t.id limit 50`,
         ).all(now).map(toTask);
         for (const t of candidates) {
-          if (running.some((r) => r.agent_id === t.agentId && Number(r.n) >= agentLimits.runningPerAgent)) continue;
+          if (running.some((r) => r.agent_id === t.agentId && Number(r.n) >= perAgentCap(t))) continue;
           const deps = t.dependsOn.map((d) => task(d)?.state);
           if (deps.some((s) => s === "cancelled")) { setState(t, "blocked", "A dependency was cancelled."); continue; }
           if (!deps.every((s) => s === "succeeded")) continue;
