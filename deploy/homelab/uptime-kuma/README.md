@@ -50,7 +50,7 @@ port, or touches DNS, the firewall, or any other container, network or volume.
 | Ollama on the desktop | TCP port | the desktop's tailnet name, port 11434 (only if it listens on the tailnet) | 60 s |
 | Tailnet name for Mission Control | HTTP(s) | `https://homelab.tail2152e0.ts.net/api/v1/health` | 5 min |
 
-Add Jellyfin and n8n when they are installed. Notifications are optional; none is set up by default, so nothing is sent
+Add Jellyfin and n8n when they are installed. Umami, SearXNG and Stirling PDF each have their monitor written out in their own README ("Uptime Kuma monitor"): `http://127.0.0.1:3100/api/heartbeat` (keyword `"ok":true`), `http://127.0.0.1:8888/healthz` (keyword `OK`) and `http://127.0.0.1:8081/api/v1/info/status` (keyword `UP`). Notifications are optional; none is set up by default, so nothing is sent
 anywhere.
 
 ## How Sys will read it (next step, not built yet)
