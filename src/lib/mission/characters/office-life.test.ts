@@ -10,6 +10,7 @@ import { idlePoses, isoPose, noIncidentCheck, noteIncident, poseLabel, sysIncide
 import { buildRegistry, clipMethod, coverage, hasClip, isDirectional, parseClipName, registryRows } from "./clip-registry.ts";
 import { nextMotion, parsePackManifest, type MotionInput, type PackClip } from "./pack-v02.ts";
 import { rendererFor } from "./office-view.ts";
+import { projection, roomToFloor } from "./office-iso.ts";
 
 const status = (id: CharacterId, over: Partial<CharacterStatus> = {}): CharacterStatus => ({
   id, presence: "available", state: "idle", reason: "test", place: "station", taskId: null, partner: null, oneShot: null, counts: { running: 0, waiting: 0, queued: 0 }, ...over,
@@ -166,9 +167,43 @@ it("real collaboration: the reviewer walks to the author and they face each othe
   assert.ok(d >= 1 && d <= 3, `the reviewer stands beside the author (${d} cells)`);
   assert.deepEqual(reviewer.face, authorSeat);
   assert.deepEqual(author.face, reviewer.point);
+  // Neither hides the other, for every pair: in the isometric office they stand side by side on screen.
+  for (const au of characterIds) for (const rv of characterIds) {
+    if (au === rv) continue;
+    const pair = everyone({
+      [au]: { presence: "live", place: "collab", state: "wait", partner: rv, taskId: "root" },
+      [rv]: { presence: "live", place: "collab", state: "review", partner: au, taskId: "t2" },
+    });
+    const at = positionFor(pair.find((s) => s.id === au)!, pair);
+    assertSideBySide(at, homeFor(blocked, pair.find((s) => s.id === rv)!, pair).point, `${rv} reviewing ${au}`);
+  }
   // A partner the other does not name back is not a collaboration.
   const one = everyone({ chatgpt: { presence: "live", place: "collab", state: "review", partner: "claude", taskId: "t2" } });
   assert.equal(homeFor(blocked, one.find((s) => s.id === "chatgpt")!, one).face, null);
+});
+
+/** Two characters facing each other stand side by side on screen in the isometric office, neither hiding the other. */
+function assertSideBySide(a0: { x: number; y: number }, b0: { x: number; y: number }, what: string) {
+  const p = projection(1920, 1080);
+  const a = p.toScreen(roomToFloor(a0)), b = p.toScreen(roomToFloor(b0));
+  assert.ok(Math.abs(a.x - b.x) >= 0.55 * p.tile, `${what}: side by side on screen (${Math.round(Math.abs(a.x - b.x))} px apart)`);
+  assert.ok(Math.abs(a.y - b.y) <= 0.15 * p.tile, `${what}: not in front of or behind (${Math.round(Math.abs(a.y - b.y))} px)`);
+}
+
+it("a visitor stands to one side of the colleague visited, never hiding them", () => {
+  const st = everyone();
+  let seen = 0;
+  for (let n = 0; n < 6; n++) {
+    const world = createWorld(st, seeded(40 + n));
+    run(world, st, 600, seeded(140 + n), (w) => {
+      for (const a of w.agents) {
+        if (a.idle?.kind !== "visit" || !a.idle.face) continue;
+        seen++;
+        assertSideBySide(a.idle.face, a.idle.spot, `${a.id} visiting ${a.idle.visiting}`);
+      }
+    });
+  }
+  assert.ok(seen > 0, "no visit in an hour of simulated idle life");
 });
 
 it("visits only idle colleagues settled at their own desks, never anyone working; the tag says Idle", () => {

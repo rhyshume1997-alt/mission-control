@@ -1,4 +1,4 @@
-import { GRID, cellOf, centreOf, pieceCells, propCells, type Cell } from "./office-sim.ts";
+import { GRID, ROOM_PER_TILE, cellOf, centreOf, pieceCells, propCells, type Cell } from "./office-sim.ts";
 import { pieces, type Piece, type PieceId, type Prop } from "./office-layout.ts";
 
 /**
@@ -16,9 +16,9 @@ import { pieces, type Piece, type PieceId, type Prop } from "./office-layout.ts"
  *
  * Pure: no browser code, so it is unit tested directly.
  */
-export const FLOOR = { across: 16, deep: (100 - GRID.top) / 10 } as const;
+export const FLOOR = { across: 100 / ROOM_PER_TILE.x, deep: (100 - GRID.top) / ROOM_PER_TILE.y } as const;
 /** Room percentage per tile, down the room (the floor is 70% of the room's height and 7 tiles deep). */
-const ROOM_Y_PER_TILE = 10;
+const ROOM_Y_PER_TILE = ROOM_PER_TILE.y;
 
 export type FloorPoint = { u: number; v: number };
 export type ScreenPoint = { x: number; y: number };

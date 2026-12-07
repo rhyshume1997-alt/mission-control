@@ -226,10 +226,36 @@ function besideCell(blocked: Uint8Array, cell: Cell, taken: Set<number>, from = 
   return null;
 }
 
+/** Room percentage per isometric floor tile (across, down): the isometric office's own scale (`office-iso.ts`). */
+export const ROOM_PER_TILE = { x: 100 / 16, y: 10 } as const;
+
+/**
+ * A cell from which to stand and face someone at `cell` (a review partner, a colleague visited) without either hiding
+ * the other on screen. A neighbouring cell is too close: a character is nearly a tile wide in the isometric office, and
+ * one cell straight towards the viewer puts the visitor squarely in front. So this prefers a cell two or three cells
+ * away that sits to one side on screen in the isometric view (most screen-horizontal distance, least depth), which is
+ * also to one side in the flat office, and falls back to any free cell beside it.
+ */
+function faceToFaceCell(blocked: Uint8Array, cell: Cell, taken: Set<number>): Cell | null {
+  const u = 100 / GRID.cols / ROOM_PER_TILE.x, v = (100 - GRID.top) / GRID.rows / ROOM_PER_TILE.y; // tiles per cell
+  let best: { c: Cell; cost: number } | null = null;
+  for (let dr = -3; dr <= 3; dr++) for (let dc = -3; dc <= 3; dc++) {
+    const ring = Math.max(Math.abs(dr), Math.abs(dc));
+    if (ring < 2) continue;
+    const c = { c: cell.c + dc, r: cell.r + dr };
+    if (c.c < 0 || c.r < 0 || c.c >= GRID.cols || c.r >= GRID.rows || blocked[idx(c)] || taken.has(idx(c))) continue;
+    const side = Math.abs(dc * u - dr * v) / 2, depth = Math.abs(dc * u + dr * v) / 4; // isometric screen tiles
+    if (side < 0.55) continue;
+    const cost = depth * 4 + Math.abs(side - 0.75) + ring * 0.05;
+    if (!best || cost < best.cost) best = { c, cost };
+  }
+  return best?.c ?? besideCell(blocked, cell, taken);
+}
+
 /**
  * Where a status puts a character, and what it then faces. Real collaboration only: when two live statuses name each
- * other as partners at the table, the reviewer walks to stand beside the author, and each faces the other. Everything
- * else is `positionFor`.
+ * other as partners at the table, the reviewer walks to stand to one side of the author (`faceToFaceCell`), and each
+ * faces the other. Everything else is `positionFor`.
  */
 export function homeFor(blocked: Uint8Array, status: CharacterStatus, statuses: CharacterStatus[]): { point: Point; face: Point | null } {
   const base = positionFor(status, statuses);
@@ -240,7 +266,7 @@ export function homeFor(blocked: Uint8Array, status: CharacterStatus, statuses: 
   const author = reviewer === status ? partner : status;
   const authorAt = positionFor(author, statuses);
   const taken = new Set(statuses.filter((s) => s.id !== reviewer.id).map((s) => idx(cellOf(positionFor(s, statuses)))));
-  const beside = besideCell(blocked, cellOf(authorAt), taken);
+  const beside = faceToFaceCell(blocked, cellOf(authorAt), taken);
   const reviewerAt = beside ? centreOf(beside) : positionFor(reviewer, statuses);
   return reviewer === status ? { point: reviewerAt, face: authorAt } : { point: authorAt, face: reviewerAt };
 }
@@ -325,7 +351,7 @@ function planIdle(world: World, agent: Agent, statuses: CharacterStatus[], rng: 
       });
       const who = pick(idleHere);
       if (!who) return null;
-      const cell = besideCell(world.blocked, cellOf(who), taken);
+      const cell = faceToFaceCell(world.blocked, cellOf(who), taken);
       return cell ? { kind: "visit", linger: spread(lingerFor.visit, rng), spot: centreOf(cell), face: { x: who.x, y: who.y }, visiting: who.id } : null;
     },
     sofa: () => { const seat = pick(seats.rest.filter((s) => s.z !== undefined && free(s))); return seat ? { kind: "sofa", linger: spread(lingerFor.sofa, rng), spot: seat } : null; },
