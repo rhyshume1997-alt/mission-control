@@ -160,3 +160,22 @@ it("an old reading sent again is not current, whatever time it arrives", async (
     s.done();
   }
 });
+
+it("two Windows collectors' readings are never mixed: the view follows the newest one and names it", async () => {
+  const s = await setup();
+  try {
+    const first = await s.enrol("windows");
+    await first.post({ ...legacy, windowsSecurity: reading(s.clock.t) });
+    s.clock.t += 30_000;
+    const host = s.host.db.prepare("update collectors set name = ? where id = ?");
+    host.run("Gaming PC", first.id);
+    const issued = (await (await s.call("collectors", "POST", { name: "Laptop", platform: "windows", inventoryId: "laptop", intervalSec: 30 })).json()) as { token: string; id: string };
+    await s.host.handle(new Request("http://localhost/api/v1/telemetry", { method: "POST", headers: { authorization: `Bearer ${issued.token}`, "content-type": "application/json" }, body: JSON.stringify({ ...legacy, windowsSecurity: failed(s.clock.t, "PowerShell could not be run, or its answer was too large") }) }));
+    const view = (await s.office()).windowsSecurity;
+    assert.equal(view.device, "Laptop");
+    assert.equal(view.status, "unavailable");
+    assert.equal(view.lastSuccessfulAt, null, "the gaming PC's good reading is not credited to the laptop");
+  } finally {
+    s.done();
+  }
+});

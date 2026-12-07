@@ -10,7 +10,7 @@
 
 export const SECTION_STATES = ["ok", "needs_admin", "unavailable", "invalid"] as const;
 export type SectionState = (typeof SECTION_STATES)[number];
-export const ROW_STATES = ["counted", "partial", "needs_admin", "unavailable"] as const;
+export const ROW_STATES = ["counted", "partial", "disabled", "needs_admin", "unavailable"] as const;
 export type RowState = (typeof ROW_STATES)[number];
 export type LogKey = "system" | "defender" | "firewall" | "security";
 export type RunningMode = "active" | "passive" | "edr_block" | "not_running" | "other";
@@ -50,7 +50,7 @@ export type Products = { state: SectionState; antivirus: string[]; firewall: str
 export type FirewallProfile = { name: (typeof PROFILE_NAMES)[number]; enabled: boolean; inbound: Action; outbound: Action; active: boolean };
 export type Firewall = { state: SectionState; profiles: FirewallProfile[] };
 export type EventRow = { log: LogKey; id: number; state: RowState; count: number | null; capped: boolean };
-export type Tally = { counted: number; partial: number; needsAdmin: number; unavailable: number; seen: number };
+export type Tally = { counted: number; partial: number; disabled: number; needsAdmin: number; unavailable: number; seen: number };
 export type SecurityReading = {
   observedAt: number;
   intervalSec: number;
@@ -72,6 +72,14 @@ const COUNT_CAP = 1000;
 const NAME_MAX = 60;
 const MAX_PRODUCTS = 4;
 const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+/** Every reason collectors/windows_security.py and transport.py can send for a reading that is not ok. */
+const REASONS = [
+  /^PowerShell did not finish within \d{1,2} seconds$/,
+  /^PowerShell could not be run, or its answer was too large$/,
+  /^PowerShell answered in an unexpected shape$/,
+  /^the reading failed \([A-Za-z]{1,40}\)$/,
+  /^the reading did not fit in the telemetry request this time$/,
+];
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
@@ -161,9 +169,9 @@ function events(value: unknown): EventRow[] {
     const capped = bool(r.capped, `${what} capped flag`);
     const readable = state === "counted" || state === "partial";
     const n = r.count === null ? null : count(r.count, `${what} count`, COUNT_CAP);
-    // A row that was not read has no number. A number at the cap must say it is capped, and only then.
+    // A row that was not read has no number. A capped row sits at the cap; exactly 1,000 uncapped is a real count.
     if (readable !== (n !== null)) reject(readable ? `${what} was read but has no count` : `${what} was not read but has a count`);
-    if (capped !== (n === COUNT_CAP)) reject(`${what} capped flag does not match its count`);
+    if (capped && n !== COUNT_CAP) reject(`${what} capped flag does not match its count`);
     return { log: fixed.log, id: fixed.id, state, count: n, capped };
   });
 }
@@ -172,6 +180,7 @@ export function tally(rows: EventRow[]): Tally {
   return {
     counted: rows.filter((r) => r.state === "counted").length,
     partial: rows.filter((r) => r.state === "partial").length,
+    disabled: rows.filter((r) => r.state === "disabled").length,
     needsAdmin: rows.filter((r) => r.state === "needs_admin").length,
     unavailable: rows.filter((r) => r.state === "unavailable").length,
     seen: rows.reduce((sum, r) => sum + (r.count ?? 0), 0),
@@ -194,7 +203,8 @@ export function parseSecurityReading(input: unknown, receivedAt: number): { ok: 
     if (intervalSec < 60) reject("interval");
     if (r.windowHours !== 24) reject("event window");
     const state = oneOf(r.state, ["ok", "unavailable", "invalid"] as const, "source state");
-    const reason = r.reason === null ? null : typeof r.reason === "string" && r.reason.trim() && r.reason.length <= 200 && !CONTROL.test(r.reason) ? r.reason : reject("reason");
+    // Only the reasons the collector can write are accepted, so a collector's free text never reaches Sys's words.
+    const reason = r.reason === null ? null : typeof r.reason === "string" && REASONS.some((p) => p.test(r.reason as string)) ? r.reason : reject("reason");
     if (typeof r.truncated !== "boolean") reject("truncated flag");
     if (state !== "ok") {
       if (reason === null) reject("an unavailable source must say why");
@@ -204,8 +214,8 @@ export function parseSecurityReading(input: unknown, receivedAt: number): { ok: 
       ? { observedAt, intervalSec, windowHours: 24, state, reason, defender: defender(r.defender, observedAt), products: products(r.products), firewall: firewall(r.firewall), events: events(r.events), counts: tally([]), truncated: r.truncated as boolean }
       : { observedAt, intervalSec, windowHours: 24, state, reason, defender: null, products: null, firewall: null, events: [], counts: tally([]), truncated: r.truncated as boolean };
     value.counts = tally(value.events);
-    const reported = exactKeys(r.counts, ["counted", "partial", "needsAdmin", "unavailable", "seen"], "counts");
-    for (const k of ["counted", "partial", "needsAdmin", "unavailable", "seen"] as const) {
+    const reported = exactKeys(r.counts, ["counted", "partial", "disabled", "needsAdmin", "unavailable", "seen"], "counts");
+    for (const k of ["counted", "partial", "disabled", "needsAdmin", "unavailable", "seen"] as const) {
       if (count(reported[k], `${k} count`, SECURITY_EVENTS.length * COUNT_CAP) !== value.counts[k]) reject(`the ${k} count does not match the events listed`);
     }
     return { ok: true, value };
@@ -221,6 +231,8 @@ export const freshFor = (intervalSec: number) => Math.max(3 * 60_000, intervalSe
 /** What Sys shows. `status: "current"` means the reading is recent and valid, never that the PC is secure. */
 export type SysWindowsSecurityView = {
   source: "windows-security";
+  /** The collector's enrolled name, so a reading is never attributed to the wrong PC. */
+  device: string | null;
   status: "not_connected" | "unavailable" | "current";
   presence: "not_connected" | "disconnected" | "available";
   reason: string;
@@ -243,7 +255,14 @@ function findings(r: SecurityReading): { attention: string[]; notRead: string[] 
   const d = r.defender!;
   if (d.state !== "ok") notRead.push(`Defender status ${sectionWhy[d.state]}.`);
   else {
-    if (d.runningMode === "passive") attention.push("Defender is in passive mode, so its own real-time protection is off. Another antivirus is registered; Sys cannot read that product's status.");
+    if (d.runningMode === "passive") {
+      const others = r.products!.state === "ok" ? r.products!.antivirus.filter((n) => !/^(Windows|Microsoft) Defender/i.test(n)) : null;
+      attention.push(others === null
+        ? "Defender is in passive mode, so its own real-time protection is off. Whether another antivirus is registered could not be read."
+        : others.length
+          ? `Defender is in passive mode, so its own real-time protection is off. Also registered: ${others.join(", ")}; Sys cannot read that product's status.`
+          : "Defender is in passive mode, so its own real-time protection is off, and no other antivirus is registered.");
+    }
     else if (d.realTimeProtection !== true) attention.push(d.realTimeProtection === false ? "Defender real-time protection is off." : "Defender real-time protection state was not reported.");
     if (d.runningMode === "not_running" || d.runningMode === "other") attention.push(`Defender's running mode is ${d.runningMode === "other" ? "not one Sys recognises" : "not running"}.`);
     if (d.signaturesOutOfDate === true) attention.push("Defender says its signatures are out of date.");
@@ -265,6 +284,9 @@ function findings(r: SecurityReading): { attention: string[]; notRead: string[] 
     const label = SECURITY_EVENTS.find((e) => e.log === row.log && e.id === row.id)!.label;
     if (row.count) attention.push(`${label}: ${row.capped ? "at least " : ""}${row.count} in 24 h${row.state === "partial" ? " (the log does not reach back 24 h, so possibly more)" : ""}.`);
   }
+  const logName: Record<LogKey, string> = { system: "System", defender: "Defender", firewall: "Firewall", security: "Security" };
+  const off = [...new Set(r.events.filter((e) => e.state === "disabled").map((e) => e.log))];
+  for (const log of off) attention.push(`The ${logName[log]} event log is turned off, so its events are not being recorded.`);
   const admin = r.events.filter((e) => e.state === "needs_admin").length;
   const missing = r.events.filter((e) => e.state === "unavailable").length;
   const partial = r.events.filter((e) => e.state === "partial").length;
@@ -276,8 +298,8 @@ function findings(r: SecurityReading): { attention: string[]; notRead: string[] 
 }
 
 /** Sys's view from the newest reading and the newest successful one. Never "secure", whatever the figures say. */
-export function sysWindowsSecurity(latest: SecurityReading | null, lastOk: SecurityReading | null, now: number): SysWindowsSecurityView {
-  const base = { source: "windows-security" as const, lastReportAt: latest?.observedAt ?? null, lastSuccessfulAt: lastOk?.observedAt ?? null };
+export function sysWindowsSecurity(latest: SecurityReading | null, lastOk: SecurityReading | null, now: number, device: string | null = null): SysWindowsSecurityView {
+  const base = { source: "windows-security" as const, device, lastReportAt: latest?.observedAt ?? null, lastSuccessfulAt: lastOk?.observedAt ?? null };
   if (!latest) return { ...base, status: "not_connected", presence: "not_connected", reason: "The desktop's Windows security reading is not connected.", reading: null, attention: [], notRead: [] };
   const unavailable = (why: string): SysWindowsSecurityView => ({ ...base, status: "unavailable", presence: "disconnected", reason: `Desktop security reading unavailable: ${why}`, reading: null, attention: [], notRead: [] });
   if (now - latest.observedAt > freshFor(latest.intervalSec)) return unavailable("no recent reading from the desktop.");

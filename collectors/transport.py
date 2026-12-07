@@ -391,9 +391,10 @@ def attach_monitoring(config: dict, payload: dict, observe=None) -> None:
 class SecurityCycle:
     """Sys's Windows security reading, on its own slower cadence (intervalSec, default 300 s).
 
-    Optional, like monitoring: it is attached only on a cycle where a fresh reading was taken and the whole request
-    still fits REQUEST_BUDGET_BYTES, and whatever goes wrong, the legacy payload is still posted unchanged. The host
-    treats a missing reading as unavailable once it is older than twice the interval, never as secure.
+    The reading is taken after a cycle's telemetry has been posted and rides on the next request, so PowerShell (up to
+    12 seconds) never delays the core telemetry. It is attached only while the whole request still fits
+    REQUEST_BUDGET_BYTES, and whatever goes wrong, the legacy payload is still posted unchanged. The host treats a
+    missing reading as unavailable once it is older than twice the interval plus a minute, never as secure.
     """
 
     def __init__(self, config: dict, observe=None, clock=None):
@@ -401,13 +402,27 @@ class SecurityCycle:
         self.observe = observe
         self.clock = clock or time.monotonic
         self.next_due = self.clock()
+        self.pending = None
 
-    def attach(self, payload: dict) -> bool:
+    def read(self) -> None:
+        """Take a reading if one is due. Called after the post; never raises."""
         if not self.section or not self.observe or self.clock() < self.next_due:
-            return False
+            return
         self.next_due = self.clock() + self.section["intervalSec"]
         try:
-            payload["windowsSecurity"] = self.observe(self.section)
+            reading = self.observe(self.section)
+            self.pending = reading if isinstance(reading, dict) else None
+        except Exception as error:  # SystemExit and KeyboardInterrupt still propagate.
+            print(f"Windows security reading unavailable: {type(error).__name__}", file=sys.stderr)
+            self.pending = None
+
+    def attach(self, payload: dict) -> bool:
+        """Attach the waiting reading, once. Its observedAt stays the time it was actually read."""
+        reading, self.pending = self.pending, None
+        if reading is None:
+            return False
+        try:
+            payload["windowsSecurity"] = reading
             if _size(payload) > REQUEST_BUDGET_BYTES:
                 import windows_security
                 payload["windowsSecurity"] = windows_security.unavailable(
@@ -416,8 +431,8 @@ class SecurityCycle:
                     payload.pop("windowsSecurity", None)
                     return False
             return True
-        except Exception as error:  # SystemExit and KeyboardInterrupt still propagate.
-            print(f"Windows security reading unavailable: {type(error).__name__}", file=sys.stderr)
+        except Exception as error:
+            print(f"Windows security reading not attached: {type(error).__name__}", file=sys.stderr)
             payload.pop("windowsSecurity", None)
             return False
 
@@ -443,6 +458,7 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
                 return 1
         if once:
             return 0
+        security.read()  # after the post, so it never holds up core telemetry; sent with the next request
         # Legacy cadence is fixed. A slow cycle starts the next one immediately but never queues extras.
         next_start = max(next_start + config["intervalSec"], clock())
         sleep(max(0.0, next_start - clock()))

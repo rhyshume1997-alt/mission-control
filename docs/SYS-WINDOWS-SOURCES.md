@@ -20,7 +20,7 @@ An optional section of the Windows collector (`collectors/windows_security.py`),
 | Defender | `Get-MpComputerStatus` | real-time protection, running mode, antivirus and service enabled, tamper protection, signature date and out-of-date flag, last quick and full scan |
 | Registered products | `Get-CimInstance -Namespace root/SecurityCenter2` (`AntiVirusProduct`, `FirewallProduct`) | product names only (untrusted text, cleaned, at most 4 each). Their status code is undocumented, so it is not read |
 | Windows Firewall | `Get-NetFirewallProfile -PolicyStore ActiveStore`, `Get-NetFirewallSetting -PolicyStore ActiveStore` | for domain, private and public: on or off, default inbound and outbound action, and whether the profile is in use |
-| Event logs | `Get-WinEvent -LogName … -Oldest -MaxEvents 1`, then `Get-WinEvent -LogName … -FilterXPath …` | counts only, over the last 24 hours, capped at 1,000. Event text is never read |
+| Event logs | `Get-WinEvent -LogName … -Oldest -MaxEvents 1`, `Get-WinEvent -ListLog …` (is the log turned on), then `Get-WinEvent -LogName … -FilterXPath …` | counts only, over the last 24 hours, capped at 1,000. Event text is never read |
 
 The fixed event set (same order at both ends):
 
@@ -49,32 +49,44 @@ been made or tested.
 
 - Each section has its own state: `ok`, `needs_admin`, `unavailable` or `invalid`. A section that was not read carries
   no values, and Mission Control refuses one that does.
-- Each event row is `counted`, `partial` (the log does not reach back 24 hours, or is empty, so zero proves nothing),
-  `needs_admin` or `unavailable`. Only `counted` and `partial` rows carry a number.
+- Each event row is `counted`, `partial` (the log does not reach back 24 hours, is empty, or could not be confirmed as
+  turned on, so zero proves nothing), `disabled` (the log is turned off: old records remain but nothing new is written,
+  so a zero would be false; Sys flags it), `needs_admin` or `unavailable`. Only `counted` and `partial` rows carry a
+  number. A log dated in the future is not believed, and only its own rows become `unavailable`.
 - **Trap found on this desktop:** `Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625}` without admin does not
   fail with *access denied*; it says **NoMatchingEventsFound**, which a naive collector would report as zero failed
   sign-ins. The script never uses `-FilterHashtable`; it opens each log first and counts with `-FilterXPath`, both of
   which fail honestly. A test fails if `FilterHashtable` ever appears in the script.
+- **Second trap, found in review and verified:** Windows PowerShell 5.1 writes redirected output in the OEM code page,
+  not UTF-8, so one product name with a character such as ™ or é made the whole reading unreadable. The script now
+  escapes everything beyond ASCII as `\uXXXX` before printing, and formats dates with the invariant culture (on some
+  language settings `:` and the year change otherwise).
 - Sys never says "secure". The view lists measured things to look at, then what was not read, and ends with "This is
   what could be read, not a security verdict."
 
 ## Checks at both ends
 
 - Collector (`windows_security.py`): validates every field PowerShell returns (types, enums, UTC times, nothing in the
-  future, exactly three known firewall profiles), counts in code, caps counts at 1,000 and flags the cap, and keeps the
-  report within 4 KiB by dropping product names first (never event rows).
-- Transport (`transport.py` `SecurityCycle`): attaches a reading only on its own cadence and only while the whole
-  telemetry request stays under `REQUEST_BUDGET_BYTES` (30,000); otherwise a short "did not fit" report, or nothing.
-  Any failure leaves the core telemetry untouched. `windows_security.py` is imported only when the section is present,
-  so the Ubuntu collector (which does not ship it) is unaffected.
+  future, exactly three known firewall profiles), counts in code, caps counts at 1,000 and flags the cap (exactly
+  1,000 is a real count), says when a fifth registered product was left out, and keeps the report within 4 KiB by
+  dropping product names first (never event rows).
+- Transport (`transport.py` `SecurityCycle`): takes a reading on its own cadence *after* a cycle's telemetry has been
+  posted and sends it with the next request, so PowerShell never delays core telemetry. It is attached only while the
+  whole request stays under `REQUEST_BUDGET_BYTES` (30,000); otherwise a short "did not fit" report, or nothing. Any
+  failure leaves the core telemetry untouched. `windows_security.py` is imported only when the section is present, so
+  the Ubuntu collector (which does not ship it) and an older Windows install are unaffected. A malformed
+  `windowsSecurity` section stops the collector at start-up, as a malformed `uptimeKuma` section does.
 - Mission Control (`src/lib/mission/sys/windows-security.ts`): exact keys everywhere, the fixed event list in order,
   section states consistent with their values, capped flag consistent with the count, re-computed summary counts
-  (a mismatch is refused), 4 KiB size limit, future-dated readings refused. Accepted only from a Windows collector,
-  never from a preview or simulation.
+  (a mismatch is refused), 4 KiB size limit, future-dated readings refused. The reason on a failed reading must be one
+  the collector can actually write, so a collector's free text never becomes Sys's words. Accepted only from a Windows
+  collector, never from a preview or simulation.
 - Storage (`src/lib/mission/host/windows-security-store.ts`, migration `0024_sys_windows_security.sql`): its own table
   and savepoint after the core telemetry commits, so a refused or failed write never touches core telemetry. A refused
   reading is stored as `invalid` with the reason. 2,000 rows per collector; the newest successful reading is always
-  kept. A reading is current for twice its interval plus a minute (at least three minutes).
+  kept. A reading is current for twice its interval plus a minute (at least three minutes). Sys's view takes both its
+  latest and its last successful reading from the one collector that reported most recently, and names it, so two
+  PCs' readings are never mixed.
 
 ## Probe on the real desktop, 7 December 2026
 
@@ -110,11 +122,15 @@ Then the collector's own path, unelevated:
 python windows_collector.py --security-dry-run
 ```
 
-`state: ok`, 1.5 seconds, 1,890 bytes; Defender passive with real-time protection off; firewall on for all three
+First run: `state: ok`, 1.5 seconds, 1,890 bytes; Defender passive with real-time protection off; firewall on for all three
 profiles (private and public in use); counts `{"counted": 7, "partial": 0, "needsAdmin": 6, "unavailable": 0,
 "seen": 1}`. That output, passed to Mission Control's `parseSecurityReading`, was accepted, and Sys's view read:
 "Desktop security: 3 things to look at. 1 part not read." (Defender passive, no scan on record, one service installed;
 six Security event types need administrator rights.)
+
+After the review fixes it was run again the same way: still `state: ok` (1.6 s for the script), 1,903 bytes, every log
+`enabled: true`, the same counts, accepted by Mission Control, and Sys's Defender line now names what else is
+registered ("Also registered: Norton 360 for Gamers").
 
 What the reading means on this desktop: Norton 360 is the primary antivirus and is registered as the firewall product,
 which is why Defender is passive. Sys cannot read Norton's own status (Security Center's status code is undocumented),

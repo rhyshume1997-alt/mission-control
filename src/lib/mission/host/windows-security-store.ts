@@ -44,15 +44,18 @@ export function ingestWindowsSecurity(db: DatabaseSync, collectorId: string, inp
   return parsed.ok ? { stored: true } : { stored: true, error: parsed.error };
 }
 
-function newest(db: DatabaseSync, okOnly: boolean): SecurityReading | null {
-  const row = db.prepare(
-    `select w.payload from windows_security_readings w join collectors c on c.id = w.collector_id
-     where c.revoked_at is null ${okOnly ? "and w.state = 'ok'" : ""} order by w.received_at desc, w.id desc limit 1`,
-  ).get() as { payload: string } | undefined;
-  return row ? (JSON.parse(row.payload) as SecurityReading) : null;
-}
-
-/** Sys's desktop security view now, from the newest reading of any collector that has not been revoked. */
+/**
+ * Sys's desktop security view now. Both readings come from one collector, the non-revoked one that reported most
+ * recently, so two PCs' readings are never mixed and the view names the PC it describes.
+ */
 export function latestWindowsSecurity(db: DatabaseSync, now: number): SysWindowsSecurityView {
-  return sysWindowsSecurity(newest(db, false), newest(db, true), now);
+  const latest = db.prepare(
+    `select w.collector_id as id, c.name as name, w.payload as payload from windows_security_readings w join collectors c on c.id = w.collector_id
+     where c.revoked_at is null order by w.received_at desc, w.id desc limit 1`,
+  ).get() as { id: string; name: string; payload: string } | undefined;
+  if (!latest) return sysWindowsSecurity(null, null, now);
+  const ok = db.prepare(
+    "select payload from windows_security_readings where collector_id = ? and state = 'ok' order by received_at desc, id desc limit 1",
+  ).get(latest.id) as { payload: string } | undefined;
+  return sysWindowsSecurity(JSON.parse(latest.payload) as SecurityReading, ok ? (JSON.parse(ok.payload) as SecurityReading) : null, now, latest.name);
 }

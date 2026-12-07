@@ -33,7 +33,7 @@ it("accepts the collector's report of the recorded desktop reading and keeps eve
   assert.equal(r.defender?.lastQuickScanAt, null);
   assert.deepEqual(r.products?.antivirus, ["Windows Defender", "Norton 360 for Gamers"]);
   assert.deepEqual(r.firewall?.profiles.map((p) => [p.name, p.enabled, p.active]), [["domain", true, false], ["private", true, true], ["public", true, true]]);
-  assert.deepEqual(r.counts, { counted: 7, partial: 0, needsAdmin: 6, unavailable: 0, seen: 1 });
+  assert.deepEqual(r.counts, { counted: 7, partial: 0, disabled: 0, needsAdmin: 6, unavailable: 0, seen: 1 });
   assert.deepEqual(r.events.map((e) => [e.log, e.id]), SECURITY_EVENTS.map((e) => [e.log, e.id]));
 });
 
@@ -57,8 +57,14 @@ it("refuses a row that was not read but carries a number, or a zero for the Secu
   s.events[0].count = null;
   refused(withRows(s), /was read but has no count/);
   const c = fresh();
-  c.events[0] = { ...c.events[0], count: 1000, capped: false };
+  c.events[0] = { ...c.events[0], count: 5, capped: true };
   refused(withRows(c), /capped flag/);
+  const exact = fresh();
+  exact.events[0] = { ...exact.events[0], count: 1000, capped: false };
+  assert.equal(ok(withRows(exact)).events[0]!.count, 1000, "exactly 1,000 is a real count");
+  const off = fresh();
+  off.events[0] = { ...off.events[0], state: "disabled", count: 0 };
+  refused(withRows(off), /was not read but has a count/);
   const d = fresh();
   d.events[0] = { ...d.events[0], count: 1001, capped: true };
   refused(withRows(d), /not a valid count/);
@@ -87,7 +93,10 @@ it("an unavailable reading says why and carries nothing", () => {
   assert.equal(ok(empty).state, "unavailable");
   refused({ ...empty, reason: null }, /must say why/);
   refused({ ...empty, defender: fresh().defender }, /cannot carry readings/);
-  refused({ ...fresh(), reason: "x" }, /has no reason/);
+  refused({ ...fresh(), reason: "PowerShell could not be run, or its answer was too large" }, /has no reason/);
+  // Free text from a collector never becomes Sys's words: only the reasons the collector can write are accepted.
+  refused({ ...empty, reason: "The PC is secure" }, /^reason$/);
+  for (const reason of ["PowerShell answered in an unexpected shape", "the reading failed (RuntimeError)", "the reading did not fit in the telemetry request this time"]) assert.equal(ok({ ...empty, reason }).reason, reason);
 });
 
 it("refuses oversize, future-dated, wrong-source and wrong-version reports", () => {
@@ -145,4 +154,20 @@ it("a firewall profile that is off, or open inbound, is flagged; partial logs ar
   assert.ok(view.attention.includes("Windows Firewall is off for the public profile, including one in use."));
   assert.ok(view.attention.includes("Windows Firewall allows inbound connections by default on the private profile."));
   assert.ok(view.notRead.includes("1 event type comes from a log that does not reach back 24 h, so a zero there proves nothing."));
+});
+
+it("a log that is turned off is flagged, and passive mode names what else is registered", () => {
+  const r = fresh();
+  for (const i of [0, 1, 2]) r.events[i] = { ...r.events[i], state: "disabled", count: null };
+  const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED, "Gaming PC");
+  assert.equal(view.device, "Gaming PC");
+  assert.ok(view.attention.includes("The System event log is turned off, so its events are not being recorded."));
+  assert.ok(!view.attention.some((a) => /Service installed/.test(a)), "a turned-off log gives no count at all");
+  assert.ok(view.attention.some((a) => a.includes("Also registered: Norton 360 for Gamers")));
+  const alone = fresh();
+  alone.products.antivirus = ["Windows Defender"];
+  assert.ok(sysWindowsSecurity(ok(alone), null, OBSERVED).attention.some((a) => /no other antivirus is registered/.test(a)));
+  const unread = fresh();
+  unread.products = { state: "unavailable", antivirus: [], firewall: [] };
+  assert.ok(sysWindowsSecurity(ok(unread), null, OBSERVED).attention.some((a) => /could not be read/.test(a)));
 });

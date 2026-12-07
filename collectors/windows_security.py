@@ -13,7 +13,10 @@ What could not be read is reported as such and never as secure. Two traps found 
     which would read as zero failed sign-ins. Each log is therefore opened first (`-Oldest -MaxEvents 1`), which fails
     honestly with access denied, and counts use `-FilterXPath`, which also fails honestly.
   - A log that does not reach back 24 hours (it wrapped, or was cleared) can only give a lower bound: those counts are
-    marked `partial`, never `counted`.
+    marked `partial`, never `counted`. A log that is turned off keeps its old records but writes nothing new, so its
+    rows are `disabled`, never a zero.
+Windows PowerShell writes redirected output in the OEM code page, so the script escapes everything beyond ASCII before
+printing, and dates are formatted with the invariant culture so the PC's language settings cannot change them.
 The collector counts in code. Mission Control re-validates every field and re-counts the summary.
 """
 
@@ -63,7 +66,7 @@ EVENTS = (
     ("security", "Microsoft-Windows-Eventlog", 1102),       # the audit log was cleared
 )
 SECTION_STATES = ("ok", "needs_admin", "unavailable", "invalid")
-ROW_STATES = ("counted", "partial", "needs_admin", "unavailable")
+ROW_STATES = ("counted", "partial", "disabled", "needs_admin", "unavailable")
 PROFILES = ("domain", "private", "public")
 ACTIONS = {"Block": "block", "Allow": "allow", "NotConfigured": "not_configured"}
 UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
@@ -79,7 +82,7 @@ SCRIPT = r"""
 $ErrorActionPreference='Stop'
 $r=@{}
 function Why($e){ if($e.Exception -is [UnauthorizedAccessException] -or $e.CategoryInfo.Category -eq 'PermissionDenied'){'needs_admin'}else{'unavailable'} }
-function Utc($d){ if($d -is [datetime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')}else{$null} }
+function Utc($d){ if($d -is [datetime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ',[Globalization.CultureInfo]::InvariantCulture)}else{$null} }
 function None($e){ $e.FullyQualifiedErrorId -like 'NoMatchingEventsFound*' }
 try {$m=Get-MpComputerStatus
 $r.defender=@{rtp=$m.RealTimeProtectionEnabled;service=$m.AMServiceEnabled;av=$m.AntivirusEnabled;mode=[string]$m.AMRunningMode;tamper=$m.IsTamperProtected;sig=(Utc $m.AntivirusSignatureLastUpdated);outOfDate=$m.DefenderSignaturesOutOfDate;quick=(Utc $m.QuickScanEndTime);full=(Utc $m.FullScanEndTime)}} catch {$r.defenderError=(Why $_)}
@@ -91,8 +94,11 @@ $r.firewall=@{profiles=$p;active=[string](Get-NetFirewallSetting -PolicyStore Ac
 $names=__NAMES__
 $r.logs=@{}
 foreach($l in __LOGS__){
- try {$o=@(Get-WinEvent -LogName $l[1] -Oldest -MaxEvents 1); $r.logs[$l[0]]=@{oldest=(Utc $o[0].TimeCreated)}}
- catch { if(None $_){$r.logs[$l[0]]=@{oldest=$null;empty=$true}} else {$r.logs[$l[0]]=@{error=(Why $_)}} }
+ $e=@{}
+ try {$o=@(Get-WinEvent -LogName $l[1] -Oldest -MaxEvents 1); $e.oldest=(Utc $o[0].TimeCreated)}
+ catch { if(None $_){$e.oldest=$null;$e.empty=$true} else {$e.error=(Why $_)} }
+ if(-not $e.ContainsKey('error')){ try {$e.enabled=[bool](Get-WinEvent -ListLog $l[1]).IsEnabled} catch {$e.enabled=$null} }
+ $r.logs[$l[0]]=$e
 }
 $r.counts=@{}
 foreach($q in __EVENTS__){
@@ -102,7 +108,9 @@ foreach($q in __EVENTS__){
  try {$r.counts[$q[0]+':'+$q[2]]=@(Get-WinEvent -LogName $names[$q[0]] -FilterXPath $x -MaxEvents __MAX__).Count}
  catch { if(None $_){$r.counts[$q[0]+':'+$q[2]]=0} else {$r.counts[$q[0]+':'+$q[2]]=(Why $_)} }
 }
-$r | ConvertTo-Json -Depth 5 -Compress
+# Windows PowerShell writes redirected output in the OEM code page, so anything beyond ASCII is escaped first.
+$j=$r | ConvertTo-Json -Depth 5 -Compress
+[regex]::Replace($j,'[^\x00-\x7F]',{param($c) '\u{0:x4}' -f [int][char]$c.Value})
 """
 _NAMES = "@{" + ";".join(f"{key}='{name}'" for key, name in LOGS) + "}"
 SCRIPT = (SCRIPT.replace("__LOGS__", _ps_list(LOGS)).replace("__EVENTS__", _ps_list(EVENTS))
@@ -188,26 +196,28 @@ def _defender(raw, error, now: float) -> dict:
         return {"state": "invalid", **empty}
 
 
-def _names(values) -> list[str]:
-    if not isinstance(values, list) or len(values) > 5 or not all(isinstance(v, str) for v in values):
+def _names(values) -> tuple[list[str], bool]:
+    """Cleaned, de-duplicated names, at most MAX_PRODUCTS, and whether any were left out (the script reads one more)."""
+    if not isinstance(values, list) or len(values) > MAX_PRODUCTS + 1 or not all(isinstance(v, str) for v in values):
         raise Invalid("product names")
     names = []
     for value in values:
         name = clean_name(value)
         if name and name not in names:
             names.append(name)
-    return names[:MAX_PRODUCTS]
+    return names[:MAX_PRODUCTS], len(names) > MAX_PRODUCTS
 
 
-def _products(raw, error) -> dict:
+def _products(raw, error) -> tuple[dict, bool]:
     if raw is None:
-        return {"state": _error(error), "antivirus": [], "firewall": []}
+        return {"state": _error(error), "antivirus": [], "firewall": []}, False
     try:
         if not isinstance(raw, dict) or set(raw) != {"av", "fw"}:
             raise Invalid("products")
-        return {"state": "ok", "antivirus": _names(raw["av"]), "firewall": _names(raw["fw"])}
+        (antivirus, cut_av), (firewall, cut_fw) = _names(raw["av"]), _names(raw["fw"])
+        return {"state": "ok", "antivirus": antivirus, "firewall": firewall}, cut_av or cut_fw
     except Invalid:
-        return {"state": "invalid", "antivirus": [], "firewall": []}
+        return {"state": "invalid", "antivirus": [], "firewall": []}, False
 
 
 def _firewall(raw, error) -> dict:
@@ -246,17 +256,25 @@ def _events(logs, counts, now: float) -> list[dict]:
     coverage = {}
     for key, _ in LOGS:
         log = logs.get(key)
+        coverage[key] = "unavailable"  # anything not recognised below
         if isinstance(log, dict) and set(log) == {"error"}:
-            coverage[key] = _error(log["error"])
-            if coverage[key] == "invalid":
-                coverage[key] = "unavailable"
-        elif isinstance(log, dict) and set(log) == {"oldest", "empty"} and log["oldest"] is None and log["empty"] is True:
-            coverage[key] = "partial"  # empty, perhaps just cleared: zero proves nothing about the window
-        elif isinstance(log, dict) and set(log) == {"oldest"}:
-            oldest = _when(log["oldest"], now, f"{key} log start")
-            coverage[key] = "partial" if oldest is None or oldest > since else "counted"
-        else:
-            coverage[key] = "unavailable"
+            coverage[key] = "needs_admin" if log["error"] == "needs_admin" else "unavailable"
+        elif isinstance(log, dict) and set(log) in ({"oldest", "enabled"}, {"oldest", "empty", "enabled"}) \
+                and log["enabled"] in (True, False, None):
+            if log["enabled"] is False:
+                coverage[key] = "disabled"  # old records remain, but nothing new is being written: zero means nothing
+                continue
+            if "empty" in log:
+                if log["oldest"] is None and log["empty"] is True:
+                    coverage[key] = "partial"  # empty, perhaps just cleared: zero proves nothing about the window
+                continue
+            try:
+                oldest = _when(log["oldest"], now, f"{key} log start")
+            except Invalid:
+                continue  # a log dated in the future is not believed, but the other logs still are
+            # Whether the log is still recording could not be confirmed (enabled null): a number, but not a proven zero.
+            covered = oldest is not None and oldest <= since and log["enabled"] is True
+            coverage[key] = "counted" if covered else "partial"
     rows = []
     for key, _, ident in EVENTS:
         row = {"log": key, "id": ident, "state": coverage[key], "count": None, "capped": False}
@@ -274,6 +292,7 @@ def _events(logs, counts, now: float) -> list[dict]:
 def tally(rows: list[dict]) -> dict:
     """The summary Mission Control re-computes and compares."""
     return {"counted": sum(r["state"] == "counted" for r in rows), "partial": sum(r["state"] == "partial" for r in rows),
+            "disabled": sum(r["state"] == "disabled" for r in rows),
             "needsAdmin": sum(r["state"] == "needs_admin" for r in rows),
             "unavailable": sum(r["state"] == "unavailable" for r in rows),
             "seen": sum(r["count"] or 0 for r in rows)}
@@ -295,11 +314,12 @@ def summarise(text: str, now: float, section: dict) -> dict:
     if not isinstance(data, dict) or set(data) - known or "logs" not in data or "counts" not in data:
         raise Invalid("PowerShell returned an unexpected shape")
     rows = _events(data["logs"], data["counts"], now)
+    products, cut = _products(data.get("products"), data.get("productsError"))
     report = {**_base(section, now, "ok", None),
               "defender": _defender(data.get("defender"), data.get("defenderError"), now),
-              "products": _products(data.get("products"), data.get("productsError")),
+              "products": products,
               "firewall": _firewall(data.get("firewall"), data.get("firewallError")),
-              "events": rows, "counts": tally(rows)}
+              "events": rows, "counts": tally(rows), "truncated": cut}
     # Product names are the only free text; they go first if the report would not fit.
     while len(json.dumps(report, separators=(",", ":"))) > MAX_REPORT_BYTES:
         products = report["products"]
@@ -325,7 +345,8 @@ def observe(section: dict, read, now=None, powershell: str = "powershell.exe") -
         if state != "measured" or not text:
             return unavailable(section, at, "PowerShell could not be run, or its answer was too large")
         return summarise(text, at, section)
-    except Invalid as error:
-        return {**_base(section, at, "invalid", str(error))}
+    except Invalid:
+        # A fixed reason: Mission Control accepts only the reasons this file can write.
+        return _base(section, at, "invalid", "PowerShell answered in an unexpected shape")
     except Exception as error:  # an optional source must never stop the collector
         return unavailable(section, at, f"the reading failed ({type(error).__name__})")

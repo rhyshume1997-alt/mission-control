@@ -153,6 +153,7 @@
     "counts": {
       "counted": 7,
       "partial": 0,
+      "disabled": 0,
       "needsAdmin": 6,
       "unavailable": 0,
       "seen": 1

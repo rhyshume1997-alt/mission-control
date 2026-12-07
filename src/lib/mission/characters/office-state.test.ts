@@ -117,7 +117,7 @@ it("Sys follows the host's monitoring view: at his desk only while the reading i
 });
 
 it("Sys is available while either source is current, and an unavailable source is still said", () => {
-  const security = { source: "windows-security" as const, status: "current" as const, presence: "available" as const, reason: "Desktop security: 1 thing to look at. 1 part not read.", lastReportAt: NOW, lastSuccessfulAt: NOW, reading: null, attention: [], notRead: [] };
+  const security = { source: "windows-security" as const, device: "desktop", status: "current" as const, presence: "available" as const, reason: "Desktop security: 1 thing to look at. 1 part not read.", lastReportAt: NOW, lastSuccessfulAt: NOW, reading: null, attention: [], notRead: [] };
   let s = by(snap({ windowsSecurity: security }));
   assert.equal(s.sys.presence, "available");
   assert.equal(s.sys.reason, security.reason);

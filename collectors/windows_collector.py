@@ -19,7 +19,6 @@ import time
 from parsers import (NVIDIA_FIELDS, bounded_number, counter_rate, hardware_envelope, hardware_row, identity_token,
                      local_salt, opaque_id, parse_nvidia_smi, parse_nvidia_hardware)
 from transport import Collection, Deadline, run_collector
-import windows_security
 
 
 def _powershell(script: str) -> str | None:
@@ -519,6 +518,8 @@ def collect_hardware(deadline=None):
 
 def observe_security(section: dict) -> dict:
     """Sys's optional Windows security reading (windows_security.py), unelevated, through the bounded reader above."""
+    import windows_security  # only when the section is on, so an older install without the file still runs
+
     powershell = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe")
     return windows_security.observe(section, windows_read, powershell=powershell)
 
@@ -535,7 +536,7 @@ def main() -> int:
         sys.stdout.write("\n")
         return 0
     if args.security_dry_run:
-        json.dump(observe_security({"intervalSec": windows_security.DEFAULT_INTERVAL_SEC}), sys.stdout, indent=2)
+        json.dump(observe_security({"intervalSec": 300}), sys.stdout, indent=2)
         sys.stdout.write("\n")
         return 0
     return run_collector(collect, args.once, collect_hardware, security_observe=observe_security)

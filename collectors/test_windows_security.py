@@ -31,8 +31,8 @@ LIVE_SHAPE = {
     "products": {"av": ["Windows Defender", "Norton 360 for Gamers"], "fw": ["Norton 360 for Gamers"]},
     "counts": {"defender:5001": 0, "firewall:2083": 0, "defender:1116": 0, "system:104": 0, "system:7045": 1,
                "system:6008": 0, "defender:1117": 0},
-    "logs": {"firewall": {"oldest": stamp(3 * DAY)}, "security": {"error": "needs_admin"},
-             "system": {"oldest": stamp(50 * DAY)}, "defender": {"oldest": stamp(110 * DAY)}},
+    "logs": {"firewall": {"oldest": stamp(3 * DAY), "enabled": True}, "security": {"error": "needs_admin"},
+             "system": {"oldest": stamp(50 * DAY), "enabled": True}, "defender": {"oldest": stamp(110 * DAY), "enabled": True}},
     "defender": {"mode": "Passive Mode", "outOfDate": False, "rtp": False, "full": None, "tamper": True, "quick": None,
                  "sig": stamp(8 * 3600), "service": True, "av": True},
 }
@@ -69,7 +69,8 @@ class Summarise(unittest.TestCase):
                           ("public", True, "block", True)])
         self.assertEqual([(r["log"], r["id"]) for r in report["events"]], [(k, i) for k, _, i in ws.EVENTS])
         self.assertEqual(rows(report)[("system", 7045)]["count"], 1)
-        self.assertEqual(report["counts"], {"counted": 7, "partial": 0, "needsAdmin": 6, "unavailable": 0, "seen": 1})
+        self.assertEqual(report["counts"], {"counted": 7, "partial": 0, "disabled": 0, "needsAdmin": 6, "unavailable": 0,
+                                            "seen": 1})
         self.assertLessEqual(len(json.dumps(report, separators=(",", ":"))), ws.MAX_REPORT_BYTES)
 
     def test_matches_the_fixture_mission_control_is_tested_against(self):
@@ -89,14 +90,15 @@ class Summarise(unittest.TestCase):
         self.assertEqual(rows(report)[("security", 4625)]["count"], None)
 
     def test_a_log_that_does_not_reach_back_24_hours_gives_partial_counts(self):
-        logs = {**LIVE_SHAPE["logs"], "firewall": {"oldest": stamp(3600)}, "system": {"oldest": None, "empty": True}}
+        logs = {**LIVE_SHAPE["logs"], "firewall": {"oldest": stamp(3600), "enabled": True},
+                "system": {"oldest": None, "empty": True, "enabled": True}}
         report = ws.summarise(raw(logs=logs), NOW, SECTION)
         self.assertEqual(rows(report)[("firewall", 2083)]["state"], "partial")
         self.assertEqual(rows(report)[("system", 104)]["state"], "partial", "an empty log may just have been cleared")
         self.assertEqual(report["counts"]["partial"], 4)
 
     def test_a_readable_security_log_is_counted(self):
-        logs = {**LIVE_SHAPE["logs"], "security": {"oldest": stamp(30 * DAY)}}
+        logs = {**LIVE_SHAPE["logs"], "security": {"oldest": stamp(30 * DAY), "enabled": True}}
         counts = {**LIVE_SHAPE["counts"], **{f"security:{i}": 0 for _, _, i in ws.EVENTS}, "security:4625": 3}
         report = ws.summarise(raw(logs=logs, counts=counts), NOW, SECTION)
         self.assertEqual(rows(report)[("security", 4625)], {"log": "security", "id": 4625, "state": "counted",
@@ -107,6 +109,29 @@ class Summarise(unittest.TestCase):
         report = ws.summarise(raw(counts={**LIVE_SHAPE["counts"], "system:7045": 1001}), NOW, SECTION)
         self.assertEqual(rows(report)[("system", 7045)], {"log": "system", "id": 7045, "state": "counted",
                                                           "count": 1000, "capped": True})
+        exact = ws.summarise(raw(counts={**LIVE_SHAPE["counts"], "system:7045": 1000}), NOW, SECTION)
+        self.assertEqual(rows(exact)[("system", 7045)]["capped"], False, "exactly 1,000 is a real count, not a cap")
+
+    def test_a_log_that_is_turned_off_is_never_a_zero(self):
+        logs = {**LIVE_SHAPE["logs"], "system": {"oldest": stamp(50 * DAY), "enabled": False}}
+        report = ws.summarise(raw(logs=logs), NOW, SECTION)
+        self.assertEqual([rows(report)[("system", i)] for i in (7045, 104, 6008)],
+                         [{"log": "system", "id": i, "state": "disabled", "count": None, "capped": False}
+                          for i in (7045, 104, 6008)])
+        self.assertEqual(report["counts"]["disabled"], 3)
+        # Whether it is recording could not be confirmed: the number stands, but a zero proves nothing.
+        logs = {**LIVE_SHAPE["logs"], "system": {"oldest": stamp(50 * DAY), "enabled": None}}
+        self.assertEqual(rows(ws.summarise(raw(logs=logs), NOW, SECTION))[("system", 104)]["state"], "partial")
+
+    def test_a_log_dated_in_the_future_is_not_believed_but_the_rest_are(self):
+        logs = {**LIVE_SHAPE["logs"], "firewall": {"oldest": stamp(-3600), "enabled": True}}
+        report = ws.summarise(raw(logs=logs), NOW, SECTION)
+        self.assertEqual(rows(report)[("firewall", 2083)]["state"], "unavailable")
+        self.assertEqual(report["counts"]["counted"], 6)
+        for odd in ({"oldest": stamp(DAY * 2)}, {"oldest": stamp(DAY * 2), "enabled": "yes"}, {"error": "x"}, "x"):
+            logs = {**LIVE_SHAPE["logs"], "firewall": odd}
+            self.assertEqual(rows(ws.summarise(raw(logs=logs), NOW, SECTION))[("firewall", 2083)]["state"],
+                             "unavailable", odd)
 
     def test_a_count_that_failed_or_is_odd_is_unavailable(self):
         counts = {**LIVE_SHAPE["counts"], "system:7045": "unavailable", "system:104": -1, "system:6008": True,
@@ -148,6 +173,12 @@ class Summarise(unittest.TestCase):
         products = {"av": ["Evil\u202e\x07 AV" + "x" * 200, "Evil\u202e\x07 AV" + "x" * 200, "B", "C", "D"], "fw": []}
         names = ws.summarise(raw(products=products), NOW, SECTION)["products"]["antivirus"]
         self.assertEqual(len(names), 4, "duplicates removed and the list capped")
+        self.assertFalse(ws.summarise(raw(products=products), NOW, SECTION)["truncated"], "a duplicate is not a loss")
+        five = {"av": ["A", "B", "C", "D", "E"], "fw": []}
+        self.assertTrue(ws.summarise(raw(products=five), NOW, SECTION)["truncated"],
+                        "a fifth product is reported as left out, not silently dropped")
+        four = {"av": ["A", "B", "C", "D"], "fw": []}
+        self.assertFalse(ws.summarise(raw(products=four), NOW, SECTION)["truncated"])
         self.assertTrue(all(n.isprintable() and len(n) <= 60 for n in names))
         self.assertEqual(ws.summarise(raw(products={"av": [1], "fw": []}), NOW, SECTION)["products"]["state"], "invalid")
 
@@ -177,7 +208,7 @@ class Observe(unittest.TestCase):
             self.assertTrue(report["reason"])
             self.assertEqual((report["defender"], report["firewall"], report["events"]), (None, None, []))
         bad = ws.observe(SECTION, lambda argv, timeout, maximum: ("{}", "measured"), now=lambda: NOW)
-        self.assertEqual((bad["state"], bad["reason"]), ("invalid", "PowerShell returned an unexpected shape"))
+        self.assertEqual((bad["state"], bad["reason"]), ("invalid", "PowerShell answered in an unexpected shape"))
 
         def boom(argv, timeout, maximum):
             raise RuntimeError("x")
@@ -209,6 +240,13 @@ class Script(unittest.TestCase):
         self.assertEqual(len(set((k, i) for k, _, i in ws.EVENTS)), len(ws.EVENTS))
         self.assertNotIn("__", ws.SCRIPT, "every placeholder was filled")
         self.assertNotIn("FilterHashtable", ws.SCRIPT, "FilterHashtable hides access denied on the Security log")
+
+    def test_output_is_ascii_and_dates_ignore_the_language_settings(self):
+        # Verified live: unescaped non-ASCII arrives in the OEM code page and fails the UTF-8 decode.
+        self.assertIn("[regex]::Replace($j,'[^\\x00-\\x7F]'", ws.SCRIPT)
+        self.assertTrue(ws.SCRIPT.rstrip().endswith("[int][char]$c.Value})"), "the escaped text is what is printed")
+        self.assertIn("[Globalization.CultureInfo]::InvariantCulture", ws.SCRIPT)
+        self.assertEqual(ws.SCRIPT.count(".ToString("), 1, "every date goes through the one invariant formatter")
 
 
 class Config(unittest.TestCase):
@@ -247,40 +285,80 @@ class Cycle(unittest.TestCase):
     def report(self, section):
         return ws.summarise(raw(), NOW, section)
 
-    def test_attached_on_its_own_cadence(self):
+    def ready(self, observe=None, clock=None):
+        cycle = transport.SecurityCycle(self.config(), observe or self.report, clock)
+        cycle.read()
+        return cycle
+
+    def test_read_after_one_post_and_sent_with_the_next_on_its_own_cadence(self):
         clock = Clock()
         cycle = transport.SecurityCycle(self.config(), self.report, clock)
+        first = {"hostname": "desktop"}
+        self.assertFalse(cycle.attach(first), "nothing is read before the first post")
+        cycle.read()
         payload = {"hostname": "desktop"}
         self.assertTrue(cycle.attach(payload))
         self.assertEqual(payload["windowsSecurity"]["state"], "ok")
+        self.assertFalse(cycle.attach({}), "a reading is sent once")
         clock.t += 30
+        cycle.read()
         later = {"hostname": "desktop"}
-        self.assertFalse(cycle.attach(later))
+        self.assertFalse(cycle.attach(later), "not due again for 300 s")
         self.assertNotIn("windowsSecurity", later)
         clock.t += 271
+        cycle.read()
         self.assertTrue(cycle.attach(later))
+
+    def test_the_post_is_not_held_up_by_the_reading(self):
+        order = []
+        config = {"baseUrl": "https://example.test", "token": "t" * 20, "intervalSec": 30, "hardwareIntervalSec": 60,
+                  "hardwareDailyBytes": 65536, "uptimeKuma": None, "windowsSecurity": {"intervalSec": 300}}
+
+        def observe(section):
+            order.append("read")
+            return self.report(section)
+
+        def post(cfg, path, payload):
+            order.append("post" + ("+security" if "windowsSecurity" in payload else ""))
+            return {}
+        saved = transport.load_config, transport.post
+        transport.load_config, transport.post = (lambda: config), post
+        try:
+            calls = iter(range(3))
+
+            def stop(_):
+                if next(calls) == 1:
+                    raise KeyboardInterrupt
+            with self.assertRaises(KeyboardInterrupt):
+                transport.run_collector(lambda: {"hostname": "desktop"}, False, clock=Clock(), sleep=stop,
+                                        security_observe=observe)
+        finally:
+            transport.load_config, transport.post = saved
+        self.assertEqual(order, ["post", "read", "post+security"])
 
     def test_off_without_a_section_or_an_observer(self):
         payload = {}
-        self.assertFalse(transport.SecurityCycle({"windowsSecurity": None}, self.report).attach(payload))
-        self.assertFalse(transport.SecurityCycle(self.config(), None).attach(payload))
+        for cycle in (transport.SecurityCycle({"windowsSecurity": None}, self.report),
+                      transport.SecurityCycle(self.config(), None)):
+            cycle.read()
+            self.assertFalse(cycle.attach(payload))
         self.assertEqual(payload, {})
 
     def test_never_pushes_the_request_over_budget(self):
         payload = {"hostname": "desktop", "pad": "x" * (transport.REQUEST_BUDGET_BYTES - 1500)}
-        self.assertTrue(transport.SecurityCycle(self.config(), self.report).attach(payload))
+        self.assertTrue(self.ready().attach(payload))
         self.assertEqual(payload["windowsSecurity"]["state"], "unavailable")
         self.assertIn("did not fit", payload["windowsSecurity"]["reason"])
         self.assertLessEqual(transport._size(payload), transport.REQUEST_BUDGET_BYTES)
         full = {"hostname": "desktop", "pad": "x" * (transport.REQUEST_BUDGET_BYTES - 100)}
-        self.assertFalse(transport.SecurityCycle(self.config(), self.report).attach(full))
+        self.assertFalse(self.ready().attach(full))
         self.assertNotIn("windowsSecurity", full)
 
     def test_a_failing_reader_leaves_the_legacy_payload_alone(self):
         def boom(section):
             raise RuntimeError("x")
         payload = {"hostname": "desktop"}
-        self.assertFalse(transport.SecurityCycle(self.config(), boom).attach(payload))
+        self.assertFalse(self.ready(boom).attach(payload))
         self.assertEqual(payload, {"hostname": "desktop"})
 
 
