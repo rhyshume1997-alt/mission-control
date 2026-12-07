@@ -103,3 +103,22 @@ SQLite transaction, then re-enrol devices. Verify which accounts the restored
 file contains and review any passwords changed since the snapshot. Confirm
 health and sign-in on loopback before reopening private access. Rehearse this
 procedure with a spare volume during commissioning.
+
+## Viewer devices and the desktop companion feed
+
+A viewer device is a named, revocable, read-only token (`vd-<16 hex>.<secret>`, migration 0031, shown once, only a salted
+hash stored). It is accepted on exactly one route, `GET /api/v1/office/companion`, and nowhere else: a session cookie is
+not accepted there, nothing opens CORS, and on every other route the token gets what an anonymous caller gets (probed
+against every route in `route-probes.testkit.ts`). It cannot submit a prompt, cancel, approve or execute anything. Failed
+attempts are throttled per bucket and audited with a cap, and never lock out a valid token. Create, list and revoke are
+operator-only, preview sessions are refused, and each needs the request header and proof of the same origin.
+
+What the feed contains: for each character presence, state, place and counts as fixed words; `approvalsPending`; `sys`
+(open incident count, a closed severity word, one flag); and `work`, the click panel's real tasks: the task's title and
+project and the desktop worker's own last log lines, for unfinished tasks only. That `work` text is the one place free text
+leaves the host for a viewer token, so it is cleaned (control, direction-override and zero-width characters removed) and
+capped (title 100, project 40, newest line 200, recent output 600 characters, six lines, two tasks per character, sixteen in
+total), and the companion treats it as untrusted again. It can include whatever a worker printed, so a viewer token should
+be treated as a read-only view of the owner's current work, and revoked if the PC is lost. No briefs, prompts, repositories,
+memory, costs, worker names or personal data are included. The interactive companion credential (chat and approvals) is not
+part of this release.
