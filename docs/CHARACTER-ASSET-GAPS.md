@@ -7,8 +7,8 @@ section 7) can show characters genuinely walking rather than stills moving acros
 
 | Character | Still (256 × 256, transparent) | Real frame animation | Single key poses |
 |---|---|---|---|
-| Ozo | Yes | Idle, 9 frames. **Isometric, draft 1, provisional (7 December 2026)**: walk south-east and north-east (8 each), sit down and seated typing north-east (4 each), from `docs/art/ozo/`; awaiting the owner's look | 9 (celebrate, frustrated, handoff, happy, neutral, run, sleep, think, work). "Walk" reuses the run still |
-| Claude | Yes | Idle, 9 frames (alternate test, drifts from the approved art) | 9 (celebrate, frustrated, handoff, happy, neutral, sleep, think, walk, work) |
+| Ozo | Yes | Idle, 9 frames. **Isometric: the owner's animation pack v0.2 (7 December 2026, provisional)**: walk and stand in four directions, sit, seated, typing and stand up facing north-east and north-west (`public/characters/v0.2/`, docs/ANIMATION-PACK-V0.2.md). Earlier v0.1 strips from `docs/art/ozo/` (draft 1 and owner sheet 2) are the fallback until the atlas loads | 9 (celebrate, frustrated, handoff, happy, neutral, run, sleep, think, work). "Walk" reuses the run still |
+| Claude | Yes | Idle, 9 frames (alternate test, drifts from the approved art). **Isometric: animation pack v0.2 (provisional)**, the same clips as Ozo | 9 (celebrate, frustrated, handoff, happy, neutral, sleep, think, walk, work) |
 | ChatGPT | Yes | Idle, 9 frames (alternate test) | None |
 | Gemini | Yes | Idle, 9 frames (alternate test) | None |
 | Grok | Yes (proposed design, no approved turnaround) | Idle, 9 frames | None |
