@@ -1,5 +1,5 @@
 # Shell scripts run on Linux; keep them LF in every checkout, Windows included.
 *.sh text eol=lf
 
-# The animation pack v0.2 runtime copies are byte-for-byte copies of assets/animation-handover-v0.2/pack/.
+# The animation pack v0.2 runtime copies are byte-for-byte copies of docs/art/animation-handover-v0.2/pack/.
 public/characters/v0.2/** -text

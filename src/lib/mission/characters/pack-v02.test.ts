@@ -11,7 +11,7 @@ const pack = () => parsePackManifest(JSON.parse(read("public/characters/v0.2/man
 
 it("v0.2 runtime files are byte-for-byte copies of the stored pack, and v0.1 is still there", () => {
   for (const p of ["manifest.json", ...["ozo", "claude", "chatgpt", "gemini", "grok", "qwen", "meta"].flatMap((id) => [`characters/${id}/atlas.json`, `characters/${id}/atlas.png`])]) {
-    assert.ok(read(`public/characters/v0.2/${p}`).equals(read(`assets/animation-handover-v0.2/pack/${p}`)), p);
+    assert.ok(read(`public/characters/v0.2/${p}`).equals(read(`docs/art/animation-handover-v0.2/pack/${p}`)), p);
   }
   assert.ok(read("public/characters/v0.1/manifest.json").length > 0);
 });

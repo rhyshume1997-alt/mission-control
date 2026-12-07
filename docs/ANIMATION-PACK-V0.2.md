@@ -1,6 +1,6 @@
 # Animation pack v0.2 in the isometric office
 
-The owner's Mission Control Animation Handover v0.2 is stored unchanged in `assets/animation-handover-v0.2/` (see its
+The owner's Mission Control Animation Handover v0.2 is stored unchanged in `docs/art/animation-handover-v0.2/` (see its
 `ABOUT.md` and `pack/README.md`, which holds the integration contract). This page says what the office uses from it,
 how, and what was checked. Added 7 December 2026. **The art is provisional**; nothing here labels the cast finished.
 

@@ -79,7 +79,7 @@ A small JSON file kept next to the sheet. Checked by `pipelineSpecSchema` in
 ## The animation pack's sheet format (3 × 8)
 
 The owner's animation pack v0.2 defines the format for the characters still missing directional art ("Remaining art
-queue" in `assets/animation-handover-v0.2/pack/README.md`): one 2048 × 768 sheet per character, 8 columns × 3 rows
+queue" in `docs/art/animation-handover-v0.2/pack/README.md`): one 2048 × 768 sheet per character, 8 columns × 3 rows
 of 256 px cells on pure magenta. Row 1: eight south-east walking frames. Row 2: eight north-east walking frames.
 Row 3: four frames sitting down, then four seated typing, facing north-east. `docs/art/three-by-eight-template.json`
 is the spec for exactly that layout, with the pack's timings (walk 110 ms, sit 125 ms, typing 140 ms): copy it next to

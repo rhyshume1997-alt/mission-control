@@ -4,7 +4,7 @@ import { characterIds, type CharacterId, type Heading } from "./manifest.ts";
 /**
  * The owner's animation pack v0.2 (Mission Control Animation Handover v0.2), as the isometric office uses it.
  *
- * The pack is stored unchanged in `assets/animation-handover-v0.2/`; the runtime copies (each character's PixiJS atlas
+ * The pack is stored unchanged in `docs/art/animation-handover-v0.2/`; the runtime copies (each character's PixiJS atlas
  * and the pack's manifest) are in `public/characters/v0.2/`, byte for byte. v0.1 is untouched. Ozo and Claude have
  * directional clips (walk, stand, sit, seated, type, stand up); the others have a legacy idle only, and Sys is not in
  * the pack, so everyone but Ozo and Claude keeps the v0.1 path.
