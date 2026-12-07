@@ -8,6 +8,7 @@ import { AgentControlRoom } from "@/components/mission/agent-control-room";
 import { WorkforcePanel } from "@/components/mission/workforce-panel";
 import { WorkersPanel } from "@/components/mission/workers-panel";
 import { ViewerDevicesPanel } from "@/components/mission/viewer-devices-panel";
+import { CompanionCredentialsPanel } from "@/components/mission/companion-credentials-panel";
 import { useMission } from "@/lib/mission/store";
 
 const agents = capabilityRegister.filter((entry) => entry.area === "Agents");
@@ -30,6 +31,7 @@ export function AgentsPage() {
       <WorkforcePanel />
       <WorkersPanel />
       <ViewerDevicesPanel />
+      <CompanionCredentialsPanel />
       <AgentControlRoom />
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         {agents.map((entry) => (

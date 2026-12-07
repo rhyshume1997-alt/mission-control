@@ -1,22 +1,28 @@
-import { randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { writeAudit } from "./auth.ts";
 import { newToken } from "./crypto.ts";
 import { createCredentialLimiter } from "./credential-limiter.ts";
-import { sameHex, secretHash } from "./viewer-devices.ts";
+import { sameHex } from "./viewer-devices.ts";
 
 /**
  * Interactive companion credentials: a named device may chat with Ozo, send a prompt and decide pending approvals, on
  * behalf of the operator who created the credential, and nothing else. Separate from the read-only viewer-device token,
  * which stays read-only: no route turns one into the other. Design and limits: docs/SECURITY.md, "Companion credentials".
  *
- * The token is `mcc1.<host id>.<credential id>.<secret>`. The host id is this Mission Control's own random identity
- * (created by the migration), so a token issued here is refused by any other Mission Control. Only a salted SHA-256 of
- * the secret is stored; comparison is constant-time. Every credential expires (1 to 365 days, 90 by default) and can be
- * rotated (a new secret, the old one stops at once, the expiry starts again) or revoked. All of it is audited.
+ * The token is `mcc1.<host id>.<credential id>.<secret>`. The host id is derived from two things: a random identity in
+ * the database (created by the migration) and a deployment-local key kept in a file in the data directory, outside the
+ * database and so outside every database backup. Only a salted HMAC-SHA-256 of the secret, keyed with that local key, is
+ * stored; comparison is constant-time. A token issued here is therefore refused by any other Mission Control, including
+ * one started from a copy of this database: restored onto the same machine (the key file is still there) credentials keep
+ * working; restored onto a new machine they must be issued again. Every credential expires (1 to 365 days, 90 by
+ * default) and can be rotated by the operator who created it (a new secret, the old one stops at once, the expiry starts
+ * again) or revoked by any operator. All of it is audited.
  */
 export const companionCredentialMigration = {
-  name: "0030_companion_credentials.sql",
+  name: "0033_companion_credentials.sql",
   sql: `
     create table host_identity (
       singleton integer primary key check (singleton = 1),
@@ -57,12 +63,43 @@ export const companionLimits = {
   maxFailureBuckets: 64,
 } as const;
 
+/** The deployment-local key file, in the data directory. Never in the database and never in a backup. */
+export const companionKeyFile = "companion-host.key";
+
+/**
+ * Read the deployment-local key, creating it (0600) at first start. A file that exists but is unreadable or malformed is
+ * not replaced, because replacing it would silently change the host's identity: credentials stop until the owner acts.
+ */
+export function loadCompanionKey(dataDir: string): string | null {
+  const file = join(dataDir, companionKeyFile);
+  try {
+    writeFileSync(file, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+  }
+  try {
+    chmodSync(file, 0o600);
+    const key = readFileSync(file, "utf8").trim();
+    return /^[0-9a-f]{64}$/.test(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The decision recorded for a device: the operator's address, shortened if need be so the device id always fits. */
+export function companionActor(email: string, credentialId: string): string {
+  const suffix = ` (companion ${credentialId})`;
+  return `${email.slice(0, 120 - suffix.length)}${suffix}`;
+}
+
 /** What the credential may do. Fixed: there is no way to widen it. */
 export const companionScopes = ["chat", "approvals"] as const;
 
 export type CompanionCredential = {
   id: string; name: string; scope: "companion_interactive"; lifetimeDays: number; createdAt: number; createdBy: string;
   expiresAt: number; rotatedAt: number | null; lastUsedAt: number | null; revokedAt: number | null; state: "active" | "expired" | "revoked";
+  /** Whether the operator asking created it. Only the creator may rotate it. */
+  createdByYou: boolean;
 };
 type Row = {
   id: string; name: string; scope: "companion_interactive"; user_id: string; salt: string; secret_hash: string; lifetime_days: number;
@@ -75,11 +112,15 @@ export type CompanionAuth =
 const TOKEN = /^Bearer mcc1\.([0-9a-f]{16})\.(cc-[0-9a-f]{16})\.([A-Za-z0-9_-]{43})$/;
 const DAY = 86_400_000;
 
-export function createCompanionCredentials(db: DatabaseSync, options: { clock?: () => number; audit?: (actor: string, action: string, detail: string) => void } = {}) {
+export function createCompanionCredentials(db: DatabaseSync, options: { dataDir: string; clock?: () => number; audit?: (actor: string, action: string, detail: string) => void }) {
   const clock = options.clock ?? Date.now;
   const audit = options.audit ?? ((actor: string, action: string, detail: string) => writeAudit(db, actor, action, detail));
+  const key = loadCompanionKey(options.dataDir);
+  // Without the local key nothing is issued or accepted; a throwaway key keeps the comparisons constant-time.
+  const hmacKey = key ?? randomBytes(32).toString("hex");
+  const keyedHash = (salt: string, secret: string) => createHmac("sha256", hmacKey).update(`${salt}:${secret}`).digest("hex");
   const decoySalt = randomBytes(16).toString("hex");
-  const decoyHash = secretHash(decoySalt, newToken());
+  const decoyHash = keyedHash(decoySalt, newToken());
   const limiter = createCredentialLimiter({
     clock, audit, actor: "companion-device", label: "Companion credential",
     requestsPerMinute: companionLimits.requestsPerMinute, failuresPerBucket: companionLimits.failuresPerBucket,
@@ -88,11 +129,14 @@ export function createCompanionCredentials(db: DatabaseSync, options: { clock?: 
     maxDeviceEntries: companionLimits.maxDeviceEntries, maxFailureBuckets: companionLimits.maxFailureBuckets,
   });
   const fail = (bucket: string, detail: string): CompanionAuth => ({ ok: false, status: limiter.failure(bucket, detail) });
-  const hostId = (): string => (db.prepare("select host_id from host_identity where singleton = 1").get() as { host_id: string }).host_id;
-  const view = (r: Row): CompanionCredential => ({
+  const stored = (db.prepare("select host_id from host_identity where singleton = 1").get() as { host_id: string }).host_id;
+  const derived = createHash("sha256").update(`mcc-host|${stored}|${hmacKey}`).digest("hex").slice(0, 16);
+  const hostId = (): string => derived;
+  const view = (r: Row, viewer?: string): CompanionCredential => ({
     id: r.id, name: r.name, scope: r.scope, lifetimeDays: r.lifetime_days, createdAt: r.created_at, createdBy: r.created_by,
     expiresAt: r.expires_at, rotatedAt: r.rotated_at, lastUsedAt: r.last_used_at, revokedAt: r.revoked_at,
     state: r.revoked_at !== null ? "revoked" : r.expires_at <= clock() ? "expired" : "active",
+    createdByYou: viewer !== undefined && viewer === r.user_id,
   });
   const row = (id: string) => db.prepare("select * from companion_credentials where id = ?").get(id) as Row | undefined;
   const issue = (id: string, secret: string) => `mcc1.${hostId()}.${id}.${secret}`;
@@ -101,7 +145,8 @@ export function createCompanionCredentials(db: DatabaseSync, options: { clock?: 
     hostId,
 
     /** Operator: a new credential for a named device. The token is returned here once and never again. */
-    create(input: { name: string; expiresInDays?: number }, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "invalid_name" | "invalid_expiry" | "capacity" } {
+    create(input: { name: string; expiresInDays?: number }, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "invalid_name" | "invalid_expiry" | "capacity" | "unavailable" } {
+      if (!key) return { error: "unavailable" };
       const clean = input.name.replace(/\p{Cc}/gu, "").trim().slice(0, 60);
       if (!clean) return { error: "invalid_name" };
       const days = input.expiresInDays ?? companionLimits.defaultDays;
@@ -113,30 +158,37 @@ export function createCompanionCredentials(db: DatabaseSync, options: { clock?: 
       const secret = newToken();
       const salt = randomBytes(16).toString("hex");
       db.prepare(`insert into companion_credentials (id, name, scope, user_id, salt, secret_hash, lifetime_days, created_at, created_by, expires_at)
-        values (?, ?, 'companion_interactive', ?, ?, ?, ?, ?, ?, ?)`).run(id, clean, user.id, salt, secretHash(salt, secret), days, now, user.email.slice(0, 120), now + days * DAY);
+        values (?, ?, 'companion_interactive', ?, ?, ?, ?, ?, ?, ?)`).run(id, clean, user.id, salt, keyedHash(salt, secret), days, now, user.email.slice(0, 120), now + days * DAY);
       audit(user.email, "Companion credential created", `${id} ${clean} (chat and approvals, ${days} days)`);
-      return { credential: view(row(id)!), token: issue(id, secret) };
+      return { credential: view(row(id)!, user.id), token: issue(id, secret) };
     },
 
-    /** Operator: every credential, newest first. Salts and hashes are never returned. */
-    list(): CompanionCredential[] {
-      return (db.prepare("select * from companion_credentials order by created_at desc, id").all() as Row[]).map(view);
+    /** Operator: every credential, newest first, marked with whether the asking operator created it. Salts and hashes are never returned. */
+    list(viewerId?: string): CompanionCredential[] {
+      return (db.prepare("select * from companion_credentials order by created_at desc, id").all() as Row[]).map((r) => view(r, viewerId));
     },
 
-    /** Operator: a new secret for a credential that is not revoked. The old secret stops at once; the expiry starts again. */
-    rotate(id: string, actor: string): { credential: CompanionCredential; token: string } | null {
-      if (!/^cc-[0-9a-f]{16}$/.test(id)) return null;
+    /**
+     * The operator who created it, and only that operator: a new secret for an active credential. The old secret stops at
+     * once and the expiry starts again. Another operator may revoke it but never take it over, because a new secret would
+     * let them act as its creator. An expired credential is not brought back (create a new one), so the cap holds.
+     */
+    rotate(id: string, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "not_found" | "not_creator" | "expired" | "unavailable" } {
+      if (!key) return { error: "unavailable" };
+      if (!/^cc-[0-9a-f]{16}$/.test(id)) return { error: "not_found" };
       const current = row(id);
-      if (!current || current.revoked_at !== null) return null;
+      if (!current || current.revoked_at !== null) return { error: "not_found" };
+      if (current.user_id !== user.id) return { error: "not_creator" };
+      const now = clock();
+      if (current.expires_at <= now) return { error: "expired" };
       const secret = newToken();
       const salt = randomBytes(16).toString("hex");
-      const now = clock();
-      const changed = db.prepare("update companion_credentials set salt = ?, secret_hash = ?, rotated_at = ?, expires_at = ? where id = ? and revoked_at is null")
-        .run(salt, secretHash(salt, secret), now, now + current.lifetime_days * DAY, id);
-      if (Number(changed.changes) !== 1) return null;
+      const changed = db.prepare("update companion_credentials set salt = ?, secret_hash = ?, rotated_at = ?, expires_at = ? where id = ? and user_id = ? and revoked_at is null and expires_at > ?")
+        .run(salt, keyedHash(salt, secret), now, now + current.lifetime_days * DAY, id, user.id, now);
+      if (Number(changed.changes) !== 1) return { error: "not_found" };
       limiter.forget(id);
-      audit(actor, "Companion credential rotated", `${id} ${current.name}`);
-      return { credential: view(row(id)!), token: issue(id, secret) };
+      audit(user.email, "Companion credential rotated", `${id} ${current.name}`);
+      return { credential: view(row(id)!, user.id), token: issue(id, secret) };
     },
 
     /** Operator: revoke at once. */
@@ -158,7 +210,8 @@ export function createCompanionCredentials(db: DatabaseSync, options: { clock?: 
       const m = TOKEN.exec(header);
       if (!m) return fail("anonymous", "Malformed credential");
       const r = row(m[2]!);
-      const matches = sameHex(r?.secret_hash ?? decoyHash, secretHash(r?.salt ?? decoySalt, m[3]!));
+      const matches = sameHex(r?.secret_hash ?? decoyHash, keyedHash(r?.salt ?? decoySalt, m[3]!));
+      if (!key) return fail("anonymous", "This Mission Control's local key is missing or unreadable");
       if (m[1] !== hostId()) return fail("anonymous", "Credential issued by another Mission Control");
       if (!r) return fail("anonymous", "Unknown credential");
       if (!matches) return fail(r.id, `${r.id} wrong secret`);

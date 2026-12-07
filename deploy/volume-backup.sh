@@ -6,6 +6,7 @@
 #
 # The volume is named explicitly (no guessing from a volume list), the archive is written to a partial file, verified, checksummed,
 # and only then given its final name. Nothing is deleted or modified.
+# companion-host.key is left out on purpose: it binds companion credentials to this machine (docs/SECURITY.md).
 set -euo pipefail
 die() { echo "volume-backup.sh: $*" >&2; exit 1; }
 VOLUME=${MC_DATA_VOLUME:-mission-control_mission-data}
@@ -24,7 +25,7 @@ DEST=$(cd "$DEST" && pwd -P)
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name="mission-data-${VOLUME}-${stamp}.tgz"
 echo "Backing up volume $VOLUME to $DEST/$name"
-docker run --rm -v "$VOLUME":/data:ro -v "$DEST":/backup "$IMAGE" tar czf "/backup/$name.partial" -C /data . || { rm -f "$DEST/$name.partial"; die "tar failed; nothing was kept"; }
+docker run --rm -v "$VOLUME":/data:ro -v "$DEST":/backup "$IMAGE" tar czf "/backup/$name.partial" --exclude=./companion-host.key -C /data . || { rm -f "$DEST/$name.partial"; die "tar failed; nothing was kept"; }
 
 # Verify before publishing: gzip integrity, the archive lists, and it holds at least one file.
 gzip -t "$DEST/$name.partial" || { rm -f "$DEST/$name.partial"; die "the archive failed its integrity check; nothing was kept"; }
