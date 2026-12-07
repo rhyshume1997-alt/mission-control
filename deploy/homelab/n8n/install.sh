@@ -16,6 +16,11 @@
 # command as an argument, and never replaced: a later run reuses it, and refuses if the file is missing while n8n's data
 # volume exists (the data would be unreadable without it). Back it up as README.md says.
 #
+# n8n's user: 10050:10050 by default, an id that is no account on this machine, so no login (the owner's included,
+# which is 1000) can read n8n's key or data through /proc. Refused if that id is a user or group here; choose another
+# with HOMELAB_N8N_UID=<n>, remembered in /etc/homelab-n8n/uid. The data volume is handed to that id before n8n starts,
+# by a one-off root container of the same pinned image with no network and only the capabilities chown needs.
+#
 # Data volume: n8n_n8n-data, or the one recorded in /etc/homelab-n8n/data-volume. After a restore (README.md,
 # "Restore"), run once with HOMELAB_N8N_DATA_VOLUME=<restored volume> to move onto it; the old one is kept.
 #
@@ -39,7 +44,7 @@ case "$override" in ""|--owner-account-exists) ;; *) fail "unknown option: $over
 [ -z "$override" ] || [ "$mode" = "--serve" ] || fail "--owner-account-exists only goes with --serve."
 # Everything below runs as root, and only below this line does the script read or write its root-only files.
 [ "$(id -u)" -eq 0 ] || fail "run it with sudo (Docker needs it on this machine, and the key file is root's alone)."
-for tool in docker ss curl stat od; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
+for tool in docker ss curl stat od getent; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not installed."
 
 valid_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
@@ -80,6 +85,22 @@ private() {
 }
 [ ! -e "$state_dir" ] || private "$state_dir" 700
 [ ! -e "$env_file" ] || private "$env_file" 600
+# A key file half-written by an interrupted run never reached n8n (it is renamed into place only when complete).
+if [ -e "$env_file.new" ]; then rm -f "$env_file.new"; say "Removed a half-written key file left by an earlier run."; fi
+
+# n8n's own user and group id: never an account or group on this machine. The owner's login (uid 1000) or any other
+# account sharing the id could read the key from /proc/<pid>/environ and the data through /proc/<pid>/root.
+recorded_uid=""
+if [ -f "$state_dir/uid" ]; then recorded_uid="$(tr -d '[:space:]' < "$state_dir/uid")"; fi
+run_uid="${HOMELAB_N8N_UID:-${recorded_uid:-10050}}"
+[[ $run_uid =~ ^[1-9][0-9]{4}$ ]] && [ "$run_uid" -le 59999 ] \
+  || fail "n8n's user id must be a number from 10000 to 59999 (got: '$run_uid'); nothing was changed."
+taken="$(getent passwd "$run_uid" || true)"
+[ -z "$taken" ] || fail "user id $run_uid is the account '${taken%%:*}' on this machine, which could then read n8n's key and data. Choose an unused id: sudo HOMELAB_N8N_UID=<unused number from 10000 to 59999> $0. Nothing was changed."
+taken="$(getent group "$run_uid" || true)"
+[ -z "$taken" ] || fail "group id $run_uid is the group '${taken%%:*}' on this machine, whose members could then read n8n's data. Choose an unused id: sudo HOMELAB_N8N_UID=<unused number from 10000 to 59999> $0. Nothing was changed."
+[ -z "$recorded_uid" ] || [ "$recorded_uid" = "$run_uid" ] || say "Changing n8n's user id from $recorded_uid to $run_uid; its data volume is handed over before it starts."
+export HOMELAB_N8N_UID="$run_uid" # compose.yml runs n8n as this user and group
 
 recorded=""
 if [ -f "$state_dir/data-volume" ]; then
@@ -116,6 +137,10 @@ new_host="${HOMELAB_N8N_TAILNET_HOST:-$host}"
   || fail "'$new_host' is not a tailnet name (lower case, ending in .ts.net); n8n is only ever addressed on the tailnet. Nothing was changed."
 [ -z "$host" ] || [ "$host" = "$new_host" ] || say "Changing n8n's tailnet address from $host to $new_host (the key is kept)."
 
+# The pinned image, pulled only if missing, so a failed download is reported as one, not as a problem with the data.
+docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null \
+  || fail "could not download the pinned image $image (is the Lenovo online?); nothing was changed."
+
 if [ -n "${HOMELAB_N8N_DATA_VOLUME:-}" ] && [ "$HOMELAB_N8N_DATA_VOLUME" != "$current" ]; then
   # Moving onto another volume (a restored copy). It must already exist, belong to nothing else, hold n8n's database
   # and settings, and have been made with this same key, so a typo, a half-finished restore, another service's volume
@@ -129,11 +154,12 @@ if [ -n "${HOMELAB_N8N_DATA_VOLUME:-}" ] && [ "$HOMELAB_N8N_DATA_VOLUME" != "$cu
   [ -z "$users" ] || fail "volume $volume is used by another container ($users); nothing was changed."
   [ -n "$key" ] || fail "there is no key file for volume $volume; put back the key file you backed up first. Nothing was changed."
   # The key reaches the check through --env-file, never the command line, and the check prints nothing either way.
-  docker run --rm --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true \
+  # Read-only, as root with only the right to read any file, so a restore still owned by another id can be checked.
+  docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true \
     --env-file "$env_file" -v "$volume":/data:ro --entrypoint node "$image" -e \
     'try{const f=require("fs");const s=JSON.parse(f.readFileSync("/data/config","utf8"));process.exit(f.statSync("/data/database.sqlite").size>0&&s.encryptionKey===process.env.N8N_ENCRYPTION_KEY?0:1)}catch(e){process.exit(2)}' \
     >/dev/null 2>&1 \
-    || fail "volume $volume holds no n8n data made with this key (config and database.sqlite, the key matching $env_file); nothing was changed."
+    || fail "volume $volume holds no n8n data made with this key (config and database.sqlite, the key matching $env_file), or the image could not be run; nothing was changed."
   say "Moving n8n's data from volume $current to $volume. $current is kept unchanged."
 else
   volume="$current"
@@ -172,7 +198,7 @@ if [ ! -e "$env_file" ] || [ "$host" != "$new_host" ]; then
     } > "$tmp"
     chmod 600 "$tmp"
     mv -f "$tmp" "$env_file"
-  ) || fail "could not write $env_file; nothing else was changed."
+  ) || { rm -f "$env_file.new"; fail "could not write $env_file; nothing else was changed."; }
   chmod 700 "$state_dir"
   private "$state_dir" 700
   private "$env_file" 600
@@ -208,8 +234,35 @@ cleanup() {
 }
 trap cleanup EXIT
 
-say "Starting n8n from the pinned image (pulled only if missing)..."
+# Private: Docker may publish only 127.0.0.1:5678. Checked as soon as the container exists, before anything waits on it.
+# If not, it is taken down even if it existed before: it must never stay exposed.
+exposed() { existed=0; fail "$1; taking n8n down so nothing stays exposed (the data volume and key file are kept)."; }
+# The same for privileges and mounts: a re-run may just have recreated the container from a changed file, and it must
+# never be left running privileged, as root, or with the Docker socket (restart: unless-stopped).
+unsafe() { existed=0; fail "$1; taking n8n down so it does not keep running like that (the data volume and key file are kept)."; }
+check_bindings() {
+  bindings="$(docker inspect "$name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
+  [ -n "$bindings" ] || exposed "Docker reports no port binding for it"
+  for b in $bindings; do
+    [ "$b" = "$port/tcp=127.0.0.1:$port" ] || exposed "Docker publishes it beyond loopback ($b)"
+  done
+}
+
+say "Creating n8n's network, volume and container from the pinned image (not started yet)..."
+"${compose[@]}" up --no-start
+# Hand the data volume to n8n's user before it starts: a one-off root container of the same pinned image, no network,
+# every capability dropped except chown and reading any folder, changing only entries not already that user's and
+# never following a link.
+own='const f=require("fs"),p=require("path"),u=Number(process.argv[1]);let n=0;const fix=q=>{const s=f.lstatSync(q);if(s.uid!==u||s.gid!==u){f.lchownSync(q,u,u);n++}if(s.isDirectory())for(const e of f.readdirSync(q))fix(p.join(q,e))};fix("/data");console.log(n)'
+handed="$(docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH \
+  --security-opt no-new-privileges:true -v "$volume":/data --entrypoint node "$image" -e "$own" "$run_uid")" \
+  || fail "could not hand volume $volume to n8n's user $run_uid."
+if [[ $handed =~ ^[0-9]+$ ]] && [ "$handed" -gt 0 ]; then say "Data volume $volume: $handed entries handed to n8n's user $run_uid."
+else say "Data volume $volume: already n8n's user $run_uid's."; fi
+
+say "Starting n8n..."
 "${compose[@]}" up -d
+check_bindings
 
 say "Waiting for it to answer on 127.0.0.1:$port/healthz (up to 3 minutes; the first start builds its database)..."
 code=000
@@ -221,17 +274,8 @@ done
 if [ "$code" = "200" ]; then say "Answering: HTTP 200."
 else "${compose[@]}" logs --tail 40; fail "it did not answer (last HTTP status $code); the logs are above."; fi
 
-# Private: Docker may publish only 127.0.0.1:5678, every listener on the port (IPv4 and IPv6) must be loopback, and it
-# must be on its own network alone. If not, it is taken down even if it existed before: it must never stay exposed.
-exposed() { existed=0; fail "$1; taking n8n down so nothing stays exposed (the data volume and key file are kept)."; }
-# The same for privileges and mounts: a re-run may just have recreated the container from a changed file, and it must
-# never be left running privileged, as root, or with the Docker socket (restart: unless-stopped).
-unsafe() { existed=0; fail "$1; taking n8n down so it does not keep running like that (the data volume and key file are kept)."; }
-bindings="$(docker inspect "$name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
-[ -n "$bindings" ] || exposed "Docker reports no port binding for it"
-for b in $bindings; do
-  [ "$b" = "$port/tcp=127.0.0.1:$port" ] || exposed "Docker publishes it beyond loopback ($b)"
-done
+# Private again, now it runs: the binding, every listener on the port (IPv4 and IPv6) loopback, and its own network alone.
+check_bindings
 listeners="$(ss -ltnH "sport = :$port" | awk '{print $4}')"
 if [ -n "$listeners" ]; then
   say "Listening on: $(tr '\n' ' ' <<<"$listeners")"
@@ -264,8 +308,8 @@ mount_set="$(docker inspect "$name" --format '{{range .Mounts}}{{.Type}}:{{.Dest
   || unsafe "it has mounts other than its data volume ($mount_set); nothing else may be mounted"
 mounts="$(docker inspect "$name" --format '{{range .Mounts}}{{.Source}} {{end}}')"
 [[ $mounts != *docker.sock* ]] || unsafe "the Docker socket is mounted; it must not be"
-uid="$(docker exec "$name" id -u)"
-[ "$uid" != "0" ] || unsafe "it runs as root; compose.yml sets user 1000:1000"
+ids_in="$(docker exec "$name" node -e 'process.stdout.write(process.getuid()+":"+process.getgid())')"
+[ "$ids_in" = "$run_uid:$run_uid" ] || unsafe "it runs as $ids_in, not n8n's own user $run_uid:$run_uid"
 
 # Pinned: the running image is the digest in compose.yml.
 pinned="$(grep -oE 'sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1)"
@@ -280,9 +324,11 @@ policy="$(docker inspect "$name" --format '{{.HostConfig.RestartPolicy.Name}}')"
 [ "$policy" = "unless-stopped" ] || fail "restart policy is '$policy', expected unless-stopped."
 say "Restarts after a reboot: yes (unless-stopped)."
 [ "$(data_volume)" = "$volume" ] || fail "its data is not on volume $volume."
-docker exec "$name" sh -c 'test -w /home/node/.n8n' || fail "it cannot write to its data volume (/home/node/.n8n)."
-say "Docker socket: not mounted. Host folders: none. User: $uid (not root). Data volume $volume: writable."
-(umask 077 && mkdir -p "$state_dir" && printf '%s\n' "$volume" > "$state_dir/data-volume") # folder 0700, file 0600
+docker exec "$name" node -e 'const f=require("fs");f.accessSync("/home/node/.n8n",f.constants.W_OK)' \
+  || fail "it cannot write to its data volume (/home/node/.n8n)."
+say "Docker socket: not mounted. Host folders: none. User: $ids_in (no account on this machine). Data volume $volume: writable."
+(umask 077 && mkdir -p "$state_dir" && printf '%s\n' "$volume" > "$state_dir/data-volume" \
+  && printf '%s\n' "$run_uid" > "$state_dir/uid") # folder 0700, files 0600
 # Installed and verified: from here on a refusal (for example to publish) leaves the working install in place.
 trap - EXIT
 
@@ -299,6 +345,12 @@ account_state() {
   esac
 }
 account="$(account_state)"
+# Its settings answer only once the database is ready, which on a slow first start can be after /healthz: ask again.
+for _ in $(seq 1 30); do
+  [ "$account" = "unknown" ] || break
+  sleep 2
+  account="$(account_state)"
+done
 case "$account" in
   needed) say "Owner account: not created yet." ;;
   ready) say "Owner account: exists." ;;
@@ -327,7 +379,9 @@ if [ "$mode" = "--serve" ]; then
   # Funnel would make it public: never publish while Funnel is on anywhere on this machine, and withdraw n8n's address
   # if it is already there.
   if funnel_on "$before"; then
-    if [[ $on_port == *"$ours"* ]]; then tailscale serve --https=$serve_port off; fi
+    if [[ $on_port == *"$ours"* ]]; then
+      tailscale serve --https=$serve_port off || fail "Tailscale Funnel is on and n8n's address could not be withdrawn. Withdraw it now: sudo tailscale serve --https=$serve_port off"
+    fi
     fail "Tailscale Funnel is on for this machine, so n8n is not published. Switch Funnel off first."
   fi
   # Port 5443 must be free, or already n8n's. Anything else on it is never overwritten.
@@ -348,12 +402,12 @@ if [ "$mode" = "--serve" ]; then
     || fail "tailscale serve did not publish n8n. Check 'tailscale serve status' against the copy saved in $saved."
   # Never leave an address published that could not be checked (for Funnel, or a lost address).
   after="$(tailscale serve status --json)" || {
-    tailscale serve --https=$serve_port off || true
+    tailscale serve --https=$serve_port off || fail "could not read Tailscale Serve's setup back after publishing, nor withdraw n8n's address. Withdraw it now: sudo tailscale serve --https=$serve_port off"
     fail "could not read Tailscale Serve's setup back after publishing, so n8n's address was withdrawn. Check 'tailscale serve status'."
   }
   after="$(tr -d '[:space:]' <<<"$after")"
   if funnel_on "$after"; then
-    tailscale serve --https=$serve_port off
+    tailscale serve --https=$serve_port off || fail "Tailscale Funnel is on and n8n's address could not be withdrawn. Withdraw it now: sudo tailscale serve --https=$serve_port off"
     fail "Tailscale Funnel is on for this machine, so n8n was not published. Switch Funnel off first."
   fi
   # Everything published before (Mission Control's, Kuma's and Jellyfin's addresses) must still be there, unchanged.
@@ -368,8 +422,10 @@ if [ "$mode" = "--serve" ]; then
 fi
 
 say ""
-if [ "$account" = "needed" ]; then
-  say "Done. Next: open http://localhost:$port through your SSH session and create n8n's owner account now."
+if [ "$account" != "ready" ]; then
+  if [ "$account" = "needed" ]; then say "Done. Next: open http://localhost:$port through your SSH session and create n8n's owner account now."
+  else say "Done, but n8n did not say whether its owner account exists. If you have not created it, open http://localhost:$port"
+    say "through your SSH session and create n8n's owner account now."; fi
   say "Then back up the key file (README.md) and run with --serve to reach it from your other devices."
 else
   say "Done. If you have not yet: back up the key file (README.md) and add the Uptime Kuma monitor."

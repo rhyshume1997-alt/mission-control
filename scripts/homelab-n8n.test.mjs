@@ -44,7 +44,8 @@ test("n8n: its own network, one port on loopback only, no Docker socket and noth
 });
 
 test("n8n: non-root, least privilege, bounded resources, restart and health check", () => {
-  assert.match(body, /user: "1000:1000"\n/);
+  assert.match(body, /user: "\$\{HOMELAB_N8N_UID:-10050\}:\$\{HOMELAB_N8N_UID:-10050\}"\n/, "its own id, not 1000 (the owner's login)");
+  assert.match(body, /\n      HOME: \/home\/node\n      N8N_USER_FOLDER: \/home\/node\n/);
   assert.match(body, /cap_drop:\n\s+- ALL\n/);
   assert.match(body, /no-new-privileges:true/);
   for (const key of ["mem_limit", "cpus", "pids_limit", "max-size", "max-file"]) assert.match(body, new RegExp(`${key}:`), key);
@@ -83,7 +84,7 @@ test("n8n: renders as Docker Compose sees it", { skip: hasCompose ? false : "doc
     assert.equal(svc.ports.length, 1);
     assert.equal(svc.ports[0].host_ip, "127.0.0.1");
     assert.equal(String(svc.ports[0].published), "5678");
-    assert.equal(svc.user, "1000:1000");
+    assert.equal(svc.user, "10050:10050");
     assert.deepEqual(svc.cap_drop, ["ALL"]);
     assert.equal(svc.privileged ?? false, false);
     assert.equal(rendered.volumes.data.name, "n8n_n8n-data");
@@ -116,15 +117,20 @@ const stubs = {
   docker: String.raw`case "$*" in
   "compose version") exit 0;;
   "version --format"*) echo "$SC_ENGINE";;
-  *" up -d"*) touch "$SC_DIR/up"; echo "volume=$HOMELAB_N8N_DATA_VOLUME env-file=$HOMELAB_N8N_ENV_FILE" >> "$SC_DIR/calls.log";;
+  *" up -d"*) touch "$SC_DIR/up"; echo "volume=$HOMELAB_N8N_DATA_VOLUME env-file=$HOMELAB_N8N_ENV_FILE uid=$HOMELAB_N8N_UID" >> "$SC_DIR/calls.log";;
   *" down"*) if [ "$SC_DOWN_FAILS" = 1 ]; then exit 1; fi; rm -f "$SC_DIR/up"; touch "$SC_DIR/removed";;
   "stop "*) rm -f "$SC_DIR/up";;
   "volume inspect"*Labels*) echo "${D}{SC_PROJECT:-<no value>}";;
   "volume inspect"*) case " $SC_VOLUMES " in *" $3 "*) exit 0;; *) exit 1;; esac;;
+  "run "*"--user 0:0 --cap-drop ALL --cap-add CHOWN"*) [ "$SC_CHOWN_FAILS" != 1 ] || exit 1; echo "${D}{SC_HANDED:-0}";;
   "run "*) [ "$SC_HAS_DATA" != 0 ];;
+  "image inspect n8nio/n8n:"*) [ "$SC_IMAGE_MISSING" != 1 ];;
+  "pull "*) [ "$SC_PULL_FAILS" != 1 ];;
   *"volume="*) printf '%s\n' ${name} $SC_VOLUME_USERS;;
   "ps -a --filter network="*) printf '%s\n' ${D}{SC_MEMBERS:-${name}};;
   "ps -q"*) if [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
+  *getuid*) echo "${D}{SC_CONTAINER_IDS:-$HOMELAB_N8N_UID:$HOMELAB_N8N_UID}";;
+  *accessSync*) [ "$SC_WRITABLE" = 1 ];;
   *'"/home/node/.n8n"'*) if [ -f "$SC_DIR/up" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/up" ] && [ -n "$HOMELAB_N8N_DATA_VOLUME" ]; then echo "$HOMELAB_N8N_DATA_VOLUME"; else echo "${D}{SC_IN_USE:-n8n_n8n-data}"; fi;;
   *" logs"*) echo "(logs)";;
   "ps -a"*) if [ "$SC_PS_FAIL" = 1 ]; then exit 1; fi; if { [ "$SC_EXISTED" = 1 ] && [ ! -f "$SC_DIR/removed" ]; } || [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
@@ -137,8 +143,6 @@ const stubs = {
   *Mounts*) echo "/var/lib/docker/volumes/n8n_n8n-data/_data $SC_EXTRA_MOUNT";;
   "image inspect"*) echo "n8nio/n8n@$SC_DIGEST";;
   *"{{.Image}}"*) echo sha256:0123;;
-  *"id -u"*) echo "$SC_CONTAINER_UID";;
-  *"test -w /home/node/.n8n"*) [ "$SC_WRITABLE" = 1 ];;
   *) exit 0;;
 esac`,
   curl: String.raw`case "$*" in
@@ -148,8 +152,12 @@ esac`,
   tailscale: String.raw`case "$*" in
   "serve status --json") if [ -f "$SC_DIR/served" ]; then [ "$SC_STATUS_FAIL" != after ] || exit 1; printf '%s' "$SC_AFTER"; else [ "$SC_STATUS_FAIL" != before ] || exit 1; printf '%s' "$SC_BEFORE"; fi;;
   "serve --bg"*) [ "$SC_PUBLISH_FAILS" != 1 ] || exit 1; touch "$SC_DIR/served";;
+  *" off") [ "$SC_OFF_FAILS" != 1 ];;
   *) true;;
 esac`,
+  getent: String.raw`case "$1" in passwd) [ -n "$SC_PASSWD" ] && echo "$SC_PASSWD" || exit 2;; group) [ -n "$SC_GROUP" ] && echo "$SC_GROUP" || exit 2;; esac`,
+  // Records each key file it is asked to move; fails on request, to test an interrupted write.
+  mv: String.raw`[ "$SC_MV_FAILS" != 1 ] || exit 1; exec /usr/bin/mv "$@"`,
 };
 
 function runInstall(args, s = {}) {
@@ -159,6 +167,8 @@ function runInstall(args, s = {}) {
   if (s.envFile || s.recorded) mkdirSync(state);
   if (s.envFile) write(`${state}/n8n.env`, `# test\nN8N_ENCRYPTION_KEY=${key}\nN8N_HOST=${s.envHost ?? HOST}\nN8N_PROTOCOL=https\n`);
   if (s.recorded) write(`${state}/data-volume`, `${s.recorded}\n`);
+  if (s.recordedUid) { mkdirSync(state, { recursive: true }); write(`${state}/uid`, `${s.recordedUid}\n`); }
+  if (s.leftoverNew) { mkdirSync(state, { recursive: true }); write(`${state}/n8n.env.new`, "N8N_ENCRYPTION_KEY=half\n"); }
   for (const [cmd, body] of Object.entries(stubs)) {
     const p = join(tmp, cmd);
     write(p, `#!/usr/bin/env bash\necho "${cmd} $*" >> "$SC_DIR/calls.log"\n${body}\n`);
@@ -169,7 +179,7 @@ function runInstall(args, s = {}) {
     SC_UID: String(s.uid ?? 0), SC_OCCUPIED: s.occupied ? "1" : "0", SC_LISTEN: s.listen ?? "127.0.0.1:5678",
     SC_NO_LISTENER: s.noListener ? "1" : "0", SC_EXISTED: s.existed ? "1" : "0", SC_POLICY: s.policy ?? "unless-stopped",
     SC_EXTRA_MOUNT: s.socket ? "/var/run/docker.sock" : "", SC_DIGEST: s.digest ?? pinned,
-    SC_CONTAINER_UID: String(s.containerUid ?? 1000), SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "200",
+    SC_CONTAINER_IDS: s.containerIds ?? "", SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "200",
     SC_SETUP: s.setup ?? "false", SC_BEFORE: s.before ?? MC, SC_AFTER: s.after ?? BOTH,
     SC_BINDINGS: s.bindings ?? "5678/tcp=127.0.0.1:5678 ", SC_POSTURE: s.posture ?? POSTURE, SC_MEMBERS: s.members ?? "",
     SC_NETS: s.nets ?? NETS, SC_MOUNT_SET: s.mountSet ?? "volume:/home/node/.n8n ", SC_DEVICES: s.devices ?? "",
@@ -178,6 +188,9 @@ function runInstall(args, s = {}) {
     SC_VOLUMES: s.volumes ?? "", SC_IN_USE: s.inUse ?? "", SC_UP_VOLUME: s.upVolume ?? "",
     SC_ENGINE: s.engine ?? "29.1.3", SC_STATUS_FAIL: s.statusFail ?? "", SC_PUBLISH_FAILS: s.publishFails ? "1" : "0",
     SC_STAT_DIR: s.statDir ?? "", SC_STAT_FILE: s.statFile ?? "",
+    SC_PASSWD: s.passwd ?? "", SC_GROUP: s.group ?? "", SC_CHOWN_FAILS: s.chownFails ? "1" : "0", SC_HANDED: s.handed ?? "",
+    SC_IMAGE_MISSING: s.imageMissing ? "1" : "0", SC_PULL_FAILS: s.pullFails ? "1" : "0", SC_OFF_FAILS: s.offFails ? "1" : "0",
+    SC_MV_FAILS: s.mvFails ? "1" : "0", HOMELAB_N8N_UID: s.uidOverride ?? "",
     HOMELAB_N8N_STATE_DIR: state, HOMELAB_N8N_SERVE_BACKUP_DIR: `${tmp}/backups`,
     HOMELAB_N8N_DATA_VOLUME: s.useVolume ?? "",
     HOMELAB_N8N_TAILNET_HOST: s.host === undefined ? (s.envFile ? "" : HOST) : s.host,
@@ -190,6 +203,7 @@ function runInstall(args, s = {}) {
   const result = {
     status: r.status, out: r.stdout + r.stderr, calls: tryRead(`${tmp}/calls.log`) ?? "", saved, tmp, envText,
     key: envText?.match(/^N8N_ENCRYPTION_KEY=(.*)$/m)?.[1] ?? key, state: tryRead(`${state}/data-volume`)?.trim() ?? null,
+    uid: tryRead(`${state}/uid`)?.trim() ?? null,
     leftovers: (() => { try { return readdirSync(state); } catch { return []; } })(),
   };
   rmSync(tmp, { recursive: true, force: true });
@@ -229,7 +243,7 @@ test("install script: a first install generates the key, starts the pinned file 
     /Encryption key: generated and saved in .*\/state\/n8n\.env \(root only, 0600\)/, /Answering: HTTP 200/, /Listening on: 127\.0\.0\.1:5678/,
     /Private: Docker publishes 127\.0\.0\.1:5678 only, IPv4 and IPv6 listeners checked; own network n8n_n8n, shared with nothing/,
     /Least privilege: not privileged, every capability dropped, none added, no-new-privileges, no devices/, /Image: the pinned digest/,
-    /Restarts after a reboot: yes/, /Docker socket: not mounted\. Host folders: none\. User: 1000 \(not root\)\. Data volume n8n_n8n-data: writable/,
+    /Restarts after a reboot: yes/, /Docker socket: not mounted\. Host folders: none\. User: 10050:10050 \(no account on this machine\)\. Data volume n8n_n8n-data: writable/,
     /Owner account: not created yet/, /create n8n's owner account now/,
   ]) assert.match(r.out, line);
   assert.doesNotMatch(r.calls, /tailscale/, "no tailnet change without --serve");
@@ -239,7 +253,7 @@ test("install script: a first install generates the key, starts the pinned file 
   for (const l of [`N8N_HOST=${HOST}`, "N8N_PROTOCOL=https", `N8N_EDITOR_BASE_URL=${url}`, `N8N_WEBHOOK_URL=${url}`, `WEBHOOK_URL=${url}`]) {
     assert.ok(r.envText.split("\n").includes(l), l);
   }
-  assert.deepEqual(r.leftovers.sort(), ["data-volume", "n8n.env"], "no temporary key file left behind");
+  assert.deepEqual(r.leftovers.sort(), ["data-volume", "n8n.env", "uid"], "no temporary key file left behind");
   keyHidden(r);
   const other = runInstall([], { setup: "true" });
   assert.notEqual(other.key, r.key, "each install gets its own key");
@@ -334,7 +348,7 @@ test("install script: every root-only path is only touched after the root check,
     assert.match(l.trim(), /^(\[\[ \$key =~ |(if )?\[ -[nz] "\$key" \]|printf 'N8N_ENCRYPTION_KEY=%s\\n' "\$key"$)/, `key used only by built-ins: ${l.trim()}`);
   }
   // Every root-only file is written with umask 077 in effect.
-  for (const l of lines.filter((x) => /> "\$(tmp|saved|state_dir\/data-volume)"/.test(x) && !x.trimStart().startsWith("#"))) {
+  for (const l of lines.filter((x) => /> "\$(tmp|saved|state_dir\/(data-volume|uid))"/.test(x) && !x.trimStart().startsWith("#"))) {
     const at = lines.indexOf(l);
     assert.ok(lines.slice(Math.max(0, at - 15), at + 1).some((x) => x.includes("umask 077")), `written under umask 077: ${l.trim()}`);
   }
@@ -423,7 +437,8 @@ test("install script: a failed first install removes only what it created; a fai
 
 test("install script: an unsafe container is taken down, even if one existed before (volume and key kept)", bashOpts, () => {
   const cases = [
-    [{ socket: true }, /Docker socket is mounted/], [{ containerUid: 0 }, /runs as root/],
+    [{ socket: true }, /Docker socket is mounted/], [{ containerIds: "0:0" }, /runs as 0:0, not n8n's own user 10050:10050/],
+    [{ containerIds: "1000:1000" }, /runs as 1000:1000, not n8n's own user/],
     [{ mountSet: "volume:/home/node/.n8n bind:/home/node/.n8n/files " }, /mounts other than its data volume/],
     [{ mountSet: "bind:/home/node/.n8n " }, /mounts other than its data volume/],
     [{ devices: "/dev/dri/renderD128:/dev/dri/renderD128 " }, /has devices/],
@@ -563,7 +578,7 @@ test("install script: moves onto a restored copy only when it is n8n's data made
   assert.equal(moved.status, 0, moved.out);
   assert.match(moved.out, /Moving n8n's data from volume n8n_n8n-data to n8n_n8n-restored\. n8n_n8n-data is kept unchanged/);
   assert.match(moved.out, /Data volume n8n_n8n-restored: writable/);
-  assert.match(moved.calls, /run --rm --network none --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true --env-file .*\/state\/n8n\.env -v n8n_n8n-restored:\/data:ro --entrypoint node n8nio\/n8n:[^ ]+@sha256:[0-9a-f]{64} -e .*encryptionKey===process\.env\.N8N_ENCRYPTION_KEY/);
+  assert.match(moved.calls, /run --rm --network none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true --env-file .*\/state\/n8n\.env -v n8n_n8n-restored:\/data:ro --entrypoint node n8nio\/n8n:[^ ]+@sha256:[0-9a-f]{64} -e .*encryptionKey===process\.env\.N8N_ENCRYPTION_KEY/);
   assert.doesNotMatch(moved.calls, /down|volume rm/);
   assert.equal(moved.state, restored);
   keyHidden(moved);
@@ -595,4 +610,121 @@ test("install script: moves onto a restored copy only when it is n8n's data made
   assert.notEqual(noKey.status, 0);
   assert.match(noKey.out, /there is no key file for volume n8n_n8n-restored/);
   assert.equal(noKey.envText, null, "no key is invented for restored data");
+});
+
+// Review fixes (second round).
+const hex64 = /[0-9a-f]{64}/;
+
+test("install script (review): n8n runs as its own id, never an account or group on the machine", bashOpts, () => {
+  const first = runInstall([]);
+  assert.equal(first.status, 0, first.out);
+  assert.match(first.calls, /uid=10050$/m, "compose runs it as 10050");
+  assert.equal(first.uid, "10050", "the verified id is recorded");
+  for (const [s, message] of [
+    [{ passwd: "rhys:x:10050:10050::/home/rhys:/bin/bash" }, /user id 10050 is the account 'rhys' on this machine/],
+    [{ group: "media:x:10050:rhys" }, /group id 10050 is the group 'media' on this machine/],
+    [{ uidOverride: "1000" }, /must be a number from 10000 to 59999 \(got: '1000'\)/],
+    [{ uidOverride: "0" }, /must be a number from 10000 to 59999/],
+    [{ uidOverride: "10050:0" }, /must be a number from 10000 to 59999/],
+    [{ recordedUid: "../etc" }, /must be a number from 10000 to 59999/],
+  ]) {
+    const r = runInstall([], s);
+    assert.notEqual(r.status, 0, JSON.stringify(s));
+    assert.match(r.out, message, JSON.stringify(s));
+    assert.ok(!started(r), JSON.stringify(s));
+  }
+  const taken = runInstall([], { passwd: "rhys:x:10050:10050::/home/rhys:/bin/bash" });
+  assert.equal(taken.envText, null, "no key file is written for an install that is refused");
+  const chosen = runInstall([], { uidOverride: "20001" });
+  assert.equal(chosen.status, 0, chosen.out);
+  assert.match(chosen.calls, /uid=20001$/m);
+  assert.match(chosen.out, /User: 20001:20001 \(no account on this machine\)/);
+  assert.equal(chosen.uid, "20001");
+  const later = runInstall([], { existed: true, envFile: true, volumes: "n8n_n8n-data", recordedUid: "20001" });
+  assert.equal(later.status, 0, later.out);
+  assert.match(later.calls, /uid=20001$/m, "a later run keeps the recorded id");
+  const change = runInstall([], { existed: true, envFile: true, volumes: "n8n_n8n-data", recordedUid: "20001", uidOverride: "20002" });
+  assert.equal(change.status, 0, change.out);
+  assert.match(change.out, /Changing n8n's user id from 20001 to 20002/);
+  assert.match(change.calls, /-e .* 20002$/m, "the volume is handed to the new id");
+});
+
+test("install script (review): the volume is handed to n8n's id before it starts, by a pinned, offline, minimal root container", bashOpts, () => {
+  const r = runInstall([], { handed: "3" });
+  assert.equal(r.status, 0, r.out);
+  const lines = r.calls.split("\n");
+  const at = (re) => lines.findIndex((l) => re.test(l));
+  const create = at(/^docker compose .* up --no-start$/);
+  const chown = at(/^docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true -v n8n_n8n-data:\/data --entrypoint node n8nio\/n8n:3\.4\.5@sha256:[0-9a-f]{64} -e .*lchownSync.* 10050$/);
+  const start = at(/^docker compose .* up -d$/);
+  assert.ok(create >= 0 && chown > create && start > chown, `created, handed over, then started:\n${r.calls}`);
+  assert.doesNotMatch(lines[chown], /[^l]chownSync\(|followSymlinks|chown -R/, "links are never followed (lchown only)");
+  assert.match(r.out, /Data volume n8n_n8n-data: 3 entries handed to n8n's user 10050/);
+  assert.match(runInstall([]).out, /Data volume n8n_n8n-data: already n8n's user 10050's/);
+  const failed = runInstall([], { chownFails: true });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.out, /could not hand volume n8n_n8n-data to n8n's user 10050/);
+  assert.ok(!started(failed), "never started with the wrong owner");
+  assert.ok(removed(failed), "a first install removes the container it created");
+  assert.match(failed.out, /the data volume and the key file are kept/);
+});
+
+test("install script (review): a port published beyond loopback is taken down before waiting for n8n to answer", bashOpts, () => {
+  const r = runInstall([], { bindings: "5678/tcp=0.0.0.0:5678 " });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /Docker publishes it beyond loopback/);
+  assert.ok(removed(r));
+  assert.doesNotMatch(r.calls, /^curl /m, "taken down before any wait on its health");
+});
+
+test("install script (review): an address that cannot be withdrawn is reported, never passed over", bashOpts, () => {
+  const funnel = (j) => j.replace('{"Web"', '{"AllowFunnel":{"homelab:443":true},"Web"');
+  for (const s of [{ after: funnel(BOTH), offFails: true }, { before: funnel(BOTH), offFails: true }]) {
+    const r = runInstall(["--serve"], s);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /n8n's address could not be withdrawn\. Withdraw it now: sudo tailscale serve --https=5443 off/);
+  }
+  const unread = runInstall(["--serve"], { statusFail: "after", offFails: true });
+  assert.notEqual(unread.status, 0);
+  assert.match(unread.out, /nor withdraw n8n's address\. Withdraw it now/);
+});
+
+test("install script (review): a failed download is reported as one, not as bad data", bashOpts, () => {
+  const pulled = runInstall([], { imageMissing: true });
+  assert.equal(pulled.status, 0, pulled.out);
+  assert.match(pulled.calls, /^docker pull -q n8nio\/n8n:3\.4\.5@sha256:[0-9a-f]{64}$/m);
+  assert.doesNotMatch(runInstall([]).calls, /docker pull/, "pulled only if missing");
+  const r = runInstall([], { existed: true, envFile: true, recorded: "n8n_n8n-data", volumes: "n8n_n8n-data n8n_n8n-restored", useVolume: "n8n_n8n-restored", imageMissing: true, pullFails: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /could not download the pinned image/);
+  assert.doesNotMatch(r.out, /holds no n8n data/);
+  assert.ok(!started(r));
+});
+
+test("install script (review): a half-written key file is cleared, and a failed write leaves none", bashOpts, () => {
+  const left = runInstall([], { leftoverNew: true });
+  assert.equal(left.status, 0, left.out);
+  assert.match(left.out, /Removed a half-written key file left by an earlier run/);
+  assert.deepEqual(left.leftovers.sort(), ["data-volume", "n8n.env", "uid"]);
+  const again = runInstall([], { existed: true, envFile: true, volumes: "n8n_n8n-data", leftoverNew: true });
+  assert.equal(again.status, 0, again.out);
+  assert.ok(!again.leftovers.includes("n8n.env.new"));
+  assert.equal(again.key, fakeKey(), "the real key file is untouched");
+  const failed = runInstall([], { mvFails: true });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.out, /could not write .*n8n\.env; nothing else was changed/);
+  assert.ok(!failed.leftovers.includes("n8n.env.new"), "the temporary file holding the new key is removed");
+  assert.equal(failed.envText, null);
+  assert.ok(!started(failed));
+  assert.doesNotMatch(failed.out + failed.calls.replace(/sha256:[0-9a-f]{64}/g, ""), hex64, "no key in output or arguments");
+});
+
+test("install script (review): a slow first start is asked again, and 'could not tell' still says to create the owner now", bashOpts, () => {
+  const r = runInstall([], { setup: "" });
+  assert.equal(r.status, 0, r.out);
+  assert.equal((r.calls.match(/rest\/settings/g) ?? []).length, 31, "asked again for about a minute");
+  assert.match(r.out, /Owner account: could not tell/);
+  assert.match(r.out, /did not say whether its owner account exists/);
+  assert.match(r.out, /create n8n's owner account now/);
+  assert.match(r.out, /run with --serve/);
 });
