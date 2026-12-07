@@ -8,7 +8,7 @@ Integrated (on the release-candidate branch), Deployed, Owner action required.
 | # | Workstream | % | Highest status reached | Evidence | What stops it reaching 100 |
 |---|---|---|---|---|---|
 | 1 | RC2 production | 100 | Deployed | `c4df38e` live since 7 Dec 09:46; health checks green on each probe | — |
-| 2 | RC3 assembly | 40 | Integrated (trial only) | Trial merge of audit `c090404`, office `bc67c82` and kiosk `ea60be9`: no conflicts; test:mission 703/707, and the 4 failures are the known Windows-only ones; typecheck fails with 5 errors, all in two audit test files (run by the lead 7 Dec 15:50, shared RC2 install, identical lockfile) | Audit HIGH findings H1 and H2; full regression; browser tests; owner deploy |
+| 2 | RC3 assembly | 45 | Integrated (trial only) | Trial merge of audit `b190d83`, office `ad85b34` (with character art) and kiosk `ea60be9`: typecheck clean, test:mission 713/717 (the 4 failures are Windows-only file-mode tests, proven platform specific), rig and pack 17/17; 2 lint errors already in RC2 (run by the lead 7 Dec) | Audit M2, N1, N2 and lows; full regression; browser tests; owner deploy |
 | 3 | Workforce audit, cancellation, dispatch | 55 | Tested with fixtures | 60/60 tests re-run by the lead; Codex re-review hold | H1 (a granted start can outlive the stop), H2 (plan cancel against concurrent dispatch), M1 to M6; migration test on representative data with duplicates |
 | 4 | Ozo orchestration (plan, select, delegate, review) | 30 | Implemented (plan dispatch) | Plan dispatch on the audit branch | Automatic agent selection, parallel delegation, review loop, live view: queued after the audit fixes |
 | 5 | Living office and character interactions | 70 | Tested with genuine data (browser) | `bc67c82` benchmark: isometric against its fallbacks with all eight moving; genuine states override simulated idle; Sys inspects only on real open incidents | Real-device check on the tablet; art for six characters (row 6) |
@@ -22,8 +22,8 @@ Integrated (on the release-candidate branch), Deployed, Owner action required.
 | 13a | Uptime Kuma | 100 | Deployed | Restore rehearsal, reboot check and controlled outage all passed 7 Dec | — |
 | 13b | Jellyfin | 55 | Deployed, then paused | Installed 7 Dec; paused at the owner's request | Media folder, playback, 8920 tailnet rule (owner) |
 | 13c | n8n | 40 | Tested with fixtures | Two reviews; findings fixed at `aae863e` | Final fixes; install and admin (owner); synthetic enquiry check |
-| 13d | AdGuard Home | 30 | Tested with fixtures | Installer at `93415d2`; simplified design agreed | Simplification finished and reviewed; one-device test (owner); household change only after approval |
-| 13e | Umami, SearXNG, Stirling PDF | 15 | Implemented (partly) | Work in progress, not yet committed | Installers, reviews, installs |
+| 13d | AdGuard Home | 40 | Tested with fixtures | Re-review fixes at `e1ba628`: one fail-closed validator, owner grant plus allowed_clients, correlated client probe, strict config reader; 46 of 47 pass, 1 skipped (no Compose here) | Independent re-check; one-device test (owner `sudo`); household change only after approval |
+| 13e | Umami, SearXNG, Stirling PDF | 30 | Tested with fixtures | Installer tests 62/62, run by the lead without a time cap on 7 Dec | Reviews; installs (owner `sudo`); Umami is tailnet only, so public site hits need an owner decision |
 | 13f | Exit node and NAS preparation | 5 | Planned | — | Documented steps; exit node approval (owner) |
 | 14 | Digital Growth Studio | 35 | Tested with genuine data (one audit) | Enquiries inbox with scoped n8n intake credential; a real Lighthouse run; `08fb25f` | Uptime links, monthly reports, prospect research, n8n live feed |
 | 15 | Interface consistency | 35 | Tested with fixtures | Office and kiosk layouts checked in a real browser | Page-by-page audit at desktop, tablet and iPhone sizes |
