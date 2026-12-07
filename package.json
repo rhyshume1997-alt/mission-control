@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth-invariant.mjs",
     "test": "node scripts/test-all.mjs",
+    "test:n8n-demo": "node --test deploy/homelab/n8n/workflows/enquiry-intake.test.mjs",
     "test:collectors": "python3 -m unittest discover -s collectors",
     "mc:backup": "node scripts/mc-maintenance.mjs backup",
     "lint": "eslint .",

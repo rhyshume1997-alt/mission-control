@@ -1,0 +1,420 @@
+{
+  "results": [
+    {
+      "status": "new",
+      "leadId": "lead-6103addd",
+      "ref": "E01",
+      "name": "Alex Sample",
+      "email": "alex@bakes.example.com",
+      "business": "Harbour Bakes Ltd",
+      "website": "https://harbourbakes.example.com",
+      "websiteHost": "harbourbakes.example.com",
+      "message": "We need a new website for our bakery, the current one is ten years old. Hoping to launch next month.",
+      "budgetBand": "1500-5000",
+      "serviceInterest": "new-website",
+      "serviceMatches": 1,
+      "urgency": "medium",
+      "warnings": [],
+      "fitScore": 80,
+      "fitBand": "strong",
+      "fitReasons": [
+        "+30 budget 1500-5000",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-362d4235",
+      "ref": "E02",
+      "name": "Priya Placeholder",
+      "email": "priya@example.org",
+      "business": "Placeholder Plumbing",
+      "website": "https://placeholder-plumbing.example.com/contact",
+      "websiteHost": "placeholder-plumbing.example.com",
+      "message": "Our website is broken and slow, and the contact form shows an error. Need it fixed ASAP.",
+      "budgetBand": "500-1500",
+      "serviceInterest": "website-fixes",
+      "serviceMatches": 1,
+      "urgency": "high",
+      "warnings": [],
+      "fitScore": 70,
+      "fitBand": "strong",
+      "fitReasons": [
+        "+15 budget 500-1500",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named",
+        "+5 urgent"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-984dc48a",
+      "ref": "E03",
+      "name": "Sam Sample",
+      "email": "sam.sample@example.com",
+      "business": "",
+      "website": "",
+      "websiteHost": "",
+      "message": "Looking for a logo and branding for my new side project.",
+      "budgetBand": "under-500",
+      "serviceInterest": "branding",
+      "serviceMatches": 1,
+      "urgency": "low",
+      "warnings": [],
+      "fitScore": 30,
+      "fitBand": "weak",
+      "fitReasons": [
+        "+0 budget under-500",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-beb2a731",
+      "ref": "E04",
+      "name": "Jordan Fictional",
+      "email": "jordan@fictional-fitness.example.net",
+      "business": "Fictional Fitness Studio",
+      "website": "https://fictional-fitness.example.net",
+      "websiteHost": "fictional-fitness.example.net",
+      "message": "We want an online shop to sell training plans, plus automate the follow up emails after each purchase. Budget is flexible but we want to start in a few weeks.",
+      "budgetBand": "5000-plus",
+      "serviceInterest": "automation",
+      "serviceMatches": 2,
+      "urgency": "medium",
+      "warnings": [],
+      "fitScore": 95,
+      "fitBand": "strong",
+      "fitReasons": [
+        "+40 budget 5000-plus",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+5 message of 120+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "duplicate",
+      "ref": "E05",
+      "email": "alex@bakes.example.com",
+      "duplicateOf": "lead-6103addd",
+      "matchedOn": "email"
+    },
+    {
+      "status": "rejected",
+      "ref": "E06",
+      "errors": [
+        "email-invalid"
+      ]
+    },
+    {
+      "status": "rejected",
+      "ref": "E07",
+      "errors": [
+        "name-missing"
+      ]
+    },
+    {
+      "status": "spam",
+      "ref": "E08",
+      "email": "bot@spam-sender.invalid",
+      "reason": "spam-wording-or-many-links"
+    },
+    {
+      "status": "new",
+      "leadId": "lead-e47a492a",
+      "ref": "E09",
+      "name": "Morgan Imaginary",
+      "email": "morgan@imaginary-interiors.example.com",
+      "business": "Imaginary Interiors",
+      "website": "https://imaginary-interiors.example.com",
+      "websiteHost": "imaginary-interiors.example.com",
+      "message": "We would like help with SEO so people find us on Google, and possibly Google Ads too.",
+      "budgetBand": "1500-5000",
+      "serviceInterest": "seo",
+      "serviceMatches": 1,
+      "urgency": "low",
+      "warnings": [],
+      "fitScore": 80,
+      "fitBand": "strong",
+      "fitReasons": [
+        "+30 budget 1500-5000",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "rejected",
+      "ref": "E10",
+      "errors": [
+        "message-too-short"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-68242f2e",
+      "ref": "E11",
+      "name": "Casey Nonexistent",
+      "email": "casey@example.net",
+      "business": "Nonexistent Nails",
+      "website": "https://nonexistent-nails.example.com",
+      "websiteHost": "nonexistent-nails.example.com",
+      "message": "Can you help? I do nails and my Instagram is doing ok but I have nothing else online.",
+      "budgetBand": "not-sure",
+      "serviceInterest": "general-enquiry",
+      "serviceMatches": 0,
+      "urgency": "low",
+      "warnings": [],
+      "fitScore": 50,
+      "fitBand": "possible",
+      "fitReasons": [
+        "+10 budget not-sure",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters"
+      ]
+    },
+    {
+      "status": "duplicate",
+      "ref": "E12",
+      "email": "casey@nonexistent-nails.example.com",
+      "duplicateOf": "lead-68242f2e",
+      "matchedOn": "website-and-name"
+    },
+    {
+      "status": "new",
+      "leadId": "lead-40a12b3d",
+      "ref": "E13",
+      "name": "Robin Notreal",
+      "email": "robin@notreal-roofing.example.com",
+      "business": "Notreal Roofing",
+      "website": "https://notreal-roofing.example.com",
+      "websiteHost": "notreal-roofing.example.com",
+      "message": "Our website is down!! Customers cannot reach us. Please fix today, we will pay whatever it takes.",
+      "budgetBand": "5000-plus",
+      "serviceInterest": "website-fixes",
+      "serviceMatches": 1,
+      "urgency": "high",
+      "warnings": [],
+      "fitScore": 95,
+      "fitBand": "strong",
+      "fitReasons": [
+        "+40 budget 5000-plus",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named",
+        "+5 urgent"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-eb3be810",
+      "ref": "E14",
+      "name": "Quinn Sampleton",
+      "email": "quinn@example.com",
+      "business": "Quinn's Quilts",
+      "website": "",
+      "websiteHost": "",
+      "message": "We sell quilts at craft fairs and want a shop on our own website, with a simple checkout. Not in a rush.",
+      "budgetBand": "500-1500",
+      "serviceInterest": "online-shop",
+      "serviceMatches": 1,
+      "urgency": "low",
+      "warnings": [],
+      "fitScore": 55,
+      "fitBand": "possible",
+      "fitReasons": [
+        "+15 budget 500-1500",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-832ea1e4",
+      "ref": "E15",
+      "name": "Lee Pretend",
+      "email": "lee@pretend-pottery.example.org",
+      "business": "Pretend Pottery",
+      "website": "https://pretend-pottery.example.org",
+      "websiteHost": "pretend-pottery.example.org",
+      "message": "We need to automate our workflow: enquiries come by email and get lost in a spreadsheet.",
+      "budgetBand": "under-500",
+      "serviceInterest": "automation",
+      "serviceMatches": 2,
+      "urgency": "low",
+      "warnings": [],
+      "fitScore": 50,
+      "fitBand": "possible",
+      "fitReasons": [
+        "+0 budget under-500",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-29bc92f4",
+      "ref": "E16",
+      "name": "Dana Hypothetical",
+      "email": "dana@hypothetical-hr.example.net",
+      "business": "Hypothetical HR",
+      "website": "https://hypothetical-hr.example.net",
+      "websiteHost": "hypothetical-hr.example.net",
+      "message": "Rebuild our website from scratch before Christmas; the old site is slow.",
+      "budgetBand": "1500-5000",
+      "serviceInterest": "new-website",
+      "serviceMatches": 1,
+      "urgency": "medium",
+      "warnings": [],
+      "fitScore": 80,
+      "fitBand": "strong",
+      "fitReasons": [
+        "+30 budget 1500-5000",
+        "+10 has a website",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-3d8df861",
+      "ref": "E17",
+      "name": "Jamie Invented",
+      "email": "jamie@invented-ink.invalid",
+      "business": "Invented Ink Tattoo",
+      "website": "",
+      "websiteHost": "",
+      "message": "Interested in Facebook ads and Instagram ads to get more bookings, this month if possible.",
+      "budgetBand": "not-sure",
+      "serviceInterest": "advertising",
+      "serviceMatches": 1,
+      "urgency": "medium",
+      "warnings": [],
+      "fitScore": 50,
+      "fitBand": "possible",
+      "fitReasons": [
+        "+10 budget not-sure",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named"
+      ]
+    },
+    {
+      "status": "new",
+      "leadId": "lead-adc84236",
+      "ref": "E18",
+      "name": "Sky Madeup",
+      "email": "sky@madeup-music.example.com",
+      "business": "",
+      "website": "https://madeup-music.example.com/shop",
+      "websiteHost": "madeup-music.example.com",
+      "message": "Hello, I run a small music teaching business and just wondering what you offer and what it costs.",
+      "budgetBand": "1500-5000",
+      "serviceInterest": "general-enquiry",
+      "serviceMatches": 0,
+      "urgency": "low",
+      "warnings": [],
+      "fitScore": 60,
+      "fitBand": "possible",
+      "fitReasons": [
+        "+30 budget 1500-5000",
+        "+10 has a website",
+        "+10 business-style email address",
+        "+10 message of 40+ characters"
+      ]
+    },
+    {
+      "status": "duplicate",
+      "ref": "E19",
+      "email": "robin@notreal-roofing.example.com",
+      "duplicateOf": "lead-40a12b3d",
+      "matchedOn": "email"
+    },
+    {
+      "status": "new",
+      "leadId": "lead-ead79294",
+      "ref": "E20",
+      "name": "Blake Counterfeit",
+      "email": "blake@counterfeit-cafe.example.com",
+      "business": "Counterfeit Cafe",
+      "website": "",
+      "websiteHost": "",
+      "message": "We want a new website and an online shop for our cafe, with SEO so we show up on Google. Need it by Friday.",
+      "budgetBand": "unspecified",
+      "serviceInterest": "seo",
+      "serviceMatches": 2,
+      "urgency": "high",
+      "warnings": [
+        "website-unreadable",
+        "budget-unreadable"
+      ],
+      "fitScore": 55,
+      "fitBand": "possible",
+      "fitReasons": [
+        "+10 budget unspecified",
+        "+10 gave a business name",
+        "+10 business-style email address",
+        "+10 message of 40+ characters",
+        "+10 a service we offer is named",
+        "+5 urgent"
+      ]
+    }
+  ],
+  "newKnown": {
+    "e:alex@bakes.example.com": "lead-6103addd",
+    "w:harbourbakes.example.com|alex sample": "lead-6103addd",
+    "e:priya@example.org": "lead-362d4235",
+    "w:placeholder-plumbing.example.com|priya placeholder": "lead-362d4235",
+    "e:sam.sample@example.com": "lead-984dc48a",
+    "e:jordan@fictional-fitness.example.net": "lead-beb2a731",
+    "w:fictional-fitness.example.net|jordan fictional": "lead-beb2a731",
+    "e:morgan@imaginary-interiors.example.com": "lead-e47a492a",
+    "w:imaginary-interiors.example.com|morgan imaginary": "lead-e47a492a",
+    "e:casey@example.net": "lead-68242f2e",
+    "w:nonexistent-nails.example.com|casey nonexistent": "lead-68242f2e",
+    "e:robin@notreal-roofing.example.com": "lead-40a12b3d",
+    "w:notreal-roofing.example.com|robin notreal": "lead-40a12b3d",
+    "e:quinn@example.com": "lead-eb3be810",
+    "e:lee@pretend-pottery.example.org": "lead-832ea1e4",
+    "w:pretend-pottery.example.org|lee pretend": "lead-832ea1e4",
+    "e:dana@hypothetical-hr.example.net": "lead-29bc92f4",
+    "w:hypothetical-hr.example.net|dana hypothetical": "lead-29bc92f4",
+    "e:jamie@invented-ink.invalid": "lead-3d8df861",
+    "e:sky@madeup-music.example.com": "lead-adc84236",
+    "w:madeup-music.example.com|sky madeup": "lead-adc84236",
+    "e:blake@counterfeit-cafe.example.com": "lead-ead79294"
+  },
+  "summary": {
+    "received": 20,
+    "new": 13,
+    "duplicate": 3,
+    "rejected": 3,
+    "spam": 1
+  }
+}

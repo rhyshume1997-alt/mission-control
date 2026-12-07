@@ -1,2 +1,4 @@
 # Shell scripts run on Linux; keep them LF in every checkout, Windows included.
 *.sh text eol=lf
+# The n8n demo's Code node source is compared byte for byte with these files.
+deploy/homelab/n8n/workflows/* text eol=lf

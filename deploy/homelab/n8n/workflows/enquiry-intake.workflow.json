@@ -1,0 +1,122 @@
+{
+  "name": "Digital Growth Studio: enquiry intake (synthetic demo)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Enquiry intake (synthetic demo)\nValidates, tidies, classifies (service, urgency, fit score by fixed rules, no AI) and de-duplicates website enquiries.\n\n- Run it with **Execute workflow**: it uses 20 fictional enquiries.\n- The webhook accepts a POST with name, email, business, website, message, budget. Test URL first; activate for the production URL.\n- Sends nothing, calls nothing outside n8n, needs no credentials.\n- Leads are kept in this workflow's stored data only when run from the active webhook.",
+        "height": 260,
+        "width": 420
+      },
+      "id": "6d1f0c2e-0f64-4c0e-9a51-1b0d5c0a1001",
+      "name": "About this workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "6d1f0c2e-0f64-4c0e-9a51-1b0d5c0a1002",
+      "name": "Run the demo",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Fixture: 20 obviously fictional enquiries (example.com / example.org / example.net / .invalid only).\nconst enquiries = [\n  {\n    \"id\": \"E01\",\n    \"name\": \"Alex Sample\",\n    \"email\": \"alex@bakes.example.com\",\n    \"business\": \"Harbour Bakes Ltd\",\n    \"website\": \"https://www.harbourbakes.example.com/\",\n    \"budget\": \"£1,500 - £5,000\",\n    \"message\": \"We need a new website for our bakery, the current one is ten years old. Hoping to launch next month.\"\n  },\n  {\n    \"id\": \"E02\",\n    \"name\": \"Priya Placeholder\",\n    \"email\": \"priya@example.org\",\n    \"business\": \"Placeholder Plumbing\",\n    \"website\": \"HTTP://Placeholder-Plumbing.example.com/contact?x=1\",\n    \"budget\": \"500-1500\",\n    \"message\": \"Our website is broken and slow, and the contact form shows an error. Need it fixed ASAP.\"\n  },\n  {\n    \"id\": \"E03\",\n    \"name\": \"Sam Sample\",\n    \"email\": \"sam.sample@example.com\",\n    \"business\": \"\",\n    \"website\": \"\",\n    \"budget\": \"under 500\",\n    \"message\": \"Looking for a logo and branding for my new side project.\"\n  },\n  {\n    \"id\": \"E04\",\n    \"name\": \"Jordan Fictional\",\n    \"email\": \"jordan@fictional-fitness.example.net\",\n    \"business\": \"Fictional Fitness Studio\",\n    \"website\": \"fictional-fitness.example.net\",\n    \"budget\": \"£5k+\",\n    \"message\": \"We want an online shop to sell training plans, plus automate the follow up emails after each purchase. Budget is flexible but we want to start in a few weeks.\"\n  },\n  {\n    \"id\": \"E05\",\n    \"name\": \"Alex Sample\",\n    \"email\": \"ALEX@BAKES.EXAMPLE.COM\",\n    \"business\": \"Harbour Bakes Ltd\",\n    \"website\": \"harbourbakes.example.com\",\n    \"budget\": \"1500-5000\",\n    \"message\": \"Following up on my earlier enquiry about the website.\"\n  },\n  {\n    \"id\": \"E06\",\n    \"name\": \"Riley Nobody\",\n    \"email\": \"not-an-email\",\n    \"business\": \"Nobody Nets\",\n    \"website\": \"\",\n    \"budget\": \"500-1500\",\n    \"message\": \"Please call me about a new website for our business.\"\n  },\n  {\n    \"id\": \"E07\",\n    \"name\": \"\",\n    \"email\": \"anon@example.com\",\n    \"business\": \"\",\n    \"website\": \"\",\n    \"budget\": \"\",\n    \"message\": \"How much do you charge for a small website?\"\n  },\n  {\n    \"id\": \"E08\",\n    \"name\": \"Spam Bot\",\n    \"email\": \"bot@spam-sender.invalid\",\n    \"business\": \"Rank Fast\",\n    \"website\": \"\",\n    \"budget\": \"5000-plus\",\n    \"message\": \"Buy backlinks and guaranteed rankings today, click here http://a.invalid http://b.invalid\"\n  },\n  {\n    \"id\": \"E09\",\n    \"name\": \"Morgan Imaginary\",\n    \"email\": \"morgan@imaginary-interiors.example.com\",\n    \"business\": \"Imaginary Interiors\",\n    \"website\": \"https://imaginary-interiors.example.com\",\n    \"budget\": \"1500-5000\",\n    \"message\": \"We would like help with SEO so people find us on Google, and possibly Google Ads too.\"\n  },\n  {\n    \"id\": \"E10\",\n    \"name\": \"Taylor Madeup\",\n    \"email\": \"taylor@madeup-motors.example.com\",\n    \"business\": \"Madeup Motors\",\n    \"website\": \"madeup-motors.example.com/\",\n    \"budget\": \"\",\n    \"message\": \"Hi there\"\n  },\n  {\n    \"id\": \"E11\",\n    \"name\": \"Casey Nonexistent\",\n    \"email\": \"casey@example.net\",\n    \"business\": \"Nonexistent Nails\",\n    \"website\": \"www.nonexistent-nails.example.com\",\n    \"budget\": \"not sure\",\n    \"message\": \"Can you help? I do nails and my Instagram is doing ok but I have nothing else online.\"\n  },\n  {\n    \"id\": \"E12\",\n    \"name\": \"Casey Nonexistent\",\n    \"email\": \"casey@nonexistent-nails.example.com\",\n    \"business\": \"Nonexistent Nails\",\n    \"website\": \"https://nonexistent-nails.example.com/\",\n    \"budget\": \"not sure\",\n    \"message\": \"Sending again from my work address in case the first one got lost.\"\n  },\n  {\n    \"id\": \"E13\",\n    \"name\": \"Robin Notreal\",\n    \"email\": \"robin@notreal-roofing.example.com\",\n    \"business\": \"Notreal Roofing\",\n    \"website\": \"notreal-roofing.example.com\",\n    \"budget\": \"5000+\",\n    \"message\": \"Our website is down!! Customers cannot reach us. Please fix today, we will pay whatever it takes.\"\n  },\n  {\n    \"id\": \"E14\",\n    \"name\": \"Quinn Sampleton\",\n    \"email\": \"quinn@example.com\",\n    \"business\": \"Quinn's Quilts\",\n    \"website\": \"\",\n    \"budget\": \"£500-£1,500\",\n    \"message\": \"We sell quilts at craft fairs and want a shop on our own website, with a simple checkout. Not in a rush.\"\n  },\n  {\n    \"id\": \"E15\",\n    \"name\": \"Lee Pretend\",\n    \"email\": \"lee@pretend-pottery.example.org\",\n    \"business\": \"Pretend Pottery\",\n    \"website\": \"pretend-pottery.example.org\",\n    \"budget\": \"under500\",\n    \"message\": \"We need to automate our workflow: enquiries come by email and get lost in a spreadsheet.\"\n  },\n  {\n    \"id\": \"E16\",\n    \"name\": \"Dana Hypothetical\",\n    \"email\": \"dana@hypothetical-hr.example.net\",\n    \"business\": \"Hypothetical HR\",\n    \"website\": \"hypothetical-hr.example.net\",\n    \"budget\": \"1500-5000\",\n    \"message\": \"Rebuild our website from scratch before Christmas; the old site is slow.\"\n  },\n  {\n    \"id\": \"E17\",\n    \"name\": \"Jamie Invented\",\n    \"email\": \"jamie@invented-ink.invalid\",\n    \"business\": \"Invented Ink Tattoo\",\n    \"website\": \"\",\n    \"budget\": \"unsure\",\n    \"message\": \"Interested in Facebook ads and Instagram ads to get more bookings, this month if possible.\"\n  },\n  {\n    \"id\": \"E18\",\n    \"name\": \"Sky Madeup\",\n    \"email\": \"sky@madeup-music.example.com\",\n    \"business\": \"\",\n    \"website\": \"https://madeup-music.example.com/shop/?ref=x#top\",\n    \"budget\": \"£2k\",\n    \"message\": \"Hello, I run a small music teaching business and just wondering what you offer and what it costs.\"\n  },\n  {\n    \"id\": \"E19\",\n    \"name\": \"Robin Notreal\",\n    \"email\": \"Robin@Notreal-Roofing.example.com\",\n    \"business\": \"Notreal Roofing\",\n    \"website\": \"\",\n    \"budget\": \"\",\n    \"message\": \"Sorry, sent the last one twice by mistake, ignore the duplicate.\"\n  },\n  {\n    \"id\": \"E20\",\n    \"name\": \"Blake Counterfeit\",\n    \"email\": \"blake@counterfeit-cafe.example.com\",\n    \"business\": \"Counterfeit Cafe\",\n    \"website\": \"not a website\",\n    \"budget\": \"lots\",\n    \"message\": \"We want a new website and an online shop for our cafe, with SEO so we show up on Google. Need it by Friday.\"\n  }\n];\nreturn enquiries.map((enquiry) => ({ json: enquiry }));\n"
+      },
+      "id": "6d1f0c2e-0f64-4c0e-9a51-1b0d5c0a1003",
+      "name": "Synthetic enquiries (fixture)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dgs-enquiry-demo",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "6d1f0c2e-0f64-4c0e-9a51-1b0d5c0a1004",
+      "name": "Enquiry webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        220
+      ],
+      "webhookId": "6d1f0c2e-0f64-4c0e-9a51-1b0d5c0a1005"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Digital Growth Studio: website-enquiry intake rules.\n// Pure JavaScript, no imports, no network, no clock, no randomness: the same enquiry always gives the same answer.\n// This exact file (enquiry-logic.cjs) is copied, unchanged, into the \"Process enquiries\" Code node of enquiry-intake.workflow.json by\n// build-workflow.js, and the tests check the two still match. Do not use require/import here: n8n's Code node has none.\n\nconst BUDGET_BANDS = ['under-500', '500-1500', '1500-5000', '5000-plus', 'not-sure', 'unspecified'];\n\nconst FREE_EMAIL_DOMAINS = [\n  'gmail.com', 'googlemail.com', 'hotmail.com', 'hotmail.co.uk', 'outlook.com', 'live.com', 'yahoo.com',\n  'yahoo.co.uk', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'btinternet.com',\n];\n\n// Service interest: the rule with the most matching patterns wins; a tie goes to the earlier rule.\nconst SERVICE_RULES = [\n  { service: 'new-website', patterns: [/\\bnew (website|site)\\b/, /\\b(redesign|relaunch|rebuild|from scratch)\\b/, /\\bbuild (me |us )?a (website|site)\\b/, /\\bwebsite build\\b/] },\n  { service: 'website-fixes', patterns: [/\\b(broken|bug|bugs|not loading|error|errors|slow|fix|fixes|hacked|small change|small changes)\\b/, /\\bupdate (my|our|the) (site|website)\\b/] },\n  { service: 'online-shop', patterns: [/\\b(shop|store|ecommerce|e-commerce|woocommerce|shopify|checkout|products? online)\\b/] },\n  { service: 'seo', patterns: [/\\bseo\\b/, /\\bgoogle (ranking|rankings|search)\\b/, /\\bsearch engine\\b/, /\\bfound on google\\b/, /\\bshow up on google\\b/] },\n  { service: 'advertising', patterns: [/\\b(ppc|google ads|facebook ads|instagram ads|paid ads|ad campaign|adverts?)\\b/] },\n  { service: 'automation', patterns: [/\\b(automat\\w*|workflow|workflows|zapier|n8n)\\b/, /\\b(follow[- ]?ups?|enquiry handling|enquiries? (are|is) (a mess|lost))\\b/, /\\b(spreadsheet|spreadsheets)\\b/] },\n  { service: 'branding', patterns: [/\\b(logo|branding|brand identity|rebrand)\\b/] },\n];\n\nconst URGENT_PATTERN = /\\b(urgent|urgently|asap|immediately|emergency|today|tomorrow|this week|deadline|site is down|website is down|by friday|by monday)\\b/;\nconst SOON_PATTERN = /\\b(soon|this month|next month|few weeks|couple of weeks|before (summer|christmas|the new year)|in the next)\\b/;\nconst SPAM_PATTERN = /\\b(backlinks?|casino|crypto|bitcoin|payday|loans?|viagra|guaranteed (rankings?|traffic)|click here|work from home|investment opportunity)\\b/;\n\nfunction clean(value, max) {\n  if (value === undefined || value === null) return '';\n  if (typeof value !== 'string' && typeof value !== 'number') return '';\n  return String(value).replace(/[\\u0000-\\u001f\\u007f]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, max);\n}\n\nfunction normaliseEmail(value) {\n  const email = clean(value, 254).toLowerCase();\n  return /^[a-z0-9._%+-]+@[a-z0-9-]+(\\.[a-z0-9-]+)+$/.test(email) ? email : '';\n}\n\n// Returns { website (secure address with host and path, or empty), host, unreadable }. Query strings and\n// fragments are dropped. The address is only ever tidied as text; nothing here fetches it.\nfunction normaliseWebsite(value) {\n  const raw = clean(value, 300).toLowerCase();\n  if (!raw) return { website: '', host: '', unreadable: false };\n  let rest = raw.replace(/^https?:\\/\\//, '').replace(/^www\\./, '');\n  rest = rest.split(/[?#]/)[0];\n  const slash = rest.indexOf('/');\n  const host = slash === -1 ? rest : rest.slice(0, slash);\n  const path = slash === -1 ? '' : rest.slice(slash).replace(/\\/+$/, '');\n  if (!/^[a-z0-9-]+(\\.[a-z0-9-]+)+$/.test(host)) return { website: '', host: '', unreadable: true };\n  return { website: 'https://' + host + path, host: host, unreadable: false };\n}\n\n// Budgets are pounds. Accepts the canonical bands, or free text such as \"£500-£1,500\", \"under 500\", \"5k+\".\nfunction normaliseBudget(value) {\n  const text = clean(value, 60).toLowerCase().replace(/[£,\\s]/g, '');\n  if (!text) return { band: 'unspecified', unreadable: false };\n  if (BUDGET_BANDS.indexOf(text) !== -1) return { band: text, unreadable: false };\n  if (/notsure|noidea|unsure|dontknow|don'tknow|flexible|tbc|openminded/.test(text)) return { band: 'not-sure', unreadable: false };\n  const numbers = [];\n  const pattern = /(\\d+(?:\\.\\d+)?)(k?)/g;\n  let match;\n  while ((match = pattern.exec(text)) !== null) numbers.push(parseFloat(match[1]) * (match[2] === 'k' ? 1000 : 1));\n  if (numbers.length === 0) return { band: 'unspecified', unreadable: true };\n  let amount = Math.max.apply(null, numbers);\n  if (/under|less|upto|below|max/.test(text)) amount = Math.min.apply(null, numbers) - 1;\n  else if (/over|plus|more|above|\\+|from|min/.test(text)) amount = Math.min.apply(null, numbers) + 1;\n  let band = '5000-plus';\n  if (amount < 500) band = 'under-500';\n  else if (amount <= 1500) band = '500-1500';\n  else if (amount <= 5000) band = '1500-5000';\n  return { band: band, unreadable: false };\n}\n\nfunction classifyService(message) {\n  const text = message.toLowerCase();\n  let best = { service: 'general-enquiry', matches: 0 };\n  for (let i = 0; i < SERVICE_RULES.length; i += 1) {\n    let matches = 0;\n    for (let j = 0; j < SERVICE_RULES[i].patterns.length; j += 1) {\n      if (SERVICE_RULES[i].patterns[j].test(text)) matches += 1;\n    }\n    if (matches > best.matches) best = { service: SERVICE_RULES[i].service, matches: matches };\n  }\n  return best;\n}\n\nfunction classifyUrgency(message) {\n  const text = message.toLowerCase();\n  if (URGENT_PATTERN.test(text)) return 'high';\n  if (SOON_PATTERN.test(text)) return 'medium';\n  return 'low';\n}\n\nfunction looksLikeSpam(message) {\n  const text = message.toLowerCase();\n  const links = (text.match(/https?:\\/\\/|www\\./g) || []).length;\n  return SPAM_PATTERN.test(text) || links >= 2;\n}\n\nconst BUDGET_POINTS = { 'under-500': 0, '500-1500': 15, '1500-5000': 30, '5000-plus': 40, 'not-sure': 10, unspecified: 10 };\n\n// Fit score, 0 to 100, from visible rules. Every point is listed in \"reasons\" so the owner can see why.\nfunction scoreFit(lead) {\n  const reasons = [];\n  let score = 0;\n  function add(points, why) { score += points; reasons.push('+' + points + ' ' + why); }\n  add(BUDGET_POINTS[lead.budgetBand], 'budget ' + lead.budgetBand);\n  if (lead.websiteHost) add(10, 'has a website');\n  if (lead.business) add(10, 'gave a business name');\n  const domain = lead.email.split('@')[1];\n  if (FREE_EMAIL_DOMAINS.indexOf(domain) === -1) add(10, 'business-style email address');\n  if (lead.message.length >= 40) add(10, 'message of 40+ characters');\n  if (lead.message.length >= 120) add(5, 'message of 120+ characters');\n  if (lead.serviceInterest !== 'general-enquiry') add(10, 'a service we offer is named');\n  if (lead.urgency === 'high') add(5, 'urgent');\n  return { score: score, reasons: reasons };\n}\n\nfunction fitBand(score) {\n  if (score >= 70) return 'strong';\n  if (score >= 40) return 'possible';\n  return 'weak';\n}\n\n// Small deterministic id from the dedupe key (djb2). Not secure, not meant to be: it only names a lead.\nfunction leadIdFor(key) {\n  let hash = 5381;\n  for (let i = 0; i < key.length; i += 1) hash = ((hash * 33) ^ key.charCodeAt(i)) >>> 0;\n  return 'lead-' + ('00000000' + hash.toString(16)).slice(-8);\n}\n\n// rawList: array of objects with name, email, business, website, message, budget (and an optional \"ref\").\n// known: map of dedupe key -> leadId already stored (it is not changed; new keys come back in newKnown).\n// Returns { results, newKnown, summary }.\nfunction processEnquiries(rawList, known) {\n  const seen = Object.assign({}, known || {});\n  const newKnown = {};\n  const results = [];\n  const summary = { received: 0, new: 0, duplicate: 0, rejected: 0, spam: 0 };\n  const list = Array.isArray(rawList) ? rawList : [];\n  for (let index = 0; index < list.length; index += 1) {\n    const raw = list[index] && typeof list[index] === 'object' ? list[index] : {};\n    const ref = clean(raw.ref !== undefined ? raw.ref : raw.id, 40);\n    summary.received += 1;\n\n    const name = clean(raw.name, 100);\n    const email = normaliseEmail(raw.email);\n    const business = clean(raw.business, 120);\n    const message = clean(raw.message, 2000);\n    const website = normaliseWebsite(raw.website);\n    const budget = normaliseBudget(raw.budget !== undefined ? raw.budget : raw.budgetBand);\n\n    const errors = [];\n    if (name.length < 2) errors.push('name-missing');\n    if (!email) errors.push('email-invalid');\n    if (message.length < 10) errors.push('message-too-short');\n    if (errors.length > 0) {\n      summary.rejected += 1;\n      results.push({ status: 'rejected', ref: ref, errors: errors });\n      continue;\n    }\n\n    const warnings = [];\n    if (website.unreadable) warnings.push('website-unreadable');\n    if (budget.unreadable) warnings.push('budget-unreadable');\n\n    if (looksLikeSpam(message)) {\n      summary.spam += 1;\n      results.push({ status: 'spam', ref: ref, email: email, reason: 'spam-wording-or-many-links' });\n      continue;\n    }\n\n    const emailKey = 'e:' + email;\n    const siteKey = website.host ? 'w:' + website.host + '|' + name.toLowerCase() : '';\n    let matchedOn = '';\n    let duplicateOf = '';\n    if (seen[emailKey]) { matchedOn = 'email'; duplicateOf = seen[emailKey]; }\n    else if (siteKey && seen[siteKey]) { matchedOn = 'website-and-name'; duplicateOf = seen[siteKey]; }\n    if (duplicateOf) {\n      summary.duplicate += 1;\n      results.push({ status: 'duplicate', ref: ref, email: email, duplicateOf: duplicateOf, matchedOn: matchedOn });\n      continue;\n    }\n\n    const service = classifyService(message);\n    const lead = {\n      status: 'new',\n      leadId: leadIdFor(emailKey),\n      ref: ref,\n      name: name,\n      email: email,\n      business: business,\n      website: website.website,\n      websiteHost: website.host,\n      message: message,\n      budgetBand: budget.band,\n      serviceInterest: service.service,\n      serviceMatches: service.matches,\n      urgency: classifyUrgency(message),\n      warnings: warnings,\n    };\n    const fit = scoreFit(lead);\n    lead.fitScore = fit.score;\n    lead.fitBand = fitBand(fit.score);\n    lead.fitReasons = fit.reasons;\n    seen[emailKey] = lead.leadId;\n    newKnown[emailKey] = lead.leadId;\n    if (siteKey) { seen[siteKey] = lead.leadId; newKnown[siteKey] = lead.leadId; }\n    summary.new += 1;\n    results.push(lead);\n  }\n  return { results: results, newKnown: newKnown, summary: summary };\n}\n\nif (typeof module !== 'undefined' && module.exports) {\n  module.exports = { processEnquiries, normaliseEmail, normaliseWebsite, normaliseBudget, classifyService, classifyUrgency, scoreFit, fitBand, leadIdFor };\n}\n\n// ---- n8n glue (not part of the tested module) ----\n// Reads the incoming enquiries (a webhook POST body, or the fixture node's items), classifies them, and keeps a\n// small list of leads and their de-duplication keys in this workflow's own stored data (inside n8n's data volume).\n// Stored data is saved only when the workflow runs from its active (production) webhook, not from \"Execute workflow\".\nconst MAX_PER_CALL = 100;\nconst MAX_STORED_LEADS = 5000;\nconst stored = $getWorkflowStaticData('global');\nstored.known = stored.known || {};\nstored.leads = stored.leads || {};\nconst incoming = [];\nfor (const item of $input.all()) {\n  const body = item.json && typeof item.json.body === 'object' && item.json.body !== null ? item.json.body : item.json;\n  if (Array.isArray(body)) incoming.push(...body);\n  else incoming.push(body);\n}\nconst outcome = processEnquiries(incoming.slice(0, MAX_PER_CALL), stored.known);\nconst storedAt = new Date().toISOString();\nlet storageFull = false;\nfor (const result of outcome.results) {\n  if (result.status !== 'new') continue;\n  if (Object.keys(stored.leads).length >= MAX_STORED_LEADS) { storageFull = true; break; }\n  stored.leads[result.leadId] = Object.assign({}, result, { storedAt: storedAt });\n}\nif (!storageFull) Object.assign(stored.known, outcome.newKnown);\nreturn outcome.results.map((result) => ({\n  json: Object.assign({}, result, { summary: outcome.summary, storageFull: storageFull, truncated: incoming.length > MAX_PER_CALL }),\n}));\n"
+      },
+      "id": "6d1f0c2e-0f64-4c0e-9a51-1b0d5c0a1006",
+      "name": "Process enquiries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Run the demo": {
+      "main": [
+        [
+          {
+            "node": "Synthetic enquiries (fixture)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Synthetic enquiries (fixture)": {
+      "main": [
+        [
+          {
+            "node": "Process enquiries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enquiry webhook": {
+      "main": [
+        [
+          {
+            "node": "Process enquiries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

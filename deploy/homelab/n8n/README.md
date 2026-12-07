@@ -27,7 +27,8 @@ internal port for its code runner, which would be confusing in logs.
 
 Why templates are off: browsing them calls `api.n8n.io`, and a template can bring in Code nodes and credential prompts
 nobody here has reviewed. Import a workflow file you have read instead (a new workflow's menu, **Import from File**). Community
-nodes (packages installed from npm while n8n runs) are off for the same reason.
+nodes (packages installed from npm while n8n runs) are off for the same reason. The first workflow to import, a synthetic
+enquiry-intake demo, is in [`workflows/`](workflows/README.md).
 
 Why its own user id: on the Lenovo, uid 1000 is your login account. A program running as the same id as n8n can read
 n8n's environment (the key) from `/proc/<pid>/environ`, and its files (the database and settings) through
