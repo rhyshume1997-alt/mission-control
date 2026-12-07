@@ -95,7 +95,7 @@ Owner's directive 7 Dec ~11:55 UTC: maximum throughput, no fixed limit on worker
 | 1 | Ozo animation from the owner's sprite sheet; office fixes; asset pipeline | Claude (Opus) | `claude/office-isometric` | Owner's sheet (supplied 11:51) | In progress |
 | 2 | Remaining characters' animations | Lead + ChatGPT images | `claude/office-isometric` | Pipeline from 1; a sheet per character | Waiting on 1 |
 | 3 | n8n installer second review | Claude (Opus), read-only | `claude/homelab-n8n` `54db065` | – | In progress |
-| 4 | n8n demo workflow (website enquiries, synthetic data) | Claude (Sonnet) | `claude/n8n-demo-workflow` | – | In progress |
+| 4 | n8n demo workflow (website enquiries, synthetic data) | Claude (Sonnet) | `claude/n8n-demo-workflow` `6ab4975` | – | Implemented: 20 fictional enquiries, rules module, importable workflow; 15 of 15 tests (re-run by the lead). Never run inside n8n yet. Codex review running |
 | 5 | AdGuard Home preparation (one test device; exit-node note) | Claude (Sonnet) | `claude/homelab-adguard` | – | In progress |
 | 6 | Windows desktop companion prototype | Claude (Opus) | `claude/desktop-companion` | – | In progress |
 | 7 | Tablet kiosk (reconnection, wake lock, dimming, rotation, device checklist) | Claude (Sonnet) | `claude/tablet-kiosk` | – | In progress |
