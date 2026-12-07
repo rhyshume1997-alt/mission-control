@@ -90,10 +90,13 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 
 | Item | Status | Notes |
 |---|---|---|
-| Collectors: Defender, Event Logs, Windows Firewall, network | Defender, Firewall and Event Logs built on `claude/sys-windows-sources`, not yet demonstrated; network planned | Read-only, no admin. See [SYS-WINDOWS-SOURCES.md](SYS-WINDOWS-SOURCES.md). |
-| Sysmon, AdGuard and Uptime Kuma events | Blocked (installs) | Not installed; installs need approval. |
-| Deterministic rules, incident history, daily briefing | Planned | Never implies "secure" from an absence of alerts. |
-| Agent audit events (refused actions) as a source | In progress | See section 1. |
+| Collectors: Defender, Event Logs, Windows Firewall, network | Implemented (fixture only on the host) | Defender status and detection history, Firewall and event counts on the desktop; tailnet devices and Lenovo listening ports through `sysSources` (branch `claude/sys-security`). Read live on the desktop, unelevated; Mission Control has not yet received a live reading. See [SYS-COVERAGE.md](SYS-COVERAGE.md). |
+| Sysmon | Blocked (owner install) | Collector support and a reviewed minimal config built; install checklist in [SYSMON.md](SYSMON.md). Not installed. |
+| AdGuard and Uptime Kuma events | Blocked (installs) | Kuma reader built earlier; AdGuard rule reports "not collected" until AdGuard exists and a reader is built. |
+| Deterministic rules, incident history, daily briefing | Implemented | 28 versioned rules, deduplicated incidents with history, open/acknowledged/resolved, daily briefing, Security page and Sys's panel (`claude/sys-security`). Monitoring that stops is an incident, never silence. Never says "secure". |
+| Agent audit events (refused actions) as a source | Implemented | Failed sign-ins, gate refusals, worker permission refusals, refused worker and collector credentials, budget limits. AI workspace monthly-cap refusals not yet recorded. |
+| Relay to Ozo | Implemented (proposal only) | Sys suggests an investigation brief; the owner approves and copies it to Ozo. Automatic local-only investigation is remaining work. |
+| Known-devices, ports and programs lists | Blocked (owner review) | The owner approves them on the Security page; until then the rules report "could not check". |
 
 ## 7. Homelab
 

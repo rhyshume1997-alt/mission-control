@@ -29,6 +29,7 @@ import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OfficeRouteImport } from './routes/office'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ProjectsRouteImport } from './routes/projects'
+import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
 import { Route as SystemsRouteImport } from './routes/systems'
@@ -142,6 +143,11 @@ const ProjectsRoute = ProjectsRouteImport.update({
   path: '/projects',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SecurityRoute = SecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -224,6 +230,7 @@ export interface FileRoutesByFullPath {
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByTo {
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
@@ -293,6 +301,7 @@ export interface FileRoutesById {
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
@@ -329,6 +338,7 @@ export interface FileRouteTypes {
     | '/office'
     | '/onboarding'
     | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
     | '/systems'
@@ -363,6 +373,7 @@ export interface FileRouteTypes {
     | '/office'
     | '/onboarding'
     | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
     | '/systems'
@@ -397,6 +408,7 @@ export interface FileRouteTypes {
     | '/office'
     | '/onboarding'
     | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
     | '/systems'
@@ -432,6 +444,7 @@ export interface RootRouteChildren {
   OfficeRoute: typeof OfficeRoute
   OnboardingRoute: typeof OnboardingRoute
   ProjectsRoute: typeof ProjectsRoute
+  SecurityRoute: typeof SecurityRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
   SystemsRoute: typeof SystemsRoute
@@ -588,6 +601,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProjectsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -696,6 +716,7 @@ const rootRouteChildren: RootRouteChildren = {
   OfficeRoute: OfficeRoute,
   OnboardingRoute: OnboardingRoute,
   ProjectsRoute: ProjectsRoute,
+  SecurityRoute: SecurityRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,
   SystemsRoute: SystemsRoute,
