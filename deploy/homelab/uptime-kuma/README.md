@@ -53,12 +53,31 @@ port, or touches DNS, the firewall, or any other container, network or volume.
 Add Jellyfin and n8n when they are installed. Notifications are optional; none is set up by default, so nothing is sent
 anywhere.
 
-## How Sys will read it (next step, not built yet)
+## How Sys reads it
 
-Create a status page with the slug `homelab` showing the monitors above. Its read-only JSON
-(`/api/status-page/heartbeat/homelab`) carries up or down, response times and history, and no credentials. Qwen Ops's
-restricted probe on the Lenovo will read it from `127.0.0.1:3001` and count the results in code, so Sys reports figures
-that were measured, never ones a model estimated.
+Built and tested with fixtures; not yet connected to a live Kuma. The Lenovo's existing telemetry collector
+(`mission-collector.service`) reads one status page from `127.0.0.1:3001` (the address is fixed in code, not taken from
+configuration), checks the answer, counts the monitors itself and sends the result with its usual telemetry. Mission
+Control checks every field again, recounts, and refuses a report whose counts disagree. No model counts anything, no
+Kuma account is used, and nothing depends on the desktop being on. Qwen can be asked to interpret the figures; it never
+fetches or counts them.
+
+Each monitor is one of: online, offline, pending, maintenance, stale (no heartbeat within `staleAfterSec`, default
+600 s), unknown (no readable heartbeat) or not monitored (named in `expect` but missing from the page). If Kuma does not
+answer, answers with something else, or the Lenovo stops reporting for 3 minutes, Sys shows "Monitoring unavailable",
+no figures, and the time of the last successful reading. Monitor names are shown as plain text only.
+
+To switch it on, after Kuma is installed and the release with this change is deployed:
+
+1. In Kuma, create a status page with the slug `homelab` and add the monitors above to it.
+2. Add this to the collector's private settings, `/etc/mission-collector/collector.json` (edit with `sudo`):
+   `"uptimeKuma": {"statusPage": "homelab", "expect": ["Mission Control", "Ollama on the desktop", "Tailnet name for Mission Control"]}`
+3. Reinstall the collector so it gets `kuma.py`: `sudo deploy/install-ubuntu-collector.sh /etc/mission-collector/collector.json`.
+4. Open the Office and select Sys: he lists each monitor within a minute. Stop one service on purpose and check that Sys
+   shows it offline, then online again once it is back.
+
+Kuma caches the status page for 5 minutes and the heartbeats for 1 minute, so a new monitor can take up to 5 minutes to
+appear. A Kuma on the Lenovo cannot report the Lenovo itself being off; that needs a monitor somewhere else, later.
 
 ## Stop, back up or roll back
 

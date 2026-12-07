@@ -6,6 +6,7 @@ import { cast } from "@/lib/mission/characters/cast";
 import { characterForRoute, usageFor, type CharacterStatus, type OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { CharacterSprite } from "./sprite";
 import { CharacterActions } from "./office-actions";
+import { SysMonitoring } from "./office-sys-monitoring";
 
 const vendorOf: Partial<Record<CharacterId, string>> = { claude: "claude", chatgpt: "chatgpt", gemini: "gemini", qwen: "qwen", meta: "meta" };
 export const presenceText = { live: "Live", available: "Available", disconnected: "Disconnected", not_connected: "Not connected" } as const;
@@ -69,6 +70,8 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
           ) : <p className="mt-1 text-sm text-muted">No task.</p>}
           {status.counts.queued + status.counts.waiting > 0 && <p className="text-xs text-muted">{status.counts.queued} queued, {status.counts.waiting} awaiting approval.</p>}
         </section>
+
+        {status.id === "sys" && <SysMonitoring view={snapshot?.monitoring} />}
 
         <CharacterActions manifest={manifest} status={status} />
 

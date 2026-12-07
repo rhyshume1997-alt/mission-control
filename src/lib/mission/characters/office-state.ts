@@ -1,6 +1,7 @@
 import { providerFamily } from "../agents/review.ts";
 import type { CapabilityEntry, VendorId } from "../agents/capabilities.ts";
 import { characterIds, type CharacterId, type CharacterState } from "./manifest.ts";
+import type { SysMonitoringView } from "../sys/monitoring.ts";
 
 /**
  * The office's state machine. A pure function from the host's own records to what each character is doing. Nothing here
@@ -24,6 +25,8 @@ export type OfficeSnapshot = {
   capabilities: CapabilityEntry[];
   localModels: string[];
   inferenceBusy: boolean;
+  /** Sys's Uptime Kuma view, computed by the host from collector reports. Absent on older hosts. */
+  monitoring?: SysMonitoringView | null;
 };
 
 /** live: working now. available: can work, nothing running. disconnected: has a channel that is down. not_connected: no authorised channel. */
@@ -59,7 +62,11 @@ function channelPresence(id: CharacterId, s: OfficeSnapshot): { presence: Exclud
     return { presence: "available", reason: "Ready. Read-only." };
   }
   // Sys reports only from verified monitoring; until a source is connected he has nothing true to say.
-  if (id === "sys") return { presence: "not_connected", reason: "No verified monitoring source is connected yet, so Sys reports nothing." };
+  if (id === "sys") {
+    const m = s.monitoring;
+    if (!m) return { presence: "not_connected", reason: "No verified monitoring source is connected yet, so Sys reports nothing." };
+    return { presence: m.presence, reason: m.reason };
+  }
   const vendor = vendorOf[id];
   if (!vendor) return { presence: "not_connected", reason: "No authorised integration." };
   const entries = s.capabilities.filter((c) => c.vendor === vendor);

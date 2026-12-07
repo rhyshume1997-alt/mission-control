@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
+import { monitoringMigration } from "./monitoring-store.ts";
 import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -535,6 +536,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   executionResearchMigration,
   importMigration,
   memorySharingMigration,
+  monitoringMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

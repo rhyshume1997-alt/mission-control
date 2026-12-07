@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.error
 import urllib.request
 
+import kuma
+
 
 def load_config() -> dict:
     path = os.environ.get("MC_COLLECTOR_CONFIG", "collector.json")
@@ -38,8 +40,12 @@ def load_config() -> dict:
     hardware_budget = int(data.get("hardwareDailyBytes", 10 * 1024 * 1024))
     if not 30 <= hardware_interval <= 300 or not 65536 <= hardware_budget <= 32 * 1024 * 1024:
         raise SystemExit("Invalid hardware collection interval or payload budget")
+    try:
+        uptime_kuma = kuma.config_section(data.get("uptimeKuma"))
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
     return {"baseUrl": base, "token": token, "intervalSec": interval,
-            "hardwareIntervalSec": hardware_interval, "hardwareDailyBytes": hardware_budget}
+            "hardwareIntervalSec": hardware_interval, "hardwareDailyBytes": hardware_budget, "uptimeKuma": uptime_kuma}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -342,6 +348,33 @@ class HardwareCycle:
                 self.next_due = self.clock() + max(300, self.config["hardwareIntervalSec"])
 
 
+# The host reads at most 32,000 bytes per telemetry request; monitoring is only added while the whole request stays
+# under this, so it can never push the core telemetry over the limit.
+REQUEST_BUDGET_BYTES = 30_000
+
+
+def _size(payload: dict) -> int:
+    return len(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+
+
+def attach_monitoring(config: dict, payload: dict, observe=None) -> None:
+    """Optional, like hardware: whatever goes wrong here, the legacy payload is still posted unchanged."""
+    section = config.get("uptimeKuma")
+    if not section:
+        return
+    try:
+        payload["monitoring"] = (observe or kuma.observe)(section)
+        if _size(payload) > REQUEST_BUDGET_BYTES:
+            # Say so in a few bytes rather than risk the request; Sys then shows monitoring as unavailable.
+            payload["monitoring"] = kuma._report(section, time.time(), "unavailable",
+                                                 "the report did not fit in the telemetry request this time")
+            if _size(payload) > REQUEST_BUDGET_BYTES:
+                payload.pop("monitoring", None)
+    except Exception as error:  # SystemExit and KeyboardInterrupt still propagate.
+        print(f"Monitoring collection unavailable: {type(error).__name__}", file=sys.stderr)
+        payload.pop("monitoring", None)
+
+
 def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=None) -> int:
     config = load_config()
     clock = clock or time.monotonic
@@ -353,6 +386,7 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
         try:
             payload = collect()
             cycle.attach(payload)
+            attach_monitoring(config, payload)
             cycle.settle(post(config, "/api/v1/telemetry", payload))
         except (TemporaryTransportError, OSError, ValueError) as error:
             print(f"Telemetry unavailable: {type(error).__name__}", file=sys.stderr)

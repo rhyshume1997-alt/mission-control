@@ -30,7 +30,7 @@ foreach ($sid in @($identity.User, [System.Security.Principal.SecurityIdentifier
 }
 Set-Acl -LiteralPath $config -AclObject $fileAcl
 $collectors = Join-Path (Split-Path -Parent $PSScriptRoot) "collectors"
-foreach ($name in @("windows_collector.py","parsers.py","transport.py")) {
+foreach ($name in @("windows_collector.py","parsers.py","transport.py","kuma.py")) {
     Copy-Item (Join-Path $collectors $name) $target -Force
 }
 Push-Location $target
