@@ -63,6 +63,8 @@ export type TaskRow = {
 /** The owner's global cap on cloud spending. Every cloud run reserves against it as well as its own budget. */
 export const cloudCapBudget = "cloud-cap";
 export const isCloudRoute = (providerId: string) => providerId.startsWith("cloud-");
+/** Routes that spend tokens: the desktop worker's tools and the cloud APIs. Each run needs a positive token reservation. */
+export const tokenConsuming = (providerId: string) => providerId.startsWith("worker-") || isCloudRoute(providerId);
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -122,6 +124,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
   function settle(taskId: string, consumed: BudgetRequest | "all", why: string): string[] {
     const held = db.prepare("select * from agent_reservations where task_id=? and state='held'").all(taskId);
     const notes: string[] = [];
+    // This step no longer holds anything back: a hold it was part of ends once every step in it has settled.
+    if (held.length) db.prepare("delete from agent_budget_holds where task_id=?").run(taskId);
     for (const r of held) {
       const amount = Number(r.amount);
       const dim = String(r.dimension) as Dimension;
@@ -140,6 +144,13 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         const note = `OVERRUN ${dim}: used ${used}, reserved ${amount}, charged ${charged}${used > charged ? `, ${used - charged} could not be charged (limit reached)` : ""}`;
         notes.push(note);
         event(taskId, "budget_overrun", note);
+        // Recorded against the steps running on this budget right now, not inferred later from events (which are pruned):
+        // nothing new starts on it until each of them has settled, since any of them could overrun as well.
+        if (dim === "tokens") {
+          db.prepare(`insert or ignore into agent_budget_holds (budget_id, task_id, attempt, since, reason)
+            select r.budget_id, t.id, t.attempt, ?, ? from agent_reservations r join agent_tasks t on t.id=r.task_id
+            where r.state='held' and r.budget_id=? and r.dimension='tokens' and t.state='running' and t.id<>?`).run(clock(), note.slice(0, 300), String(r.budget_id), taskId);
+        }
       }
       db.prepare("update agent_reservations set state=?, amount=? where task_id=? and budget_id=? and dimension=?").run(charged > 0 ? "settled" : "released", charged, taskId, r.budget_id, dim);
     }
@@ -184,18 +195,19 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
    * its own report afterwards, so one step can overrun its reservation. Two things keep parallel steps conservative:
    * a step joining another that already holds tokens on the same budget is admitted only if what is left covers both
    * reservations with a margin, and after an overrun nothing new is admitted on that budget until every step that was
-   * running at the time has settled. Both defer the step (it stays queued); neither blocks it.
+   * running at the time has settled. Both defer the step (it stays queued); neither blocks it. The hold applies to every
+   * step on the budget, whatever it reserves.
    */
   function parallelTokenRoom(budgetId: string, amount: number): string | null {
+    const hold = db.prepare("select 1 from agent_budget_holds h join agent_tasks t on t.id=h.task_id where h.budget_id=? and t.state='running' and t.attempt=h.attempt limit 1").get(budgetId);
+    if (hold) return "a step on this budget used more than it reserved; nothing more starts on it until the steps running then have settled";
+    if (amount <= 0) return null;
     const row = db.prepare("select limit_amount, reserved, spent from agent_budgets where id=? and dimension='tokens'").get(budgetId);
     if (!row) return null;
     const held = db.prepare("select r.amount, r.task_id from agent_reservations r join agent_tasks t on t.id=r.task_id where r.state='held' and r.budget_id=? and r.dimension='tokens' and t.state='running'").all(budgetId);
     if (!held.length) return null;
     // A step the plain reservation cannot fit is left to the hard limit below, which blocks it as before.
     if (Number(row.reserved) + Number(row.spent) + amount > Number(row.limit_amount)) return null;
-    const since = Number(db.prepare("select min(t.started_at) as s from agent_reservations r join agent_tasks t on t.id=r.task_id where r.state='held' and r.budget_id=? and t.state='running'").get(budgetId)?.s ?? 0);
-    const overrun = db.prepare("select 1 from agent_events e join agent_tasks t on t.id=e.task_id where e.kind='budget_overrun' and t.budget_id=? and e.at>=?").get(budgetId, since);
-    if (overrun) return "a step on this budget used more than it reserved; nothing more starts on it until the steps running then have settled";
     const need = Math.ceil((Number(row.reserved) + amount) * (1 + agentLimits.parallelTokenMargin));
     if (Number(row.spent) + need > Number(row.limit_amount)) return `another step holds tokens on this budget, and what is left does not cover both reservations with a ${Math.round(agentLimits.parallelTokenMargin * 100)}% margin`;
     return null;
@@ -300,6 +312,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
      */
     createTask(user: SessionUser, raw: unknown, reservationBasis?: string): TaskRow {
       const input = taskInput.parse(raw);
+      if (tokenConsuming(input.route.providerId) && !((input.budget.tokens ?? 0) > 0)) fail(400, "token_reservation_required");
       return tx(() => {
         const agent = db.prepare("select status, template_id from agents where id=?").get(input.agentId) ?? fail(404, "unknown_agent");
         if (agent.status !== "active") fail(409, "agent_not_active");
@@ -369,7 +382,9 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           if (!verdict.ok) { setState(t, "blocked", `Dispatch refused: ${verdict.reason}`); continue; }
           // The check may have moved the task to its fallback route, so reserve against the row as it is now.
           const current = requireTask(t.id);
-          const tight = (current.budgetRequest.tokens ?? 0) > 0 ? parallelTokenRoom(current.budgetId, current.budgetRequest.tokens ?? 0) : null;
+          // A tool that spends tokens runs only against a positive token reservation (older rows may lack one).
+          if (tokenConsuming(current.route.providerId) && !((current.budgetRequest.tokens ?? 0) > 0)) { setState(t, "blocked", "Dispatch refused: this tool spends tokens, so it needs a token reservation."); continue; }
+          const tight = parallelTokenRoom(current.budgetId, current.budgetRequest.tokens ?? 0);
           if (tight) {
             if (t.note !== `Waiting: ${tight}.`) db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(`Waiting: ${tight}.`.slice(0, 600), t.id);
             continue;

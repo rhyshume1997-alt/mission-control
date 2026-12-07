@@ -480,7 +480,8 @@ ${esc(body)}
           if (!rid && method === "GET") return ctx.json({ missions: missions.list(owner), runner: missions.runner() });
           if (!rid && method === "POST") {
             const input = z.strictObject({ objective: z.string().min(10).max(4000), title: z.string().max(120).optional(), chatId: id.nullable().optional(), projectId: id.nullable().optional(), localOnly: z.boolean().optional(), maxRounds: z.number().int().min(1).max(3).optional() }).parse(await body());
-            const mission = await missions.create(owner, input);
+            // Model discovery waits on the providers: the session is checked again after it, just before the write.
+            const mission = await missions.create(owner, input, () => { if (ctx.user()?.sessionId !== user.sessionId) throw new SessionGone(); });
             writeAudit(db, user.email, "Mission started", mission.id);
             return ctx.json({ mission }, 201);
           }

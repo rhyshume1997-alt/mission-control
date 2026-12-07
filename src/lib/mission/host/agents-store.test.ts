@@ -392,7 +392,7 @@ it("the parallel setting never lets a budget be over-committed: the second step 
   assert.match(store.task(b.id)?.note ?? "", /Budget exhausted or not approved: tokens/);
 });
 
-it("migrations 0025 to 0027 only add tables and an index: a database from before them keeps every row and every agent stays one step at a time", async () => {
+it("migrations 0025 to 0030 only add tables, columns and an index: a database from before them keeps every row and every agent stays one step at a time", async () => {
   const { MIGRATIONS } = await import("./db.ts");
   const db = new DatabaseSync(":memory:");
   db.exec("pragma foreign_keys = ON");
@@ -407,8 +407,8 @@ it("migrations 0025 to 0027 only add tables and an index: a database from before
   const t = before.createTask(owner, spec());
   const tables = () => db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((r) => String(r.name));
   const was = tables();
-  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql"]);
-  assert.deepEqual(tables().filter((n) => !was.includes(n)).sort(), ["agent_parallel", "ws_plan_steps", "ws_plans"]);
+  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql", "0030_start_check_and_holds.sql"]);
+  assert.deepEqual(tables().filter((n) => !was.includes(n)).sort(), ["agent_budget_holds", "agent_parallel", "ws_plan_steps", "ws_plans"]);
   const after = createAgentsStore(db, () => 1_000_000);
   assert.equal(after.task(t.id)?.state, "queued", "existing tasks are untouched");
   assert.equal(after.budgets().find((b) => b.id === "main")?.limit, 5000);
@@ -470,6 +470,29 @@ it("after a step overruns its reservation, nothing new starts on that budget unt
   store.complete(b.id, fixtureRun(800));
   assert.ok("task" in store.claim(allow), "once everything running at the overrun has settled, admissions resume");
   assert.equal(store.task(c.id)?.state, "running");
+});
+
+it("the overrun hold is stored, so it survives a restart, and a tool route that uses tokens must reserve some", () => {
+  const { store, db, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  assert.equal(code(() => store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: {} }))), "token_reservation_required");
+  const mk = () => { time.now += 1; return store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 1000 } })); };
+  const a = mk();
+  const b = mk();
+  const c = mk();
+  assert.ok("task" in store.claim(allow));
+  assert.ok("task" in store.claim(allow));
+  time.now += 1;
+  store.complete(a.id, fixtureRun(5000)); // FIXTURE overrun
+  const again = createAgentsStore(db, () => time.now); // the host restarts
+  assert.deepEqual(again.claim(allow), { refused: "nothing_runnable" }, "the hold is read from the database, not from memory");
+  assert.equal(again.task(c.id)?.state, "queued");
+  time.now += 1;
+  again.complete(b.id, fixtureRun(800));
+  assert.ok("task" in again.claim(allow));
 });
 
 it("the global stop ends agent plans in its own transaction: running plans are cancelled, waiting parts skipped, proposals discarded", () => {
