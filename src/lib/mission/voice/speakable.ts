@@ -7,7 +7,7 @@ export function speakable(input: string): string {
   t = t.replace(/\bhttps?:\/\/\S+/gi, " link ");
   t = t.replace(/\b[A-Za-z0-9+/_=-]{24,}\b/g, " "); // keys, hashes, tokens, base64
   t = t.replace(/[*_#>|~]+/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");
-  t = t.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  t = Array.from(t, (ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? " " : ch)).join("").replace(/\s+/g, " ").trim();
   if (t.length > MAX_SPOKEN) {
     const cut = t.slice(0, MAX_SPOKEN);
     const stop = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("? "), cut.lastIndexOf("! "));

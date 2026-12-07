@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { characterIds, type CharacterId } from "@/lib/mission/characters/manifest";
+import { type CharacterId } from "@/lib/mission/characters/manifest";
 import { audioReady, play, stopSpeaking, unlock } from "./voice-player";
 import { startRecording, type Recording } from "./push-to-talk";
 import { surface, voiceApi, type VoiceEventRecord, type VoiceState } from "./voice-api";
@@ -86,7 +86,7 @@ export function VoiceDock() {
       setProblem(code === "no_engine" ? "No speech engine is running, so push to talk is unavailable." : code === "clip_too_short" ? "Hold the button while you speak." : "That did not transcribe. Try again.");
     }
   };
-  useEffect(() => { const off = () => void release(); window.addEventListener("blur", off); return () => window.removeEventListener("blur", off); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const off = () => void release(); window.addEventListener("blur", off); return () => window.removeEventListener("blur", off); }, []);
   useEffect(() => () => { void recording.current?.stop(); }, []);
 
   if (!state) return null;
