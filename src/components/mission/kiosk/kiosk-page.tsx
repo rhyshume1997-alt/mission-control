@@ -1,0 +1,208 @@
+import { Link } from "@tanstack/react-router";
+import { CheckCircle2, Settings, TriangleAlert } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { characterIds, type CharacterId } from "@/lib/mission/characters/manifest";
+import { officeState, type CharacterStatus } from "@/lib/mission/characters/office-state";
+import { OfficeScene, Roster } from "@/components/mission/characters/office-page";
+import { OfficeProfile } from "@/components/mission/characters/office-profile";
+import { useCharacterManifest, useReducedMotion } from "@/components/mission/characters/use-manifest";
+import { connectionStatus } from "@/lib/mission/kiosk/backoff";
+import { dimState, wakeUntil } from "@/lib/mission/kiosk/dimming";
+import { choose, startRotation, tick, touched, type RotationState } from "@/lib/mission/kiosk/rotation";
+import { monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles, type ServiceTone } from "@/lib/mission/kiosk/services";
+import { PANEL_LABELS, defaultKioskSettings, loadKioskSettings, saveKioskSettings, sanitiseKioskSettings, type KioskSettings, type PanelId } from "@/lib/mission/kiosk/settings";
+import type { SysMonitoringView } from "@/lib/mission/sys/monitoring";
+import { kioskFixture } from "./kiosk-fixture";
+import { KioskSettingsPanel } from "./kiosk-settings-panel";
+import { useKioskFeed } from "./use-kiosk-feed";
+import { useWakeLock } from "./use-wake-lock";
+import "./kiosk.css";
+
+const toneClass: Record<ServiceTone, string> = { ok: "text-ok", warn: "text-warn", bad: "text-bad", muted: "text-muted" };
+const card = "rounded-3xl border border-border bg-surface p-4";
+
+function useNow(ms: number): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), ms); return () => clearInterval(id); }, [ms]);
+  return now;
+}
+
+function offlineStatuses(why: string): CharacterStatus[] {
+  return characterIds.map((id) => ({ id, presence: "disconnected", state: "sleep", reason: why, place: "rest", taskId: null, partner: null, oneShot: null, counts: { running: 0, waiting: 0, queued: 0 } }));
+}
+
+/** The dark layer for night hours. While it is up, a touch brightens the screen briefly and does nothing else. */
+function NightLayer({ settings }: { settings: KioskSettings }) {
+  const now = useNow(1000);
+  const [wakingUntil, setWakingUntil] = useState(0);
+  const state = dimState(new Date(now), settings, wakingUntil);
+  if (!state.dimmed) return null;
+  return (
+    <>
+      <button type="button" className="kiosk-night" data-level={settings.dimLevel} aria-label={`Screen dimmed for the night. Touch to brighten for ${settings.wakeTouchSeconds} seconds.`} onPointerDown={(e) => { e.stopPropagation(); setWakingUntil(wakeUntil(Date.now(), settings.wakeTouchSeconds)); }} />
+      <p className="kiosk-night-note" aria-hidden="true">Touch to wake</p>
+    </>
+  );
+}
+
+export function KioskPage({ useFixture = false }: { useFixture?: boolean }) {
+  const fixture = useMemo(() => (useFixture ? kioskFixture() : null), [useFixture]);
+  const feed = useKioskFeed(fixture);
+  const { manifest, error } = useCharacterManifest();
+  const reducedMotion = useReducedMotion();
+
+  const [settings, setSettingsState] = useState<KioskSettings>(defaultKioskSettings);
+  const [loaded, setLoaded] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [open, setOpen] = useState<CharacterId | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [rotation, setRotation] = useState<RotationState>(() => startRotation(defaultKioskSettings().panels, Date.now()));
+
+  useEffect(() => {
+    const stored = loadKioskSettings(typeof localStorage === "undefined" ? null : localStorage);
+    setSettingsState(stored);
+    setLoaded(true);
+  }, []);
+  const set = useCallback((patch: Partial<KioskSettings>) => {
+    setSettingsState((was) => {
+      const next = sanitiseKioskSettings({ ...was, ...patch });
+      saveKioskSettings(localStorage, next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(() => setRotation((r) => tick(r, Date.now(), settings)), 1000);
+    return () => clearInterval(id);
+  }, [settings]);
+  useEffect(() => {
+    const sync = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+  };
+
+  const { status: wake, retry: retryWake } = useWakeLock(loaded && settings.wakeLock);
+  const now = useNow(1000);
+  const conn = connectionStatus({ online: feed.online, signedOut: feed.signedOut, failures: feed.failures, lastOkAt: feed.lastOkAt, nextTryAt: feed.nextTryAt, now });
+
+  const snapshot = feed.fresh ? feed.snapshot : null;
+  const statuses = useMemo(
+    () => (snapshot ? officeState(snapshot) : offlineStatuses(feed.lastOkAt === null ? "Waiting for Mission Control." : "Lost contact with Mission Control.")),
+    [snapshot, feed.lastOkAt],
+  );
+  const view: SysMonitoringView | null | undefined = feed.fresh ? snapshot?.monitoring : monitoringUnreachable();
+  const tiles = serviceTiles(view, conn.phase);
+  const headline = monitoringHeadline(view);
+  const approvals = pendingApprovals(snapshot);
+  const panel: PanelId = settings.panels.includes(rotation.panel) ? rotation.panel : settings.panels[0]!;
+  const openStatus = open ? statuses.find((s) => s.id === open) : undefined;
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(now);
+
+  return (
+    <div className="kiosk text-fg" onPointerDownCapture={() => setRotation((r) => touched(r, Date.now(), settings))}>
+      <header className="shrink-0 border-b border-border px-4 pt-3 pb-2">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="mr-auto">
+            <p className="text-xs font-semibold tracking-[0.14em] text-subtle uppercase">Headquarters</p>
+            <h1 className="text-xl leading-tight font-medium tracking-tight">Mission Control</h1>
+          </div>
+          <span className={`inline-flex items-center gap-1.5 text-sm ${toneClass[conn.tone === "bad" ? "bad" : conn.tone]}`} data-testid="kiosk-connection">
+            {conn.phase === "live" ? <CheckCircle2 className="size-4" /> : <TriangleAlert className="size-4" />}
+            {conn.phase === "live" ? "Connected" : conn.phase === "connecting" ? "Connecting" : conn.phase === "signed-out" ? "Signed out" : conn.phase === "offline" ? "No network" : "Reconnecting"}
+          </span>
+          <Link to="/approvals" className="inline-flex min-h-11 items-center rounded-xl border border-border px-3 text-sm" data-testid="kiosk-approvals">
+            Approvals <strong className={`ml-1.5 text-base ${approvals ? "text-warn" : ""}`}>{approvals === null ? "unknown" : approvals}</strong>
+          </Link>
+          <span className={`text-sm ${toneClass[headline.tone]}`} data-testid="kiosk-monitoring">{headline.text}</span>
+          <span className="text-xl tabular-nums" aria-label="Time">{clock}</span>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <div role="tablist" aria-label="Kiosk panels" className="flex flex-1 gap-2">
+            {settings.panels.map((id) => (
+              <button key={id} type="button" role="tab" aria-selected={panel === id} className={`h-12 min-w-28 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
+            ))}
+          </div>
+          <button type="button" className="inline-flex h-12 items-center gap-2 rounded-xl border border-border px-4 text-base" onClick={() => setShowSettings(true)}><Settings className="size-5" /> Settings</button>
+        </div>
+        {fixture ? <p role="note" className="mt-2 rounded-xl border border-warn px-3 py-1 text-sm text-warn">FIXTURE DATA for screenshots. None of this is real.</p> : null}
+        {conn.phase !== "live" ? <p role="status" className={`mt-2 rounded-xl border border-border px-3 py-2 text-sm ${toneClass[conn.tone]}`} data-testid="kiosk-banner">{conn.text}</p> : null}
+        {conn.phase === "signed-out" ? <Link to="/" className="mt-2 inline-flex h-12 items-center rounded-xl bg-accent-fill px-5 text-base text-accent-fg">Open Mission Control to sign in</Link> : null}
+      </header>
+
+      <main className="kiosk-body p-4" aria-live="off">
+        {panel === "office" ? (
+          <div className="kiosk-office grid gap-3">
+            {error ? <p role="alert" className="text-sm text-bad">The character manifest could not be loaded ({error}).</p> : null}
+            {manifest ? <OfficeScene manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} label="The digital office" /> : <div className="office-viewport"><div className="office-room" /></div>}
+            {manifest ? <Roster manifest={manifest} statuses={statuses} onOpen={setOpen} /> : null}
+          </div>
+        ) : null}
+        {panel === "monitoring" ? <MonitoringPanel view={view} /> : null}
+        {panel === "services" ? <ServicesPanel tiles={tiles} /> : null}
+      </main>
+
+      {manifest && openStatus ? <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={() => setOpen(null)} /> : null}
+      {showSettings ? <KioskSettingsPanel settings={settings} set={set} wake={wake} retryWake={retryWake} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} onClose={() => setShowSettings(false)} /> : null}
+      {loaded ? <NightLayer settings={settings} /> : null}
+    </div>
+  );
+}
+
+const when = (t: number | null) => (t === null ? "never" : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+const stateText: Record<string, string> = { online: "Online", offline: "Offline", pending: "Pending", maintenance: "Maintenance", stale: "Stale", unknown: "Unknown", unmonitored: "Paused / not monitored" };
+const stateTone: Record<string, ServiceTone> = { online: "ok", offline: "bad", pending: "warn", maintenance: "muted", stale: "warn", unknown: "warn", unmonitored: "muted" };
+
+/** Sys's reading, large enough to read from across the room. Figures show only while the reading is current. */
+function MonitoringPanel({ view }: { view: SysMonitoringView | null | undefined }) {
+  const headline = monitoringHeadline(view);
+  return (
+    <div className="grid gap-3" data-testid="kiosk-monitoring-panel">
+      <section className={card}>
+        <p className="text-sm text-muted">Sys, watching Uptime Kuma</p>
+        <p className={`mt-1 text-4xl font-medium ${toneClass[headline.tone]}`}>{headline.text}</p>
+        <p className="mt-2 text-sm text-muted">{view ? view.reason : "No verified monitoring source is connected yet, so Sys reports nothing."}</p>
+        {view && view.status !== "not_connected" ? <p className="mt-1 text-xs text-muted">Last report {when(view.lastReportAt)}. Last successful reading {when(view.lastSuccessfulAt)}.</p> : null}
+      </section>
+      {view?.status === "current" ? (
+        <ul className={`${card} grid gap-1`} aria-label="Monitors">
+          {view.monitors.map((m) => (
+            <li key={m.id ?? `missing-${m.name}`} className="flex min-h-12 items-center justify-between gap-3 border-b border-border text-lg last:border-b-0">
+              <span className="min-w-0 truncate">{m.name}</span>
+              <span className={`shrink-0 ${toneClass[stateTone[m.state] ?? "warn"]}`}>{stateText[m.state] ?? m.state}</span>
+            </li>
+          ))}
+          {view.truncated ? <li className="text-sm text-muted">Not every monitor fits in one report; the rest are unknown.</li> : null}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function ServicesPanel({ tiles }: { tiles: ReturnType<typeof serviceTiles> }) {
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2" aria-label="Services" data-testid="kiosk-services">
+      {tiles.map((t) => {
+        const body = (
+          <>
+            <span className="flex items-baseline justify-between gap-2"><span className="text-xl font-medium">{t.name}</span><span className="text-sm text-muted">{t.address}</span></span>
+            <span className={`mt-3 block text-2xl ${toneClass[t.tone]}`}>{t.state}</span>
+            <span className="mt-1 block text-sm text-muted">{t.detail}</span>
+            {t.href ? <span className="mt-2 block text-sm underline">{t.id === "mission-control" ? "Open" : "Open in the browser"}</span> : null}
+          </>
+        );
+        const cls = `${card} block min-h-36`;
+        return (
+          <li key={t.id}>
+            {t.href === null ? <div className={cls}>{body}</div>
+              : t.id === "mission-control" ? <Link to="/" className={cls}>{body}</Link>
+              : <a href={t.href} target="_blank" rel="noopener noreferrer" className={cls}>{body}</a>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

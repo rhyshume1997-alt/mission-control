@@ -121,7 +121,7 @@ research, content support. Client data stays isolated; nothing is sent externall
 | Item | Status | Notes |
 |---|---|---|
 | Tablet page: Wake Lock and night dimming | Implemented | `/tablet`. |
-| Kiosk: full-screen office, activity, approvals, health, reconnect, burn-in protection, touch controls | Planned | |
+| Kiosk: full-screen office, activity, approvals, health, reconnect, burn-in protection, touch controls | Implemented (not yet on the device) | `/kiosk`: office, Sys monitoring, service tiles, approvals count, reconnection with backoff, wake lock, night dimming, panel rotation, per-device settings. Burn-in protection is the night dimming and panel rotation only; there is no pixel shift. Unit tests and checklist in `docs/TABLET-ACCEPTANCE.md`. |
 | PWA: Ozo icon, manifest, no caching of sensitive data | Planned | |
 | Check on the real tablet | Blocked (device) | Physical device. |
 

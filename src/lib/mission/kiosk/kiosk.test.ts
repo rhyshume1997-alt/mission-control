@@ -1,0 +1,218 @@
+// FIXTURES, NOT LIVE DATA: every monitoring view below is written by hand in the shape sysMonitoring() returns.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MONITOR_STATES, type Monitor, type MonitorState, type SysMonitoringView } from "../sys/monitoring.ts";
+import { BACKOFF_MAX_MS, POLL_MS, STALE_AFTER_MS, backoffDelay, connectionStatus, isFresh } from "./backoff.ts";
+import { dimState, inDimHours, wakeUntil } from "./dimming.ts";
+import { choose, nextPanel, startRotation, tick, touched, type RotationConfig } from "./rotation.ts";
+import { monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles } from "./services.ts";
+import { defaultKioskSettings, loadKioskSettings, sanitiseKioskSettings, saveKioskSettings, KIOSK_STORAGE_KEY } from "./settings.ts";
+import { wakeLockSupport, wakeText } from "./wake-lock.ts";
+
+const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
+const at = (h: number, m: number) => new Date(2026, 11, 7, h, m, 0);
+
+// ---- rotation ----
+const cfg: RotationConfig = { rotate: true, rotateSeconds: 30, panels: ["office", "monitoring", "services"], pauseAfterTouchSeconds: 60 };
+
+test("rotation moves to the next enabled panel after the interval and wraps", () => {
+  let s = startRotation(cfg.panels, T0);
+  assert.equal(tick(s, T0 + 29_999, cfg).panel, "office");
+  s = tick(s, T0 + 30_000, cfg);
+  assert.equal(s.panel, "monitoring");
+  s = tick(s, T0 + 60_000, cfg);
+  assert.equal(s.panel, "services");
+  s = tick(s, T0 + 90_000, cfg);
+  assert.equal(s.panel, "office");
+});
+
+test("rotation only uses the chosen panels, and a single panel never rotates", () => {
+  const two = { ...cfg, panels: ["office", "services"] as RotationConfig["panels"] };
+  assert.equal(nextPanel(two.panels, "office"), "services");
+  assert.equal(nextPanel(two.panels, "services"), "office");
+  assert.equal(nextPanel(two.panels, "monitoring"), "office");
+  const one = { ...cfg, panels: ["monitoring"] as RotationConfig["panels"] };
+  const s = startRotation(one.panels, T0);
+  assert.equal(tick(s, T0 + 999_000, one).panel, "monitoring");
+});
+
+test("a panel that is switched off is replaced at the next tick", () => {
+  const s = { panel: "monitoring" as const, shownAt: T0, pausedUntil: 0 };
+  assert.equal(tick(s, T0 + 1, { ...cfg, panels: ["office", "services"] }).panel, "office");
+});
+
+test("a touch pauses rotation for the configured time, then it carries on", () => {
+  let s = startRotation(cfg.panels, T0);
+  s = touched(s, T0 + 25_000, cfg);
+  assert.equal(tick(s, T0 + 80_000, cfg).panel, "office", "still paused 55 s after the touch");
+  assert.equal(tick(s, T0 + 85_000, cfg).panel, "monitoring", "resumes 60 s after the touch");
+});
+
+test("choosing a panel shows it and pauses rotation; rotation off never advances", () => {
+  const s = choose(startRotation(cfg.panels, T0), "services", T0 + 5_000, cfg);
+  assert.equal(s.panel, "services");
+  assert.equal(tick(s, T0 + 40_000, cfg).panel, "services");
+  assert.equal(tick(startRotation(cfg.panels, T0), T0 + 500_000, { ...cfg, rotate: false }).panel, "office");
+});
+
+// ---- dimming ----
+const night = { dimEnabled: true, dimStart: "22:00", dimEnd: "07:00" };
+
+test("dim hours cross midnight and include the start but not the end", () => {
+  assert.equal(inDimHours(at(21, 59), night), false);
+  assert.equal(inDimHours(at(22, 0), night), true);
+  assert.equal(inDimHours(at(23, 59), night), true);
+  assert.equal(inDimHours(at(0, 0), night), true);
+  assert.equal(inDimHours(at(6, 59), night), true);
+  assert.equal(inDimHours(at(7, 0), night), false);
+  assert.equal(inDimHours(at(12, 0), night), false);
+});
+
+test("dim hours within one day, disabled, and start equal to end", () => {
+  const day = { dimEnabled: true, dimStart: "13:00", dimEnd: "14:30" };
+  assert.equal(inDimHours(at(13, 0), day), true);
+  assert.equal(inDimHours(at(14, 29), day), true);
+  assert.equal(inDimHours(at(14, 30), day), false);
+  assert.equal(inDimHours(at(3, 0), { ...night, dimEnabled: false }), false);
+  assert.equal(inDimHours(at(3, 0), { dimEnabled: true, dimStart: "08:00", dimEnd: "08:00" }), false, "equal times mean no window");
+});
+
+test("a touch wakes the screen briefly, only inside dim hours, then the schedule resumes", () => {
+  const now = at(23, 0);
+  const until = wakeUntil(now.getTime(), 20);
+  assert.equal(dimState(now, night, 0).dimmed, true);
+  assert.equal(dimState(new Date(now.getTime() + 19_000), night, until).dimmed, false);
+  assert.equal(dimState(new Date(now.getTime() + 20_000), night, until).dimmed, true);
+  assert.equal(dimState(at(12, 0), night, until).dimmed, false);
+  assert.equal(dimState(at(12, 0), night, until).scheduled, false);
+});
+
+// ---- reconnection ----
+test("backoff doubles from 2 s to a 60 s ceiling and polls normally when healthy", () => {
+  assert.equal(backoffDelay(0), POLL_MS);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 50].map(backoffDelay), [2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+  assert.equal(backoffDelay(1000), BACKOFF_MAX_MS);
+});
+
+const base = { online: true, signedOut: false, failures: 0, lastOkAt: null as number | null, nextTryAt: null as number | null, now: T0 };
+
+test("connection status: connecting, live, retrying with a countdown, offline and signed out", () => {
+  assert.equal(connectionStatus(base).phase, "connecting");
+  const live = connectionStatus({ ...base, lastOkAt: T0 - 1000 });
+  assert.equal(live.phase, "live");
+  assert.equal(live.tone, "ok");
+  const retry = connectionStatus({ ...base, failures: 3, lastOkAt: T0 - 60_000, nextTryAt: T0 + 7_200 });
+  assert.equal(retry.phase, "retrying");
+  assert.equal(retry.retryInSeconds, 8);
+  assert.match(retry.text, /Next try in 8 s \(attempt 4\)/);
+  assert.match(connectionStatus({ ...base, failures: 1, nextTryAt: T0 }).text, /Trying now/);
+  const off = connectionStatus({ ...base, online: false, failures: 2, lastOkAt: T0 - 5000 });
+  assert.equal(off.phase, "offline");
+  assert.equal(off.retryInSeconds, null);
+  const out = connectionStatus({ ...base, signedOut: true });
+  assert.equal(out.phase, "signed-out");
+  assert.match(out.text, /Sign in/);
+});
+
+test("freshness: a reading older than 30 s is not current", () => {
+  assert.equal(isFresh(null, T0), false);
+  assert.equal(isFresh(T0 - STALE_AFTER_MS, T0), true);
+  assert.equal(isFresh(T0 - STALE_AFTER_MS - 1, T0), false);
+});
+
+// ---- service-state mapping ----
+const mon = (name: string, state: MonitorState, id: number | null = 1): Monitor => ({ id, name, state, lastBeatAt: T0, lastOnlineAt: state === "online" ? T0 : null, uptime24: 1 });
+function view(monitors: Monitor[], patch: Partial<SysMonitoringView> = {}): SysMonitoringView {
+  const counts = Object.fromEntries(MONITOR_STATES.map((s) => [s, monitors.filter((m) => m.state === s).length])) as SysMonitoringView["counts"];
+  const all = monitors.length > 0 && monitors.every((m) => m.state === "online");
+  return { source: "uptime-kuma", status: "current", presence: "available", reason: all ? `All ${monitors.length} services online.` : "Watching.", statusPage: "homelab", lastReportAt: T0, lastSuccessfulAt: T0, counts, monitors, truncated: false, ...patch };
+}
+const tile = (tiles: ReturnType<typeof serviceTiles>, id: string) => tiles.find((t) => t.id === id)!;
+
+test("Jellyfin takes its real state from Kuma when it is on the status page", () => {
+  const t = serviceTiles(view([mon("Jellyfin", "offline")]), "live");
+  assert.equal(tile(t, "jellyfin").state, "Offline");
+  assert.equal(tile(t, "jellyfin").tone, "bad");
+  assert.equal(tile(serviceTiles(view([mon("Jellyfin", "online")]), "live"), "jellyfin").state, "Online");
+});
+
+test("Jellyfin is paused / not monitored when absent from a current status page, unknown when monitoring is down", () => {
+  const t = serviceTiles(view([mon("Mission Control", "online")]), "live");
+  assert.equal(tile(t, "jellyfin").state, "Paused / not monitored");
+  assert.equal(tile(t, "jellyfin").tone, "muted");
+  const down = serviceTiles(view([], { status: "unavailable", presence: "disconnected", counts: null, reason: "Monitoring unavailable: no report." }), "live");
+  assert.equal(tile(down, "jellyfin").state, "Unknown");
+  assert.equal(tile(serviceTiles(null, "live"), "jellyfin").state, "Unknown");
+});
+
+test("n8n is Not installed unless Kuma really lists it, and then it links", () => {
+  const none = serviceTiles(view([mon("Jellyfin", "online")]), "live");
+  assert.equal(tile(none, "n8n").state, "Not installed");
+  assert.equal(tile(none, "n8n").href, null);
+  const some = serviceTiles(view([mon("n8n", "online")]), "live");
+  assert.equal(tile(some, "n8n").state, "Online");
+  assert.equal(tile(some, "n8n").href, "https://homelab.tail2152e0.ts.net:5443");
+});
+
+test("tile links use the agreed addresses; Mission Control follows the connection phase", () => {
+  const t = serviceTiles(view([mon("Mission Control", "online")]), "retrying");
+  assert.equal(tile(t, "uptime-kuma").href, "https://homelab.tail2152e0.ts.net:3443");
+  assert.equal(tile(t, "jellyfin").href, "https://homelab.tail2152e0.ts.net:8920");
+  assert.equal(tile(t, "mission-control").state, "Not answering");
+  assert.equal(tile(serviceTiles(null, "live"), "mission-control").state, "Online");
+  assert.equal(tile(serviceTiles(null, "signed-out"), "mission-control").state, "Signed out");
+});
+
+test("Uptime Kuma is Online only on a current reading, never when monitoring is down or not connected", () => {
+  assert.equal(tile(serviceTiles(view([mon("Mission Control", "online")]), "live"), "uptime-kuma").state, "Online");
+  assert.equal(tile(serviceTiles(null, "live"), "uptime-kuma").state, "Not connected");
+  const down = view([], { status: "unavailable", presence: "disconnected", counts: null, reason: "Monitoring unavailable: no report." });
+  assert.equal(tile(serviceTiles(down, "live"), "uptime-kuma").state, "Unavailable");
+});
+
+test("monitoring headline and pending approvals count", () => {
+  assert.equal(monitoringHeadline(null).text, "Monitoring not connected");
+  assert.equal(monitoringHeadline(view([mon("a", "online")])).text, "All online");
+  assert.equal(monitoringHeadline(view([mon("a", "online"), mon("b", "offline", 2)])).text, "1 offline");
+  assert.equal(monitoringHeadline(view([mon("a", "online"), mon("b", "pending", 2)])).tone, "warn");
+  assert.equal(monitoringHeadline(view([], { status: "unavailable", counts: null })).text, "Monitoring unavailable");
+  assert.equal(pendingApprovals(null), null);
+  assert.equal(pendingApprovals({ approvals: [{ state: "pending" }, { state: "granted" }, { state: "pending" }] }), 2);
+});
+
+test("while Mission Control is unreachable nothing is shown as healthy", () => {
+  const t = serviceTiles(monitoringUnreachable(), "retrying");
+  assert.equal(tile(t, "uptime-kuma").state, "Unavailable");
+  assert.equal(tile(t, "jellyfin").state, "Unknown");
+  assert.equal(monitoringHeadline(monitoringUnreachable()).text, "Monitoring unavailable");
+});
+
+// ---- settings and wake lock ----
+test("settings: defaults, sanitising, and per-device storage round trip with no secrets", () => {
+  assert.deepEqual(sanitiseKioskSettings(null), defaultKioskSettings());
+  const s = sanitiseKioskSettings({ rotateSeconds: 1, pauseAfterTouchSeconds: 99999, panels: ["services", "bogus"], dimStart: "25:00", dimEnd: "06:30", dimLevel: "pitch", wakeTouchSeconds: 30, extra: "secret" });
+  assert.equal(s.rotateSeconds, 10);
+  assert.equal(s.pauseAfterTouchSeconds, 600);
+  assert.deepEqual(s.panels, ["services"]);
+  assert.equal(s.dimStart, "22:00");
+  assert.equal(s.dimEnd, "06:30");
+  assert.equal(s.dimLevel, "medium");
+  assert.equal("extra" in s, false);
+  assert.deepEqual(sanitiseKioskSettings({ panels: [] }).panels, defaultKioskSettings().panels, "never an empty panel list");
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  assert.equal(saveKioskSettings(storage, { ...defaultKioskSettings(), rotateSeconds: 45 }), true);
+  assert.equal(loadKioskSettings(storage).rotateSeconds, 45);
+  assert.deepEqual([...store.keys()], [KIOSK_STORAGE_KEY]);
+  store.set(KIOSK_STORAGE_KEY, "{not json");
+  assert.deepEqual(loadKioskSettings(storage), defaultKioskSettings());
+  assert.deepEqual(loadKioskSettings(null), defaultKioskSettings());
+});
+
+test("wake lock support: unsupported, not secure, usable, and the words shown", () => {
+  assert.deepEqual(wakeLockSupport({ hasApi: false, secureContext: true }), { usable: false, reason: "unsupported" });
+  assert.deepEqual(wakeLockSupport({ hasApi: true, secureContext: false }), { usable: false, reason: "insecure" });
+  assert.deepEqual(wakeLockSupport({ hasApi: true, secureContext: true }), { usable: true, reason: "ok" });
+  assert.match(wakeText("insecure"), /HTTPS/);
+  assert.match(wakeText("unsupported"), /screen timeout/);
+});
