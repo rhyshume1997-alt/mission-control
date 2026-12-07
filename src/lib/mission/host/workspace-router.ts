@@ -5,6 +5,8 @@ import { AdapterError, keySavedAt, keyShape, removeKey, writeKey, type Adapter, 
 import { createWorkspaceStore, defaultSettings, NotFound, SecretRefused, type MessageRow, type Ref, type Settings } from "./workspace-store.ts";
 import { createMissions, MissionNotFound, NoModel, StaleVersion } from "./workspace-missions.ts";
 import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as executionTools, type ExecutionPort } from "./workspace-executions.ts";
+import { createPlans, PlanNotFound } from "./workspace-plans.ts";
+import { planTools } from "../workspace/plan.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { createImportStore } from "./workspace-imports.ts";
 import { importLimits } from "../workspace/imports.ts";
@@ -129,6 +131,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
 
   const imports = createImportStore(db, clock);
   const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
+  const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -380,9 +383,9 @@ ${esc(body)}
       return { tasks, runs, reviews };
     },
     activity(): { replyId: string; owner: string }[] { return [...live.entries()].map(([replyId, l]) => ({ replyId, owner: l.owner })); },
-    close() { for (const l of live.values()) l.abort.abort(); missions.close(); executions?.close(); },
+    close() { for (const l of live.values()) l.abort.abort(); missions.close(); executions?.close(); plans?.close(); },
     /** Test hook: move executions on now instead of on the timer. */
-    syncExecutions() { executions?.sync(); },
+    syncExecutions() { if (plans) plans.sync(); else executions?.sync(); },
     async handle(ctx: Context): Promise<Response> {
       const user = ctx.user();
       if (!user) return ctx.json({ error: "unauthorized" }, 401);
@@ -497,6 +500,23 @@ ${esc(body)}
             const input = z.strictObject({ text: z.string().trim().min(3).max(1000) }).parse(await body());
             return ctx.json(executions.note(user, rid, input.text));
           }
+        }
+        if (area === "plans") {
+          // Ozo proposes which agents take each part; nothing runs until the owner approves the exact plan.
+          if (!plans) return ctx.json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
+          if (!rid && method === "GET") { plans.sync(); return ctx.json({ plans: plans.list(owner, ctx.url.searchParams.get("chatId")) }); }
+          if (!rid && method === "POST") {
+            const input = z.strictObject({ chatId: id, objective: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null) }).parse(await body());
+            return ctx.json({ plan: plans.propose(user, input.chatId, input) }, 201);
+          }
+          if (rid && !action && method === "GET") return ctx.json({ plan: plans.get(owner, rid) });
+          if (rid && action === "approve" && method === "POST") {
+            const tool = z.enum(planTools);
+            const input = z.strictObject({ digest: z.string().regex(/^[a-f0-9]{16}$/), changes: z.array(z.strictObject({ idx: z.number().int().min(0).max(3), author: tool.optional(), reviewer: tool.optional() })).max(4).optional() }).parse(await body());
+            return ctx.json({ plan: plans.approve(user, rid, input) });
+          }
+          if (rid && action === "discard" && method === "POST") return ctx.json({ plan: plans.discard(user, rid) });
+          if (rid && action === "cancel" && method === "POST") return ctx.json({ plan: plans.cancel(user, rid) });
         }
         if (area === "handoffs" && method === "POST" && (!rid || rid === "paste")) {
           // Manual handoff: Mission Control writes a brief and records the reply the owner pastes back. It never contacts
@@ -625,7 +645,7 @@ ${esc(body)}
         }
         return ctx.json({ error: "not_found" }, 404);
       } catch (error) {
-        if (error instanceof NotFound || error instanceof MissionNotFound || error instanceof ExecutionNotFound) return ctx.json({ error: "not_found" }, 404);
+        if (error instanceof NotFound || error instanceof MissionNotFound || error instanceof ExecutionNotFound || error instanceof PlanNotFound) return ctx.json({ error: "not_found" }, 404);
         if (error instanceof ExecutionRefused) return ctx.json({ error: "refused", message: error.message }, 409);
         if (error instanceof Error && error.constructor.name === "AgentsError") return ctx.json({ error: "refused", message: `The agents host refused it: ${error.message}` }, 409);
         if (error instanceof NoModel) return ctx.json({ error: "no_model", message: "No model is connected, so a mission cannot start. Open Connections." }, 409);
