@@ -87,6 +87,12 @@ how, and what was checked. Added 7 December 2026. **The art is provisional**; no
   `office-iso-pack-v02-ozo-walk-2026-12-07.png` (the Ozo one from the second run, before the room shading changed).
   Animated PNG rather than GIF: it needs no encoder beyond the pipeline's own.
 
+- **Not re-captured after the seat, chair, stand-up and name tag changes (commit ef94d59): NOT RUN.** Three attempts
+  were each stopped by the 3 GB free-memory gate (free memory stayed between 1.1 and 2.4 GB for about 15 minutes), so
+  the evidence above predates them: it still shows the hidden chair, hands short of the desk, and standing up cut by
+  walking. `npx vite build` was not re-run after those changes for the same reason. The changes are covered by unit
+  tests only (`reachSeat`, `standUpHold`, the simulation's stand-up hold, tag priority and lift).
+
 ## Not done, or limits
 
 - The chair, desk and screens are the office's own placeholder objects. Reading the frames' hand point as a point at
