@@ -3,13 +3,15 @@
 Read-only and unelevated: the collector runs as the signed-in user with a limited token, and nothing here asks for more.
 One fixed PowerShell script reads, without changing anything:
   Defender     Get-MpComputerStatus (real-time protection, running mode, signature date, last scans)
-  products     the antivirus and firewall products registered with Windows Security Center (names only)
+  products     the antivirus and firewall products registered with Windows Security Center: names, and each antivirus
+               product's productState number (whether it is on and its definitions current; decoded by Mission Control)
   firewall     Get-NetFirewallProfile and Get-NetFirewallSetting from the active policy store
   events       counts over the last 24 hours of a small fixed set of event IDs (EVENTS below)
   threats      Get-MpThreatDetection: Defender's detection history, as counts only (schema 2)
   sysmon       Sysmon's Operational log, if Sysmon is installed (schema 2): counts of process starts and network
                connections by programs in user-writable folders, unsigned driver loads, and at most 8 program paths.
-               Only the Image and Signed fields are read; command lines, hashes, users and addresses never are.
+               Only the event ID, Image and Signed values are rendered (an EventLogReader property selector); command
+               lines, hashes, users and addresses are never rendered or read.
 Nothing is taken from configuration into the script, and apart from the Sysmon program paths the script never reads
 event text: only counts leave here.
 
@@ -97,14 +99,15 @@ def _ps_list(rows) -> str:
 SCRIPT = r"""
 $ErrorActionPreference='Stop'
 $r=@{}
-function Why($e){ if($e.Exception -is [UnauthorizedAccessException] -or $e.CategoryInfo.Category -eq 'PermissionDenied'){'needs_admin'}else{'unavailable'} }
+function Why($e){ if($e.Exception -is [UnauthorizedAccessException] -or $e.Exception.InnerException -is [UnauthorizedAccessException] -or $e.CategoryInfo.Category -eq 'PermissionDenied'){'needs_admin'}else{'unavailable'} }
 function Utc($d){ if($d -is [datetime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ',[Globalization.CultureInfo]::InvariantCulture)}else{$null} }
 function None($e){ $e.FullyQualifiedErrorId -like 'NoMatchingEventsFound*' }
 try {$m=Get-MpComputerStatus
 $r.defender=@{rtp=$m.RealTimeProtectionEnabled;service=$m.AMServiceEnabled;av=$m.AntivirusEnabled;mode=[string]$m.AMRunningMode;tamper=$m.IsTamperProtected;sig=(Utc $m.AntivirusSignatureLastUpdated);outOfDate=$m.DefenderSignaturesOutOfDate;quick=(Utc $m.QuickScanEndTime);full=(Utc $m.FullScanEndTime)}} catch {$r.defenderError=(Why $_)}
-try {$av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object -First 5 | ForEach-Object {[string]$_.displayName})
+try {$avs=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct | Select-Object -First 5)
+$av=@($avs | ForEach-Object {[string]$_.displayName}); $avState=@($avs | ForEach-Object {[int64]$_.productState})
 $fw=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct | Select-Object -First 5 | ForEach-Object {[string]$_.displayName})
-$r.products=@{av=$av;fw=$fw}} catch {$r.productsError=(Why $_)}
+$r.products=@{av=$av;avState=$avState;fw=$fw}} catch {$r.productsError=(Why $_)}
 try {$p=@(Get-NetFirewallProfile -PolicyStore ActiveStore | Select-Object -First 4 | ForEach-Object {@{name=[string]$_.Name;enabled=[string]$_.Enabled;inbound=[string]$_.DefaultInboundAction;outbound=[string]$_.DefaultOutboundAction}})
 $r.firewall=@{profiles=$p;active=[string](Get-NetFirewallSetting -PolicyStore ActiveStore).ActiveProfile}} catch {$r.firewallError=(Why $_)}
 $names=__NAMES__
@@ -127,20 +130,26 @@ foreach($q in __EVENTS__){
 # Defender's detection history, as counts only: no threat names, paths or users.
 try {$t=@(Get-MpThreatDetection); $since=[datetime]::UtcNow.AddHours(-__WINDOW_H__)
 $r.threats=@{total=$t.Count;recent=@($t | Where-Object {$_.InitialDetectionTime -is [datetime] -and $_.InitialDetectionTime.ToUniversalTime() -ge $since}).Count;unresolved=@($t | Where-Object {__UNRESOLVED__ -contains [int]$_.ThreatStatusID}).Count;failed=@($t | Where-Object {$_.ActionSuccess -eq $false}).Count;latest=(Utc (@($t | Sort-Object InitialDetectionTime -Descending | Select-Object -First 1).InitialDetectionTime))}} catch {$r.threatsError=(Why $_)}
-# Sysmon, if installed. Only the Image and Signed fields are read: never command lines, hashes, users or addresses.
+# Sysmon, if installed. Only three values are rendered from each event (its ID, Image and Signed), through an
+# EventLogReader with a property selector: the rest of the record (command lines, hashes, users, addresses) is never
+# rendered, formatted or held by this script. Get-WinEvent is not used here because it formats each event's message.
 $sm=@{}
 try {$sm.enabled=[bool](Get-WinEvent -ListLog '__SYSMON__').IsEnabled} catch { if($_.FullyQualifiedErrorId -like 'NoMatchingLogsFound*'){$sm.missing=$true} else {$sm.error=(Why $_)} }
 if(-not $sm.ContainsKey('missing') -and -not $sm.ContainsKey('error')){
- $ev=@()
- try {$ev=@(Get-WinEvent -LogName '__SYSMON__' -FilterXPath "*[System[(EventID=1 or EventID=3 or EventID=6) and TimeCreated[timediff(@SystemTime) <= __WINDOW_MS__]]]" -MaxEvents __SYSMON_MAX__)}
- catch { if(-not (None $_)){$sm.error=(Why $_)} }
- if(-not $sm.ContainsKey('error')){
-  $p=0;$n=0;$d=0;$img=[ordered]@{}
-  foreach($v in $ev){ $f=@{}; foreach($x in ([xml]$v.ToXml()).Event.EventData.Data){ if($x.Name -eq 'Image' -or $x.Name -eq 'Signed'){$f[$x.Name]=[string]$x.'#text'} }
-   if($v.Id -eq 6){ if($f['Signed'] -eq 'false'){$d++}; continue }
-   $i=$f['Image']; if($i -and $i -match '__USER_WRITABLE__'){ if($v.Id -eq 1){$p++}else{$n++}; if($img.Count -le __IMAGES__ -and -not $img.Contains($i)){$img[$i]=1} } }
-  $sm.read=$ev.Count;$sm.process=$p;$sm.network=$n;$sm.drivers=$d;$sm.images=@($img.Keys)
- }
+ try {
+  $sel=New-Object System.Diagnostics.Eventing.Reader.EventLogPropertySelector(,[string[]]@("Event/System/EventID","Event/EventData/Data[@Name='Image']","Event/EventData/Data[@Name='Signed']"))
+  $q=New-Object System.Diagnostics.Eventing.Reader.EventLogQuery('__SYSMON__',[System.Diagnostics.Eventing.Reader.PathType]::LogName,"*[System[(EventID=1 or EventID=3 or EventID=6) and TimeCreated[timediff(@SystemTime) <= __WINDOW_MS__]]]")
+  $q.ReverseDirection=$true
+  $rd=New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q)
+  $c=0;$p=0;$n=0;$d=0;$img=[ordered]@{}
+  while($c -lt __SYSMON_MAX__ -and ($e=$rd.ReadEvent()) -ne $null){ $c++
+   try {$v=$e.GetPropertyValues($sel)} finally {$e.Dispose()}
+   $id=[int]$v[0]
+   if($id -eq 6){ if([string]$v[2] -eq 'false'){$d++}; continue }
+   $i=[string]$v[1]; if($i -and $i -match '__USER_WRITABLE__'){ if($id -eq 1){$p++}else{$n++}; if($img.Count -le __IMAGES__ -and -not $img.Contains($i)){$img[$i]=1} } }
+  $rd.Dispose()
+  $sm.read=$c;$sm.process=$p;$sm.network=$n;$sm.drivers=$d;$sm.images=@($img.Keys)
+ } catch {$sm.error=(Why $_)}
 }
 $r.sysmon=$sm
 # Windows PowerShell writes redirected output in the OEM code page, so anything beyond ASCII is escaped first.
@@ -246,16 +255,32 @@ def _names(values) -> tuple[list[str], bool]:
     return names[:MAX_PRODUCTS], len(names) > MAX_PRODUCTS
 
 
+PRODUCT_STATE_MAX = 0xFFFFFF
+
+
 def _products(raw, error) -> tuple[dict, bool]:
+    """Product names, and each antivirus product's Security Center productState (a number; Mission Control decodes it)."""
     if raw is None:
-        return {"state": _error(error), "antivirus": [], "firewall": []}, False
+        return {"state": _error(error), "antivirus": [], "antivirusStates": None, "firewall": []}, False
     try:
-        if not isinstance(raw, dict) or set(raw) != {"av", "fw"}:
+        if not isinstance(raw, dict) or set(raw) not in ({"av", "fw"}, {"av", "avState", "fw"}):
             raise Invalid("products")
+        states = raw.get("avState")
+        if states is not None:
+            if (not isinstance(states, list) or not isinstance(raw["av"], list) or len(states) != len(raw["av"])
+                    or not all(type(v) is int and 0 <= v <= PRODUCT_STATE_MAX for v in states)):
+                raise Invalid("product states")
         (antivirus, cut_av), (firewall, cut_fw) = _names(raw["av"]), _names(raw["fw"])
-        return {"state": "ok", "antivirus": antivirus, "firewall": firewall}, cut_av or cut_fw
+        paired = None
+        if states is not None:
+            # The state of each kept name: the first raw entry that cleans to it.
+            first = {}
+            for value, state in zip(raw["av"], states):
+                first.setdefault(clean_name(value), state)
+            paired = [first[name] for name in antivirus]
+        return {"state": "ok", "antivirus": antivirus, "antivirusStates": paired, "firewall": firewall}, cut_av or cut_fw
     except Invalid:
-        return {"state": "invalid", "antivirus": [], "firewall": []}, False
+        return {"state": "invalid", "antivirus": [], "antivirusStates": None, "firewall": []}, False
 
 
 def _firewall(raw, error) -> dict:
@@ -436,7 +461,12 @@ def summarise(text: str, now: float, section: dict) -> dict:
     while len(json.dumps(report, separators=(",", ":"))) > MAX_REPORT_BYTES:
         products, sysmon = report["products"], report["sysmon"]
         if products["antivirus"] or products["firewall"]:
-            products["firewall" if products["firewall"] else "antivirus"].pop()
+            if products["firewall"]:
+                products["firewall"].pop()
+            else:
+                products["antivirus"].pop()
+                if products["antivirusStates"]:
+                    products["antivirusStates"].pop()
             report["truncated"] = True
         elif sysmon["images"]:
             sysmon["images"].pop()

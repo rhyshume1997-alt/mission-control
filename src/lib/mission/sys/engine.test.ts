@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { evaluate, fingerprint, thresholds, type SysInputs } from "./engine.ts";
+import { evaluate, fingerprint, inScope, MAX_FINDINGS_PER_RULE, textId, thresholds, type SysInputs } from "./engine.ts";
 import { CLASSIFICATIONS, RULES, RULESET_VERSION, SEVERITIES, type RuleId } from "./rules.ts";
 import { parseSecurityReading, type SecurityReading } from "./windows-security.ts";
 import type { Observation } from "./monitoring.ts";
@@ -21,6 +21,8 @@ const DESKTOP = parsed.value;
 function cleanDesktop(): SecurityReading {
   const r = structuredClone(DESKTOP);
   r.defender = { ...r.defender!, runningMode: "active", realTimeProtection: true, lastQuickScanAt: r.observedAt - 3_600_000 };
+  // Defender alone, on and current (Security Center 0x061100).
+  r.products = { ...r.products!, antivirus: ["Windows Defender"], antivirusStates: [0x061100] };
   r.events = r.events.map((e) => ({ ...e, state: "counted", count: 0 }));
   r.sysmon = { state: "ok", processUserWritable: 0, networkUserWritable: 0, unsignedDrivers: 0, capped: false, images: [], imagesTruncated: false };
   return r;
@@ -40,7 +42,7 @@ function quiet(): SysInputs {
       { id: "c-desk", name: "Desktop", platform: "windows", intervalSec: 30, createdAt: NOW - 10 * 86_400_000, lastHeartbeatAt: NOW - 20_000 },
       { id: "c-lenovo", name: "Lenovo", platform: "ubuntu", intervalSec: 30, createdAt: NOW - 10 * 86_400_000, lastHeartbeatAt: NOW - 10_000 },
     ],
-    windows: { collectorId: "c-desk", device: "Desktop", latest: cleanDesktop(), lastOk: cleanDesktop() },
+    windows: [{ collectorId: "c-desk", device: "Desktop", latest: cleanDesktop(), lastOk: cleanDesktop() }],
     kuma: { latest: kumaOk(), lastOk: kumaOk() },
     sources: [{ collectorId: "c-lenovo", device: "Lenovo", platform: "ubuntu", latest: inventory(), latestAt: NOW - 60_000, lastOkAt: NOW - 60_000 }],
     failedLogins: [], gateRefusals: [], refusals: [], signals: [], budget: [],
@@ -53,7 +55,7 @@ function quiet(): SysInputs {
 const status = (inputs: SysInputs, id: RuleId) => evaluate(inputs).outcomes.find((o) => o.ruleId === id)!;
 const fired = (inputs: SysInputs, id: RuleId) => evaluate(inputs).findings.filter((f) => f.ruleId === id);
 const change = (mutate: (i: SysInputs) => void) => { const i = quiet(); mutate(i); return i; };
-const desktop = (i: SysInputs) => i.windows!.latest;
+const desktop = (i: SysInputs) => i.windows[0]!.latest;
 const row = (r: SecurityReading, id: number) => r.events.find((e) => e.id === id)!;
 
 describe("rules as data", () => {
@@ -77,7 +79,7 @@ describe("rules as data", () => {
   });
 
   it("is deterministic: the same inputs give the same findings in the same order", () => {
-    const i = change((x) => { row(desktop(x), 104).count = 1; x.failedLogins = Array.from({ length: 12 }, (_, n) => NOW - n * 60_000); x.windows!.latest.firewall!.profiles[1]!.enabled = false; });
+    const i = change((x) => { row(desktop(x), 104).count = 1; x.failedLogins = Array.from({ length: 12 }, (_, n) => NOW - n * 60_000); x.windows[0]!.latest.firewall!.profiles[1]!.enabled = false; });
     assert.deepEqual(evaluate(i), evaluate(i));
     const order = evaluate(i).findings.map((f) => f.severity);
     assert.deepEqual(order, [...order].sort((a, b) => SEVERITIES.indexOf(b) - SEVERITIES.indexOf(a)));
@@ -110,16 +112,70 @@ describe("Windows desktop rules", () => {
     assert.equal(status(change((x) => { desktop(x).threats = null; }), "defender.unresolved").status, "not_collected");
   });
 
-  it("defender.protection_off: fires when real-time protection is off and nothing else is registered, not when another antivirus covers a passive Defender", () => {
-    const off = change((x) => { desktop(x).defender!.realTimeProtection = false; desktop(x).products!.antivirus = ["Windows Defender"]; });
-    assert.equal(fired(off, "defender.protection_off").length, 1);
+  it("defender.protection_off: fires when no registered antivirus is on; Defender's own switch-off counts only when Defender is the one in use", () => {
+    const off = change((x) => { desktop(x).defender!.realTimeProtection = false; });
+    assert.equal(fired(off, "defender.protection_off").length, 1, "Defender alone, and off");
     assert.equal(fired(change((x) => { row(desktop(x), 5001).count = 1; }), "defender.protection_off").length, 1, "turned off during the day");
-    // The real desktop: Defender passive because Norton 360 is registered.
-    const recorded = change((x) => { x.windows!.latest = structuredClone(DESKTOP); });
-    const o = status(recorded, "defender.protection_off");
-    assert.equal(o.status, "clear");
-    assert.match(o.note, /Norton 360 for Gamers is registered; Sys cannot read that product's status/);
     assert.equal(status(change((x) => { desktop(x).defender = { ...desktop(x).defender!, state: "unavailable", realTimeProtection: null, antivirusEnabled: null, serviceEnabled: null, runningMode: null, tamperProtected: null, signaturesUpdatedAt: null, signaturesOutOfDate: null, lastQuickScanAt: null, lastFullScanAt: null }; }), "defender.protection_off").status, "unavailable");
+  });
+
+  describe("Defender passive with another antivirus registered (the desktop as read on 7 December 2026)", () => {
+    const passive = (nortonState: number | null) => change((x) => {
+      const d = desktop(x);
+      d.defender = { ...d.defender!, runningMode: "passive", realTimeProtection: false };
+      d.products = { ...d.products!, antivirus: ["Windows Defender", "Norton 360 for Gamers"], antivirusStates: nortonState === null ? null : [393472, nortonState] };
+    });
+
+    it("1. passive Defender with another antivirus on is not 'protection off', even if Defender logged switching off", () => {
+      const i = passive(0x051000);
+      const e = evaluate(i);
+      assert.deepEqual(e.findings, []);
+      assert.equal(status(i, "defender.protection_off").status, "clear");
+      assert.match(status(i, "defender.protection_off").note, /Defender is passive and another registered antivirus is on/);
+      const logged = change((x) => { Object.assign(x, passive(0x051000)); row(desktop(x), 5001).count = 2; });
+      assert.equal(fired(logged, "defender.protection_off").length, 0);
+    });
+
+    it("2. decodes productState and reports coverage as 'Norton 360 primary (on, up to date), Defender passive'", () => {
+      const row = liveCoverage(passive(0x051000)).find((c) => c.source === "security_center")!;
+      assert.equal(row.live, "receiving");
+      assert.equal(row.detail, "Desktop: Norton 360 for Gamers primary (on, up to date), Defender passive.");
+      assert.equal(liveCoverage(passive(331792)).find((c) => c.source === "security_center")!.detail, "Desktop: Norton 360 for Gamers primary (on, definitions out of date), Defender passive.");
+      assert.equal(liveCoverage(quiet()).find((c) => c.source === "security_center")!.detail, "Desktop: Defender primary (on).");
+    });
+
+    it("3. the other product's detection history is monitoring unavailable, never clean", () => {
+      const i = passive(0x051000);
+      const o = status(i, "defender.detection");
+      assert.equal(o.status, "unavailable");
+      assert.match(o.note, /another antivirus is in use and Sys cannot read its detection history/);
+      assert.doesNotMatch(o.note, /Norton/);
+      assert.ok(buildBriefing(NOW, [], evaluate(i), null).gaps.some((g) => g.ruleId === "defender.detection"), "a gap in the briefing");
+      const cov = liveCoverage(i).find((c) => c.source === "third_party_av")!;
+      assert.deepEqual([cov.status, cov.live], ["unavailable", "not_available"]);
+      assert.match(cov.detail, /Norton 360 for Gamers is the antivirus in use; its detections are not read/);
+      // Defender's own clear still counts for Defender's own records.
+      assert.ok(inScope(evaluate(i).scopes, "defender.detection", "desktop:c-desk"));
+    });
+
+    it("4. raises only if no registered antivirus is on, or the one in use is out of date", () => {
+      const none = passive(0x050000);
+      assert.match(fired(none, "defender.protection_off")[0]!.summary, /No registered antivirus is providing real-time protection on Desktop/);
+      assert.equal(fired(none, "defender.protection_off")[0]!.evidence.otherAntivirus, "Norton 360 for Gamers (off)");
+      const stale = passive(331792);
+      const f = fired(stale, "antivirus.definitions_old");
+      assert.equal(f.length, 1);
+      assert.deepEqual([f[0]!.severity, f[0]!.classification, f[0]!.evidence.product, f[0]!.evidence.productState], ["medium", "unusual_activity", "Norton 360 for Gamers", "0x051010"]);
+      assert.doesNotMatch(f[0]!.summary, /Norton/);
+      assert.equal(fired(stale, "defender.protection_off").length, 0, "it is on, so protection is not off");
+      assert.equal(status(passive(0x051000), "antivirus.definitions_old").status, "clear");
+      // A collector too old to send productState: whether anything else is on is not known.
+      assert.equal(status(passive(null), "defender.protection_off").status, "unavailable");
+      // The real recorded reading: Security Center says Norton's definitions are out of date (0x051010).
+      const recorded = change((x) => { x.windows[0]!.latest = structuredClone(DESKTOP); });
+      assert.equal(status(recorded, "defender.protection_off").status, "clear");
+      assert.equal(fired(recorded, "antivirus.definitions_old").length, 1);
+    });
   });
 
   it("defender.signatures_old: fires on old or out-of-date signatures of an active Defender", () => {
@@ -144,8 +200,10 @@ describe("Windows desktop rules", () => {
     assert.equal(fired(change((x) => { row(desktop(x), 7045).count = 1; }), "windows.service_installed")[0]?.severity, "low");
     for (const id of ["windows.log_cleared", "windows.security_config_changed", "windows.service_installed"] as const) assert.equal(status(quiet(), id).status, "clear");
     // The real desktop: the Security log needs admin, so audit-log-cleared is unread and said so; system 104 still counts.
-    const recorded = change((x) => { x.windows!.latest = structuredClone(DESKTOP); });
-    assert.match(status(recorded, "windows.log_cleared").note, /event 1102 could not be read/);
+    const recorded = change((x) => { x.windows[0]!.latest = structuredClone(DESKTOP); });
+    // ...and so it can raise but never clear: an unread zero is not a zero.
+    assert.equal(status(recorded, "windows.log_cleared").status, "unavailable");
+    assert.match(status(recorded, "windows.log_cleared").note, /Event 1102 could not be counted in full without administrator rights/);
     const blind = change((x) => { for (const id of [104, 1102]) { row(desktop(x), id).state = "needs_admin"; row(desktop(x), id).count = null; } });
     assert.equal(status(blind, "windows.log_cleared").status, "unavailable");
   });
@@ -161,10 +219,12 @@ describe("Windows desktop rules", () => {
     const seen = change((x) => { desktop(x).sysmon = { state: "ok", processUserWritable: 3, networkUserWritable: 1, unsignedDrivers: 0, capped: false, images: ["%USERPROFILE%\\Downloads\\a.exe", "C:\\ProgramData\\b.exe"], imagesTruncated: false }; x.baselines.programs = new Set(["C:\\ProgramData\\b.exe"]); });
     const f = fired(seen, "sysmon.user_writable_program");
     assert.deepEqual(f.map((x) => x.evidence.program), ["%USERPROFILE%\\Downloads\\a.exe"]);
+    assert.deepEqual(f.map((x) => x.subject), [`program:c-desk:${textId("%USERPROFILE%\\Downloads\\a.exe")}`]);
+    assert.doesNotMatch(f[0]!.summary, /a\.exe|Downloads/, "the path is evidence only");
     assert.equal(f[0]!.classification, "unusual_activity", "a user-writable path is not proof of harm");
     assert.equal(status(quiet(), "sysmon.user_writable_program").status, "clear");
     assert.equal(fired(change((x) => { desktop(x).sysmon!.unsignedDrivers = 1; }), "sysmon.unsigned_driver")[0]?.severity, "high");
-    const recorded = change((x) => { x.windows!.latest = structuredClone(DESKTOP); });
+    const recorded = change((x) => { x.windows[0]!.latest = structuredClone(DESKTOP); });
     assert.equal(status(recorded, "sysmon.user_writable_program").status, "not_collected");
     assert.match(status(recorded, "sysmon.unsigned_driver").note, /not installed/);
     assert.equal(status(change((x) => { desktop(x).sysmon = { ...desktop(x).sysmon!, state: "needs_admin", processUserWritable: null, networkUserWritable: null, unsignedDrivers: null }; }), "sysmon.unsigned_driver").status, "unavailable");
@@ -175,9 +235,9 @@ describe("Windows desktop rules", () => {
     const f = fired(late, "source.windows_security_unavailable");
     assert.equal(f[0]?.classification, "monitoring_unavailable");
     for (const id of ["defender.detection", "firewall.active_profile_off", "windows.log_cleared", "sysmon.unsigned_driver"] as const) assert.equal(status(late, id).status, "unavailable", id);
-    const failed = change((x) => { x.windows!.latest = { ...desktop(x), state: "unavailable", reason: "PowerShell could not be run, or its answer was too large", defender: null, products: null, firewall: null, events: [], threats: null, sysmon: null }; });
+    const failed = change((x) => { x.windows[0]!.latest = { ...desktop(x), state: "unavailable", reason: "PowerShell could not be run, or its answer was too large", defender: null, products: null, firewall: null, events: [], threats: null, sysmon: null }; });
     assert.match(fired(failed, "source.windows_security_unavailable")[0]!.summary, /PowerShell could not be run/);
-    const never = change((x) => { x.windows = null; });
+    const never = change((x) => { x.windows = []; });
     assert.equal(status(never, "defender.detection").status, "not_collected");
     assert.equal(fired(never, "source.windows_security_unavailable").length, 0, "never connected is a gap, not an incident");
   });
@@ -276,6 +336,72 @@ describe("Mission Control's own records", () => {
   });
 });
 
+describe("clearing scopes, collector text and limits", () => {
+  const second = (mutate: (r: SecurityReading) => void = () => {}) => (x: SysInputs) => {
+    const r = cleanDesktop();
+    mutate(r);
+    x.collectors.push({ id: "c-desk2", name: "Laptop", platform: "windows", intervalSec: 30, createdAt: NOW - 86_400_000, lastHeartbeatAt: NOW - 5_000 });
+    x.windows.push({ collectorId: "c-desk2", device: "Laptop", latest: r, lastOk: r });
+  };
+
+  it("each collector clears only its own subjects: a complete desktop does not clear another's", () => {
+    const i = change(second((r) => { row(r, 104).state = "partial"; row(r, 104).count = 0; }));
+    const e = evaluate(i);
+    assert.ok(inScope(e.scopes, "windows.log_cleared", "desktop:c-desk"));
+    assert.ok(!inScope(e.scopes, "windows.log_cleared", "desktop:c-desk2"), "a partial zero clears nothing");
+    assert.equal(e.outcomes.find((o) => o.ruleId === "windows.log_cleared")!.status, "unavailable", "the gap wins over the other desktop's clear");
+    assert.ok(inScope(e.scopes, "windows.service_installed", "desktop:c-desk2"), "its complete rows still clear");
+    // A finding on one desktop leaves the other's scope intact, and never covers its own subject.
+    const hit = evaluate(change(second((r) => { row(r, 104).count = 2; })));
+    assert.deepEqual(hit.findings.filter((f) => f.ruleId === "windows.log_cleared").map((f) => f.subject), ["desktop:c-desk2"]);
+    assert.ok(inScope(hit.scopes, "windows.log_cleared", "desktop:c-desk"));
+    assert.ok(!inScope(hit.scopes, "windows.log_cleared", "desktop:c-desk2"));
+    // A stopped second desktop: nothing of its own is in scope.
+    const late = evaluate(change(second((r) => { r.observedAt = NOW - 3_600_000; })));
+    assert.ok(!late.scopes.some((s) => s.endsWith("|desktop:c-desk2")));
+  });
+
+  it("partial or capped zero counts never clear, on one collector", () => {
+    for (const mutate of [(r: SecurityReading) => { row(r, 7045).state = "partial"; row(r, 7045).count = 0; }, (r: SecurityReading) => { row(r, 7045).capped = true; }]) {
+      const e = evaluate(change((x) => { mutate(desktop(x)); }));
+      assert.equal(e.outcomes.find((o) => o.ruleId === "windows.service_installed")!.status, "unavailable");
+      assert.ok(!inScope(e.scopes, "windows.service_installed", "desktop:c-desk"));
+    }
+    const prog = evaluate(change((x) => { desktop(x).sysmon!.imagesTruncated = true; x.baselines.programs = new Set(); }));
+    assert.ok(!inScope(prog.scopes, "sysmon.user_writable_program", `program:c-desk:${textId("x")}`), "a truncated program list clears no program");
+    const tail = evaluate(change((x) => { x.sources[0]!.latest!.tailnet.truncated = true; }));
+    assert.ok(!inScope(tail.scopes, "tailnet.unfamiliar_device", "device:nOLD"));
+    assert.ok(inScope(evaluate(quiet()).scopes, "tailnet.unfamiliar_device", "device:nOLD"));
+  });
+
+  it("text the collectors supply never reaches a title, summary, note or the briefing; only evidence", () => {
+    const evil = ["EVIL", "<img src=x onerror=alert(1)>"].join("");
+    const i = change((x) => {
+      x.sources[0]!.latest!.tailnet.devices.push({ id: "nZ9", name: evil, dnsLabel: evil, os: "windows", online: true, self: false, createdAt: null });
+      x.kuma!.latest = kumaOk([{ id: null, name: evil, state: "offline", lastBeatAt: NOW - 30_000, lastOnlineAt: null, uptime24: 0 }]);
+      desktop(x).defender!.runningMode = "passive";
+      desktop(x).products!.antivirus = [evil];
+      desktop(x).sysmon!.images = [`C:\\ProgramData\\${evil}.exe`];
+      x.baselines.programs = new Set();
+    });
+    const e = evaluate(i);
+    for (const id of ["tailnet.unfamiliar_device", "kuma.service_down", "sysmon.user_writable_program"] as const) assert.equal(fired(i, id).length, 1, id);
+    const said = [...e.findings.flatMap((f) => [f.title, f.summary, f.subject, f.action]), ...e.outcomes.map((o) => o.note)];
+    for (const text of said) assert.doesNotMatch(text, /EVIL/);
+    assert.doesNotMatch(JSON.stringify(buildBriefing(NOW, e.findings.map((f, n) => ({ id: `si-${n}`, title: f.title, severity: f.severity, classification: f.classification, state: "open" as const, firstSeen: NOW, lastSeen: NOW, resolvedAt: null })), e, null)), /EVIL/);
+    assert.ok(e.findings.some((f) => JSON.stringify(f.evidence).includes("EVIL")), "it is kept as evidence");
+  });
+
+  it("a rule emits at most MAX_FINDINGS_PER_RULE findings a run and counts the rest as overflow", () => {
+    const flood = change((x) => { for (let n = 0; n < 35; n++) x.sources[0]!.latest!.tailnet.devices.push({ id: `nX${n}`, name: null, dnsLabel: null, os: "other", online: true, self: false, createdAt: null }); });
+    const e = evaluate(flood);
+    assert.equal(e.findings.filter((f) => f.ruleId === "tailnet.unfamiliar_device").length, MAX_FINDINGS_PER_RULE);
+    assert.deepEqual(e.overflow, [{ ruleId: "tailnet.unfamiliar_device", dropped: 35 - MAX_FINDINGS_PER_RULE }]);
+    assert.equal(e.outcomes.find((o) => o.ruleId === "sys.incident_overflow")!.status, "fired");
+    assert.equal(status(quiet(), "sys.incident_overflow").status, "clear");
+  });
+});
+
 describe("coverage and briefing", () => {
   it("the coverage matrix lists every source a rule uses and labels the Security log and Sysmon honestly", () => {
     for (const r of RULES) assert.ok(COVERAGE.some((c) => c.source === r.source), r.source);
@@ -283,11 +409,11 @@ describe("coverage and briefing", () => {
     assert.equal(COVERAGE.find((c) => c.source === "sysmon")!.status, "unavailable");
     const live = liveCoverage(quiet());
     assert.equal(live.find((c) => c.source === "defender")!.live, "receiving");
-    assert.equal(liveCoverage({ ...quiet(), windows: null }).find((c) => c.source === "defender")!.live, "not_connected");
+    assert.equal(liveCoverage({ ...quiet(), windows: [] }).find((c) => c.source === "defender")!.live, "not_connected");
   });
 
   it("the briefing counts new incidents by severity, lists gaps and what changed, and never calls a quiet day clean", () => {
-    const e = evaluate(change((x) => { x.windows = null; }));
+    const e = evaluate(change((x) => { x.windows = []; }));
     const quietDay = buildBriefing(NOW, [], e, null);
     assert.match(quietDay.headline, /No new incidents in what Sys could check.*not a clean bill of health/);
     assert.ok(quietDay.gaps.some((g) => g.ruleId === "defender.detection" && g.status === "not_collected"));

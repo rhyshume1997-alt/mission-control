@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
-import { MAX_SECURITY_BYTES, SECURITY_EVENTS, freshFor, parseSecurityReading, sysWindowsSecurity, tally, type SecurityReading } from "./windows-security.ts";
+import { MAX_SECURITY_BYTES, SECURITY_EVENTS, decodeProductState, freshFor, parseSecurityReading, sysWindowsSecurity, tally, type SecurityReading } from "./windows-security.ts";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/windows-security-reading.json", import.meta.url), "utf8")) as { receivedAt: string; report: any };
 const RECEIVED = Date.parse(fixture.receivedAt);
@@ -96,7 +96,10 @@ it("an unavailable reading says why and carries nothing", () => {
   refused({ ...fresh(), reason: "PowerShell could not be run, or its answer was too large" }, /has no reason/);
   // Free text from a collector never becomes Sys's words: only the reasons the collector can write are accepted.
   refused({ ...empty, reason: "The PC is secure" }, /^reason$/);
-  for (const reason of ["PowerShell answered in an unexpected shape", "the reading failed (RuntimeError)", "the reading did not fit in the telemetry request this time"]) assert.equal(ok({ ...empty, reason }).reason, reason);
+  // Each accepted reason is stored as Sys's own fixed phrase: an exception name or a number never comes through.
+  assert.equal(ok(empty).reason, "PowerShell did not finish in time");
+  for (const [sent, kept] of [["PowerShell answered in an unexpected shape", "PowerShell answered in an unexpected shape"], ["the reading failed (RuntimeError)", "the reading failed"], ["the reading did not fit in the telemetry request this time", "the reading did not fit in the telemetry request this time"]] as const) assert.equal(ok({ ...empty, reason: sent }).reason, kept);
+  for (const reason of ["the reading failed (<b>x</b>)", "the reading failed (" + "A".repeat(41) + ")", "PowerShell did not finish within 999 seconds", "PowerShell answered in an unexpected shape "]) refused({ ...empty, reason }, /^reason$/);
 });
 
 it("refuses oversize, future-dated, wrong-source and wrong-version reports", () => {
@@ -109,12 +112,21 @@ it("refuses oversize, future-dated, wrong-source and wrong-version reports", () 
   refused(null, /not an object/);
 });
 
+it("decodes Security Center productState: bits 12 to 15 on, bits 4 to 7 definitions current", () => {
+  assert.deepEqual(decodeProductState(393472), { on: false, upToDate: true }, "0x060100: Defender, passive");
+  assert.deepEqual(decodeProductState(331792), { on: true, upToDate: false }, "0x051010: Norton as read on 7 December");
+  assert.deepEqual(decodeProductState(0x051000), { on: true, upToDate: true });
+  assert.deepEqual(decodeProductState(397568), { on: true, upToDate: true }, "0x061100: Defender, active and current");
+  assert.deepEqual(decodeProductState(0x062120), { on: null, upToDate: null }, "anything else is not known, never a guess");
+});
+
 it("Sys never calls the desktop secure, and lists what he could not read", () => {
   const reading = ok(fresh());
   const view = sysWindowsSecurity(reading, reading, OBSERVED + 60_000);
   assert.equal(view.status, "current");
   assert.equal(view.presence, "available");
-  assert.ok(view.attention.some((a) => /passive mode/.test(a)), "passive Defender is flagged");
+  // The recorded desktop: Defender passive, Norton on, and Security Center reports Norton's definitions out of date.
+  assert.ok(view.attention.includes("Defender is passive; the antivirus in use reports out-of-date definitions."));
   assert.ok(view.attention.some((a) => /no scan on record/.test(a)));
   assert.ok(view.attention.some((a) => a === "Service installed: 1 in 24 h."));
   assert.ok(view.notRead.some((n) => /6 event types need administrator rights/.test(n)));
@@ -186,20 +198,31 @@ it("a firewall profile that is off, or open inbound, is flagged; partial logs ar
   assert.ok(view.notRead.includes("1 event type comes from a log that does not reach back 24 h, so a zero there proves nothing."));
 });
 
-it("a log that is turned off is flagged, and passive mode names what else is registered", () => {
+it("a log that is turned off is flagged, and a passive Defender is judged by what else is on", () => {
   const r = fresh();
   for (const i of [0, 1, 2]) r.events[i] = { ...r.events[i], state: "disabled", count: null };
   const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED, "Gaming PC");
   assert.equal(view.device, "Gaming PC");
   assert.ok(view.attention.includes("The System event log is turned off, so its events are not being recorded."));
   assert.ok(!view.attention.some((a) => /Service installed/.test(a)), "a turned-off log gives no count at all");
-  assert.ok(view.attention.some((a) => a.includes("Also registered: Norton 360 for Gamers")));
+  assert.ok(!view.attention.some((a) => a.includes("Norton")), "product names stay out of the summary");
+  const current = fresh();
+  current.products.antivirusStates = [393472, 0x051000];
+  assert.ok(!sysWindowsSecurity(ok(current), null, OBSERVED).attention.some((a) => /passive/.test(a)), "passive with another antivirus on and current is expected");
+  const off = fresh();
+  off.products.antivirusStates = [393472, 0x050000];
+  assert.ok(sysWindowsSecurity(ok(off), null, OBSERVED).attention.includes("Defender is in passive mode and no other registered antivirus is on."));
   const alone = fresh();
   alone.products.antivirus = ["Windows Defender"];
+  alone.products.antivirusStates = [393472];
   assert.ok(sysWindowsSecurity(ok(alone), null, OBSERVED).attention.some((a) => /no other antivirus is registered/.test(a)));
   const unread = fresh();
-  unread.products = { state: "unavailable", antivirus: [], firewall: [] };
+  unread.products = { state: "unavailable", antivirus: [], antivirusStates: null, firewall: [] };
   assert.ok(sysWindowsSecurity(ok(unread), null, OBSERVED).attention.some((a) => /could not be read/.test(a)));
+  const older = fresh();
+  delete (older.products as { antivirusStates?: unknown }).antivirusStates;
+  assert.equal(ok(older).products!.antivirusStates, null, "an older collector's products are accepted, with no states");
+  for (const bad of [[1], [1, -1], [1, 0x1000000], [1, "2"]]) refused({ ...fresh(), products: { ...fresh().products, antivirusStates: bad } }, /antivirus product states/);
 });
 
 it("schema 2: Defender's detection history and Sysmon are validated, and an older schema 1 collector is still accepted", () => {

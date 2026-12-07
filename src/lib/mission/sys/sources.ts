@@ -9,7 +9,11 @@ export type SourceState = (typeof SOURCE_STATES)[number];
 export const PORT_SCOPES = ["loopback", "any", "tailnet", "private", "public"] as const;
 export type PortScope = (typeof PORT_SCOPES)[number];
 
-export type TailnetDevice = { id: string; name: string | null; dnsLabel: string | null; os: string | null; online: boolean | null; self: boolean; createdAt: number | null };
+/** Tailscale's OS strings, reduced to a closed set: the collector's text is never shown as an OS label. */
+export const DEVICE_OS = ["windows", "linux", "macOS", "iOS", "android", "other", "unknown"] as const;
+export type DeviceOs = (typeof DEVICE_OS)[number];
+const osCode = (v: string | null): DeviceOs => (v === null ? "unknown" : (DEVICE_OS.find((x) => x.toLowerCase() === v.toLowerCase() && x !== "other" && x !== "unknown") ?? "other"));
+export type TailnetDevice = { id: string; name: string | null; dnsLabel: string | null; os: DeviceOs; online: boolean | null; self: boolean; createdAt: number | null };
 export type ListeningPort = { protocol: "tcp" | "udp"; port: number; scope: PortScope };
 export type SourcesReading = {
   observedAt: number;
@@ -67,7 +71,7 @@ export function parseSourcesReading(input: unknown, receivedAt: number): { ok: t
       if (typeof d.id !== "string" || !/^[A-Za-z0-9-]{2,40}$/.test(d.id)) reject(`device ${i + 1} id`);
       if (d.online !== null && typeof d.online !== "boolean") reject(`device ${i + 1} online flag`);
       if (typeof d.self !== "boolean") reject(`device ${i + 1} self flag`);
-      return { id: d.id as string, name: text(d.name, 60, `device ${i + 1} name`), dnsLabel: text(d.dnsLabel, 60, `device ${i + 1} DNS label`), os: text(d.os, 20, `device ${i + 1} OS`), online: d.online as boolean | null, self: d.self as boolean, createdAt: utc(d.createdAt, `device ${i + 1} creation`, observedAt) };
+      return { id: d.id as string, name: text(d.name, 60, `device ${i + 1} name`), dnsLabel: text(d.dnsLabel, 60, `device ${i + 1} DNS label`), os: osCode(text(d.os, 20, `device ${i + 1} OS`)), online: d.online as boolean | null, self: d.self as boolean, createdAt: utc(d.createdAt, `device ${i + 1} creation`, observedAt) };
     });
     if (new Set(t.rows.map((d) => d.id)).size !== t.rows.length) reject("a device is listed twice");
     if (t.rows.filter((d) => d.self).length > 1) reject("more than one device is this machine");

@@ -38,3 +38,16 @@ it("refuses anything outside the shape", () => {
   refused({ ...sourcesReport(), listeningPorts: { state: "ok", truncated: false, ports: [{ protocol: "sctp", port: 1, scope: "any" }] } }, /protocol/);
   refused({ ...sourcesReport(), pad: "x".repeat(MAX_SOURCES_BYTES) }, /too large/);
 });
+
+it("a device's OS becomes one of Sys's closed codes; whatever else Tailscale says is 'other'", () => {
+  const r = sourcesReport();
+  r.tailnet.devices[0]!.os = "Windows";
+  r.tailnet.devices[1]!.os = "<b>Evil OS</b>";
+  const p = parseSourcesReading(r, NOW);
+  assert.ok(p.ok);
+  if (p.ok) assert.deepEqual(p.value.tailnet.devices.map((d) => d.os), ["windows", "other"]);
+  const none = sourcesReport();
+  (none.tailnet.devices[0] as { os: string | null }).os = null;
+  const q = parseSourcesReading(none, NOW);
+  assert.ok(q.ok && q.value.tailnet.devices[0]!.os === "unknown");
+});

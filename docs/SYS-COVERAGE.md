@@ -19,13 +19,14 @@ Sys cannot collect it today, and the rule says so instead of staying silent.
 | --- | --- | --- | --- | --- |
 | Defender status | yes | Windows collector, `Get-MpComputerStatus` | no | fixture only (read live on the desktop) |
 | Defender detection history | yes | Windows collector, `Get-MpThreatDetection`, counts only (total, last 24 h, not dealt with, failed actions, latest time) | no | fixture only (read live: 0 detections) |
-| Registered antivirus and firewall products | yes | Windows collector, `root/SecurityCenter2` names only | no | fixture only |
+| Registered antivirus and firewall products | yes | Windows collector, `root/SecurityCenter2`: names, and each antivirus product's `productState` (bits 12 to 15: on; bits 4 to 7: definitions current) | no | fixture only (read live: Windows Defender 393472 = 0x060100, off, current; Norton 360 for Gamers 331792 = 0x051010, on, definitions **out of date** by this decode) |
+| Detections by another antivirus product (Norton) | no | no reader: Security Center says only whether a product is on and current | no | unavailable: reported as monitoring unavailable, never as clean |
 | Windows Firewall profiles | yes | Windows collector, `Get-NetFirewallProfile` / `Get-NetFirewallSetting` (active store) | no | fixture only |
 | System log: service installed (7045), log cleared (104), unexpected shutdown (6008) | yes | Windows collector, counts over 24 h | no | fixture only |
 | Defender Operational: 1116, 1117, 5001 | yes | Windows collector, counts | no | fixture only |
 | Firewall log: setting changed (2083) | yes | Windows collector, counts | no | fixture only |
 | Security log: 4625, 4740, 4720, 4732, 4719 | no | would be `Get-WinEvent` | **yes** | unavailable: reported as "needs admin", never as zero, not escalated |
-| Sysmon Operational: events 1, 3, 6 | yes, if installed | Windows collector, `Image` and `Signed` fields only | **yes** (to install; reading needs Event Log Readers) | unavailable: Sysmon is not installed (see [SYSMON.md](SYSMON.md)) |
+| Sysmon Operational: events 3 and 6 (event 1 only if the owner opts in) | yes, if installed | Windows collector, event property selector: event ID, `Image` and `Signed` only, never the whole event | **yes** (to install; reading needs Event Log Readers) | unavailable: Sysmon is not installed (see [SYSMON.md](SYSMON.md)) |
 | Tailnet devices | yes | any collector with `sysSources.tailnet`: `tailscale status --json` (ID, name, DNS label, OS, online, self, created) | no | fixture only (read live on the desktop: 4 devices) |
 | Listening ports on the Lenovo | yes | Ubuntu collector with `sysSources.listeningPorts`: `/proc/net/tcp`, `tcp6`, `udp`, `udp6` (protocol, port, scope) | no | fixture only (not run on the Lenovo) |
 | Uptime Kuma service status | yes | Ubuntu collector, Kuma's public status page | no | fixture only (Kuma not installed yet) |
@@ -33,21 +34,22 @@ Sys cannot collect it today, and the rule says so instead of staying silent.
 | Mission Control failed sign-ins | yes | Mission Control's audit log (`Sign-in failed`) | no | live |
 | Agent gate refusals | yes | audit log (`Agent action refused (gate closed)`) | no | live |
 | Agent permission refusals | yes | worker job logs, lines starting `Security: permission refused:` | no | live |
-| Refused worker and collector credentials | yes | counted when a bearer credential is refused (new: 5-minute buckets, kept 7 days, no credential stored) | no | live |
+| Refused worker and collector credentials | yes | counted in memory when a bearer credential is refused, written by the evaluation timer in 5-minute buckets, kept 7 days, no credential stored | no | live |
 | Agent budget limits | yes | agent task events (`budget_overrun`, blocked at budget) | no | live (AI workspace monthly-cap refusals are not recorded durably yet) |
 | Backups | yes | Mission Control's backup records: age, verification, rehearsal | no | live (Mission Control's own backups only) |
 | Collector heartbeats | yes | collector registry | no | live |
 
 Not collected and never will be: passwords, keystrokes, clipboard, message contents, encrypted payloads, command lines,
-file hashes, user names, IP addresses of connections. Sysmon itself writes command lines to the desktop's own log; the
-collector does not read them (see SYSMON.md).
+file hashes, user names, IP addresses of connections. The reviewed Sysmon configuration records no process starts, so
+no command lines are written; if the owner opts in, Sysmon writes them to the desktop's own log and the collector still
+renders only the event ID, `Image` and `Signed` (see SYSMON.md).
 
 The same matrix is shown on the Security page with a live column (receiving, stopped, not connected, not available) and
 served at `GET /api/v1/sys/rules` (`coverage`). Source: `src/lib/mission/sys/coverage.ts`.
 
 ## Rules
 
-Ruleset `2026-12-07.1`, every rule version 1, in `src/lib/mission/sys/rules.ts`. The engine (`src/lib/mission/sys/engine.ts`)
+Ruleset `2026-12-07.3` in `src/lib/mission/sys/rules.ts`. The engine (`src/lib/mission/sys/engine.ts`)
 is pure and deterministic: no AI, no clock of its own, no input other than what the host gathered. Each run reports an
 outcome for every rule: **raised**, **nothing found**, **could not check** (the source is connected but not readable, or
 a list is unapproved) or **not collected** (no source). A stopped source is a finding in its own right, never silence.
@@ -56,7 +58,8 @@ a list is unapproved) or **not collected** (no source). A stopped source is a fi
 | --- | --- | --- | --- | --- |
 | `defender.detection` | Defender detected malware or unwanted software | high | confirmed threat | defender |
 | `defender.unresolved` | A Defender detection was not dealt with | critical | confirmed threat | defender |
-| `defender.protection_off` | Defender real-time protection is off with no other antivirus registered | high | unusual activity | defender |
+| `defender.protection_off` | No antivirus is providing real-time protection | high | unusual activity | defender |
+| `antivirus.definitions_old` | The antivirus in use reports out-of-date definitions | medium | unusual activity | security_center |
 | `defender.signatures_old` | Defender signatures are out of date | medium | unusual activity | defender |
 | `firewall.active_profile_off` | Windows Firewall is off for a profile in use | high | unusual activity | firewall |
 | `firewall.inactive_profile_off` | Windows Firewall is off for a profile not in use | low | unusual activity | firewall |
@@ -82,10 +85,27 @@ a list is unapproved) or **not collected** (no source). A stopped source is a fi
 | `source.windows_security_unavailable` | The desktop security reading has stopped | medium | monitoring unavailable | defender |
 | `source.kuma_unavailable` | Uptime Kuma monitoring has stopped | medium | monitoring unavailable | kuma |
 | `source.inventory_unavailable` | The tailnet or port inventory has stopped | medium | monitoring unavailable | tailnet |
+| `sys.incident_overflow` | Sys could not record every finding | high | monitoring unavailable | collectors |
+
+Every rule is version 1 except `defender.protection_off` (version 2: judged by whether any registered antivirus is on)
+and `tailnet.unfamiliar_device`, `kuma.service_down` and `sysmon.user_writable_program` (version 2: their summaries no longer carry the device name, monitor name or program path, and their subjects use the
+monitor id or a hash of the path).
 
 Thresholds (`thresholds` in engine.ts): 5 failed sign-ins in 15 minutes or 10 in 24 hours; backups stale after 7 days;
-a collector is silent after 6 missed intervals and never sooner than 5 minutes; signatures old after 7 days. Defender in
-passive mode with another antivirus registered is not "protection off"; the outcome note names the other product.
+a collector is silent after 6 missed intervals and never sooner than 5 minutes; signatures old after 7 days.
+
+Antivirus in use. Windows Security Center's `productState` is decoded (bits 12 to 15: 1 on, 0 off; bits 4 to 7: 0
+definitions current, 1 out of date; anything else "not known"). Defender in passive mode while another registered
+antivirus is on is expected, not a finding. Sys raises `defender.protection_off` only if no registered antivirus is on,
+and `antivirus.definitions_old` if the one in use reports out-of-date definitions. When another product is in use, its
+own detection history cannot be read, so `defender.detection` reports **could not check** (a briefing gap) even when
+Defender's records are empty. The coverage view says it in plain words, for example "Norton 360 for Gamers primary (on,
+up to date), Defender passive". Product names appear only there and in evidence.
+
+The desktop as read on 7 December 2026: Norton's productState is 331792 (0x051010). Bits 4 to 7 are 1, which this
+decode (and the usual reading of Security Center states, where a low byte of 0x10 means out of date) treats as
+**definitions out of date**, so Sys raises `antivirus.definitions_old` (medium) on that reading. If Norton itself says
+it is up to date, that disagreement is worth noting: Sys reports what Security Center says.
 
 Each rule carries its evidence fields and a recommended first step for the owner. None of the steps is automatic.
 
@@ -96,15 +116,57 @@ Migration `0029_sys_incidents.sql` (additive: new tables only, plus an index on 
 
 - A finding's fingerprint is its rule and subject. While an incident for that fingerprint is open or acknowledged, a
   repeat is the same incident: a new observation adds an occurrence; the same observation does not.
-- When the condition is no longer seen, the incident is marked "no longer seen" but **stays open** until the owner
-  resolves it. If the rule could not check, nothing is assumed. If the condition comes back it counts as a new occurrence.
-- After the owner resolves an incident, a recurrence opens a new incident whose history says which one it followed.
+- **Clearing is per collector and per subject.** Each run records the scopes it observed completely (for example
+  `windows.log_cleared|desktop:<collector>` or `tailnet.unfamiliar_device|device:`). An incident is marked "no longer
+  seen" only when a fresh, complete negative observation covers its own subject. A partial or capped count, a truncated
+  list, a stopped source or another collector's clear proves nothing, and nothing is assumed. Consequence: rules that
+  depend on the Security log (`windows.log_cleared` for event 1102, `windows.security_config_changed` for 4719) can raise
+  from the System and Firewall logs but **cannot clear** without administrator rights to read the Security log.
+- A cleared incident **stays open** until the owner resolves it. If the condition comes back it is a new occurrence.
+- After the owner resolves an incident, the same unchanged observation does **not** reopen it. Only a new observation, or
+  the condition returning after a verified clear, opens a new incident whose history says which one it followed.
 - States: open, acknowledged, resolved (open to acknowledged or resolved; acknowledged to resolved or back to open;
   resolved is final). Every change is in the incident's history and in Mission Control's audit log.
-- High and critical incidents, when opened or seen again after clearing, go to the Notifications inbox (source `sys`,
-  type `sys.incident`) if the notifications module is on.
-- Bounds: 2,000 resolved incidents kept; open ones are never pruned; 50 recurrence entries per incident; 600 inventory
-  readings per collector; 60 daily briefings; 500 relays.
+- **Bounded.** The engine emits at most 20 findings per rule per run. The store keeps at most 300 live incidents in all
+  and 40 per rule. When a budget is full, the oldest incident of equal or lower severity that is no longer seen is
+  retired to make room (clearing runs first, so incidents proved gone free their place in the same run); otherwise the
+  finding is dropped and counted in one fixed incident, `sys.incident_overflow` (high, monitoring unavailable), so a
+  source inventing new identities cannot fill the store and the overflow is never silent.
+- **Retention.** A live incident not seen for 30 days, whether cleared or simply no longer reported, is retired (resolved
+  by Sys, with a "retired" entry in its history). Anything still being seen is never retired. 2,000 resolved incidents
+  kept; 50 recurrence entries per incident; 600 inventory readings per collector; 60 daily briefings; 500 relays;
+  1,000 automatic notices; 500 finished investigations.
+- **Collector text stays in the evidence.** Titles, summaries, outcome notes, the briefing and notifications use Sys's
+  own words and closed codes only (failure reasons are a fixed list; a device's OS is one of `windows`, `linux`, `macOS`,
+  `iOS`, `android`, `other`, `unknown`). Tailnet names and DNS labels, Kuma monitor names, antivirus product names and
+  program paths appear only in an incident's evidence, rendered as text and capped.
+- **One evaluator.** A run takes `BEGIN IMMEDIATE` before reading any input and holds it until incidents, briefing and
+  snapshot are written; a run that finds the database held does nothing and reports busy.
+
+## What Sys does on its own (owner's standing authority, 7 December 2026)
+
+For a **genuine** incident (opened, or seen again after a verified clear) at **medium or above, or any confirmed
+threat**, Sys automatically, with no approval step:
+
+1. notifies the owner (Notifications inbox, source `sys`, type `sys.incident`, if the notifications module is on). Sys
+   notifications are listed and can be marked only by the operator, whatever a viewer's Notifications access;
+2. leaves Ozo a notice of **closed fields only**: incident id, rule id, severity, classification, occurrence and whether
+   it is new or seen again (`GET /api/v1/sys/notices?audience=ozo`); never collector text;
+3. queues one **local, read-only investigation for Qwen Ops** when the rule has a playbook
+   (`src/lib/mission/sys/automation.ts`: Defender, firewall, Windows event and Sysmon rules, and the tailnet rule). It
+   lists only operation ids from a closed list (`windows.defender_status`, `windows.security_center`, `windows.firewall_profiles`,
+   `windows.event_counts`, `windows.services`, `windows.update_status`, `windows.disk`, `windows.memory`,
+   `tailscale.status`). Qwen Ops claims it, runs those operations from its own allowlist and attaches the results; an
+   investigation is "done" only if every operation has a verified step, otherwise "unverified" or "failed". Results are
+   shown with the incident. (The Qwen Ops side is built on `claude/qwen-ops`.)
+
+Not automatic: "could not check" (monitoring unavailable) and low or info incidents, unless the owner turns them on;
+anything from a preview or simulated host (fixtures never notify or queue). Each kind is capped per hour (default 20
+owner notices, 20 Ozo notices, 4 investigations); over the cap, nothing more is queued that hour. Settings are on the
+Security page and at `PUT /api/v1/sys/automation`; changes are audited.
+
+Still needs the owner's explicit approval: any remediation, anything leaving the machine (cloud models, web searches
+carrying evidence) and anything privileged.
 
 ## Daily briefing
 
@@ -114,11 +176,13 @@ yesterday's briefing. The headline never says "clean" or "secure".
 
 ## Relays to Ozo
 
-From an incident, the owner can ask Sys to suggest an investigation. Sys writes a fixed brief from the stored evidence
-(quoted as data, with "do not take any action"). It is a **proposal**: nothing is sent and no agent runs until the owner
+Beyond the automatic closed-field notice, the owner can ask Sys to suggest a fuller investigation by Ozo. Sys writes a
+fixed brief from the stored evidence (each value quoted as a JSON string, at most 160 characters, no line breaks, with
+"do not take any action"). It is a **proposal**: nothing is sent and no agent runs until the owner
 approves it, and even then the owner copies the brief to Ozo. Sys does not start missions or agent tasks itself, because
 missions can make web searches from model-written queries, which could carry incident evidence off the machine.
-Starting an approved, local-only investigation automatically is remaining work.
+Local, read-only investigations by Qwen Ops are automatic (above); this relay is for anything that would leave the
+machine.
 
 ## Owner-approved lists
 
@@ -134,15 +198,19 @@ and are refused for preview sessions.
 
 | Method | Path | Body |
 | --- | --- | --- |
-| GET | `state` | runs the rules, returns outcomes, live coverage, briefing, open incidents, lists, inventory, relays |
-| GET | `briefing`, `rules`, `incidents?state=&severity=`, `incidents/:id` | |
+| GET | `state` | the last stored run: outcomes, live coverage, briefing, open incidents, lists, inventory, relays, automation settings, investigations, recent Ozo notices (`at` is null before the first run) |
+| GET | `briefing`, `rules`, `incidents?state=&severity=`, `incidents/:id`, `automation`, `notices?audience=owner\|ozo` | |
+| POST | `refresh` | `{}`: run the rules now; at most once per 10 seconds (429), 409 if a run is in progress |
+| PUT | `automation` | `{ notifyOwner, notifyOzo, notifyLow, notifyUnavailable, investigate, notificationsPerHour (1 to 100), investigationsPerHour (0 to 20) }` |
 | PUT | `incidents/:id` | `{ state, note? }` |
 | POST | `incidents/:id/relay` | `{}` |
 | POST | `relays/:id` | `{ approve }` |
 | POST | `baselines/:kind` | `{ keys }` (kind: `tailnet_device`, `listening_port`, `program`) |
 | POST | `baselines/:kind/remove` | `{ key }` |
 
-The host also runs the rules every 60 seconds.
+GET never evaluates and never writes. The host runs the rules every 60 seconds; that timer and `refresh` are the only
+evaluators. Refused credentials are counted in memory and written by the run, so a flood of refused requests costs no
+database writes.
 
 ### Office signal
 
@@ -167,17 +235,20 @@ Both sections are off unless present in `collector.json`:
 `listeningPorts` works on Linux only (the desktop reports it unavailable). Reinstall or restart the collector after
 editing. Readings are refused and recorded as refused when they do not match the expected shape exactly.
 
-## Tests (7 December 2026, Windows 11, Node 22.23.5, Python 3.15.2)
+## Tests (7 December 2026, Windows 11, Node 22.23.5, Python 3.15.2, on top of d70fbc7)
+
+Install used: the worktree's `node_modules` is a junction to the shared copy in `mc-rc2`, allowed because
+`git diff --quiet c4df38e HEAD -- package-lock.json` succeeds and `package.json`'s dependency versions are unchanged.
 
 | Command | Result |
 | --- | --- |
-| `python -m unittest discover -s .` (in `collectors/`) | 150 tests, OK |
-| `node --test src/lib/mission/sys/engine.test.ts` | 25 pass, 0 fail (every rule: raised, clear, could not check or not collected) |
-| `node --test src/lib/mission/sys/sources.test.ts src/lib/mission/host/sys.test.ts` | 12 pass, 0 fail (migration 0029 on an existing database, deduplication, routes, notifications, relays, inventory, refused credentials) |
-| `node --test` on the affected host and sys suites (agents-store, agents-worker, hardware-history, monitoring, ozo, platform, resilience-host, windows-security, workspace-missions, workspace, `sys/*.test.ts`) | 180 tests, 179 pass, then the one failure (a hard-coded migration list in hardware-history.test.ts) fixed and that file re-run: 14 pass, 0 fail |
-| `npx vite build` | built (regenerates `src/routeTree.gen.ts` for `/security`) |
-| `tsc --noEmit -p .` | no errors |
+| `python -m unittest discover -s .` (in `collectors/`) | 161 tests, OK (includes the Security Center product states and the Sysmon schema checker) |
+| `python -m unittest test_sysmon_config` (in `collectors/`) | 13 tests, OK (event 1 off; only connections and drivers recorded; schema fixture checks) |
+| `node --test src/lib/mission/sys/*.test.ts src/lib/mission/host/sys.test.ts src/lib/mission/host/platform.test.ts src/lib/mission/host/windows-security.test.ts src/lib/mission/host/monitoring.test.ts src/lib/mission/host/hardware-history.test.ts` | 132 tests, 132 pass (engine 33, Sys store and routes 27, Windows reading 15, automation 2, sources 3, and the neighbouring host suites) |
+| `npx tsc --noEmit` (through the heavy-step gate) | no errors |
+| `npx vite build` (through the heavy-step gate) | built (warnings only: the existing directive notices from Rolldown) |
 
-NOT RUN: the full `npm test` suite and the browser and e2e checks of the Security page (shared machine, heavy steps
-limited to one at a time; the page was compiled and typechecked but not opened in a browser). Nothing has run against a
-live Mission Control or the Lenovo.
+NOT RUN: the full `npm test` suite, the e2e checks and a browser check of the Security page (shared machine, heavy steps
+limited to one at a time); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
+and the schema fixture is transcribed from Microsoft's documentation, not generated from a binary). Nothing has run
+against a live Mission Control or the Lenovo.

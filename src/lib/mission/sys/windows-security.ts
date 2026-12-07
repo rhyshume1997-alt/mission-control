@@ -46,7 +46,21 @@ export type Defender = {
   lastQuickScanAt: number | null;
   lastFullScanAt: number | null;
 };
-export type Products = { state: SectionState; antivirus: string[]; firewall: string[] };
+/**
+ * `antivirusStates` is each antivirus product's Windows Security Center productState, in the same order as `antivirus`;
+ * null from a collector too old to send it.
+ */
+export type Products = { state: SectionState; antivirus: string[]; antivirusStates: number[] | null; firewall: string[] };
+/**
+ * Decode a Security Center productState: bits 12 to 15 say whether real-time scanning is on (1), and bits 4 to 7 whether
+ * the definitions are current (0) or out of date (1). Any other value in either nibble is "not known", never a guess.
+ */
+export function decodeProductState(state: number): { on: boolean | null; upToDate: boolean | null } {
+  const scanner = (state >> 12) & 0xf;
+  const definitions = (state >> 4) & 0xf;
+  return { on: scanner === 1 ? true : scanner === 0 ? false : null, upToDate: definitions === 0 ? true : definitions === 1 ? false : null };
+}
+export const isDefenderName = (name: string) => /^(Windows|Microsoft) Defender/i.test(name);
 export type FirewallProfile = { name: (typeof PROFILE_NAMES)[number]; enabled: boolean; inbound: Action; outbound: Action; active: boolean };
 export type Firewall = { state: SectionState; profiles: FirewallProfile[] };
 export type EventRow = { log: LogKey; id: number; state: RowState; count: number | null; capped: boolean };
@@ -81,14 +95,18 @@ const COUNT_CAP = 1000;
 const NAME_MAX = 60;
 const MAX_PRODUCTS = 4;
 const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
-/** Every reason collectors/windows_security.py and transport.py can send for a reading that is not ok. */
-const REASONS = [
-  /^PowerShell did not finish within \d{1,2} seconds$/,
-  /^PowerShell could not be run, or its answer was too large$/,
-  /^PowerShell answered in an unexpected shape$/,
-  /^the reading failed \([A-Za-z]{1,40}\)$/,
-  /^the reading did not fit in the telemetry request this time$/,
+/**
+ * Every reason collectors/windows_security.py and transport.py can send for a reading that is not ok, each mapped to a
+ * fixed phrase. The collector's own wording (which can carry an exception name) is never kept.
+ */
+const REASONS: readonly [RegExp, string][] = [
+  [/^PowerShell did not finish within \d{1,2} seconds$/, "PowerShell did not finish in time"],
+  [/^PowerShell could not be run, or its answer was too large$/, "PowerShell could not be run, or its answer was too large"],
+  [/^PowerShell answered in an unexpected shape$/, "PowerShell answered in an unexpected shape"],
+  [/^the reading failed \([A-Za-z]{1,40}\)$/, "the reading failed"],
+  [/^the reading did not fit in the telemetry request this time$/, "the reading did not fit in the telemetry request this time"],
 ];
+const fixedReason = (v: unknown): string | null => (typeof v === "string" ? REASONS.find(([p]) => p.test(v))?.[1] ?? null : null);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
@@ -147,10 +165,13 @@ function names(value: unknown, what: string): string[] {
   return list;
 }
 function products(value: unknown): Products {
-  const p = exactKeys(value, ["state", "antivirus", "firewall"], "products");
+  const p = exactKeys(value, isRecord(value) && Object.hasOwn(value, "antivirusStates") ? ["state", "antivirus", "antivirusStates", "firewall"] : ["state", "antivirus", "firewall"], "products");
   const state = oneOf(p.state, SECTION_STATES, "products state");
-  const out = { state, antivirus: names(p.antivirus, "antivirus product"), firewall: names(p.firewall, "firewall product") };
-  if (state !== "ok" && (out.antivirus.length || out.firewall.length)) reject("products were not read but are listed");
+  const antivirus = names(p.antivirus, "antivirus product");
+  const raw = p.antivirusStates ?? null;
+  if (raw !== null && (!Array.isArray(raw) || raw.length !== antivirus.length || !raw.every((v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= 0xffffff))) reject("antivirus product states");
+  const out = { state, antivirus, antivirusStates: raw as number[] | null, firewall: names(p.firewall, "firewall product") };
+  if (state !== "ok" && (out.antivirus.length || out.firewall.length || out.antivirusStates?.length)) reject("products were not read but are listed");
   return out;
 }
 
@@ -247,7 +268,7 @@ export function parseSecurityReading(input: unknown, receivedAt: number): { ok: 
     if (r.windowHours !== 24) reject("event window");
     const state = oneOf(r.state, ["ok", "unavailable", "invalid"] as const, "source state");
     // Only the reasons the collector can write are accepted, so a collector's free text never reaches Sys's words.
-    const reason = r.reason === null ? null : typeof r.reason === "string" && REASONS.some((p) => p.test(r.reason as string)) ? r.reason : reject("reason");
+    const reason = r.reason === null ? null : fixedReason(r.reason) ?? reject("reason");
     if (typeof r.truncated !== "boolean") reject("truncated flag");
     if (state !== "ok") {
       if (reason === null) reject("an unavailable source must say why");
@@ -299,12 +320,15 @@ function findings(r: SecurityReading): { attention: string[]; notRead: string[] 
   if (d.state !== "ok") notRead.push(`Defender status ${sectionWhy[d.state]}.`);
   else {
     if (d.runningMode === "passive") {
-      const others = r.products!.state === "ok" ? r.products!.antivirus.filter((n) => !/^(Windows|Microsoft) Defender/i.test(n)) : null;
-      attention.push(others === null
-        ? "Defender is in passive mode, so its own real-time protection is off. Whether another antivirus is registered could not be read."
-        : others.length
-          ? `Defender is in passive mode, so its own real-time protection is off. Also registered: ${others.join(", ")}; Sys cannot read that product's status.`
-          : "Defender is in passive mode, so its own real-time protection is off, and no other antivirus is registered.");
+      const p = r.products!;
+      const others = p.state === "ok" && p.antivirusStates !== null
+        ? p.antivirus.map((name, k) => ({ name, ...decodeProductState(p.antivirusStates![k]!) })).filter((x) => !isDefenderName(x.name))
+        : null;
+      const inUse = others?.find((x) => x.on === true) ?? null;
+      if (others === null) attention.push("Defender is in passive mode. Whether another antivirus is on could not be read.");
+      else if (!inUse) attention.push(others.length ? "Defender is in passive mode and no other registered antivirus is on." : "Defender is in passive mode and no other antivirus is registered.");
+      else if (inUse.upToDate === false) attention.push("Defender is passive; the antivirus in use reports out-of-date definitions.");
+      // Otherwise another antivirus is on and current: a passive Defender is expected, not something to look at.
     }
     else if (d.realTimeProtection !== true) attention.push(d.realTimeProtection === false ? "Defender real-time protection is off." : "Defender real-time protection state was not reported.");
     if (d.runningMode === "not_running" || d.runningMode === "other") attention.push(`Defender's running mode is ${d.runningMode === "other" ? "not one Sys recognises" : "not running"}.`);

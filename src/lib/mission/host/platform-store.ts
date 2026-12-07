@@ -370,6 +370,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
         return event;
       });
     },
+    /** Sys's notifications (security incidents) are for the operator only, whatever a viewer's Notifications access. */
     listNotifications(
       user: SessionUser,
       simulated: boolean,
@@ -384,6 +385,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
         n.simulated, n.updated_at, n.occurrences, coalesce(s.state,'unread') as state
         from platform_notifications n left join platform_inbox_state s on s.notification_id = n.id and s.user_id = ?
         where n.workspace = ? and n.updated_at >= ? and n.simulated <= ?
+        and (n.source <> 'sys' or ? = 'operator')
         and (case when ? = 'active' then coalesce(s.state,'unread') <> 'dismissed' else coalesce(s.state,'unread') = ? end)
         and (? = '' or n.severity = ?) and (? = '' or ? in (n.device_id,n.integration_id,n.project_id))
         order by n.updated_at desc, n.id desc limit ? offset ?`,
@@ -393,6 +395,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
           workspace,
           clock() - limits.historyDays * day,
           Number(simulated),
+          user.role,
           state,
           state,
           severity,
@@ -413,9 +416,10 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
         .prepare(
           `select coalesce(s.state,'unread') as state
         from platform_notifications n left join platform_inbox_state s on s.notification_id = n.id and s.user_id = ?
-        where n.id = ? and n.workspace = ? and n.simulated <= ? and n.updated_at >= ?`,
+        where n.id = ? and n.workspace = ? and n.simulated <= ? and n.updated_at >= ?
+        and (n.source <> 'sys' or ? = 'operator')`,
         )
-        .get(user.id, id, workspace, Number(simulated), clock() - limits.historyDays * day);
+        .get(user.id, id, workspace, Number(simulated), clock() - limits.historyDays * day, user.role);
       if (!row) throw new PlatformError(404, "not_found");
       const order = ["unread", "read", "acknowledged", "dismissed"];
       if (order.indexOf(String(row.state)) >= order.indexOf(next)) return row.state;

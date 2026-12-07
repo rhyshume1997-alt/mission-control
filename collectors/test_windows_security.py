@@ -28,7 +28,9 @@ LIVE_SHAPE = {
         {"outbound": "Allow", "name": "Domain", "inbound": "Block", "enabled": "True"},
         {"outbound": "Allow", "name": "Private", "inbound": "Block", "enabled": "True"},
         {"outbound": "Allow", "name": "Public", "inbound": "Block", "enabled": "True"}]},
-    "products": {"av": ["Windows Defender", "Norton 360 for Gamers"], "fw": ["Norton 360 for Gamers"]},
+    # productState as read live and unelevated on 7 December 2026 (Get-CimInstance root/SecurityCenter2 AntiVirusProduct):
+    # Windows Defender 393472 (0x060100), Norton 360 for Gamers 331792 (0x051010).
+    "products": {"av": ["Windows Defender", "Norton 360 for Gamers"], "avState": [393472, 331792], "fw": ["Norton 360 for Gamers"]},
     "counts": {"defender:5001": 0, "firewall:2083": 0, "defender:1116": 0, "system:104": 0, "system:7045": 1,
                "system:6008": 0, "defender:1117": 0},
     "logs": {"firewall": {"oldest": stamp(3 * DAY), "enabled": True}, "security": {"error": "needs_admin"},
@@ -67,7 +69,7 @@ class Summarise(unittest.TestCase):
         self.assertIsNone(d["lastQuickScanAt"], "no scan recorded stays null, never a made-up date")
         self.assertEqual(d["signaturesUpdatedAt"], stamp(8 * 3600))
         self.assertEqual(report["products"], {"state": "ok", "antivirus": ["Windows Defender", "Norton 360 for Gamers"],
-                                              "firewall": ["Norton 360 for Gamers"]})
+                                              "antivirusStates": [393472, 331792], "firewall": ["Norton 360 for Gamers"]})
         self.assertEqual([(p["name"], p["enabled"], p["inbound"], p["active"]) for p in report["firewall"]["profiles"]],
                          [("domain", True, "block", False), ("private", True, "block", True),
                           ("public", True, "block", True)])
@@ -76,6 +78,15 @@ class Summarise(unittest.TestCase):
         self.assertEqual(report["counts"], {"counted": 7, "partial": 0, "disabled": 0, "needsAdmin": 6, "unavailable": 0,
                                             "seen": 1})
         self.assertLessEqual(len(json.dumps(report, separators=(",", ":"))), ws.MAX_REPORT_BYTES)
+
+    def test_product_states_stay_paired_with_their_names(self):
+        products = {"av": ["Norton", "Norton", "B"], "avState": [331792, 1, 393472], "fw": []}
+        p = ws.summarise(raw(products=products), NOW, SECTION)["products"]
+        self.assertEqual((p["antivirus"], p["antivirusStates"]), (["Norton", "B"], [331792, 393472]))
+        for bad in ([1], [1, 2, "3"], [1, 2, -1], [1, 2, 0x1000000], [1, 2, True]):
+            self.assertEqual(ws.summarise(raw(products={**products, "avState": bad}), NOW, SECTION)["products"]["state"], "invalid", bad)
+        old = ws.summarise(raw(products={"av": ["A"], "fw": []}), NOW, SECTION)["products"]
+        self.assertEqual((old["state"], old["antivirusStates"]), ("ok", None), "no states read is null, never a guess")
 
     def test_matches_the_fixture_mission_control_is_tested_against(self):
         from pathlib import Path
@@ -297,8 +308,16 @@ class Sysmon(unittest.TestCase):
         self.assertEqual(ws.image_path("C:\\ProgramData\\a\x1b[31m.exe"), "C:\\ProgramData\\a[31m.exe")
         self.assertIsNone(ws.image_path(5))
 
-    def test_the_script_reads_only_image_and_signed(self):
-        self.assertIn("$x.Name -eq 'Image' -or $x.Name -eq 'Signed'", ws.SCRIPT)
+    def test_the_script_renders_only_the_event_id_image_and_signed(self):
+        """Review H2: no whole record is materialised (no ToXml, no Get-WinEvent with its formatted message) for Sysmon."""
+        block = ws.SCRIPT[ws.SCRIPT.index("# Sysmon, if installed"):ws.SCRIPT.index("$r.sysmon=$sm")]
+        selectors = re.findall(r'"(Event/[^"]+)"', block)
+        self.assertEqual(selectors, ["Event/System/EventID", "Event/EventData/Data[@Name='Image']", "Event/EventData/Data[@Name='Signed']"])
+        self.assertIn("GetPropertyValues($sel)", block)
+        self.assertNotIn("ToXml", ws.SCRIPT)
+        self.assertNotIn("Get-WinEvent -LogName '" + ws.SYSMON_LOG, ws.SCRIPT)
+        for member in (".Properties", ".Message", "FormatDescription", "ToXml"):
+            self.assertNotIn(member, block)
         for field in ("CommandLine", "User", "Hashes", "DestinationIp", "ParentCommandLine"):
             self.assertNotIn(f"'{field}'", ws.SCRIPT)
 
@@ -316,10 +335,14 @@ class Script(unittest.TestCase):
         cmdlets = set(re.findall(r"(?:^|[|({;=\s])([A-Z][A-Za-z]+-(?:Mp|Net|Cim|Win|Object|Json)[A-Za-z]*)", ws.SCRIPT))
         self.assertEqual(cmdlets, {"Get-MpComputerStatus", "Get-MpThreatDetection", "Get-CimInstance",
                                    "Get-NetFirewallProfile", "Get-NetFirewallSetting", "Get-WinEvent", "Select-Object",
-                                   "ForEach-Object", "Where-Object", "Sort-Object", "ConvertTo-Json"})
-        for word in ("Set-", "Add-", "Remove-", "New-", "Start-", "Stop-", "Enable-", "Disable-", "Invoke-", "RunAs",
+                                   "ForEach-Object", "Where-Object", "Sort-Object", "ConvertTo-Json", "New-Object"})
+        for word in ("Set-", "Add-", "Remove-", "Start-", "Stop-", "Enable-", "Disable-", "Invoke-", "RunAs",
                      "Message", "Clear-", "Update-"):
             self.assertNotIn(word, ws.SCRIPT)
+        # New-Object only builds the read-only Sysmon reader (selector, query, reader), nothing else.
+        self.assertEqual(sorted(set(re.findall(r"New-Object ([\w.]+)", ws.SCRIPT))),
+                         ["System.Diagnostics.Eventing.Reader.EventLogPropertySelector", "System.Diagnostics.Eventing.Reader.EventLogQuery",
+                          "System.Diagnostics.Eventing.Reader.EventLogReader"])
 
     def test_every_event_belongs_to_a_known_log(self):
         self.assertEqual({k for k, _, _ in ws.EVENTS}, set(ws.LOG_NAMES))

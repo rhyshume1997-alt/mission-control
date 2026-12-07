@@ -3,9 +3,11 @@ import type { SessionUser } from "./auth.ts";
 import { INCIDENT_ID, RELAY_ID, SysError, type BaselineKind, type SysStore } from "./sys-store.ts";
 import { RULES, SEVERITIES } from "../sys/rules.ts";
 import { COVERAGE } from "../sys/coverage.ts";
+import { AUTOMATION_LIMITS, PLAYBOOK } from "../sys/automation.ts";
 
 /**
- * /api/v1/sys/*: Sys's incidents, briefing, coverage and approved lists. Operator only; anyone else gets 404. Writes go
+ * /api/v1/sys/*: Sys's incidents, briefing, coverage and approved lists. Operator only; anyone else gets 404. GETs only
+ * read what the evaluation timer stored and never evaluate; POST refresh runs the rules at most once per 10 seconds. Writes go
  * through the main router's same-origin check (custom header, matching Origin) and are refused for preview sessions.
  * Nothing here changes Defender, the firewall, Tailscale or any other system: the only writes are Sys's own records.
  */
@@ -29,6 +31,11 @@ export function createSysRouter(store: SysStore) {
         if (route === "state") return json(store.state());
         if (route === "briefing") return json({ briefing: store.briefing() });
         if (route === "rules") return json({ rules: RULES, coverage: COVERAGE });
+        if (route === "automation") return json({ automation: store.automation(), playbook: PLAYBOOK });
+        if (route === "notices") {
+          const q = z.strictObject({ audience: z.enum(["owner", "ozo"]) }).parse(Object.fromEntries(url.searchParams));
+          return json({ notices: store.notices(q.audience) });
+        }
         if (route === "incidents") {
           const q = z.strictObject({ state: z.enum(["open", "acknowledged", "resolved", "live"]).optional(), severity: z.enum(SEVERITIES).optional() }).parse(Object.fromEntries(url.searchParams));
           return json({ incidents: store.incidents({ ...q, limit: 200 }) });
@@ -41,6 +48,19 @@ export function createSysRouter(store: SysStore) {
       const body = await ctx.read();
       // The session must still be the same one after the body was read.
       if (ctx.operator()?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+      if (route === "refresh" && m === "POST") {
+        z.strictObject({}).parse(body);
+        const result = store.refresh();
+        return result === "done" ? json(store.state()) : json({ error: result }, result === "too_soon" ? 429 : 409);
+      }
+      if (route === "automation" && m === "PUT") {
+        const p = z.strictObject({
+          notifyOwner: z.boolean(), notifyOzo: z.boolean(), notifyLow: z.boolean(), notifyUnavailable: z.boolean(), investigate: z.boolean(),
+          notificationsPerHour: z.number().int().min(AUTOMATION_LIMITS.notificationsPerHour[0]).max(AUTOMATION_LIMITS.notificationsPerHour[1]),
+          investigationsPerHour: z.number().int().min(AUTOMATION_LIMITS.investigationsPerHour[0]).max(AUTOMATION_LIMITS.investigationsPerHour[1]),
+        }).parse(body);
+        return json({ automation: store.setAutomation(user, p) });
+      }
       const inc = /^incidents\/(si-[a-f0-9]{12})$/.exec(route);
       if (inc && m === "PUT" && INCIDENT_ID.test(inc[1]!)) {
         const p = z.strictObject({ state: z.enum(["open", "acknowledged", "resolved"]), note: z.string().max(300).default("") }).parse(body);

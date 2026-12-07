@@ -22,7 +22,7 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
 import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
-import { createSysStore, ingestSysSources, recordCredentialRefusal } from "./sys-store.ts";
+import { createRefusalCounter, createSysStore, ingestSysSources } from "./sys-store.ts";
 import { createSysRouter } from "./sys-router.ts";
 
 import { createPlatform } from "./platform-router.ts";
@@ -76,6 +76,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workspace: ReturnType<typeof createWorkspace>;
   let sysStore: ReturnType<typeof createSysStore>;
   let sysTimer: ReturnType<typeof setInterval> | null = null;
+  // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
+  const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -142,7 +144,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     if (production && config.agentsTicker === true) agents.start();
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
     workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
-    workers = createWorkerRouter(workerStore, { refused: () => recordCredentialRefusal(db, "worker_credential_refused", config.now?.() ?? Date.now()) });
+    workers = createWorkerRouter(workerStore, { refused: () => refusals.note("worker_credential_refused") });
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });
@@ -185,18 +187,23 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           ]
         : [],
     });
-    // Sys: deterministic rules over what Mission Control already records. High and critical incidents also reach the
-    // notifications inbox; nothing here acts on any system.
+    // Sys: deterministic rules over what Mission Control already records. Genuine incidents reach the owner's
+    // notifications inbox and Ozo's notices automatically (the owner's standing authority); nothing here acts on any system.
     sysStore = createSysStore(db, {
       clock: config.now,
       backupsEnabled: () => platform.enabled("backups"),
+      refusals,
+      // Preview and simulated hosts hold fixtures: they never notify anyone or queue an investigation.
+      fixture: config.previewSession || config.platformSimulation === true,
+      // Called only for incidents Sys's automation chose (genuine, medium or above or a confirmed threat, within the
+      // hourly cap). Title and summary are Sys's own words; collector text stays in the evidence.
       notify: (incident, kind) => {
-        if (incident.severity !== "high" && incident.severity !== "critical") return;
         try {
           platform.notifySys({ incidentId: incident.id, occurrence: incident.occurrences, severity: incident.severity === "critical" ? "critical" : "warning", title: `Sys: ${incident.title}`, message: kind === "returned" ? `Seen again. ${incident.summary}` : incident.summary, observedAt: Math.min(incident.lastSeen, Date.now()) });
         } catch { /* a full inbox never stops Sys recording the incident */ }
       },
     });
+    // The only evaluator: the timer (and the owner's rate-limited refresh). Reading Sys's pages never evaluates.
     sysTimer = setInterval(() => { try { sysStore.run(); } catch (error) { console.error(`[sys] evaluation failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
     sysTimer.unref?.();
   } catch (error) {
@@ -791,7 +798,7 @@ function hardwareAllowed(ctx: Ctx, id: string) {
 
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
   const initial = collectorFromBearer(ctx, request);
-  const refused = () => { if (request.headers.get("authorization")) recordCredentialRefusal(ctx.db, "collector_credential_refused", ctx.config.now?.() ?? Date.now()); };
+  const refused = () => { if (request.headers.get("authorization")) ctx.sysStore.noteRefusal("collector_credential_refused"); };
   if (!initial) { refused(); return json({ error: "unauthorized" }, 401); }
   if (initial.revoked_at != null) { refused(); return json({ error: "revoked" }, 403); }
   const body = heartbeatOnly ? null : await readJson(request);

@@ -27,6 +27,10 @@
         "Windows Defender",
         "Norton 360 for Gamers"
       ],
+      "antivirusStates": [
+        393472,
+        331792
+      ],
       "firewall": [
         "Norton 360 for Gamers"
       ]

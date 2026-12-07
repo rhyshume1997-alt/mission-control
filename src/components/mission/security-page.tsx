@@ -23,11 +23,21 @@ type Relay = { id: string; incidentId: string; state: "proposed" | "approved" | 
 type BaselineKind = "tailnet_device" | "listening_port" | "program";
 type Baseline = { kind: BaselineKind; approved: { approvedAt: number; approvedBy: string } | null; entries: { key: string; label: string; approvedAt: number }[] };
 type Seen = { key: string; label: string; approved: boolean };
-type State = {
-  at: number; ruleset: string; outcomes: RuleOutcome[]; coverage: LiveCoverageRow[]; briefing: Briefing | null; incidents: Incident[];
-  baselines: Baseline[]; inventory: { tailnet: Seen[]; ports: Seen[]; programs: Seen[] }; relays: Relay[];
+type Investigation = {
+  id: string; incidentId: string; ruleId: string; operations: string[]; state: "queued" | "claimed" | "done" | "unverified" | "failed" | "cancelled";
+  createdAt: number; claimedAt: number | null; finishedAt: number | null; steps: { op: string; status: "verified" | "unverified" | "failed" | "refused"; evidence: string }[];
 };
-type Detail = { incident: Incident; events: { at: number; actor: string; event: string; note: string }[]; rule: { id: string; version: number; source: string; evidence: string[] } | null; relays: Relay[] };
+type Automation = { notifyOwner: boolean; notifyOzo: boolean; notifyLow: boolean; notifyUnavailable: boolean; investigate: boolean; notificationsPerHour: number; investigationsPerHour: number };
+type Notice = { seq: number; at: number; incidentId: string; ruleId: string; severity: Severity; classification: Classification; occurrence: number; kind: "opened" | "returned" };
+/** What GET serves: the last stored evaluation. `at` is null until Sys has run once. */
+type State = {
+  at: number | null; ruleset: string; outcomes: RuleOutcome[]; coverage: LiveCoverageRow[]; dropped: number; briefing: Briefing | null; incidents: Incident[];
+  baselines: Baseline[]; inventory: { tailnet: Seen[]; ports: Seen[]; programs: Seen[] }; relays: Relay[];
+  automation: Automation; investigations: Investigation[]; ozoNotices: Notice[];
+};
+type Detail = { incident: Incident; events: { at: number; actor: string; event: string; note: string }[]; rule: { id: string; version: number; source: string; evidence: string[] } | null; relays: Relay[]; investigations: Investigation[] };
+const investigationText: Record<Investigation["state"], string> = { queued: "Queued for Qwen Ops", claimed: "Running on the desktop", done: "Done, every step verified", unverified: "Unverified: a step has no tool evidence", failed: "Failed", cancelled: "Cancelled" };
+const stepTone = { verified: "text-ok", unverified: "text-warn", failed: "text-bad", refused: "text-bad" } as const;
 
 async function call<T>(path: string, method = "GET", body?: object): Promise<T> {
   const r = await fetch(`/api/v1/sys/${path}`, { method, credentials: "same-origin", headers: { "x-mc-request": "1", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -100,6 +110,13 @@ export function SecurityPage() {
         lede="Deterministic rules over what your collectors and Mission Control actually record. Sys reports; it never changes Defender, the firewall or any setting, and nothing acts on an incident without your approval."
       />
       {loadError && <p className="mb-3 text-sm text-bad">Sys could not be read: {loadError}.</p>}
+      {state && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted">{state.at === null ? "Sys has not run yet. It runs every minute." : `Last run ${formatWhen(state.at)}. Sys runs every minute.`}</span>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => act("Sys ran its rules.", () => call("refresh", "POST", {}))}>Run now</Button>
+          {state.dropped > 0 && <span className="text-warn">{state.dropped} finding{state.dropped === 1 ? " was" : "s were"} over Sys's limits on the last run; see the overflow incident.</span>}
+        </div>
+      )}
       {msg && <p role="status" className={`mb-3 text-sm ${msg.tone === "ok" ? "text-ok" : "text-bad"}`}>{msg.text}</p>}
       {!state ? <p className="text-sm text-muted">Loading Sys's records.</p> : (
         <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2 [&>*]:min-w-0">
@@ -167,6 +184,9 @@ export function SecurityPage() {
                 decide={(id, approve) => act(approve ? "Approved. Copy the brief to Ozo to start the investigation." : "Declined.", () => call(`relays/${id}`, "POST", { approve }))} />
             )}
           </Panel>
+
+          <AutomationPanel automation={state.automation} notices={state.ozoNotices} busy={busy}
+            save={(next) => act("Saved.", () => call("automation", "PUT", next))} />
 
           <Panel title="What Sys watches" className="lg:col-span-2">
             <p className="text-xs text-muted">Live means real data reaches this Mission Control when the source is connected. Tested on fixtures only means the code is tested against recorded shapes but no live data has been confirmed here yet.</p>
@@ -278,8 +298,22 @@ function IncidentDetail({ detail, busy, note, setNote, move, propose, decide }: 
       )}
 
       <div>
-        <h3 className="text-xs font-medium text-muted">Ask Ozo to investigate</h3>
-        <p className="text-xs text-muted">Sys writes a brief from the evidence. Nothing is sent and no agent acts until you approve; then copy the brief to Ozo yourself.</p>
+        <h3 className="text-xs font-medium text-muted">Local investigation (Qwen Ops, read-only)</h3>
+        {detail.investigations.length === 0 ? <p className="text-xs text-muted">None. Sys queues one automatically for a genuine incident on the desktop or tailnet, within its hourly limit.</p> : detail.investigations.map((v) => (
+          <div key={v.id} className="mt-1 rounded-md border border-border p-2">
+            <p className="text-xs text-muted">{investigationText[v.state]} · {formatWhen(v.finishedAt ?? v.claimedAt ?? v.createdAt)} · {v.operations.join(", ")}</p>
+            {v.steps.length > 0 && (
+              <ul className="mt-1 space-y-1 text-xs">
+                {v.steps.map((st, n) => <li key={n}><span className={stepTone[st.status]}>{st.status}</span> {st.op}<pre className="whitespace-pre-wrap break-words text-muted">{st.evidence}</pre></li>)}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+
+      <div>
+        <h3 className="text-xs font-medium text-muted">Ask Ozo to investigate further</h3>
+        <p className="text-xs text-muted">Ozo already gets a notice of genuine incidents (rule, severity and incident number only). A brief with the evidence can leave this machine through a cloud model, so it needs your approval; then copy it to Ozo yourself.</p>
         {!pending && <Button type="button" size="sm" variant="ghost" className="mt-1" disabled={busy} onClick={propose}>Suggest an investigation</Button>}
         {detail.relays.map((r) => (
           <div key={r.id} className="mt-2 rounded-md border border-border p-2">
@@ -300,5 +334,38 @@ function IncidentDetail({ detail, busy, note, setNote, move, propose, decide }: 
         </ol>
       </div>
     </div>
+  );
+}
+
+function AutomationPanel({ automation, notices, busy, save }: { automation: Automation; notices: Notice[]; busy: boolean; save: (next: Automation) => void }) {
+  const [draft, setDraft] = useState(automation);
+  useEffect(() => setDraft(automation), [automation]);
+  const toggle = (key: keyof Automation, label: string) => (
+    <label className="flex items-center gap-2"><input type="checkbox" checked={draft[key] as boolean} onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })} />{label}</label>
+  );
+  const cap = (key: "notificationsPerHour" | "investigationsPerHour", label: string, min: number, max: number) => (
+    <label className="flex items-center gap-2">{label}
+      <input type="number" min={min} max={max} className="w-16 rounded-md border border-border bg-bg px-2 py-1 text-fg" value={draft[key]}
+        onChange={(e) => setDraft({ ...draft, [key]: Math.max(min, Math.min(max, Math.round(Number(e.target.value) || min))) })} />
+    </label>
+  );
+  return (
+    <Panel title="What Sys does on its own" className="lg:col-span-2">
+      <p className="text-xs text-muted">For a genuine incident at medium or above, or any confirmed threat, Sys notifies you and leaves Ozo a notice, and can queue a local, read-only check by Qwen Ops on the desktop. Fixtures and previews never notify. Fixing anything, sending evidence off this machine and anything needing administrator rights still wait for you.</p>
+      <div className="mt-2 grid gap-1 text-sm sm:grid-cols-2">
+        {toggle("notifyOwner", "Notify me")}
+        {toggle("notifyOzo", "Leave Ozo a notice (closed fields only)")}
+        {toggle("investigate", "Queue a local read-only Qwen investigation")}
+        {toggle("notifyLow", "Also notify for low-severity incidents")}
+        {toggle("notifyUnavailable", "Also notify when Sys could not check something")}
+        {cap("notificationsPerHour", "Notices per hour, each", 1, 100)}
+        {cap("investigationsPerHour", "Investigations per hour", 0, 20)}
+      </div>
+      <Button type="button" size="sm" className="mt-2" disabled={busy} onClick={() => save(draft)}>Save</Button>
+      <details className="mt-3">
+        <summary className="cursor-pointer text-sm">Recent notices to Ozo ({notices.length})</summary>
+        <ul className="mt-1 space-y-1 text-xs">{notices.map((n) => <li key={n.seq}><span className="text-muted">{formatWhen(n.at)}</span> {n.incidentId} · {n.ruleId} · <span className={severityTone[n.severity]}>{n.severity}</span> · {classText[n.classification]}{n.kind === "returned" ? " · seen again" : ""}</li>)}</ul>
+      </details>
+    </Panel>
   );
 }
