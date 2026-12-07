@@ -91,6 +91,8 @@ try {
   check("lease: the first browser did not animate the second line", (await maxLevel(A, "claude")) === 0, `A claude level ${await maxLevel(A, "claude")}`);
 
   // push to talk: hold the button with the fake microphone, release; the text must come back editable
+  await B.getByRole("button", { name: /new conversation/i }).first().click({ timeout: 8000 }).catch(() => {});
+  await sleep(800);
   await B.mouse.click(20, 20);
   const talk = B.getByRole("button", { name: /hold to talk/i });
   const box = await talk.boundingBox();
@@ -98,11 +100,15 @@ try {
     await B.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await B.mouse.down(); await sleep(1800); await B.mouse.up();
     await sleep(2500);
-    const composer = B.getByLabel("Message");
-    const inComposer = (await composer.count()) ? await composer.first().inputValue().catch(() => "") : null;
+    const ozoOpen = (await B.getByText("Conversation history").count()) > 0 && (await B.getByLabel("Message").count()) > 0;
     const heard = await B.locator('[data-testid="voice-dock"] textarea').first().inputValue().catch(() => null);
-    if (inComposer !== null) check("push to talk: transcript appears in the Ozo message box as editable text, not sent", /fixture/i.test(inComposer), inComposer);
-    else check("push to talk: transcript shown editable in the dock (no Ozo chat open in this sandbox)", heard !== null && /fixture/i.test(heard), String(heard));
+    if (ozoOpen) {
+      const inComposer = await B.getByLabel("Message").first().inputValue().catch(() => "");
+      check("push to talk: transcript appears in the Ozo message box as editable text, not sent", /fixture/i.test(inComposer), inComposer);
+    } else {
+      // In this preview sandbox /assistant redirects away, so the Ozo workspace is not reachable. Say so; do not claim the Ozo path.
+      check("push to talk: transcript shown editable in the dock (Ozo workspace NOT reachable in this sandbox, so the Ozo box path is NOT RUN here)", heard !== null && /fixture/i.test(heard), String(heard));
+    }
   } else check("push to talk button found", false);
   // after release no live microphone track remains
   const live = await B.evaluate(async () => (await navigator.mediaDevices.enumerateDevices(), document.querySelectorAll("audio,video").length));

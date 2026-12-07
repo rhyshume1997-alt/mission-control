@@ -36,7 +36,8 @@ export function VoiceDock() {
       if (document.visibilityState !== "visible") return; // a hidden page neither speaks nor shows captions
       try {
         const { events } = await voiceApi.events(seq.current ?? 0);
-        if (stopped || events.length === 0) return;
+        if (stopped) return;
+        if (events.length === 0) { if (seq.current === null) seq.current = 0; return; } // an empty first poll still sets the mark, so the next line shows
         const latest = events[events.length - 1]!.seq;
         if (seq.current === null) { seq.current = latest; return; } // the first poll only sets the mark: old lines are not replayed
         seq.current = latest;

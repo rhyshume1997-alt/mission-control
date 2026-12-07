@@ -202,3 +202,7 @@ Run by the lead under the heavy lock with the hardened launcher at commit 718214
 - The Lenovo overlay was never started, and its images were not pulled. Only the registry digests and the projects' source were read.
 - A Vite build and any browser test of the dock, the settings panel and the Ozo message box wiring (the transcript hook and the lease claim are covered by host and unit tests, not by a browser).
 - Security alerts are not fed to speech until Sys's incident store is merged (the hook and the fixed phrases are tested against a stub).
+
+### Browser check, final run (fixture engine plus real Sys sample)
+
+`node scripts/voice-browser-check.mjs` with `VOICE_REAL_WAV_DIR` set: 14 of 14 checks pass in Microsoft Edge. NOT RUN here: push to talk into the real Ozo message box. In the preview sandbox `/assistant` redirects to the home page, so the Ozo workspace never opens; the check therefore confirms only that the transcript is shown as editable text in the dock. The Ozo path is covered by its hook and unit tests, not by a browser run.
