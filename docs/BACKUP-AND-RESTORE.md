@@ -45,6 +45,12 @@ imports, executions, agent tasks). Compare them with the live server. The live d
 4. Set `MC_DATA_VOLUME=<new-volume>` in your environment file and run `deploy/install-host.sh`.
 5. Sign in, check the dashboard, chats and the Execution Centre, then record an incident with what happened.
 
+Companion credentials (the desktop companion's interactive tokens) are bound to the machine by `companion-host.key` in
+the data volume. Neither kind of backup holds that file: the encrypted backup is the database only, and the cold backup
+leaves it out on purpose. After restoring into a new volume, revoke the old companion credentials on the Agents page and
+issue new ones. Rolling back on the same machine, you may copy `companion-host.key` from the old volume into the new one
+yourself to keep them working. Never copy it to another machine: that machine would then accept the tokens.
+
 ## Upgrades and rollback
 
 Before an upgrade: stop the service, run `deploy/volume-backup.sh`, copy the `.tgz` and its `.sha256` to a second device,
