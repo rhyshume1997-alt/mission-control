@@ -6,7 +6,8 @@ import { subscribe } from "./clock";
 const directionName = { se: "south-east", ne: "north-east" } as const;
 const mirrorName = { se: "south-west (mirrored)", ne: "north-west (mirrored)" } as const;
 
-/** One directional strip, played from the shared clock with its own frame durations; optionally mirrored. */
+/** One directional strip, played from the shared clock with its own frame durations; optionally mirrored. Drawn at
+ * `size` px tall, as wide as its frames are (a wide cell keeps room for an "!" beside the head). */
 function Strip({ a, mirrored, size, label, reducedMotion }: { a: Animation; mirrored: boolean; size: number; label: string; reducedMotion: boolean }) {
   const el = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -28,7 +29,7 @@ function Strip({ a, mirrored, size, label, reducedMotion }: { a: Animation; mirr
       role="img"
       aria-label={label}
       className="mcc-strip inline-block rounded-lg bg-[#d9b98f]"
-      style={{ width: size, height: size, backgroundImage: `url(${CHARACTER_BASE}${a.sheet})`, backgroundSize: `${a.frames * 100}% 100%`, transform: mirrored ? "scaleX(-1)" : undefined }}
+      style={{ width: Math.round((size * a.frameSize[0]) / a.frameSize[1]), height: size, backgroundImage: `url(${CHARACTER_BASE}${a.sheet})`, backgroundSize: `${a.frames * 100}% 100%`, transform: mirrored ? "scaleX(-1)" : undefined }}
     />
   );
 }

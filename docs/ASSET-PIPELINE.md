@@ -7,7 +7,7 @@ first (`/office?renderer=iso`). Added 7 December 2026. No new dependencies: PNG 
 ## Command
 
 ```bash
-node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--manifest <json>] [--allow-problems]
+node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--segments <png>] [--manifest <json>] [--allow-problems]
 ```
 
 - Without `--write`: processes every frame, checks it and prints a JSON report. Nothing in the pack changes.
@@ -17,6 +17,8 @@ node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--previ
 - `--check <png>`: a check sheet at half size: every frame on a chequerboard, then mirrored (as the office shows
   west-facing headings) on the office floor colour, with the ground line in red.
 - `--preview <png>`: a small animated PNG (half size) playing every strip once as drawn and once mirrored.
+- `--segments <png>`: for a segmented sheet (below), the sheet at half size with every frame found outlined and
+  numbered "row.frame", the numbers a `run` uses. The report also lists how many frames each row has.
 - Sheets in PNG are read directly. WebP or JPEG sheets are decoded in headless Chrome through Playwright, as Sys's
   frames were (`BENCH_CHANNEL=chrome` uses the installed Chrome).
 
@@ -74,6 +76,33 @@ A small JSON file kept next to the sheet. Checked by `pipelineSpecSchema` in
 | `states.<state>` | `loop`, `durationMs` (one number for every frame, or one per frame) and `directions`. |
 | `directions` | Only `se` (south-east: three-quarter front, facing the viewer's right) and `ne` (north-east: three-quarter back, facing the viewer's right). South-west and north-west are these mirrored by the renderer, so they are never drawn or listed; the spec refuses them. Each is either a `grid` (`x`, `y`, `width`, `height`, `count`, optional `columns`, `gapX`, `gapY`) or a list of `frames` boxes `[x, y, width, height]`, in playing order. |
 
+## Sheets that are not a grid: segmentation
+
+Some sheets have frames of different sizes at uneven spacing (the owner's second Ozo sheet). Add `segment` to the spec
+and name frames by `run` instead of boxes:
+
+```json
+"segment": { "alpha": 64, "minFrame": 1500, "attach": 24, "join": 3 },
+"states": {
+  "walk": { "loop": true, "durationMs": 90, "directions": {
+    "se": { "run": { "row": 1, "from": 8, "to": 16, "mirror": true } },
+    "ne": { "run": { "row": 2, "from": 8, "to": 16 } } } }
+}
+```
+
+1. The whole sheet is keyed as below, then split into separate pieces (pixels with alpha of `alpha` or more; fainter
+   edge pixels join the piece they touch).
+2. Pieces of `minFrame` pixels or more are frames. Two of them in one column no more than `join` pixels apart are one
+   frame (a figure drawn in parts). Smaller pieces of `minPiece` or more within `attach` pixels of a frame join it (an
+   "!", a "?", a "zzz", a lightbulb); the rest are dropped as specks.
+3. Frames are grouped into rows by vertical overlap, rows top to bottom, frames left to right, both counted from 1.
+4. A `run` takes frames `from` to `to` of a `row`; `reverse` plays them right to left, `mirror` flips them (for a run
+   drawn facing the viewer's left). Each frame is cut out as its own pieces only, so a neighbour's arm reaching into its
+   box is left out. The figure alone sets the feet and the anchor; attached pieces move with it.
+5. A state may set its own `scale`. Grid and box specs are unchanged; one spec uses either boxes or runs, not both.
+
+Run it first with `--segments` and no `--write`, and read the row numbers off the picture.
+
 ## What it does to each frame
 
 The same method first used by hand for Sys (`scripts/convert-sys-frames.mjs`), made general:
@@ -114,7 +143,10 @@ strips, or both; every strip of one state must share a frame size. The schema re
 (flat shapes on a magenta background that darkens downwards, edges half blended, a stray speck, feet at different
 heights) and checks: PNG and animated PNG round trips; the spec's refusals; keying, de-fringing and un-blending;
 speck removal; ground and anchor alignment; determinism; the checks catching bad frames; merging into the real
-manifest; the fallbacks; and that Ozo's committed strips pass every frame check.
+manifest; the fallbacks; and that Ozo's committed strips pass every frame check. A second synthetic sheet, irregular
+(uneven frames in two rows, an "!" beside a head, a figure in two parts, an arm reaching into the next frame's box, a
+speck), checks segmentation, runs, mirroring and the spec's refusals. Both Ozo specs are re-run against their stored
+sheets and must reproduce the committed strips byte for byte.
 
 ## Adding the next character
 

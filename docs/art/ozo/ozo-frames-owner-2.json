@@ -1,0 +1,29 @@
+{
+  "character": "ozo",
+  "sheet": "docs/art/ozo/ozo-sprite-sheet-owner-2.png",
+  "outDir": "public/characters/v0.1/ozo/owner-2",
+  "cell": [160, 128],
+  "ground": [80, 122],
+  "background": { "mode": "chroma", "colour": "#ff00ff", "threshold": [0.12, 0.85], "defringe": 2 },
+  "anchor": "head",
+  "scale": 1,
+  "minPiece": 40,
+  "segment": { "alpha": 64, "minFrame": 1500, "attach": 24, "join": 3 },
+  "kind": "owner sheet 2, provisional: awaiting the owner's look",
+  "states": {
+    "walk": {
+      "loop": true,
+      "durationMs": 90,
+      "directions": {
+        "se": { "run": { "row": 1, "from": 8, "to": 16, "mirror": true } },
+        "ne": { "run": { "row": 2, "from": 8, "to": 16 } }
+      }
+    },
+    "idle": { "loop": true, "durationMs": 160, "directions": { "se": { "run": { "row": 3, "from": 8, "to": 16 } } } },
+    "celebrate": { "loop": true, "durationMs": 180, "directions": { "se": { "run": { "row": 5, "from": 8, "to": 10 } } } },
+    "task": { "loop": false, "durationMs": 400, "directions": { "se": { "run": { "row": 6, "from": 1, "to": 1 } } } },
+    "frustrated": { "loop": false, "durationMs": 400, "directions": { "se": { "run": { "row": 6, "from": 2, "to": 2 } } } },
+    "think": { "loop": false, "durationMs": 400, "directions": { "se": { "run": { "row": 6, "from": 3, "to": 3 } } } },
+    "wait": { "loop": false, "durationMs": 400, "directions": { "se": { "run": { "row": 6, "from": 3, "to": 3 } } } }
+  }
+}

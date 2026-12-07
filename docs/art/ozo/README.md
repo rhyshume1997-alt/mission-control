@@ -1,4 +1,57 @@
-# Ozo: directional sprite sheet, draft 1
+# Ozo: directional sprite sheets
+
+Two reference sheets, both stored unchanged. The owner's sheet 2 is used wherever it fits the office; draft 1 remains
+for sitting down and typing at the console, and as the fallback for walking.
+
+## Owner sheet 2
+
+| File | What it is |
+|---|---|
+| `ozo-sprite-sheet-owner-2.png` | Supplied by the owner, 7 December 2026. 1774 × 887. SHA-256 `8c1b7cbdd18ede4d778102f5d90d09bdab9bef8c5495c30dfdc3c95da76e1823`. Magenta background, not a grid: 7 rows of frames about 95 to 115 px tall. |
+| `ozo-frames-owner-2.json` | The segmentation spec (docs/ASSET-PIPELINE.md). |
+
+What segmentation found (`docs/evidence/ozo-frames-owner-2-segments.png`, numbered row.frame), checked by eye:
+
+- Row 1, 16 frames: 1 to 7 walking nearly front-on (the head turns during them); 8 to 16 walking three-quarter front
+  facing the viewer's **left**. Frames 8 to 16 loop cleanly (16 back to 8 is as close as neighbouring frames).
+- Row 2, 16: 1 to 7 front walk; 8 to 16 three-quarter back walk facing the viewer's right.
+- Row 3, 16: 1 to 7 back walk; 8 to 16 front idle (breathing, scarf moving).
+- Row 4, 14: 1 to 6 turning and sitting down on a drawn office chair; 7 to 14 typing at a drawn desk and laptop,
+  facing the viewer.
+- Row 5, 12: at a desk (typing at a monitor, a glowing holographic screen, a lightbulb idea, celebrating at the desk),
+  then 8 to 10 celebrating standing (jumping, arms up), 11 and 12 standing.
+- Row 6, 13: "!" alert, frustrated (scribble), "?" thinking, magnifier, reading a book, reading a tablet, holding a
+  slice, two at a small desk, asleep at a desk ("zzz"), a yawn, two standing.
+- Row 7, 10: coffee mug (three), snack, laptop, wrench, gear, carrying a box, holographic tablet, thumbs up.
+
+**Used** (into `public/characters/v0.1/ozo/owner-2/`, cell 160 × 128, ground point (80, 122): the pack's ground share
+of the cell height, 122/128 = 244/256, with width to spare for an "!" or "?" beside the head):
+
+| State | Direction | Frames |
+|---|---|---|
+| walk | south-east | row 1, 8 to 16, mirrored (drawn facing left), 90 ms |
+| walk | north-east | row 2, 8 to 16, 90 ms |
+| idle | south-east | row 3, 8 to 16, 160 ms (the office only; the flat office keeps his own idle) |
+| celebrate | south-east | row 5, 8 to 10, 180 ms |
+| task (a task arrives) | south-east | row 6, 1 ("!") |
+| frustrated | south-east | row 6, 2 |
+| think, wait | south-east | row 6, 3 ("?") |
+
+Not used, for later (props and poses): the straight front and back walks (the office walks on diagonals only); sitting
+down and typing (row 4) and everything at a desk (rows 5 and 6), because they draw their own chair and desk and face
+the viewer, while his console has him facing north-west with the office's own chair; asleep at a desk (he sleeps on
+the sofa); magnifier, book, tablet, slice, yawn; all of row 7.
+
+**Crispness:** scale 1, so every pixel is the sheet's own (no resampling). Figures are 93 to 100 px tall against
+102.5 px for his still at this cell size, so he is about 4% smaller while walking and standing than in the still.
+The office draws a character's cell at about 1.15 floor tiles tall; at 1920 × 1080 that shrinks the frames, which
+stays sharp. On a high-density screen, or zoomed in, they are enlarged and look softer than the 256 px draft-1 frames.
+
+Converted 7 December 2026 with
+`node scripts/character-frames.mjs docs/art/ozo/ozo-frames-owner-2.json --write --check docs/evidence/ozo-frames-owner-2-check.png --preview docs/evidence/ozo-frames-owner-2-preview.png --segments docs/evidence/ozo-frames-owner-2-segments.png`.
+Every frame passed the checks.
+
+## Draft 1
 
 | File | What it is |
 |---|---|

@@ -1,15 +1,16 @@
 // The character asset pipeline: cuts a reference sheet into runtime frame strips for the character pack, aligned to
 // the pack's shared cell and ground point, checks every frame, and adds the strips to the manifest.
 //
-//   node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--manifest <json>]
-//                                                 [--allow-problems]
+//   node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--segments <png>]
+//                                                 [--manifest <json>] [--allow-problems]
 //
 // Without --write it only processes, checks and reports (nothing is written apart from --check / --preview images).
 // With --write it writes the strips into the spec's outDir and the entries into the manifest
 // (public/characters/v0.1/manifest.json by default), after validating the whole manifest. If any frame fails a check
 // nothing is written, unless --allow-problems is given. --check writes a check sheet (every frame on a chequerboard and
 // on the office floor colour, the ground line in red, and each direction mirrored as the renderer shows west-facing
-// headings). --preview writes a small animated PNG playing every strip, mirrored views included.
+// headings). --preview writes a small animated PNG playing every strip, mirrored views included. For a segmented sheet
+// (spec "segment"), --segments writes the sheet with every frame found outlined and numbered "row.frame", as runs name them.
 //
 // Sheets: PNG is read directly. Any other format (WebP, JPEG) is decoded in headless Chrome through Playwright, as
 // Sys's frames were (BENCH_CHANNEL=chrome uses the installed Chrome). No image library is needed.
@@ -20,16 +21,16 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { decodePng, encodePng, encodeApng } from "../src/lib/mission/characters/png.ts";
-import { checkSheet, createImage, mergeIntoManifest, mirror, over, parseSpec, resample, runPipeline, splitStrip } from "../src/lib/mission/characters/frame-pipeline.ts";
+import { checkSheet, createImage, mergeIntoManifest, mirror, over, parseSpec, resample, runPipeline, segmentOverview, segmentSheet, splitStrip } from "../src/lib/mission/characters/frame-pipeline.ts";
 import { parseManifest } from "../src/lib/mission/characters/manifest.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
 const opt = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
-const specPath = args.find((a, i) => !a.startsWith("--") && !(i > 0 && ["check", "preview", "manifest"].includes(args[i - 1].replace(/^--/, ""))));
+const specPath = args.find((a, i) => !a.startsWith("--") && !(i > 0 && ["check", "preview", "manifest", "segments"].includes(args[i - 1].replace(/^--/, ""))));
 if (!specPath) {
-  console.error("usage: node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--manifest <json>] [--allow-problems]");
+  console.error("usage: node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--segments <png>] [--manifest <json>] [--allow-problems]");
   process.exit(2);
 }
 
@@ -68,7 +69,9 @@ const spec = parseSpec(JSON.parse(readFileSync(inside(specPath), "utf8")));
 const sheetFile = inside(spec.sheet);
 const sheetBytes = readFileSync(sheetFile);
 const sheet = await readSheet(sheetFile);
-const strips = runPipeline(sheet, spec);
+const seg = spec.segment ? segmentSheet(sheet, { background: spec.background, minPiece: spec.minPiece, segment: spec.segment }) : undefined;
+if (opt("segments") && !seg) throw new Error("--segments needs \"segment\" in the spec");
+const strips = runPipeline(sheet, spec, seg);
 
 const problems = strips.flatMap((s) => s.checks.flatMap((c, i) => c.problems.map((p) => `${s.state}.${s.direction} frame ${i + 1}: ${p}`)));
 const report = {
@@ -82,6 +85,8 @@ const report = {
     sourceGroundRows: s.frames.map((f) => f.groundRow), sourceAnchorX: s.frames.map((f) => f.anchorX),
     checks: s.checks.every((c) => c.ok) ? "all passed" : s.checks.map((c) => c.problems),
   })),
+  // For a segmented sheet: how many frames each row has (runs count from 1, left to right) and how many specks were dropped.
+  ...(seg ? { segments: { framesPerRow: seg.rows.map((r) => r.length), droppedPieces: seg.dropped } } : {}),
   problems,
   written: false,
 };
@@ -91,6 +96,12 @@ if (opt("check")) {
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, encodePng(resample(checkSheet(strips, spec.cell, spec.ground), 0.5))); // half size keeps it small
   report.checkSheet = out;
+}
+if (opt("segments")) {
+  const out = resolve(ROOT, opt("segments")); // a review image: may go anywhere
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, encodePng(resample(segmentOverview(seg), 0.5))); // half size, as the check sheet
+  report.segmentsImage = out;
 }
 if (opt("preview")) {
   // Each strip plays once as drawn, then once mirrored (the west-facing view), on the office floor colour, half size.

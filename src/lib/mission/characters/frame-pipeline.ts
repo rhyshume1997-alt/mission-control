@@ -31,7 +31,30 @@ const grid = z.object({
   columns: z.number().int().min(1).optional(),
   gapX: z.number().int().min(0).default(0), gapY: z.number().int().min(0).default(0),
 });
-const frameSource = z.union([z.object({ grid }), z.object({ frames: z.array(box).min(1).max(64) })]);
+/** Frames found by segmentation (see `segment`): row `row` of the sheet, frames `from` to `to` counted from 1, left to
+ * right. `reverse` plays them right to left; `mirror` flips them, for a run drawn facing the viewer's left. */
+const run = z.object({
+  row: z.number().int().min(1).max(64),
+  from: z.number().int().min(1).max(256), to: z.number().int().min(1).max(256),
+  reverse: z.boolean().default(false),
+  mirror: z.boolean().default(false),
+}).refine((r) => r.to >= r.from && r.to - r.from < 64, "to must be from or later, and a run at most 64 frames");
+const frameSource = z.union([z.object({ grid }), z.object({ frames: z.array(box).min(1).max(64) }), z.object({ run })]);
+/**
+ * Segmentation, for a sheet that is not a regular grid: the whole sheet is keyed, its separate pieces found, the big
+ * ones taken as frames, small ones (an "!", a "zzz", a lightbulb) joined to the nearest frame, and the frames grouped into
+ * rows (top to bottom) and sorted left to right. States then name frames by `run`.
+ */
+const segment = z.object({
+  /** A pixel belongs to a piece from this alpha up. */
+  alpha: z.number().int().min(1).max(255).default(64),
+  /** Pieces of at least this many pixels are frames (or parts of one). */
+  minFrame: z.number().int().min(20).default(1500),
+  /** Smaller pieces (of `minPiece` pixels or more) within this many pixels of a frame's box join that frame. */
+  attach: z.number().int().min(0).max(200).default(24),
+  /** Two big pieces in one column at most this many pixels apart are one frame (a figure drawn in parts). */
+  join: z.number().int().min(0).max(50).default(3),
+});
 const background = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("none") }),
   /** A saturated key colour (magenta, green): transparency from how strongly a pixel shows the key's own channels. */
@@ -57,6 +80,8 @@ const stateSpec = z.object({
   /** The two drawn directions only: south-east (three-quarter front) and north-east (three-quarter back), both facing the
    * viewer's right. West-facing views are these mirrored by the renderer, so they are never drawn or listed. */
   directions: z.partialRecord(z.enum(isoDirections), frameSource).refine((d) => Object.keys(d).length > 0, "at least one direction"),
+  /** This state's own scale, when its frames are drawn at another size than the rest of the sheet. */
+  scale: z.number().min(0.1).max(2).optional(),
 });
 export const pipelineSpecSchema = z.object({
   character: z.enum(characterIds),
@@ -74,6 +99,8 @@ export const pipelineSpecSchema = z.object({
   scale: z.number().min(0.1).max(2).default(1),
   /** Separate pieces smaller than this many pixels are dropped as specks. */
   minPiece: z.number().int().min(0).default(40),
+  /** Find frames by segmentation instead of boxes (a sheet that is not a grid); states then use `run`. */
+  segment: segment.optional(),
   /** Written to each manifest entry's `kind`, so the lab can say what the frames are. */
   kind: z.string().min(1).max(60),
   states: z.partialRecord(z.enum(stateIds), stateSpec).refine((s) => Object.keys(s).length > 0, "at least one state"),
@@ -82,7 +109,9 @@ export const pipelineSpecSchema = z.object({
   if (s.ground[0] < 0 || s.ground[0] >= w || s.ground[1] < 1 || s.ground[1] > h) ctx.addIssue({ code: "custom", message: "the ground point must lie inside the cell", path: ["ground"] });
   for (const [state, st] of Object.entries(s.states)) {
     for (const [dir, src] of Object.entries(st!.directions)) {
-      const n = frameBoxes(src!).length;
+      if ("run" in src! && !s.segment) ctx.addIssue({ code: "custom", message: `${state}.${dir}: a run needs "segment" in the spec`, path: ["states", state, "directions", dir] });
+      if (!("run" in src!) && s.segment) ctx.addIssue({ code: "custom", message: `${state}.${dir}: a segmented sheet names its frames by run`, path: ["states", state, "directions", dir] });
+      const n = frameCount(src!);
       if (Array.isArray(st!.durationMs) && st!.durationMs.length !== n) ctx.addIssue({ code: "custom", message: `${state}.${dir}: ${n} frames but ${st!.durationMs.length} durations`, path: ["states", state, "durationMs"] });
     }
   }
@@ -100,8 +129,14 @@ export function parseSpec(raw: unknown): PipelineSpec {
   return r.data;
 }
 
-/** The frame rectangles of a source, `[x, y, width, height]` on the sheet, in playing order. */
+/** How many frames a source names. */
+export function frameCount(src: FrameSource): number {
+  return "run" in src ? src.run.to - src.run.from + 1 : frameBoxes(src).length;
+}
+
+/** The frame rectangles of a grid or box source, `[x, y, width, height]` on the sheet, in playing order. */
 export function frameBoxes(src: FrameSource): [number, number, number, number][] {
+  if ("run" in src) throw new Error("a run has no boxes until the sheet is segmented");
   if ("frames" in src) return src.frames;
   const g = src.grid;
   const cols = g.columns ?? g.count;
@@ -372,20 +407,200 @@ export function mirror(img: Rgba): Rgba {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Segmentation: frames found on a sheet that is not a grid.
+// ---------------------------------------------------------------------------------------------------------------------
+type Box = { x0: number; y0: number; x1: number; y1: number };
+/** One frame found on a segmented sheet: its pieces, the box round them, and the box of the figure itself (the big
+ * pieces, without small attachments such as an "!"). */
+export type SegFrame = { row: number; index: number; box: Box; body: Box; pieces: number[]; bodyPieces: number[]; pixels: number };
+export type Segmentation = { keyed: Rgba; label: Int32Array; rows: SegFrame[][]; dropped: number };
+type SegmentOptions = z.infer<typeof segment>;
+
+const unite = (a: Box, b: Box): Box => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
+const boxGap = (a: Box, b: Box) => Math.max(0, a.x0 - b.x1 - 1, b.x0 - a.x1 - 1, a.y0 - b.y1 - 1, b.y0 - a.y1 - 1);
+
+/**
+ * Finds the frames on a whole sheet: keys the background, labels the separate pieces, takes pieces of `minFrame` pixels
+ * or more as frames (two such pieces stacked in one column, a figure drawn in parts, are one frame), joins each smaller
+ * piece of `minPiece` or more to the nearest frame within `attach` pixels, and drops the rest as specks. Frames are then
+ * grouped into rows by their vertical overlap and sorted left to right. Faint edge pixels below the `alpha` mask take
+ * the label of the piece they border, so soft edges are kept.
+ */
+export function segmentSheet(sheet: Rgba, spec: Pick<PipelineSpec, "background" | "minPiece"> & { segment: SegmentOptions }): Segmentation {
+  const keyed = removeBackground(sheet, spec.background);
+  const { width: w, height: h, data: d } = keyed;
+  const o = spec.segment;
+  const label = new Int32Array(w * h).fill(-1);
+  const pieces: (Box & { n: number })[] = [];
+  for (let p = 0; p < w * h; p++) {
+    if (d[p * 4 + 3]! < o.alpha || label[p]! >= 0) continue;
+    const id = pieces.length, q = [p];
+    const pc = { n: 0, x0: w, x1: 0, y0: h, y1: 0 };
+    label[p] = id;
+    while (q.length) {
+      const r = q.pop()!;
+      pc.n++;
+      const x = r % w, y = (r / w) | 0;
+      if (x < pc.x0) pc.x0 = x; if (x > pc.x1) pc.x1 = x; if (y < pc.y0) pc.y0 = y; if (y > pc.y1) pc.y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const t = ny * w + nx;
+        if (d[t * 4 + 3]! >= o.alpha && label[t]! < 0) { label[t] = id; q.push(t); }
+      }
+    }
+    pieces.push(pc);
+  }
+  // Faint edge pixels join the piece they touch (two passes: edges up to two pixels wide).
+  for (let pass = 0; pass < 2; pass++) {
+    const next = new Int32Array(label);
+    for (let p = 0; p < w * h; p++) {
+      if (label[p]! >= 0 || d[p * 4 + 3] === 0) continue;
+      const x = p % w, y = (p / w) | 0;
+      search: for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const l = label[ny * w + nx]!;
+        if (l >= 0) { next[p] = l; break search; }
+      }
+    }
+    label.set(next);
+  }
+
+  // Frames: the big pieces, merged where they share a column and nearly touch (one figure drawn in parts).
+  type Group = { box: Box; body: Box; pieces: number[]; bodyPieces: number[]; pixels: number };
+  let groups: Group[] = pieces.flatMap((pc, i) => (pc.n >= o.minFrame ? [{ box: { ...pc }, body: { ...pc }, pieces: [i], bodyPieces: [i], pixels: pc.n }] : []));
+  for (let merged = true; merged;) {
+    merged = false;
+    for (let i = 0; i < groups.length && !merged; i++) for (let j = i + 1; j < groups.length && !merged; j++) {
+      const a = groups[i]!.body, b = groups[j]!.body;
+      const overlapX = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + 1;
+      const narrower = Math.min(a.x1 - a.x0, b.x1 - b.x0) + 1;
+      if (overlapX >= narrower * 0.5 && boxGap(a, b) <= o.join) {
+        const g = groups[i]!, k = groups[j]!;
+        groups[i] = { box: unite(g.box, k.box), body: unite(g.body, k.body), pieces: [...g.pieces, ...k.pieces], bodyPieces: [...g.bodyPieces, ...k.bodyPieces], pixels: g.pixels + k.pixels };
+        groups.splice(j, 1);
+        merged = true;
+      }
+    }
+  }
+  // Small pieces: joined to the nearest frame within reach, or dropped.
+  let dropped = 0;
+  pieces.forEach((pc, i) => {
+    if (pc.n >= o.minFrame) return;
+    let best: Group | null = null, bestGap = Infinity;
+    for (const g of groups) { const gap = boxGap(pc, g.body); if (gap < bestGap) { bestGap = gap; best = g; } }
+    if (best && pc.n >= spec.minPiece && bestGap <= o.attach) { best.pieces.push(i); best.box = unite(best.box, pc); best.pixels += pc.n; }
+    else dropped++;
+  });
+  // Rows: a frame joins the row whose vertical span covers at least half of its height; rows top to bottom.
+  groups = groups.sort((a, b) => a.body.y0 + a.body.y1 - (b.body.y0 + b.body.y1));
+  const rows: { y0: number; y1: number; frames: Group[] }[] = [];
+  for (const g of groups) {
+    const hgt = g.body.y1 - g.body.y0 + 1;
+    const row = rows.find((r) => Math.min(r.y1, g.body.y1) - Math.max(r.y0, g.body.y0) + 1 >= hgt * 0.5);
+    if (row) { row.frames.push(g); row.y0 = Math.min(row.y0, g.body.y0); row.y1 = Math.max(row.y1, g.body.y1); }
+    else rows.push({ y0: g.body.y0, y1: g.body.y1, frames: [g] });
+  }
+  rows.sort((a, b) => a.y0 - b.y0);
+  return {
+    keyed, label, dropped,
+    rows: rows.map((r, ri) => r.frames.sort((a, b) => a.body.x0 + a.body.x1 - (b.body.x0 + b.body.x1)).map((g, fi) => ({ row: ri + 1, index: fi + 1, ...g }))),
+  };
+}
+
+/** The frames a run names, or an error saying what the sheet has instead. */
+export function runFrames(seg: Segmentation, r: { row: number; from: number; to: number; reverse?: boolean }): SegFrame[] {
+  const row = seg.rows[r.row - 1];
+  if (!row) throw new Error(`the sheet has ${seg.rows.length} rows of frames, not ${r.row}`);
+  if (r.to > row.length) throw new Error(`row ${r.row} has ${row.length} frames, so frames ${r.from} to ${r.to} do not exist`);
+  const list = row.slice(r.from - 1, r.to);
+  return r.reverse ? list.reverse() : list;
+}
+
+/** Copies one segmented frame out of the keyed sheet: only its own pieces, so a neighbour reaching into its box stays
+ * out. Returns the whole frame and the figure alone (for measuring), both on the frame's box plus a small margin. */
+export function extractFrame(seg: Segmentation, f: SegFrame, margin = 2): { full: Rgba; body: Rgba } {
+  const { keyed, label } = seg;
+  const x0 = Math.max(0, f.box.x0 - margin), y0 = Math.max(0, f.box.y0 - margin);
+  const x1 = Math.min(keyed.width - 1, f.box.x1 + margin), y1 = Math.min(keyed.height - 1, f.box.y1 + margin);
+  const W = x1 - x0 + 1, H = y1 - y0 + 1;
+  const full = createImage(W, H), body = createImage(W, H);
+  const mine = new Set(f.pieces), core = new Set(f.bodyPieces);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = (y + y0) * keyed.width + x + x0, l = label[p]!;
+    if (l < 0 || !mine.has(l)) continue;
+    const px = keyed.data.subarray(p * 4, p * 4 + 4), t = (y * W + x) * 4;
+    full.data.set(px, t);
+    if (core.has(l)) body.data.set(px, t);
+  }
+  return { full, body };
+}
+
+/** Digits 0 to 9 and a full stop, 3 × 5 pixels each, for labelling the segmentation overview. */
+const DIGITS: Record<string, string> = {
+  "0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111", "4": "101101111001001",
+  "5": "111100111001111", "6": "111100111101111", "7": "111001010010010", "8": "111101111101111", "9": "111101111001111", ".": "000000000000010",
+};
+function label(img: Rgba, text: string, x: number, y: number, k: number, colour: [number, number, number]) {
+  [...text].forEach((ch, n) => {
+    const g = DIGITS[ch];
+    if (!g) return;
+    for (let i = 0; i < 15; i++) if (g[i] === "1") for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) {
+      const X = x + (n * 4 + (i % 3)) * k + dx, Y = y + Math.floor(i / 3) * k + dy;
+      if (X < 0 || Y < 0 || X >= img.width || Y >= img.height) continue;
+      const o = (Y * img.width + X) * 4;
+      img.data[o] = colour[0]; img.data[o + 1] = colour[1]; img.data[o + 2] = colour[2]; img.data[o + 3] = 255;
+    }
+  });
+}
+
+/**
+ * A picture of what segmentation found, for writing a spec: the keyed sheet on grey, each frame's box outlined and
+ * labelled "row.frame" (the numbers a run uses), small attached pieces inside the box, dropped specks left out.
+ */
+export function segmentOverview(seg: Segmentation): Rgba {
+  const { keyed, label: lab } = seg;
+  const out = createImage(keyed.width, keyed.height);
+  for (let p = 0; p < out.width * out.height; p++) { out.data[p * 4] = 150; out.data[p * 4 + 1] = 154; out.data[p * 4 + 2] = 160; out.data[p * 4 + 3] = 255; }
+  const kept = new Set(seg.rows.flat().flatMap((f) => f.pieces));
+  const visible = createImage(keyed.width, keyed.height);
+  for (let p = 0; p < out.width * out.height; p++) if (lab[p]! >= 0 && kept.has(lab[p]!)) visible.data.set(keyed.data.subarray(p * 4, p * 4 + 4), p * 4);
+  over(out, visible, 0, 0);
+  for (const f of seg.rows.flat()) {
+    const c: [number, number, number] = f.index % 2 ? [230, 30, 30] : [20, 60, 230];
+    for (let x = f.box.x0; x <= f.box.x1; x++) for (const y of [f.box.y0, f.box.y1]) out.data.set([...c, 255], (y * out.width + x) * 4);
+    for (let y = f.box.y0; y <= f.box.y1; y++) for (const x of [f.box.x0, f.box.x1]) out.data.set([...c, 255], (y * out.width + x) * 4);
+    label(out, `${f.row}.${f.index}`, f.box.x0 + 3, f.box.y1 - 23, 4, c);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // One frame, end to end, and the checks every output frame must pass.
 // ---------------------------------------------------------------------------------------------------------------------
 export type FrameReport = { box: [number, number, number, number]; width: number; height: number; groundRow: number; anchorX: number; clippedPixels: number };
 
 /** Cuts, cleans and places one frame on its cell: lowest solid pixels on the row just above the ground line, anchor on it. */
-export function processFrame(sheet: Rgba, frameBox: [number, number, number, number], spec: PipelineSpec): { cell: Rgba; report: FrameReport } {
+export function processFrame(sheet: Rgba, frameBox: [number, number, number, number], spec: PipelineSpec, scale = spec.scale): { cell: Rgba; body: Rgba; report: FrameReport } {
   const cleaned = keepFigure(removeBackground(crop(sheet, frameBox), spec.background), spec.minPiece);
-  const scaled = resample(cleaned, spec.scale);
-  const m = measure(scaled, spec.anchor);
+  return placeFrame(cleaned, cleaned, frameBox, spec, scale);
+}
+
+/**
+ * Places a cleaned frame on its cell. The figure alone (`body`) sets the feet and the anchor; everything in `full` (the
+ * figure and any small attached piece, such as an "!" over the head) moves with it.
+ */
+export function placeFrame(full: Rgba, body: Rgba, frameBox: [number, number, number, number], spec: PipelineSpec, scale = spec.scale): { cell: Rgba; body: Rgba; report: FrameReport } {
+  const scaled = resample(full, scale), scaledBody = body === full ? scaled : resample(body, scale);
+  const m = measure(scaledBody, spec.anchor);
   if (!m.box || m.groundRow < 0) throw new Error(`frame at ${frameBox.join(",")} is empty after the background was removed: check the box and the background setting`);
   const cell = createImage(spec.cell[0], spec.cell[1]);
+  const bodyCell = scaledBody === scaled ? cell : createImage(spec.cell[0], spec.cell[1]);
   const dx = Math.round(spec.ground[0] - m.anchorX), dy = spec.ground[1] - 1 - m.groundRow;
   const clippedPixels = blit(cell, scaled, dx, dy);
-  return { cell, report: { box: frameBox, width: m.box.x1 - m.box.x0 + 1, height: m.box.y1 - m.box.y0 + 1, groundRow: m.groundRow, anchorX: +m.anchorX.toFixed(2), clippedPixels } };
+  if (bodyCell !== cell) blit(bodyCell, scaledBody, dx, dy);
+  return { cell, body: bodyCell, report: { box: frameBox, width: m.box.x1 - m.box.x0 + 1, height: m.box.y1 - m.box.y0 + 1, groundRow: m.groundRow, anchorX: +m.anchorX.toFixed(2), clippedPixels } };
 }
 
 export type FrameCheck = { ok: boolean; problems: string[]; groundRow: number; anchorX: number; keyResidue: number };
@@ -394,12 +609,14 @@ export type FrameCheck = { ok: boolean; problems: string[]; groundRow: number; a
  * no solid pixel below the ground line, the lowest solid row exactly on the ground line, the anchor within a pixel of
  * the ground point, and (for a chroma key) no pixel still showing the key colour.
  */
-export function checkFrame(cell: Rgba, o: { cell: [number, number]; ground: [number, number]; anchor?: PipelineSpec["anchor"]; key?: string }): FrameCheck {
+export function checkFrame(cell: Rgba, o: { cell: [number, number]; ground: [number, number]; anchor?: PipelineSpec["anchor"]; key?: string; body?: Rgba }): FrameCheck {
   const problems: string[] = [];
   const [W, H] = o.cell;
   if (cell.width !== W || cell.height !== H) problems.push(`frame is ${cell.width}×${cell.height}, not ${W}×${H}`);
-  const m = measure(cell, o.anchor ?? "head");
-  if (m.solid < 50) problems.push("frame is empty or nearly empty");
+  // The anchor is the figure's own (an "!" over the head does not move it); the feet are whatever is lowest.
+  const m = measure(o.body ?? cell, o.anchor ?? "head");
+  const g = o.body ? measure(cell, o.anchor ?? "head") : m;
+  if (g.solid < 50) problems.push("frame is empty or nearly empty");
   const a = (x: number, y: number) => cell.data[(y * cell.width + x) * 4 + 3]!;
   let edge = 0;
   for (let x = 0; x < cell.width; x++) if (a(x, 0)) edge++;
@@ -408,7 +625,7 @@ export function checkFrame(cell: Rgba, o: { cell: [number, number]; ground: [num
   let below = 0;
   for (let y = o.ground[1]; y < cell.height; y++) for (let x = 0; x < cell.width; x++) if (a(x, y) >= SOLID) below++;
   if (below) problems.push(`${below} solid pixels below the ground line`);
-  if (m.groundRow !== o.ground[1] - 1) problems.push(`feet are on row ${m.groundRow}, not on the ground line (row ${o.ground[1] - 1})`);
+  if (g.groundRow !== o.ground[1] - 1) problems.push(`feet are on row ${g.groundRow}, not on the ground line (row ${o.ground[1] - 1})`);
   if (Math.abs(m.anchorX - o.ground[0]) > 1) problems.push(`anchor is at x ${m.anchorX.toFixed(1)}, not ${o.ground[0]}`);
   let keyResidue = 0;
   if (o.key) {
@@ -419,7 +636,7 @@ export function checkFrame(cell: Rgba, o: { cell: [number, number]; ground: [num
     }
     if (keyResidue) problems.push(`${keyResidue} pixels still show the key colour (a halo)`);
   }
-  return { ok: problems.length === 0, problems, groundRow: m.groundRow, anchorX: +m.anchorX.toFixed(2), keyResidue };
+  return { ok: problems.length === 0, problems, groundRow: g.groundRow, anchorX: +m.anchorX.toFixed(2), keyResidue };
 }
 
 /** Splits a horizontal strip into its frames. */
@@ -447,20 +664,28 @@ export function stripName(spec: PipelineSpec, state: string, direction: IsoDirec
   return { file, packPath: `${packDir}/${file}` };
 }
 
-export function runPipeline(sheet: Rgba, spec: PipelineSpec): StripOut[] {
+export function runPipeline(sheet: Rgba, spec: PipelineSpec, seg?: Segmentation): StripOut[] {
   const out: StripOut[] = [];
   const key = spec.background.mode === "chroma" ? spec.background.colour : undefined;
+  if (spec.segment && !seg) seg = segmentSheet(sheet, { background: spec.background, minPiece: spec.minPiece, segment: spec.segment });
   for (const [state, st] of Object.entries(spec.states) as [StripOut["state"], NonNullable<PipelineSpec["states"][StripOut["state"]]>][]) {
+    const scale = st.scale ?? spec.scale;
     for (const [direction, src] of Object.entries(st.directions) as [IsoDirection, FrameSource][]) {
-      const boxes = frameBoxes(src);
-      const done = boxes.map((b) => processFrame(sheet, b, spec));
+      let done: ReturnType<typeof placeFrame>[];
+      if ("run" in src) {
+        done = runFrames(seg!, src.run).map((f) => {
+          const { full, body } = extractFrame(seg!, f);
+          const b: [number, number, number, number] = [f.box.x0, f.box.y0, f.box.x1 - f.box.x0 + 1, f.box.y1 - f.box.y0 + 1];
+          return src.run.mirror ? placeFrame(mirror(full), mirror(body), b, spec, scale) : placeFrame(full, body, b, spec, scale);
+        });
+      } else done = frameBoxes(src).map((b) => processFrame(sheet, b, spec, scale));
       const image = joinStrip(done.map((d) => d.cell));
-      const checks = done.map((d) => checkFrame(d.cell, { cell: spec.cell, ground: spec.ground, anchor: spec.anchor, key }));
-      const durationMs = Array.isArray(st.durationMs) ? st.durationMs : boxes.map(() => st.durationMs as number);
+      const checks = done.map((d) => checkFrame(d.cell, { cell: spec.cell, ground: spec.ground, anchor: spec.anchor, key, body: d.body === d.cell ? undefined : d.body }));
+      const durationMs = Array.isArray(st.durationMs) ? st.durationMs : done.map(() => st.durationMs as number);
       const { file, packPath } = stripName(spec, state, direction);
       out.push({
         state, direction, file, image, frames: done.map((d) => d.report), checks,
-        animation: { frames: boxes.length, frameSize: [spec.cell[0], spec.cell[1]], durationMs, loop: st.loop, sheet: packPath, kind: spec.kind },
+        animation: { frames: done.length, frameSize: [spec.cell[0], spec.cell[1]], durationMs, loop: st.loop, sheet: packPath, kind: spec.kind },
       });
     }
   }

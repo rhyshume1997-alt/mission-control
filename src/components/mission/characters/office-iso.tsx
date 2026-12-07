@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Container, Graphics, Sprite, Text, Texture, TextureSource } from "pixi.js";
-import { CHARACTER_BASE, frameAt, resolveIsoVisual, type CharacterId, type CharacterManifest, type CharacterState, type Heading } from "@/lib/mission/characters/manifest";
+import { CHARACTER_BASE, frameAt, resolveIsoVisual, resolveVisual, type CharacterId, type CharacterManifest, type CharacterState, type Heading } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
@@ -581,7 +581,11 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const sitMs = sitStrip ? sitStrip.durationMs.reduce((n, d) => n + d, 0) : null;
           const phase = seatPhase(atDesk, actor.seatChangedAt, now, sitMs, pose === "walking" || pose === "strolling");
           const state: CharacterState = atDesk ? (pose === "seated-typing" ? "type" : v.state) : v.state;
-          const chosen = resolveIsoVisual(manifest, agent.id, state, actor.heading, opts);
+          let chosen = resolveIsoVisual(manifest, agent.id, state, actor.heading, opts);
+          // Standing frames are drawn standing only: at the desk the seat's own frames (sitting down, typing) are the
+          // only strips used, and on the sofa none, so a standing pose is never put on a chair or a cushion. Otherwise
+          // the still or key pose, seated as before.
+          if (chosen.direction !== null && ((atDesk && state !== "type") || onSofa)) chosen = { ...chosen, visual: resolveVisual(manifest, agent.id, state, opts), direction: null, exact: false };
           if (sitStrip && (phase.phase === "sitting-down" || phase.phase === "standing-up")) { chosen.visual = sit.visual; chosen.flip = sit.flip; }
           const visual = chosen.visual;
           actor.flip = chosen.flip;

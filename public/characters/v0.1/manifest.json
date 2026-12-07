@@ -78,44 +78,46 @@
         "walk": {
           "directions": {
             "se": {
-              "frames": 8,
+              "frames": 9,
               "frameSize": [
-                256,
-                256
+                160,
+                128
               ],
               "durationMs": [
-                100,
-                100,
-                100,
-                100,
-                100,
-                100,
-                100,
-                100
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90
               ],
               "loop": true,
-              "sheet": "ozo/ozo-walk-se.png",
-              "kind": "draft 1, provisional: awaiting the owner's look"
+              "sheet": "ozo/owner-2/ozo-walk-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
             },
             "ne": {
-              "frames": 8,
+              "frames": 9,
               "frameSize": [
-                256,
-                256
+                160,
+                128
               ],
               "durationMs": [
-                100,
-                100,
-                100,
-                100,
-                100,
-                100,
-                100,
-                100
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90
               ],
               "loop": true,
-              "sheet": "ozo/ozo-walk-ne.png",
-              "kind": "draft 1, provisional: awaiting the owner's look"
+              "sheet": "ozo/owner-2/ozo-walk-ne.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
             }
           }
         },
@@ -156,6 +158,118 @@
               "loop": true,
               "sheet": "ozo/ozo-type-ne.png",
               "kind": "draft 1, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "idle": {
+          "directions": {
+            "se": {
+              "frames": 9,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                160,
+                160,
+                160,
+                160,
+                160,
+                160,
+                160,
+                160,
+                160
+              ],
+              "loop": true,
+              "sheet": "ozo/owner-2/ozo-idle-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "celebrate": {
+          "directions": {
+            "se": {
+              "frames": 3,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                180,
+                180,
+                180
+              ],
+              "loop": true,
+              "sheet": "ozo/owner-2/ozo-celebrate-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "task": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-task-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "frustrated": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-frustrated-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "think": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-think-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "wait": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-wait-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
             }
           }
         }

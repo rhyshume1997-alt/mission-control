@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { it } from "node:test";
 import { decodePng, encodeApng, encodePng } from "./png.ts";
 import {
-  checkFrame, createImage, frameBoxes, keepFigure, measure, mergeIntoManifest, mirror, parseSpec, removeBackground, runPipeline, splitStrip, type Rgba,
+  checkFrame, createImage, extractFrame, frameBoxes, frameCount, keepFigure, measure, mergeIntoManifest, mirror, parseSpec, removeBackground, runFrames, runPipeline,
+  segmentOverview, segmentSheet, splitStrip, type Rgba,
 } from "./frame-pipeline.ts";
 import { directionFor, directionSummary, parseManifest, resolveIsoVisual, resolveVisual, type CharacterManifest } from "./manifest.ts";
 
@@ -161,9 +162,9 @@ it("the isometric office uses a directional strip when present, mirrors west-fac
   assert.deepEqual(directionFor("sw"), { direction: "se", flip: true });
   assert.deepEqual(directionFor("nw"), { direction: "ne", flip: true });
   const se = resolveIsoVisual(m, "ozo", "walk", "se", o), nw = resolveIsoVisual(m, "ozo", "walk", "nw", o);
-  assert.equal(se.visual.kind === "strip" && se.visual.animation.sheet, "ozo/ozo-walk-se.png");
+  assert.equal(se.visual.kind === "strip" && se.visual.animation.sheet, "ozo/owner-2/ozo-walk-se.png");
   assert.equal(se.flip, false);
-  assert.equal(nw.visual.kind === "strip" && nw.visual.animation.sheet, "ozo/ozo-walk-ne.png");
+  assert.equal(nw.visual.kind === "strip" && nw.visual.animation.sheet, "ozo/owner-2/ozo-walk-ne.png");
   assert.equal(nw.flip, true);
   // Only a north-east typing strip exists: a south-east heading uses it (real frames, the nearest view), marked inexact.
   const typeSe = resolveIsoVisual(m, "ozo", "type", "se", o);
@@ -179,12 +180,15 @@ it("the isometric office uses a directional strip when present, mirrors west-fac
   assert.equal(still.visual.kind === "image" && still.visual.quality, "still");
   // The flat office and the lab's cards are unchanged for a state that has directional strips only.
   assert.equal(resolveVisual(m, "ozo", "walk", o).kind === "image" && (resolveVisual(m, "ozo", "walk", o) as { quality: string }).quality, "frames-missing");
-  assert.match(directionSummary(m, "ozo", "walk"), /south-east 8 frames, north-east 8 frames \(draft 1, provisional/);
+  assert.match(directionSummary(m, "ozo", "walk"), /south-east 9 frames, north-east 9 frames \(owner sheet 2, provisional/);
+  // Ozo's idle has only a south-east (front) strip: the flat office keeps his own idle loop.
+  assert.equal(resolveVisual(m, "ozo", "idle", o).kind, "strip");
+  assert.equal((resolveVisual(m, "ozo", "idle", o) as { animation: { sheet: string } }).animation.sheet, m.characters.ozo!.idle.sheet);
   assert.match(directionSummary(m, "ozo", "type"), /south-east frames missing, north-east 4 frames/);
   assert.match(directionSummary(m, "claude", "walk"), /south-east frames missing, north-east frames missing/);
 });
 
-it("Ozo's converted strips exist, match the manifest and pass every frame check", () => {
+it("every Ozo strip in the manifest exists, has the right size and passes the frame checks", () => {
   const m = parseManifest(realManifest());
   const states = m.characters.ozo!.states!;
   let checked = 0;
@@ -193,14 +197,112 @@ it("Ozo's converted strips exist, match the manifest and pass every frame check"
       const file = new URL(a!.sheet, PACK);
       assert.ok(existsSync(file), `${state}.${dir}: ${a!.sheet} is missing`);
       const strip = decodePng(readFileSync(file));
-      assert.equal(strip.width, a!.frameSize[0] * a!.frames, `${state}.${dir} width`);
-      assert.equal(strip.height, a!.frameSize[1]);
-      for (const [i, f] of splitStrip(strip, a!.frameSize[0]).entries()) {
-        const c = checkFrame(f, { cell: [256, 256], ground: [m.groundAnchor[0], m.groundAnchor[1]], key: "#ff00ff" });
-        assert.ok(c.ok, `${state}.${dir} frame ${i + 1}: ${c.problems.join("; ")}`);
+      const [w, h] = a!.frameSize;
+      assert.equal(strip.width, w * a!.frames, `${state}.${dir} width`);
+      assert.equal(strip.height, h);
+      // The pack's ground point, at this cell's size: the middle of the cell, at the same share of its height.
+      const ground: [number, number] = [w / 2, Math.round((h * m.groundAnchor[1]) / 256)];
+      assert.equal(h === 256 ? ground[1] : (ground[1] * 256) / h, m.groundAnchor[1], `${state}.${dir}: a ${h} px cell has no whole-pixel ground line at the pack's share`);
+      for (const [i, f] of splitStrip(strip, w).entries()) {
+        // The anchor is checked where the frames are made (an "!" over the head moves a measure taken here, not the figure).
+        const c = checkFrame(f, { cell: [w, h], ground, key: "#ff00ff" });
+        assert.deepEqual(c.problems.filter((p) => !p.startsWith("anchor")), [], `${state}.${dir} frame ${i + 1}`);
         checked++;
       }
     }
   }
-  assert.equal(checked, 8 + 8 + 4 + 4);
+  // Owner sheet 2: walk 9 + 9, idle 9, celebrate 3, four single poses. Draft 1: sitting down 4, typing 4.
+  assert.equal(checked, 9 + 9 + 9 + 3 + 4 + 4 + 4);
+});
+
+it("Ozo's committed strips are exactly what their specs make from the stored sheets, and every frame passes", () => {
+  for (const specFile of ["ozo-frames-owner-2.json", "ozo-frames-draft-1.json"]) {
+    const spec = parseSpec(JSON.parse(readFileSync(new URL(`../../../../docs/art/ozo/${specFile}`, import.meta.url), "utf8")));
+    const sheet = decodePng(readFileSync(new URL(`../../../../${spec.sheet}`, import.meta.url)));
+    for (const s of runPipeline(sheet, spec)) {
+      for (const [i, c] of s.checks.entries()) assert.ok(c.ok, `${specFile} ${s.state}.${s.direction} frame ${i + 1}: ${c.problems.join("; ")}`);
+      const committed = new URL(`../../../../${spec.outDir}/${s.file}`, import.meta.url);
+      assert.ok(existsSync(committed), `${specFile}: ${s.file} is missing`);
+      assert.ok(Buffer.from(encodePng(s.image)).equals(readFileSync(committed)), `${specFile}: ${s.file} differs from what the spec makes`);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Segmentation. A SYNTHETIC irregular sheet, drawn here (flat shapes, not character art): frames of different sizes at
+// uneven spacing in two rows, the second row's frames at different heights; an "!" beside one head; a figure drawn in
+// two parts; an arm reaching into the next frame's box without touching it; and a speck.
+// ---------------------------------------------------------------------------------------------------------------------
+function irregularSheet(): Rgba {
+  const sheet = createImage(300, 170);
+  const fill = (x0: number, y0: number, x1: number, y1: number, c: [number, number, number]) => {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) sheet.data.set([...c, 255], (y * sheet.width + x) * 4);
+  };
+  fill(0, 0, 299, 169, [255, 0, 255]);
+  fill(10, 25, 30, 64, NAVY); fill(12, 12, 28, 24, HEAD); fill(36, 4, 40, 14, HEAD); // A, with an "!" to the upper right
+  fill(60, 12, 85, 35, NAVY); fill(60, 38, 85, 64, NAVY); // B, in two parts two pixels apart
+  fill(120, 25, 140, 64, NAVY); fill(122, 12, 138, 24, HEAD); fill(141, 20, 168, 22, NAVY); // C, with a long arm
+  fill(172, 30, 192, 64, NAVY); fill(174, 17, 190, 29, HEAD); // D: C's arm ends inside D's box
+  fill(250, 100, 251, 101, NAVY); // a speck
+  fill(20, 105, 40, 145, NAVY); fill(22, 92, 38, 104, HEAD); // E
+  fill(80, 110, 100, 155, NAVY); fill(82, 97, 98, 109, HEAD); // F, lower
+  fill(200, 100, 215, 140, NAVY); fill(201, 90, 214, 99, HEAD); // G, higher
+  return sheet;
+}
+const segSpec = (states: Record<string, unknown>, over: Record<string, unknown> = {}) => parseSpec({
+  character: "ozo", sheet: "test/irregular.png", outDir: "public/characters/v0.1/test", cell: [80, 80], ground: [40, 76],
+  background: { mode: "chroma", colour: "#ff00ff" }, kind: "synthetic test sheet", segment: { minFrame: 300 }, states, ...over,
+});
+
+it("segmentation: frames found in rows, left to right; parts joined, an \"!\" attached, a speck dropped", () => {
+  const spec = segSpec({ walk: { loop: true, durationMs: 100, directions: { se: { run: { row: 1, from: 1, to: 4 } } } } });
+  const seg = segmentSheet(irregularSheet(), { background: spec.background, minPiece: spec.minPiece, segment: spec.segment! });
+  assert.deepEqual(seg.rows.map((r) => r.length), [4, 3]);
+  assert.deepEqual(seg.rows[0]!.map((f) => f.body.x0), [10, 60, 120, 172], "row 1, left to right");
+  assert.deepEqual(seg.rows[1]!.map((f) => f.body.x0), [20, 80, 200], "row 2, though its frames stand at different heights");
+  const [a, b, c, d] = seg.rows[0]!;
+  assert.deepEqual([a!.pieces.length, a!.bodyPieces.length], [2, 1], "A: the figure and the \"!\"");
+  assert.deepEqual([a!.body.y0, a!.box.y0], [12, 4], "the \"!\" is in A's box but not its body");
+  assert.equal(b!.bodyPieces.length, 2, "B's two parts are one frame");
+  assert.equal(c!.box.x1, 168, "C's arm is part of C");
+  assert.equal(seg.dropped, 1, "the speck");
+  // D is cut out on its own: C's arm, inside D's box, is not copied.
+  const { full } = extractFrame(seg, d!, 0);
+  const shifted = { ...d!, box: { ...d!.box, x0: 160 } };
+  const wide = extractFrame(seg, shifted, 0).full;
+  assert.equal(full.width, 21);
+  let arm = 0;
+  for (let y = 20; y <= 22; y++) for (let x = 0; x < 9; x++) arm += wide.data[(y * wide.width + x) * 4 + 3]! ? 1 : 0;
+  assert.equal(arm, 0, "C's arm stays out of D");
+  // The overview labels every frame, and reports runs that do not exist in plain words.
+  assert.equal(segmentOverview(seg).width, 300);
+  assert.throws(() => runFrames(seg, { row: 3, from: 1, to: 1 }), /has 2 rows of frames, not 3/);
+  assert.throws(() => runFrames(seg, { row: 2, from: 2, to: 4 }), /row 2 has 3 frames/);
+  assert.deepEqual(runFrames(seg, { row: 2, from: 1, to: 3, reverse: true }).map((f) => f.index), [3, 2, 1]);
+});
+
+it("segmentation: runs become strips on the ground line, the figure (not an \"!\") sets the anchor, mirror flips a run", () => {
+  const spec = segSpec({
+    walk: { loop: true, durationMs: 100, directions: { se: { run: { row: 2, from: 1, to: 3 } } } },
+    task: { loop: false, durationMs: 400, directions: { se: { run: { row: 1, from: 1, to: 1 } }, ne: { run: { row: 1, from: 1, to: 1, mirror: true } } } },
+  });
+  assert.equal(frameCount({ run: { row: 2, from: 1, to: 3, reverse: false, mirror: false } }), 3);
+  const strips = runPipeline(irregularSheet(), spec);
+  for (const s of strips) for (const [i, c] of s.checks.entries()) assert.ok(c.ok, `${s.state}.${s.direction} frame ${i + 1}: ${c.problems.join("; ")}`);
+  const walk = strips.find((s) => s.state === "walk")!;
+  assert.equal(walk.animation.frames, 3);
+  assert.deepEqual(walk.animation.frameSize, [80, 80]);
+  for (const f of splitStrip(walk.image, 80)) assert.equal(measure(f).groundRow, 75, "feet on the ground line, whatever height the frame stood at");
+  // A's head and body are centred on x 20 and its feet on row 64, so the "!" (36 to 40 across, 4 to 14 down) lands on
+  // rows 15 to 25 of the cell and stays to the right of the anchor line, and mirrored to the left.
+  const bang = (img: Rgba) => { const xs: number[] = []; for (let x = 0; x < 80; x++) if (img.data[(20 * 80 + x) * 4 + 3]) xs.push(x); return xs; };
+  const [se, ne] = strips.filter((s) => s.state === "task").map((s) => s.image);
+  assert.equal(measure(se!).box!.x0 < 40 && measure(se!).box!.x1 > 40, true);
+  assert.ok(bang(se!).length && bang(se!).every((x) => x > 40), `the "!" is right of the anchor line: ${bang(se!)}`);
+  assert.ok(bang(ne!).length && bang(ne!).every((x) => x < 40), `mirrored, it is on the left: ${bang(ne!)}`);
+  // Spec refusals.
+  assert.throws(() => segSpec({ walk: { loop: true, durationMs: 100, directions: { se: { grid: { x: 0, y: 0, width: 8, height: 8, count: 1 } } } } }), /a segmented sheet names its frames by run/);
+  assert.throws(() => specFor({ states: { walk: { loop: true, durationMs: 100, directions: { se: { run: { row: 1, from: 1, to: 2 } } } } } }), /a run needs "segment"/);
+  assert.throws(() => segSpec({ walk: { loop: true, durationMs: 100, directions: { se: { run: { row: 1, from: 3, to: 2 } } } } }), /to must be from or later/);
+  assert.throws(() => segSpec({ walk: { loop: true, durationMs: [100, 100], directions: { se: { run: { row: 1, from: 1, to: 3 } } } } }), /3 frames but 2 durations/);
 });
