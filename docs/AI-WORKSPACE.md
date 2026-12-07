@@ -150,6 +150,25 @@ tokens, plus 25% margin"); the execution page shows "tokens used" and "reserved"
 chain started on the Agents page with a budget the owner typed keeps that budget for every step. A step already blocked
 under the old rule keeps its 200,000 request; a new execution is sized.
 
+## Agent plans and parallel steps (7 December 2026, branch `claude/workforce-audit`)
+
+Not deployed and not run live; every test uses fixtures. See [AUDIT-2026-12-07.md](AUDIT-2026-12-07.md).
+
+- **Ask Ozo for a plan** (message box, Agents on). The proposal is rule-based, not written by a model: a request is split
+  only where the owner wrote a numbered or bulleted list (two to four parts), and a part beginning "then", "after that",
+  "using" or "based on" waits for the part before it. Each part gets an author and a reviewer from another company,
+  chosen only from tools an online worker has verified, with the completed runs behind each choice. Access is read-only
+  or research, never development.
+- **Nothing runs until the owner approves the plan they saw** (its digest). Tools can be changed when approving; the
+  change is re-checked and audited. Each part is then an ordinary delegated execution with the usual gates, budgets,
+  repository list and stop, and reports back into the chat.
+- **Parallel parts.** Independent parts run up to two at once, never above the agent's own setting ("Steps at once" on the
+  Agents page: one by default, the owner can allow two). Each part still reserves its own tokens against the hard budget,
+  and the desktop worker still waits for free memory. A part that follows another starts only if that one was accepted.
+  The global stop ends the plan; nothing starts again after a release.
+- **A waiting step says why**: no desktop worker online, the tool not available on the online worker, or the worker
+  running it has stopped calling in (the step then returns to the queue when its lease runs out and is retried once).
+
 ## Security events: refused agent actions (for Sys)
 
 When an executor reports that it refused something an agent tried, the desktop worker records a security event. This is

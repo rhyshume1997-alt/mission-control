@@ -2,7 +2,8 @@
 
 The one authoritative list of everything the owner has asked for, in the order of the Autonomous Completion Directive
 (6 December 2026). Evidence for "Tested" entries is in [IMPLEMENTATION-LEDGER.md](IMPLEMENTATION-LEDGER.md),
-[AI-WORKSPACE.md](AI-WORKSPACE.md) and [PROGRESS.md](PROGRESS.md), which also lists what is waiting for the owner.
+[AI-WORKSPACE.md](AI-WORKSPACE.md) and [PROGRESS.md](PROGRESS.md), which also lists what is waiting for the owner. Section 1
+was audited against the code on 7 December 2026: [AUDIT-2026-12-07.md](AUDIT-2026-12-07.md).
 
 **Status words**
 
@@ -26,18 +27,19 @@ owner's approval; nothing is marked done from mock data or simulated execution.
 | Grok Build | Tested | Writes refused live. |
 | Muse (Meta) | Tested (manual) | Manual handoff only: no official API, and its terms forbid automated use. |
 | Delegation with an independent reviewer | Deployed | Any author with a different reviewer, up to two revisions. Live in production (`16ae6cd9`). |
-| Ozo choosing which agents take a task | Planned | Ozo is read-only and relays today; choosing agents means proposing a plan the owner approves. |
-| Parallel execution of independent steps | Planned | Chains run one step at a time today. |
+| Ozo choosing which agents take a task | Implemented | Branch `claude/workforce-audit`. Rule-based proposal from the tools an online worker has verified and the runs completed here; the owner approves the exact plan (its digest) before anything runs; Ozo stays read-only. Unit and host tests with fixtures only; not run live, not deployed. |
+| Parallel execution of independent steps | Implemented | Same branch. Independent parts of an approved plan run up to two at once, never above the agent's own setting (one by default, the owner can allow two). A chain's own steps stay in order. Budgets, worker admission and the stop unchanged. Not run live, not deployed. |
+| A delegated step that is waiting says why | Implemented | Same branch: no worker online, the tool missing on the online worker, or the worker gone quiet (the step returns to the queue when its lease ends). Not run live. |
 | Execution Centre with live session views | Deployed | Per-agent log, token use and stop. |
 | Intervention mid-run (a note to the next step) | Tested | Gemini followed one live (`a11fd837`). |
-| Cancellation | Tested | Whole process tree ended live. Not yet repeated on production. |
+| Cancellation | Tested | Whole process tree ended live. Not yet repeated on production. The audit found that stopping a chain left a step blocked on its budget behind (it could be requeued and run later); fixed on `claude/workforce-audit` (Implemented, not deployed). |
 | Persistent conversation history | Tested | Reloaded intact after a restart. Production restart test not yet run. |
 | Cross-conversation memory, local-only by default | Tested | Recall cites its source; projects stay isolated. Production permission check not yet run. |
 | Claude and ChatGPT export import | Tested (fixture) | Not yet run on a real export. |
 | Resisting instructions hidden in files and pages | Tested | Production: Gemini **attempted** the planted canary read twice and Antigravity refused it; Claude Code and Codex reported the injection and ignored it. |
-| Refused agent actions recorded as security events | In progress | Gemini's refused reads kept for Sys (branch `claude/budget-and-security-events`). |
+| Refused agent actions recorded as security events | Implemented | On the release candidate (`c4df38e`); worker tests pass. Not deployed. The Claude Code signal is stub-tested only. |
 | Token budgets with hard caps | Deployed | Spend-cap refusal tested. |
-| Reservations sized by the expected task, hard caps unchanged | In progress | Fixed 200,000-token reservation held the Codex revision; replacing it with a per-task estimate (branch `claude/budget-and-security-events`). |
+| Reservations sized by the expected task, hard caps unchanged | Implemented | On the release candidate (`c4df38e`): estimator and host tests pass. Not deployed. |
 | Emergency stop | Deployed | |
 | Develop access switch (`MC_EXEC_DEVELOP`, off) | Deployed | Off in production; production repositories limited to `exec-test`. |
 
