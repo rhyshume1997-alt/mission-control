@@ -19,7 +19,8 @@ Priorities set by the owner on 6 December 2026:
 
 | Item | Why only the owner | Status |
 |---|---|---|
-| Remove the temporary voice permission | Claude may not edit your settings file | Voice tests finished 7 Dec 15:33. `C:\Users\rhysh\.claude\settings.json` is invalid JSON (the `permissions` block sits after the closing brace). Replace its whole content with `{ "agentPushNotifEnabled": true, "inputNeededNotifEnabled": true }` |
+| Update Norton's virus definitions | Norton is your antivirus; only you can run it | Found 7 Dec 16:20 by Sys and confirmed by the lead: Windows Security Center reports Norton 360 for Gamers as on but with OUT-OF-DATE definitions (productState 0x051010, last state change 5 Dec 16:18). Open Norton and run LiveUpdate. An earlier lead note called it up to date: that was a decoding mistake |
+| Remove the temporary voice permission | Done by the owner 7 Dec 15:45 (settings file valid again) | Done |
 | Encrypted production backup | Needs the owner's passphrase, typed on the Backups page (`/storage`) | Waiting |
 | Tablet check | Physical device | Waiting |
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
