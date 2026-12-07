@@ -31,7 +31,7 @@ import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
-import { chainStepInput, createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
+import { chainStepInput, chainStepTitle, createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
 import { capabilityRegistry } from "../agents/capabilities.ts";
 import { active as activeState } from "../agents/task-state.ts";
 import { estimateReservation, stepRole, type StepRole } from "../agents/reservation.ts";
@@ -957,7 +957,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const input = kind ? chainStepInput(kind, { brief: record.brief, lastAuthorOutput: record.lastAuthorOutput, revisions: chain.revisions, maxRevisions: chain.maxRevisions, lastVerdict: chain.lastVerdict }) : null;
     if (!kind || !route || input === null || chain.currentTaskId !== t.id) throw refused("this step is not the one the approved part's review chain would take now");
     const expected = chainStepTask(root, { input, route, kind });
-    if (t.route.providerId !== route.providerId || t.route.modelId !== route.modelId || t.input !== expected.input || JSON.stringify(t.params) !== JSON.stringify(expected.params)) {
+    // The title is sent too ("Task title:"), so it must be exactly the one the chain gives this step.
+    const title = `${chainStepTitle(kind, chain.revisions)}: ${root.title}`.slice(0, 120);
+    if (t.title !== title || t.route.providerId !== route.providerId || t.route.modelId !== route.modelId || t.input !== expected.input || JSON.stringify(t.params) !== JSON.stringify(expected.params)) {
       throw refused("this step's text, tool or access differs from what the approved part's review chain would send");
     }
   }
