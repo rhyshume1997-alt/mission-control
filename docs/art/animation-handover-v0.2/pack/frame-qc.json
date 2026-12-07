@@ -1,0 +1,866 @@
+[
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 0,
+    "sourceBounds": [
+      48,
+      26,
+      237,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      48,
+      32,
+      237,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 1,
+    "sourceBounds": [
+      61,
+      25,
+      236,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      61,
+      33,
+      236,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 2,
+    "sourceBounds": [
+      65,
+      19,
+      235,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      65,
+      27,
+      235,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 3,
+    "sourceBounds": [
+      66,
+      26,
+      235,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      66,
+      34,
+      235,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 4,
+    "sourceBounds": [
+      42,
+      32,
+      235,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      42,
+      39,
+      235,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 5,
+    "sourceBounds": [
+      55,
+      32,
+      235,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      55,
+      40,
+      235,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 6,
+    "sourceBounds": [
+      66,
+      19,
+      236,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      66,
+      27,
+      236,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 0,
+    "column": 7,
+    "sourceBounds": [
+      55,
+      26,
+      237,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      55,
+      34,
+      237,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 0,
+    "sourceBounds": [
+      23,
+      21,
+      202,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      23,
+      28,
+      202,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 1,
+    "sourceBounds": [
+      23,
+      21,
+      210,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      23,
+      29,
+      210,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 2,
+    "sourceBounds": [
+      23,
+      19,
+      202,
+      235
+    ],
+    "verticalShift": 9,
+    "runtimeBounds": [
+      23,
+      28,
+      202,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 3,
+    "sourceBounds": [
+      24,
+      24,
+      199,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      24,
+      32,
+      199,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 4,
+    "sourceBounds": [
+      24,
+      26,
+      201,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      24,
+      34,
+      201,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 5,
+    "sourceBounds": [
+      23,
+      24,
+      209,
+      234
+    ],
+    "verticalShift": 10,
+    "runtimeBounds": [
+      23,
+      34,
+      209,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 6,
+    "sourceBounds": [
+      24,
+      19,
+      200,
+      235
+    ],
+    "verticalShift": 9,
+    "runtimeBounds": [
+      24,
+      28,
+      200,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 1,
+    "column": 7,
+    "sourceBounds": [
+      23,
+      24,
+      201,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      23,
+      32,
+      201,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 0,
+    "sourceBounds": [
+      23,
+      18,
+      199,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      23,
+      26,
+      199,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 1,
+    "sourceBounds": [
+      24,
+      25,
+      200,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      24,
+      33,
+      200,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 2,
+    "sourceBounds": [
+      23,
+      36,
+      200,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      23,
+      43,
+      200,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 3,
+    "sourceBounds": [
+      24,
+      44,
+      200,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      24,
+      51,
+      200,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 4,
+    "sourceBounds": [
+      24,
+      43,
+      211,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      24,
+      50,
+      211,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 5,
+    "sourceBounds": [
+      24,
+      43,
+      214,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      24,
+      50,
+      214,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 6,
+    "sourceBounds": [
+      25,
+      43,
+      213,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      25,
+      50,
+      213,
+      244
+    ]
+  },
+  {
+    "character": "ozo",
+    "row": 2,
+    "column": 7,
+    "sourceBounds": [
+      24,
+      43,
+      208,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      24,
+      50,
+      208,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 0,
+    "sourceBounds": [
+      54,
+      14,
+      206,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      54,
+      20,
+      206,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 1,
+    "sourceBounds": [
+      51,
+      14,
+      215,
+      239
+    ],
+    "verticalShift": 5,
+    "runtimeBounds": [
+      51,
+      19,
+      215,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 2,
+    "sourceBounds": [
+      45,
+      14,
+      211,
+      240
+    ],
+    "verticalShift": 4,
+    "runtimeBounds": [
+      45,
+      18,
+      211,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 3,
+    "sourceBounds": [
+      59,
+      14,
+      196,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      59,
+      20,
+      196,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 4,
+    "sourceBounds": [
+      60,
+      17,
+      189,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      60,
+      23,
+      189,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 5,
+    "sourceBounds": [
+      59,
+      14,
+      198,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      59,
+      20,
+      198,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 6,
+    "sourceBounds": [
+      57,
+      13,
+      205,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      57,
+      20,
+      205,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 0,
+    "column": 7,
+    "sourceBounds": [
+      58,
+      14,
+      200,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      58,
+      20,
+      200,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 0,
+    "sourceBounds": [
+      59,
+      17,
+      203,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      59,
+      23,
+      203,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 1,
+    "sourceBounds": [
+      56,
+      17,
+      213,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      56,
+      23,
+      213,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 2,
+    "sourceBounds": [
+      53,
+      17,
+      206,
+      239
+    ],
+    "verticalShift": 5,
+    "runtimeBounds": [
+      53,
+      22,
+      206,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 3,
+    "sourceBounds": [
+      53,
+      19,
+      199,
+      232
+    ],
+    "verticalShift": 12,
+    "runtimeBounds": [
+      53,
+      31,
+      199,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 4,
+    "sourceBounds": [
+      64,
+      23,
+      198,
+      238
+    ],
+    "verticalShift": 6,
+    "runtimeBounds": [
+      64,
+      29,
+      198,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 5,
+    "sourceBounds": [
+      60,
+      18,
+      204,
+      234
+    ],
+    "verticalShift": 10,
+    "runtimeBounds": [
+      60,
+      28,
+      204,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 6,
+    "sourceBounds": [
+      54,
+      17,
+      205,
+      236
+    ],
+    "verticalShift": 8,
+    "runtimeBounds": [
+      54,
+      25,
+      205,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 1,
+    "column": 7,
+    "sourceBounds": [
+      61,
+      17,
+      198,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      61,
+      24,
+      198,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 0,
+    "sourceBounds": [
+      63,
+      16,
+      196,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      63,
+      23,
+      196,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 1,
+    "sourceBounds": [
+      58,
+      20,
+      199,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      58,
+      27,
+      199,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 2,
+    "sourceBounds": [
+      59,
+      31,
+      201,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      59,
+      38,
+      201,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 3,
+    "sourceBounds": [
+      66,
+      43,
+      196,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      66,
+      50,
+      196,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 4,
+    "sourceBounds": [
+      60,
+      39,
+      202,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      60,
+      46,
+      202,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 5,
+    "sourceBounds": [
+      60,
+      39,
+      202,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      60,
+      46,
+      202,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 6,
+    "sourceBounds": [
+      60,
+      36,
+      212,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      60,
+      43,
+      212,
+      244
+    ]
+  },
+  {
+    "character": "claude",
+    "row": 2,
+    "column": 7,
+    "sourceBounds": [
+      60,
+      38,
+      202,
+      237
+    ],
+    "verticalShift": 7,
+    "runtimeBounds": [
+      60,
+      45,
+      202,
+      244
+    ]
+  }
+]

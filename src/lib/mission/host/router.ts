@@ -27,6 +27,7 @@ import { createSysRouter } from "./sys-router.ts";
 import { createAskSys } from "./sys-ask.ts";
 import { combineActivity, noticeDigest } from "../sys/notices.ts";
 import type { OzoProvider } from "./ozo-provider.ts";
+import { kioskCounts } from "./kiosk-counts.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -48,6 +49,8 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
+import { workerRefusal } from "./workspace-executions.ts";
+import { planStoppedFor } from "./workspace-plans.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
@@ -149,7 +152,10 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
     if (production && config.agentsTicker === true) agents.start();
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
-    workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
+    // A step of a stopped plan counts as cancelled for the worker routes (start, heartbeat, log, checkpoint, result), even
+    // if its chain was created concurrently with the stop.
+    const agentQueue = agents.workerQueue;
+    workerStore = createWorkerStore(db, { queue: { ...agentQueue, cancelled: (taskId, attempt) => agentQueue.cancelled(taskId, attempt) || planStoppedFor(db, taskId) }, clock: config.now });
     workers = createWorkerRouter(workerStore, { refused: () => refusals.note("worker_credential_refused") });
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
@@ -179,7 +185,20 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
           // Models each verified executor offers on an online worker (OpenCode needs one: it runs a local model).
           models: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? []).filter((x) => x.verified && x.models.length).map((x) => [x.id, x.models]))),
+          online: (workerStore?.list() ?? []).some((w) => w.revokedAt === null && w.online),
+          // The owner's per-agent setting: how many delegated steps may run at once (1 unless raised to 2).
+          parallel: config.execAgent ? agents.workerSteps(config.execAgent) : 1,
+          // The worker's own admission rule on what it last reported, for the step's own tool and model (memory, GPU, job limit).
+          refusal: workerRefusal(workerStore?.list() ?? [], config.now?.() ?? Date.now()),
         }),
+        holder: (taskId) => {
+          const lease = workerStore?.leaseFor(taskId) ?? null;
+          if (!lease) return null;
+          const w = workerStore!.list().find((x) => x.id === lease.workerId);
+          return { online: Boolean(w && w.revokedAt === null && w.online), stale: lease.expiresAt <= (config.now?.() ?? Date.now()) };
+        },
+        measured: () => agents.measured(),
+        briefs: (input) => agents.previewBriefs(input),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable
@@ -401,6 +420,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
         // Stable, no free text: whether a genuine open Sys incident exists and how severe. The office keys on this.
         sys: ctx.sysStore.office(),
+        // Counts for the tablet kiosk: numbers only.
+        kiosk: kioskCounts(ctx.db, (ctx.config.now ?? Date.now)()),
       });
     }
     if (path.startsWith("/api/v1/sys/")) {

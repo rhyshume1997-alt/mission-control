@@ -599,19 +599,22 @@ export function createMissions(deps: MissionDeps) {
     active() { return [...live.values()]; },
     /** Whether the background runner is going, for the Missions page. */
     runner() { return { started: timer !== null, closed, busy: pumping !== null, running: [...running.keys()] }; },
-    async create(owner: string, input: { objective: string; title?: string; chatId?: string | null; projectId?: string | null; localOnly?: boolean; maxRounds?: number; budgetMicro?: number; deadlineMinutes?: number }) {
+    /**
+     * `stillAuthorised` is checked after model discovery (which waits on the providers), immediately before anything is
+     * written; it throws if the session that asked has ended meanwhile. The mission and its steps are written together.
+     */
+    async create(owner: string, input: { objective: string; title?: string; chatId?: string | null; projectId?: string | null; localOnly?: boolean; maxRounds?: number; budgetMicro?: number; deadlineMinutes?: number }, stillAuthorised: () => void = () => undefined) {
       const settings = deps.settingsFor(owner);
       if (input.chatId) store.chat(owner, input.chatId);
       if (input.projectId) store.project(owner, input.projectId);
       const { list } = await deps.modelOptions(owner);
       const team = pickTeam(list, settings.models, !!input.localOnly);
       if (!team) throw new NoModel();
+      stillAuthorised();
       const id = randomUUID();
       const t = now();
       const title = input.title?.trim() || missionTitle(input.objective);
       const budget = Math.min(input.budgetMicro ?? settings.limits.missionMicro, settings.limits.missionMicro);
-      db.prepare("insert into ws_missions (id, owner, chat_id, project_id, title, objective, state, plan, budget_micro, max_rounds, deadline_at, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)")
-        .run(id, owner, input.chatId ?? null, input.projectId ?? null, title, input.objective.trim(), JSON.stringify({ team, localOnly: !!input.localOnly }), budget, Math.max(1, Math.min(3, input.maxRounds ?? 2)), t + (input.deadlineMinutes ?? 45) * 60_000, t, t);
       const plan: { role: string; agent: Agent | null; instruction: string; depends: string[] }[] = [
         { role: "plan", agent: team.writer, instruction: "Turn the objective into a few web search queries.", depends: [] },
         { role: "gather", agent: null, instruction: "Run the searches on Hacker News, GitHub and Wikipedia and keep the sources.", depends: ["plan"] },
@@ -621,9 +624,19 @@ export function createMissions(deps: MissionDeps) {
         { role: "revise", agent: team.writer, instruction: "Revise once if the review asks for it.", depends: ["review"] },
         { role: "deliver", agent: null, instruction: "Save the result as an artefact with its sources.", depends: ["revise"] },
       ];
-      plan.forEach((p, i) => db.prepare("insert into ws_steps (id, mission_id, seq, agent, adapter, model, role, instruction, depends_on, state) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')")
-        .run(randomUUID(), id, i + 1, p.agent?.role ?? "tools", p.agent?.adapter ?? "tools", p.agent?.model ?? "-", p.role, p.instruction, JSON.stringify(p.depends)));
-      event(id, "state", { state: "queued", team: team.explanation });
+      const write = () => {
+        db.prepare("insert into ws_missions (id, owner, chat_id, project_id, title, objective, state, plan, budget_micro, max_rounds, deadline_at, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)")
+          .run(id, owner, input.chatId ?? null, input.projectId ?? null, title, input.objective.trim(), JSON.stringify({ team, localOnly: !!input.localOnly }), budget, Math.max(1, Math.min(3, input.maxRounds ?? 2)), t + (input.deadlineMinutes ?? 45) * 60_000, t, t);
+        plan.forEach((p, i) => db.prepare("insert into ws_steps (id, mission_id, seq, agent, adapter, model, role, instruction, depends_on, state) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')")
+          .run(randomUUID(), id, i + 1, p.agent?.role ?? "tools", p.agent?.adapter ?? "tools", p.agent?.model ?? "-", p.role, p.instruction, JSON.stringify(p.depends)));
+        event(id, "state", { state: "queued", team: team.explanation });
+      };
+      // A mission and its steps are written together, or not at all, so the runner never finds a mission without steps.
+      if (db.isTransaction) write();
+      else {
+        db.exec("begin immediate");
+        try { write(); db.exec("commit"); } catch (err) { if (db.isTransaction) db.exec("rollback"); throw err; }
+      }
       if (timer) void pump();
       return own(owner, id);
     },

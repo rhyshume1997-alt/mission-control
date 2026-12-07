@@ -5,7 +5,11 @@ import { createWorld, seeded, step, visualFor, type Activity, type World } from 
 import { subscribe } from "./clock";
 
 export type ActorVisual = { state: CharacterState; facing: "left" | "right"; dimmed: boolean; activity: Activity };
-type Geometry = { room: { w: number; h: number }; size: number };
+/**
+ * Room size in pixels and character size. `project`, when given, maps a room point (percentages) to its screen position
+ * in pixels, for renderers with their own projection (the isometric prototype); without it the room is drawn flat.
+ */
+type Geometry = { room: { w: number; h: number }; size: number; project?: (p: { x: number; y: number }) => { x: number; y: number } };
 
 const same = (a: ActorVisual | undefined, b: ActorVisual) =>
   !!a && a.state === b.state && a.facing === b.facing && a.dimmed === b.dimmed && a.activity === b.activity;
@@ -15,8 +19,8 @@ const same = (a: ActorVisual | undefined, b: ActorVisual) =>
  *
  * Positions change every frame, so they are written straight to each character's element rather than through React;
  * React re-renders a character only when what it shows changes (walking, sitting, working, facing). The clock stops when
- * the tab is hidden, so a hidden office costs nothing. With reduced motion there is no walking: characters are placed
- * where their real status puts them.
+ * the tab is hidden, so a hidden office costs nothing. With reduced motion there is no walking and no idle life:
+ * characters are placed where their real status puts them, at once.
  */
 export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry, reducedMotion: boolean, timeScale = 1) {
   const rng = useRef(seeded(20261206));
@@ -34,9 +38,10 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
     const agent = world.current?.agents.find((a) => a.id === id);
     const node = nodes.current.get(id);
     if (!agent || !node) return;
-    const { room, size } = geo.current;
+    const { room, size, project } = geo.current;
     const depth = visualFor(agent, latest.current.find((s) => s.id === id)).depth;
-    const key = `translate3d(${((agent.x / 100) * room.w - size / 2).toFixed(1)}px, ${((agent.y / 100) * room.h - size).toFixed(1)}px, 0)|${Math.round(depth * 10) + 5}`;
+    const at = project ? project(agent) : { x: (agent.x / 100) * room.w, y: (agent.y / 100) * room.h };
+    const key = `translate3d(${(at.x - size / 2).toFixed(1)}px, ${(at.y - size).toFixed(1)}px, 0)|${Math.round(depth * 10) + 5}`;
     if (placed.current.get(id) === key) return; // unchanged: no style write, no layout work
     placed.current.set(id, key);
     const [transform, z] = key.split("|");
@@ -62,14 +67,15 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
 
   // A new world on first use; with reduced motion, a fresh placement for every status change (nobody walks).
   useEffect(() => {
-    if (!world.current || reducedMotion) world.current = createWorld(statuses, rng.current);
+    // Simulated idle life (office-idle.ts) only with motion; with reduced motion nobody wanders and nothing transitions.
+    if (!world.current || reducedMotion) world.current = createWorld(statuses, rng.current, { idleLife: !reducedMotion });
     paint();
   }, [statuses, reducedMotion, paint]);
 
   useEffect(() => {
     placed.current.clear();
     paint();
-  }, [geometry.room.w, geometry.room.h, geometry.size, paint]);
+  }, [geometry.room.w, geometry.room.h, geometry.size, geometry.project, paint]);
 
   useEffect(() => {
     if (reducedMotion) return;

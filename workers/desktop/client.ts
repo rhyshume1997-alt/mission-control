@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import {
-  claimResponse, enrolResponse, heartbeatResponse, writeResponse,
-  type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend,
+  claimResponse, enrolResponse, heartbeatResponse, startResponse, writeResponse,
+  type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend, type startRequest,
 } from "../../src/lib/mission/workers/protocol.ts";
 import { checkServerUrl } from "./config.ts";
 
@@ -9,10 +9,13 @@ import { checkServerUrl } from "./config.ts";
 export class ServerError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string) {
+  /** Leases Mission Control says were cancelled or stopped, sent with a rate-limited reply. */
+  cancel: string[];
+  constructor(status: number, code: string, cancel: string[] = []) {
     super(`server refused (${status} ${code})`);
     this.status = status;
     this.code = code;
+    this.cancel = cancel;
   }
   get leaseLost(): boolean { return this.status === 409; }
   get unauthorised(): boolean { return this.status === 401; }
@@ -33,8 +36,13 @@ export function createClient(server: string, credentials: { workerId: string; se
     const text = await response.text();
     if (!response.ok) {
       let code = "error";
-      try { code = String((JSON.parse(text) as { error?: unknown }).error ?? "error").slice(0, 40); } catch { /* not JSON */ }
-      throw new ServerError(response.status, code);
+      let cancel: string[] = [];
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown; cancel?: unknown };
+        code = String(parsed.error ?? "error").slice(0, 40);
+        if (response.status === 429 && Array.isArray(parsed.cancel)) cancel = parsed.cancel.filter((x): x is string => typeof x === "string" && /^ls-[0-9a-f]{20}$/.test(x)).slice(0, 8);
+      } catch { /* not JSON */ }
+      throw new ServerError(response.status, code, cancel);
     }
     return schema.parse(JSON.parse(text));
   }
@@ -42,6 +50,8 @@ export function createClient(server: string, credentials: { workerId: string; se
     enrol: (token: string, name: string) => call("enrol", { token, name }, enrolResponse),
     heartbeat: (body: z.infer<typeof heartbeatRequest>) => call("heartbeat", body, heartbeatResponse),
     claim: (body: z.infer<typeof claimRequest>) => call("claim", body, claimResponse),
+    /** Confirms, immediately before a tool is launched, that the job may still start. A refusal is a ServerError with status 409. */
+    start: (body: z.infer<typeof startRequest>) => call("jobs/start", body, startResponse),
     log: (body: z.infer<typeof logAppend>) => call("jobs/log", body, writeResponse),
     checkpoint: (body: z.infer<typeof checkpointRequest>) => call("jobs/checkpoint", body, writeResponse),
     complete: (body: z.infer<typeof completeRequest>) => call("jobs/complete", body, writeResponse),

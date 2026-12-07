@@ -22,6 +22,7 @@ import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
+import { Route as KioskRouteImport } from './routes/kiosk'
 import { Route as LabRouteImport } from './routes/lab'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NetworkRouteImport } from './routes/network'
@@ -106,6 +107,11 @@ const DocsRoute = DocsRouteImport.update({
 const IntegrationsRoute = IntegrationsRouteImport.update({
   id: '/integrations',
   path: '/integrations',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KioskRoute = KioskRouteImport.update({
+  id: '/kiosk',
+  path: '/kiosk',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LabRoute = LabRouteImport.update({
@@ -223,6 +229,7 @@ export interface FileRoutesByFullPath {
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
   '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByTo {
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
   '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
@@ -294,6 +302,7 @@ export interface FileRoutesById {
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
   '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
@@ -331,6 +340,7 @@ export interface FileRouteTypes {
     | '/devices'
     | '/docs'
     | '/integrations'
+    | '/kiosk'
     | '/lab'
     | '/memory'
     | '/network'
@@ -366,6 +376,7 @@ export interface FileRouteTypes {
     | '/devices'
     | '/docs'
     | '/integrations'
+    | '/kiosk'
     | '/lab'
     | '/memory'
     | '/network'
@@ -401,6 +412,7 @@ export interface FileRouteTypes {
     | '/devices'
     | '/docs'
     | '/integrations'
+    | '/kiosk'
     | '/lab'
     | '/memory'
     | '/network'
@@ -437,6 +449,7 @@ export interface RootRouteChildren {
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
   IntegrationsRoute: typeof IntegrationsRoute
+  KioskRoute: typeof KioskRoute
   LabRoute: typeof LabRoute
   MemoryRoute: typeof MemoryRoute
   NetworkRoute: typeof NetworkRoute
@@ -550,6 +563,13 @@ declare module '@tanstack/react-router' {
       path: '/integrations'
       fullPath: '/integrations'
       preLoaderRoute: typeof IntegrationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/kiosk': {
+      id: '/kiosk'
+      path: '/kiosk'
+      fullPath: '/kiosk'
+      preLoaderRoute: typeof KioskRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/lab': {
@@ -709,6 +729,7 @@ const rootRouteChildren: RootRouteChildren = {
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
   IntegrationsRoute: IntegrationsRoute,
+  KioskRoute: KioskRoute,
   LabRoute: LabRoute,
   MemoryRoute: MemoryRoute,
   NetworkRoute: NetworkRoute,

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import type { ExecutorId, ExecutorInfo, Job, Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
-import { runProcess, runQuick, type RunResult } from "./process.ts";
+import { NotLaunched, runProcess, runQuick, type RunOptions, type RunResult } from "./process.ts";
 import type { JobDirs } from "./workspace.ts";
 
 /**
@@ -33,6 +33,14 @@ export type ExecContext = {
    * Called once per refused action, only from a signal the tool itself gives; nothing here guesses.
    */
   refused: (action: string) => void;
+  /**
+   * The last check with Mission Control before the tool starts (`jobs/start`). Resolves with the local time after which
+   * nothing may be launched, derived from the lease Mission Control just granted; throws if Mission Control refuses.
+   * Call it immediately before launching, after any other preparation, and launch nothing if it throws.
+   */
+  authorise: () => Promise<number>;
+  /** Call as soon as the tool is running: Mission Control is asked again at once, and the job is stopped if it refuses. */
+  launched: () => void;
 };
 export type ExecResult = { output: string; usage: Usage };
 export type Executor = {
@@ -40,6 +48,17 @@ export type Executor = {
   info: (env: Record<string, string>, cwd: string) => Promise<ExecutorInfo>;
   run: (ctx: ExecContext) => Promise<ExecResult>;
 };
+
+/**
+ * Starts a job's tool: asks Mission Control first, then spawns with nothing awaited in between. The signal and the lease
+ * time are checked again inside `runProcess` immediately before spawn, and Mission Control is asked once more as soon as
+ * the process exists, so a stop that raced the first answer still ends the process within one round trip.
+ */
+export async function launch(ctx: ExecContext, options: RunOptions): Promise<RunResult> {
+  const notAfter = await ctx.authorise();
+  const onSpawn = options.onSpawn;
+  return runProcess({ ...options, notAfter, onSpawn: () => { ctx.launched(); onSpawn?.(); } });
+}
 
 /** Flags that would remove a CLI's own safety checks. Refused wherever they appear, including in the owner's prefixArgs. */
 const bypassFlags = /^--?(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|y|full-auto|auto|allow-dangerously-skip-permissions|always-approve)$|^(bypassPermissions|danger-full-access|yolo)$/i;
@@ -124,7 +143,7 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
       let saved = false;
       let apiKeySource: string | null = null;
       const pending: Promise<void>[] = [];
-      const r = await runProcess({
+      const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
         stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
         onLine: (line, stream) => {
@@ -188,7 +207,7 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
       let text = "";
       const pending: Promise<void>[] = [];
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
-      const r = await runProcess({
+      const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
         onLine: (line, stream) => {
           if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
@@ -251,7 +270,7 @@ export function openCodeExecutor(c: NonNullable<WorkerConfig["executors"]["openc
       assertNoBypass(args.slice(0, -1));
       let text = "";
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "local" };
-      const r = await runProcess({
+      const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env({ OPENCODE_CONFIG: configPath, OPENCODE_DISABLE_AUTOUPDATE: "1" }),
         timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
         onLine: (line, stream) => {
@@ -299,10 +318,16 @@ export function ollamaExecutor(c: NonNullable<WorkerConfig["executors"]["ollama"
       const model = ctx.job.model;
       if (!model || !c.models.includes(model)) throw new ExecError("this model is not enabled for Ollama on this worker", false);
       const messages = ctx.job.messages.length ? ctx.job.messages : [{ role: "user" as const, content: ctx.job.prompt }];
+      const notAfter = await ctx.authorise();
+      // The same last local checks as a spawned tool, with nothing awaited before the request is sent.
+      if (ctx.signal.aborted) throw new NotLaunched("aborted");
+      if (Date.now() > notAfter) throw new NotLaunched("lease_expired");
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(ctx.job.limits.timeoutMs)]);
       let response: Response;
       try {
-        response = await fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages, stream: true, keep_alive: "5m" }), signal });
+        const sent = fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages, stream: true, keep_alive: "5m" }), signal });
+        ctx.launched();
+        response = await sent;
       } catch (error) {
         if (ctx.signal.aborted) throw new ExecError("Ollama was stopped", false);
         if (signal.aborted) throw new ExecError("Ollama ran past its time limit", false);
@@ -424,7 +449,7 @@ async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]
   if (ctx.signal.aborted) stop.abort();
   else ctx.signal.addEventListener("abort", () => stop.abort(), { once: true });
   const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
-  const r = await runProcess({
+  const r = await launch(ctx, {
     command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: `${JSON.stringify({ event: "user", message: { content: ctx.job.prompt } })}\n`,
     timeoutMs: ctx.job.limits.timeoutMs, signal: stop.signal, maxStdoutChars: 8_000_000,
     onLine: (line, stream) => {
@@ -484,7 +509,7 @@ export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"
       let text = "";
       let session: string | null = null;
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
-      const r = await runProcess({
+      const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
         onLine: (line, stream) => {
           if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
@@ -532,13 +557,17 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
       const args = [...c.prefixArgs, "--permission-mode", mode, "--output-format", "stream-json", ...(research ? [] : ["--disable-web-search"]), "--no-memory", "--no-subagents", "--max-turns", String(c.maxTurns), "--session-id", session, "--prompt-file", promptFile];
       assertNoBypass(args);
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Grok permission mode ${mode}${research ? "; web search on" : ""}`);
-      ctx.log(`Grok session ${session} started`);
-      await ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
+      // Saved once Grok is running, never before: Mission Control only accepts checkpoints for a job it allowed to start.
+      let saved: Promise<void> = Promise.resolve();
       let text = "";
       let finished = false;
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
-      const r = await runProcess({
+      const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GROK_NO_AUTO_UPDATE: "1" }), timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onSpawn: () => {
+          ctx.log(`Grok session ${session} started`);
+          saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
+        },
         onLine: (line, stream) => {
           if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
           const event = parseLine(line);
@@ -568,10 +597,11 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
           }
         },
       });
+      await saved;
       if (r.killed || r.code !== 0) throw processFailure(r, "Grok");
       // Seen 6 December 2026: after a refused action Grok can stop with only its opening sentence and no result event. That
       // is not an answer, so it fails here instead of going to review as if it were the work.
-      if (!finished) throw new ExecError(`Grok stopped before finishing its answer (often after a refused action). Its last words: ${clip(text.replace(/s+/g, " "), 200) || "none"}`, false);
+      if (!finished) throw new ExecError(`Grok stopped before finishing its answer (often after a refused action). Its last words: ${clip(text.replace(/\s+/g, " "), 200) || "none"}`, false);
       if (!text.trim()) throw new ExecError("Grok finished without a final message", true);
       return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
     },

@@ -18,14 +18,17 @@ const fixture = JSON.parse(readFileSync(new URL("../sys/fixtures/windows-securit
 const SYS_TABLES = ["sys_incidents", "sys_incident_events", "sys_baselines", "sys_baseline_lists", "sys_source_readings", "sys_signals", "sys_briefings", "sys_snapshot", "sys_relays", "sys_settings", "sys_notices", "sys_investigations"];
 
 describe("migration 0029 on an existing database", () => {
-  it("is numbered 0029, applies after every earlier migration, keeps existing rows, and is additive", () => {
+  it("is numbered 0029, in order, applies to a database that already has every other migration, keeps existing rows, and is additive", () => {
     assert.equal(sysMigration.name, "0029_sys_incidents.sql");
-    assert.equal(MIGRATIONS.at(-1)!.name, "0029_sys_incidents.sql");
+    const names = MIGRATIONS.map((m) => m.name);
+    assert.deepEqual([...names].sort(), names, "migrations stay in order");
+    assert.equal(new Set(names.map((n) => n.slice(0, 4))).size, names.length, "every number is used once");
     const db = new DatabaseSync(":memory:");
     db.exec("pragma foreign_keys = ON");
-    // An existing production-shaped database: every earlier migration, with data in it.
+    // An existing production-shaped database: every other migration (later ones such as 0030 included, as on a host
+    // that ran the release candidate first), with data in it.
     db.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
-    for (const m of MIGRATIONS.slice(0, -1)) { db.exec(m.sql); db.prepare("insert into schema_migrations values (?, ?)").run(m.name, 1); }
+    for (const m of MIGRATIONS.filter((m) => m.name !== sysMigration.name)) { db.exec(m.sql); db.prepare("insert into schema_migrations values (?, ?)").run(m.name, 1); }
     db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c1', 'Desktop', 'windows', 'h', 30, 1, 'op')").run();
     db.prepare("insert into audit_log (at, actor, action, detail) values (1, 'a', 'Sign-in failed', 'Rejected')").run();
     db.prepare("insert into worker_logs (task_id, attempt, seq, line_no, line, at) values ('t-1', 1, 1, 1, 'hello', 5)").run();

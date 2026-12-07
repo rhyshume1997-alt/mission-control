@@ -1,0 +1,118 @@
+{
+  "at": "2026-12-07T18:10:04.735Z",
+  "url": "http://127.0.0.1:5197",
+  "renderer": "iso",
+  "scenario": "parade",
+  "timeScale": 4,
+  "seconds": 30,
+  "viewport": "1920x1080",
+  "cpuThrottle": 1,
+  "warmupSeconds": 45,
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "chromium": "158.0.8127.108",
+  "fps": 56.7,
+  "frameMs": {
+    "median": 16.7,
+    "p95": 20.6,
+    "p99": 20.7,
+    "max": 1384.8
+  },
+  "framesOver33ms": 5,
+  "longFrames": [
+    [
+      5.99,
+      500.6
+    ],
+    [
+      7.99,
+      917.7
+    ],
+    [
+      15.02,
+      266.9
+    ],
+    [
+      17.1,
+      50.2
+    ],
+    [
+      23.44,
+      1384.8
+    ]
+  ],
+  "activityFrames": {
+    "walking": 7187,
+    "waiting": 2262,
+    "sitting": 1739,
+    "idle": 1347,
+    "talking": 1065
+  },
+  "poseFrames": {
+    "walking": 5134,
+    "strolling": 2053,
+    "approvals": 2239,
+    "resting": 1739,
+    "idle": 1370,
+    "talking": 1065
+  },
+  "framesWithMovementPerCharacter": {
+    "ozo": 951,
+    "claude": 965,
+    "chatgpt": 768,
+    "gemini": 1020,
+    "qwen": 719,
+    "meta": 688,
+    "grok": 597,
+    "sys": 796
+  },
+  "artFramesPerCharacter": {
+    "ozo": {
+      "pack v0.2": 1668,
+      "v0.1": 32
+    },
+    "claude": {
+      "pack v0.2": 1372,
+      "v0.1": 328
+    },
+    "chatgpt": {
+      "pack v0.3": 1346,
+      "v0.1": 354
+    },
+    "gemini": {
+      "pack v0.3": 1460,
+      "v0.1": 240
+    },
+    "qwen": {
+      "pack v0.3": 1498,
+      "v0.1": 202
+    },
+    "meta": {
+      "pack v0.3": 1566,
+      "v0.1": 134
+    },
+    "grok": {
+      "pack v0.3": 1438,
+      "v0.1": 262
+    },
+    "sys": {
+      "pack v0.3": 1513,
+      "v0.1": 187
+    }
+  },
+  "heapStartMB": 55.3,
+  "heapMB": 59.4,
+  "domNodes": 5457,
+  "chromeCpuPercentOfOneCore": {
+    "browser": 0.8,
+    "renderer": 21.1,
+    "GPU": 13.7,
+    "network.mojom.NetworkService": 0.1,
+    "storage.mojom.StorageService": 0,
+    "total": 35.7
+  },
+  "chromePrivateMB": 1214,
+  "mainThreadPercent": 17.4,
+  "scriptPercent": 7.7,
+  "layoutPercent": 0,
+  "styleRecalcPercent": 1.2
+}

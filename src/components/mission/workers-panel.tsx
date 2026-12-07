@@ -8,7 +8,7 @@ import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client
  * revoke it. The worker pulls approved jobs; nothing here starts a job or grants it anything.
  */
 type Worker = {
-  id: string; name: string; createdAt: number; revokedAt: number | null; lastSeen: number | null; online: boolean;
+  id: string; name: string; createdAt: number; revokedAt: number | null; lastSeen: number | null; online: boolean; upgradeNeeded?: boolean;
   resources: { ramFreeBytes: number; ramTotalBytes: number; vramFreeBytes: number | null; vramTotalBytes: number | null; gpuUtil: number | null; mode: string } | null;
   executors: { id: string; version: string | null; verified: boolean; models: string[] }[] | null;
   leases: { leaseId: string; taskId: string; attempt: number; executor: string; expiresAt: number }[];
@@ -72,6 +72,9 @@ export function WorkersPanel() {
               <span className="font-medium">{w.name} <span className="text-xs text-muted">{w.id}</span></span>
               <span className={`text-sm ${w.revokedAt ? "text-bad" : w.online ? "text-ok" : "text-warn"}`}>{w.revokedAt ? "Revoked" : w.online ? "Online" : "Offline"}</span>
             </div>
+            {w.upgradeNeeded && !w.revokedAt && (
+              <p role="status" className="mt-1 text-sm text-warn">This worker is out of date: it does not check with Mission Control just before it starts a tool, so it is given no jobs. Update it to the current version.</p>
+            )}
             {w.resources && (
               <p className="mt-1 text-sm text-muted">
                 {w.resources.mode} mode · RAM free {gb(w.resources.ramFreeBytes)} of {gb(w.resources.ramTotalBytes)} · graphics memory free {gb(w.resources.vramFreeBytes)} · GPU {w.resources.gpuUtil ?? "unknown"}%

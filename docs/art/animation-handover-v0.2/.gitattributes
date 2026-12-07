@@ -1,0 +1,2 @@
+# Keep every byte exactly as supplied, so SHA256SUMS.txt stays valid.
+* -text

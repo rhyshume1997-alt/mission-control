@@ -59,7 +59,7 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
   onSend: (text: string, opts: SendOptions) => void; busy: boolean; onStop?: () => void; models: ModelsState; initialChoice: Choice;
   projectPicker?: React.ReactNode; placeholder?: string; autoFocus?: boolean; initialArtefact?: string;
   /** Present when the host can hand work to the desktop agents. */
-  delegate?: { targets: DelegateTargets; onDelegate: (text: string, opts: DelegateOptions) => void };
+  delegate?: { targets: DelegateTargets; onDelegate: (text: string, opts: DelegateOptions) => void; onPropose?: (text: string, repo: string | null) => void };
   /** Present when a manual handoff (Muse) is offered: Mission Control writes a brief, the owner copies it across. */
   handoff?: { onHandoff: (text: string) => void };
 }) {
@@ -220,6 +220,11 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
           {select("ws-agent-reviewer", "reviewed by", plan.reviewer, (v) => setPlan((p) => ({ ...p, reviewer: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
           {select("ws-agent-repo", "in", plan.repo ?? "", (v) => setPlan((p) => ({ ...p, repo: v || null, profile: v || p.profile !== "develop" ? p.profile : "read_only" })), [{ value: "", label: "No repository" }, ...delegate!.targets.repos.map((r) => ({ value: r.id, label: r.id }))])}
           {select("ws-agent-profile", "access", plan.profile, (v) => setPlan((p) => ({ ...p, profile: v as DelegateOptions["profile"] })), [{ value: "read_only", label: "Read only" }, { value: "research", label: "Research: web, no file changes" }, { value: "develop", label: delegate!.targets.develop ? "Change files on a new branch" : "Change files (switched off on this server)", disabled: !plan.repo || !delegate!.targets.develop }])}
+          {delegate!.onPropose && (
+            <button type="button" disabled={busy || body().length < 10} onClick={() => { delegate!.onPropose!(body(), plan.repo); setText(""); setFiles([]); setAttached([]); }}
+              title="Ozo suggests which agents take each part (a numbered list runs as separate parts). Nothing starts until you approve the plan."
+              className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-fg hover:bg-surface-2 disabled:opacity-40">Ask Ozo for a plan</button>
+          )}
           {planProblem && <span role="status" className="w-full text-warn">{planProblem}</span>}
         </div>
       )}
@@ -257,6 +262,11 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
     try { setExecs(await ws("GET", `executions?chatId=${encodeURIComponent(chatId)}`)); } catch { setExecs(null); }
   }, [chatId]);
   useEffect(() => { void loadExecs(); }, [loadExecs]);
+  const [plans, setPlans] = useState<AgentPlan[]>([]);
+  const loadPlans = useCallback(async () => {
+    try { setPlans((await ws<{ plans: AgentPlan[] }>("GET", `plans?chatId=${encodeURIComponent(chatId)}`)).plans); } catch { setPlans([]); }
+  }, [chatId]);
+  useEffect(() => { void loadPlans(); }, [loadPlans]);
 
   const upsert = useCallback((m: Message) => setMessages((was) => (was.some((x) => x.id === m.id) ? was.map((x) => (x.id === m.id ? { ...x, ...m } : x)) : [...was, m])), []);
 
@@ -293,12 +303,15 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
   const thread = useMemo(() => threadTo(messages, chat?.headId ?? null), [messages, chat?.headId]);
   const busy = thread.some((m) => m.status === "pending" || m.status === "streaming");
   const running = execs?.executions.find((e) => e.state === "running") ?? null;
+  const runningPlan = plans.find((p) => p.state === "running") ?? null;
+  // The plan to show: one waiting for approval, else the latest unless the owner discarded it (a blocked proposal is shown).
+  const shownPlan = plans.find((p) => p.state === "proposed") ?? (plans[0] && (plans[0].state !== "discarded" || plans[0].notes.some((n) => n.startsWith("Blocked:"))) ? plans[0] : null);
   // Delegated work is written by the server as the agents progress, not streamed: look again every few seconds while it runs.
   useEffect(() => {
-    if (!running) return;
-    const t = setInterval(() => { void load(); void loadExecs(); }, 3000);
+    if (!running && !runningPlan) return;
+    const t = setInterval(() => { void load(); void loadExecs(); void loadPlans(); }, 3000);
     return () => clearInterval(t);
-  }, [running?.id, load, loadExecs]);
+  }, [running?.id, runningPlan?.id, load, loadExecs, loadPlans]);
   useEffect(() => { if (stick.current) bottom.current?.scrollIntoView({ block: "end" }); }, [thread.length, thread[thread.length - 1]?.content.length]);
   useEffect(() => {
     const onScroll = () => { stick.current = window.innerHeight + window.scrollY >= document.body.scrollHeight - 120; };
@@ -347,6 +360,25 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       void refreshChats();
     } catch (e) { setError(e instanceof ApiError ? e.message : "The brief was not written."); }
   };
+  const propose = async (objective: string, repo: string | null) => {
+    setError(null);
+    try {
+      await ws("POST", "plans", { chatId, objective, repo });
+      await loadPlans();
+    } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not propose a plan."); }
+  };
+  const decidePlan = async (p: AgentPlan, action: "approve" | "discard" | "cancel") => {
+    setError(null);
+    stick.current = true;
+    try {
+      await ws("POST", `plans/${p.id}/${action}`, action === "approve" ? { digest: p.digest } : {});
+      await Promise.all([load(), loadExecs(), loadPlans()]);
+      void refreshChats();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "That did not work.");
+      void loadPlans();
+    }
+  };
   const paste = async (content: string) => {
     setError(null);
     stick.current = true;
@@ -356,6 +388,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
     } catch (e) { setError(e instanceof ApiError ? e.message : "The reply was not added."); }
   };
   const stop = () => {
+    if (runningPlan) { void decidePlan(runningPlan, "cancel"); return; }
     if (running) { void ws("POST", `executions/${running.id}/cancel`, {}).then(() => Promise.all([load(), loadExecs()])); return; }
     for (const m of thread) if (m.status === "pending" || m.status === "streaming") void ws("POST", `messages/${m.id}/cancel`, {}); };
   const switchTo = async (id: string) => {
@@ -408,17 +441,73 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           <Link to="/executions/$executionId" params={{ executionId: running.id }} className="ml-auto text-accent underline">Watch them live</Link>
         </p>
       )}
+      {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
         <Composer models={models} busy={busy} onStop={stop} initialChoice={chat.choice}
           initialArtefact={attach}
-          delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o) } : undefined}
+          delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o), onPropose: (text, repo) => void propose(text, repo) } : undefined}
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
           onSend={(content, o) => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) })} />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
     </div>
+  );
+}
+
+/** A plan Ozo proposed for this chat, as the server holds it. */
+type AgentPlan = {
+  id: string; state: "proposed" | "running" | "finished" | "cancelled" | "discarded"; maxParallel: number; digest: string; notes: string[];
+  steps: { idx: number; objective: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string; briefs?: { author: string; reviewer: string; revision: string } | null }[];
+};
+const profileLabel: Record<string, string> = { read_only: "read only", research: "research: web, no file changes", develop: "changes on a new branch" };
+const stepState: Record<string, string> = { waiting: "waiting", running: "running", done: "finished", skipped: "not started", stopped: "stopped" };
+const planTitle = (p: AgentPlan) => p.state === "proposed" ? "Ozo's plan: waiting for your approval" : p.state === "running" ? "Plan running"
+  : p.notes.some((n) => n.startsWith("Blocked:")) ? "Ozo could not plan this now" : p.state === "finished" ? "Plan finished" : p.state === "cancelled" ? "Plan stopped" : "Plan discarded";
+/** A brief shown in full: scrollable, never cut short. */
+function FullText({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="mt-1">
+      <p className="text-[11px] text-subtle">{label}</p>
+      <pre className="mt-0.5 max-h-64 overflow-y-auto rounded-lg border border-border bg-surface px-2 py-1.5 font-sans text-xs whitespace-pre-wrap">{text}</pre>
+    </div>
+  );
+}
+
+/** Ozo's proposal, or the plan's progress once approved. Nothing runs until the owner presses Approve. */
+function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "discard" | "cancel") => void }) {
+  return (
+    <section aria-label="Ozo's plan" className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
+      <h3 className="font-medium">{planTitle(p)}</h3>
+      <ol className="mt-2 flex flex-col gap-2">
+        {p.steps.map((s) => {
+          return (
+            <li key={s.idx}>
+              <p className="text-muted">Part {s.idx + 1}{s.after.length ? `, after part ${s.after.map((i) => i + 1).join(", ")}` : ""}</p>
+              {p.state === "proposed" && s.briefs ? (
+                <>
+                  <FullText label={`Exactly what ${s.authorLabel} receives`} text={s.briefs.author} />
+                  <FullText label={`Exactly what ${s.reviewerLabel} receives to review it (the work goes where marked)`} text={s.briefs.reviewer} />
+                  <FullText label={`What ${s.authorLabel} receives if the reviewer asks for a revision (its previous work and the reviewer's findings go where marked, as data)`} text={s.briefs.revision} />
+                  <p className="text-[11px] text-subtle">Approving covers these texts and where they go. The marked places are filled only with the tools' own output, the reviewer's findings and any note you add while it runs; nothing else is added, and a step whose text or destination changes is not sent.</p>
+                </>
+              ) : <FullText label="The brief for this part" text={s.objective} />}
+              <p className="text-xs text-muted">{s.authorLabel}, reviewed by {s.reviewerLabel} · {profileLabel[s.profile] ?? s.profile}{s.repo ? ` · ${s.repo}` : ""}{p.state !== "proposed" ? ` · ${stepState[s.state] ?? s.state}${s.outcome && s.state !== "running" ? ` (${s.outcome.replaceAll("_", " ")})` : ""}` : ""}</p>
+              {p.state === "proposed" && s.reasons.length > 0 && <ul className="mt-0.5 list-disc pl-5 text-[11px] text-subtle">{s.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
+            </li>
+          );
+        })}
+      </ol>
+      <ul className="mt-2 flex flex-col gap-0.5 text-xs text-muted">{p.notes.map((n, i) => <li key={i} className={n.startsWith("Blocked:") ? "text-warn" : undefined}>{n}</li>)}</ul>
+      {p.state === "proposed" && (
+        <div className="mt-3 flex gap-2">
+          <button type="button" onClick={() => onDecide("approve")} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-xs text-accent-fg">Approve this plan and start</button>
+          <button type="button" onClick={() => onDecide("discard")} className="text-xs text-muted underline">Discard</button>
+        </div>
+      )}
+      {p.state === "running" && <button type="button" onClick={() => onDecide("cancel")} className="mt-3 text-xs text-muted underline">Stop the plan</button>}
+    </section>
   );
 }
 

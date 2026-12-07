@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#a8b5a2">
+<title>Mission Control: not reachable</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; background: #f5f1e8; color: #292f32; font: 20px/1.5 system-ui, sans-serif; text-align: center; padding: 24px; box-sizing: border-box; }
+  main { max-width: 32rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 12px; color: #354b41; }
+  p { margin: 8px 0; }
+  .small { font-size: 0.9rem; color: #5b6360; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mission Control is not reachable</h1>
+  <p>This tablet cannot reach the server right now. It will try again by itself every 15 seconds.</p>
+  <p class="small">Nothing from Mission Control is kept on this screen while it is unreachable. If the Wi-Fi is off, switch it on.</p>
+</main>
+<script>setTimeout(function () { location.reload(); }, 15000);</script>
+</body>
+</html>
