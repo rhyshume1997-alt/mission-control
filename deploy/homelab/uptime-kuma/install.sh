@@ -6,7 +6,10 @@
 #   then open http://localhost:3001 on the desktop (through that SSH session), choose SQLite, create your admin account
 #   sudo deploy/homelab/uptime-kuma/install.sh --serve  publish to your tailnet only, at https://<lenovo>:3443,
 #                                                       refused while no admin account exists
-#   sudo deploy/homelab/uptime-kuma/install.sh --stop   stop and remove the container; the monitoring data is kept
+#   sudo deploy/homelab/uptime-kuma/install.sh --stop   stop it; the container and its monitoring data are kept
+#
+# Data volume: uptime-kuma_kuma-data, or the one recorded in /etc/uptime-kuma/data-volume. After a restore (README.md,
+# "Restore"), run once with UPTIME_KUMA_DATA_VOLUME=<restored volume> to move Kuma onto it; the old volume is kept.
 #
 # Safe to run again. It never opens a router port, uses Funnel, touches DNS or the firewall, mounts the Docker socket,
 # resets Tailscale Serve, or touches any container, network or volume it did not create.
@@ -14,7 +17,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 compose=(docker compose -f "$here/compose.yml")
 name=uptime-kuma-uptime-kuma-1
-volume=uptime-kuma_kuma-data
+default_volume=uptime-kuma_kuma-data
 port=3001
 say() { printf '%s\n' "$*"; }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
@@ -26,14 +29,51 @@ case "$mode" in ""|--serve|--stop) ;; *) fail "unknown option: $mode (use --serv
 command -v docker >/dev/null || fail "Docker is not installed."
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not installed."
 
+valid_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
+existed=0
+[ -n "$(docker ps -a -q --filter "name=^${name}\$")" ] && existed=1 # no early-exiting grep: pipefail could hide the container
+mounted_volume() { docker inspect "$name" --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}'; }
+in_use=""
+[ "$existed" -eq 0 ] || in_use="$(mounted_volume)"
+# The volume Kuma's data is on is recorded here (root only) once an install passes its checks, so it survives the
+# container being removed or pruned. Without a record, a first install uses the default.
+state_dir="${UPTIME_KUMA_STATE_DIR:-/etc/uptime-kuma}"
+recorded=""
+if [ -f "$state_dir/data-volume" ]; then
+  recorded="$(tr -d '[:space:]' < "$state_dir/data-volume")"
+  valid_volume "$recorded" || fail "$state_dir/data-volume does not hold a valid volume name; nothing was changed."
+fi
+if [ -n "$recorded" ] && [ -n "$in_use" ] && [ "$recorded" != "$in_use" ] && [ -z "${UPTIME_KUMA_DATA_VOLUME:-}" ]; then
+  fail "the container uses volume $in_use but $recorded is recorded as Kuma's data. Nothing was changed; name the one to use with UPTIME_KUMA_DATA_VOLUME=<volume>."
+fi
+current="${recorded:-${in_use:-$default_volume}}"
+
+if [ -n "${UPTIME_KUMA_DATA_VOLUME:-}" ] && [ "$mode" != "--stop" ] && [ "$UPTIME_KUMA_DATA_VOLUME" != "$current" ]; then
+  # Moving onto another volume (a restored copy). It must already exist, belong to nothing else, and hold Kuma's
+  # database, so a typo, a half-finished restore or another service's volume can never become Kuma's data.
+  volume="$UPTIME_KUMA_DATA_VOLUME"
+  valid_volume "$volume" || fail "invalid volume name: $volume"
+  docker volume inspect "$volume" >/dev/null 2>&1 || fail "volume $volume does not exist; nothing was changed."
+  project="$(docker volume inspect "$volume" --format '{{index .Labels "com.docker.compose.project"}}')"
+  case "$project" in ""|uptime-kuma|"<no value>") ;; *) fail "volume $volume belongs to $project, not Kuma; nothing was changed." ;; esac
+  users="$(docker ps -a --filter "volume=$volume" --format '{{.Names}}' | grep -vx "$name" || true)"
+  [ -z "$users" ] || fail "volume $volume is used by another container ($users); nothing was changed."
+  image="$(grep -oE 'louislam/uptime-kuma:[^ ]+@sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1)"
+  docker run --rm --network none -v "$volume":/data:ro --entrypoint sh "$image" -c 'test -s /data/kuma.db' \
+    || fail "volume $volume holds no Kuma database (kuma.db); nothing was changed."
+  say "Moving Kuma's data from volume $current to $volume. $current is kept unchanged."
+else
+  volume="$current"
+fi
+export UPTIME_KUMA_DATA_VOLUME="$volume" # compose.yml names the volume from this
+
 if [ "$mode" = "--stop" ]; then
-  "${compose[@]}" down
-  say "Uptime Kuma stopped and removed. Its data volume ($volume) is kept; nothing was deleted."
+  if [ "$existed" -eq 0 ]; then say "Uptime Kuma is not installed here; nothing to stop."; exit 0; fi
+  "${compose[@]}" stop
+  say "Uptime Kuma stopped. The container and its data volume ($volume) are kept; nothing was deleted."
+  say "To back it up now: sudo MC_DATA_VOLUME=$volume deploy/volume-backup.sh ~/kuma-backups"
   exit 0
 fi
-
-existed=0
-docker ps -a --format '{{.Names}}' | grep -qx "$name" && existed=1
 if [ "$existed" -eq 0 ] && ss -ltnH "sport = :$port" | grep -q .; then
   fail "something else already listens on port $port; nothing was changed."
 fi
@@ -92,8 +132,10 @@ sockets="$(printf '%s\n' "$mounts" | grep -c 'docker\.sock' || true)" # grep -c 
 [ "$sockets" = "0" ] || fail "the Docker socket is mounted; it must not be."
 uid="$(docker exec "$name" id -u)"
 [ "$uid" != "0" ] || fail "it runs as root; the rootless image should not."
+[ "$(mounted_volume)" = "$volume" ] || fail "its data is not on volume $volume."
 docker exec "$name" sh -c 'test -w /app/data' || fail "it cannot write to its data volume (/app/data)."
 say "Docker socket: not mounted. User: $uid (not root). Data volume $volume: writable."
+(umask 077 && mkdir -p "$state_dir" && printf '%s\n' "$volume" > "$state_dir/data-volume") # folder 0700, file 0600
 # Installed and verified: from here on a refusal (for example to publish) leaves the working install in place.
 trap - EXIT
 
