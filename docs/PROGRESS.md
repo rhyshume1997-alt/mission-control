@@ -86,15 +86,25 @@ Priorities set by the owner on 6 December 2026:
 
 - Qwen Ops supervisor, runner and adapter (start at logon, hidden). Delegated so far: the operations check (6 of 6 steps verified) and a hand-over test (allowed step verified, `whoami` refused).
 
-## Next
+## Task queue (shared; updated by the implementation lead)
 
-Sprint plan from the architecture review (ChatGPT, 7 Dec 10:55 UTC), owner asked to push as far as possible. Owner-only steps are collected into ONE maintenance session at the end; household DNS, DHCP and firewall changes stay a separate approval. Qwen keeps its read-only permissions (no sudo: review advised against a sudoers rule for now).
+Owner's directive 7 Dec ~11:55 UTC: maximum throughput, no fixed limit on workers, owner actions batched into one maintenance session. Each workstream has its own worktree and branch; only the implementation lead merges or touches production. Workers pause heavy steps when the desktop is short of memory (owner's transcription jobs).
 
-1. Homelab preparation: finish n8n (key exposure fix, independent review), a synthetic-data demo workflow, AdGuard Home preparation for one test device (encrypted DNS, recovery, router compatibility notes), Tailscale exit-node notes kept apart from DNS, plans only for Umami and SearXNG. Jellyfin stays paused until the owner gives a media folder.
-2. Living office: isometric prototype fixes and a reproducible character asset pipeline (background agent from 10:57 UTC); Ozo first end to end once his sprite sheets exist; performance work only after real sprites (review: target 60 fps desktop, 30 fps or better tablet).
-3. Windows desktop companion prototype (transparent, multi-monitor, click-through, pauses during games; no services or startup changes without approval).
-4. Agent workforce audit against the roadmap: delegation, cancellation, recovery, continuity; spending limits kept.
-5. Tablet headquarters: kiosk mode, reconnection, wake lock, night dimming, device checklist.
-6. One owner maintenance session with exact commands, each with its own check and recovery.
+| # | Workstream | Worker | Branch | Depends on | Status |
+|---|---|---|---|---|---|
+| 1 | Ozo animation from the owner's sprite sheet; office fixes; asset pipeline | Claude (Opus) | `claude/office-isometric` | Owner's sheet (supplied 11:51) | In progress |
+| 2 | Remaining characters' animations | Lead + ChatGPT images | `claude/office-isometric` | Pipeline from 1; a sheet per character | Waiting on 1 |
+| 3 | n8n installer second review | Claude (Opus), read-only | `claude/homelab-n8n` `54db065` | – | In progress |
+| 4 | n8n demo workflow (website enquiries, synthetic data) | Claude (Sonnet) | `claude/n8n-demo-workflow` | – | In progress |
+| 5 | AdGuard Home preparation (one test device; exit-node note) | Claude (Sonnet) | `claude/homelab-adguard` | – | In progress |
+| 6 | Windows desktop companion prototype | Claude (Opus) | `claude/desktop-companion` | – | In progress |
+| 7 | Tablet kiosk (reconnection, wake lock, dimming, rotation, device checklist) | Claude (Sonnet) | `claude/tablet-kiosk` | – | In progress |
+| 8 | Roadmap audit: orchestration, memory, continuity, agent controls; then self-contained gaps | Claude (Opus) | `claude/workforce-audit` | – | In progress |
+| 9 | Homelab monitoring checks | Qwen Ops (read-only key) | – | – | Running on request |
+| 10 | Engineering review of finished branches | Codex (read-only) | – | Each branch finishing | Queued |
+| 11 | Release candidate 3 from reviewed branches, Linux tests | Lead | `claude/release-candidate-3` | 1, 4, 6, 7, 8 reviewed | Queued |
+| 12 | One owner maintenance session (exact commands, checks, recovery) | Lead | – | 3, 5, 11 | Queued |
 
-Still open from before: stop test on a running mission; persistence after a restart; memory permissions in production; interface audit at tablet and phone widths.
+Owner action queue (all batched into item 12; household DNS, DHCP and firewall stay a separate approval): n8n install and admin account; AdGuard install for one test device; RC3 deploy approval; Tailscale rules for ports 3443, 8920, 5443 and AdGuard's; Jellyfin media folder (Jellyfin stays paused until then); encrypted backup passphrase; tablet and phone acceptance; look at Sys's and Ozo's animation; remove the Kuma rehearsal volume when convenient.
+
+Still open from before: stop test on a running mission; persistence after a restart; memory permissions in production (audit item 8 covers what can be checked without production).
