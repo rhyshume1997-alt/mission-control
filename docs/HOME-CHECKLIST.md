@@ -13,16 +13,23 @@ This is the one list of things only you can do. Everything else carries on witho
 
 | What | Where | What to do |
 |---|---|---|
-| ChatGPT text, for Ozo | OpenCode desktop app (Desktop shortcut "OpenCode") | Open the providers or connect screen, choose **OpenAI**, then **Sign in with ChatGPT**, and finish in the browser. Usage counts against your ChatGPT plan, with no extra charge. |
+| ChatGPT text, for Ozo | OpenCode desktop app (Desktop shortcut "OpenCode") | Open the providers or connect screen, choose **OpenAI**, then **Sign in with ChatGPT**, and finish in the browser. Usage counts against your ChatGPT plan, with no extra charge. Your 8 existing OpenCode sessions are kept; signing in doesn't touch them. |
 | Gemini | Nothing to do | The Antigravity CLI 1.5.25 is already installed and signed in (tested 7 Dec: it replied "READY"). |
 | Claude, Codex, Grok | Nothing to do | Already signed in and working. |
 
 ## 3. Decisions (no rush)
 
-1. **Muse.** Muse's command-line tool needs a paid plan (from $5 a month) or a pay-as-you-go API, and scripting the free Muse app is against Meta's terms. Its free model you can download (Muse Glimmer, 30B) is too heavy to keep loaded next to your creative work. **Recommendation:** manual hand-over for now. Ozo prepares the text, and you paste it into Muse.
-2. **Images.** There's no image route covered by your ChatGPT subscription that Mission Control can drive. The OpenAI image API is billed separately. **For now:** manual hand-over. Ozo writes the image brief, you generate it in ChatGPT, and you drop the file into the project's inbox. Costs will be shown to you before any paid route is switched on.
-3. **The big local model.** `qwen4:latest` uses 36.98 GB of disk and shares no files with anything else. It's unloaded and not needed for Ozo. Deleting it frees about 37 GB, but only if you say so.
-   - `qwen2.5-coder:14b` and `qwen2.5-coder:14b-ops` share the same 8.99 GB file. Deleting one frees almost nothing; deleting both frees about 9 GB. The ops copy is the old Qwen Ops model.
+1. **Muse.** Muse's command-line tool needs a paid plan (from $5 a month) or a pay-as-you-go API, and scripting the free Muse app is against Meta's terms. Its free model you can download (Muse Glimmer, 30B) is too heavy to keep loaded next to your creative work. **Agreed:** manual hand-over for now. Ozo prepares the prompt in the right project, you paste it into Muse, and you paste the reply back into the same conversation.
+2. **Images.** There's no image route covered by your ChatGPT subscription that Mission Control can drive. The OpenAI image API is billed separately. **For now:** manual hand-over. Ozo writes the image brief, you generate it in ChatGPT, and you upload the image straight back into the same project conversation. Costs will be shown to you before any paid route is switched on.
+3. **Remove the big local model (ready for your approval).** `qwen4:latest` uses 36.98 GB of disk and shares no files with any other model.
+   - **Replacement verified:** Ozo now uses Qwen 3.5 4B, which passed the second benchmark on 7 Dec.
+   - **Nothing depends on qwen4.** I checked on 7 Dec:
+     - Mission Control's code only mentions it in a memory-size table and in tests;
+     - Qwen Ops uses the 14B coding model;
+     - the Tolra project and the production worker's log have no mention of it;
+     - it's unloaded.
+   - **To approve:** tell Claude "delete qwen4". Claude then runs `ollama rm qwen4:latest` and checks that about 37 GB came back. This can't be undone, except by downloading it again.
+   - **Keeping:** `qwen2.5-coder:14b` (8.99 GB), unloaded, for occasional coding use. `qwen2.5-coder:14b-ops` is the same file with a different setting, so it costs almost nothing.
 4. **Voice engine.** Listen to the eight sample voices first, then decide whether to approve that exact engine for permanent use.
 
 ## 4. At the PC
