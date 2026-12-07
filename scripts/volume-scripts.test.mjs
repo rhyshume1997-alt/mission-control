@@ -19,11 +19,12 @@ if (a[0] === "volume" && a[1] === "inspect") process.exit(fs.existsSync(vol(a[2]
 if (a[0] === "volume" && a[1] === "ls") { for (const n of fs.existsSync(store + "/vol") ? fs.readdirSync(store + "/vol") : []) console.log("  " + n); process.exit(0); }
 if (a[0] === "volume" && a[1] === "create") { fs.mkdirSync(vol(a[2]), { recursive: true }); console.log(a[2]); process.exit(0); }
 if (a[0] === "ps") { const v = (a.find((x) => x.startsWith("volume=")) || "").slice(7); if (process.env.FAKE_RUNNING === v) console.log("abc123"); process.exit(0); }
+if (a[0] === "run" && process.env.FAKE_RUN_LOG) { fs.appendFileSync(process.env.FAKE_RUN_LOG, JSON.stringify(a) + "\\n"); process.exit(0); }
 if (a[0] === "run") {
   const map = {}; let i = 1;
   while (a[i] !== undefined && a[i].startsWith("-")) { if (a[i] === "-v") { const [src, dst] = a[i + 1].split(":"); map[dst] = src.startsWith("/") ? src : vol(src); i += 2; } else i++; }
   i++; // image
-  const sub = (s) => s.replace(/\\/(data|backup)\\b/g, (m) => map[m] || m).replace(/ && chown -R 1000:1000 \\S+/, "");
+  const sub = (s) => s.replace(/\\/(data|backup)\\b/g, (m) => map[m] || m).replace(/ && chown -R \\d+:\\d+ \\S+/, "");
   const cmd = a.slice(i).map(sub);
   const r = spawnSync(cmd[0], cmd.slice(1), { stdio: "inherit" });
   process.exit(r.status ?? 1);
@@ -112,4 +113,39 @@ test("restore refuses an existing target, the current volume, a missing or wrong
   const orphan = join(s.root, "plain.tgz");
   writeFileSync(orphan, "x");
   assert.match(s.sh("volume-restore.sh", [orphan, "fresh"]).stderr, /sha256 is missing/);
+});
+
+// The owner of restored files: 1000:1000 unless MC_RESTORE_OWNER names another (n8n runs as its own id). The container
+// run is recorded, not executed, so this works wherever bash, tar and sha256sum do (Windows included).
+test("restore hands files to 1000:1000 by default, to MC_RESTORE_OWNER when given, and refuses a malformed owner", () => {
+  const s = sandbox();
+  const src = join(s.root, "src");
+  mkdirSync(src);
+  writeFileSync(join(src, "database.sqlite"), "x");
+  const dest = join(s.root, "bk");
+  mkdirSync(dest);
+  const made = spawnSync("bash", ["-c", 'cd "$1" && tar czf ../bk/b.tgz . && cd ../bk && sha256sum b.tgz > b.tgz.sha256', "_", src], { encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+  const tgz = join(dest, "b.tgz");
+  let n = 0;
+  const runs = (extra) => {
+    n += 1;
+    const log = join(s.root, `runs-${n}.log`);
+    const r = s.sh("volume-restore.sh", [tgz, `restored-${n}`], { FAKE_RUN_LOG: log, ...extra });
+    return { r, cmds: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [] };
+  };
+  const plain = runs({});
+  assert.equal(plain.r.status, 0, plain.r.stderr);
+  assert.match(plain.cmds[0].at(-1), / && chown -R 1000:1000 \/data$/, "Mission Control's and Kuma's default is unchanged");
+  assert.match(plain.r.stdout, /files owned by 1000:1000/);
+  const own = runs({ MC_RESTORE_OWNER: "10050:10050" });
+  assert.equal(own.r.status, 0, own.r.stderr);
+  assert.match(own.cmds[0].at(-1), / && chown -R 10050:10050 \/data$/);
+  for (const bad of ["root", "10050", "10050:10050 /etc", "1;rm:1", "-1:0"]) {
+    const r = runs({ MC_RESTORE_OWNER: bad });
+    assert.notEqual(r.r.status, 0, bad);
+    assert.match(r.r.stderr, /MC_RESTORE_OWNER must be <uid>:<gid>/, bad);
+    assert.equal(r.cmds.length, 0, `nothing run for ${bad}`);
+  }
+  assert.deepEqual(readdirSync(join(s.store, "vol")).filter((v) => v.startsWith("restored-")).sort(), ["restored-1", "restored-2"], "volumes only for the two good runs");
 });
