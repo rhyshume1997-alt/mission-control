@@ -47,4 +47,4 @@ Ozo does not run a whole multi-step hand-off from one approval. That would need 
 
 ## For the release
 
-Adds one table, `ws_hops` (migration 0035). Migration 0034 is Qwen Ops on another branch, so check the numbering when the branches meet.
+Adds one table, `ws_hops` (migration 0036). Migrations 0034 (Qwen Ops) and 0035 (workforce audit) are on other branches, so check the numbering when the branches meet.

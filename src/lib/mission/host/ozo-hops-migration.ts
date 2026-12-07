@@ -4,7 +4,7 @@
  * starts exactly one ordinary delegated execution. Kept free of imports so db.ts can load it.
  */
 export const ozoHopsMigration = {
-  name: "0035_ozo_hops.sql",
+  name: "0036_ozo_hops.sql",
   sql: `
 create table ws_hops (
   id text primary key,

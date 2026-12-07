@@ -549,7 +549,7 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   // Sys incidents, baselines, inventory and briefings (0029). 0028 is taken on another branch; 0034 is Qwen Ops.
   sysMigration,
   rc3Migration,
-  // Ozo-led hops (0035). 0034 is Qwen Ops on another branch.
+  // Ozo-led hops (0036). 0034 is Qwen Ops and 0035 the workforce audit, both on other branches.
   ozoHopsMigration,
 ];
 
