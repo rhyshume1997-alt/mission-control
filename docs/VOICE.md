@@ -96,8 +96,7 @@ Nothing below executed the engine. The engine has not been run.
 no build attestation for the asset (the attestations API answered 404). The zip holds no DLLs. The exe imports only Windows system DLLs, and contains a Hugging Face client and `ws2_32`, so it can use the network: the isolation below denies it.
 
 **Defender.** `MpCmdRun.exe -Scan -ScanType 3 -File <folder> -DisableRemediation`, as a standard user (not an administrator), on the extracted release folder, the whole quarantine folder and the final isolated folder: "found no threats" each time.
-Signature version 1.463.646.0, updated 7 December 2026 00:04. **Caveat:** `Get-MpComputerStatus` reports `OnAccessProtectionEnabled` and `BehaviorMonitorEnabled` as False on this machine (tamper protection on). I did not change that, and it means
-Defender would not watch the run in real time; the on-demand scans are what was done.
+Signature version 1.463.646.0, updated 7 December 2026 00:04. **Caveat:** Microsoft Defender is in Passive Mode on this machine, because Norton 360 for Gamers is the registered primary antivirus (Windows Security Center shows it enabled and up to date; this was reported by the lead, who read it from SecurityCenter2). `Get-MpComputerStatus` therefore reports Defender's own on-access protection and behaviour monitoring as False, and tamper protection is on. I changed nothing. On-access protection was active through Norton, not Defender, during this work, and the on-demand Defender scans above still ran.
 
 **Licences, each checked separately (quotes from the sources):**
 - Engine (runtime), `ptts.exe`: "The code is **MIT OR Apache-2.0**, at your option" (`xn-ptts` README, License section); `LICENSE-MIT` and `LICENSE-APACHE` are in the release zip. "Model weights and voices are distributed separately and have their own terms."

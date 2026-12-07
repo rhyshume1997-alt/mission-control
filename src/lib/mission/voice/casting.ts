@@ -44,7 +44,7 @@ export function defaultSettings(): VoiceSettings {
  * The only words spoken for an event. They carry no task titles, names or content, so they are safe in kiosk mode.
  * A reply is the one event that carries text, and only for the operator's own surfaces.
  */
-export const fixedPhrases: Record<Exclude<VoiceEvent, "reply">, Record<CharacterId, string>> = {
+export const fixedPhrases: Record<Exclude<VoiceEvent, "reply" | "alert">, Record<CharacterId, string>> = {
   approval_needed: {
     ozo: "Ooh, good news! I need your approval, and I am very excited about it.",
     claude: "Before I continue, and I do have thoughts about the process, I need your approval.",

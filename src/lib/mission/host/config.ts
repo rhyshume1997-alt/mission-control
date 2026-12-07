@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createFixtureEngine } from "../voice/engine.ts";
 
 export type HostConfig = {
   dataDir: string;
@@ -97,6 +98,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
     voiceTtsUrl: env.MC_VOICE_TTS_URL?.trim() || undefined,
     voiceSttUrl: env.MC_VOICE_STT_URL?.trim() || undefined,
+    // For testing the screens without a speech engine only. The UI then says "FIXTURE engine: tones only, no speech". Never set in a deployment.
+    voiceEngine: env.MC_VOICE_FIXTURE === "1" ? createFixtureEngine() : undefined,
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
   };
 }
