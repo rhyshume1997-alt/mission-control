@@ -70,7 +70,7 @@ const sourceText: Record<SourceId, string> = {
   mc_audit: "Mission Control's audit log", worker_logs: "Desktop worker logs", credential_signals: "Refused credentials", agent_budgets: "Agent budgets",
   backups: "Backups", collectors: "Collectors",
 };
-type AskAnswer = { answer: string; model: string; cited: string[]; unknownIds: string[]; incidentsConsidered: number; at: number };
+type AskAnswer = { answer: string; model: string; cited: string[]; unknownIds: string[]; claimsAction: boolean; incidentsConsidered: number; at: number };
 const INCIDENT_HASH = /^#incident=(si-[a-f0-9]{12})$/;
 const evidenceValue = (v: unknown) => (v === null || v === undefined ? "not known" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
@@ -429,7 +429,7 @@ function AskSys({ select }: { select: (id: string) => void }) {
           placeholder="For example: what is still open on the desktop?" value={question} onChange={(e) => setQuestion(e.target.value)} />
         <Button type="submit" size="sm" disabled={asking || !question.trim()}>{asking ? "Asking" : "Ask"}</Button>
       </form>
-      {error && <p role="status" className="mt-2 text-sm text-bad">{error === "local model unavailable" ? "The local model is not reachable from this Mission Control, so Sys cannot answer. Nothing was sent anywhere else." : error === "no local qwen model" ? "No local Qwen model is installed, so Sys cannot answer." : `Sys could not answer: ${error}.`}</p>}
+      {error && <p role="status" className="mt-2 text-sm text-bad">{error === "local model unavailable" ? "The local model is not reachable from this Mission Control, so Sys cannot answer. Nothing was sent anywhere else." : error === "no local qwen model" ? "No local Qwen model is installed, so Sys cannot answer." : error === "model not local" ? "The chosen model is an alias of a remote model, so Sys refused to send anything to it." : `Sys could not answer: ${error}.`}</p>}
       {answer && (
         <div className="mt-2 rounded-md border border-border p-2 text-sm" aria-live="polite">
           <p className="whitespace-pre-wrap break-words">{answer.answer}</p>
@@ -439,7 +439,9 @@ function AskSys({ select }: { select: (id: string) => void }) {
             </p>
           )}
           {answer.unknownIds.length > 0 && <p className="mt-1 text-xs text-warn">Not in Sys's records, so ignore them: {answer.unknownIds.join(", ")}.</p>}
-          <p className="mt-1 text-xs text-muted">{answer.model} on this computer, from {answer.incidentsConsidered} stored incident{answer.incidentsConsidered === 1 ? "" : "s"}, {formatWhen(answer.at)}. The model can be wrong; the incidents are the record.</p>
+          {answer.claimsAction && <p className="mt-1 text-xs text-warn">This answer says something was done. It was not: Sys cannot act, and no incident, setting or system was changed.</p>}
+          <p className="mt-1 text-xs font-medium">Asking Sys changes nothing.</p>
+          <p className="mt-1 text-xs text-muted">{answer.model}, running locally, from {answer.incidentsConsidered} stored incident{answer.incidentsConsidered === 1 ? "" : "s"}, {formatWhen(answer.at)}. The model can be wrong; the incidents are the record.</p>
         </div>
       )}
     </Panel>

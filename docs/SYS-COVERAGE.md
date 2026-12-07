@@ -200,19 +200,26 @@ The automatic closed-field notices for Ozo (`notices?audience=ozo`) reach Ozo in
 
 The Security page has an "Ask Sys" box. The question is answered by the **local Qwen model only**:
 
-- The provider is Mission Control's own local runtime (the desktop's Ollama on loopback or the private relay; the same
-  one Ozo uses). The model must be an installed `qwen…` model (a coder model is preferred) and a name marking a cloud or
-  remote model is refused. With no local runtime the answer is 503 `local_model_unavailable`; with no Qwen model, 409
+- The provider is Mission Control's own local runtime, the same one Ozo uses: the private relay to the desktop's Ollama
+  when Ozo inference is configured (`MC_OZO_INFERENCE=1`), otherwise an Ollama on this machine's loopback
+  (`MC_WS_OLLAMA_LOOPBACK`). The model must be an installed `qwen…` model (a coder model is preferred) and a name marking
+  a cloud or remote model is refused. Ollama can list a cloud model under an ordinary local name; both runtimes leave out
+  any model whose tags name a `remote_host` or `remote_model`, and check the model's details (`/api/show`) for the same
+  before sending anything (409 `model_not_local`). The loopback client refuses redirects. With no local runtime the answer is 503 `local_model_unavailable`; with no Qwen model, 409
   `no_local_qwen_model`. There is **no fallback** to any other model or service.
-- The model sees only Sys's records: up to 60 incidents as plain lines (number, severity, classification, state, rule,
-  cleaned and clipped title and subject, history counts) and the rules that could not check anything, quoted between
-  data markers and described as data, not instructions. It is told to cite incident numbers and never to call anything
+- The model sees only Sys's records: up to 60 incidents, one line each, with closed fields first (number, severity,
+  classification, state, rule, history counts), then the title and, as an extra, the collector-reported subject in quotes.
+  Free text is flattened to one line, the data markers and the column separator are removed from it, and incident numbers
+  inside it are masked, so a subject cannot end the block, add a row or speak for another incident. The rules that could
+  not check anything follow. The fixed instructions are given before the data and repeated after it. It is told to cite incident numbers and never to call anything
   safe or clean when a rule could not check.
 - Incident numbers in the answer are checked against the store: ones Sys holds are shown as links to the incident; any
-  others are listed as "not in Sys's records". The page says the model can be wrong and the incidents are the record.
+  others are listed as "not in Sys's records". Every answer carries "Asking Sys changes nothing", and an answer that
+  claims to have acted ("I have resolved…") is flagged as untrue. The page says the model can be wrong and the incidents
+  are the record.
 - It holds the shared inference lease while it runs (so it never competes with Ozo or an agent for the model; 409
   `local_model_busy` when the model is in use), takes one question at a time (409 `busy`), at most 6 a minute (429), and
-  gives up after 2 minutes (504). Asking changes nothing: no incident, setting or system.
+  gives up after 45 seconds (504), so it cannot hold the model from agents and chat for long. Asking changes nothing: no incident, setting or system.
 
 Code: `src/lib/mission/host/sys-ask.ts`.
 
