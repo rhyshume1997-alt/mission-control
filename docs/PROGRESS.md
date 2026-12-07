@@ -19,6 +19,7 @@ Priorities set by the owner on 6 December 2026:
 
 | Item | Why only the owner | Status |
 |---|---|---|
+| Approve the voice engine's first run | Your decision on running a downloaded executable | Ready 7 Dec, 15:10. `C:\Users\rhysh\Projects\mc-voice-iso\bin\ptts.exe`, ptts 0.8.1 from gradium-ai/xn-ptts. SHA-256 `b7cb4095…561fc9`, re-checked by the lead. Defender scan clean (Norton 360 is the primary antivirus and was active; Defender is passive). Licences: runtime MIT or Apache-2.0, 31M model Apache-2.0 (the non-commercial 40M models are not used), voices Apache-2.0 at repository level. Runs inside an AppContainer with no network and capped memory and CPU. Permission to add yourself: `PowerShell(powershell -NoProfile -ExecutionPolicy RemoteSigned -File C:\Users\rhysh\Projects\mc-voices\deploy\voice\windows-isolated\run-ptts.ps1:*)`. Details in `docs/VOICE.md` on `claude/voices` (`e678379`) |
 | Encrypted production backup | Needs the owner's passphrase, typed on the Backups page (`/storage`) | Waiting |
 | Tablet check | Physical device | Waiting |
 | Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
