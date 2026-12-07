@@ -2,7 +2,7 @@
 // The real container runs are not exercised here; what is tested is the decision logic: which volume, refusals, verification, no overwrite.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,8 @@ const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const store = process.env.FAKE_STORE;
 const a = process.argv.slice(2);
+// On Windows (Git Bash) the folders are handed to Git's tar as /c/... paths, which it reads as local files.
+const posix = (p) => (process.platform === "win32" ? p.replace(/^([A-Za-z]):[\\\\/]/, (m, d) => "/" + d.toLowerCase() + "/").replace(/\\\\/g, "/") : p);
 const vol = (n) => store + "/vol/" + n;
 if (a[0] === "volume" && a[1] === "inspect") process.exit(fs.existsSync(vol(a[2])) ? 0 : 1);
 if (a[0] === "volume" && a[1] === "ls") { for (const n of fs.existsSync(store + "/vol") ? fs.readdirSync(store + "/vol") : []) console.log("  " + n); process.exit(0); }
@@ -22,7 +24,9 @@ if (a[0] === "ps") { const v = (a.find((x) => x.startsWith("volume=")) || "").sl
 if (a[0] === "run" && process.env.FAKE_RUN_LOG) { fs.appendFileSync(process.env.FAKE_RUN_LOG, JSON.stringify(a) + "\\n"); process.exit(0); }
 if (a[0] === "run") {
   const map = {}; let i = 1;
-  while (a[i] !== undefined && a[i].startsWith("-")) { if (a[i] === "-v") { const [src, dst] = a[i + 1].split(":"); map[dst] = src.startsWith("/") ? src : vol(src); i += 2; } else i++; }
+  // Git Bash turns "/c/x:/backup" into "C:\\x;C:\\Program Files\\Git\\backup"; undo that on Windows.
+  const mount = (spec) => { const s = spec.replace(/[:;]ro$/, ""); if (!s.includes(";")) return s.split(":"); const [src, dst] = s.split(";"); return [posix(src), "/" + dst.split("\\\\").pop()]; };
+  while (a[i] !== undefined && a[i].startsWith("-")) { if (a[i] === "-v") { const [src, dst] = mount(a[i + 1]); map[dst] = src.startsWith("/") ? src : posix(vol(src)); i += 2; } else i++; }
   i++; // image
   const sub = (s) => s.replace(/\\/(data|backup)\\b/g, (m) => map[m] || m).replace(/ && chown -R \\d+:\\d+ \\S+/, "");
   const cmd = a.slice(i).map(sub);
@@ -40,7 +44,8 @@ function sandbox() {
   chmodSync(join(bin, "docker"), 0o755);
   const store = join(root, "store");
   mkdirSync(join(store, "vol"), { recursive: true });
-  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_STORE: store, HOME: root };
+  // MSYS2_ARG_CONV_EXCL: Git Bash on Windows would otherwise rewrite "/data" and "/backup" before they reach the stand-in.
+  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_STORE: store, HOME: root, MSYS2_ARG_CONV_EXCL: "/data;/backup" };
   const volume = (name, files = {}) => { const d = join(store, "vol", name); mkdirSync(d, { recursive: true }); for (const [f, c] of Object.entries(files)) writeFileSync(join(d, f), c); return d; };
   const sh = (script, args, extra = {}) => spawnSync("bash", [join(repo, "deploy", script), ...args], { env: { ...env, ...extra }, encoding: "utf8" });
   return { root, store, volume, sh };
@@ -148,4 +153,63 @@ test("restore hands files to 1000:1000 by default, to MC_RESTORE_OWNER when give
     assert.equal(r.cmds.length, 0, `nothing run for ${bad}`);
   }
   assert.deepEqual(readdirSync(join(s.store, "vol")).filter((v) => v.startsWith("restored-")).sort(), ["restored-1", "restored-2"], "volumes only for the two good runs");
+});
+
+// Backups hold secrets (n8n's settings file carries its encryption key), so nothing they write is readable by others,
+// and as root the script refuses a folder another account could have made or swapped for a link. "Root" here is a
+// stand-in `id -u`; the owner root is a stand-in `stat -c %u`. Everything else is the real script.
+function asRoot(s, { rootOwned }) {
+  const bin = join(s.root, "bin");
+  writeFileSync(join(bin, "id"), '#!/usr/bin/env bash\nif [ "$1" = "-u" ] && [ "$FAKE_ROOT" = 1 ]; then echo 0; else exec /usr/bin/id "$@"; fi\n');
+  writeFileSync(join(bin, "stat"), '#!/usr/bin/env bash\nif [ "$1" = "-c" ] && [ "$2" = "%u" ] && [ "$FAKE_ROOT_OWNED" = 1 ]; then echo 0; else exec /usr/bin/stat "$@"; fi\n');
+  for (const f of ["id", "stat"]) chmodSync(join(bin, f), 0o755);
+  return { FAKE_ROOT: "1", FAKE_ROOT_OWNED: rootOwned ? "1" : "0" };
+}
+
+test("backup writes under umask 077, inside the container too, and as root refuses a folder root does not own", () => {
+  const s = sandbox();
+  s.volume("n8n_n8n-data", { config: "key-bearing" });
+  const log = join(s.root, "runs.log");
+  const dest = join(s.root, "logged");
+  s.sh("volume-backup.sh", [dest], { MC_DATA_VOLUME: "n8n_n8n-data", FAKE_RUN_LOG: log });
+  const run = JSON.parse(readFileSync(log, "utf8").trim().split("\n")[0]);
+  assert.deepEqual(run.slice(-5), ["sh", "-c", 'umask 077 && exec tar czf "$1" -C /data .', "sh", run.at(-1)]);
+  assert.match(run.at(-1), /^\/backup\/mission-data-n8n_n8n-data-\d{8}T\d{6}Z\.tgz\.partial$/);
+  assert.match(readFileSync(join(repo, "deploy/volume-backup.sh"), "utf8"), /\nset -euo pipefail\numask 077\n/);
+
+  // As root, into a folder root does not own (made by this test's user): refused before anything runs.
+  const theirs = join(s.root, "theirs");
+  mkdirSync(theirs);
+  const log2 = join(s.root, "runs2.log");
+  const refused = s.sh("volume-backup.sh", [theirs + "/"], { MC_DATA_VOLUME: "n8n_n8n-data", FAKE_RUN_LOG: log2, ...asRoot(s, { rootOwned: false }) });
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /theirs is owned by user \d+, not root/);
+  assert.equal(existsSync(log2), false, "no container ran");
+  assert.deepEqual(readdirSync(theirs), []);
+
+  // As root, into a folder root owns: a full backup, files private where the platform keeps modes.
+  const ours = join(s.root, "ours");
+  const ok = s.sh("volume-backup.sh", [ours], { MC_DATA_VOLUME: "n8n_n8n-data", ...asRoot(s, { rootOwned: true }) });
+  assert.equal(ok.status, 0, ok.stderr);
+  const tgz = backups(ours).find((f) => f.endsWith(".tgz"));
+  assert.ok(tgz && backups(ours).includes(`${tgz}.sha256`));
+  if (process.platform !== "win32") {
+    assert.equal(statSync(ours).mode & 0o777, 0o700);
+    for (const f of backups(ours)) assert.equal(statSync(join(ours, f)).mode & 0o777, 0o600, f);
+  }
+});
+
+test("backup as root refuses a backup folder that is a link", { skip: process.platform === "win32" && "Windows needs extra rights to make symbolic links" }, () => {
+  const s = sandbox();
+  s.volume("n8n_n8n-data", { config: "key-bearing" });
+  const real = join(s.root, "real");
+  mkdirSync(real);
+  const link = join(s.root, "link");
+  symlinkSync(real, link);
+  const log = join(s.root, "runs.log");
+  const r = s.sh("volume-backup.sh", [link], { MC_DATA_VOLUME: "n8n_n8n-data", FAKE_RUN_LOG: log, ...asRoot(s, { rootOwned: true }) });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /link is a link/);
+  assert.equal(existsSync(log), false, "no container ran");
+  assert.deepEqual(readdirSync(real), []);
 });

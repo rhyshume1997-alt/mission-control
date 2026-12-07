@@ -8,7 +8,12 @@
 # and only then given its final name. Nothing is deleted or modified.
 # companion-host.key and companion-revoked are left out on purpose: they bind companion credentials to this machine and
 # hold their revocations (docs/SECURITY.md, docs/BACKUP-AND-RESTORE.md).
+#
+# Every file and folder it makes is readable by its owner alone, the partial archive included (umask 077, inside the
+# container as well). Run as root (sudo), it refuses a backup directory that is a link or is not owned by root, so no
+# other account can pre-create the folder, or swap in a link, and read what lands there.
 set -euo pipefail
+umask 077
 die() { echo "volume-backup.sh: $*" >&2; exit 1; }
 VOLUME=${MC_DATA_VOLUME:-mission-control_mission-data}
 IMAGE=${MC_HELPER_IMAGE:-node:22.23.5-bookworm-slim}
@@ -20,13 +25,21 @@ $(docker volume ls --format '  {{.Name}}')"
 running=$(docker ps -q --filter "volume=$VOLUME")
 [[ -z $running ]] || die "a container is still using $VOLUME. Stop the service first: docker compose -p mission-control stop"
 
+while [[ $DEST == */ && $DEST != / ]]; do DEST=${DEST%/}; done
+if [[ $(id -u) -eq 0 ]]; then
+  [[ ! -L $DEST ]] || die "$DEST is a link; as root, back up only into a real folder owned by root (for example /var/backups/<service>)"
+fi
 mkdir -p "$DEST"
+if [[ $(id -u) -eq 0 ]]; then
+  owner=$(stat -c %u "$DEST") || die "could not read the owner of $DEST"
+  [[ $owner == 0 ]] || die "$DEST is owned by user $owner, not root; as root, back up only into a folder owned by root (for example /var/backups/<service>)"
+fi
 chmod 700 "$DEST"
 DEST=$(cd "$DEST" && pwd -P)
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 name="mission-data-${VOLUME}-${stamp}.tgz"
 echo "Backing up volume $VOLUME to $DEST/$name"
-docker run --rm -v "$VOLUME":/data:ro -v "$DEST":/backup "$IMAGE" tar czf "/backup/$name.partial" --exclude=./companion-host.key --exclude=./companion-revoked -C /data . || { rm -f "$DEST/$name.partial"; die "tar failed; nothing was kept"; }
+docker run --rm -v "$VOLUME":/data:ro -v "$DEST":/backup "$IMAGE" sh -c 'umask 077 && exec tar czf "$1" --exclude=./companion-host.key --exclude=./companion-revoked -C /data .' sh "/backup/$name.partial" || { rm -f "$DEST/$name.partial"; die "tar failed; nothing was kept"; }
 
 # Verify before publishing: gzip integrity, the archive lists, and it holds at least one file.
 gzip -t "$DEST/$name.partial" || { rm -f "$DEST/$name.partial"; die "the archive failed its integrity check; nothing was kept"; }

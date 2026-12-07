@@ -13,7 +13,8 @@
 #   on the Lenovo 1000 is the owner's login, and any program running as the same id could read n8n's key from
 #   /proc/<pid>/environ and its data through /proc/<pid>/root. install.sh refuses an id that is an account or group on
 #   the machine, and hands the data volume to it before n8n starts. Every capability dropped, no-new-privileges.
-#   No Docker socket, and nothing from the host is mounted: its data is one named volume.
+#   No Docker socket, and nothing from the host is mounted: its data is one named volume, and two small in-memory
+#   folders (tmpfs, below) hold what it writes outside that volume.
 # - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
 # - No telemetry, banners, version checks or template library: the settings under "environment" switch off every call
 #   n8n makes to its own servers by default. They are set here, not in the key file, so they are reviewed with this
@@ -45,6 +46,12 @@ services:
       # /home/node/.n8n, the volume below.
       HOME: /home/node
       N8N_USER_FOLDER: /home/node
+      # Files: the Read/Write Files from Disk nodes reach only /home/node/.n8n-files (in memory, below; emptied at
+      # every restart), never n8n's own data, settings or key. Execute Command and Local File Trigger are not loaded.
+      # These are n8n 3.4.5's defaults, written out so a changed default cannot loosen them unseen.
+      N8N_RESTRICT_FILE_ACCESS_TO: /home/node/.n8n-files
+      N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: "true"
+      NODES_EXCLUDE: '["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger"]'
       DB_TYPE: sqlite
       GENERIC_TIMEZONE: Europe/London
       TZ: Europe/London
@@ -64,6 +71,16 @@ services:
       N8N_COMMUNITY_PACKAGES_ENABLED: "false"
     volumes:
       - data:/home/node/.n8n
+    # In memory, owned by n8n's user alone (0700), emptied at every restart. /home/node itself belongs to the image's
+    # user 1000, so n8n's own id could not create these there:
+    # - .cache: at every start n8n writes its editor's pages and the node and credential lists to
+    #   /home/node/.cache/n8n/public, and stops if it cannot. About 30 MB of editor files plus the lists (about 10 MB
+    #   for 3.4's nodes as published, more once generated): 128 MB leaves over twice that.
+    # - .n8n-files: the one folder workflows may read and write files in (above). 64 MB.
+    # Memory used here counts against mem_limit: at most 192 MB of the 1 GB, in practice the 40-60 MB of .cache.
+    tmpfs:
+      - /home/node/.cache:rw,noexec,nosuid,nodev,uid=${HOMELAB_N8N_UID:-10050},gid=${HOMELAB_N8N_UID:-10050},mode=0700,size=128m
+      - /home/node/.n8n-files:rw,noexec,nosuid,nodev,uid=${HOMELAB_N8N_UID:-10050},gid=${HOMELAB_N8N_UID:-10050},mode=0700,size=64m
     healthcheck:
       # n8n's own liveness answer. Node is in the image for certain; wget and curl may not be.
       test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:5678/healthz',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
