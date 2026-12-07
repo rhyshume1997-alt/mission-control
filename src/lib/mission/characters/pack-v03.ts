@@ -40,6 +40,9 @@ const character = z.object({
   displayName: z.string(),
   status: z.string(),
   atlas: z.string().regex(/^[a-z]+\/atlas\.json$/),
+  /** The isometric office's own atlas: only the clips it plays, trimmed (scripts/character-rig/office-atlas.mjs). */
+  officeAtlas: z.string().regex(/^[a-z]+\/atlas-office\.json$/).optional(),
+  officeClips: z.array(z.string()).optional(),
   sourceSheet: z.string().regex(/^[a-z]+\/source-3x8\.png$/),
   rig: z.string().regex(/^scripts\/character-rig\/rigs\/[a-z]+\.json$/),
   frontArt: z.string(),

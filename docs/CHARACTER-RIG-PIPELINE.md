@@ -20,12 +20,25 @@ use the repository's own `src/lib/mission/characters/png.ts`.
 ```bash
 node scripts/character-rig/render.mjs [id ...] [--out <dir>]   # render atlases (all rigs by default)
 node scripts/character-rig/qc.mjs [id ...] [--dir <dir>]       # quality checks; exits 1 on any failure
+node scripts/character-rig/office-atlas.mjs [id ...]           # the office's trimmed atlases (run after render.mjs)
 node --test scripts/character-rig/rig.test.mjs                 # rig maths and atlas packing (npm run test:rig)
 node scripts/character-rig/sys-sources.mjs <decoded-sheet.png> # Sys's rig sources from his reference sheet
 ```
 
 A full render of all six takes about 30 s and well under 1 GB; batch renders still go through the shared heavy-step
 lock (`heavy.sh`) on the owner's desktop.
+
+## The office atlas (`office-atlas.mjs`)
+
+The full atlas holds every clip (runs, turns, blink, idle, sleep) in 256 x 256 cells, which the isometric office does not
+play but a browser still holds as a texture: about 450 MB more Chrome memory across the six. `office-atlas.mjs` reads each
+full atlas and writes `<id>/atlas-office.{json,png}` with only the clips the office can reach and each frame cut to its
+non-transparent pixels (PixiJS `trimmed`, `spriteSourceSize`, `sourceSize`, so the 256 x 256 frame, scale and ground
+anchor are unchanged). The clip list is not written by hand: `src/lib/mission/characters/office-clips.ts` finds it by
+running `nextMotion` over every input the office can give it, and `office-clips.test.ts` checks the manifest's
+`officeClips` against it, that the office frames are pixel-identical to the full atlas's once placed back in their frame,
+and that office-iso.tsx asks for no action outside that vocabulary. Add a new office action in both places. The Character
+lab keeps loading the full atlas.
 
 ## Files
 
@@ -153,7 +166,11 @@ Every frame of every clip, against the limits below. Results are in `docs/art/ch
   small squint rather than a clear blink.
 - Talk paints a dark jaw opening under the mouth line; at office size it reads as speech, close up it is visibly
   painted.
-- Sitting is the body lowered onto a chair the office draws; no chair is in the frames.
+- Sitting is the body lowered onto a chair the office draws; no chair is in the frames. The seated and typing clips are
+  the standing figure seen from behind, lowered by the rig's sit drop (8 to 16 px of 256) and not bent, so at a desk
+  these six look as if they stand at the chair. The office already uses sit, seated, type and stand-up at every desk and
+  places the figure where its hands reach the desk (`reachSeat`); the fault is in the art, which the rig cannot fix
+  without inventing a seated body. Real seated art would replace `sit_*`, `seated_*` and `type_*`.
 
 None of this replaces bespoke art. The 8 x 3 source sheets are in the agreed format, so drawn frames can replace any
 row later and pass through the existing `scripts/character-frames.mjs` pipeline.

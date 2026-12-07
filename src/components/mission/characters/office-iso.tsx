@@ -16,7 +16,7 @@ import {
 } from "@/lib/mission/characters/office-behaviour";
 import {
   DESK_TOP, PACK_REACH, chooseClip, clipMs, floorDeltaToScreen, nextHeading, nextMotion, rearFacing, standUpHold,
-  type ClipChoice, type Motion,
+  type ClipChoice, type Motion, type PackClip,
 } from "@/lib/mission/characters/pack-v02";
 import type { OfficePack } from "@/lib/mission/characters/office-pack";
 import { loadOfficePacks } from "./office-pack-loader";
@@ -650,6 +650,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
       // it cannot be loaded) that character is drawn from v0.1 as before.
       let pack: OfficePack | null = null;
       const packSheets = new Map<CharacterId, Spritesheet>();
+      const packClipSets = new Map<CharacterId, Record<string, PackClip>>();
       void (async () => {
         const loaded = await loadOfficePacks();
         if (destroyed) return;
@@ -657,9 +658,15 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         for (const id of characterIds) {
           const p = pack[id];
           if (!p?.drives) continue;
-          PIXI.Assets.load<Spritesheet>(p.atlasUrl)
-            .then((sheet) => { if (!destroyed) packSheets.set(id, sheet); })
-            .catch(() => { /* stays on v0.1 */ });
+          // The office's own trimmed atlas (only the clips it plays); if that cannot be loaded, the full atlas and all its
+          // clips; if that cannot either, the character stays on v0.1. The Character lab alone loads the full atlas otherwise.
+          const keep = (sheet: Spritesheet, clips: Record<string, PackClip>) => { if (!destroyed) { packSheets.set(id, sheet); packClipSets.set(id, clips); } };
+          PIXI.Assets.load<Spritesheet>(p.officeAtlasUrl)
+            .then((sheet) => keep(sheet, p.officeClips))
+            .catch(() => {
+              if (p.officeAtlasUrl === p.atlasUrl) return;
+              PIXI.Assets.load<Spritesheet>(p.atlasUrl).then((sheet) => keep(sheet, p.clips)).catch(() => { /* stays on v0.1 */ });
+            });
         }
       })();
 
@@ -697,7 +704,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const status = all.find((s) => s.id === agent.id);
           const actor = actorFor(agent.id);
           const packSheet = packSheets.get(agent.id);
-          const packClips = packSheet ? pack?.[agent.id]?.clips : undefined;
+          const packClips = packSheet ? packClipSets.get(agent.id) : undefined;
           const pose = isoPose(agent, status, { typingFrames: (typing[agent.id] ?? false) || !!packClips?.type_NE || !!packClips?.type_NW, checking: agent.id === "sys" && sysChecking, inspecting: agent.id === "sys" && sysInspecting });
           screenModes[agent.id] = deskScreen(status, agent.id === "sys" && (sysChecking || sysInspecting));
           const v = visualFor(agent, status);
@@ -819,7 +826,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const anchorY = seated ? 1 : packChoice ? PACK_ANCHOR_Y : ANCHOR_Y;
           if (sprite.anchor.y !== anchorY) { sprite.anchor.set(0.5, anchorY); dirty = true; }
           if (t) {
-            const k = h / (t.frame.height / crop);
+            const k = h / (t.orig.height / crop);
             const sx = actor.flip ? -k : k;
             if (sprite.scale.x !== sx || sprite.scale.y !== k) { sprite.scale.set(sx, k); dirty = true; }
           }
