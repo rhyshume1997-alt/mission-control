@@ -159,15 +159,23 @@ Not deployed and not run live; every test uses fixtures. See [AUDIT-2026-12-07.m
   "using" or "based on" waits for the part before it. Each part gets an author and a reviewer from another company,
   chosen only from tools an online worker has verified, with the completed runs behind each choice. Access is read-only
   or research, never development.
-- **Nothing runs until the owner approves the plan they saw** (its digest). Tools can be changed when approving; the
-  change is re-checked and audited. Each part is then an ordinary delegated execution with the usual gates, budgets,
-  repository list and stop, and reports back into the chat.
+- **Nothing runs until the owner approves the plan they saw** (its digest). The card shows, in full and scrollable,
+  exactly what each tool will receive: the author's prompt and the reviewer's (with a marker where the work will go), as
+  the agents host builds them. The digest covers that text, the tools, access, repository and order. Changing a part's
+  tools saves a new plan that needs its own approval; nothing starts on a change. Each part is then an ordinary
+  delegated execution with the usual gates, budgets, repository list and stop, and reports back into the chat. A part is
+  started exactly once: claiming it and creating its chain happen in one transaction.
 - **Parallel parts.** Independent parts run up to two at once, never above the agent's own setting ("Steps at once" on the
-  Agents page: one by default, the owner can allow two). Each part still reserves its own tokens against the hard budget,
-  and the desktop worker still waits for free memory. A part that follows another starts only if that one was accepted.
-  The global stop ends the plan; nothing starts again after a release.
-- **A waiting step says why**: no desktop worker online, the tool not available on the online worker, or the worker
-  running it has stopped calling in (the step then returns to the queue when its lease runs out and is retried once).
+  Agents page: one by default, the owner can allow two). Each part reserves its own tokens before it starts, and the
+  desktop worker still waits for free memory. Because a subscription tool cannot be stopped at a token count, a second
+  part at once starts only if the budget left covers both reservations with a 50% margin, and after any overrun nothing
+  new starts on that budget until the steps running then have settled. A part that follows another starts only if that
+  one was accepted. The global stop ends every plan in the same transaction that cancels the tasks (plans waiting for
+  approval are discarded); nothing starts again after a release.
+- **A waiting step says why**: the budget holding it, no desktop worker online, the tool not available on the online
+  worker or refused by it for now (its own admission rule: memory, GPU, job limit), the worker running it has stopped
+  calling in, or its lease on the step has run out while the worker still calls in (the step then returns to the queue and
+  is retried once).
 
 ## Security events: refused agent actions (for Sys)
 
