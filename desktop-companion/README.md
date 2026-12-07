@@ -1,6 +1,7 @@
 # Mission Control desktop companion (Windows)
 
-Mission Control's characters on the Windows desktop, outside the browser. They stand and walk on the top edge of the
+Mission Control's characters on the Windows desktop, outside the browser. **Ozo is always there and clickable**; the
+others (Claude, ChatGPT/Codex, Gemini, Grok, Qwen, Meta and Sys) appear **only while their real worker is active**. They stand and walk on the top edge of the
 taskbar and on the top edges of application windows, or float wherever you put them, and show what Mission Control says
 they are doing. It reads one read-only endpoint with its own viewer token. With a separate, optional interactive
 credential it can also hold Ozo chats and grant or refuse pending approvals, each after an explicit confirmation.
@@ -30,11 +31,21 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
 
 ## Using it
 
-- **Click-through by default.** The characters never take focus and clicks pass through them.
-- **Interact mode**: **Ctrl+Alt+Shift+M** (or tray → Interact). Click a character for its panel: its current activity
-  (a fixed phrase), genuine counts (running, waiting for approval, queued), a note on its art, and **Open in Mission
-  Control** (Ozo's goes to Approvals). **Drag** a character to move it. Press the shortcut again to go back to
-  click-through.
+- **Ozo is always on the desktop.** Click him: a small panel shows his state (ready, answering, paused, not connected),
+  how many approvals wait for you, and **Open Ozo**, which opens `<server>/assistant` in your default browser. With
+  approvals waiting it also offers **Open approvals**. The companion itself can never approve anything.
+- **The others appear only while Mission Control reports their worker as really active**: a running job, or one waiting
+  for you (for Sys, a genuinely open incident). With no live report (demo, refused, lost contact) nobody but Ozo is
+  shown, and nothing is ever animated as work that Mission Control did not report.
+  Click one for its **project, task title, status, latest update, recent output (plain text, capped), whether it is
+  waiting for you**, and **Open in Ozo**. If Mission Control has no update or output yet, the panel says so.
+- **When work finishes** (tray, or `finished` in the settings): `linger` (default) stays for `lingerSeconds` (30), then
+  goes; `disappear` goes at once; `office` goes back to the office, which here means hidden at once (the office page is
+  where Mission Control shows them). A lingering character's panel says "Finished" and labels what it shows as the last
+  thing received.
+- **Clickable without a mode.** Only a character's drawn pixels take the mouse (never focus); the transparent parts and
+  everything else on the desktop still receive it. Switch it off (tray, or `alwaysClickable: false`) to make them
+  click-through until **Interact mode** (**Ctrl+Alt+Shift+M**, or tray → Interact). **Drag** a character to move it.
 - **Hide shortcut**: **Ctrl+Alt+Shift+H** hides or shows everyone (tray double-click too). Both shortcuts are set in
   the settings; if another program already holds one, the tray item says "shortcut unavailable" and the menu still
   works.
@@ -43,15 +54,14 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
   stands and strolls there, and rides along when the window moves. When the window closes, is minimised or maximised,
   or another window covers that spot, it goes back to the floor below.
 - **Floating mode**: each character stays exactly where you drop it (kept whole on a monitor) and idles there.
-- **Focus**: Off, Only Ozo (who still appears only when approvals wait), or Hide everyone.
+- **Focus**: Off, Only Ozo (the others are hidden), or Hide everyone.
 - **Gaming**: automatic pausing for full-screen apps and games (on by default), and a manual "Gaming mode now" that
   hides everything until you switch it off.
 - **Per character**: show or hide, size (75 to 150%), "Put back in its usual spot".
 - **Start with Windows** (tray): one value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, for your user
   only, no administrator rights. It is never added twice: if another Run value or a shortcut in your Startup folder
   already starts the companion, nothing is added. If Task Manager's "Startup apps" has it switched off, it says so.
-- **Ozo appears only when approvals are waiting** (live mode). His panel links to Approvals. Without an interactive
-  credential the companion cannot approve anything.
+- Without an interactive credential the companion cannot approve anything.
 - **Ozo chat and approvals** (tray, or "Open Ozo chat and approvals" in a character's panel; needs an interactive
   credential, see below): a window with two tabs.
   - **Ozo**: your Ozo conversations (newest first, "More" for older ones), the selected one's history, a message box
@@ -114,7 +124,7 @@ themselves; tray → Reload settings picks up hand edits.
 | Key | Default | Meaning |
 |---|---|---|
 | `missionControlUrl` | `""` | Mission Control's address, e.g. `https://mission.example`: scheme, host and port only. HTTPS only (plain HTTP only for localhost) |
-| `characters` | all `true` | Per-character visibility. `ozo: true` means "appear when approvals wait" |
+| `characters` | all `true` | Per-character visibility. `false` hides that character even while it is active |
 | `sizes` | `{}` | Per-character size in percent (50 to 200) |
 | `positions` | `{}` | Where a character was put by hand (feet, physical pixels) |
 | `mode` | `"desktop"` | `"desktop"` or `"floating"` |
@@ -131,7 +141,10 @@ themselves; tray → Reload settings picks up hand edits.
 | `hideHotkey` | `"Ctrl+Alt+Shift+H"` | Same rules; refused if it is the interact shortcut |
 | `stillsMayGlide` | `false` | Let characters without walk frames move as an unchanged still |
 | `hideNotConnected` | `false` | Hide characters Mission Control reports as not connected |
-| `pollSeconds` | `5` | Polling interval while live (5 to 300) |
+| `pollSeconds` | `10` | Polling interval while live (5 to 300) |
+| `finished` | `"linger"` | `"linger"`, `"disappear"` or `"office"`: what a character does when its work ends |
+| `lingerSeconds` | `30` | How long `linger` lasts (5 to 600) |
+| `alwaysClickable` | `true` | Characters take the mouse on their drawn pixels without Interact mode |
 
 Files in that folder, and nowhere else: `config.json`, `token.dat`, `interactive.dat` (only if you store an interactive
 credential), `companion.log` (problems only, capped at
@@ -172,8 +185,10 @@ The companion never reads browser cookies, saved passwords or any other stored c
   `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications\MissionControlCompanion.exe`); the
   report says whether that was confirmed.
 - **Untrusted replies**: everything in a reply is mapped through closed lists (presence, state, place, one-shot
-  state) or read as a capped number. The server's free text (`reason`, task ids, partner) is never kept, shown,
-  logged or saved; the panel shows the companion's own fixed phrases.
+  state) or read as a capped number. The server's `reason`, task ids and partner are never kept, shown, logged or saved. The one exception is the click
+  panel's real task (`work`: title, project, the worker's latest line and recent lines): read as plain text with control,
+  direction-override and zero-width characters removed and capped (100, 40, 200 and 600 characters), held in memory
+  only, shown only in the panel, never logged, saved or put in the report.
 - **The interactive credential** is a second, separate secret under the same rules: its own file
   (`interactive.dat`), its own DPAPI entropy and blob header (neither store can be read as the other), bound to the
   origin it was given for, decrypted per request into bytes that are cleared, never through a proxy, never after a
@@ -215,6 +230,10 @@ The companion never reads browser cookies, saved passwords or any other stored c
   interactive client in `Interactive.cs`: credential shape, untrusted text, route parsing, the companion transport and
   stream reader, and the approval and chat state machines).
   `src/App/` is the Windows part.
+
+Enrolment without the dialog: `MissionControlCompanion.exe --store-token https://host` with the read-only token on standard
+input does what Tray → Connect does (same checks, same DPAPI store, address saved to the settings) and prints nothing; exit
+code 0 is stored, 10 address refused, 11 not a token, 12 could not be stored.
 
 Test-only switches: `--demo`, `--exit-after <s>`, `--hide-after <s>`, `--report <file>`, `--config <file>`,
 `--art <folder>`, `--data <folder>` (use a scratch folder instead of `%LOCALAPPDATA%\MissionControlCompanion`),
