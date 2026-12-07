@@ -166,6 +166,29 @@ Phonon 31M English: GitHub organisation `gradium-ai` (site gradium.ai, repo `xn-
 
 The eight cast voice files, the full list and the casting table are in the voice plan. Moonshine small streaming English (`quantized_26_11_07`, nine files, 224,388,014 bytes) matched the published MD5 for every file; SHA-256 values were recorded locally.
 
+## Tested (desktop, real engine), 7 December 2026, 15:29 to 15:33 UTC
+
+Run by the lead under the heavy lock with the hardened launcher at commit 7182149 (Phonon `ptts 0.8.1`, 31M English q8, CPU only). **Tested (desktop). Not Deployed.** The launcher is not to be run again; its permission was removed and `-Mode cleanup` was run (grants removed, `DeleteAppContainerProfile` returned 0).
+- `-Mode version`: `ptts 0.8.1`, exit 0, no network samples, 3.2 MB peak.
+- `-Mode bench`, the same 5-second neutral line for each character, 4 threads, 25 percent CPU cap, one process at a time, exit 0 and no network offences for all eight, peak memory about 245 MB each. RTF is wall seconds divided by audio seconds (lower is faster); each run includes loading the model. One machine, one run each, so treat the figures as indicative:
+
+| Character | Audio s | Wall s | RTF | CPU s | Peak MB |
+|---|---|---|---|---|---|
+| chatgpt | 5.28 | 1.225 | 0.232 | 1.719 | 247 |
+| claude | 5.20 | 0.641 | 0.123 | 1.609 | 243.5 |
+| gemini | 4.96 | 0.673 | 0.136 | 1.750 | 244.7 |
+| grok | 5.04 | 0.673 | 0.134 | 1.719 | 241.2 |
+| meta | 5.04 | 0.715 | 0.142 | 1.891 | 242.6 |
+| ozo | 4.88 | 0.743 | 0.152 | 1.594 | 244.0 |
+| qwen | 5.28 | 0.803 | 0.152 | 1.984 | 245.0 |
+| sys | 5.04 | 1.068 | 0.212 | 2.172 | 243.0 |
+
+- Samples: `<id>.wav` (the bench line) and `<id>-finished.wav` (each character's `task_finished` phrase) for all eight, in `mc-voice-iso\out\`, 24 kHz mono. Sys's phrase: 3.52 s of audio in 0.53 s. The WAVs are not committed; their SHA-256 values are recorded in the scratchpad (`voice-verify\wav-sha256.txt`). **Nobody has yet listened to them.** Voice choice is still the owner's call.
+- Speech to text: the owner's existing whisper.cpp (`main.exe`, `ggml-medium.en`, CPU, 4 threads) on the eight samples resampled to 16 kHz: all eight transcripts matched the bench line word for word (only commas differed). Cost: about 1.0 s to load plus 9.4 s to encode a 5-second clip, so medium.en on CPU is too slow for push to talk. Use base.en or small.en for interactive use (not measured here; the plan's base.en q5_1 stays the default and its latency on the Lenovo is still unmeasured).
+- The sandbox itself was checked independently by the lead with harmless programs (11 of 11: low integrity, no capability SIDs, HTTPS, DNS and loopback denied, the owner's profile unreadable, writes only in `out\`, child process refused, timeout kills).
+- Animation from real speech: `scripts/voice-real-wav-check.mjs` feeds each real `-finished.wav` through the production envelope code, speaking bus and office adapter at 60 events a second. All eight open (peak 0.85 to 0.99), close in the gaps and end at 0. **A real finding:** the first run failed for the two quietest voices (ChatGPT and Qwen peaked at 0.27 and 0.28), because Phonon speaks quietly and the envelope was absolute. `envelopeOf` now scales each line so its 95th percentile maps to about 0.85 (volume is a separate playback gain); unit-tested.
+- Not run with the real engine behind the host: the live speak-then-transcribe path through `POST /api/v1/voice/speak` and `/transcribe`. The Windows build is a one-WAV-per-call command, so the loopback server path (the Lenovo's) was not exercised.
+
 ## Tests run (desktop, 7 December 2026, commit 984cd9f)
 
 - `node --test src/lib/mission/voice/*.test.ts src/lib/mission/host/voice-host.test.ts`: 19 tests, 19 pass (adapter contract against the fixture engine and a loopback fixture HTTP server, queue and cache limits, transcription size, format and duration caps, zeroed buffers, no file written, route permissions and same-origin writes, kiosk refusals, genuine-event verifier on reduced tables with the real column names).
