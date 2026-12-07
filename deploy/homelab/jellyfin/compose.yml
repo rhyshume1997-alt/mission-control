@@ -1,0 +1,60 @@
+# Jellyfin: the homelab's media server. Prepared by Mission Control's agents, not yet run. The owner installs it (needs
+# sudo) with install.sh beside this file, which also adds compose.intel-gpu.yml when the Lenovo's Intel GPU is present.
+#
+#   sudo JELLYFIN_MEDIA_DIR=/srv/media deploy/homelab/jellyfin/install.sh
+#
+# Private by design:
+# - Its own Docker network (jellyfin_jellyfin), not host networking: it shares nothing with Mission Control or Kuma.
+#   It may reach the internet for film and series details; nothing can reach it except through the one port below.
+# - That port is bound to 127.0.0.1 only: nothing on the LAN or the internet can reach it. Publish it to the tailnet
+#   with Tailscale Serve (install.sh --serve; never Funnel, no router port forwarding).
+# - Runs as user 1000:1000, not root, with every capability dropped and no-new-privileges. No Docker socket.
+# - Media is mounted read-only: Jellyfin can never change, move or delete a file in your library.
+# - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
+name: jellyfin
+services:
+  jellyfin:
+    image: jellyfin/jellyfin:12.4.20261026-211555@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771
+    # 1000:1000 matches deploy/volume-restore.sh, which hands a restored volume to 1000:1000, and is usually the
+    # owner's own account on Ubuntu, so the media folder only needs to be readable by that account.
+    user: "1000:1000"
+    networks:
+      - jellyfin
+    ports:
+      - "127.0.0.1:8096:8096"
+    environment:
+      TZ: Europe/London
+    volumes:
+      - config:/config
+      - cache:/cache
+      - type: bind
+        source: ${JELLYFIN_MEDIA_DIR:?set JELLYFIN_MEDIA_DIR to your media folder, or use install.sh}
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false # a mistyped folder is an error, never a new empty folder created as root
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    cpus: 2.0
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  jellyfin:
+    name: jellyfin_jellyfin
+    enable_ipv6: false
+volumes:
+  config:
+    # Settings, users, watch history and the library database. Fixed name; install.sh sets JELLYFIN_CONFIG_VOLUME only
+    # to move Jellyfin onto a restored copy (README.md, "Restore").
+    name: ${JELLYFIN_CONFIG_VOLUME:-jellyfin_jellyfin-config}
+  cache:
+    # Images, thumbnails and transcodes in progress. Rebuilt on its own if lost, so it is not backed up.
+    name: jellyfin_jellyfin-cache
