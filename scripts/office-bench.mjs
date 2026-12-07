@@ -66,6 +66,7 @@ try {
     const frames = [];
     const seen = {};
     const poses = {};
+    const art = {};
     const moved = {};
     const lastPos = {};
     const heapStart = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
@@ -79,6 +80,8 @@ try {
           const id = a.dataset.testid?.replace("office-actor-", "") ?? "?";
           seen[a.dataset.activity] = (seen[a.dataset.activity] ?? 0) + 1;
           if (a.dataset.pose) poses[a.dataset.pose] = (poses[a.dataset.pose] ?? 0) + 1;
+          // Which art drew each character (isometric office): the pack and version, or v0.1.
+          if (a.dataset.art) { const src = /^pack v[\d.]+/.exec(a.dataset.art)?.[0] ?? "v0.1"; const t = (art[id] ??= {}); t[src] = (t[src] ?? 0) + 1; }
           const pos = a.style.transform;
           if (lastPos[id] !== undefined && lastPos[id] !== pos) moved[id] = (moved[id] ?? 0) + 1;
           lastPos[id] = pos;
@@ -96,6 +99,7 @@ try {
       activityFrames: seen,
       ...(Object.keys(poses).length ? { poseFrames: poses } : {}),
       framesWithMovementPerCharacter: moved,
+      ...(Object.keys(art).length ? { artFramesPerCharacter: art } : {}),
       heapStartMB: heapStart,
       heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
       domNodes: document.getElementsByTagName("*").length,
