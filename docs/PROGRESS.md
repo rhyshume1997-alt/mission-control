@@ -99,7 +99,7 @@ Owner's directive 7 Dec ~11:55 UTC: maximum throughput, no fixed limit on worker
 | 4 | n8n demo workflow (website enquiries, synthetic data) | Claude (Sonnet) | `claude/n8n-demo-workflow` `9d1630a` | n8n installed | Implemented and reviewed: Codex findings (1 high, 3 medium, lows) fixed; 22 of 22 tests (re-run by the lead). Left: import and run inside n8n 3.4.5; simultaneous submissions can still race (documented); optional intake token lives in the workflow |
 | 5 | AdGuard Home preparation (one test device; exit-node note) | Claude (Sonnet) | `claude/homelab-adguard` | – | In progress |
 | 6 | Windows desktop companion prototype | Claude (Opus) | `claude/desktop-companion` | – | In progress |
-| 7 | Tablet kiosk (reconnection, wake lock, dimming, rotation, device checklist) | Claude (Sonnet) | `claude/tablet-kiosk` | – | In progress |
+| 7 | Tablet kiosk (reconnection, wake lock, dimming, rotation, device checklist) | Claude (Sonnet) | `claude/tablet-kiosk` `f3b77cc` | – | Implemented: `/kiosk` with office, Sys monitoring, service tiles, approvals; 20 of 20 kiosk tests (re-run by the lead), mission suite 575 of 579 (4 known Windows-only); screenshots with labelled fixture data at 1280×800 and 800×1280; 22-row tablet checklist (`docs/TABLET-ACCEPTANCE.md`), all NOT RUN. Codex review running; production build not yet checked |
 | 8 | Roadmap audit: orchestration, memory, continuity, agent controls; then self-contained gaps | Claude (Opus) | `claude/workforce-audit` | – | In progress |
 | 9 | Homelab monitoring checks | Qwen Ops (read-only key) | – | – | Running on request |
 | 10 | Engineering review of finished branches | Codex (read-only) | – | Each branch finishing | Queued |
