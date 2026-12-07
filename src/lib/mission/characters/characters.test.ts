@@ -6,11 +6,11 @@ import { cast } from "./cast.ts";
 
 const served = () => parseManifest(JSON.parse(readFileSync(new URL("../../../../public/characters/v0.1/manifest.json", import.meta.url), "utf8")));
 
-it("validates the served character pack manifest: eight characters, 22 states, one duration per frame", () => {
+it("validates the served character pack manifest: eight characters, 23 states (sit added for the isometric office), one duration per frame", () => {
   const m = served();
   assert.equal(m.version, "0.1.0");
   assert.deepEqual(Object.keys(m.characters).sort(), [...characterIds].sort());
-  assert.equal(Object.keys(m.states).length, 22);
+  assert.equal(Object.keys(m.states).length, 23);
   for (const id of characterIds) {
     assert.equal(m.characters[id]!.idle.durationMs.length, m.characters[id]!.idle.frames);
     assert.ok(cast[id], `cast entry for ${id}`);

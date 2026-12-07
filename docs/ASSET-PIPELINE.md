@@ -1,0 +1,125 @@
+# Character asset pipeline
+
+How a reference sheet of drawn frames becomes runtime frame strips in the character pack, for the isometric office
+first (`/office?renderer=iso`). Added 7 December 2026. No new dependencies: PNG is read and written in plain Node
+(`node:zlib`), and the image work is plain arrays.
+
+## Command
+
+```bash
+node scripts/character-frames.mjs <spec.json> [--write] [--check <png>] [--preview <png>] [--manifest <json>] [--allow-problems]
+```
+
+- Without `--write`: processes every frame, checks it and prints a JSON report. Nothing in the pack changes.
+- `--write`: writes the strips to the spec's `outDir` and adds them to `public/characters/v0.1/manifest.json` (or
+  `--manifest`). The whole manifest is validated before anything is written. If any frame fails a check, nothing is
+  written unless `--allow-problems` is given.
+- `--check <png>`: a check sheet at half size: every frame on a chequerboard, then mirrored (as the office shows
+  west-facing headings) on the office floor colour, with the ground line in red.
+- `--preview <png>`: a small animated PNG (half size) playing every strip once as drawn and once mirrored.
+- Sheets in PNG are read directly. WebP or JPEG sheets are decoded in headless Chrome through Playwright, as Sys's
+  frames were (`BENCH_CHANNEL=chrome` uses the installed Chrome).
+
+Example, Ozo's first draft sheet:
+
+```bash
+node scripts/character-frames.mjs docs/art/ozo/ozo-frames-draft-1.json --write \
+  --check docs/evidence/ozo-frames-draft-1-check.png --preview docs/evidence/ozo-frames-draft-1-preview.png
+```
+
+Running it again with the same sheet and spec gives the same files, byte for byte.
+
+## Spec
+
+A small JSON file kept next to the sheet. Checked by `pipelineSpecSchema` in
+`src/lib/mission/characters/frame-pipeline.ts`; a mistake is reported in plain words before any image work.
+
+```json
+{
+  "character": "ozo",
+  "sheet": "docs/art/ozo/ozo-sprite-sheet-draft-1.png",
+  "outDir": "public/characters/v0.1/ozo",
+  "cell": [256, 256],
+  "ground": [128, 244],
+  "background": { "mode": "chroma", "colour": "#ff00ff", "threshold": [0.12, 0.85], "defringe": 2 },
+  "anchor": "head",
+  "scale": 1,
+  "minPiece": 40,
+  "kind": "draft 1, provisional: awaiting the owner's look",
+  "states": {
+    "walk": {
+      "loop": true,
+      "durationMs": 100,
+      "directions": {
+        "se": { "grid": { "x": 0, "y": 0, "width": 256, "height": 256, "count": 8 } },
+        "ne": { "grid": { "x": 0, "y": 256, "width": 256, "height": 256, "count": 8 } }
+      }
+    },
+    "sit": { "loop": false, "durationMs": [130, 130, 130, 160], "directions": { "ne": { "frames": [[0, 512, 256, 256], [256, 512, 256, 256], [512, 512, 256, 256], [768, 512, 256, 256]] } } }
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `character` | One of the eight character ids. |
+| `sheet` | The reference sheet, relative to the repository. Kept unchanged so the frames can be made again. |
+| `outDir` | Where strips go; must be inside `public/characters/<version>/`. Strips are named `<character>-<state>-<direction>.png`. |
+| `cell`, `ground` | The output cell and the ground point. Defaults: 256 × 256 and (128, 244), the pack's own values. |
+| `background` | `chroma` for a saturated key colour (magenta, green): transparency from how strongly a pixel shows the key's own channels, which keeps dark, blue and light parts of the figure. `threshold` is the share of the background's key strength below which a pixel is solid and above which it is background. `defringe` is how many pixels in from the edge the key's spill is removed. `distance` for a flat light or dark background (`colour` or `auto`, `tolerance`, `softness`, and `connected`: only remove background reachable from the frame's edge, as for Sys). `none` for sheets that are already transparent. |
+| `anchor` | What stays on the vertical line through the ground point: `head` (the top 35% of the figure, steady while legs swing; the default), `box` or `feet`. |
+| `scale` | One factor for every frame. 1 keeps the sheet's pixels; use it only when a sheet is drawn at another size than the still. |
+| `minPiece` | Separate pieces smaller than this many pixels are dropped as specks. |
+| `kind` | Written to each manifest entry; the Character lab shows it. Say whether the frames are provisional. |
+| `states.<state>` | `loop`, `durationMs` (one number for every frame, or one per frame) and `directions`. |
+| `directions` | Only `se` (south-east: three-quarter front, facing the viewer's right) and `ne` (north-east: three-quarter back, facing the viewer's right). South-west and north-west are these mirrored by the renderer, so they are never drawn or listed; the spec refuses them. Each is either a `grid` (`x`, `y`, `width`, `height`, `count`, optional `columns`, `gapX`, `gapY`) or a list of `frames` boxes `[x, y, width, height]`, in playing order. |
+
+## What it does to each frame
+
+The same method first used by hand for Sys (`scripts/convert-sys-frames.mjs`), made general:
+
+1. **Cut** the frame's box out of the sheet.
+2. **Remove the background** with soft edges. Each row's background colour is measured from that row's own left and
+   right edges, so a background that darkens towards the bottom is handled. Edge pixels are un-blended from the
+   background colour (no coloured halo); for chroma keys the key colour's spill is also taken out of the outer pixels.
+3. **Keep the figure**: the largest connected piece and any sizeable piece touching it (a loose scarf end); specks and
+   anything far away are dropped.
+4. **Align**: the lowest solid pixels (alpha 128 or more) go on the row just above the ground line, and the anchor
+   (normally the head's centre) on the ground point's vertical line. Offsets are whole pixels, so nothing is resampled
+   unless `scale` asks for it. The report lists each figure's source size, feet row and anchor, so drift in the
+   artwork can be judged by numbers.
+5. **Check** every output frame: the right size; not empty; nothing touching the cell's top or sides (cut off); no
+   solid pixel below the ground line; feet exactly on the ground line; anchor within a pixel of the ground point; and,
+   for a chroma key, no pixel still showing the key colour.
+
+Nothing is drawn or invented: the pipeline only cuts, cleans and aligns what the artwork contains.
+
+## In the manifest
+
+Strips go under `characters.<id>.states.<state>.directions.<se|ne>`, each with the usual animation fields (`frames`,
+`frameSize`, `durationMs`, `loop`, `sheet`, `kind`). A state may have its own animation as before, directional
+strips, or both; every strip of one state must share a frame size. The schema refuses `sw` and `nw`.
+
+- **Isometric office**: `resolveIsoVisual` picks the strip for the heading's direction (mirrored for west-facing
+  headings); if only the other direction exists it uses that (real frames, nearest view); otherwise exactly what the
+  flat office would show: the still or nearest key pose, and for walking a plain still marked "frames missing". Never
+  a bounced or rotated still. Reduced motion always shows the still.
+- **Flat office and the lab's cards**: unchanged for a state with directional strips only; they keep their fallback.
+- **Character lab**: each card says which isometric directions have frames ("south-east frames missing" and so on),
+  and the "Isometric frames" panel plays every directional strip, mirrored views included.
+
+## Tests
+
+`src/lib/mission/characters/frame-pipeline.test.ts` (in `npm test`) builds a clearly synthetic sheet in the test
+(flat shapes on a magenta background that darkens downwards, edges half blended, a stray speck, feet at different
+heights) and checks: PNG and animated PNG round trips; the spec's refusals; keying, de-fringing and un-blending;
+speck removal; ground and anchor alignment; determinism; the checks catching bad frames; merging into the real
+manifest; the fallbacks; and that Ozo's committed strips pass every frame check.
+
+## Adding the next character
+
+1. Put the sheet under `docs/art/<id>/` unchanged, with a README giving its source, date and SHA-256.
+2. Write `docs/art/<id>/<id>-frames-<draft>.json`.
+3. Run without `--write` and with `--check`; look at the check sheet and the report.
+4. Run with `--write`, then `npm test`, and look at it in the Character lab and `/office?renderer=iso`.
+5. Mark it provisional in `kind` until the owner has looked at it.
