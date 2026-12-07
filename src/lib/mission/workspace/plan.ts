@@ -127,14 +127,19 @@ export function planDigest(p: { steps: Pick<PlanStep, "objective" | "author" | "
 }
 
 /**
- * What one approved part binds: the agent and workspace it goes to, its tools and access, and the full text each step
- * receives. The reviewer's and the reviser's texts are their templates with marked slots for the data a run adds (the
- * work under review, the reviewer's findings, notes the owner adds while it runs). The host checks it again whenever it
- * hands a step of that part to a worker, so nothing reaches a tool that differs from what the owner approved.
+ * What one approved part binds: the agent, workspace, repository, base branch and access it gets, each tool and model, and
+ * the exact text each step sends. The author's text is in full; the reviewer's and the reviser's are their templates with
+ * marked slots for the only data a run adds (the work under review, the reviewer's findings). The host recomputes it at
+ * dispatch and whenever it hands a step to a worker, and compares each step's own text with the one rebuilt from the
+ * approved templates. A note or any edit after approval changes the text, so the step is refused.
  */
-export type ApprovedPart = { agentId: string; project: string; repo: string | null; profile: string; author: string; reviewer: string; briefs: { author: string; reviewer: string; revision: string } };
+export type ApprovedPart = {
+  agentId: string; project: string; repo: string | null; baseBranch: string | null; profile: string;
+  author: string; reviewer: string; authorModel: string | null; reviewerModel: string | null;
+  briefs: { author: string; reviewer: string; revision: string };
+};
 export function approvalDigest(a: ApprovedPart): string {
-  return createHash("sha256").update(JSON.stringify([a.agentId, a.project, a.repo, a.profile, a.author, a.reviewer, a.briefs.author, a.briefs.reviewer, a.briefs.revision])).digest("hex");
+  return createHash("sha256").update(JSON.stringify(["v2", a.agentId, a.project, a.repo, a.baseBranch, a.profile, a.author, a.authorModel, a.reviewer, a.reviewerModel, a.briefs.author, a.briefs.reviewer, a.briefs.revision])).digest("hex");
 }
 
 /** Steps that may start now: waiting, every earlier part they wait for accepted, within the parallel limit. */

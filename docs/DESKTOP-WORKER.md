@@ -31,7 +31,8 @@ The desktop worker lets Mission Control run agent jobs on the desktop PC. Missio
 | Git hooks off | Git config is set through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`:<br>• `core.hooksPath` points to an empty folder;<br>• `credential.helper` is cleared;<br>• `core.fsmonitor` is off;<br>• pushes to `origin` go to an invalid address.<br>`GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT=0` are also set. |
 | No bypass flags | The worker refuses to run any CLI with a permission-bypass flag, wherever the flag appears, including in the owner's own `prefixArgs`. Examples: `--dangerously-skip-permissions`, `bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--full-auto`, `danger-full-access`. |
 | No shell | Child processes are started directly, never through a shell. Prompts for Claude Code and Codex go in on standard input, not the command line. |
-| Process tree kill | On cancel, timeout, lease loss or shutdown, the whole tree is killed: `taskkill /T /F` on Windows, the process group elsewhere. |
+| Process tree kill | On cancel, timeout, lease loss or shutdown, the whole tree is killed: `taskkill /T /F` on Windows, the process group elsewhere. This also holds after the tool itself has exited while something it started still runs: the process group outlives its leader on Linux; on Windows the survivors are found by their parent's process ID (only those created after the tool started, and only if that ID has not been reused) and each tree is ended. |
+| Reservations | A step refused before any tool was launched (a closed gate or the stop at the start check, a lease that ran out before the check, a claim the worker never took up, a job that could not be prepared) releases its budget reservation. A step that was launched and then failed is charged its whole reservation, because what it used is unknown. |
 | Safe artefacts | Only files under the job's `out` folder are reported. Links are never followed. Unsafe names are skipped, including `..`, drive letters, hidden files and device names. Size and count limits apply. Only metadata is sent: path, size, SHA-256 and type. |
 | Project scope | Job folders live under `jobs/<project>/<task>`, and every path is checked to stay inside the worker folder. A job can only name a repository id the owner approved in `worker.json` **for that project**, never a path. |
 | Tailnet only | The worker refuses any Mission Control address that is not HTTPS on a `.ts.net` name or a `100.64.0.0/10` address. Plain HTTP is allowed only on loopback, which the tests use. Ollama must be on 127.0.0.1. |
@@ -164,7 +165,14 @@ Unregister-ScheduledTask -TaskName 'Mission Control Worker' -Confirm:$false
 | `POST /api/v1/workers/jobs/complete` | `{leaseId, leaseToken, output, usage, artefacts}`. 409 `not_started` as for checkpoints |
 | `POST /api/v1/workers/jobs/fail` | `{leaseId, leaseToken, reason, retryable}` |
 
-Bodies are capped at 512 KB, and each worker is limited to 240 requests a minute.
+Bodies are capped at 512 KB. Each worker has separate allowances, so no kind of traffic can crowd out another: 240
+requests a minute for logs, claims, checkpoints and results, 60 heartbeats and 120 start checks. Any refused request
+(429) names the worker's jobs that were cancelled or stopped, under a fourth allowance of 60 a minute that nothing else
+uses, and the worker stops those jobs at once. So no amount of logging, heartbeats or start checks can delay a cancel;
+the cancel itself is recorded on the task when the owner makes it, whatever the worker is doing. The worker spaces log batches a second apart, waits 30 seconds when told it is sending too much, and
+keeps a run of blank lines as one (every line counts towards the job's log limit). If the check just after launch gets
+no clear answer (a 429, a server error, no reply), it is asked again with a short back-off; if the start cannot be
+confirmed within one heartbeat interval, the tool is stopped.
 
 **Owner routes.** These use the operator session. Preview sessions can read but not change anything.
 

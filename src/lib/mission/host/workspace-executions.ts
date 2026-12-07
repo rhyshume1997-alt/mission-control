@@ -296,6 +296,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         if (code === "no_agent_step_left") throw new ExecutionRefused("No agent step is left in this chain, so nobody would read the note. Stop it and start again with a new brief instead.");
         if (code === "brief_full") throw new ExecutionRefused("The brief is full. Stop it and start again with a shorter brief.");
         if (code === "chain_not_running") throw new ExecutionRefused("This chain is no longer running.");
+        if (code === "approved_plan_part") throw new ExecutionRefused("This is part of a plan you approved, and it runs exactly as approved: a note would change what the tools receive. Stop the plan and propose it again with the change instead.");
         throw err;
       }
     },

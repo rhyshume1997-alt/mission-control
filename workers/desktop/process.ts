@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 
 /**
@@ -28,13 +28,40 @@ export type RunOptions = {
 };
 export type RunResult = { code: number | null; stdout: string; stderr: string; killed: "timeout" | "aborted" | "output_limit" | null; pid: number | undefined };
 
-export function killTree(child: ChildProcess): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+const systemRoot = () => process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows";
+
+/**
+ * Windows: processes still running that the exited tool started. Windows does not re-parent them, so they keep the tool's
+ * process ID as their parent. Only those created after the tool was spawned count, and nothing is returned if that ID now
+ * belongs to a live process (it was reused, so its children are someone else's).
+ */
+function orphansOf(rootPid: number, spawnedAt: number, then: (pids: number[]) => void): void {
+  const powershell = join(systemRoot(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  const script = `if (Get-CimInstance Win32_Process -Filter "ProcessId=${rootPid}") { exit 0 }; ` +
+    `Get-CimInstance Win32_Process -Filter "ParentProcessId=${rootPid}" | ForEach-Object { "$($_.ProcessId) $([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())" }`;
+  // Asynchronous: the query takes a few seconds, and the worker's heartbeat must not wait for it.
+  execFile(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 15_000 }, (_error, stdout) => {
+    then(String(stdout ?? "").split(/\r?\n/).map((l) => l.trim().split(" ").map(Number))
+      .filter(([pid, created]) => Number.isSafeInteger(pid) && pid! > 0 && Number.isFinite(created) && created! >= spawnedAt - 1000)
+      .map(([pid]) => pid!));
+  });
+}
+
+/**
+ * Kills the tool and everything it started, also after the tool itself has exited while something it started (holding
+ * its output open, for example) still runs: on POSIX the process group outlives its leader; on Windows the survivors are
+ * found by their parent ID (see `orphansOf`) when the spawn time is known.
+ */
+export function killTree(child: ChildProcess, spawnedAt?: number): void {
+  if (child.pid === undefined) return;
+  const exited = child.exitCode !== null || child.signalCode !== null;
   if (process.platform === "win32") {
-    const taskkill = join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? "C:\\Windows", "System32", "taskkill.exe");
-    spawnSync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
+    const taskkill = join(systemRoot(), "System32", "taskkill.exe");
+    const end = (pid: number) => spawnSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
+    if (!exited) end(child.pid);
+    else if (spawnedAt !== undefined) orphansOf(child.pid, spawnedAt, (pids) => pids.forEach(end));
   } else {
-    try { process.kill(-child.pid, "SIGKILL"); } catch { try { child.kill("SIGKILL"); } catch { /* already gone */ } }
+    try { process.kill(-child.pid, "SIGKILL"); } catch { if (!exited) { try { child.kill("SIGKILL"); } catch { /* already gone */ } } }
   }
 }
 
@@ -53,6 +80,7 @@ export function runProcess(options: RunOptions): Promise<RunResult> {
     if (options.signal?.aborted) { reject(new NotLaunched("aborted")); return; }
     if (options.notAfter !== undefined && Date.now() > options.notAfter) { reject(new NotLaunched("lease_expired")); return; }
     let child: ChildProcess;
+    const spawnedAt = Date.now();
     try {
       child = spawn(options.command, options.args, {
         cwd: options.cwd, env: options.env, shell: false, windowsHide: true,
@@ -72,7 +100,7 @@ export function runProcess(options: RunOptions): Promise<RunResult> {
     const stop = (why: NonNullable<RunResult["killed"]>) => {
       if (killed) return;
       killed = why;
-      killTree(child);
+      killTree(child, spawnedAt);
     };
     const feed = (stream: "stdout" | "stderr", chunk: Buffer) => {
       const text = chunk.toString("utf8");
