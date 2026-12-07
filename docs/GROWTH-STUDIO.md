@@ -60,7 +60,9 @@ An audit must not reach a private address through a redirect or through DNS. Fou
 3. **After the run** the final address is checked: it must be http or https, on the same host as the one checked, and that host must
    still resolve publicly. Otherwise the result is thrown away and the audit fails with the reason. This catches DNS rebinding (a name that
    answered publicly for the check and privately afterwards).
-4. The child process has a trimmed environment, so even a mistaken request has no credential to leak.
+4. Chrome also runs with `--no-proxy-server`, `--proxy-bypass-list=*` and `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`, so neither a proxy nor WebRTC is a way round the rule. A test serves a hostile page that requests `127.0.0.1`, `169.254.169.254` and a `100.x` address as images, scripts, frames, stylesheets, fetches, a beacon and a form, and shows a local server sees nothing (with a control that shows it would without the rule).
+5. IPv6 is parsed to 16 bytes. Mapped (including `::ffff:7f00:1`), compatible, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`) and 6to4 (`2002::/16`) forms are judged by the IPv4 address they carry; `fec0::/10` and `2001::/23` are refused outright; anything malformed is refused.
+6. The child process has a trimmed environment, so even a mistaken request has no credential to leak.
 
 Tests: stand-in tests for each rule, and one that starts a real Chrome against local servers (a hostile redirect to `127.0.0.1`, to
 `100.78.237.15`, and to another name) and shows the secret page is never reached, with a control that shows it is reachable without the rule.
@@ -84,7 +86,7 @@ strict content security policy. It says it is a draft that has not been sent. Th
 On the Research tab the owner picks prospects or competitors, types a short sector or business-name subject, and picks an agent registered
 from the matching template ("Website prospect researcher" or "Competitor research analyst"). Mission Control queues an ordinary agent task
 (`queueBrief`) with the agent's own route and budget, the same gates and global stop. The brief is fixed text (see `growth/research.ts`);
-only the subject is inserted, after refusing email addresses, phone numbers and links with sign-in details. No enquiry, client or site
+research queuing is refused (409) while the agents module is off, refusals for a closed gate or the global stop are written to the audit log like the Agents page's own, and each owner may queue at most ten requests an hour (429 after that); only the subject is inserted, after refusing email addresses, phone numbers and links with sign-in details. No enquiry, client or site
 data is in it. The brief says it is synthetic, public business-level information only, no private individuals, sources dated, uncertainty
 stated. Output appears on the tab labelled agent-written, unchecked, and as a fixture run when the route is the fixture provider.
 

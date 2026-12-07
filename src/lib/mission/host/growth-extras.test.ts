@@ -154,3 +154,35 @@ it("research briefs are fixed text, refuse contact details, and queue ordinary a
     assert.equal((await s.call("growth/w/rdh/research", "POST", { ...body, agentId: "bd-one" })).status, 409, "global stop");
   } finally { s.done(); }
 });
+
+it("research queuing respects the agents module switch, audits its refusals and is limited to ten an hour", async () => {
+  const s = await setup();
+  try {
+    await s.call("agents/gates", "PUT", { register: true, schedule: false, execute: false });
+    await s.call("agents/agents", "POST", { id: "bd-one", templateId: "website-prospect-researcher", name: "BD one" });
+    await s.call("agents/budgets", "PUT", { id: "agent-bd-one", dimension: "tokens", limit: 100_000_000 });
+    const body = { kind: "prospect", subject: "independent bakeries in a synthetic town", agentId: "bd-one" };
+    const refusals = () => s.host.db.prepare("select action, detail from audit_log where action like 'Agent action refused%'").all().map((r) => `${r.action} | ${r.detail}`);
+    // Gate closed: refused and audited.
+    assert.equal((await s.call("growth/w/rdh/research", "POST", body)).status, 403);
+    assert.ok(refusals().some((r) => r.startsWith("Agent action refused (gate closed)") && r.includes("growth research")));
+    await s.call("agents/gates", "PUT", { register: true, schedule: true, execute: false });
+    // Global stop: refused and audited.
+    await s.call("agents/stop", "PUT", { engaged: true });
+    assert.equal((await s.call("growth/w/rdh/research", "POST", body)).status, 409);
+    assert.ok(refusals().some((r) => r.startsWith("Agent action refused (global stop)")));
+    await s.call("agents/stop", "PUT", { engaged: false });
+    // Agents module off: refused before anything is queued, and the options show nothing.
+    assert.equal((await s.call("platform/modules/agents", "PUT", { enabled: false, viewerRead: false })).status, 200);
+    const off = await s.call("growth/w/rdh/research", "POST", body);
+    assert.equal(off.status, 409);
+    assert.equal((await s.j(off)).error, "agents_module_off");
+    assert.equal((await s.j(await s.call("growth/w/rdh/research"))).options.agents.length, 0);
+    assert.equal((await s.call("platform/modules/agents", "PUT", { enabled: true, viewerRead: false })).status, 200);
+    // Ten an hour, across businesses; the eleventh is refused and the window then moves on.
+    for (let i = 0; i < 10; i++) assert.equal((await s.call(`growth/w/${i % 2 ? "rdh" : "marpet"}/research`, "POST", body)).status, 201, `request ${i + 1}`);
+    assert.equal((await s.call("growth/w/rdh/research", "POST", body)).status, 429);
+    s.clock.t += 3_600_001;
+    assert.equal((await s.call("growth/w/rdh/research", "POST", body)).status, 201);
+  } finally { s.done(); }
+});

@@ -37,7 +37,7 @@ const credentialInput = z.strictObject({ kind: z.enum(["enquiry_intake", "audit_
  *   A session cookie does nothing on those paths and a credential does nothing on the owner routes.
  * Nothing in this module can contact an external service, and nothing here reaches a model.
  */
-export function createGrowth(db: DatabaseSync, options: { clock?: () => number; monitoring?: () => SysMonitoringView; agents?: () => ReturnType<typeof createAgents> } = {}) {
+export function createGrowth(db: DatabaseSync, options: { clock?: () => number; monitoring?: () => SysMonitoringView; agents?: () => ReturnType<typeof createAgents>; agentsEnabled?: () => boolean } = {}) {
   const store = createGrowthStore(db, options.clock ?? Date.now);
 
   const withUptime = <T extends { kumaMonitor: string }>(sites: T[]) => {
@@ -90,7 +90,7 @@ export function createGrowth(db: DatabaseSync, options: { clock?: () => number; 
         if (rest === "sites") return json({ sites: withUptime(store.sites(space)), uptimeSource: "Sys, from Uptime Kuma through the collector. Growth Studio never calls Kuma." });
         if (rest === "credentials") return json({ credentials: store.credentials(space) });
         if (rest === "research") {
-          const agents = options.agents?.();
+          const agents = options.agentsEnabled?.() === false ? undefined : options.agents?.();
           const opts = agents ? agents.briefOptions(Object.values(researchTemplate)) : { gateOpen: false, stopped: false, agents: [] };
           return json({
             research: store.research(space).map((r) => ({ ...r, task: agents?.briefStatus(r.taskId) ?? null })),
@@ -134,7 +134,8 @@ export function createGrowth(db: DatabaseSync, options: { clock?: () => number; 
         const subject = checkSubject(input.subject);
         if (!subject.ok) return json({ error: "invalid_subject", reason: subject.reason }, 400);
         const agents = options.agents?.();
-        if (!agents) return json({ error: "agents_unavailable" }, 409);
+        if (!agents || options.agentsEnabled?.() === false) return json({ error: "agents_module_off" }, 409);
+        if (!store.researchAllowed(user)) return json({ error: "rate_limited" }, 429);
         const agent = agents.briefOptions([researchTemplate[input.kind]]).agents.find((a) => a.id === input.agentId);
         if (!agent) return json({ error: "agent_not_suitable" }, 400);
         const brief = researchBrief(input.kind, subject.subject);

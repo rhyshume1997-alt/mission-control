@@ -17,6 +17,7 @@ export const growthLimits = {
   clientsPerWorkspace: 200,
   sitesPerWorkspace: 100,
   auditsKeptPerSite: 60,
+  researchPerHour: 10,
   queuedPerWorkspace: 5,
   credentialsPerWorkspace: 6,
   intakePerMinute: 60,
@@ -218,6 +219,11 @@ export function createGrowthStore(db: DatabaseSync, clock: () => number = Date.n
       db.prepare("delete from growth_research where workspace_id = ? and id in (select id from growth_research where workspace_id = ? order by requested_at desc limit -1 offset 50)").run(ws, ws);
       writeAudit(db, user.email, "Growth research queued", `${ws} ${id} ${taskId}`);
       return { id, kind, subject, taskId };
+    },
+    /** At most ten research requests an hour for each owner, across every business. */
+    researchAllowed(user: SessionUser): boolean {
+      const since = clock() - 3_600_000;
+      return Number(db.prepare("select count(*) as n from growth_research where requested_by = ? and requested_at > ?").get(user.email, since)?.n) < growthLimits.researchPerHour;
     },
     research(ws: string) {
       needWorkspace(ws);

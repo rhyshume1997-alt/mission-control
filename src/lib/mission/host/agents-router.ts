@@ -999,8 +999,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * preferred route and budget, the same gates and the same global stop. It carries no workspace data, only the brief.
      */
     queueBrief(user: SessionUser, input: { agentId: string; title: string; input: string }): { taskId: string } {
-      if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
-      if (store.stopped()) throw new AgentsError(409, "global_stop");
+      if (!store.gates().schedule) { writeAudit(db, user.email, "Agent action refused (gate closed)", "growth research schedule"); throw new AgentsError(403, "gate_closed"); }
+      if (store.stopped()) { writeAudit(db, user.email, "Agent action refused (global stop)", "growth research"); throw new AgentsError(409, "global_stop"); }
       const { profile } = wf.profile(input.agentId);
       const route = profile.preferred ?? fixtureRoute;
       const tokens = profile.chatBudgetTokens;
