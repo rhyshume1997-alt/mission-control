@@ -22,6 +22,34 @@ OS/browser profiles and clear site data before sharing or retiring a device.
 The dashboard has a single trusted operator role and manual collector rotation.
 Keep credentials out of profile records.
 
+## Delegated work: cancelling and stopping
+
+Agent work runs on the desktop worker, which pulls jobs from Mission Control. A cancel, the global stop or a pause is
+recorded on the host at once. The worker learns of it in one of these ways:
+
+- **Before launch.** Immediately before it spawns a tool (after the checkout and any other preparation), the worker
+  asks `jobs/start`. The host checks, in one transaction, the worker's credential, the attempt, the cancel, the stop,
+  a pause, the parent plan and the lease. If any of these refuses, the job is not launched. If the host allows it, it
+  grants a lease and says for how long. The worker counts that time from when it **sent** the question, minus a
+  5-second margin. It checks again after the answer arrives, and the process launcher refuses to spawn once that time
+  has passed or the job has been stopped.
+- **Just after launch.** As soon as the tool is running, the worker asks `jobs/start` again. If the host now refuses,
+  the whole process tree is killed.
+- **While it runs.** Heartbeats every 15 seconds name the jobs to cancel and the leases that are lost. The process tree
+  is killed for either.
+- **Afterwards.** The host accepts no checkpoint or result for an attempt that was cancelled, stopped, superseded or
+  never allowed to start. Its log lines are kept as a record, and the answer tells the worker to stop. A late result
+  cannot mark a task done or move a review on.
+
+What remains: a stop committed while the host's "yes" to the first `jobs/start` is still on its way can let the tool
+start. It is then killed within one round trip (the check just after launch), or by the next heartbeat if that request
+fails: at most one round trip plus the 15-second heartbeat interval. Nothing it produces is accepted. A tool that acts
+in that window (for example a develop job editing its own worktree) can leave changes in that worktree; they are never
+published or merged.
+
+The host gives jobs only to workers that report the `start_check` capability, so an older worker gets nothing. The
+desktop worker must be upgraded together with the host (see [DESKTOP-WORKER.md](DESKTOP-WORKER.md)).
+
 ## Backup
 
 Download a snapshot from Settings as an operator or use the maintenance

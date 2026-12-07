@@ -14,7 +14,7 @@ The desktop worker lets Mission Control run agent jobs on the desktop PC. Missio
 
    Mission Control renews those leases, names any to cancel or that are lost, and can ask the worker to stop claiming (global stop).
 2. When this desktop has room, the worker works out which (executor, model) pairs it could start right now. It uses the same admission rules as the rest of Mission Control (see below) and sends the list with a claim. Mission Control hands back at most one approved job that matches. If nothing is admissible the worker sleeps until the next heartbeat. It never busy-loops.
-3. Immediately before it launches a tool, the worker asks Mission Control whether the job may still start (`jobs/start`). The answer is no if the owner cancelled it, the global stop or a pause is on, or the lease has run out, and then nothing is launched. This closes the gap where a claim reply was in transit while the owner stopped the work. The worker counts its lease from when it sent the claim, then from when it asked to start, never from when a reply arrived.
+3. Immediately before it launches a tool, the worker asks Mission Control whether the job may still start (`jobs/start`). The answer is no if the owner cancelled it, the global stop or a pause is on, or the lease has run out, and then nothing is launched. This closes the gap where a claim reply was in transit while the owner stopped the work. The worker counts its lease from when it sent the claim, then from when it asked to start, never from when a reply arrived, and keeps a 5-second margin. The process launcher itself refuses to spawn once that time has passed or the job has been stopped. As soon as the tool is running the worker asks again, and kills the process tree if the answer is now no. Mission Control accepts checkpoints and results only for a job whose start it allowed. The remaining window is described in [SECURITY.md](SECURITY.md).
 4. Each claimed job carries a lease that lasts 90 seconds and is renewed by heartbeats. The lease is also capped at the job's time limit plus one minute. Every log batch, checkpoint and result must present the lease.
 5. Mission Control refuses a lease that has expired, been revoked or been superseded by a later attempt (fencing). As soon as the worker sees a refusal it kills the job and publishes nothing more for it. A lost lease goes back to the queue as retryable. A job that runs past its time limit fails.
 
@@ -100,6 +100,19 @@ ChatGPT), in both directions, on Windows 11. Grok Build, the Antigravity CLI and
 folder under `%TEMP%` that account could not start in the job's worktree, so its commands ran in `C:\` and it could not
 see the repository (error 267). The worker warns at start-up if this is the case.
 
+## Upgrading together with Mission Control
+
+From RC3, Mission Control gives jobs only to a worker that performs the start
+check and says so when it claims (`capabilities: ["start_check"]`). An older worker keeps calling in but receives no
+work, and the Workers page says it is out of date. Upgrade the desktop worker in the same maintenance window as the host:
+
+1. Stop the desktop worker. Any job it was running goes back to the queue when its lease runs out (90 seconds).
+2. Upgrade and restart Mission Control (take the cold backup first, see [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md)).
+3. Update the worker's checkout to the same commit and start it again. It keeps its enrolment.
+
+A lease that was active during the upgrade is treated as already started (migration `0030_start_check_and_holds.sql`
+fills in its start time), so a job that was running when the host restarted can still report its result.
+
 ## Setting it up on the desktop
 
 Do these yourself, in this order:
@@ -143,12 +156,12 @@ Unregister-ScheduledTask -TaskName 'Mission Control Worker' -Confirm:$false
 | Route | Body |
 | --- | --- |
 | `POST /api/v1/workers/enrol` | `{token, name}` returns `{workerId, secret}` |
-| `POST /api/v1/workers/heartbeat` | `{resources, executors, running}` returns `{cancel, lost, renewed, pauseClaims}` |
-| `POST /api/v1/workers/claim` | `{resources, admissible}` returns `{job, retryAfterMs}` |
-| `POST /api/v1/workers/jobs/start` | `{leaseId, leaseToken}` returns `{ok, expiresAt}`, or 409 `cancelled`, `paused` or `lease_lost` |
+| `POST /api/v1/workers/heartbeat` | `{resources, executors, running}` returns `{cancel, lost, renewed, pauseClaims}`; each renewal carries `validForMs` |
+| `POST /api/v1/workers/claim` | `{resources, admissible, capabilities}` returns `{job, retryAfterMs}`. A worker that does not list `start_check` in `capabilities` gets no job |
+| `POST /api/v1/workers/jobs/start` | `{leaseId, leaseToken}` returns `{ok, expiresAt, validForMs}`, or 409 `cancelled`, `paused` or `lease_lost`. Called before launch and again just after; the second call is idempotent |
 | `POST /api/v1/workers/jobs/log` | `{leaseId, leaseToken, seq, lines}` |
-| `POST /api/v1/workers/jobs/checkpoint` | `{leaseId, leaseToken, payload}` (4 KB at most) |
-| `POST /api/v1/workers/jobs/complete` | `{leaseId, leaseToken, output, usage, artefacts}` |
+| `POST /api/v1/workers/jobs/checkpoint` | `{leaseId, leaseToken, payload}` (4 KB at most). 409 `not_started` if `jobs/start` never succeeded for this lease |
+| `POST /api/v1/workers/jobs/complete` | `{leaseId, leaseToken, output, usage, artefacts}`. 409 `not_started` as for checkpoints |
 | `POST /api/v1/workers/jobs/fail` | `{leaseId, leaseToken, reason, retryable}` |
 
 Bodies are capped at 512 KB, and each worker is limited to 240 requests a minute.

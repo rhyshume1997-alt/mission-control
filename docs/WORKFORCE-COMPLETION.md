@@ -10,15 +10,17 @@ output, token figures and tool reports are made up and labelled as such.
 
 ## Summary
 
-| Bullet | Before this work | After (a) and (b) on this branch |
+Status: (a) to (f) below are **planned, not yet built**. Nothing in the right-hand column exists on this branch yet.
+
+| Bullet | Now | Planned |
 |---|---|---|
-| Ozo planning and orchestration | Implemented: rule-based split of a written list, owner approves the plan | Also splits "X, then Y" prose; explicit "part N" references. Implemented |
-| Automatic agent selection | Implemented: fixed preference order plus completed-run counts | Declared capability, availability (online, verified, not refused for resources), budget fit, evidence. Deterministic score with its parts on the card. Implemented |
-| Manual agent choice | Implemented in the message box; plan changes only through the API | Per-part choice on the plan card, saved as a new plan to approve. Implemented |
+| Ozo planning and orchestration | Implemented: rule-based split of a written list, owner approves the plan | (a) Also split "X, then Y" prose; explicit "part N" references |
+| Automatic agent selection | Implemented: fixed preference order plus completed-run counts | (a) Declared capability, availability (online, verified, not refused for resources), budget fit, evidence. Deterministic score with its parts on the card |
+| Manual agent choice | Implemented in the message box; plan changes only through the API | (a) Per-part choice on the plan card, saved as a new plan to approve |
 | Parallel independent tasks | Implemented (up to 2, the agent's setting, conservative budget rule) | Unchanged |
-| Delegation and handovers | Delegation Deployed; no handover between parts | A part's accepted output becomes a shared artefact; the next part receives it by reference. Implemented |
+| Delegation and handovers | Delegation Deployed; no handover between parts | (b) A part's accepted output becomes a shared artefact; the next part receives it by reference |
 | Independent reviews and revisions | Deployed (different company, at most two revisions; plans use one) | (c), planned below |
-| Shared artefacts | Implemented for missions and chats | Plan parts write artefacts. Implemented |
+| Shared artefacts | Implemented for missions and chats | (b) Plan parts write artefacts |
 | Persistent conversations | Tested | Unchanged |
 | Conversations with every agent | Implemented (agent chats on the Agents page) | Unchanged |
 | Cross-conversation memory | Tested (local only by default, cloud per memory with approval) | (f), planned below |
@@ -26,9 +28,9 @@ output, token figures and tool reports are made up and labelled as such.
 | Live session visibility | Deployed (worker log, polled every 3 s) | (d), planned below |
 | Agent permissions | Deployed (profiles, tool lists, repositories, owner-started only) | Unchanged |
 | Intervention during execution | Tested (note to the next step; cancel) | (d), planned below |
-| Durable cancellation | Implemented (security follow-up: stop ends plans in its transaction; start check) | Unchanged |
+| Durable cancellation | Implemented (security follow-ups: stop ends plans in its transaction; start check before and just after launch; one test per way a cancel can be missed) | Unchanged |
 | Failure recovery and reconnection | Implemented (leases, retry, sweep) | (e), planned below |
-| Efficient token reservations | Implemented on the release candidate (sized by task) | Used by selection for budget fit |
+| Efficient token reservations | Implemented on the release candidate (sized by task) | (a) Used by selection for budget fit |
 | Provider availability monitoring | `--version` probe only | (e), planned below |
 | Usage and spending safeguards | Deployed (reservation limits) and Implemented (parallel margin, overrun hold) | Unchanged |
 | All execution information genuine | Session ids and logs from the worker; tokens as the tool reports | Kept; see "Genuine or fixture" under each bullet |
@@ -44,7 +46,7 @@ output, token figures and tool reports are made up and labelled as such.
   delegated executions, tested with fixtures.
 - **Missing.** Only a written list was split. A sentence such as "research X, then write Y" stayed one part, and a part
   could only depend on the part just before it.
-- **Plan (a), done.** Prose joined by "then", "after that" or "and then" is split into parts that run in order. A part
+- **Plan (a).** Prose joined by "then", "after that" or "and then" is split into parts that run in order. A part
   that names "part N" (or "step N") waits for that part. The plan records why each dependency exists. It never invents
   sub-tasks: the parts are the owner's own words. Planning by Ozo's own model stays later (audit item 10).
 
@@ -54,8 +56,8 @@ output, token figures and tool reports are made up and labelled as such.
   parts at once on one tool.
 - **Missing.** No declared capability table, no budget check, and no resource refusal from the worker. The reasons were
   text only, with no score.
-- **Plan (a), done.**
-  - `src/lib/mission/workspace/selection.ts` declares each tool's capability for code, research and writing, plus a
+- **Plan (a).**
+  - A new `src/lib/mission/workspace/selection.ts` declares each tool's capability for code, research and writing, plus a
     review figure, from the live record in AI-WORKSPACE.md.
   - Every candidate pair (author, independent reviewer) gets a deterministic score with named parts: capability, evidence
     (completed runs here, capped), availability (refused now by the worker's own admission rule), a busy penalty for
@@ -70,7 +72,7 @@ output, token figures and tool reports are made up and labelled as such.
 - **Exists.** The message box hands a task to any author and reviewer (`POST /api/v1/workspace/executions`). For plans,
   `changes` on approve makes a new proposal (security follow-up).
 - **Missing.** No way on the plan card to change a part.
-- **Plan (a), done.** Each part on the card has author and reviewer choices. Saving them makes a new plan, marked
+- **Plan (a).** Each part on the card has author and reviewer choices. Saving them makes a new plan, marked
   "chosen by you" with the owner's reason in place of Ozo's score. The owner then approves that plan as shown.
 
 ### Parallel independent tasks
@@ -85,10 +87,10 @@ output, token figures and tool reports are made up and labelled as such.
 - **Exists.** Delegation `agents-router.ts` `delegate` (Deployed). Missions and chats save artefacts (`ws_artefacts`,
   `workspace-missions.ts` `artefacts`).
 - **Missing.** A later part got only its own brief: the owner had to copy part 1's result into part 2.
-- **Plan (b), done.**
+- **Plan (b).**
   - When a part ends accepted, its final work (the latest author or revision output) is saved once as a markdown artefact
-    in the chat. The artefact is linked to the part (`ws_plan_steps.output_artefact`, migration
-    `0030_plan_selection_handover.sql`).
+    in the chat. The artefact is linked to the part (`ws_plan_steps.output_artefact`, in a new migration with the next
+    free number; 0030 is taken by the RC3 safety work).
   - A part that waits for it receives it by reference: its brief carries the artefact's id and title, and its content
     quoted as data, not instructions.
   - The approved brief shows a marked slot for each handover, so the owner sees where the earlier output goes. The slot is
@@ -169,8 +171,8 @@ output, token figures and tool reports are made up and labelled as such.
 
 ### Agent permissions, durable cancellation, reservations, spending
 
-Implemented and tested in the audit and its security follow-up. No change planned. Selection now uses the reservation
-estimate so a plan does not pick a pair the budget cannot hold.
+Implemented and tested in the audit and its two security follow-ups. No change planned. Selection (a) will use the
+reservation estimate so a plan does not pick a pair the budget cannot hold.
 
 ## What is not done here
 
