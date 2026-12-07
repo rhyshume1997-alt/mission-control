@@ -48,8 +48,8 @@ for (const size of sizes) {
   await page.getByRole("tab", { name: "Office" }).focus();
   await page.keyboard.press("ArrowRight");
   await page.waitForTimeout(250);
-  check(`${size.name}: ArrowRight selects the next tab and moves focus`, (await page.evaluate(() => document.activeElement?.id)) === "kiosk-tab-monitoring" && (await page.getByRole("tab", { name: "Monitoring" }).getAttribute("aria-selected")) === "true");
-  check(`${size.name}: the tabpanel is labelled by the selected tab`, (await page.getByRole("tabpanel").getAttribute("aria-labelledby")) === "kiosk-tab-monitoring");
+  check(`${size.name}: ArrowRight selects the next tab and moves focus`, (await page.evaluate(() => document.activeElement?.id)) === "kiosk-tab-work" && (await page.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")) === "true");
+  check(`${size.name}: the tabpanel is labelled by the selected tab`, (await page.getByRole("tabpanel").getAttribute("aria-labelledby")) === "kiosk-tab-work");
   // Profile sheet and Settings dialog: measured and keyboard-checked.
   await page.getByRole("tab", { name: "Office" }).click();
   await page.locator("ul[aria-label='Who is doing what'] button").first().click();
@@ -164,7 +164,7 @@ for (const size of sizes) {
   await page.goto(`${base}/kiosk`, { waitUntil: "domcontentloaded" });
   await waitText(page, "kiosk-connection", /Connected/);
   await waitText(page, "kiosk-monitoring", /All online/);
-  check("healthy: Connected, All online, approvals 1", (await text(page, "kiosk-approvals")).includes("1"));
+  check("healthy: Connected, All online, approvals 2", (await text(page, "kiosk-approvals")).includes("2"));
   await page.screenshot({ path: join(outDir, "kiosk-1280x800-script-healthy.png") });
   // Kiosk privacy: visit every panel; no title, brief or free text from any record may appear.
   for (const panel of ["Office", "Work", "Security", "Monitoring", "Services", "Hardware"]) {
