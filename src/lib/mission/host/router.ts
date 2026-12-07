@@ -43,12 +43,15 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
+import { createViewerDevices } from "./viewer-devices.ts";
+import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
+import { companionFeed } from "../characters/companion-view.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; viewerDevices: ReturnType<typeof createViewerDevices> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -185,7 +188,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, viewerDevices: createViewerDevices(db, { clock: config.now }) };
   return {
     get db() {
       return ctx.db;
@@ -352,15 +355,23 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const session = userFromRequest(ctx, request);
       if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      return json({
-        at: (ctx.config.now ?? Date.now)(),
-        ozo: ctx.ozo.snapshot(),
-        workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
-        ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
-        monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
-        windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
-      });
+      return json(officeSnapshot(ctx));
     }
+    if (path === "/api/v1/office/companion") {
+      // A viewer device's only route: presence and status words, and the number of pending approvals. Nothing else.
+      // Only a viewer-device bearer credential is accepted here; a session cookie is not, and nothing opens CORS.
+      if (method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const auth = ctx.viewerDevices.authenticate(request.headers.get("authorization"));
+      if (!auth.ok) {
+        const headers = new Headers();
+        if (auth.status === 429) headers.set("retry-after", "60");
+        return json({ error: auth.status === 429 ? "rate_limited" : "unauthorised" }, auth.status, headers);
+      }
+      if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+      const snapshot = officeSnapshot(ctx);
+      return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals));
+    }
+    if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
       return await ctx.workers.handle({
         request, path, json,
@@ -899,6 +910,41 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
   if (!created.ok) return json({ error: created.error }, 400);
   writeAudit(ctx.db, user.email, "Viewer created", body.email.trim().toLowerCase());
   return json({ id: created.id, role: "viewer" });
+}
+
+/** The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs. */
+function officeSnapshot(ctx: Ctx): OfficeSnapshot {
+  const now = (ctx.config.now ?? Date.now)();
+  return {
+    at: now,
+    ozo: ctx.ozo.snapshot(),
+    workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
+    ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
+    monitoring: latestMonitoring(ctx.db, now),
+    windowsSecurity: latestWindowsSecurity(ctx.db, now),
+  } as unknown as OfficeSnapshot;
+}
+
+/**
+ * Operator only (session, request header and same origin, as every operator write): list, create and revoke viewer
+ * devices. Not tied to a module, so a device can always be revoked. A preview session cannot create or revoke.
+ */
+async function viewerDevices(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+  const user = userFromRequest(ctx, request);
+  if (user?.role !== "operator") return json({ error: "not_found" }, 404);
+  if (path === "/api/v1/viewer-devices" && method === "GET") return json({ devices: ctx.viewerDevices.list() });
+  if (method !== "POST") return json({ error: "not_found" }, 404);
+  if (user.preview) return json({ error: "preview" }, 403);
+  const body = (await readJson(request, 2048)) as { name?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (path === "/api/v1/viewer-devices") {
+    const created = ctx.viewerDevices.create(typeof body.name === "string" ? body.name : "", user.email);
+    if ("error" in created) return json({ error: created.error }, created.error === "capacity" ? 409 : 400);
+    return json(created, 201);
+  }
+  const revoke = /^\/api\/v1\/viewer-devices\/(vd-[0-9a-f]{16})\/revoke$/.exec(path);
+  if (revoke) return ctx.viewerDevices.revoke(revoke[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  return json({ error: "not_found" }, 404);
 }
 
 /** The office shows agent tasks and AI workspace activity together. Both are real records; neither is invented. */
