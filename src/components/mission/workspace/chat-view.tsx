@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
+import { maybeSpeakReply } from "@/components/mission/voice/voice-api";
 
 type ModelsState = { models: ModelOption[]; status: Record<string, { state: string; detail: string }>; preferences: Settings["models"] } | null;
 
@@ -268,7 +269,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       if (e.type === "snapshot") upsert({ ...e.message, content: e.content, status: e.message.status === "pending" && e.content ? "streaming" : e.message.status });
       else if (e.type === "route") setMessages((was) => was.map((x) => (x.id === reply.id ? { ...x, adapter: e.adapter, model: e.model, routeReason: e.reason, refs: e.refs, character: e.character } : x)));
       else if (e.type === "delta") setMessages((was) => was.map((x) => (x.id === reply.id ? { ...x, content: x.content + e.text, status: "streaming" } : x)));
-      else if (e.type === "done" && e.message) { upsert({ ...e.message, live: false }); void refreshChats(); }
+      else if (e.type === "done" && e.message) { upsert({ ...e.message, live: false }); void refreshChats(); if (e.message.role === "assistant" && e.message.status === "complete") maybeSpeakReply(e.message.character, e.message.id, e.message.content); }
     }, ctrl.signal).catch(() => { /* stopped watching */ }).finally(() => following.current.delete(reply.id));
   }, [upsert]);
 

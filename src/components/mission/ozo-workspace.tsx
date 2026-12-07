@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/mission/bits";
+import { maybeSpeakReply } from "@/components/mission/voice/voice-api";
 import { useVoiceTranscript } from "@/components/mission/voice/use-voice-transcript";
 import { OzoRequestError, ozoJson, ozoReadiness, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
 import {
@@ -234,6 +235,7 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
       const decoder = new TextDecoder();
       let buffer = "";
       let terminal = false;
+      let said = "";
       try {
         while (true) {
           const chunk = await reader.read();
@@ -255,9 +257,11 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
               setPrompt("");
             } else if (event.type === "delta") {
               onActivity("responding");
+              said += event.text ?? "";
               setPartial((current) => current + (event.text ?? ""));
             } else {
               terminal = true;
+              if (event.type === "completed") maybeSpeakReply("ozo", `ozo-${chat.id}-${Date.now()}`, said);
               onActivity(
                 event.type === "completed"
                   ? "completed"

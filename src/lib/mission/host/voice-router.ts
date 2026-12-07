@@ -48,7 +48,8 @@ export function createVoiceRouter(service: VoiceService, store: ReturnType<typeo
         const after = Number(query.get("after") ?? 0);
         const owner = device ? lease.touch(device, query.get("visible") !== "0") : false;
         // A device that does not hold the lease gets the lines as subtitles only: no audio address, no envelope.
-        const events = service.events(Number.isFinite(after) ? after : 0).map((e) => (owner || e.type !== "ready" ? e : { ...e, audioUrl: undefined, envelope: undefined, volume: undefined, audio: false }));
+        // The kiosk is a shared screen: it never receives a conversation reply, only the fixed announcements.
+        const events = service.events(Number.isFinite(after) ? after : 0).filter((e) => surface !== "kiosk" || e.event !== "reply").map((e) => (owner || e.type !== "ready" ? e : { ...e, audioUrl: undefined, envelope: undefined, volume: undefined, audio: false }));
         return json({ events, audioOwner: owner });
       }
       const audio = /^audio\/(vo-[a-f0-9]{12})$/.exec(route);

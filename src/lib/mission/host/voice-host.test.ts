@@ -143,3 +143,21 @@ it("voice routes: the last device to interact owns audio; other devices get subt
     assert.equal((await f.raw("voice/lease", "POST", { cookie: f.cookie, "content-type": "application/json" }, JSON.stringify({ device: B }))).status, 403, "same-origin header required");
   } finally { f.close(); }
 });
+
+it("voice routes: the kiosk never receives a conversation reply, only fixed announcements; replies stay off until opted in", async () => {
+  const f = await fixture();
+  try {
+    const A = "devicea0001";
+    const state = (await (await f.call("voice/state")).json()) as any;
+    assert.equal(state.settings.speakReplies, false);
+    assert.equal(((await (await f.call("voice/speak", "POST", { character: "ozo", event: "reply", ref: "m1", text: "Private note for the operator." })).json()) as any).state, "replies_off");
+    assert.equal((await f.call("voice/settings", "PUT", { ...state.settings, speakReplies: true, replyMaxChars: 120 })).status, 200);
+    assert.equal((await f.call("voice/speak", "POST", { character: "ozo", event: "reply", ref: "m1", text: "Private note for the operator." })).status, 202);
+    for (let i = 0; i < 50 && !((await (await f.call(`voice/events?device=${A}`)).json()) as any).events.length; i++) await new Promise((x) => setTimeout(x, 20));
+    const operator = (await (await f.call(`voice/events?after=0&device=${A}`)).json()) as any;
+    const kiosk = (await (await f.call(`voice/events?after=0&device=${A}`, "GET", undefined, { "x-mc-surface": "kiosk" })).json()) as any;
+    assert.equal(operator.events.length, 1);
+    assert.equal(kiosk.events.length, 0, "no reply text reaches the kiosk");
+    assert.equal((await f.call("voice/settings", "PUT", { ...state.settings, speakReplies: true, replyMaxChars: 5 })).status, 400);
+  } finally { f.close(); }
+});

@@ -1,7 +1,7 @@
 import type { CharacterId } from "@/lib/mission/characters/manifest";
 
 export type CharacterVoice = { voice: string; speed: number; volume: number; mute: boolean };
-export type VoiceSettings = { globalMute: boolean; master: number; characters: Record<CharacterId, CharacterVoice> };
+export type VoiceSettings = { globalMute: boolean; master: number; characters: Record<CharacterId, CharacterVoice>; speakReplies: boolean; replyMaxChars: number };
 export type VoiceState = {
   settings: VoiceSettings; casting: Record<CharacterId, { voice: string; note: string }>;
   engine: { kind: string; label: string; fixture: boolean } | null; engineHealthy: boolean; queued: number; surface: "operator" | "kiosk";
@@ -48,3 +48,14 @@ export const voiceApi = {
   transcribe: (wav: Uint8Array) => call<{ text: string; durationMs: number }>("transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: wav as BodyInit }),
   clear: () => call<{ ok: true }>("queue", { method: "DELETE" }),
 };
+
+const characterIdsKnown = new Set<string>(["ozo", "claude", "chatgpt", "gemini", "qwen", "meta", "grok", "sys"]);
+/**
+ * Offers one finished conversation reply to the voice service. The host decides: it speaks only if the operator opted in under Settings,
+ * Voices, cuts the text to the chosen length, and never sends it to a kiosk. `messageId` makes two open pages speak it once.
+ * Failures are silent on purpose: the reply is already on screen.
+ */
+export function maybeSpeakReply(character: string, messageId: string, text: string): void {
+  if (surface() === "kiosk" || !characterIdsKnown.has(character) || !text.trim()) return;
+  void call("speak", jsonInit("POST", { character, event: "reply", ref: messageId, text: text.slice(0, 4000) })).catch(() => {});
+}

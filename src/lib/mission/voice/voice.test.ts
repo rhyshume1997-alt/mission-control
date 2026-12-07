@@ -6,7 +6,7 @@ import { createPhraseCache } from "./cache.ts";
 import { alertPhrases, defaultSettings, fixedPhrases } from "./casting.ts";
 import { EngineError, createFixtureEngine, createHttpEngine, type VoiceEngine } from "./engine.ts";
 import { createVoiceQueue } from "./queue.ts";
-import { LIMITS, VoiceError, createVoiceService } from "./service.ts";
+import { LIMITS, VoiceError, capAtSentence, createVoiceService } from "./service.ts";
 import { speakable } from "./speakable.ts";
 import { ENVELOPE_HZ, encodeWav, envelopeOf, parseWav } from "./wav.ts";
 import { characterIds } from "../characters/manifest.ts";
@@ -221,4 +221,21 @@ it("service: a security alert is Sys's fixed severity phrase only; incident text
   assert.throws(() => svc.speak({ character: "sys", event: "alert", ref: "inc-9", surface: "operator" }), (e) => e instanceof VoiceError && e.status === 409);
   await svc.idle();
   assert.deepEqual(svc.events().map((e) => [e.character, e.text]), [["sys", alertPhrases.critical], ["sys", alertPhrases.low]]);
+});
+
+it("replies from a conversation: opt-in, capped at a sentence, spoken once per message, refused on the kiosk", async () => {
+  const settings = defaultSettings();
+  const svc = createVoiceService({ engine: createFixtureEngine(), load: () => settings });
+  const long = "First sentence here. Second sentence goes on a bit longer. " + "Third part keeps going. ".repeat(40);
+  assert.equal(svc.speak({ character: "claude", event: "reply", ref: "m1", text: long, surface: "operator" }).state, "replies_off", "off by default");
+  assert.equal(svc.events().length, 0);
+  settings.speakReplies = true; settings.replyMaxChars = 80;
+  const r = svc.speak({ character: "claude", event: "reply", ref: "m1", text: long, surface: "operator" });
+  assert.ok(r.text.length <= 80 && /\.$/.test(r.text), r.text);
+  assert.equal(svc.speak({ character: "claude", event: "reply", ref: "m1", text: long, surface: "operator" }).state, "duplicate");
+  assert.throws(() => svc.speak({ character: "claude", event: "reply", ref: "m2", text: long, surface: "kiosk" }), (e) => e instanceof VoiceError && e.status === 403);
+  assert.equal(capAtSentence("short", 80), "short");
+  assert.ok(capAtSentence("word ".repeat(50), 40).endsWith("..."));
+  assert.equal(svc.speak({ character: "claude", event: "reply", text: "A preview line.", surface: "operator" }).state, "queued", "a settings preview has no ref and always plays");
+  await svc.idle();
 });

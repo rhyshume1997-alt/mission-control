@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { characterIds, type CharacterId } from "../characters/manifest.ts";
-import { alertSeverities, defaultSettings, type AlertSeverity, type VoiceEvent, type VoiceSettings } from "../voice/casting.ts";
+import { REPLY_CHARS, alertSeverities, defaultSettings, type AlertSeverity, type VoiceEvent, type VoiceSettings } from "../voice/casting.ts";
 import type { Verified } from "../voice/service.ts";
 
 /** Migration 0031: one row of voice settings. Speech and microphone audio are never stored. */
@@ -25,6 +25,8 @@ const voice = z.strictObject({
 export const settingsSchema = z.strictObject({
   globalMute: z.boolean(),
   master: z.number().min(0).max(1),
+  speakReplies: z.boolean().default(false),
+  replyMaxChars: z.number().int().min(REPLY_CHARS.min).max(REPLY_CHARS.max).default(REPLY_CHARS.default),
   characters: z.strictObject(Object.fromEntries(characterIds.map((id) => [id, voice])) as Record<CharacterId, typeof voice>),
 });
 

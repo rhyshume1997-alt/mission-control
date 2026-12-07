@@ -29,6 +29,16 @@ export type VoiceServiceOptions = {
   verify?: (event: Exclude<VoiceEvent, "reply">, ref: string) => Verified;
 };
 
+/** Cuts text at the last sentence end within `max` characters, or at a word boundary if there is none. */
+export function capAtSentence(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const end = Math.max(head.lastIndexOf(". "), head.lastIndexOf("! "), head.lastIndexOf("? "));
+  if (end >= max * 0.4) return head.slice(0, end + 1).trim();
+  const space = head.lastIndexOf(" ");
+  return (space > 0 ? head.slice(0, space) : head).trim() + "...";
+}
+
 export function createVoiceService(o: VoiceServiceOptions) {
   const clock = o.clock ?? Date.now;
   const queue: VoiceQueue = createVoiceQueue(LIMITS.maxQueue);
@@ -101,8 +111,18 @@ export function createVoiceService(o: VoiceServiceOptions) {
       let dedupeKey: string | null = null;
       if (event === "reply") {
         if (req.surface === "kiosk") throw new VoiceError("kiosk_fixed_phrases_only", 403);
-        text = speakable(req.text ?? "");
+        const cfg = o.load();
+        // A reply that comes from a conversation (it has a ref, the message id) is spoken only if the operator opted in.
+        if (req.ref && !cfg.speakReplies) return { id: "", state: "replies_off" as const, text: "" };
+        text = capAtSentence(speakable(req.text ?? ""), cfg.replyMaxChars);
         if (text.length < 2) throw new VoiceError("nothing_to_say", 400);
+        if (req.ref) {
+          if (!/^[A-Za-z0-9_:.-]{1,80}$/.test(req.ref)) throw new VoiceError("ref_required", 400);
+          dedupeKey = "reply:" + req.ref; // two open pages announcing the same reply speak it once
+          const now = clock();
+          for (const [k, at] of recent) if (now - at > 60_000) recent.delete(k);
+          if (recent.has(dedupeKey)) return { id: "", state: "duplicate" as const, text };
+        }
       } else {
         // Only a real approval or task can be announced, and only in the fixed words for that character.
         const ref = req.ref ?? "";

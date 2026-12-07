@@ -20,14 +20,133 @@ Right now: Implemented and Tested with a labelled fixture engine. **Not Tested (
 - The engine URL must be http on 127.0.0.1, localhost or [::1]. With none configured, or with the voice muted, the line still appears as a subtitle, saying why it was not spoken.
 - The phrase cache is in memory only (24 MB, 200 entries, 2 MB per entry); the host keeps the last 12 utterances (12 MB) for playback.
 
-## Speaking-animation hook
+## Speaking-animation hook and the office adapter
+
+The player emits one event per animation frame while a line is audible (`speakingBus`, `src/lib/mission/voice/speaking.ts`). The office agent should not use that
+raw bus; it imports the adapter, which smooths it into one amplitude per character:
 
 ```ts
-import { speakingBus } from "@/lib/mission/voice/speaking";
-const off = speakingBus.subscribe("ozo", ({ speaking, level }) => { /* level is 0 to 1, follows the amplitude envelope */ });
+import { officeSpeaking } from "@/lib/mission/voice/office-adapter";
+const off = officeSpeaking.subscribe((levels) => { mouth.scaleY = 0.1 + levels.ozo * 0.9; }); // levels: all eight characters, 0 to 1, on change
+officeSpeaking.level("sys");                                                                  // or read one value inside your own render loop
+off();                                                                                        // on unmount
 ```
 
-The office code was not edited. Nothing subscribes yet.
+It draws nothing, owns no timers, never touches the network, and a level not refreshed for 400 ms falls back to 0 so a mouth cannot stay open. A device that is not the
+audio owner plays nothing, so it emits nothing: the office shows subtitles only there. The office code was not edited, and nothing subscribes yet. Tested: `office-adapter.test.ts`.
+
+## Push to talk goes into the Ozo message box
+
+The transcript is dispatched as a cancelable `mc-voice-transcript` event. `ozo-workspace.tsx` (through `useVoiceTranscript`) appends it to the message box as ordinary, editable
+text, capped at the box's 4,096 limit, and takes the event so the dock does not show a second copy. Nothing is sent: the operator reads it, edits it and presses Send. If no Ozo
+chat is open, or a send is in progress, the dock shows the text in its own editable box with a Copy button instead.
+
+## One device plays (the audio-owner lease)
+
+Held on the host (`src/lib/mission/voice/lease.ts`, in memory only). The page makes a random id for its browser (`localStorage`, nothing personal) and sends it with every poll.
+- The last device to interact (a pointer press or key press on an operator page, throttled to one claim per 10 seconds) claims playback with `POST /api/v1/voice/lease`.
+- Only the owner is given the audio address and envelope. Every other device receives the same lines as subtitles with the note "Playing on another device", and `GET audio/:id`
+  answers 409 `not_audio_owner` for it, so this is enforced on the host and not only in the page.
+- The owner keeps the lease by polling while its page is visible. If it stops (tab hidden, closed, asleep) the lease lapses after 120 seconds and the next visible device that polls
+  picks it up. A hidden page never claims. The tablet kiosk never claims by touch, but it can pick up a vacant lease.
+- Restarting the host forgets the lease; the next visible poll or touch sets it again.
+
+## Security alerts (Sys)
+
+Kept ready, not yet fed. `createVerifier(db, alerts?)` takes a lookup that Sys's incident store will supply when it merges: incident id in, severity of an open incident out.
+Until it is supplied, no alert can be announced. When it is, an alert is always spoken by Sys, in one fixed phrase for the severity (`alertPhrases` in `casting.ts`: low,
+medium, high, critical). Nothing from the incident (title, host, detail) reaches the speech engine or the subtitle, and an unknown severity is refused. Tested with a stub
+lookup in `voice.test.ts` and `voice-host.test.ts`. Wiring it is one line in `router.ts` where `createVerifier(db)` is called.
+
+## Casting (owner's direction, 7 December 2026)
+
+Phonon 31M English voices, chosen from the catalogue's own descriptions. **Nobody has listened to them yet**: they are provisional until the owner auditions the samples. Personality comes from the voice, the
+wording of the fixed phrases (`fixedPhrases` in `casting.ts`) and nothing else: the Phonon server cannot change pace per request, and there is no pitch control.
+
+| Character | Direction | Voice | Catalogue description (abridged) |
+|---|---|---|---|
+| Ozo | energetic, enthusiastic, unintentionally funny | Micah (US) | "Buoyant and high in energy, with a playful lift" |
+| Claude | older, experienced engineer who overcomplicates everything | Spencer (UK) | "Light and airy... a slow, patient delivery" (alternate: the character voice Master Aldric, a wise old wizard) |
+| ChatGPT | intelligent, relaxed technology enthusiast | Trevor (US) | "Buoyant energy over a resonant mid-low core, phrases landing softly" |
+| Gemini | reserved, thoughtful, highly intelligent | Bryony (UK) | "Full, rich mid-range tones, softly relaxed" |
+| Qwen | calm, efficient, dependable | Hadley (US) | "Settled, even-toned and genuinely kind" |
+| Meta | friendly, imaginative, playful | Lottie (UK) | "Sparky... the range to drop low for one line then climb back" |
+| Grok | direct, confident, sarcastic | Preston (US) | "Trim, focused delivery with clean edges... steady, low-set core" (the sarcasm is in the words) |
+| Sys | grumpy Scottish security officer | Edwin (UK) | "Efficient and firm" |
+
+**Scottish voices:** none. The catalogue (102 voices, read from `voices.jsonl` at commit `0ee17205`) has 13 en-GB voices, 12 en-US and 12 fictional character voices, and none is described as Scottish. Sys therefore has the closest
+British voice, Edwin, and **no accent is faked**; its grumpiness is in the written phrases. If the owner prefers another British voice for Sys it is one line in `casting.ts`.
+All voices are original synthetic voices from the catalogue; none is chosen to imitate an identifiable person (the model card forbids impersonation, quoted below).
+
+## Speaking conversation replies (opt-in)
+
+Settings, Voices has "Speak replies from the character I am talking to", off by default, with a length cap (40 to 600 characters, default 280). When on, a finished reply is offered to the host with its message id. The host
+refuses it unless the setting is on (`replies_off`), cuts it at a sentence end within the cap (the full reply stays on screen), speaks it once even if two pages are open (de-duplicated by message id), strips code, links and
+secret-shaped text as before, and keeps nothing after playback beyond the 12-line playback ring. The Ozo box and the workspace conversation view (`chat-view.tsx`, per-message character) call it. **Kiosk mode:** the kiosk is refused
+replies (403) and the events endpoint withholds every reply line from it, so no private conversation text reaches a shared tablet; it gets only the fixed announcements. Tested: `voice.test.ts` and `voice-host.test.ts`.
+
+## Windows isolated test: what was checked before asking the owner (7 December 2026)
+
+Nothing below executed the engine. The engine has not been run.
+
+**Provenance.** Publisher: the `gradium-ai` GitHub organisation (Gradium, gradium.ai), repository `xn-ptts`, release `v0.8.1`, published 4 December 2026 08:59 UTC by `github-actions[bot]` from the "Native packages" CI run. The tag
+`v0.8.1` (annotated, tagger `davencyw`, tag object unsigned) points at commit `c59d579471b6fb5d90bff307ed109b55b6e2c294`, "Merge pull request #423", committed by GitHub with a valid signature. The asset `ptts-0.8.1-x86_64-pc-windows-msvc.zip`
+(7,905,881 bytes) has SHA-256 `a579f68532ddc6f563d04e51d4e4051848bd80ecd87c51928a69cdf1e6bef35b` in the release's `SHA256SUMS` and in the GitHub asset digest, and the downloaded zip hashes to the same value. The executable inside,
+`ptts.exe` (21,715,456 bytes), has SHA-256 `b7cb40953fa0d5833e8263d2aa15a8d5915bba1249b8f2a6e679dbf38d561fc9`. The release publishes a hash for the zip only, so the exe is matched through the zip. It is not Authenticode-signed, and GitHub holds
+no build attestation for the asset (the attestations API answered 404). The zip holds no DLLs. The exe imports only Windows system DLLs, and contains a Hugging Face client and `ws2_32`, so it can use the network: the isolation below denies it.
+
+**Defender.** `MpCmdRun.exe -Scan -ScanType 3 -File <folder> -DisableRemediation`, as a standard user (not an administrator), on the extracted release folder, the whole quarantine folder and the final isolated folder: "found no threats" each time.
+Signature version 1.463.646.0, updated 7 December 2026 00:04. **Caveat:** `Get-MpComputerStatus` reports `OnAccessProtectionEnabled` and `BehaviorMonitorEnabled` as False on this machine (tamper protection on). I did not change that, and it means
+Defender would not watch the run in real time; the on-demand scans are what was done.
+
+**Licences, each checked separately (quotes from the sources):**
+- Engine (runtime), `ptts.exe`: "The code is **MIT OR Apache-2.0**, at your option" (`xn-ptts` README, License section); `LICENSE-MIT` and `LICENSE-APACHE` are in the release zip. "Model weights and voices are distributed separately and have their own terms."
+- Model, the exact file `model.q8.gguf` from `gradium/phonon-31m-en` at commit `8f7a37c94a4c58b04c8287300c53f11d2e208eae` (SHA-256 `a7d9aad2...bae`): the repository's `LICENSE` file at that commit is the Apache License 2.0 and the card says
+  "The weights, tokenizer and voices in this repository are released under Apache 2.0, which allows commercial use." Its front matter reads `license: apache-2.0`. **The 40M models are the non-commercial ones** ("phonon-40m-en ... CC BY-NC 4.0", and the API
+  confirms `cc-by-nc-4.0`); none of them is used, downloaded or referenced by the launcher. This is the 31M model.
+- Decoder: the Mimi decoder weights the CLI uses are inside the 31M checkpoint (the loader reads `mimi.*` tensors from it, `ptts/src/loader.rs`), so they fall under the same Apache-2.0 grant above. The separate `gradium/phonon-mimi` repository
+  (card: only `license: apache-2.0`, no text) is not used by the CLI and is not in the isolated folder. Note for the record: Kyutai's original `kyutai/mimi` is CC-BY-4.0 (attribution), which also allows commercial use; the model card credits
+  "the Mimi codec, developed by Kyutai". Keep that credit with any redistribution.
+- Voices: `gradium/phonon-voices` at commit `0ee17205f254b5abc43b266c8a0f215565c352f7` declares `license: apache-2.0` for the whole repository and has no per-voice licence file. The eight chosen voice files (Micah, Spencer, Trevor, Bryony, Hadley,
+  Lottie, Preston, Edwin) each hashed equal to the repository's published LFS SHA-256. **Plain statement:** there is no per-voice text to quote beyond that repository-level Apache-2.0 declaration; the model card adds: "Do not use Phonon to impersonate a real person,
+  to deceive listeners about who is speaking, or to clone a voice without the speaker's consent. Tell listeners when speech is synthetic where that matters to them." We use catalogue voices as published, clone nothing, and the UI says
+  the voices are synthetic. Not legal advice. If the owner wants a voice dropped for lack of per-voice text, say which and it is one line.
+
+**Source build: not practical now.** No Rust toolchain is installed here (`cargo` and `rustc` absent), and a Windows build needs rustup plus the MSVC build tools (several GB) and a fresh dependency download. The release binary is built by the project's own
+CI from a signed commit, so the isolated run uses it. A source build from tag `v0.8.1` remains a later option for the Lenovo.
+
+**Isolation (no administrator, no weakened protections).** Windows Sandbox is not present on this machine (no `WindowsSandbox.exe`), so the choice is an **AppContainer launcher plus a Job Object**, in `deploy/voice/windows-isolated/`:
+a per-user AppContainer profile with no capabilities (so the operating system itself refuses all network, including loopback); access granted by `icacls` to one dedicated folder only, `C:\Users\rhysh\Projects\mc-voice-iso` (the program, model and eight voices,
+nothing else; write access only to its `out` and `tmp`); a clean environment block of eight variables, no inherited ones; working directory inside the folder; a Job Object with a 1 GB memory cap, a hard CPU cap of 25 percent of the machine (about four of
+sixteen threads), one process, kill on close; a 120 second limit; and a sampler every 200 ms that reads `Get-NetTCPConnection` and `Get-NetUDPEndpoint` for the process id and kills and fails the run on any non-loopback connection. The launcher
+re-checks the SHA-256 of the exe and of all 13 data files before every run and refuses on any difference. It never touches Defender, SmartScreen or any Windows setting.
+**Proven with harmless Windows programs only** (`Test-Isolation.ps1`: `cmd.exe` and `curl.exe` copied into a scratch folder, 5 of 5 pass): clean environment (no user variables), no internet (curl: could not resolve host), no loopback (connection refused),
+writes only inside `out` and `tmp`, and the time limit kills a busy loop. **Not proven:** the memory cap's kill (no test program allocated memory), and the sampler's kill path (the AppContainer prevents any connection, so there was nothing to sample).
+
+The engine's first real run may fail cleanly for a reason nobody can see in advance (a missing file or an unsupported option); because it has no network, that would be an error message, not a download.
+
+## The Lenovo
+
+Told to us as a fact about the owner's own machine, not measured by this work: the Lenovo is an i5-1235U with AVX2, FMA and F16C all present, so Phonon's Linux build is expected
+to run there (it needs AVX2, FMA and F16C for its q8 kernels). `deploy/voice/check-cpu.sh` still confirms it on the machine itself as step 1 of the owner checklist. The Phonon
+image carries an x86-64-v3 and a v2 build and picks one at start (`ptts-openai-server/Dockerfile:12-20`, `select-cpu.sh`). The whisper.cpp `main` image is built generically
+(`-DGGML_NATIVE=OFF`, `.devops/main.Dockerfile`), so its speed on that CPU is unknown until measured.
+
+## Deployment overlay: what was verified (7 December 2026)
+
+Read from the projects' own source, not from memory. NOT RUN: no container was started.
+- Phonon server (`gradium-ai/xn-ptts`, `ptts-openai-server`): `PTTS_ADDR` `src/main.rs:26`, `PTTS_MAX_CONCURRENT_REQUESTS` `:36` (README.md:64), `PTTS_MODEL` `:50` (README.md:60),
+  `PTTS_VOICE_DIR` `:64` (each `*.safetensors` is a voice named by its file stem), `PTTS_VOICE_CATALOG` `:72` (README.md:39: empty serves only the checkpoint's voices), `PTTS_QUANT` `:96`,
+  `PTTS_LANG` `:103` (required), `PTTS_IGNORE_SPEED` `:145`. All names in the compose file were right. **One correction:** a `speed` other than 1.0 is a 400 unless `PTTS_IGNORE_SPEED=true`
+  (README.md:90), so the overlay now sets it; Phonon then speaks every character at its normal pace, and the per-character speed setting has no effect with this engine.
+  Also added a small writable tmpfs for `HF_HOME` (`Dockerfile:47`), since the root file system is read-only. The image runs as uid 1000 with entrypoint `ptts-openai-server`.
+- whisper.cpp server (`ggml-org/whisper.cpp` tag v1.9.6, `examples/server/server.cpp`): `-t/--threads` `:210`, `-nt/--no-timestamps` `:234`, `-m/--model` `:239`, `--port` `:251`,
+  `--host` `:252` (default 127.0.0.1, `:59`), `POST /inference` with multipart field `file` `:831-844`, `GET /health` `:1229`. All flags in the compose file were right. The image
+  entrypoint is `bash -c` with `/app/build/bin` on PATH, so the overlay's `entrypoint: whisper-server` is correct. The `main` image is amd64 only.
+- Image digests (index digests, read from ghcr.io with an anonymous read-only token on 7 December 2026): `ghcr.io/gradium-ai/ptts-openai-server:0.8.1` is
+  `sha256:30cd25e41d2277c0f24dd698bcba0bc75151ed1bbf9e6ce47d5cd184a6f6fee9`; `ghcr.io/ggml-org/whisper.cpp:main` is
+  `sha256:3035ceb84e41a5b80466faeb92fc154d3ed2325ccb6b17d1369bf5afbbe68597`. The whisper tag is a floating build of the main branch (the project's latest release is v1.9.6, published
+  23 November 2026), so the digest is what makes it fixed. The owner can re-check both with `docker buildx imagetools inspect` before starting.
 
 ## Engine and files (verified on the desktop)
 
@@ -51,7 +170,7 @@ The eight cast voice files, the full list and the casting table are in the voice
 
 ## Not run
 
-- Any real engine. Executing the downloaded Phonon binary was refused by the tool's permission classifier, so there is no real-engine end to end run, no real RTF or RAM benchmark, no STT latency figures and no audition WAVs. Nothing here is Tested (desktop) against a real engine.
-- The full `npm run typecheck`, `npm test`, a Vite build and any browser test of the dock and the settings panel.
-- The Lenovo overlay (`deploy/voice/`) was never run; the `PTTS_*` variable names and whisper-server flags are unverified.
-- Security alerts are not wired to speech until Sys's incident store is merged. The speaking-animation bus has no subscriber yet. One-device-plays audio ownership is not built (a hidden page does not play).
+- Any real engine. Executing the downloaded Phonon binary was refused by the tool's permission classifier and is now an owner decision, so there is no real-engine end to end run, no real RTF or RAM benchmark, no STT latency figures and no audition WAVs. Nothing here is Tested (desktop) against a real engine.
+- The Lenovo overlay was never started, and its images were not pulled. Only the registry digests and the projects' source were read.
+- A Vite build and any browser test of the dock, the settings panel and the Ozo message box wiring (the transcript hook and the lease claim are covered by host and unit tests, not by a browser).
+- Security alerts are not fed to speech until Sys's incident store is merged (the hook and the fixed phrases are tested against a stub).

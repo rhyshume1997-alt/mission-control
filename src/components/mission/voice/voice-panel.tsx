@@ -30,6 +30,11 @@ export function VoiceSettingsPanel() {
         <label className="grid gap-1 text-sm"><Label>Overall volume ({Math.round(draft.master * 100)}%)</Label>
           <input type="range" min={0} max={1} step={0.05} value={draft.master} onChange={(e) => set({ master: Number(e.target.value) })} />
         </label>
+        <div className="flex items-center justify-between gap-3 text-sm"><Label>Speak replies from the character I am talking to</Label><Switch checked={draft.speakReplies} onCheckedChange={(v) => set({ speakReplies: v })} aria-label="Speak conversation replies" /></div>
+        <label className="grid gap-1 text-sm"><Label>Longest spoken reply ({draft.replyMaxChars} characters; the full reply stays on screen)</Label>
+          <input type="range" min={40} max={600} step={20} value={draft.replyMaxChars} disabled={!draft.speakReplies} onChange={(e) => set({ replyMaxChars: Number(e.target.value) })} />
+        </label>
+        <p className="text-xs text-muted">Off by default. Replies are never spoken on the tablet kiosk or shown there as subtitles, and are never kept after they are spoken.</p>
         <div className="grid gap-3 md:grid-cols-2">
           {characterIds.map((id) => {
             const c = draft.characters[id];
