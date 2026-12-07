@@ -107,6 +107,7 @@ const stubs = {
   ss: String.raw`if { [ -f "$SC_DIR/up" ] && [ "$SC_NO_LISTENER" != 1 ]; } || [ "$SC_OCCUPIED" = 1 ]; then for l in $SC_LISTEN; do echo "LISTEN 0 4096 $l 0.0.0.0:*"; done; fi`,
   docker: String.raw`case "$*" in
   "compose version") exit 0;;
+  "version --format"*) echo "$SC_ENGINE";;
   *" up -d"*) touch "$SC_DIR/up"; echo "render-gid=${D}{JELLYFIN_RENDER_GID:-none} media=$JELLYFIN_MEDIA_DIR volume=$JELLYFIN_CONFIG_VOLUME" >> "$SC_DIR/calls.log";;
   *" down"*) if [ "$SC_DOWN_FAILS" = 1 ]; then exit 1; fi; rm -f "$SC_DIR/up"; touch "$SC_DIR/removed";;
   "stop "*) rm -f "$SC_DIR/up";;
@@ -144,10 +145,11 @@ esac`,
   *System/Info/Public*) case "$SC_WIZARD" in true|false) printf '{"ServerName":"homelab", "Version":"12.4", "StartupWizardCompleted": %s}' "$SC_WIZARD";; *) printf '';; esac;;
 esac`,
   tailscale: String.raw`case "$*" in
-  "serve status --json") if [ -f "$SC_DIR/served" ]; then printf '%s' "$SC_AFTER"; else printf '%s' "$SC_BEFORE"; fi;;
-  "serve --bg"*) touch "$SC_DIR/served";;
+  "serve status --json") if [ -f "$SC_DIR/served" ]; then [ "$SC_STATUS_FAIL" != after ] || exit 1; printf '%s' "$SC_AFTER"; else [ "$SC_STATUS_FAIL" != before ] || exit 1; printf '%s' "$SC_BEFORE"; fi;;
+  "serve --bg"*) [ "$SC_PUBLISH_FAILS" != 1 ] || exit 1; touch "$SC_DIR/served";;
   *) true;;
 esac`,
+  getent: String.raw`if [ -n "$SC_PASSWD" ]; then printf '%s\n' "$SC_PASSWD"; fi`,
 };
 const posix = (p) => spawnSync("bash", ["-c", 'cd "$1" && pwd -P', "_", p], { encoding: "utf8" }).stdout.trim();
 
@@ -180,6 +182,8 @@ function runInstall(args, s = {}) {
     SC_PROFILES: String(s.profiles ?? 5), SC_STAT: s.gpu ? (s.stat ?? "character special file|993") : "",
     SC_PROJECT: s.project ?? "", SC_HAS_DB: s.hasDb === false ? "0" : "1", SC_VOLUME_USERS: s.volumeUsers ?? "",
     SC_VOLUMES: s.volumes ?? "", SC_IN_USE: s.inUse ?? "", SC_UP_VOLUME: s.upVolume ?? "",
+    SC_ENGINE: s.engine ?? "29.1.2", SC_PASSWD: typeof s.passwd === "function" ? s.passwd(media) : (s.passwd ?? ""),
+    SC_STATUS_FAIL: s.statusFail ?? "", SC_PUBLISH_FAILS: s.publishFails ? "1" : "0",
     JELLYFIN_STATE_DIR: `${tmp}/state`, JELLYFIN_SERVE_BACKUP_DIR: `${tmp}/backups`, JELLYFIN_DRI_DIR: `${tmp}/dri`,
     JELLYFIN_CONFIG_VOLUME: s.useVolume ?? "",
     JELLYFIN_MEDIA_DIR: s.media === undefined ? (s.recordedMedia || s.existed ? "" : media) : s.media === true ? media : s.media,
@@ -299,18 +303,7 @@ test("install script: a failed first install removes only what it created; a fai
   const cases = [
     [{ http: "000" }, /did not answer/], [{ http: "503" }, /last HTTP status 503/],
     [{ digest: "sha256:" + "0".repeat(64) }, /not the pinned digest/], [{ policy: "no" }, /restart policy is 'no'/],
-    [{ socket: true }, /Docker socket is mounted/], [{ containerUid: 0 }, /runs as root/],
-    [{ writable: false }, /cannot write to its settings/], [{ mediaRw: "true" }, /mounted writable/],
-    [{ mediaWritable: true }, /can write to the media folder/], [{ mediaReadable: false }, /cannot read .*chmod o\+rx/],
-    [{ mediaSrc: "/srv/other" }, /media folder mounted is '\/srv\/other'/],
-    [{ members: `${name} other-app-1` }, /shared with other containers \(jellyfin-jellyfin-1 other-app-1\)/],
-    [{ posture: POSTURE.replace("no-new-privileges:true", "no-new-privileges:false") }, /no-new-privileges is not set/],
-    [{ mountSet: MOUNT_SET + "bind:/run " }, /mounts other than its settings, cache and media/],
-    [{ devices: "/dev/dri/card0:/dev/dri/card0 " }, /has devices '\/dev\/dri\/card0/],
-    [{ posture: POSTURE.replace("privileged=false", "privileged=true") }, /runs privileged/],
-    [{ posture: POSTURE.replace("drop=ALL", "drop=") }, /not every capability is dropped/],
-    [{ posture: POSTURE.replace("add=", "add=NET_ADMIN") }, /capabilities added/],
-    [{ posture: POSTURE.replace("opts=no-new-privileges:true", "opts=") }, /no-new-privileges is not set/],
+    [{ writable: false }, /cannot write to its settings/], [{ mediaReadable: false }, /cannot read .*chmod o\+rx/],
     [{ upVolume: "something-else" }, /settings are not on volume jellyfin_jellyfin-config/],
   ];
   for (const [c, message] of cases) {
@@ -323,7 +316,37 @@ test("install script: a failed first install removes only what it created; a fai
     assert.equal(first.state, null, "nothing recorded on a failure");
     const again = runInstall([], { ...c, existed: true, recordedMedia: true });
     assert.notEqual(again.status, 0, JSON.stringify(c));
+    assert.match(again.out, message, JSON.stringify(c));
     assert.ok(!removed(again), `existing install kept after ${JSON.stringify(c)}`);
+  }
+});
+
+// A re-run recreates the container whenever a compose file changed. If the new one is privileged, root, has the Docker
+// socket or writable media, it must not stay running just because an older container existed before this run.
+test("install script: an unsafe container is taken down, even if one existed before (volumes kept)", bashOpts, () => {
+  const cases = [
+    [{ socket: true }, /Docker socket is mounted/], [{ containerUid: 0 }, /runs as root/],
+    [{ mediaRw: "true" }, /mounted writable/], [{ mediaWritable: true }, /can write to the media folder/],
+    [{ mediaSrc: "/srv/other" }, /media folder mounted is '\/srv\/other'/],
+    [{ posture: POSTURE.replace("no-new-privileges:true", "no-new-privileges:false") }, /no-new-privileges is not set/],
+    [{ mountSet: MOUNT_SET + "bind:/run " }, /mounts other than its settings, cache and media/],
+    [{ devices: "/dev/dri/card0:/dev/dri/card0 " }, /has devices '\/dev\/dri\/card0/],
+    [{ posture: POSTURE.replace("privileged=false", "privileged=true") }, /runs privileged/],
+    [{ posture: POSTURE.replace("drop=ALL", "drop=") }, /not every capability is dropped/],
+    [{ posture: POSTURE.replace("add=", "add=NET_ADMIN") }, /capabilities added/],
+    [{ posture: POSTURE.replace("opts=no-new-privileges:true", "opts=") }, /no-new-privileges is not set/],
+    [{ members: `${name} other-app-1` }, /shared with other containers \(jellyfin-jellyfin-1 other-app-1\)/],
+  ];
+  for (const [c, message] of cases) {
+    for (const s of [c, { ...c, existed: true, recordedMedia: true }]) {
+      const r = runInstall([], s);
+      assert.notEqual(r.status, 0, JSON.stringify(s));
+      assert.match(r.out, message, JSON.stringify(s));
+      assert.match(r.out, /taking Jellyfin down so (it does not keep running like that|nothing stays exposed) \(the volumes are kept\)/, JSON.stringify(s));
+      assert.ok(removed(r), `taken down after ${JSON.stringify(s)}`);
+      assert.doesNotMatch(r.calls, /down -v|volume rm/);
+      assert.equal(r.state, null, "nothing recorded");
+    }
   }
 });
 
@@ -366,13 +389,13 @@ test("install script: --serve is refused until the setup wizard is finished, and
   assert.doesNotMatch(unsure.calls, /serve --bg/);
   const confirmed = runInstall(["--serve", "--admin-account-exists"], { wizard: "" });
   assert.equal(confirmed.status, 0, confirmed.out);
-  assert.match(confirmed.calls, /tailscale serve --bg --https=8920 http:\/\/127\.0\.0\.1:8096/);
+  assert.match(confirmed.calls, /^tailscale serve --bg --https=8920 http:\/\/127\.0\.0\.1:8096$/m, "exactly these arguments");
 });
 
 test("install script: --serve publishes to the tailnet only on 8920 and keeps Mission Control's and Kuma's addresses", bashOpts, () => {
   const ok = runInstall(["--serve"]);
   assert.equal(ok.status, 0, ok.out);
-  assert.match(ok.calls, /tailscale serve --bg --https=8920 http:\/\/127\.0\.0\.1:8096/);
+  assert.match(ok.calls, /^tailscale serve --bg --https=8920 http:\/\/127\.0\.0\.1:8096$/m, "exactly these arguments");
   assert.doesNotMatch(ok.calls, /tailscale funnel|serve reset|--https=443|--https=3443/);
   assert.match(ok.out, /existing addresses kept/);
   const lost = runInstall(["--serve"], { after: NO_KUMA });
@@ -547,4 +570,62 @@ test("install script (review fixes): a lost raw TCP forward, path or address is 
   const notAdded = runInstall(["--serve"], { after: MC });
   assert.notEqual(notAdded.status, 0);
   assert.match(notAdded.out, /Jellyfin's address on port 8920 is not in Tailscale Serve after publishing/);
+});
+
+test("install script (second review): Docker Engine older than 28 is refused before anything changes", bashOpts, () => {
+  for (const engine of ["27.5.1", "26.1.3", "", "dev"]) {
+    for (const existed of [false, true]) {
+      const r = runInstall([], { engine, existed, recordedMedia: existed });
+      assert.notEqual(r.status, 0, `${engine} ${existed}`);
+      assert.match(r.out, engine && engine !== "dev" ? /older than 28\.0, so a port bound to 127\.0\.0\.1 is not private/ : /could not tell Docker Engine's version/);
+      assert.ok(!started(r) && !removed(r), `nothing changed on ${engine}`);
+      assert.equal(r.state, null);
+    }
+  }
+  for (const engine of ["28.0.0", "28.5.2", "29.1.2"]) assert.equal(runInstall([], { engine }).status, 0, engine);
+  const stop = runInstall(["--stop"], { engine: "27.5.1", existed: true });
+  assert.equal(stop.status, 0, "--stop still works on an old engine");
+  assert.match(stop.calls, /docker stop jellyfin-jellyfin-1/);
+});
+
+test("install script (second review): a folder that is or holds a home folder is refused", bashOpts, () => {
+  const holds = runInstall([], { passwd: (m) => `owner:x:1000:1000::${m}/owner:/bin/bash` });
+  assert.notEqual(holds.status, 0);
+  assert.match(holds.out, /it is or holds the home folder .*\/media\/owner/);
+  assert.ok(!started(holds));
+  const isHome = runInstall([], { passwd: (m) => `owner:x:1000:1000::${m}:/bin/bash` });
+  assert.notEqual(isHome.status, 0);
+  assert.match(isHome.out, /it is or holds the home folder/);
+  const inside = runInstall([], { passwd: (m) => `owner:x:1000:1000::${m.replace(/\/media$/, "")}:/bin/bash` });
+  assert.equal(inside.status, 0, `a folder inside a home is fine: ${inside.out}`);
+});
+
+test("install script (second review): a link to a system folder is followed, then refused", bashOpts, (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "jellyfin-link-"));
+  try {
+    const link = `${posix(tmp)}/films`;
+    const made = spawnSync("bash", ["-c", 'ln -s /etc "$1" && cd "$1" && pwd -P', "_", link], { encoding: "utf8" });
+    if (made.status !== 0 || made.stdout.trim() !== "/etc") { t.skip("this bash cannot make a link that resolves to /etc (Git Bash or Cygwin without native links)"); return; }
+    const r = runInstall([], { media: link });
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /\/etc is not a media folder Jellyfin should see \(a system folder\)/, "the link is followed first");
+    assert.ok(!started(r));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("install script (second review): Tailscale not answering never leaves an unchecked address published", bashOpts, () => {
+  const before = runInstall(["--serve"], { statusFail: "before" });
+  assert.notEqual(before.status, 0);
+  assert.match(before.out, /could not read Tailscale Serve's setup \(is Tailscale running\?\)\. Not published/);
+  assert.doesNotMatch(before.calls, /serve --bg/);
+  assert.ok(!removed(before), "the verified install stays");
+  const publish = runInstall(["--serve"], { publishFails: true });
+  assert.notEqual(publish.status, 0);
+  assert.match(publish.out, /tailscale serve did not publish Jellyfin/);
+  const after = runInstall(["--serve"], { statusFail: "after" });
+  assert.notEqual(after.status, 0);
+  assert.match(after.calls, /tailscale serve --https=8920 off/);
+  assert.match(after.out, /could not read Tailscale Serve's setup back after publishing, so Jellyfin's address was withdrawn/);
 });

@@ -58,6 +58,12 @@ if [ "$mode" = "--stop" ]; then
   exit 0
 fi
 
+# Loopback-only needs Docker Engine 28 or newer. Older engines let another device on the home network reach a port
+# published to 127.0.0.1, or reach the container straight through the Lenovo (fixed in Docker Engine 28.0.0).
+engine="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+[[ $engine =~ ^([0-9]+)\. ]] || fail "could not tell Docker Engine's version ('$engine'); nothing was changed."
+[ "${BASH_REMATCH[1]}" -ge 28 ] || fail "Docker Engine $engine is older than 28.0, so a port bound to 127.0.0.1 is not private from the home network (Mission Control's included). Upgrade Docker first; nothing was changed."
+
 # The settings volume and the media folder are recorded here (root only) once an install passes its checks, so they
 # survive the container being removed or pruned. Without a record, a first install uses the default volume.
 state_dir="${JELLYFIN_STATE_DIR:-/etc/homelab-jellyfin}" # changed only by the tests
@@ -162,7 +168,7 @@ fi
 
 # If anything below fails on a first install, remove only what this run created (the container and its network).
 # The settings and cache volumes are always kept. A container that already existed is left as it was, unless it is
-# exposed beyond loopback (see exposed below). Every outcome is checked, not assumed.
+# exposed beyond loopback or unsafe (see exposed and unsafe below). Every outcome is checked, not assumed.
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ] && [ "$existed" -eq 0 ]; then
@@ -200,6 +206,9 @@ else "${compose[@]}" logs --tail 40; fail "it did not answer (last HTTP status $
 # Private: Docker may publish only 127.0.0.1:8096, every listener on the port (IPv4 and IPv6) must be loopback, and it
 # must be on its own network alone. If not, it is taken down even if it existed before: it must never stay exposed.
 exposed() { existed=0; fail "$1; taking Jellyfin down so nothing stays exposed (the volumes are kept)."; }
+# The same for privileges and mounts: a re-run may just have recreated the container from a changed file, and it must
+# never be left running privileged, as root, with the Docker socket or with writable media (restart: unless-stopped).
+unsafe() { existed=0; fail "$1; taking Jellyfin down so it does not keep running like that (the volumes are kept)."; }
 bindings="$(docker inspect "$name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
 [ -n "$bindings" ] || exposed "Docker reports no port binding for it"
 for b in $bindings; do
@@ -215,21 +224,21 @@ fi
 nets="$(docker inspect "$name" --format '{{.HostConfig.NetworkMode}}|{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}')"
 [ "$nets" = "$network|$network " ] || exposed "it is not on its own network $network alone ($nets)"
 members="$(docker ps -a --filter "network=$network" --format '{{.Names}}' | sort | tr '\n' ' ' | sed 's/ $//')"
-[ "$members" = "$name" ] || fail "network $network is shared with other containers ($members); it must be Jellyfin's alone."
+[ "$members" = "$name" ] || exposed "network $network is shared with other containers ($members); it must be Jellyfin's alone"
 posture="$(docker inspect "$name" --format 'privileged={{.HostConfig.Privileged}} drop={{join .HostConfig.CapDrop ","}} add={{join .HostConfig.CapAdd ","}} opts={{join .HostConfig.SecurityOpt ","}}')"
-case " $posture " in *" privileged=false "*) ;; *) fail "it runs privileged; it must not ($posture)." ;; esac
-case " $posture " in *" drop=ALL "*) ;; *) fail "not every capability is dropped ($posture)." ;; esac
-case " $posture " in *" add= "*) ;; *) fail "it has capabilities added; it must have none ($posture)." ;; esac
+case " $posture " in *" privileged=false "*) ;; *) unsafe "it runs privileged; it must not ($posture)" ;; esac
+case " $posture " in *" drop=ALL "*) ;; *) unsafe "not every capability is dropped ($posture)" ;; esac
+case " $posture " in *" add= "*) ;; *) unsafe "it has capabilities added; it must have none ($posture)" ;; esac
 nnp=0
 IFS=, read -ra security_opts <<<"${posture##*opts=}"
 for o in "${security_opts[@]}"; do
   case "$o" in no-new-privileges|no-new-privileges:true|no-new-privileges=true) nnp=1 ;; esac
 done
-[ "$nnp" -eq 1 ] || fail "no-new-privileges is not set ($posture)."
+[ "$nnp" -eq 1 ] || unsafe "no-new-privileges is not set ($posture)"
 devices="$(docker inspect "$name" --format '{{range .HostConfig.Devices}}{{.PathOnHost}}:{{.PathInContainer}} {{end}}')"
 expected_devices=""
 [ "$gpu" != "intel" ] || expected_devices="/dev/dri/renderD128:/dev/dri/renderD128 "
-[ "$devices" = "$expected_devices" ] || fail "it has devices '${devices}', expected '${expected_devices:-none}'."
+[ "$devices" = "$expected_devices" ] || unsafe "it has devices '${devices}', expected '${expected_devices:-none}'"
 say "Private: Docker publishes 127.0.0.1:$port only, IPv4 and IPv6 listeners checked; own network $network, shared with nothing."
 say "Least privilege: not privileged, every capability dropped, none added, no-new-privileges, devices: ${devices:-none}."
 
@@ -249,18 +258,18 @@ say "Restarts after a reboot: yes (unless-stopped)."
 # Mounts: exactly its settings, its cache and the media folder. Nothing else, so no Docker socket under any path.
 mount_set="$(docker inspect "$name" --format '{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}' | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ')"
 [ "$mount_set" = "bind:/media volume:/cache volume:/config " ] \
-  || fail "it has mounts other than its settings, cache and media ($mount_set); nothing else may be mounted."
+  || unsafe "it has mounts other than its settings, cache and media ($mount_set); nothing else may be mounted"
 mounts="$(docker inspect "$name" --format '{{range .Mounts}}{{.Source}} {{end}}')"
-[[ $mounts != *docker.sock* ]] || fail "the Docker socket is mounted; it must not be."
+[[ $mounts != *docker.sock* ]] || unsafe "the Docker socket is mounted; it must not be"
 uid="$(docker exec "$name" id -u)"
-[ "$uid" != "0" ] || fail "it runs as root; compose.yml sets user 1000:1000."
+[ "$uid" != "0" ] || unsafe "it runs as root; compose.yml sets user 1000:1000"
 [ "$(config_volume)" = "$volume" ] || fail "its settings are not on volume $volume."
 docker exec "$name" sh -c 'test -w /config && test -w /cache' || fail "it cannot write to its settings (/config) or cache (/cache)."
 say "Docker socket: not mounted. User: $uid (not root). Settings volume $volume and cache: writable."
 media_now="$(media_mount)"
-[ "${media_now%|*}" = "$media" ] || fail "the media folder mounted is '${media_now%|*}', expected $media."
-[ "${media_now##*|}" = "false" ] || fail "the media folder is mounted writable; it must be read-only."
-docker exec "$name" sh -c 'test ! -w /media' || fail "Jellyfin can write to the media folder; it must be read-only."
+[ "${media_now%|*}" = "$media" ] || unsafe "the media folder mounted is '${media_now%|*}', expected $media"
+[ "${media_now##*|}" = "false" ] || unsafe "the media folder is mounted writable; it must be read-only"
+docker exec "$name" sh -c 'test ! -w /media' || unsafe "Jellyfin can write to the media folder; it must be read-only"
 docker exec "$name" sh -c 'test -r /media && test -x /media' \
   || fail "Jellyfin's user (1000) cannot read $media. Make it readable (for example chmod o+rx on the folder), then run again."
 say "Media: $media, mounted read-only and readable by Jellyfin's user."
@@ -318,7 +327,7 @@ if [ "$mode" = "--serve" ]; then
   if [ "$account" = "unknown" ] && [ "$override" != "--admin-account-exists" ]; then
     fail "could not confirm the setup wizard is finished. If you have created your admin account, run: install.sh --serve --admin-account-exists. Not published."
   fi
-  raw_before="$(tailscale serve status --json)"
+  raw_before="$(tailscale serve status --json)" || fail "could not read Tailscale Serve's setup (is Tailscale running?). Not published."
   before="$(tr -d '[:space:]' <<<"$raw_before")"
   ours="\"Proxy\":\"http://127.0.0.1:$port\""
   on_port="$(grep -oE ":$serve_port\":\{\"Handlers\":\{[^}]*\}" <<<"$before" || true)"
@@ -342,8 +351,13 @@ if [ "$mode" = "--serve" ]; then
   saved="$saved_dir/tailscale-serve-before-$(date -u +%Y%m%dT%H%M%SZ).json"
   (umask 077 && mkdir -p "$saved_dir" && printf '%s\n' "$raw_before" > "$saved") # folder 0700, file 0600
   say "Saved the current Tailscale Serve setup to $saved."
-  tailscale serve --bg --https=$serve_port "http://127.0.0.1:$port"
-  after="$(tailscale serve status --json)"
+  tailscale serve --bg --https=$serve_port "http://127.0.0.1:$port" \
+    || fail "tailscale serve did not publish Jellyfin. Check 'tailscale serve status' against the copy saved in $saved."
+  # Never leave an address published that could not be checked (for Funnel, or a lost address).
+  after="$(tailscale serve status --json)" || {
+    tailscale serve --https=$serve_port off || true
+    fail "could not read Tailscale Serve's setup back after publishing, so Jellyfin's address was withdrawn. Check 'tailscale serve status'."
+  }
   after="$(tr -d '[:space:]' <<<"$after")"
   if funnel_on "$after"; then
     tailscale serve --https=$serve_port off
