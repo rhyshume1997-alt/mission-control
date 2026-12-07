@@ -64,6 +64,7 @@ try {
   const result = await page.evaluate(async (ms) => {
     const g = document.querySelector('[aria-label="Simulated office movement test"]');
     const frames = [];
+    const long = [];
     const seen = {};
     const poses = {};
     const art = {};
@@ -75,6 +76,7 @@ try {
     await new Promise((done) => {
       const tick = (t) => {
         frames.push(t - last);
+        if (t - last > 33.4 && frames.length > 1) long.push([+((t - t0) / 1000).toFixed(2), +(t - last).toFixed(1)]);
         last = t;
         for (const a of g.querySelectorAll("[data-activity]")) {
           const id = a.dataset.testid?.replace("office-actor-", "") ?? "?";
@@ -96,6 +98,8 @@ try {
       fps: +(frames.length / (ms / 1000)).toFixed(1),
       frameMs: { median: +pct(0.5).toFixed(1), p95: +pct(0.95).toFixed(1), p99: +pct(0.99).toFixed(1), max: +sorted[sorted.length - 1].toFixed(1) },
       framesOver33ms: sorted.filter((d) => d > 33.4).length,
+      // When each frame over 33 ms ended (seconds into the measurement) and how long it took, ms.
+      longFrames: long.slice(0, 200),
       activityFrames: seen,
       ...(Object.keys(poses).length ? { poseFrames: poses } : {}),
       framesWithMovementPerCharacter: moved,
