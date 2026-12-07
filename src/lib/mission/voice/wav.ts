@@ -72,5 +72,10 @@ export function envelopeOf(buf: Uint8Array): Uint8Array {
     const rms = Math.sqrt(sum / Math.max(1, to - from));
     out[w] = Math.min(255, Math.round(rms * 4 * 255)); // speech RMS is about 0.05 to 0.25, so 4x fills the range
   }
+  // Voices differ in loudness (Phonon speaks quietly: the real samples peaked at about 0.27 on this scale), and a quiet voice should still open its
+  // mouth as far as a loud one. Volume is applied separately as playback gain, so the envelope is scaled per line: its 95th percentile maps to about 0.85.
+  const sorted = Array.from(out).filter((x) => x > 2).sort((a, b) => a - b);
+  const p95 = sorted.length ? sorted[Math.floor(sorted.length * 0.95)]! : 0;
+  if (p95 >= 6) { const k = 217 / p95; for (let w = 0; w < out.length; w++) out[w] = Math.min(255, Math.round(out[w]! * k)); }
   return out;
 }

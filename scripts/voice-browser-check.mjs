@@ -10,6 +10,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { readFileSync, existsSync } from "node:fs";
+import { envelopeOf } from "../src/lib/mission/voice/wav.ts";
 
 const port = 8097;
 const base = `http://127.0.0.1:${port}`;
@@ -101,6 +103,35 @@ try {
   // after release no live microphone track remains
   const live = await B.evaluate(async () => (await navigator.mediaDevices.enumerateDevices(), document.querySelectorAll("audio,video").length));
   check("no media element left running", live === 0);
+
+  // real speech: a sample made by the real engine is played through the real player; the office adapter must show the mouth moving.
+  // The host here only has the fixture engine, so the events and audio of this one line are supplied by the test (route interception); everything after that, the
+  // dock, the audio player, the envelope lookup, the speaking bus and the office adapter, is the production code.
+  const realDir = process.env.VOICE_REAL_WAV_DIR;
+  const realFile = realDir ? `${realDir}/sys-finished.wav` : "";
+  if (realDir && existsSync(realFile)) {
+    const wav = readFileSync(realFile);
+    const env = Buffer.from(envelopeOf(new Uint8Array(wav))).toString("base64");
+    await B.mouse.click(20, 20);
+    await sleep(500);
+    await B.evaluate(() => { window.__max = { ozo: 0, claude: 0, sys: 0 }; });
+    await B.evaluate(async () => {
+      const m = await import("/src/lib/mission/voice/office-adapter.ts");
+      window.__sysSeen = [];
+      m.officeSpeaking.subscribe((l) => window.__sysSeen.push(l.sys));
+    });
+    let sent = false;
+    await B.route("**/api/v1/voice/events*", async (route) => {
+      if (sent) return route.continue();
+      sent = true;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ audioOwner: true, events: [{ seq: 99999, at: Date.now(), type: "ready", id: "vo-aaaaaaaaaaaa", character: "sys", event: "task_finished", text: "The check has finished.", volume: 0.8, durationMs: 3500, envelope: env, audioUrl: "/api/v1/voice/audio/vo-aaaaaaaaaaaa" }] }) });
+    });
+    await B.route("**/api/v1/voice/audio/vo-aaaaaaaaaaaa*", (route) => route.fulfill({ status: 200, contentType: "audio/wav", body: wav }));
+    await sleep(5500);
+    const seen = await B.evaluate(() => window.__sysSeen);
+    const peak = Math.max(0, ...seen), open = seen.filter((v) => v > 0.2).length, closed = seen.filter((v) => v < 0.05).length;
+    check("real sample (Sys, real engine) plays in the browser and the mouth level opens, closes and ends at 0", peak > 0.4 && open > 10 && closed > 3 && seen[seen.length - 1] === 0, `peak ${peak.toFixed(2)}, open frames ${open}, closed frames ${closed}, frames ${seen.length}`);
+  } else results.push({ name: "real sample in the browser", pass: true, detail: "SKIPPED: VOICE_REAL_WAV_DIR not set or sample missing" });
 
   // kiosk
   const k = await A.evaluate(async () => { const r = await fetch("/api/v1/voice/speak", { method: "POST", credentials: "same-origin", headers: { "x-mc-request": "1", "x-mc-surface": "kiosk", "content-type": "application/json" }, body: JSON.stringify({ character: "ozo", event: "reply", text: "Hello there" }) }); return r.status; });

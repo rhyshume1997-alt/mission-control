@@ -239,3 +239,11 @@ it("replies from a conversation: opt-in, capped at a sentence, spoken once per m
   assert.equal(svc.speak({ character: "claude", event: "reply", text: "A preview line.", surface: "operator" }).state, "queued", "a settings preview has no ref and always plays");
   await svc.idle();
 });
+
+it("wav: the mouth envelope is scaled per line, so a quiet voice opens as far as a loud one", () => {
+  const tone = (amp: number) => encodeWav(Int16Array.from({ length: 24000 }, (_, i) => Math.round(Math.sin(i / 8) * amp * (i % 4800 < 3600 ? 1 : 0.05))), 24000);
+  const quiet = envelopeOf(tone(2500)), loud = envelopeOf(tone(20000));
+  assert.ok(Math.max(...quiet) >= 200 && Math.max(...loud) >= 200, `${Math.max(...quiet)} ${Math.max(...loud)}`);
+  assert.ok(Math.min(...quiet) < 60, "gaps still close the mouth");
+  assert.equal(Math.max(...envelopeOf(encodeWav(new Int16Array(24000), 24000))), 0, "silence stays silent");
+});
