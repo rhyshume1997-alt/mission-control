@@ -306,3 +306,19 @@ it("segmentation: runs become strips on the ground line, the figure (not an \"!\
   assert.throws(() => segSpec({ walk: { loop: true, durationMs: 100, directions: { se: { run: { row: 1, from: 3, to: 2 } } } } }), /to must be from or later/);
   assert.throws(() => segSpec({ walk: { loop: true, durationMs: [100, 100], directions: { se: { run: { row: 1, from: 1, to: 3 } } } } }), /3 frames but 2 durations/);
 });
+
+it("the pack's remaining-art format (2048 × 768, 3 rows × 8 columns of 256 px on magenta) converts with the documented spec", () => {
+  // A SYNTHETIC sheet in exactly that format: flat shapes, slightly different feet heights per frame.
+  const sheet = createImage(2048, 768);
+  for (let p = 0; p < sheet.width * sheet.height; p++) sheet.data.set([255, 0, 255, 255], p * 4);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 8; c++) {
+    const ox = c * 256, oy = r * 256, foot = 232 + (c % 3), cx = 120 + c;
+    for (let y = foot - 150; y <= foot; y++) for (let x = cx - 40; x <= cx + 40; x++) sheet.data.set([...NAVY, 255], ((oy + y) * 2048 + ox + x) * 4);
+    for (let y = foot - 200; y < foot - 150; y++) for (let x = cx - 30; x <= cx + 30; x++) sheet.data.set([...HEAD, 255], ((oy + y) * 2048 + ox + x) * 4);
+  }
+  const spec = parseSpec(JSON.parse(readFileSync(new URL("../../../../docs/art/three-by-eight-template.json", import.meta.url), "utf8")));
+  const strips = runPipeline(sheet, spec);
+  assert.deepEqual(strips.map((s) => `${s.state}.${s.direction}:${s.animation.frames}`), ["walk.se:8", "walk.ne:8", "sit.ne:4", "type.ne:4"]);
+  for (const s of strips) for (const [i, c] of s.checks.entries()) assert.ok(c.ok, `${s.state}.${s.direction} frame ${i + 1}: ${c.problems.join("; ")}`);
+  assert.deepEqual(strips[0]!.animation.frameSize, [256, 256]);
+});

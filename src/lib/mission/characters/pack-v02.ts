@@ -1,0 +1,173 @@
+import { z } from "zod";
+import { characterIds, type CharacterId, type Heading } from "./manifest.ts";
+
+/**
+ * The owner's animation pack v0.2 (Mission Control Animation Handover v0.2), as the isometric office uses it.
+ *
+ * The pack is stored unchanged in `assets/animation-handover-v0.2/`; the runtime copies (each character's PixiJS atlas
+ * and the pack's manifest) are in `public/characters/v0.2/`, byte for byte. v0.1 is untouched. Ozo and Claude have
+ * directional clips (walk, stand, sit, seated, type, stand up); the others have a legacy idle only, and Sys is not in
+ * the pack, so everyone but Ozo and Claude keeps the v0.1 path.
+ *
+ * This module is pure (no PixiJS, no browser): the manifest's schema, the clip a character should show, and the
+ * heading from a path with hysteresis. It follows the pack's integration contract (its README, points 3 to 7):
+ *
+ * - the isometric path sets the direction (right/down SE, right/up NE, left/down SW, left/up NW), with hysteresis so a
+ *   path running nearly straight up or across the screen does not flicker between two views;
+ * - `walk_*` only while the position actually changes; `stand_*` on arrival;
+ * - at a workstation: `sit_*` once, then `seated_*`, `type_*` only while genuine work is recorded, and `standup_*` once
+ *   when the character stops being at the desk without walking off; a workstation uses the rear-facing views (NE, NW);
+ * - transitions are cancelled at once when the character walks, is disconnected or leaves for the sofa;
+ * - a missing clip falls back to a static frame (never a moved still pretending to walk), reported as such;
+ * - reduced motion shows the static `stand_*` and `seated_*` frames only.
+ *
+ * No animation drives anything: a finished clip never advances a task, and the clip only follows the pose the
+ * office already derives from real statuses.
+ */
+
+export const PACK_V02_BASE = "/characters/v0.2/";
+
+const clip = z.object({
+  frameIds: z.array(z.string().regex(/^[A-Za-z_]+\/\d{2}$/)).min(1).max(64),
+  durationMs: z.array(z.number().int().min(16).max(10_000)).min(1),
+  loop: z.boolean(),
+  quality: z.string().max(80),
+  mirrored: z.boolean(),
+  anchor: z.tuple([z.number(), z.number()]),
+}).refine((c) => c.frameIds.length === c.durationMs.length, "one duration per frame");
+const assetPath = z.string().regex(/^characters\/[a-z]+\/[a-z0-9_./-]+$/i).refine((p) => !p.includes(".."), "no parent paths");
+const packCharacter = z.object({
+  displayName: z.string(),
+  status: z.string(),
+  atlas: assetPath.optional(),
+  clips: z.record(z.string(), clip).default({}),
+});
+export const packManifestSchema = z.object({
+  schemaVersion: z.literal(1),
+  packVersion: z.string(),
+  frameSize: z.tuple([z.literal(256), z.literal(256)]),
+  groundAnchor: z.tuple([z.literal(128), z.literal(244)]),
+  characters: z.partialRecord(z.enum(characterIds), packCharacter),
+});
+export type PackManifest = z.infer<typeof packManifestSchema>;
+export type PackClip = z.infer<typeof clip>;
+
+export function parsePackManifest(raw: unknown): PackManifest {
+  const r = packManifestSchema.safeParse(raw);
+  if (!r.success) throw new Error(`animation pack v0.2 manifest: ${r.error.issues[0]!.path.join(".")}: ${r.error.issues[0]!.message}`);
+  return r.data;
+}
+
+export const packDirections = ["SE", "SW", "NE", "NW"] as const;
+export type PackDirection = (typeof packDirections)[number];
+export const toPackDirection = (h: Heading): PackDirection => h.toUpperCase() as PackDirection;
+
+/** Whether the office should drive a character from the pack: it has an atlas and at least one walk clip. */
+export function usesPack(m: PackManifest | null, id: CharacterId): boolean {
+  const c = m?.characters[id];
+  return !!c?.atlas && packDirections.some((d) => c.clips[`walk_${d}`]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Direction with hysteresis.
+// ---------------------------------------------------------------------------------------------------------------------
+/**
+ * The heading for a screen-space movement (`dx` right, `dy` down), keeping the previous heading's east/west half when
+ * the movement is nearly vertical on screen, and its north/south half when nearly horizontal, so a path along a tile
+ * boundary does not flick between views. `margin` is how far from the boundary (as a share of the other component) a
+ * movement must be to change that half.
+ */
+export function nextHeading(prev: Heading | null, dx: number, dy: number, margin = 0.35): Heading | null {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ax < 1e-6 && ay < 1e-6) return prev;
+  const prevEw = prev ? prev[1]! : null, prevNs = prev ? prev[0]! : null;
+  const ew = ax > margin * ay || !prevEw ? (dx < 0 ? "w" : "e") : prevEw;
+  const ns = ay > margin * ax || !prevNs ? (dy < 0 ? "n" : "s") : prevNs;
+  return `${ns}${ew}` as Heading;
+}
+
+/** Screen-space movement for a move on the floor (u along the right-hand wall, v along the left; 2:1 projection). */
+export const floorDeltaToScreen = (du: number, dv: number) => ({ dx: (du - dv) / 2, dy: (du + dv) / 4 });
+
+/** A workstation uses the rear-facing views: towards the desk, but always north-east or north-west. */
+export const rearFacing = (towardsDesk: Heading | null): "NE" | "NW" => (towardsDesk === "sw" || towardsDesk === "nw" ? "NW" : "NE");
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The clip to show.
+// ---------------------------------------------------------------------------------------------------------------------
+export type MotionKind = "walk" | "stand" | "sit" | "seated" | "type" | "standup";
+export type Motion = { kind: MotionKind; clip: string; startedAt: number };
+export type MotionInput = {
+  now: number;
+  /** The position changed since the last frame (the simulation moved the character). */
+  moving: boolean;
+  /** At its own workstation (a seated pose). */
+  atDesk: boolean;
+  /** Genuine active work is recorded: a live status with a task at the station (the office's "seated-typing" pose). */
+  working: boolean;
+  /** Heading for walking and standing. */
+  heading: Heading;
+  /** The rear-facing view for the workstation. */
+  desk: "NE" | "NW";
+  /** Not drawn from the pack at all now (on the sofa, absent, disconnected): any transition is dropped at once. */
+  elsewhere: boolean;
+  reducedMotion: boolean;
+};
+
+/** What a clip resolves to: the clip itself, a static stand-in for a missing one, or nothing in the pack. */
+export type ClipChoice =
+  | { kind: "clip"; clip: string; frame: number; motion: Motion }
+  | { kind: "static"; clip: string; frame: number; motion: Motion; missing: string }
+  | null;
+
+const total = (c: PackClip) => c.durationMs.reduce((n, d) => n + d, 0);
+/** The frame of a clip `t` ms after it started: loops wrap, one-shots hold their last frame. */
+export function clipFrame(c: PackClip, t: number): number {
+  const sum = total(c);
+  let rest = c.loop ? ((t % sum) + sum) % sum : Math.max(0, t);
+  for (let i = 0; i < c.durationMs.length; i++) { rest -= c.durationMs[i]!; if (rest < 0) return i; }
+  return c.durationMs.length - 1;
+}
+
+/**
+ * The next motion for a pack character, from the previous one and this frame's facts. Pure: the same inputs give the
+ * same answer, so the rules are unit tested.
+ */
+export function nextMotion(prev: Motion | null, i: MotionInput, clips: Record<string, PackClip>): Motion | null {
+  if (i.elsewhere) return null;
+  const start = (kind: MotionKind, name: string): Motion => (prev && prev.kind === kind && prev.clip === name ? prev : { kind, clip: name, startedAt: i.now });
+  const dir = toPackDirection(i.heading);
+  if (i.reducedMotion) {
+    // Still frames only, and no transitions.
+    return i.atDesk && !i.moving ? start("seated", `seated_${i.desk}`) : start("stand", `stand_${dir}`);
+  }
+  // Walking cancels everything else at once.
+  if (i.moving) return start("walk", `walk_${dir}`);
+  const done = (m: Motion) => { const c = clips[m.clip]; return !c || i.now - m.startedAt >= total(c); };
+  if (i.atDesk) {
+    if (prev?.kind === "sit" && !done(prev)) return prev;
+    const seatedAlready = prev && (prev.kind === "seated" || prev.kind === "type" || prev.kind === "sit");
+    if (!seatedAlready) return start("sit", `sit_${i.desk}`);
+    return i.working ? start("type", `type_${i.desk}`) : start("seated", `seated_${i.desk}`);
+  }
+  // Not at the desk and not moving: stand up once if just seated there, then stand.
+  if (prev && (prev.kind === "seated" || prev.kind === "type" || prev.kind === "sit")) {
+    const side = prev.clip.endsWith("NW") ? "NW" : "NE";
+    return start("standup", `standup_${side}`);
+  }
+  if (prev?.kind === "standup" && !done(prev)) return prev;
+  return start("stand", `stand_${dir}`);
+}
+
+/**
+ * The frame to draw for a motion, or a static stand-in when the clip is missing (reported, never animated): the
+ * standing frame for the same direction, then any standing frame.
+ */
+export function chooseClip(m: Motion | null, now: number, clips: Record<string, PackClip>): ClipChoice {
+  if (!m) return null;
+  const c = clips[m.clip];
+  if (c) return { kind: "clip", clip: m.clip, frame: clipFrame(c, now - m.startedAt), motion: m };
+  const dir = m.clip.slice(-2);
+  const fallback = [`stand_${dir}`, `seated_${dir}`, ...packDirections.map((d) => `stand_${d}`)].find((n) => clips[n]);
+  return fallback ? { kind: "static", clip: fallback, frame: 0, motion: m, missing: m.clip } : null;
+}

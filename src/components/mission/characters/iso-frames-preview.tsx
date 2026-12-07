@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { CHARACTER_BASE, characterIds, frameAt, isoDirections, stateIds, type Animation, type CharacterManifest } from "@/lib/mission/characters/manifest";
+import { PACK_V02_BASE, packDirections, parsePackManifest, usesPack, type PackManifest } from "@/lib/mission/characters/pack-v02";
 import { subscribe } from "./clock";
 
 const directionName = { se: "south-east", ne: "north-east" } as const;
@@ -73,6 +74,44 @@ export function IsoFramesPreview({ manifest, reducedMotion }: { manifest: Charac
         ))}
       </div>
       {without.length > 0 && <p className="mt-3 text-sm text-muted">No directional frames yet: {without.join(", ")}. The isometric office uses their own frames where they have any (Sys's walk) and otherwise their still, mirrored for left; never a faked walk.</p>}
+      <PackSummary manifest={manifest} />
     </Panel>
+  );
+}
+
+/** Which clips the owner's animation pack v0.2 has for each character, and what the isometric office does with them. */
+function PackSummary({ manifest }: { manifest: CharacterManifest }) {
+  const [pack, setPack] = useState<PackManifest | null | "error">(null);
+  useEffect(() => {
+    let live = true;
+    fetch(`${PACK_V02_BASE}manifest.json`).then((r) => r.json()).then((j) => { if (live) setPack(parsePackManifest(j)); }).catch(() => { if (live) setPack("error"); });
+    return () => { live = false; };
+  }, []);
+  if (pack === null) return null;
+  if (pack === "error") return <p className="mt-4 text-sm">Animation pack v0.2 could not be read, so the office uses v0.1 for everyone.</p>;
+  const name = (id: (typeof characterIds)[number]) => manifest.characters[id]!.name;
+  return (
+    <section className="mt-5" data-testid="iso-pack-v02">
+      <h3 className="text-sm font-medium">Animation pack v0.2 (provisional, from the owner)</h3>
+      <ul className="mt-1 space-y-1 text-sm">
+        {characterIds.map((id) => {
+          const c = pack.characters[id];
+          const clips = Object.keys(c?.clips ?? {});
+          const kinds = ["walk", "stand", "sit", "seated", "type", "standup"];
+          const missing = kinds.flatMap((k) => (k === "walk" || k === "stand" ? packDirections : (["NE", "NW"] as const)).map((d) => `${k}_${d}`)).filter((n) => !clips.includes(n));
+          const mirrored = clips.filter((n) => c!.clips[n]!.mirrored);
+          return (
+            <li key={id} data-testid={`iso-pack-${id}`}>
+              <strong>{name(id)}:</strong>{" "}
+              {usesPack(pack, id)
+                ? `the isometric office uses the pack: ${clips.length} clips (walk and stand in four directions; sit, seated, typing and standing up facing north-east and north-west${mirrored.length ? `; ${mirrored.length} of them are mirrored in the pack` : ""}).${missing.length ? ` Frames missing: ${missing.join(", ")}.` : ""} Typing plays only while a task is recorded.`
+                : clips.length
+                  ? `only ${clips.join(", ")} in the pack; the office keeps v0.1, and walking shows a still marked "frames missing".`
+                  : `not in the pack; the office keeps v0.1.`}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }

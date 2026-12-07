@@ -31,13 +31,16 @@ easel, sofa, table, approvals kiosk and plants. `art.json` does not apply to it 
 - Each piece stands on exactly the floor cells the simulation treats as blocked, so finished artwork for a piece must
   fit that footprint (`pieceBox` in `src/lib/mission/characters/office-iso.ts`).
 - The projection is 2:1 isometric: one floor tile is twice as wide as it is high on screen.
-- Characters use directional frame strips where they exist (see docs/ASSET-PIPELINE.md): today only Ozo's
-  provisional draft (walk south-east and north-east, sit down and seated typing north-east), mirrored for west-facing
-  headings. Everyone else has one view, mirrored for left, and one walking away from the viewer still shows its front.
-  Seated characters without sitting frames are their picture with the legs hidden at seat height. Ozo, with frames,
-  sits down (the frames once), types while a real task of his runs, and stands up (the frames in reverse); the
-  office's chair stands under him. Someone resting, asleep or not connected on a
-  sofa seat is drawn the same way, sitting on the cushions (`sofaSeat`), never standing inside the sofa.
+- Ozo and Claude are drawn from the owner's animation pack v0.2 (`public/characters/v0.2/`, see
+  docs/ANIMATION-PACK-V0.2.md): walking and standing in four directions, and at their desks sitting down, seated,
+  typing (only while a recorded task of theirs runs) and standing up, facing the desk from behind (north-east or
+  north-west). The office's chair stays a separate object. Until a pack atlas has loaded, or if it cannot, they fall
+  back to v0.1.
+- Everyone else uses v0.1: directional frame strips where they exist (docs/ASSET-PIPELINE.md), otherwise one view,
+  mirrored for left, so one walking away from the viewer still shows its front. Seated characters without sitting
+  frames are their picture with the legs hidden at seat height. Someone resting, asleep or not connected on a sofa
+  seat is drawn that way, sitting on the cushions (`sofaSeat`), never standing inside the sofa; the pack has no sofa
+  clip, so Ozo and Claude use v0.1 there too.
 - The approvals station is a counter across its whole footprint, with its terminal at the end where the queue starts,
   so the first in line stands at it. Finished artwork should keep the terminal at that end.
 - Live effects come only from real records: lit and labelled desk screens (working on a recorded task, available,

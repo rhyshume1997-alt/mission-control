@@ -76,6 +76,17 @@ A small JSON file kept next to the sheet. Checked by `pipelineSpecSchema` in
 | `states.<state>` | `loop`, `durationMs` (one number for every frame, or one per frame) and `directions`. |
 | `directions` | Only `se` (south-east: three-quarter front, facing the viewer's right) and `ne` (north-east: three-quarter back, facing the viewer's right). South-west and north-west are these mirrored by the renderer, so they are never drawn or listed; the spec refuses them. Each is either a `grid` (`x`, `y`, `width`, `height`, `count`, optional `columns`, `gapX`, `gapY`) or a list of `frames` boxes `[x, y, width, height]`, in playing order. |
 
+## The animation pack's sheet format (3 × 8)
+
+The owner's animation pack v0.2 defines the format for the characters still missing directional art ("Remaining art
+queue" in `assets/animation-handover-v0.2/pack/README.md`): one 2048 × 768 sheet per character, 8 columns × 3 rows
+of 256 px cells on pure magenta. Row 1: eight south-east walking frames. Row 2: eight north-east walking frames.
+Row 3: four frames sitting down, then four seated typing, facing north-east. `docs/art/three-by-eight-template.json`
+is the spec for exactly that layout, with the pack's timings (walk 110 ms, sit 125 ms, typing 140 ms): copy it next to
+the sheet and change `character`, `sheet`, `outDir` and `kind`. A test converts a synthetic sheet in that format with
+it. Ozo's draft 1 was already in this format. The pack's own Python script is kept only as a record; this pipeline
+needs nothing beyond Node.
+
 ## Sheets that are not a grid: segmentation
 
 Some sheets have frames of different sizes at uneven spacing (the owner's second Ozo sheet). Add `segment` to the spec

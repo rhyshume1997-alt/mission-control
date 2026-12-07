@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { Container, Graphics, Sprite, Text, Texture, TextureSource } from "pixi.js";
-import { CHARACTER_BASE, frameAt, resolveIsoVisual, resolveVisual, type CharacterId, type CharacterManifest, type CharacterState, type Heading } from "@/lib/mission/characters/manifest";
+import type { Container, Graphics, Sprite, Spritesheet, Text, Texture, TextureSource } from "pixi.js";
+import { CHARACTER_BASE, characterIds, frameAt, resolveIsoVisual, resolveVisual, type CharacterId, type CharacterManifest, type CharacterState, type Heading } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
@@ -13,6 +13,9 @@ import {
   SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, seatPhase, sofaPoses, sysCanCheck,
   type DeskScreen, type IsoPose, type ReadingStamps, type ScreenCheck,
 } from "@/lib/mission/characters/office-behaviour";
+import {
+  PACK_V02_BASE, chooseClip, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, usesPack, type ClipChoice, type Motion, type PackManifest,
+} from "@/lib/mission/characters/pack-v02";
 import { presenceText } from "./office-profile";
 import { useReducedMotion } from "./use-manifest";
 import { useLivingOffice, type ActorVisual } from "./use-living-office";
@@ -338,7 +341,17 @@ type Actor = {
   flip: boolean; heading: Heading; last: { x: number; y: number } | null; pose: IsoPose | null;
   /** Whether it is seated at its desk, and when that last changed (clock ms), for sitting down and standing up. */
   seated: boolean; seatChangedAt: number;
+  /** Animation pack v0.2: the clip being played, when it last moved (clock ms), and where the walking heading was
+   * last measured from (the heading changes only after a short distance, with hysteresis). */
+  motion: Motion | null; movedAt: number; headingFrom: FloorPoint | null; walkHeading: Heading | null;
 };
+/** Pack v0.2 frames are 256 px with the ground point at (128, 244). */
+const PACK_ANCHOR_Y = 244 / 256;
+/** How far (in floor tiles) a character moves before its walking heading is measured again. */
+const HEADING_STEP = 0.15;
+/** A character counts as moving for this long (ms) after its position last changed, so a walk does not flicker to a
+ * stand between two simulation steps. */
+const MOVING_GRACE_MS = 160;
 const ANCHOR_Y = 0.953;
 const seatedPoses = new Set<IsoPose>(["seated", "seated-typing"]);
 /** Seated: the share of the picture kept (head to hips), and the chair's seat height in tiles. */
@@ -518,10 +531,28 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         shadows.addChild(shadow);
         scene.addChild(sprite);
         labels.addChild(tag);
-        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", tagW: 0, tagH: 0, flip: false, heading: "se", last: null, pose: null, seated: false, seatChangedAt: -Infinity };
+        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", tagW: 0, tagH: 0, flip: false, heading: "se", last: null, pose: null, seated: false, seatChangedAt: -Infinity, motion: null, movedAt: -Infinity, headingFrom: null, walkHeading: null };
         actors.set(id, actor);
         return actor;
       };
+
+      // Animation pack v0.2 (pack-v02.ts): its manifest, then each pack character's atlas on its own, once the scene is
+      // up. Until a character's atlas has arrived (or if it cannot be loaded) that character is drawn from v0.1 as before.
+      let pack: PackManifest | null = null;
+      const packSheets = new Map<CharacterId, Spritesheet>();
+      void (async () => {
+        try {
+          const res = await fetch(`${PACK_V02_BASE}manifest.json`);
+          if (!res.ok || destroyed) return;
+          pack = parsePackManifest(await res.json());
+          for (const id of characterIds) {
+            if (!usesPack(pack, id)) continue;
+            PIXI.Assets.load<Spritesheet>(`${PACK_V02_BASE}${pack.characters[id]!.atlas}`)
+              .then((sheet) => { if (!destroyed) packSheets.set(id, sheet); })
+              .catch(() => { /* stays on v0.1 */ });
+          }
+        } catch { pack = null; }
+      })();
 
       const typing = Object.fromEntries(statuses.map((s) => [s.id, hasTypingFrames(manifest, s.id)])) as Record<CharacterId, boolean>;
       const ledState = { blink: -1 };
@@ -550,7 +581,9 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         for (const agent of w.agents) {
           const status = all.find((s) => s.id === agent.id);
           const actor = actorFor(agent.id);
-          const pose = isoPose(agent, status, { typingFrames: typing[agent.id] ?? false, checking: agent.id === "sys" && sysChecking });
+          const packSheet = packSheets.get(agent.id);
+          const packClips = packSheet ? pack?.characters[agent.id]?.clips : undefined;
+          const pose = isoPose(agent, status, { typingFrames: (typing[agent.id] ?? false) || !!packClips?.type_NE || !!packClips?.type_NW, checking: agent.id === "sys" && sysChecking });
           screenModes[agent.id] = deskScreen(status, agent.id === "sys" && sysChecking);
           const v = visualFor(agent, status);
           // Settled on a sofa seat (resting, asleep or not connected): drawn sitting on the cushions, not standing in
@@ -560,8 +593,25 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const feet = P.toScreen(f);
           // Facing: the direction of travel on screen; once settled, towards what the pose is about (the desk's
           // screens, the approvals station, the table).
-          let heading = actor.last ? isoHeading(actor.last, agent) : null;
-          if (!heading) {
+          // While walking, the heading is measured over a short distance with hysteresis (pack-v02.ts `nextHeading`), so a
+          // path along a tile boundary does not flick between views.
+          const movedNow = !!actor.last && (actor.last.x !== agent.x || actor.last.y !== agent.y);
+          if (movedNow) actor.movedAt = now;
+          const moving = now - actor.movedAt < MOVING_GRACE_MS;
+          let heading: Heading | null = null;
+          if (movedNow) {
+            const from = actor.headingFrom ?? f;
+            const du = f.u - from.u, dv = f.v - from.v;
+            if (!actor.headingFrom) actor.headingFrom = f;
+            else if (Math.hypot(du, dv) >= HEADING_STEP) {
+              const d = floorDeltaToScreen(du, dv);
+              actor.walkHeading = nextHeading(actor.walkHeading ?? actor.heading, d.dx, d.dy);
+              actor.headingFrom = f;
+            }
+            heading = actor.walkHeading ?? (actor.last ? isoHeading(actor.last, agent) : null);
+          } else if (!moving) { actor.headingFrom = null; actor.walkHeading = null; }
+          else heading = actor.walkHeading;
+          if (!heading && !moving) {
             const target = facingPiece(pose, agent.id);
             const piece = target ? built.find((p) => p.id === target) : undefined;
             if (piece) heading = headingToBox(f, piece.box);
@@ -575,6 +625,20 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           // real task runs; standing up plays sitting down in reverse.
           const opts = { reducedMotion, preferStrip: true };
           const atDesk = seatedPoses.has(pose);
+          // Animation pack v0.2 (Ozo and Claude, once loaded): the clip follows the pose and the path; see pack-v02.ts.
+          // Not used once settled on the sofa (resting, asleep, not connected): the pack has no clip for that, so the v0.1
+          // drawing, seated, as before. A disconnection cancels any sitting or typing at once: the character walks off.
+          let packChoice: ClipChoice = null;
+          if (packSheet && packClips) {
+            const desk = built.find((p) => p.id === agent.id);
+            actor.motion = nextMotion(actor.motion, {
+              now, moving, atDesk, working: pose === "seated-typing", heading: actor.heading,
+              desk: rearFacing(desk ? headingToBox(f, desk.box) : null),
+              elsewhere: !!onSofa || sofaPoses.has(pose) || !status,
+              reducedMotion,
+            }, packClips);
+            packChoice = chooseClip(actor.motion, now, packClips);
+          } else actor.motion = null;
           if (atDesk !== actor.seated) { actor.seated = atDesk; actor.seatChangedAt = now; }
           const sit = resolveIsoVisual(manifest, agent.id, "sit", actor.heading, opts);
           const sitStrip = sit.visual.kind === "strip" ? sit.visual.animation : null;
@@ -588,14 +652,17 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           if (chosen.direction !== null && ((atDesk && state !== "type") || onSofa)) chosen = { ...chosen, visual: resolveVisual(manifest, agent.id, state, opts), direction: null, exact: false };
           if (sitStrip && (phase.phase === "sitting-down" || phase.phase === "standing-up")) { chosen.visual = sit.visual; chosen.flip = sit.flip; }
           const visual = chosen.visual;
-          actor.flip = chosen.flip;
+          // Pack clips are drawn for every direction (west-facing ones mirrored in the pack itself), so never flipped here.
+          actor.flip = packChoice ? false : chosen.flip;
           // Seated with real frames: the frames show him seated, feet on the floor, so he is drawn whole at floor level
           // with the chair under him. Seated without frames: the still's legs are hidden and its hips rest on the seat.
           const realSeatFrames = visual.kind === "strip" && (atDesk || phase.phase === "standing-up") && (visual.animation === sitStrip || chosen.direction !== null);
-          const seated = (atDesk && !realSeatFrames) || !!onSofa;
+          const seated = (atDesk && !realSeatFrames && !packChoice) || !!onSofa;
           const crop = seated ? SEATED_CROP : 1;
           let t: Texture | null;
-          if (visual.kind === "strip") {
+          const packFrame = packChoice ? packSheet!.textures[packClips![packChoice.clip]!.frameIds[packChoice.frame]!] ?? null : null;
+          if (packFrame) t = packFrame;
+          else if (visual.kind === "strip") {
             const anim = visual.animation;
             const f = phase.phase === "sitting-down" && anim === sitStrip ? frameAt(anim, phase.elapsed)
               : phase.phase === "standing-up" && anim === sitStrip ? anim.frames - 1 - frameAt(anim, phase.elapsed)
@@ -606,7 +673,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           if (t && sprite.texture !== t) { sprite.texture = t; dirty = true; }
           sprite.visible = !!t;
           const h = actorSize * c.scale;
-          const anchorY = seated ? 1 : ANCHOR_Y;
+          const anchorY = seated ? 1 : packChoice ? PACK_ANCHOR_Y : ANCHOR_Y;
           if (sprite.anchor.y !== anchorY) { sprite.anchor.set(0.5, anchorY); dirty = true; }
           if (t) {
             const k = h / (t.frame.height / crop);
@@ -641,6 +708,11 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             const btn = buttons.current.get(agent.id);
             if (btn) { btn.dataset.pose = pose; btn.title = `${c.name}: ${poseLabel[pose]}`; }
           }
+          // Which art is on screen, for checking: a pack clip, a static stand-in for a missing clip, or the v0.1 drawing.
+          const art = packChoice ? (packChoice.kind === "clip" ? `pack v0.2 ${packChoice.clip}` : `pack v0.2 ${packChoice.clip} (still: ${packChoice.missing} frames missing)`)
+            : visual.kind === "strip" ? `v0.1 ${visual.animation.sheet}` : `v0.1 still (${visual.quality})`;
+          const artBtn = buttons.current.get(agent.id);
+          if (artBtn && artBtn.dataset.art !== art) artBtn.dataset.art = art;
           items.push({ id: `actor-${agent.id}`, kind: "actor", box: actorBox(f) });
         }
 
