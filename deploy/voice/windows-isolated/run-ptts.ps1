@@ -20,8 +20,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Root = 'C:\Users\rhysh\Projects\mc-voice-iso'
-$ExpectedIsolatedRunSha256 = 'd74aa93d1ea72b5b63d310dbda26963919e962d86320d4ffe3f8cabf679a23fe'
-$ExpectedManifestSha256 = '65cbe57d3926decaf2464079872419540525f3d4ce807f7b722a7bcc6af2db06'
+$ExpectedIsolatedRunSha256 = 'f5435674a616d7245e796696e257910e0bedacfa84c706863a46f2a39f80a7a9'
+$ExpectedManifestSha256 = 'd0a710ea4878e9c0359b7541d363cad6c73726cdfcfa209bca1c28c483c180f8'
 
 function Read-Verified([string]$name, [string]$expected) {
   $bytes = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot $name))
