@@ -1,18 +1,20 @@
 import { Link } from "@tanstack/react-router";
 import { CheckCircle2, Settings, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { characterIds, type CharacterId } from "@/lib/mission/characters/manifest";
 import { officeState, type CharacterStatus } from "@/lib/mission/characters/office-state";
 import { OfficeScene, Roster } from "@/components/mission/characters/office-page";
 import { OfficeProfile } from "@/components/mission/characters/office-profile";
 import { useCharacterManifest, useReducedMotion } from "@/components/mission/characters/use-manifest";
 import { connectionStatus } from "@/lib/mission/kiosk/backoff";
+import { feedIsCurrent } from "@/lib/mission/kiosk/feed";
 import { dimState, wakeUntil } from "@/lib/mission/kiosk/dimming";
 import { choose, startRotation, tick, touched, type RotationState } from "@/lib/mission/kiosk/rotation";
 import { monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles, type ServiceTone } from "@/lib/mission/kiosk/services";
 import { PANEL_LABELS, defaultKioskSettings, loadKioskSettings, saveKioskSettings, sanitiseKioskSettings, type KioskSettings, type PanelId } from "@/lib/mission/kiosk/settings";
 import type { SysMonitoringView } from "@/lib/mission/sys/monitoring";
-import { kioskFixture } from "./kiosk-fixture";
+import type { OfficeSnapshot } from "@/lib/mission/characters/office-state";
+import "./kiosk-flag";
 import { KioskSettingsPanel } from "./kiosk-settings-panel";
 import { useKioskFeed } from "./use-kiosk-feed";
 import { useWakeLock } from "./use-wake-lock";
@@ -31,22 +33,37 @@ function offlineStatuses(why: string): CharacterStatus[] {
   return characterIds.map((id) => ({ id, presence: "disconnected", state: "sleep", reason: why, place: "rest", taskId: null, partner: null, oneShot: null, counts: { running: 0, waiting: 0, queued: 0 } }));
 }
 
-/** The dark layer for night hours. While it is up, a touch brightens the screen briefly and does nothing else. */
-function NightLayer({ settings }: { settings: KioskSettings }) {
-  const now = useNow(1000);
-  const [wakingUntil, setWakingUntil] = useState(0);
-  const state = dimState(new Date(now), settings, wakingUntil);
-  if (!state.dimmed) return null;
+/** The dark layer for night hours. While it is up, a touch, Enter or Space brightens the screen briefly and does nothing else. */
+function NightLayer({ level, seconds, onWake }: { level: string; seconds: number; onWake: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
   return (
     <>
-      <button type="button" className="kiosk-night" data-level={settings.dimLevel} aria-label={`Screen dimmed for the night. Touch to brighten for ${settings.wakeTouchSeconds} seconds.`} onPointerDown={(e) => { e.stopPropagation(); setWakingUntil(wakeUntil(Date.now(), settings.wakeTouchSeconds)); }} />
+      <button ref={ref} type="button" className="kiosk-night" data-level={level} aria-label={`Screen dimmed for the night. Touch, or press Enter, to brighten for ${seconds} seconds.`} onClick={onWake} />
       <p className="kiosk-night-note" aria-hidden="true">Touch to wake</p>
     </>
   );
 }
 
+/** Loads the screenshot fixture on the dev server only. In every build the guarded import is compiled away. */
 export function KioskPage({ useFixture = false }: { useFixture?: boolean }) {
-  const fixture = useMemo(() => (useFixture ? kioskFixture() : null), [useFixture]);
+  const [fixture, setFixture] = useState<{ snapshot: OfficeSnapshot; banner: string } | null>(null);
+  const wanted = useFixture && typeof __MC_KIOSK_FIXTURE__ !== "undefined" && __MC_KIOSK_FIXTURE__;
+  useEffect(() => {
+    if (!wanted) return;
+    let alive = true;
+    if (typeof __MC_KIOSK_FIXTURE__ !== "undefined" && __MC_KIOSK_FIXTURE__) {
+      void import("./kiosk-fixture").then((m) => { if (alive) setFixture({ snapshot: m.kioskFixture(), banner: m.FIXTURE_BANNER }); });
+    }
+    return () => { alive = false; };
+  }, [wanted]);
+  if (wanted && !fixture) return null;
+  return <KioskScreen fixture={fixture?.snapshot ?? null} banner={fixture?.banner ?? null} />;
+}
+
+const panelIds = (id: PanelId) => ({ tab: `kiosk-tab-${id}`, panel: `kiosk-panel-${id}` });
+
+function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; banner: string | null }) {
   const feed = useKioskFeed(fixture);
   const { manifest, error } = useCharacterManifest();
   const reducedMotion = useReducedMotion();
@@ -85,25 +102,51 @@ export function KioskPage({ useFixture = false }: { useFixture?: boolean }) {
     else void document.documentElement.requestFullscreen?.().catch(() => undefined);
   };
 
+  const [wakingUntil, setWakingUntil] = useState(0);
   const { status: wake, retry: retryWake } = useWakeLock(loaded && settings.wakeLock);
   const now = useNow(1000);
-  const conn = connectionStatus({ online: feed.online, signedOut: feed.signedOut, failures: feed.failures, lastOkAt: feed.lastOkAt, nextTryAt: feed.nextTryAt, now });
+  const current = feedIsCurrent(feed, now);
+  const conn = connectionStatus({ online: feed.online, signedOut: feed.signedOut, failures: feed.failures, current, lastOkAt: feed.lastOkAt, nextTryAt: feed.nextTryAt, now });
 
-  const snapshot = feed.fresh ? feed.snapshot : null;
+  // Anything not current is dropped from the screen at once: no approvals count, no office activity, no monitoring figures.
+  const snapshot = current ? feed.snapshot : null;
   const statuses = useMemo(
     () => (snapshot ? officeState(snapshot) : offlineStatuses(feed.lastOkAt === null ? "Waiting for Mission Control." : "Lost contact with Mission Control.")),
     [snapshot, feed.lastOkAt],
   );
-  const view: SysMonitoringView | null | undefined = feed.fresh ? snapshot?.monitoring : monitoringUnreachable();
+  const view: SysMonitoringView | null | undefined = current ? snapshot?.monitoring : monitoringUnreachable();
+  // The service addresses are shown only after this page has been signed in at least once and is not signed out now.
+  const servicesVisible = feed.lastOkAt !== null && !feed.signedOut;
   const tiles = serviceTiles(view, conn.phase);
   const headline = monitoringHeadline(view);
   const approvals = pendingApprovals(snapshot);
   const panel: PanelId = settings.panels.includes(rotation.panel) ? rotation.panel : settings.panels[0]!;
   const openStatus = open ? statuses.find((s) => s.id === open) : undefined;
+  const dim = loaded ? dimState(new Date(now), settings, wakingUntil) : { dimmed: false };
+  const covered = dim.dimmed || showSettings;
+  // Throttled: focus, key and scroll events can arrive in bursts and must not each cause a render.
+  const lastPause = useRef(0);
+  const pauseRotation = () => {
+    const at = Date.now();
+    if (at - lastPause.current < 1000) return;
+    lastPause.current = at;
+    setRotation((r) => touched(r, at, settings));
+  };
+  const closeProfile = useCallback(() => setOpen(null), []);
+  const onTabKey = (e: React.KeyboardEvent, id: PanelId) => {
+    const list = settings.panels;
+    const at = list.indexOf(id);
+    const to = e.key === "ArrowRight" ? list[(at + 1) % list.length] : e.key === "ArrowLeft" ? list[(at - 1 + list.length) % list.length] : e.key === "Home" ? list[0] : e.key === "End" ? list[list.length - 1] : undefined;
+    if (!to) return;
+    e.preventDefault();
+    setRotation((r) => choose(r, to, Date.now(), settings));
+    setTimeout(() => document.getElementById(panelIds(to).tab)?.focus(), 0);
+  };
   const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(now);
 
   return (
-    <div className="kiosk text-fg" onPointerDownCapture={() => setRotation((r) => touched(r, Date.now(), settings))}>
+    <>
+    <div className="kiosk text-fg" inert={covered || undefined} onPointerDownCapture={pauseRotation} onFocusCapture={pauseRotation} onKeyDownCapture={pauseRotation} onScrollCapture={pauseRotation}>
       <header className="shrink-0 border-b border-border px-4 pt-3 pb-2">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <div className="mr-auto">
@@ -123,17 +166,17 @@ export function KioskPage({ useFixture = false }: { useFixture?: boolean }) {
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div role="tablist" aria-label="Kiosk panels" className="flex flex-1 gap-2">
             {settings.panels.map((id) => (
-              <button key={id} type="button" role="tab" aria-selected={panel === id} className={`h-12 min-w-28 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
+              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panelIds(id).panel} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-28 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
             ))}
           </div>
           <button type="button" className="inline-flex h-12 items-center gap-2 rounded-xl border border-border px-4 text-base" onClick={() => setShowSettings(true)}><Settings className="size-5" /> Settings</button>
         </div>
-        {fixture ? <p role="note" className="mt-2 rounded-xl border border-warn px-3 py-1 text-sm text-warn">FIXTURE DATA for screenshots. None of this is real.</p> : null}
+        {banner ? <p role="note" className="mt-2 rounded-xl border border-warn px-3 py-1 text-sm text-warn">{banner}</p> : null}
         {conn.phase !== "live" ? <p role="status" className={`mt-2 rounded-xl border border-border px-3 py-2 text-sm ${toneClass[conn.tone]}`} data-testid="kiosk-banner">{conn.text}</p> : null}
         {conn.phase === "signed-out" ? <Link to="/" className="mt-2 inline-flex h-12 items-center rounded-xl bg-accent-fill px-5 text-base text-accent-fg">Open Mission Control to sign in</Link> : null}
       </header>
 
-      <main className="kiosk-body p-4" aria-live="off">
+      <main id={panelIds(panel).panel} role="tabpanel" aria-labelledby={panelIds(panel).tab} className="kiosk-body p-4" aria-live="off">
         {panel === "office" ? (
           <div className="kiosk-office grid gap-3">
             {error ? <p role="alert" className="text-sm text-bad">The character manifest could not be loaded ({error}).</p> : null}
@@ -142,13 +185,14 @@ export function KioskPage({ useFixture = false }: { useFixture?: boolean }) {
           </div>
         ) : null}
         {panel === "monitoring" ? <MonitoringPanel view={view} /> : null}
-        {panel === "services" ? <ServicesPanel tiles={tiles} /> : null}
+        {panel === "services" ? (servicesVisible ? <ServicesPanel tiles={tiles} /> : <p className={`${card} text-lg text-muted`} data-testid="kiosk-services-hidden">Sign in on this tablet to see the services. Their addresses are not shown until you have.</p>) : null}
       </main>
 
-      {manifest && openStatus ? <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={() => setOpen(null)} /> : null}
-      {showSettings ? <KioskSettingsPanel settings={settings} set={set} wake={wake} retryWake={retryWake} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} onClose={() => setShowSettings(false)} /> : null}
-      {loaded ? <NightLayer settings={settings} /> : null}
+      {manifest && openStatus ? <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={closeProfile} /> : null}
     </div>
+      {showSettings ? <KioskSettingsPanel settings={settings} set={set} wake={wake} retryWake={retryWake} fullscreen={fullscreen} toggleFullscreen={toggleFullscreen} onClose={() => setShowSettings(false)} /> : null}
+      {dim.dimmed ? <NightLayer level={settings.dimLevel} seconds={settings.wakeTouchSeconds} onWake={() => setWakingUntil(wakeUntil(Date.now(), settings.wakeTouchSeconds))} /> : null}
+    </>
   );
 }
 

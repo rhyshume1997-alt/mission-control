@@ -3,7 +3,10 @@ import { wakeLockSupport, type WakeStatus } from "@/lib/mission/kiosk/wake-lock"
 
 type Sentinel = { release: () => Promise<void>; addEventListener: (type: "release", fn: () => void) => void };
 
-/** Holds a screen wake lock while `enabled`, asks again when the page returns to the front, and reports why it cannot. */
+/**
+ * Holds a screen wake lock while `enabled`, asks again when the page returns to the front, and reports why it cannot.
+ * One request at a time; every lock obtained is released on cleanup; one lock's release never clears another's.
+ */
 export function useWakeLock(enabled: boolean): { status: WakeStatus; retry: () => void } {
   const [status, setStatus] = useState<WakeStatus>("off");
   const [attempt, setAttempt] = useState(0);
@@ -13,27 +16,36 @@ export function useWakeLock(enabled: boolean): { status: WakeStatus; retry: () =
     if (!enabled) { setStatus("off"); return; }
     const support = wakeLockSupport({ hasApi: "wakeLock" in navigator, secureContext: window.isSecureContext });
     if (!support.usable) { setStatus(support.reason === "unsupported" ? "unsupported" : "insecure"); return; }
-    let sentinel: Sentinel | null = null;
+    const held = new Set<Sentinel>();
+    let pending: Promise<void> | null = null;
     let cancelled = false;
-    const acquire = async () => {
-      if (cancelled || document.hidden || sentinel) return;
-      try {
-        const lock = (await (navigator as Navigator & { wakeLock: { request: (t: "screen") => Promise<Sentinel> } }).wakeLock.request("screen"));
-        if (cancelled) { void lock.release(); return; }
-        sentinel = lock;
-        lock.addEventListener("release", () => { sentinel = null; if (!cancelled && !document.hidden) setStatus("off"); });
-        setStatus("held");
-      } catch {
-        if (!cancelled) setStatus("refused");
-      }
+    const acquire = () => {
+      if (cancelled || document.hidden || held.size > 0 || pending) return;
+      pending = (async () => {
+        try {
+          const lock = await (navigator as Navigator & { wakeLock: { request: (t: "screen") => Promise<Sentinel> } }).wakeLock.request("screen");
+          if (cancelled) { void lock.release(); return; }
+          held.add(lock);
+          lock.addEventListener("release", () => {
+            held.delete(lock);
+            if (!cancelled && held.size === 0 && !document.hidden) setStatus("off");
+          });
+          setStatus("held");
+        } catch {
+          if (!cancelled) setStatus("refused");
+        } finally {
+          pending = null;
+        }
+      })();
     };
-    const onVisible = () => { if (!document.hidden) void acquire(); };
+    const onVisible = () => { if (!document.hidden) acquire(); };
     document.addEventListener("visibilitychange", onVisible);
-    void acquire();
+    acquire();
     return () => {
       cancelled = true;
       document.removeEventListener("visibilitychange", onVisible);
-      void sentinel?.release();
+      for (const lock of held) void lock.release();
+      held.clear();
     };
   }, [enabled, attempt]);
 

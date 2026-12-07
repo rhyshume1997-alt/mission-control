@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DIM_LEVELS, PANEL_IDS, PANEL_LABELS, type KioskSettings } from "@/lib/mission/kiosk/settings";
 import { wakeText, type WakeStatus } from "@/lib/mission/kiosk/wake-lock";
 
@@ -37,12 +37,30 @@ export function KioskSettingsPanel({ settings, set, wake, retryWake, fullscreen,
     if (has && settings.panels.length === 1) return; // at least one panel stays on
     set({ panels: PANEL_IDS.filter((p) => (p === id ? !has : settings.panels.includes(p))) });
   };
+  const root = useRef<HTMLElement>(null);
+  const done = useRef<HTMLButtonElement>(null);
+  // Focus moves into the dialog, stays inside it, Escape closes it, and focus returns to what opened it.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    done.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") { e.stopPropagation(); onClose(); return; }
+    if (e.key !== "Tab" || !root.current) return;
+    const items = [...root.current.querySelectorAll<HTMLElement>("button, input, select, [href], [tabindex]:not([tabindex='-1'])")].filter((el) => !(el as HTMLInputElement).disabled);
+    if (!items.length) return;
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  };
   return (
-    <section role="dialog" aria-label="Kiosk settings" className="fixed inset-0 z-[80] overflow-y-auto bg-bg p-4">
+    <section ref={root} role="dialog" aria-modal="true" aria-label="Kiosk settings" onKeyDown={onKeyDown} className="fixed inset-0 z-[80] overflow-y-auto bg-bg p-4">
       <div className="mx-auto grid max-w-2xl gap-3">
         <header className="flex items-center justify-between gap-3">
           <div><h2 className="text-xl font-medium">Kiosk settings</h2><p className="text-sm text-muted">Saved on this tablet only. Nothing secret is stored.</p></div>
-          <button type="button" className="h-12 rounded-xl bg-accent-fill px-5 text-base text-accent-fg" onClick={onClose}>Done</button>
+          <button ref={done} type="button" className="h-12 rounded-xl bg-accent-fill px-5 text-base text-accent-fg" onClick={onClose}>Done</button>
         </header>
 
         <div className={row}>

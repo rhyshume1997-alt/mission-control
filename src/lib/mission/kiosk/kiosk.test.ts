@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MONITOR_STATES, type Monitor, type MonitorState, type SysMonitoringView } from "../sys/monitoring.ts";
+import { feedIsCurrent, initialFeed, reduceFeed, type FeedState } from "./feed.ts";
+import type { OfficeSnapshot } from "../characters/office-state.ts";
 import { BACKOFF_MAX_MS, POLL_MS, STALE_AFTER_MS, backoffDelay, connectionStatus, isFresh } from "./backoff.ts";
 import { dimState, inDimHours, wakeUntil } from "./dimming.ts";
 import { choose, nextPanel, startRotation, tick, touched, type RotationConfig } from "./rotation.ts";
@@ -94,11 +96,11 @@ test("backoff doubles from 2 s to a 60 s ceiling and polls normally when healthy
   assert.equal(backoffDelay(1000), BACKOFF_MAX_MS);
 });
 
-const base = { online: true, signedOut: false, failures: 0, lastOkAt: null as number | null, nextTryAt: null as number | null, now: T0 };
+const base = { online: true, signedOut: false, failures: 0, current: false, lastOkAt: null as number | null, nextTryAt: null as number | null, now: T0 };
 
 test("connection status: connecting, live, retrying with a countdown, offline and signed out", () => {
   assert.equal(connectionStatus(base).phase, "connecting");
-  const live = connectionStatus({ ...base, lastOkAt: T0 - 1000 });
+  const live = connectionStatus({ ...base, current: true, lastOkAt: T0 - 1000 });
   assert.equal(live.phase, "live");
   assert.equal(live.tone, "ok");
   const retry = connectionStatus({ ...base, failures: 3, lastOkAt: T0 - 60_000, nextTryAt: T0 + 7_200 });
@@ -118,6 +120,45 @@ test("freshness: a reading older than 30 s is not current", () => {
   assert.equal(isFresh(null, T0), false);
   assert.equal(isFresh(T0 - STALE_AFTER_MS, T0), true);
   assert.equal(isFresh(T0 - STALE_AFTER_MS - 1, T0), false);
+});
+
+// ---- transitions from a healthy reading to failure (the reducer behind the mounted hook) ----
+const snap = { at: T0, approvals: [{ id: "a", taskId: "t", state: "pending" }], monitoring: null } as unknown as OfficeSnapshot;
+const healthy = (): FeedState => reduceFeed(initialFeed(), { type: "ok", snapshot: snap, at: T0 });
+
+test("a healthy reading is current, and stops being current at once on a failed poll, 401/404 or going offline", () => {
+  const h = healthy();
+  assert.equal(feedIsCurrent(h, T0 + 1000), true);
+  assert.equal(feedIsCurrent(reduceFeed(h, { type: "failed", failures: 1, nextTryAt: T0 + 3000, online: true }), T0 + 1000), false);
+  assert.equal(feedIsCurrent(reduceFeed(h, { type: "signed-out", nextTryAt: T0 + 30_000 }), T0 + 1000), false);
+  assert.equal(feedIsCurrent(reduceFeed(h, { type: "offline" }), T0 + 1000), false);
+});
+
+test("after a failure the status never says Connected next to a monitoring figure", () => {
+  const offline = reduceFeed(healthy(), { type: "offline" });
+  const s = connectionStatus({ ...offline, current: feedIsCurrent(offline, T0 + 1000), now: T0 + 1000 });
+  assert.equal(s.phase, "offline");
+  const u = serviceTiles(monitoringUnreachable(), s.phase);
+  assert.equal(tile(u, "uptime-kuma").state, "Unavailable");
+  assert.equal(pendingApprovals(feedIsCurrent(offline, T0 + 1000) ? offline.snapshot : null), null);
+});
+
+test("the online event does not mark Connected or restore the old reading; only a successful poll does", () => {
+  let st = reduceFeed(healthy(), { type: "offline" });
+  st = reduceFeed(st, { type: "online" });
+  assert.equal(feedIsCurrent(st, T0 + 2000), false);
+  const status = connectionStatus({ ...st, current: feedIsCurrent(st, T0 + 2000), now: T0 + 2000 });
+  assert.equal(status.phase, "retrying");
+  assert.match(status.text, /Reconnecting/);
+  st = reduceFeed(st, { type: "ok", snapshot: snap, at: T0 + 3000 });
+  assert.equal(connectionStatus({ ...st, current: feedIsCurrent(st, T0 + 3000), now: T0 + 3000 }).phase, "live");
+});
+
+test("a suspended tab that resumes long after its last success is not Connected", () => {
+  const h = healthy();
+  const later = T0 + 10 * 60_000;
+  assert.equal(feedIsCurrent(h, later), false);
+  assert.notEqual(connectionStatus({ ...h, current: feedIsCurrent(h, later), now: later }).phase, "live");
 });
 
 // ---- service-state mapping ----

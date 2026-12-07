@@ -51,10 +51,10 @@ Address: `https://<your Mission Control address>/kiosk`. Use the HTTPS address, 
 
 | # | You do | You should see | Result |
 |---|---|---|---|
-| 18 | Turn the tablet's Wi-Fi off. | Within a few seconds: "No network" at the top, a banner saying so, and the office shows nobody working. Monitoring and services say unknown, not healthy. | NOT RUN |
-| 19 | Turn Wi-Fi back on. | It reconnects by itself within a few seconds, with no reload. The banner goes away and "Connected" returns. | NOT RUN |
+| 18 | Turn the tablet's Wi-Fi off. | At once (no waiting for a poll): "No network" at the top, a banner saying so, and the office shows nobody working. Monitoring and services say unknown, not healthy. | NOT RUN |
+| 19 | Turn Wi-Fi back on. | It says "Reconnecting" (never "Connected" straight away), then reconnects by itself within a few seconds once Mission Control answers, with no reload. The banner goes away and "Connected" returns. | NOT RUN |
 | 20 | With Wi-Fi on, stop Mission Control on the server for a minute, then start it. | "Reconnecting" and a banner with a countdown ("Next try in 8 s (attempt 4)"). Waits grow 2, 4, 8, 16, 32, then 60 seconds. When the server returns it recovers by itself. | NOT RUN |
-| 21 | Sign out in another browser (or let the session expire). | "Signed out" and a button to open Mission Control and sign in. After you sign in on the tablet, the kiosk recovers by itself. | NOT RUN |
+| 21 | Sign out in another browser (or let the session expire). | "Signed out", the monitoring and approvals figures disappear (unknown), the Services panel hides the service addresses, and there is a button to open Mission Control and sign in. After you sign in on the tablet, the kiosk recovers by itself. | NOT RUN |
 
 ## 7. Settings stay on this tablet
 
@@ -63,3 +63,5 @@ Address: `https://<your Mission Control address>/kiosk`. Use the HTTPS address, 
 | 22 | Change a setting, close the browser fully, reopen the kiosk. | The setting is still there. Another device is unaffected. | NOT RUN |
 
 If anything differs, note the row number and what you saw instead.
+
+Note on the keyboard: if the tablet has a keyboard, Tab and the arrow keys move between the panel tabs, Escape closes Settings, and Enter wakes a dimmed screen.

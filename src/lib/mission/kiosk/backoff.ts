@@ -21,6 +21,8 @@ export type ConnectionInput = {
   /** The server answered 401 or 404: not signed in, or the module is not available to this session. */
   signedOut: boolean;
   failures: number;
+  /** The last reading is trusted and recent (feedIsCurrent). Without it the status is never "live". */
+  current: boolean;
   lastOkAt: number | null;
   nextTryAt: number | null;
   now: number;
@@ -41,6 +43,7 @@ export function connectionStatus(input: ConnectionInput): ConnectionStatus {
     return { phase: "retrying", tone: "warn", retryInSeconds, text: `Mission Control is not answering. ${since}${wait}` };
   }
   if (input.lastOkAt === null) return { phase: "connecting", tone: "warn", retryInSeconds, text: "Connecting to Mission Control." };
+  if (!input.current) return { phase: "retrying", tone: "warn", retryInSeconds, text: `Reconnecting to Mission Control. ${since}` };
   return { phase: "live", tone: "ok", retryInSeconds: null, text: `Connected. Updated ${clock(input.lastOkAt)}.` };
 }
 

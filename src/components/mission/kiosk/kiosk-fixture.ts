@@ -1,5 +1,6 @@
-// FIXTURE, NOT LIVE DATA. Used only by a development build when the address has ?fixture=1, for screenshots. A
-// production build never reads it, and the page prints a banner while it is in use.
+// FIXTURE, NOT LIVE DATA. Loaded by a dynamic import that exists only in the dev server (kiosk-flag.ts), when the
+// address has ?fixture=1, for screenshots. It is not part of any production build, and the page prints a banner while it is in use.
+export const FIXTURE_BANNER = "FIXTURE DATA for screenshots. None of this is real.";
 import type { OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { MONITOR_STATES, type Monitor } from "@/lib/mission/sys/monitoring";
 
