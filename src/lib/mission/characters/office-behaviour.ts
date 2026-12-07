@@ -144,9 +144,12 @@ export function sysIncident(s: Pick<OfficeSnapshot, "sys"> | null): { key: strin
 export const INSPECT_SECONDS = 10;
 export type IncidentCheck = { seen: string | null; due: boolean; until: number };
 export const noIncidentCheck: IncidentCheck = { seen: null, due: false, until: -Infinity };
-/** Notes the current incident key; a new one (not seen before) is due for inspection if Sys can act on it now. */
+/**
+ * Notes the current incident key; a new one (not seen before) is due for inspection if Sys can act on it now. No key
+ * (no open incidents any more) ends an inspection under way at once: he never inspects what is no longer open.
+ */
 export function noteIncident(c: IncidentCheck, key: string | null, eligible: boolean): { check: IncidentCheck; started: boolean } {
-  if (!key) return { check: { ...c, seen: null, due: false }, started: false };
+  if (!key) return { check: { seen: null, due: false, until: -Infinity }, started: false };
   if (key === c.seen) return { check: c, started: false };
   return { check: { ...c, seen: key, due: eligible }, started: eligible };
 }

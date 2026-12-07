@@ -6,7 +6,7 @@ import type { CharacterStatus } from "./office-state.ts";
 import { drinksSpot, positionFor, props, seats } from "./office-layout.ts";
 import { GRID, cellOf, createWorld, findPath, furnitureGrid, homeFor, propCells, seeded, step, visualFor, type Agent, type World } from "./office-sim.ts";
 import { patrolRound, personalities, pickIdle, type IdleKind } from "./office-idle.ts";
-import { idlePoses, isoPose, noIncidentCheck, noteIncident, poseLabel, sysIncident } from "./office-behaviour.ts";
+import { advanceIncident, idlePoses, isInspecting, isoPose, noIncidentCheck, noteIncident, poseLabel, sysIncident } from "./office-behaviour.ts";
 import { buildRegistry, clipMethod, coverage, hasClip, isDirectional, parseClipName, registryRows } from "./clip-registry.ts";
 import { nextMotion, parsePackManifest, type MotionInput, type PackClip } from "./pack-v02.ts";
 import { rendererFor } from "./office-view.ts";
@@ -283,6 +283,12 @@ it("a Sys incident comes only from the host's Sys signal with open incidents; ea
   assert.equal(r.started, false, "not while he cannot act on it");
   r = noteIncident(c, null, true);
   assert.equal(r.check.seen, null);
+  // Closed while he is inspecting: he stops at once.
+  let d = noteIncident(noIncidentCheck, one.key, true).check;
+  d = advanceIncident(d, true, 100);
+  assert.equal(isInspecting(d, true, 105), true);
+  d = noteIncident(d, null, true).check;
+  assert.equal(isInspecting(d, true, 105), false, "no open incidents, no inspection");
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

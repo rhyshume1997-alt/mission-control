@@ -80,7 +80,8 @@ Personalities are one table, `personalities` in `office-idle.ts`:
   severity, whether a threat is confirmed, whether monitoring is unavailable; incidents in the open state only, no
   free text) drives his inspection: only when `openIncidents` is above zero, he goes to his desk and inspects for 10
   seconds, playing `inspect_*` when produced and standing until then, once each time the open incidents change
-  (`sysIncident`). A missing `sys` field is no signal and his normal round continues. A new monitoring reading still
+  (`sysIncident`). If the incidents close while he is inspecting, he stops at once. A missing `sys` field is no signal
+  and his normal round continues. A new monitoring reading still
   makes him check his screens, as before.
 
 ## Clips and the registry
@@ -145,3 +146,26 @@ limits: `docs/RENDERER-BENCHMARK.md`, "Living office".
 - Dozing at a desk uses the seated view (`seated_*`, or the v0.1 sleep pose) until a `sleep_*` clip for the desk's
   view exists.
 - Grok is seated at his station without being moved towards the desk: his typing frames have no measurable hand.
+
+## Evidence (fixture data only, no real records)
+
+Captured on 7 December 2026 from the Character lab's simulated situations, in headless Chrome 158.0.8127.108 at
+1920 × 1080 (the fallback at 1280 × 800), against the dev server with sign-in off and an empty data directory. All
+furniture is placeholder art. In `docs/evidence/living-office-fixture-2026-12-07/`:
+
+- Before pack v0.3 (commit `e0d4411`): `life-idle-16x-1920.png` and `life-idle-16x-b-1920.png` (idle life at 16×
+  time: the sofa and dozing, every tag saying Idle), `life-parade-1920.png` (everyone walking),
+  `life-reduced-1920.png` (reduced motion: nobody moves), `lab-clip-registry-ozo.png` and
+  `lab-clip-registry-chatgpt.png` (the registry then), `timeline-life.json` (every pose and art change, 100 ms apart).
+  These show the fault fixed in `111cb5f`: a reviewer standing in the next cell, hiding the author.
+- With pack v0.3 (commit `1cc9465`), in `pack-v03/`: `v03-available-1920.png` (all eight from their packs:
+  "pack v0.2" for Ozo and Claude, "pack v0.3" for the six, from each character's `data-art`), `v03-parade-1920.png`
+  and `v03-walk-closeup-chatgpt.png` (walking), `v03-sys-inspect-1920.png` and its close-up (a simulated incident: Sys
+  inspecting with `inspect`, for about 10 seconds), `v03-sys-patrol-1920.png` and its close-up (Sys on his idle round with
+  `patrol_NE`, tagged "Idle (walking a round)"), `life-review-1920.png` and `v03-review-closeup-gemini.png` (Claude
+  and Gemini at the table, side by side), `life-visit-1920.png` (ChatGPT visiting, to one side),
+  `life-reduced-1920.png` (reduced motion: still `stand_*` frames only, no walking seen in 20 seconds at 16×),
+  `lab-clip-registry-notes.png`, `lab-clip-registry-chatgpt.png` and `lab-clip-registry-sys.png` (the lab's labels,
+  derived views and notes), `office-no-webgl-fallback-1280.png` (no WebGL: the standard office with its reason and
+  without the isometric note) and `timeline.json`.
+- The pack v0.2 re-capture after the seating changes: `pack-recapture/` (see `docs/ANIMATION-PACK-V0.2.md`).

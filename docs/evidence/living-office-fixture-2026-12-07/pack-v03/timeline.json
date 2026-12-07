@@ -1,0 +1,1023 @@
+[
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "claude",
+  "v": "idle | pack v0.2 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "chatgpt",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "gemini",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "qwen",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8037,
+  "label": "available",
+  "id": "sys",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "shot": "v03-available-1920.png",
+  "state": {
+   "ozo": "idle | pack v0.2 stand_SE",
+   "claude": "idle | pack v0.2 stand_SE",
+   "chatgpt": "idle | pack v0.3 stand_SE",
+   "gemini": "idle | pack v0.3 stand_SE",
+   "qwen": "idle | pack v0.3 stand_SE",
+   "meta": "idle | pack v0.3 stand_SE",
+   "grok": "idle | pack v0.3 stand_SE",
+   "sys": "idle | pack v0.3 stand_SE"
+  }
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SE"
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "claude",
+  "v": "idle | pack v0.2 stand_SE"
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "chatgpt",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "gemini",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "qwen",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8487,
+  "label": "parade",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8488,
+  "label": "parade",
+  "id": "sys",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 8574,
+  "label": "parade",
+  "id": "ozo",
+  "v": "walking | pack v0.2 walk_NE"
+ },
+ {
+  "t": 8574,
+  "label": "parade",
+  "id": "claude",
+  "v": "walking | pack v0.2 walk_SW"
+ },
+ {
+  "t": 8574,
+  "label": "parade",
+  "id": "chatgpt",
+  "v": "walking | pack v0.3 walk_SE"
+ },
+ {
+  "t": 8574,
+  "label": "parade",
+  "id": "qwen",
+  "v": "walking | pack v0.3 walk_NW"
+ },
+ {
+  "t": 8574,
+  "label": "parade",
+  "id": "meta",
+  "v": "walking | pack v0.3 walk_SE"
+ },
+ {
+  "t": 8574,
+  "label": "parade",
+  "id": "grok",
+  "v": "walking | pack v0.3 walk_SE"
+ },
+ {
+  "shot": "v03-parade-1920.png",
+  "state": {
+   "ozo": "walking | pack v0.2 walk_NE",
+   "claude": "walking | pack v0.2 walk_SW",
+   "chatgpt": "walking | pack v0.3 walk_SE",
+   "gemini": "idle | pack v0.3 stand_SE",
+   "qwen": "walking | pack v0.3 walk_NW",
+   "meta": "walking | pack v0.3 walk_SE",
+   "grok": "walking | pack v0.3 walk_SE",
+   "sys": "idle | pack v0.3 stand_SE"
+  }
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SW"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "claude",
+  "v": "idle | pack v0.2 stand_NE"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "chatgpt",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "gemini",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "qwen",
+  "v": "idle | pack v0.3 stand_NE"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 11928,
+  "label": "finished",
+  "id": "sys",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 12020,
+  "label": "finished",
+  "id": "ozo",
+  "v": "celebrating | v0.1 ozo/owner-2/ozo-celebrate-se.png"
+ },
+ {
+  "t": 12020,
+  "label": "finished",
+  "id": "claude",
+  "v": "frustrated | v0.1 still (procedural)"
+ },
+ {
+  "shot": "life-reactions-1920.png",
+  "state": {
+   "ozo": "celebrating | v0.1 ozo/owner-2/ozo-celebrate-se.png",
+   "claude": "frustrated | v0.1 still (procedural)",
+   "chatgpt": "idle | pack v0.3 stand_NW",
+   "gemini": "idle | pack v0.3 stand_SE",
+   "qwen": "idle | pack v0.3 stand_NE",
+   "meta": "idle | pack v0.3 stand_NW",
+   "grok": "idle | pack v0.3 stand_NW",
+   "sys": "idle | pack v0.3 stand_SE"
+  }
+ },
+ {
+  "t": 13462,
+  "console": "Failed to load resource: the server responded with a status of 401 ()"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SW"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "claude",
+  "v": "idle | pack v0.2 stand_NE"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "chatgpt",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "gemini",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "qwen",
+  "v": "idle | pack v0.3 stand_NE"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 15265,
+  "label": "incident",
+  "id": "sys",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 15361,
+  "label": "incident",
+  "id": "sys",
+  "v": "inspecting | pack v0.3 inspect"
+ },
+ {
+  "shot": "v03-sys-inspect-1920.png",
+  "state": {
+   "ozo": "idle | pack v0.2 stand_SW",
+   "claude": "idle | pack v0.2 stand_NE",
+   "chatgpt": "idle | pack v0.3 stand_NW",
+   "gemini": "idle | pack v0.3 stand_SE",
+   "qwen": "idle | pack v0.3 stand_NE",
+   "meta": "idle | pack v0.3 stand_NW",
+   "grok": "idle | pack v0.3 stand_NW",
+   "sys": "inspecting | pack v0.3 inspect"
+  }
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SW"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "claude",
+  "v": "idle | pack v0.2 stand_NE"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "chatgpt",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "gemini",
+  "v": "idle | pack v0.3 stand_SE"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "qwen",
+  "v": "idle | pack v0.3 stand_NE"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 15851,
+  "label": "review",
+  "id": "sys",
+  "v": "inspecting | pack v0.3 inspect"
+ },
+ {
+  "t": 15935,
+  "label": "review",
+  "id": "claude",
+  "v": "walking | pack v0.2 walk_SW"
+ },
+ {
+  "t": 15935,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_SE"
+ },
+ {
+  "t": 19382,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 stand_SE"
+ },
+ {
+  "t": 19842,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_SE"
+ },
+ {
+  "t": 20306,
+  "label": "review",
+  "id": "claude",
+  "v": "walking | pack v0.2 stand_SW"
+ },
+ {
+  "t": 20306,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_SW"
+ },
+ {
+  "t": 20488,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 stand_SW"
+ },
+ {
+  "t": 21415,
+  "label": "review",
+  "id": "claude",
+  "v": "walking | pack v0.2 walk_NW"
+ },
+ {
+  "t": 21602,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_SW"
+ },
+ {
+  "t": 21975,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 stand_SW"
+ },
+ {
+  "t": 22077,
+  "label": "review",
+  "id": "claude",
+  "v": "walking | pack v0.2 walk_SW"
+ },
+ {
+  "t": 22371,
+  "label": "review",
+  "id": "claude",
+  "v": "walking | pack v0.2 walk_SE"
+ },
+ {
+  "t": 23004,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_NW"
+ },
+ {
+  "t": 23559,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_SW"
+ },
+ {
+  "t": 23836,
+  "label": "review",
+  "id": "gemini",
+  "v": "walking | pack v0.3 walk_SE"
+ },
+ {
+  "t": 26627,
+  "label": "review",
+  "id": "claude",
+  "v": "walking | pack v0.2 walk_NW"
+ },
+ {
+  "t": 26721,
+  "label": "review",
+  "id": "claude",
+  "v": "talking | pack v0.2 walk_NW"
+ },
+ {
+  "t": 26810,
+  "label": "review",
+  "id": "claude",
+  "v": "talking | pack v0.2 stand_SE"
+ },
+ {
+  "t": 26905,
+  "label": "review",
+  "id": "sys",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 27851,
+  "label": "review",
+  "id": "gemini",
+  "v": "talking | pack v0.3 walk_SE"
+ },
+ {
+  "shot": "life-review-1920.png",
+  "state": {
+   "ozo": "idle | pack v0.2 stand_SW",
+   "claude": "talking | pack v0.2 stand_SE",
+   "chatgpt": "idle | pack v0.3 stand_NW",
+   "gemini": "talking | pack v0.3 walk_SE",
+   "qwen": "idle | pack v0.3 stand_NE",
+   "meta": "idle | pack v0.3 stand_NW",
+   "grok": "idle | pack v0.3 stand_NW",
+   "sys": "idle | pack v0.3 stand_NW"
+  }
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SW"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "claude",
+  "v": "talking | pack v0.2 stand_SE"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "chatgpt",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "gemini",
+  "v": "talking | pack v0.3 stand_NW"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "qwen",
+  "v": "idle | pack v0.3 stand_NE"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 28259,
+  "label": "patrol",
+  "id": "sys",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 28349,
+  "label": "patrol",
+  "id": "claude",
+  "v": "strolling | pack v0.2 walk_NW"
+ },
+ {
+  "t": 28349,
+  "label": "patrol",
+  "id": "gemini",
+  "v": "strolling | pack v0.3 walk_NW"
+ },
+ {
+  "t": 28533,
+  "label": "patrol",
+  "id": "grok",
+  "v": "strolling | pack v0.3 walk_SE"
+ },
+ {
+  "t": 28631,
+  "label": "patrol",
+  "id": "claude",
+  "v": "strolling | pack v0.2 walk_NE"
+ },
+ {
+  "t": 28631,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle-visit | pack v0.3 walk_SE"
+ },
+ {
+  "t": 28728,
+  "label": "patrol",
+  "id": "gemini",
+  "v": "strolling | pack v0.3 walk_NE"
+ },
+ {
+  "t": 28827,
+  "label": "patrol",
+  "id": "gemini",
+  "v": "strolling | pack v0.3 walk_NW"
+ },
+ {
+  "t": 28827,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle-visit | pack v0.3 stand_NE"
+ },
+ {
+  "t": 29015,
+  "label": "patrol",
+  "id": "claude",
+  "v": "idle | pack v0.2 walk_NE"
+ },
+ {
+  "t": 29015,
+  "label": "patrol",
+  "id": "gemini",
+  "v": "idle | pack v0.3 walk_NW"
+ },
+ {
+  "t": 29198,
+  "label": "patrol",
+  "id": "claude",
+  "v": "idle | pack v0.2 stand_NE"
+ },
+ {
+  "t": 29198,
+  "label": "patrol",
+  "id": "gemini",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 29404,
+  "label": "patrol",
+  "id": "grok",
+  "v": "strolling | pack v0.3 walk_NW"
+ },
+ {
+  "t": 29495,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle | pack v0.3 walk_NW"
+ },
+ {
+  "t": 29701,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_NW"
+ },
+ {
+  "t": 30084,
+  "label": "patrol",
+  "id": "meta",
+  "v": "idle-visit | pack v0.3 walk_NE"
+ },
+ {
+  "t": 30262,
+  "label": "patrol",
+  "id": "meta",
+  "v": "idle-visit | pack v0.3 stand_NE"
+ },
+ {
+  "t": 30636,
+  "label": "patrol",
+  "id": "grok",
+  "v": "strolling | pack v0.3 walk_NE"
+ },
+ {
+  "t": 30821,
+  "label": "patrol",
+  "id": "grok",
+  "v": "strolling | pack v0.3 stand_NE"
+ },
+ {
+  "t": 31001,
+  "label": "patrol",
+  "id": "meta",
+  "v": "strolling | pack v0.3 walk_SW"
+ },
+ {
+  "t": 31091,
+  "label": "patrol",
+  "id": "meta",
+  "v": "idle | pack v0.3 walk_SW"
+ },
+ {
+  "t": 31177,
+  "label": "patrol",
+  "id": "grok",
+  "v": "strolling | pack v0.3 walk_SW"
+ },
+ {
+  "t": 31277,
+  "label": "patrol",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_SW"
+ },
+ {
+  "t": 31277,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle | pack v0.3 walk_SW"
+ },
+ {
+  "t": 31377,
+  "label": "patrol",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_SW"
+ },
+ {
+  "t": 32215,
+  "label": "patrol",
+  "id": "chatgpt",
+  "v": "strolling | pack v0.3 walk_NW"
+ },
+ {
+  "t": 32313,
+  "label": "patrol",
+  "id": "qwen",
+  "v": "strolling | pack v0.3 walk_NW"
+ },
+ {
+  "t": 32402,
+  "label": "patrol",
+  "id": "chatgpt",
+  "v": "strolling | pack v0.3 walk_SW"
+ },
+ {
+  "t": 32495,
+  "label": "patrol",
+  "id": "claude",
+  "v": "strolling | pack v0.2 walk_SE"
+ },
+ {
+  "t": 32495,
+  "label": "patrol",
+  "id": "chatgpt",
+  "v": "strolling | pack v0.3 walk_NW"
+ },
+ {
+  "t": 32495,
+  "label": "patrol",
+  "id": "qwen",
+  "v": "strolling | pack v0.3 stand_SE"
+ },
+ {
+  "t": 32495,
+  "label": "patrol",
+  "id": "sys",
+  "v": "patrolling | pack v0.3 patrol_NE"
+ },
+ {
+  "shot": "v03-sys-patrol-1920.png",
+  "state": {
+   "ozo": "idle | pack v0.2 stand_SW",
+   "claude": "strolling | pack v0.2 walk_SE",
+   "chatgpt": "strolling | pack v0.3 walk_NW",
+   "gemini": "idle | pack v0.3 stand_NW",
+   "qwen": "strolling | pack v0.3 stand_SE",
+   "meta": "idle | pack v0.3 stand_SW",
+   "grok": "idle | pack v0.3 stand_SW",
+   "sys": "patrolling | pack v0.3 patrol_NE"
+  }
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "ozo",
+  "v": "idle | pack v0.2 stand_SW"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "claude",
+  "v": "idle-drink | pack v0.2 stand_NE"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "chatgpt",
+  "v": "idle-visit | pack v0.3 stand_NE"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "gemini",
+  "v": "strolling | pack v0.3 stand_NW"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "qwen",
+  "v": "strolling | pack v0.3 stand_SE"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "meta",
+  "v": "idle | pack v0.3 stand_SW"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "grok",
+  "v": "idle | pack v0.3 stand_SW"
+ },
+ {
+  "t": 32897,
+  "label": "visit",
+  "id": "sys",
+  "v": "patrolling | pack v0.3 patrol_NE"
+ },
+ {
+  "shot": "life-visit-1920.png",
+  "state": {
+   "ozo": "idle | pack v0.2 stand_SW",
+   "claude": "idle-drink | pack v0.2 stand_NE",
+   "chatgpt": "idle-visit | pack v0.3 stand_NE",
+   "gemini": "strolling | pack v0.3 stand_NW",
+   "qwen": "strolling | pack v0.3 stand_SE",
+   "meta": "idle | pack v0.3 stand_SW",
+   "grok": "idle | pack v0.3 stand_SW",
+   "sys": "patrolling | pack v0.3 patrol_NE"
+  }
+ },
+ {
+  "registryLabels": {
+   "ozo": [
+    "walk_SE:original frames",
+    "walk_SW:original frames",
+    "walk_NE:original frames",
+    "walk_NW:original frames",
+    "patrol_SE:missing",
+    "patrol_SW:missing",
+    "patrol_NE:missing",
+    "patrol_NW:missing",
+    "stand_SE:original frames",
+    "stand_SW:original frames",
+    "stand_NE:original frames",
+    "stand_NW:original frames",
+    "sit_SE:missing",
+    "sit_SW:missing",
+    "sit_NE:original frames",
+    "sit_NW:original frames",
+    "seated_SE:missing",
+    "seated_SW:missing",
+    "seated_NE:original frames",
+    "seated_NW:original frames",
+    "type_NE:original frames",
+    "type_NW:original frames",
+    "standup_SE:missing",
+    "standup_SW:missing",
+    "standup_NE:original frames",
+    "standup_NW:original frames",
+    "sleep_SE:missing",
+    "sleep_SW:missing",
+    "sleep_NE:missing",
+    "sleep_NW:missing",
+    "celebrate_SE:missing",
+    "celebrate_SW:missing",
+    "celebrate_NE:missing",
+    "celebrate_NW:missing",
+    "frustrated_SE:missing",
+    "frustrated_SW:missing",
+    "frustrated_NE:missing",
+    "frustrated_NW:missing",
+    "drink_SE:missing",
+    "drink_SW:missing",
+    "drink_NE:missing",
+    "drink_NW:missing",
+    "inspect_SE:missing",
+    "inspect_SW:missing",
+    "inspect_NE:missing",
+    "inspect_NW:missing",
+    "talk_SE:missing",
+    "talk_SW:missing",
+    "talk_NE:missing",
+    "talk_NW:missing",
+    "listen_SE:missing",
+    "listen_SW:missing",
+    "listen_NE:missing",
+    "listen_NW:missing",
+    "run_SE:missing",
+    "run_SW:missing",
+    "run_NE:missing",
+    "run_NW:missing",
+    "blink_SE:missing",
+    "blink_SW:missing",
+    "blink_NE:missing",
+    "blink_NW:missing",
+    "idle_front:original frames"
+   ],
+   "chatgpt": [
+    "walk_SE:rigged animation",
+    "walk_SW:rigged animation",
+    "walk_NE:rigged animation:derived",
+    "walk_NW:rigged animation:derived",
+    "patrol_SE:missing",
+    "patrol_SW:missing",
+    "patrol_NE:missing",
+    "patrol_NW:missing",
+    "stand_SE:rigged animation",
+    "stand_SW:rigged animation",
+    "stand_NE:rigged animation:derived",
+    "stand_NW:rigged animation:derived",
+    "sit_SE:missing",
+    "sit_SW:missing",
+    "sit_NE:rigged animation:derived",
+    "sit_NW:rigged animation:derived",
+    "seated_SE:missing",
+    "seated_SW:missing",
+    "seated_NE:rigged animation:derived",
+    "seated_NW:rigged animation:derived",
+    "type_NE:rigged animation:derived",
+    "type_NW:rigged animation:derived",
+    "standup_SE:missing",
+    "standup_SW:missing",
+    "standup_NE:rigged animation:derived",
+    "standup_NW:rigged animation:derived",
+    "sleep_SE:missing",
+    "sleep_SW:missing",
+    "sleep_NE:missing",
+    "sleep_NW:missing",
+    "celebrate:rigged animation",
+    "frustrated_SE:missing",
+    "frustrated_SW:missing",
+    "frustrated_NE:missing",
+    "frustrated_NW:missing",
+    "drink_SE:missing",
+    "drink_SW:missing",
+    "drink_NE:missing",
+    "drink_NW:missing",
+    "inspect_SE:missing",
+    "inspect_SW:missing",
+    "inspect_NE:missing",
+    "inspect_NW:missing",
+    "talk:procedural effect",
+    "listen:rigged animation",
+    "run_SE:rigged animation",
+    "run_SW:rigged animation",
+    "run_NE:rigged animation:derived",
+    "run_NW:rigged animation:derived",
+    "blink:procedural effect",
+    "turn_SE_SW:rigged animation",
+    "turn_SW_SE:rigged animation",
+    "turn_NE_NW:rigged animation:derived",
+    "turn_NW_NE:rigged animation:derived",
+    "turn_SE_NE:procedural effect:derived",
+    "turn_NE_SE:procedural effect:derived",
+    "turn_SW_NW:procedural effect:derived",
+    "turn_NW_SW:procedural effect:derived",
+    "idle_front:rigged animation",
+    "sleep:rigged animation"
+   ],
+   "sys": [
+    "walk_SE:rigged animation",
+    "walk_SW:rigged animation",
+    "walk_NE:rigged animation",
+    "walk_NW:rigged animation",
+    "patrol_SE:rigged animation",
+    "patrol_SW:rigged animation",
+    "patrol_NE:rigged animation",
+    "patrol_NW:rigged animation",
+    "stand_SE:rigged animation",
+    "stand_SW:rigged animation",
+    "stand_NE:rigged animation",
+    "stand_NW:rigged animation",
+    "sit_SE:missing",
+    "sit_SW:missing",
+    "sit_NE:rigged animation",
+    "sit_NW:rigged animation",
+    "seated_SE:missing",
+    "seated_SW:missing",
+    "seated_NE:rigged animation",
+    "seated_NW:rigged animation",
+    "type_NE:rigged animation",
+    "type_NW:rigged animation",
+    "standup_SE:missing",
+    "standup_SW:missing",
+    "standup_NE:rigged animation",
+    "standup_NW:rigged animation",
+    "sleep_SE:missing",
+    "sleep_SW:missing",
+    "sleep_NE:missing",
+    "sleep_NW:missing",
+    "celebrate:rigged animation",
+    "frustrated_SE:missing",
+    "frustrated_SW:missing",
+    "frustrated_NE:missing",
+    "frustrated_NW:missing",
+    "drink_SE:missing",
+    "drink_SW:missing",
+    "drink_NE:missing",
+    "drink_NW:missing",
+    "inspect:rigged animation",
+    "talk:procedural effect",
+    "listen:rigged animation",
+    "run_SE:rigged animation",
+    "run_SW:rigged animation",
+    "run_NE:rigged animation",
+    "run_NW:rigged animation",
+    "blink:procedural effect",
+    "turn_SE_SW:rigged animation",
+    "turn_SW_SE:rigged animation",
+    "turn_NE_NW:rigged animation",
+    "turn_NW_NE:rigged animation",
+    "turn_SE_NE:procedural effect",
+    "turn_NE_SE:procedural effect",
+    "turn_SW_NW:procedural effect",
+    "turn_NW_SW:procedural effect",
+    "idle_front:rigged animation",
+    "sleep:rigged animation"
+   ]
+  }
+ },
+ {
+  "reducedMotionStates": [
+   "chatgpt:idle|pack v0.3 stand_SE",
+   "chatgpt:idle|v0.1 still (still)",
+   "chatgpt:undefined|undefined",
+   "claude:idle|pack v0.2 stand_SE",
+   "claude:idle|v0.1 still (still)",
+   "claude:undefined|undefined",
+   "gemini:idle|pack v0.3 stand_SE",
+   "gemini:idle|v0.1 still (still)",
+   "gemini:undefined|undefined",
+   "grok:idle|pack v0.3 stand_SE",
+   "grok:idle|v0.1 still (still)",
+   "grok:undefined|undefined",
+   "meta:idle|pack v0.3 stand_SE",
+   "meta:idle|v0.1 still (still)",
+   "meta:undefined|undefined",
+   "ozo:idle|pack v0.2 stand_SE",
+   "ozo:idle|v0.1 still (still)",
+   "ozo:undefined|undefined",
+   "qwen:idle|pack v0.3 stand_SE",
+   "qwen:idle|v0.1 still (still)",
+   "qwen:undefined|undefined",
+   "sys:idle|pack v0.3 stand_SE",
+   "sys:idle|v0.1 still (still)",
+   "sys:undefined|undefined"
+  ]
+ },
+ {
+  "fallback": "This browser has no WebGL, so the standard office is shown.",
+  "isoNote": 0,
+  "isoCanvas": 0,
+  "actors": 8
+ }
+]
