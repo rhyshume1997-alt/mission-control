@@ -34,7 +34,6 @@ foreach ($p in $m1.characters.PSObject.Properties) {
   $c = $p.Value
   Copy-Art $v01 'v0.1' $c.still
   Copy-Art $v01 'v0.1' $c.idle.sheet
-  if ($c.states -and $c.states.walk) { Copy-Art $v01 'v0.1' $c.states.walk.sheet }
 }
 if (Test-Path (Join-Path $v02 'manifest.json')) {
   Copy-Art $v02 'v0.2' 'manifest.json'
@@ -52,5 +51,21 @@ if (Test-Path (Join-Path $v02 'manifest.json')) {
 } else {
   Write-Warning "Animation pack v0.2 not found at $v02; the companion will use v0.1 art only."
 }
+# The registry: rigged v0.3 atlases (public/characters/v0.3/<id>/atlas.json + its image), copied for every character that
+# has one. A character without one keeps its v0.2/v0.1 art and stands, labelled as not yet animated.
+$v03 = Join-Path $repo 'public\characters\v0.3'
+$found = @()
+if (Test-Path $v03) {
+  foreach ($dir in Get-ChildItem -Directory $v03) {
+    $atlas = Join-Path $dir.FullName 'atlas.json'
+    if (-not (Test-Path $atlas)) { continue }
+    $meta = (Get-Content -Raw -Encoding UTF8 $atlas | ConvertFrom-Json).meta
+    if (-not $meta -or -not $meta.image -or $meta.image -match '[\\/:]|\.\.') { Write-Warning "Skipping $($dir.Name): atlas.json has no plain image name."; continue }
+    Copy-Art $v03 'v0.3' (Join-Path $dir.Name 'atlas.json')
+    Copy-Art $v03 'v0.3' (Join-Path $dir.Name $meta.image)
+    $found += $dir.Name
+  }
+}
+Write-Host ("v0.3 rigged atlases: " + $(if ($found.Count) { $found -join ', ' } else { 'none yet' }))
 $size = (Get-ChildItem -Recurse $art | Measure-Object -Sum Length).Sum
 Write-Host ("Built {0}\MissionControlCompanion.exe; art copied: {1:N1} MB" -f $bin, ($size / 1MB))

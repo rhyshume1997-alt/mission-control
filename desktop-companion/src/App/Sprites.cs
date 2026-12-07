@@ -44,7 +44,7 @@ namespace MissionControlCompanion
 
         public SpriteSet Get(CharacterArt art, int size)
         {
-            string key = art.Id + "@" + size;
+            string key = Key(art.Id, size);
             SpriteSet set;
             if (cache.TryGetValue(key, out set)) return set;
             set = new SpriteSet();
@@ -102,8 +102,19 @@ namespace MissionControlCompanion
         {
             using (var img = Open(a.Sheet))
             {
-                int cellW = img.Width / a.Frames;
                 var frames = new Bitmap[a.Frames];
+                if (a.Cells != null)
+                {
+                    // v0.3 atlas: explicit cells, checked against the real image size.
+                    for (int i = 0; i < a.Frames; i++)
+                    {
+                        var c = a.Cells[i];
+                        if (c.Right > img.Width || c.Bottom > img.Height) throw new FormatException("Atlas cell outside the image.");
+                        frames[i] = Cell(img, new Rectangle(c.X, c.Y, c.W, c.H), size, flip, 1f);
+                    }
+                    return frames;
+                }
+                int cellW = img.Width / a.Frames;
                 for (int i = 0; i < a.Frames; i++) frames[i] = Cell(img, new Rectangle(i * cellW, 0, cellW, img.Height), size, flip, 1f);
                 return frames;
             }

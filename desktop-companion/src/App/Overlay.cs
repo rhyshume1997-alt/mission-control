@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -10,51 +9,38 @@ using MissionControlCompanion.Core;
 
 namespace MissionControlCompanion
 {
-    /// <summary>One thing to draw in a strip: a pre-scaled frame at a box, with an optional badge.</summary>
-    sealed class Drawable
-    {
-        public string Id;
-        public RectI Box;
-        public Bitmap Frame;
-        public Badge Badge;
-        public int ContentTop;
-        /// <summary>The area this drawable may paint, badge included (box extended upwards by the headroom).</summary>
-        public RectI Area;
-    }
-
     /// <summary>
-    /// The per-monitor window: frameless, always on top, never in the taskbar or Alt+Tab, never takes focus, per-pixel
-    /// alpha through UpdateLayeredWindowIndirect, and click-through (WS_EX_TRANSPARENT) unless interact mode is on.
-    /// Only the changed rectangles are redrawn and sent to the compositor.
+    /// A small frameless window that is always on top, never in the taskbar or Alt+Tab, never takes focus, and shows
+    /// per-pixel alpha through UpdateLayeredWindowIndirect. Fully transparent pixels let clicks through by themselves;
+    /// WS_EX_TRANSPARENT makes the whole window click-through (the default, until interact mode is switched on).
+    /// One per character, plus one for the mode label. Each is small, so it is repainted whole when its picture changes
+    /// and only moved (no repaint) when just its position changes.
     /// </summary>
-    sealed class StripWindow : Form
+    sealed class LayeredWindow : Form
     {
-        public readonly Strip Strip;
-        public readonly int Index;
         bool clickThrough = true;
         IntPtr memDc, dib, oldBitmap, bits;
         Bitmap surface;
         Graphics g;
+        int surfW, surfH;
         bool presentedOnce;
-        public Func<StripWindow, int, int, string> HitTest;
-        public event Action<StripWindow, string, Point> ItemClicked;
-        public event Action DisplayChanged;
-        public string LabelText;
-        public int PresentFailures;
-        RectI labelRect;
+        int posX = int.MinValue, posY = int.MinValue;
+        public int PresentFailures, Presents;
 
-        public StripWindow(Strip strip, int index)
+        // Mouse: a press, then either a click or (after 4 px of movement) a drag, in screen coordinates.
+        Point downAt;
+        bool down, dragging;
+        public event Action<LayeredWindow> Clicked;
+        public event Action<LayeredWindow, Point> DragStarted, DragMoved, DragEnded;
+        public event Action DisplayChanged;
+
+        public LayeredWindow(string title)
         {
-            Strip = strip;
-            Index = index;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
-            Bounds = new Rectangle(strip.Rect.X, strip.Rect.Y, strip.Rect.W, strip.Rect.H);
-            Text = "Mission Control companion";
-            try { AllocateSurface(); }
-            catch { FreeSurface(); throw; }
+            Text = title;
         }
 
         protected override CreateParams CreateParams
@@ -71,8 +57,12 @@ namespace MissionControlCompanion
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
-        /// <summary>True when the last update to the compositor failed; the next redraw must be whole.</summary>
+        /// <summary>True when the last update to the compositor failed; the next paint must be sent whole.</summary>
         public bool NeedsFullRedraw { get { return !presentedOnce; } }
+        public Graphics Canvas { get { return g; } }
+        public int SurfaceWidth { get { return surfW; } }
+        public int SurfaceHeight { get { return surfH; } }
+        public bool Dragging { get { return dragging; } }
 
         void FreeSurface()
         {
@@ -81,33 +71,110 @@ namespace MissionControlCompanion
             if (memDc != IntPtr.Zero)
             {
                 if (oldBitmap != IntPtr.Zero) Native.SelectObject(memDc, oldBitmap);
+                oldBitmap = IntPtr.Zero;
                 Native.DeleteDC(memDc);
                 memDc = IntPtr.Zero;
             }
             if (dib != IntPtr.Zero) { Native.DeleteObject(dib); dib = IntPtr.Zero; }
+            bits = IntPtr.Zero;
+            surfW = surfH = 0;
         }
 
-        void AllocateSurface()
+        /// <summary>(Re)creates the drawing surface for a new size. Any failure frees whatever was made and rethrows.</summary>
+        public void EnsureSurface(int w, int h)
         {
-            int w = Math.Max(1, Strip.Rect.W), h = Math.Max(1, Strip.Rect.H);
-            var bmi = new Native.BITMAPINFOHEADER();
-            bmi.biSize = Marshal.SizeOf(typeof(Native.BITMAPINFOHEADER));
-            bmi.biWidth = w;
-            bmi.biHeight = -h; // top-down
-            bmi.biPlanes = 1;
-            bmi.biBitCount = 32;
-            memDc = Native.CreateCompatibleDC(IntPtr.Zero);
-            if (memDc == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed.");
-            dib = Native.CreateDIBSection(memDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
-            if (dib == IntPtr.Zero) throw new InvalidOperationException("CreateDIBSection failed.");
-            oldBitmap = Native.SelectObject(memDc, dib);
-            // GDI+ draws straight into the DIB's memory, premultiplied, which is what UpdateLayeredWindow wants.
-            surface = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
-            g = Graphics.FromImage(surface);
-            g.InterpolationMode = InterpolationMode.NearestNeighbor;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            w = Math.Max(1, w); h = Math.Max(1, h);
+            if (w == surfW && h == surfH && g != null) return;
+            FreeSurface();
+            try
+            {
+                var bmi = new Native.BITMAPINFOHEADER();
+                bmi.biSize = Marshal.SizeOf(typeof(Native.BITMAPINFOHEADER));
+                bmi.biWidth = w;
+                bmi.biHeight = -h; // top-down
+                bmi.biPlanes = 1;
+                bmi.biBitCount = 32;
+                memDc = Native.CreateCompatibleDC(IntPtr.Zero);
+                if (memDc == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed.");
+                dib = Native.CreateDIBSection(memDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+                if (dib == IntPtr.Zero || bits == IntPtr.Zero) throw new InvalidOperationException("CreateDIBSection failed.");
+                var old = Native.SelectObject(memDc, dib);
+                // SelectObject returns NULL or HGDI_ERROR on failure; the DC would then never present the DIB.
+                if (old == IntPtr.Zero || old == new IntPtr(-1)) throw new InvalidOperationException("SelectObject failed.");
+                oldBitmap = old;
+                // GDI+ draws straight into the DIB's memory, premultiplied, which is what UpdateLayeredWindow wants.
+                surface = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, bits);
+                g = Graphics.FromImage(surface);
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                surfW = w; surfH = h;
+                presentedOnce = false;
+            }
+            catch
+            {
+                FreeSurface();
+                throw;
+            }
+        }
+
+        public void Clear()
+        {
+            g.CompositingMode = CompositingMode.SourceCopy;
+            using (var clear = new SolidBrush(Color.Transparent)) g.FillRectangle(clear, 0, 0, surfW, surfH);
+            g.CompositingMode = CompositingMode.SourceOver;
+        }
+
+        /// <summary>Sends the whole surface to the compositor at a screen position.</summary>
+        public void Present(int x, int y)
+        {
+            if (!IsHandleCreated) CreateHandle();
+            g.Flush(FlushIntention.Sync);
+            var dst = new Native.POINT(x, y);
+            var size = new Native.SIZE(surfW, surfH);
+            var src = new Native.POINT(0, 0);
+            var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = Native.AC_SRC_ALPHA };
+            // One unmanaged block for the four structures: a single allocation, freed in one place.
+            int sPt = Marshal.SizeOf(typeof(Native.POINT)), sSz = Marshal.SizeOf(typeof(Native.SIZE));
+            IntPtr block = Marshal.AllocHGlobal(2 * sPt + sSz + 16);
+            try
+            {
+                IntPtr pDst = block, pSize = pDst + sPt, pSrc = pSize + sSz, pBlend = pSrc + sPt;
+                Marshal.StructureToPtr(dst, pDst, false);
+                Marshal.StructureToPtr(size, pSize, false);
+                Marshal.StructureToPtr(src, pSrc, false);
+                Marshal.StructureToPtr(blend, pBlend, false);
+                var info = new Native.UPDATELAYEREDWINDOWINFO();
+                info.cbSize = Marshal.SizeOf(typeof(Native.UPDATELAYEREDWINDOWINFO));
+                info.pptDst = pDst;
+                info.psize = pSize;
+                info.hdcSrc = memDc;
+                info.pptSrc = pSrc;
+                info.pblend = pBlend;
+                info.dwFlags = Native.ULW_ALPHA;
+                bool ok = Native.UpdateLayeredWindowIndirect(Handle, ref info);
+                if (!ok)
+                {
+                    var b = blend;
+                    ok = Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, memDc, ref src, 0, ref b, Native.ULW_ALPHA);
+                }
+                // A failed update leaves the window showing old pixels, so the next paint is sent again in full.
+                presentedOnce = ok;
+                Presents++;
+                if (!ok) PresentFailures++;
+                else { posX = x; posY = y; }
+            }
+            finally { Marshal.FreeHGlobal(block); }
+        }
+
+        /// <summary>Moves without repainting (the compositor keeps the last picture).</summary>
+        public void MoveTo(int x, int y)
+        {
+            if (x == posX && y == posY) return;
+            if (!IsHandleCreated || !presentedOnce) return;
+            Native.SetWindowPos(Handle, IntPtr.Zero, x, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOZORDER);
+            posX = x; posY = y;
         }
 
         public void SetClickThrough(bool on)
@@ -123,85 +190,94 @@ namespace MissionControlCompanion
 
         public void KeepOnTop()
         {
-            if (IsHandleCreated) Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+            if (IsHandleCreated && Visible) Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
 
-        /// <summary>Clears and repaints one rectangle from the drawables, then sends just that rectangle.</summary>
-        public void Redraw(RectI dirty, IList<Drawable> items)
+        protected override void WndProc(ref Message m)
         {
-            var full = new RectI(0, 0, Strip.Rect.W, Strip.Rect.H);
-            dirty = presentedOnce ? dirty.ClipTo(full) : full;
-            if (dirty.IsEmpty) return;
-            var clip = new Rectangle(dirty.X, dirty.Y, dirty.W, dirty.H);
-            g.SetClip(clip);
-            g.CompositingMode = CompositingMode.SourceCopy;
-            using (var clear = new SolidBrush(Color.Transparent)) g.FillRectangle(clear, clip);
-            g.CompositingMode = CompositingMode.SourceOver;
-            foreach (var d in items)
+            switch (m.Msg)
             {
-                if (!d.Area.Intersects(dirty) || d.Frame == null) continue;
-                g.DrawImage(d.Frame, new Rectangle(d.Box.X, d.Box.Y, d.Box.W, d.Box.H), 0, 0, d.Frame.Width, d.Frame.Height, GraphicsUnit.Pixel);
-                DrawBadge(d);
+                case Native.WM_MOUSEACTIVATE:
+                    m.Result = (IntPtr)Native.MA_NOACTIVATE;
+                    return;
+                case Native.WM_DPICHANGED:
+                case Native.WM_DISPLAYCHANGE:
+                    // The controller rebuilds from fresh monitor data; Windows' suggested size is ignored.
+                    if (DisplayChanged != null) DisplayChanged();
+                    m.Result = IntPtr.Zero;
+                    return;
             }
-            if (LabelText != null && labelRect.Intersects(dirty)) DrawLabel();
-            g.ResetClip();
-            g.Flush(FlushIntention.Sync);
-            Present(dirty);
+            base.WndProc(ref m);
         }
 
-        /// <summary>The mode label ("Demo — not connected") sits in the reserved space at the right of the first strip.</summary>
-        public RectI LabelArea
+        protected override void OnMouseDown(MouseEventArgs e)
         {
-            get
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            down = true; dragging = false;
+            downAt = Cursor.Position;
+            Capture = true;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            Cursor = dragging ? Cursors.SizeAll : Cursors.Hand;
+            if (!down) return;
+            var p = Cursor.Position;
+            if (!dragging && (Math.Abs(p.X - downAt.X) > 4 || Math.Abs(p.Y - downAt.Y) > 4))
             {
-                if (Strip.LabelReserve <= 0) return new RectI(0, 0, 0, 0);
-                double s = Strip.Scale;
-                int h = (int)Math.Round(26 * s), pad = (int)Math.Round(8 * s);
-                return new RectI(Strip.Rect.W - Strip.LabelReserve + pad, Strip.Rect.H - h - pad, Strip.LabelReserve - 2 * pad, h);
+                dragging = true;
+                if (DragStarted != null) DragStarted(this, downAt);
             }
+            if (dragging && DragMoved != null) DragMoved(this, p);
         }
 
-        public void SetLabel(string text, IList<Drawable> items)
+        protected override void OnMouseUp(MouseEventArgs e)
         {
-            if (text == LabelText) return;
-            LabelText = text;
-            labelRect = LabelArea;
-            if (!labelRect.IsEmpty) Redraw(labelRect, items);
+            base.OnMouseUp(e);
+            if (e.Button != MouseButtons.Left || !down) return;
+            down = false;
+            bool wasDragging = dragging;
+            dragging = false;
+            Capture = false;
+            if (wasDragging) { if (DragEnded != null) DragEnded(this, Cursor.Position); }
+            else if (Clicked != null) Clicked(this);
         }
 
-        void DrawLabel()
+        protected override void OnMouseCaptureChanged(EventArgs e)
         {
-            var r = labelRect;
-            if (r.IsEmpty) return;
-            double s = Strip.Scale;
-            using (var path = Rounded(new Rectangle(r.X, r.Y, r.W, r.H), (int)Math.Round(r.H / 2.0)))
-            using (var fill = new SolidBrush(Color.FromArgb(215, 22, 26, 34)))
-            using (var edge = new Pen(Color.FromArgb(200, 255, 176, 32), (float)Math.Max(1, s)))
+            base.OnMouseCaptureChanged(e);
+            if (dragging && !Capture)
             {
-                g.FillPath(fill, path);
-                g.DrawPath(edge, path);
+                dragging = false; down = false;
+                if (DragEnded != null) DragEnded(this, Cursor.Position);
             }
-            using (var font = new Font("Segoe UI", (float)(12.5 * s), FontStyle.Bold, GraphicsUnit.Pixel))
-            using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
-                g.DrawString(LabelText, font, Brushes.White, new RectangleF(r.X, r.Y, r.W, r.H), fmt);
         }
 
-        void DrawBadge(Drawable d)
+        protected override void Dispose(bool disposing)
         {
-            if (d.Badge == Badge.None) return;
-            double s = Strip.Scale;
+            FreeSurface();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>Drawing helpers shared by the character and label windows.</summary>
+    static class Paint
+    {
+        public static void Badge(Graphics g, Core.Badge badge, int cx, int cy, double s)
+        {
+            if (badge == Core.Badge.None) return;
             int dia = (int)Math.Round(14 * s);
-            int cx = d.Box.X + d.Box.W / 2 + (int)Math.Round(d.Box.W * 0.18);
-            int cy = Math.Max(dia / 2 + 1, d.Box.Y + d.ContentTop - dia / 2 - (int)Math.Round(2 * s));
             Color c;
             string glyph = null;
-            switch (d.Badge)
+            switch (badge)
             {
-                case Badge.Work: c = Color.FromArgb(255, 61, 220, 132); break;
-                case Badge.Wait: c = Color.FromArgb(255, 255, 176, 32); break;
-                case Badge.Sleep: c = Color.FromArgb(255, 140, 150, 165); glyph = "z"; break;
-                case Badge.Done: c = Color.FromArgb(255, 61, 220, 132); glyph = "✓"; break;
-                case Badge.Failed: c = Color.FromArgb(255, 240, 80, 80); glyph = "!"; break;
+                case Core.Badge.Work: c = Color.FromArgb(255, 61, 220, 132); break;
+                case Core.Badge.Wait: c = Color.FromArgb(255, 255, 176, 32); break;
+                case Core.Badge.Sleep: c = Color.FromArgb(255, 140, 150, 165); glyph = "z"; break;
+                case Core.Badge.Done: c = Color.FromArgb(255, 61, 220, 132); glyph = "✓"; break;
+                case Core.Badge.Failed: c = Color.FromArgb(255, 240, 80, 80); glyph = "!"; break;
                 default: return;
             }
             var rect = new Rectangle(cx - dia / 2, cy - dia / 2, dia, dia);
@@ -214,6 +290,20 @@ namespace MissionControlCompanion
                     g.DrawString(glyph, font, ink, new RectangleF(rect.X, rect.Y - 1, rect.Width, rect.Height), fmt);
         }
 
+        public static void Pill(Graphics g, Rectangle r, string text, double s)
+        {
+            using (var path = Rounded(r, (int)Math.Round(r.Height / 2.0)))
+            using (var fill = new SolidBrush(Color.FromArgb(215, 22, 26, 34)))
+            using (var edge = new Pen(Color.FromArgb(200, 255, 176, 32), (float)Math.Max(1, s)))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(edge, path);
+            }
+            using (var font = new Font("Segoe UI", (float)(12.5 * s), FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                g.DrawString(text, font, Brushes.White, new RectangleF(r.X, r.Y, r.Width, r.Height), fmt);
+        }
+
         static GraphicsPath Rounded(Rectangle r, int radius)
         {
             var p = new GraphicsPath();
@@ -224,87 +314,6 @@ namespace MissionControlCompanion
             p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             p.CloseFigure();
             return p;
-        }
-
-        void Present(RectI dirty)
-        {
-            if (!IsHandleCreated) CreateHandle();
-            var dst = new Native.POINT(Strip.Rect.X, Strip.Rect.Y);
-            var size = new Native.SIZE(Strip.Rect.W, Strip.Rect.H);
-            var src = new Native.POINT(0, 0);
-            var blend = new Native.BLENDFUNCTION { BlendOp = Native.AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = Native.AC_SRC_ALPHA };
-            var rc = new Native.RECT { Left = dirty.X, Top = dirty.Y, Right = dirty.Right, Bottom = dirty.Bottom };
-            var hDst = GCHandle.Alloc(dst, GCHandleType.Pinned);
-            var hSize = GCHandle.Alloc(size, GCHandleType.Pinned);
-            var hSrc = GCHandle.Alloc(src, GCHandleType.Pinned);
-            var hBlend = GCHandle.Alloc(blend, GCHandleType.Pinned);
-            var hRc = GCHandle.Alloc(rc, GCHandleType.Pinned);
-            try
-            {
-                var info = new Native.UPDATELAYEREDWINDOWINFO();
-                info.cbSize = Marshal.SizeOf(typeof(Native.UPDATELAYEREDWINDOWINFO));
-                info.pptDst = hDst.AddrOfPinnedObject();
-                info.psize = hSize.AddrOfPinnedObject();
-                info.hdcSrc = memDc;
-                info.pptSrc = hSrc.AddrOfPinnedObject();
-                info.pblend = hBlend.AddrOfPinnedObject();
-                info.dwFlags = Native.ULW_ALPHA;
-                info.prcDirty = presentedOnce ? hRc.AddrOfPinnedObject() : IntPtr.Zero;
-                bool ok = Native.UpdateLayeredWindowIndirect(Handle, ref info);
-                if (!ok)
-                {
-                    // Fall back to a whole-window update if the dirty-rectangle form is refused.
-                    var b = blend;
-                    ok = Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, memDc, ref src, 0, ref b, Native.ULW_ALPHA);
-                }
-                // A failed update leaves the window showing old pixels, so the next redraw repaints and sends everything.
-                presentedOnce = ok;
-                if (!ok) PresentFailures++;
-            }
-            finally
-            {
-                hDst.Free(); hSize.Free(); hSrc.Free(); hBlend.Free(); hRc.Free();
-            }
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            switch (m.Msg)
-            {
-                case Native.WM_MOUSEACTIVATE:
-                    m.Result = (IntPtr)Native.MA_NOACTIVATE;
-                    return;
-                case Native.WM_DPICHANGED:
-                case Native.WM_DISPLAYCHANGE:
-                    // The controller rebuilds every strip from fresh monitor data; ignore Windows' suggested size.
-                    if (DisplayChanged != null) DisplayChanged();
-                    m.Result = IntPtr.Zero;
-                    return;
-            }
-            base.WndProc(ref m);
-        }
-
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            var id = HitTest == null ? null : HitTest(this, e.X, e.Y);
-            Cursor = id != null ? Cursors.Hand : Cursors.Default;
-        }
-
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            base.OnMouseUp(e);
-            if (e.Button != MouseButtons.Left) return;
-            var id = HitTest == null ? null : HitTest(this, e.X, e.Y);
-            if (id != null && ItemClicked != null) ItemClicked(this, id, new Point(Strip.Rect.X + e.X, Strip.Rect.Y + e.Y));
-        }
-
-        public bool LabelContains(int x, int y) { return LabelText != null && labelRect.Contains(x, y); }
-
-        protected override void Dispose(bool disposing)
-        {
-            FreeSurface();
-            base.Dispose(disposing);
         }
     }
 }

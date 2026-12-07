@@ -12,9 +12,9 @@ namespace MissionControlCompanion
         static readonly Color Back = Color.FromArgb(27, 31, 39), Muted = Color.FromArgb(160, 170, 185), Edge = Color.FromArgb(70, 80, 96);
         readonly string link;
 
-        public InfoPanel(string title, string mode, string headline, string detail, string artNote, string linkText, string linkUrl, Color accent, double scale)
+        public InfoPanel(PanelModel m, Color accent, double scale, Action openInteractive)
         {
-            link = linkUrl;
+            link = m.LinkUrl;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
@@ -22,21 +22,29 @@ namespace MissionControlCompanion
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Back;
             KeyPreview = true;
-            Text = title;
+            Text = m.Title;
             int pad = (int)Math.Round(14 * scale), width = (int)Math.Round(330 * scale);
             Padding = new Padding(pad);
             var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Location = new Point(pad, pad), BackColor = Back };
             int inner = width - 2 * pad;
-            flow.Controls.Add(MakeLabel(title, 15, FontStyle.Bold, accent, inner, scale));
-            flow.Controls.Add(MakeLabel(mode, 11.5, FontStyle.Regular, Muted, inner, scale));
+            flow.Controls.Add(MakeLabel(m.Title, 15, FontStyle.Bold, accent, inner, scale));
+            flow.Controls.Add(MakeLabel(m.Mode, 11.5, FontStyle.Regular, Muted, inner, scale));
             flow.Controls.Add(Gap(scale));
-            flow.Controls.Add(MakeLabel(headline, 13, FontStyle.Regular, Color.White, inner, scale));
-            if (!string.IsNullOrEmpty(detail)) flow.Controls.Add(MakeLabel(detail, 11.5, FontStyle.Regular, Muted, inner, scale));
-            if (!string.IsNullOrEmpty(artNote)) { flow.Controls.Add(Gap(scale)); flow.Controls.Add(MakeLabel(artNote, 10.5, FontStyle.Italic, Muted, inner, scale)); }
-            flow.Controls.Add(Gap(scale));
-            if (linkUrl != null)
+            flow.Controls.Add(MakeLabel(m.Headline, 13, FontStyle.Regular, Color.White, inner, scale));
+            if (!string.IsNullOrEmpty(m.Detail)) flow.Controls.Add(MakeLabel(m.Detail, 11.5, FontStyle.Regular, Muted, inner, scale));
+            if (!string.IsNullOrEmpty(m.Progress)) flow.Controls.Add(MakeLabel(m.Progress, 11.5, FontStyle.Regular, Muted, inner, scale));
+            if (!string.IsNullOrEmpty(m.ArtNote)) { flow.Controls.Add(Gap(scale)); flow.Controls.Add(MakeLabel(m.ArtNote, 10.5, FontStyle.Italic, Muted, inner, scale)); }
+            if (!string.IsNullOrEmpty(m.InteractiveNote)) { flow.Controls.Add(Gap(scale)); flow.Controls.Add(MakeLabel(m.InteractiveNote, 10.5, FontStyle.Regular, Muted, inner, scale)); }
+            if (openInteractive != null)
             {
-                var a = new LinkLabel { Text = linkText, AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
+                var chat = new LinkLabel { Text = "Open Ozo chat and approvals", AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
+                chat.LinkClicked += delegate { Close(); openInteractive(); };
+                flow.Controls.Add(chat);
+            }
+            flow.Controls.Add(Gap(scale));
+            if (m.LinkUrl != null)
+            {
+                var a = new LinkLabel { Text = m.LinkText, AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
                 a.LinkClicked += delegate { OpenLink(); };
                 flow.Controls.Add(a);
             }
@@ -53,7 +61,7 @@ namespace MissionControlCompanion
 
         static Label MakeLabel(string text, double px, FontStyle style, Color colour, int width, double scale)
         {
-            return new Label { Text = text ?? "", AutoSize = true, MaximumSize = new Size(width, 0), Font = PixelFont(px, style, scale), ForeColor = colour, BackColor = Back, Margin = new Padding(0, 0, 0, (int)Math.Round(3 * scale)) };
+            return new Label { Text = text ?? "", UseMnemonic = false, AutoSize = true, MaximumSize = new Size(width, 0), Font = PixelFont(px, style, scale), ForeColor = colour, BackColor = Back, Margin = new Padding(0, 0, 0, (int)Math.Round(3 * scale)) };
         }
 
         static Control Gap(double scale) { return new Panel { Height = (int)Math.Round(6 * scale), Width = 1, BackColor = Back, Margin = new Padding(0) }; }
@@ -88,7 +96,7 @@ namespace MissionControlCompanion
     /// <summary>Stores Mission Control's address (in config.json) and the read-only token (DPAPI, never shown again).</summary>
     sealed class ConnectDialog : Form
     {
-        readonly TextBox url = new TextBox(), token = new TextBox();
+        readonly TextBox url = new TextBox(), token = new TextBox(), interactive = new TextBox();
         readonly Label message = new Label();
         public string Url { get { return url.Text.Trim().TrimEnd('/'); } }
         public bool Forgot;
@@ -111,6 +119,9 @@ namespace MissionControlCompanion
             table.Controls.Add(new Label { Text = hasToken ? "Read-only companion token (one is stored for this address; leave empty to keep it; changing the address forgets it)" : "Read-only companion token (from Mission Control; see README)", AutoSize = true, Margin = new Padding(3, 10, 3, 3) });
             token.UseSystemPasswordChar = true; token.Width = 420;
             table.Controls.Add(token);
+            table.Controls.Add(new Label { Text = TokenStore.Has(TokenStore.Interactive) ? "Interactive companion credential (mcc1.…; one is stored; leave empty to keep it). Optional: for Ozo chat and approvals" : "Interactive companion credential (mcc1.…, from the Agents page). Optional: for Ozo chat and approvals", AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(3, 10, 3, 3) });
+            interactive.UseSystemPasswordChar = true; interactive.Width = 420;
+            table.Controls.Add(interactive);
             table.Controls.Add(new Label { Text = "The token is encrypted for your Windows account with DPAPI and kept in %LOCALAPPDATA%\\MissionControlCompanion. Never use a browser cookie or your password here.", AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(3, 10, 3, 3) });
             message.AutoSize = true; message.ForeColor = Color.Firebrick; message.MaximumSize = new Size(420, 0);
             table.Controls.Add(message);
@@ -118,9 +129,11 @@ namespace MissionControlCompanion
             var save = new Button { Text = "Save", AutoSize = true };
             var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
             var forget = new Button { Text = "Forget token", AutoSize = true, Enabled = hasToken };
+            var forgetInteractive = new Button { Text = "Forget interactive credential", AutoSize = true, Enabled = TokenStore.Has(TokenStore.Interactive) };
+            forgetInteractive.Click += delegate { TokenStore.Forget(TokenStore.Interactive); Forgot = true; DialogResult = DialogResult.OK; };
             save.Click += delegate { Save(hasToken); };
             forget.Click += delegate { TokenStore.Forget(); Forgot = true; DialogResult = DialogResult.OK; };
-            buttons.Controls.Add(save); buttons.Controls.Add(cancel); buttons.Controls.Add(forget);
+            buttons.Controls.Add(save); buttons.Controls.Add(cancel); buttons.Controls.Add(forget); buttons.Controls.Add(forgetInteractive);
             table.Controls.Add(buttons);
             Controls.Add(table);
             AcceptButton = save; CancelButton = cancel;
@@ -135,12 +148,28 @@ namespace MissionControlCompanion
                 if (problem != null) { message.Text = problem; return; }
             }
             var t = token.Text.Trim();
+            var it = interactive.Text.Trim();
+            if (InteractiveToken.LooksValid(t)) { message.Text = "That is an interactive credential (mcc1.…): paste it in the second box."; return; }
+            if (it.Length > 0)
+            {
+                if (!InteractiveToken.LooksValid(it)) { message.Text = "That does not look like an interactive companion credential (mcc1.<host>.cc-<id>.<secret>)."; return; }
+                if (TokenBinding.Origin(Url) == null) { message.Text = "Enter Mission Control's address first: the credential is tied to that address."; return; }
+                try { TokenStore.Save(Url, it, TokenStore.Interactive); }
+                catch (Exception e) { message.Text = "Could not store the interactive credential (" + e.GetType().Name + ")."; return; }
+            }
+            else if (TokenStore.Has(TokenStore.Interactive) && TokenStore.StoredOrigin(TokenStore.Interactive) != TokenBinding.Origin(Url))
+            {
+                // Like the read-only token, the interactive credential is never carried to another address.
+                TokenStore.Forget(TokenStore.Interactive);
+                TokenForgotten = true;
+            }
+            interactive.Text = "";
             if (t.Length > 0)
             {
                 if (!CompanionConfig.TokenLooksValid(t)) { message.Text = "That does not look like a companion token (20 to 256 letters, digits, '-', '_' or '.')."; return; }
                 if (TokenBinding.Origin(Url) == null) { message.Text = "Enter Mission Control's address first: the token is tied to that address."; return; }
                 try { TokenStore.Save(Url, t); }
-                catch (Exception e) { message.Text = "Could not store the token: " + e.GetType().Name; return; }
+                catch (Exception e) { message.Text = "Could not store the token (" + e.GetType().Name + ")."; return; }
             }
             else if (hasToken && TokenStore.StoredOrigin() != TokenBinding.Origin(Url))
             {

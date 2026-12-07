@@ -14,7 +14,13 @@ namespace MissionControlCompanion
         public const int ULW_ALPHA = 2;
         public const byte AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
         public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40;
+        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40;
+        public const int WS_EX_APPWINDOW = 0x40000;
+        public const uint GW_OWNER = 4;
+        public delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
         public const uint EVENT_SYSTEM_FOREGROUND = 3, WINEVENT_OUTOFCONTEXT = 0, WINEVENT_SKIPOWNPROCESS = 2;
         public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
         public const uint MONITOR_DEFAULTTONEAREST = 2;
@@ -88,6 +94,36 @@ namespace MissionControlCompanion
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out RECT value, int size);
         public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9, GWL_STYLE = -16, WS_CAPTION = 0x00C00000, WS_MAXIMIZE = 0x01000000;
+        [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")] static extern int DwmGetWindowAttributeInt(IntPtr hwnd, int attribute, out int value, int size);
+        public const int DWMWA_CLOAKED = 14;
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("wer.dll", CharSet = CharSet.Unicode)] public static extern int WerAddExcludedApplication(string exeName, bool allUsers);
+        [DllImport("wer.dll", CharSet = CharSet.Unicode)] public static extern int WerRemoveExcludedApplication(string exeName, bool allUsers);
+
+        /// <summary>The DWM visible frame in physical pixels, or empty.</summary>
+        public static Core.RectI FrameBounds(IntPtr hwnd)
+        {
+            try
+            {
+                RECT fr;
+                if (DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, out fr, Marshal.SizeOf(typeof(RECT))) == 0)
+                    return new Core.RectI(fr.Left, fr.Top, fr.Right - fr.Left, fr.Bottom - fr.Top);
+            }
+            catch (DllNotFoundException) { }
+            return new Core.RectI();
+        }
+
+        /// <summary>True when DWM hides the window (another virtual desktop, a suspended app, and so on).</summary>
+        public static bool IsCloaked(IntPtr hwnd)
+        {
+            try
+            {
+                int v;
+                return DwmGetWindowAttributeInt(hwnd, DWMWA_CLOAKED, out v, 4) == 0 && v != 0;
+            }
+            catch (DllNotFoundException) { return false; }
+        }
+
         [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
         [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
 
