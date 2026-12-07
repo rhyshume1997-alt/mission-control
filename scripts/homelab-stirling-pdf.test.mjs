@@ -120,7 +120,7 @@ const breaks = [
   [{ "stirling-pdf": { Mounts: [...MOUNTS.map((m) => ({ Type: m.split("|")[0], Destination: m.split("|")[1], Source: "", RW: true })), { Type: "bind", Destination: "/etc/passwd", Source: "/etc/passwd", RW: false }] } }, /mounts are/],
   [{ "stirling-pdf": { HostConfig: { PidMode: "host" } } }, /host's process/],
   [{ "stirling-pdf": { HostConfig: { Memory: 0 } } }, /limit is missing/],
-  [{ "stirling-pdf": { HostConfig: { LogConfig: { Type: "json-file", Config: {} } } } }, /log size/],
+  [{ "stirling-pdf": { HostConfig: { LogConfig: { Type: "json-file", Config: { "max-size": "" } } } } }, /log size/],
   [{ "stirling-pdf": { HostConfig: { RestartPolicy: { Name: "no" } } } }, /restart policy/],
 ];
 registerCommon({ h, svc: "stirling-pdf", serve: 9443, hostPort: 8081, containers: ["stirling-pdf"], networkNames: [NET], volumes: ["stirling-pdf_configs"], breaks, baseOpts });
