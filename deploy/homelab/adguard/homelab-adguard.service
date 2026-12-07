@@ -1,0 +1,20 @@
+# Starts AdGuard Home at boot, but only once Docker answers and Tailscale has the address install.sh recorded. Install it
+# yourself (README.md, "Start at boot"); install.sh never installs, enables or changes a unit. NOT RUN on the Lenovo.
+# Docker's restart policy for the container is "no", so only this unit starts it; Docker's own start-up is untouched.
+[Unit]
+Description=AdGuard Home (homelab, one-device DNS test) after Tailscale is up
+Wants=network-online.target
+After=network-online.target docker.service tailscaled.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Replace /opt/mission-control with the folder you cloned the repository into.
+ExecStart=/opt/mission-control/deploy/homelab/adguard/boot.sh
+ExecStop=/usr/bin/docker stop adguard-adguard-1
+TimeoutStartSec=360
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
