@@ -187,29 +187,70 @@ export function sofaSeat(f: FloorPoint, sofa: FloorBox): { floor: FloorPoint; he
 }
 
 /** A name tag on screen: centred on `x`, its bottom edge at `y`, `w` × `h` pixels. */
-export type Tag = { id: string; x: number; y: number; w: number; h: number };
+export type Tag = {
+  id: string; x: number; y: number; w: number; h: number;
+  /** How far the tag may move up to keep clear of the screens' writing; beyond that it stays above its character and
+   * may cover some writing. Other tags are always kept clear. */
+  maxLift?: number;
+  /** Placed first, so it keeps its place and others move round it (a working character's tag). */
+  priority?: number;
+};
 /**
  * Moves name tags up just enough that none overlaps another, or any of the `fixed` rectangles (the writing on desk
  * screens), so two characters standing close together never have unreadable, stacked labels and no tag covers a
- * screen's words. Tags lower on screen (nearer the viewer) keep their place; ones further back move up. Returns each
- * tag's new bottom edge. Deterministic, so the same positions always give the same result.
+ * screen's words. Tags with a higher `priority` are placed first; then tags lower on screen (nearer the viewer) keep
+ * their place and ones further back move up. A tag that would have to rise more than its `maxLift` to clear the
+ * screens ignores them instead, so it never drifts away from its character. Returns each tag's new bottom edge.
+ * Deterministic, so the same positions always give the same result.
  */
 export function separateTags(tags: Tag[], gap = 2, fixed: Omit<Tag, "id">[] = []): Record<string, number> {
-  const order = [...tags].sort((a, b) => b.y - a.y || (a.id < b.id ? -1 : 1));
-  const placed: Omit<Tag, "id">[] = [...fixed];
+  const order = [...tags].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || b.y - a.y || (a.id < b.id ? -1 : 1));
+  const placed: Omit<Tag, "id">[] = [];
   const out: Record<string, number> = {};
-  for (const t of order) {
+  const rise = (t: Tag, obstacles: Omit<Tag, "id">[]) => {
     let y = t.y;
     for (let moved = true; moved;) {
       moved = false;
-      for (const p of placed) {
+      for (const p of obstacles) {
         const overlapX = Math.abs(p.x - t.x) < (p.w + t.w) / 2 + gap;
         const overlapY = y - t.h < p.y + gap && p.y - p.h < y + gap;
         if (overlapX && overlapY) { y = p.y - p.h - gap; moved = true; }
       }
     }
+    return y;
+  };
+  for (const t of order) {
+    let y = rise(t, [...fixed, ...placed]);
+    if (t.y - y > (t.maxLift ?? Infinity)) y = rise(t, placed);
     out[t.id] = y;
     placed.push({ ...t, y });
   }
   return out;
+}
+
+/**
+ * Where a character sits so that, drawn from rear-facing seated frames, its hands reach the desk. The measured hand
+ * point of its typing frames (`hand`, in pixels of a `frame`-px frame whose ground point is `ground`; mirrored for
+ * north-west) is read as a point at desk height, which fixes where on the floor it lies relative to the feet. The seat
+ * is then placed so that point is on the desk's near edge (north-west: the u1 edge; north-east: the v1 edge), `onto`
+ * tiles in, and between the desk's ends with a 0.1-tile margin. The seat never comes closer to the desk than `clear`,
+ * so the sitter still sorts in front of it; there the hands may fall a few pixels short. `height` is the frame's
+ * drawn height in tiles.
+ */
+export function reachSeat(o: {
+  seat: FloorPoint; desk: FloorBox; facing: "NE" | "NW"; hand: [number, number]; frame: number; ground: [number, number];
+  height: number; deskTop: number; onto?: number; clear?: number;
+}): FloorPoint {
+  const k = o.height / o.frame; // screen tiles per frame pixel
+  const onto = o.onto ?? 0.05, clear = o.clear ?? ACTOR_RADIUS, margin = 0.1;
+  const reach = (o.hand[0] - o.ground[0]) * k; // to the right in the drawn (north-east) frame
+  // Screen offset of the hand from the feet, re-based to a floor point at desk height: x = (du - dv) / 2, y = (du + dv) / 4.
+  const x = o.facing === "NW" ? -reach : reach;
+  const y = (o.hand[1] - o.ground[1]) * k + o.deskTop * LIFT;
+  const du = x + 2 * y, dv = 2 * y - x;
+  const within = (c: number, lo: number, hi: number) => Math.min(Math.max(c, lo + margin), hi - margin);
+  if (o.facing === "NW") {
+    return { u: Math.max(o.desk.u1 - onto - du, o.desk.u1 + clear), v: within(o.seat.v + dv, o.desk.v0, o.desk.v1) - dv };
+  }
+  return { u: within(o.seat.u + du, o.desk.u0, o.desk.u1) - du, v: Math.max(o.desk.v1 - onto - dv, o.desk.v1 + clear) };
 }

@@ -46,8 +46,16 @@ export type Agent = {
   /** Seconds left lingering at a wander spot. */
   linger: number;
   wandering: boolean;
+  /** Seconds left standing up from the desk before walking off (only for characters with standing-up frames). */
+  rising?: number;
 };
-export type World = { agents: Agent[]; blocked: Uint8Array; time: number };
+/**
+ * `standUp`: for characters whose renderer has standing-up frames, the seconds (of simulation time) to stay at the desk
+ * when they leave it, so the frames can play before the walk. Set by the renderer; unset means leave at once, as
+ * before. Never more than `MAX_STAND_UP` seconds.
+ */
+export type World = { agents: Agent[]; blocked: Uint8Array; time: number; standUp?: Partial<Record<CharacterId, number>> };
+export const MAX_STAND_UP = 30;
 export type Random = () => number;
 
 /** A small seeded random source (mulberry32), for tests and for a stable look between reloads. */
@@ -216,10 +224,22 @@ export function step(world: World, statuses: CharacterStatus[], dt: number, rng:
       Object.assign(agent, { x: point.x, y: point.y, path: [], goal: point, activity: "absent" as Activity, wandering: false, linger: 0 });
       continue;
     }
+    // A disconnection never waits for standing up.
+    if (status.presence === "disconnected") agent.rising = 0;
     if (homeChanged || (agent.wandering && (status.presence !== "available" || status.place !== "station"))) {
+      // Leaving the desk: stand up first, for as long as the renderer's frames take (bounded), unless disconnected.
+      const standUp = Math.min(world.standUp?.[agent.id] ?? 0, MAX_STAND_UP);
+      // Any further change while standing up (the task resumes, a new place) cancels the wait.
+      agent.rising = agent.activity === "working" && standUp > 0 && status.presence !== "disconnected" ? standUp : 0;
       agent.wandering = false;
       agent.linger = 0;
       if (!routeTo(world, agent, point, false)) Object.assign(agent, { x: point.x, y: point.y, path: [] });
+    }
+    if ((agent.rising ?? 0) > 0) {
+      // Standing up at the desk: not moving yet; drawn as standing up, then walking.
+      agent.rising = Math.max(0, agent.rising! - dt);
+      agent.activity = "walking";
+      continue;
     }
 
     if (agent.path.length) {

@@ -68,6 +68,16 @@ export function usesPack(m: PackManifest | null, id: CharacterId): boolean {
   return !!c?.atlas && packDirections.some((d) => c.clips[`walk_${d}`]);
 }
 
+/**
+ * Where the hands are in each pack character's typing frames (`type_NE`), in frame pixels: the rightmost solid
+ * column (alpha 128 or more) and the mean row of its solid pixels, as the median over the clip's frames. Measured from
+ * the atlases; pack-v02.test.ts measures them again so they cannot drift from the art. The north-west clips are
+ * these frames mirrored.
+ */
+export const PACK_REACH: Partial<Record<CharacterId, [number, number]>> = { ozo: [210, 167], claude: [201, 163] };
+/** The office's desk top, in tiles above the floor (the placeholder desks in office-iso.tsx). */
+export const DESK_TOP = 0.78;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Direction with hysteresis.
 // ---------------------------------------------------------------------------------------------------------------------
@@ -120,7 +130,19 @@ export type ClipChoice =
   | { kind: "static"; clip: string; frame: number; motion: Motion; missing: string }
   | null;
 
-const total = (c: PackClip) => c.durationMs.reduce((n, d) => n + d, 0);
+/** A clip's whole length, ms. */
+export const clipMs = (c: PackClip) => c.durationMs.reduce((n, d) => n + d, 0);
+const total = clipMs;
+/**
+ * How long the simulation keeps a character at its desk after its work ends, so `standup_*` plays before it walks off:
+ * the clip's length in simulation seconds (`timeScale` simulation seconds pass per real second), at most 1.5 s of
+ * real time. None with reduced motion (no transitions) or without the clip.
+ */
+export function standUpHold(clips: Record<string, PackClip> | undefined, desk: "NE" | "NW", timeScale: number, reducedMotion: boolean): number {
+  const c = clips?.[`standup_${desk}`];
+  if (!c || reducedMotion) return 0;
+  return (Math.min(clipMs(c), 1500) / 1000) * Math.max(1, timeScale);
+}
 /** The frame of a clip `t` ms after it started: loops wrap, one-shots hold their last frame. */
 export function clipFrame(c: PackClip, t: number): number {
   const sum = total(c);

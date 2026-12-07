@@ -6,7 +6,7 @@ import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/o
 import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
 import { callHome, visualFor, type Agent, type World } from "@/lib/mission/characters/office-sim";
 import {
-  SOFA, actorBox, depthOrder, facingFor, headingToBox, isoHeading, pieceBox, projection, roomToFloor, separateTags, sofaSeat,
+  ACTOR_RADIUS, SOFA, actorBox, depthOrder, facingFor, headingToBox, isoHeading, pieceBox, projection, reachSeat, roomToFloor, separateTags, sofaSeat,
   type Drawable, type FloorBox, type FloorPoint, type Projection, type Tag,
 } from "@/lib/mission/characters/office-iso";
 import {
@@ -14,7 +14,8 @@ import {
   type DeskScreen, type IsoPose, type ReadingStamps, type ScreenCheck,
 } from "@/lib/mission/characters/office-behaviour";
 import {
-  PACK_V02_BASE, chooseClip, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, usesPack, type ClipChoice, type Motion, type PackManifest,
+  DESK_TOP, PACK_REACH, PACK_V02_BASE, chooseClip, clipMs, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, standUpHold, usesPack,
+  type ClipChoice, type Motion, type PackManifest,
 } from "@/lib/mission/characters/pack-v02";
 import { presenceText } from "./office-profile";
 import { useReducedMotion } from "./use-manifest";
@@ -142,13 +143,26 @@ function monitor(d: Draw, u: number, v: number, w: number, base = 0.78, tall = 0
   const f = v + 0.04, m = 0.04;
   return [[u - w / 2 + m, f, base + 0.1 + m], [u + w / 2 - m, f, base + 0.1 + m], [u + w / 2 - m, f, base + 0.1 + tall - m], [u - w / 2 + m, f, base + 0.1 + tall - m]];
 }
-function chair(d: Draw, f: FloorPoint, color: number) {
+/**
+ * An office chair: shadow, pedestal and seat, and a backrest on `back`'s side (-v by default). With `back: "none"` the
+ * backrest is left for a separate drawing (`chairBack`), so it can be depth sorted on its own, in front of the sitter.
+ */
+function chair(d: Draw, f: FloorPoint, color: number, back: "-v" | "none" = "-v") {
   const { pal } = d;
   const s = 0.2;
   poly(d, [[f.u - s, f.v - s, 0], [f.u + s + 0.05, f.v - s, 0], [f.u + s + 0.05, f.v + s + 0.05, 0], [f.u - s, f.v + s + 0.05, 0]], 0x4a341e, 0.12);
   box(d, { u0: f.u - 0.03, u1: f.u + 0.03, v0: f.v - 0.03, v1: f.v + 0.03 }, 0, 0.3, pal.metal, { edge: false });
   box(d, { u0: f.u - s, u1: f.u + s, v0: f.v - s, v1: f.v + s }, 0.3, 0.4, color);
-  box(d, { u0: f.u - s, u1: f.u + s, v0: f.v - s, v1: f.v - s + 0.07 }, 0.4, 0.82, color);
+  if (back === "-v") box(d, { u0: f.u - s, u1: f.u + s, v0: f.v - s, v1: f.v - s + 0.07 }, 0.4, 0.82, color);
+}
+/** The backrest of a chair whose sitter faces away from the viewer (north-west: towards -u; north-east: towards -v). */
+function chairBack(d: Draw, b: FloorBox, color: number) {
+  box(d, b, 0.4, 0.82, color);
+}
+/** Where a chair's backrest stands behind a rear-facing sitter at `f`: just beyond the sitter's own floor box. */
+function chairBackBox(f: FloorPoint, facing: "NE" | "NW"): FloorBox {
+  const s = 0.2, r = ACTOR_RADIUS, t = 0.07;
+  return facing === "NW" ? { u0: f.u + r, u1: f.u + r + t, v0: f.v - s, v1: f.v + s } : { u0: f.u - s, u1: f.u + s, v0: f.v + r, v1: f.v + r + t };
 }
 function plant(d: Draw, f: FloorPoint, size = 1) {
   const { g, P, pal } = d;
@@ -402,8 +416,8 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
   const { visuals, register, world, statuses: live } = useLivingOffice(statuses, { room, size: actorSize, project }, reducedMotion, timeScale);
 
   // Live inputs read by the render loop without rebuilding the scene.
-  const inputs = useRef({ pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen });
-  inputs.current = { pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen };
+  const inputs = useRef({ pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen, timeScale });
+  inputs.current = { pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen, timeScale };
   const buttons = useRef(new Map<CharacterId, HTMLElement>());
   const registerButton = useCallback((id: CharacterId, el: HTMLElement | null) => {
     if (el) buttons.current.set(id, el); else buttons.current.delete(id);
@@ -474,19 +488,35 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         built.push({ id: piece.id, box: b, container: c, owner: piece.owner ?? null });
       }
       // Chairs at each workstation, where its owner sits; and two plants by the back corners.
-      const extras: { id: string; box: FloorBox; container: Container }[] = [];
-      const addExtra = (id: string, f: FloorPoint, drawFn: (d: Draw) => void, r = 0.22) => {
+      // `pack`: drawn only while that character is drawn from pack v0.2 (true) or only while it is not (false).
+      const extras: { id: string; box: FloorBox; container: Container; pack?: { id: CharacterId; on: boolean } }[] = [];
+      const addExtra = (id: string, f: FloorPoint, drawFn: (d: Draw) => void, r = 0.22, o: { box?: FloorBox; pack?: { id: CharacterId; on: boolean } } = {}) => {
         const c = new PIXI.Container(), g = new PIXI.Graphics();
         drawFn({ g, P, pal });
         c.addChild(g);
         scene.addChild(c);
-        extras.push({ id, box: { u0: f.u - r, u1: f.u + r, v0: f.v - r, v1: f.v + r }, container: c });
+        extras.push({ id, box: o.box ?? { u0: f.u - r, u1: f.u + r, v0: f.v - r, v1: f.v + r }, container: c, pack: o.pack });
       };
+      // Pack v0.2 sitters (rear-facing) sit where their measured hands reach the desk (`reachSeat`), so their chair is
+      // there: the seat under them, and the backrest on its own, sorted in front of them.
+      const packSeats = new Map<CharacterId, { station: FloorPoint; seat: FloorPoint; facing: "NE" | "NW" }>();
       for (const piece of pieces) {
         if (!piece.owner) continue;
         const status = { id: piece.owner, place: "station" } as CharacterStatus;
         const f = roomToFloor(positionFor(status, [status]));
-        addExtra(`chair-${piece.owner}`, f, (d) => chair(d, f, pal.sage));
+        const hand = PACK_REACH[piece.owner];
+        const ch = manifest.characters[piece.owner];
+        if (hand && ch) {
+          const deskBox = pieceBox(piece);
+          const facing = rearFacing(headingToBox(f, deskBox));
+          const seat = reachSeat({ seat: f, desk: deskBox, facing, hand, frame: 256, ground: [128, 244], height: 1.15 * ch.scale, deskTop: DESK_TOP });
+          packSeats.set(piece.owner, { station: f, seat, facing });
+          const pack = { id: piece.owner, on: true };
+          addExtra(`chair-${piece.owner}-pack`, seat, (d) => chair(d, seat, pal.sage, "none"), 0.17, { pack });
+          const backBox = chairBackBox(seat, facing);
+          addExtra(`chair-back-${piece.owner}-pack`, seat, (d) => chairBack(d, backBox, pal.sage), 0, { box: backBox, pack });
+          addExtra(`chair-${piece.owner}`, f, (d) => chair(d, f, pal.sage), 0.22, { pack: { id: piece.owner, on: false } });
+        } else addExtra(`chair-${piece.owner}`, f, (d) => chair(d, f, pal.sage));
       }
       addExtra("plant-left", { u: 3.1, v: 0.35 }, (d) => plant(d, { u: 3.1, v: 0.35 }, 1.05), 0.2);
       addExtra("plant-right", { u: 15.5, v: 0.5 }, (d) => plant(d, { u: 15.5, v: 0.5 }, 1.2), 0.2);
@@ -607,7 +637,11 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
 
         const items: Drawable[] = built.map((p) => ({ id: p.id, kind: "piece", box: p.box }));
         const tags: (Tag & { actor: Actor })[] = [];
-        for (const e of extras) items.push({ id: e.id, kind: "piece", box: e.box });
+        for (const e of extras) {
+          const show = !e.pack || packSheets.has(e.pack.id) === e.pack.on;
+          if (e.container.visible !== show) { e.container.visible = show; dirty = true; }
+          if (show) items.push({ id: e.id, kind: "piece", box: e.box });
+        }
         const screenModes: Partial<Record<CharacterId, DeskScreen>> = {};
 
         for (const agent of w.agents) {
@@ -621,8 +655,8 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           // Settled on a sofa seat (resting, asleep or not connected): drawn sitting on the cushions, not standing in
           // the sofa. Everyone else is drawn exactly where the simulation has them.
           const onSofa = atHome(agent) && sofaPoses.has(pose) ? sofaSeat(roomToFloor(agent), lounge.box) : null;
-          const f = onSofa ? onSofa.floor : roomToFloor(agent);
-          const feet = P.toScreen(f);
+          let f = onSofa ? onSofa.floor : roomToFloor(agent);
+          let feet = P.toScreen(f);
           // Facing: the direction of travel on screen; once settled, towards what the pose is about (the desk's
           // screens, the approvals station, the table).
           // While walking, the heading is measured over a short distance with hysteresis (pack-v02.ts `nextHeading`), so a
@@ -670,7 +704,26 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
               reducedMotion,
             }, packClips);
             packChoice = chooseClip(actor.motion, now, packClips);
-          } else actor.motion = null;
+            // Stay at the desk while standing up plays, before walking off (office-sim.ts `standUp`).
+            const hold = standUpHold(packClips, rearFacing(desk ? headingToBox(f, desk.box) : null), inputs.current.timeScale, reducedMotion);
+            const standUp = (w.standUp ??= {});
+            if (standUp[agent.id] !== hold) standUp[agent.id] = hold;
+          } else {
+            actor.motion = null;
+            if (w.standUp?.[agent.id]) w.standUp[agent.id] = 0;
+          }
+          // A pack sitter is drawn at its reach seat (see packSeats) while seated, moving there over sitting down and
+          // back to the station over standing up, so its hands are at the desk and it never jumps.
+          const ps = packSeats.get(agent.id);
+          if (packChoice && actor.motion && ps && Math.hypot(f.u - ps.station.u, f.v - ps.station.v) < 0.05) {
+            const m = actor.motion, clip = packClips![m.clip];
+            const p = clip ? Math.min(1, Math.max(0, (now - m.startedAt) / clipMs(clip))) : 1;
+            const k = m.kind === "seated" || m.kind === "type" ? 1 : m.kind === "sit" ? p : m.kind === "standup" && clip ? 1 - p : 0;
+            if (k > 0) {
+              f = { u: f.u + (ps.seat.u - ps.station.u) * k, v: f.v + (ps.seat.v - ps.station.v) * k };
+              feet = P.toScreen(f);
+            }
+          }
           if (atDesk !== actor.seated) { actor.seated = atDesk; actor.seatChangedAt = now; }
           const sit = resolveIsoVisual(manifest, agent.id, "sit", actor.heading, opts);
           const sitStrip = sit.visual.kind === "strip" ? sit.visual.animation : null;
@@ -734,7 +787,9 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             actor.tagH = th;
             dirty = true;
           }
-          tags.push({ id: agent.id, x: px, y: Math.round(py - h * (seated ? SEATED_CROP - 0.1 : 0.86)), w: actor.tagW, h: actor.tagH, actor });
+          // A seated (working) character's tag is placed first and stays close above it, so it never drifts onto a
+          // neighbour; others make way.
+          tags.push({ id: agent.id, x: px, y: Math.round(py - h * (seated ? SEATED_CROP - 0.1 : 0.86)), w: actor.tagW, h: actor.tagH, actor, ...(atDesk ? { priority: 1, maxLift: Math.round(h * 0.3) } : {}) });
           if (actor.pose !== pose) {
             actor.pose = pose;
             const btn = buttons.current.get(agent.id);

@@ -240,3 +240,49 @@ it("name tags that would overlap are moved up until none do; nearer tags keep th
   const moved = separateTags([{ id: "apart", x: 600, y: 295, w: 100, h: 20 }], 2, [screen]);
   assert.ok(moved.apart! <= screen.y - screen.h - 2, "moved above the screen's writing");
 });
+
+it("tags: a working character's tag keeps its place; a tag never drifts far from its character to clear a screen", () => {
+  // Ozo's tag, under the writing of his own desk screen: clearing it would lift the tag 50 px, beyond its limit, so it stays.
+  const screen = { x: 500, y: 300, w: 80, h: 40 };
+  const ys = separateTags([{ id: "ozo", x: 505, y: 320, w: 110, h: 18, maxLift: 25, priority: 1 }], 2, [screen]);
+  assert.equal(ys.ozo, 320);
+  // A small lift is still taken.
+  const small = separateTags([{ id: "ozo", x: 505, y: 270 + 18 + 2 - 10, w: 110, h: 18, maxLift: 25 }], 2, [{ x: 505, y: 270 + 18, w: 80, h: 10 }]);
+  assert.ok(small.ozo! <= 270 + 18 - 10 - 2);
+  // Priority: the working tag keeps its place even though it is further back; the neighbour moves.
+  const pair = separateTags([{ id: "sys", x: 500, y: 330, w: 110, h: 18 }, { id: "ozo", x: 510, y: 325, w: 110, h: 18, priority: 1 }]);
+  assert.equal(pair.ozo, 325);
+  assert.ok(pair.sys! <= 325 - 18 - 2, "the other tag moves");
+});
+
+it("seated pack characters sit where their measured hands reach the desk edge, in front of the desk", async () => {
+  const { reachSeat } = await import("./office-iso.ts");
+  const { pieces } = await import("./office-layout.ts");
+  const { PACK_REACH, DESK_TOP } = await import("./pack-v02.ts");
+  for (const [id, scale] of [["ozo", 0.96], ["claude", 1.02]] as const) {
+    const piece = pieces.find((p) => p.owner === id)!;
+    const desk = pieceBox(piece);
+    const st = { id, place: "station" } as Parameters<typeof import("./office-layout.ts").positionFor>[0];
+    const { positionFor } = await import("./office-layout.ts");
+    const seat = roomToFloor(positionFor(st, [st]));
+    const hand = PACK_REACH[id]!;
+    const height = 1.15 * scale;
+    const g = reachSeat({ seat, desk, facing: "NW", hand, frame: 256, ground: [128, 244], height, deskTop: DESK_TOP });
+    // In front of the desk (higher u), within its length, and not overlapping it.
+    assert.ok(g.u - ACTOR_RADIUS >= desk.u1 - 1e-9, `${id} clear of the desk`);
+    // On screen, the hand point (mirrored for north-west) lies on the desk's near edge at desk height, over the desk.
+    const P = projection(1600, 900);
+    const k = (height * P.tile) / 256;
+    const feet = P.toScreen(g);
+    const handAt = { x: feet.x - (hand[0] - 128) * k, y: feet.y + (hand[1] - 244) * k };
+    const a = P.toScreen({ u: desk.u1 - 0.05, v: desk.v0 }, DESK_TOP), b = P.toScreen({ u: desk.u1 - 0.05, v: desk.v1 }, DESK_TOP);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const across = ((b.x - a.x) * (handAt.y - a.y) - (b.y - a.y) * (handAt.x - a.x)) / len / P.tile;
+    const along = ((b.x - a.x) * (handAt.x - a.x) + (b.y - a.y) * (handAt.y - a.y)) / len / len;
+    // Where keeping clear of the desk (so the sitter still sorts in front of it) stops the seat short, the hands may
+    // fall a little short of the edge; never more than 0.05 tiles (a few pixels).
+    const clamped = Math.abs(g.u - (desk.u1 + ACTOR_RADIUS)) < 1e-9;
+    assert.ok(Math.abs(across) < (clamped ? 0.05 : 0.02), `${id}: hands ${across.toFixed(3)} tiles off the desk edge`);
+    assert.ok(along > 0 && along < 1, `${id}: hands over the desk, not past its end (${along.toFixed(2)})`);
+  }
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { decodePng } from "./png.ts";
-import { chooseClip, clipFrame, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, usesPack, type Motion, type MotionInput, type PackClip } from "./pack-v02.ts";
+import { chooseClip, clipFrame, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, standUpHold, usesPack, type Motion, type MotionInput, type PackClip } from "./pack-v02.ts";
 import { characterIds } from "./manifest.ts";
 
 const ROOT = new URL("../../../../", import.meta.url);
@@ -116,4 +116,34 @@ it("clip frames follow the pack's durations; a missing clip gets a static stand-
   assert.deepEqual([c.clip, c.frame, c.missing], ["stand_SE", 0, "walk_SW"], "no SW standing frame either: another standing frame, still");
   assert.equal(chooseClip({ kind: "walk", clip: "walk_SE", startedAt: 0 }, 250, clips)!.frame, 2);
   assert.equal(chooseClip(null, 0, clips), null);
+});
+
+it("the hand points used to seat Ozo and Claude are what their typing frames measure", async () => {
+  const { PACK_REACH } = await import("./pack-v02.ts");
+  for (const id of ["ozo", "claude"] as const) {
+    const atlas = JSON.parse(read(`public/characters/v0.2/characters/${id}/atlas.json`).toString("utf8")) as { frames: Record<string, { frame: { x: number; y: number } }>; animations: Record<string, string[]> };
+    const png = decodePng(read(`public/characters/v0.2/characters/${id}/atlas.png`));
+    const points = atlas.animations.type_NE!.map((name) => {
+      const { x: fx, y: fy } = atlas.frames[name]!.frame;
+      for (let x = 255; x >= 0; x--) {
+        const ys: number[] = [];
+        for (let y = 0; y < 256; y++) if (png.data[((fy + y) * png.width + fx + x) * 4 + 3]! >= 128) ys.push(y);
+        if (ys.length) return [x, Math.round(ys.reduce((a, b) => a + b, 0) / ys.length)] as const;
+      }
+      return [0, 0] as const;
+    });
+    const median = (k: 0 | 1) => [...points.map((p) => p[k])].sort((a, b) => a - b)[Math.floor(points.length / 2)]!;
+    const [hx, hy] = PACK_REACH[id]!;
+    assert.ok(Math.abs(median(0) - hx) <= 1 && Math.abs(median(1) - hy) <= 1, `${id}: measured ${median(0)},${median(1)}, table ${hx},${hy}`);
+  }
+});
+
+it("the stand-up hold is the clip's length in simulation time, bounded, and none without the clip or with reduced motion", () => {
+  const c = (ms: number[]): PackClip => ({ frameIds: ms.map((_, i) => `f${i}`), durationMs: ms, loop: false }) as PackClip;
+  const clips = { standup_NW: c([100, 100, 100, 100, 100, 100, 100, 100]) };
+  assert.equal(standUpHold(clips, "NW", 1, false), 0.8);
+  assert.equal(standUpHold(clips, "NW", 20, false), 16);
+  assert.equal(standUpHold({ standup_NW: c(Array(40).fill(100)) }, "NW", 1, false), 1.5, "at most 1.5 s of real time");
+  assert.equal(standUpHold(clips, "NE", 1, false), 0, "no clip, no hold");
+  assert.equal(standUpHold(clips, "NW", 1, true), 0, "reduced motion has no transitions");
 });
