@@ -45,7 +45,11 @@ const maxLevel = (page, who) => page.evaluate((w) => (window.__max ? window.__ma
 let browser;
 try {
   check("dev server started with the fixture engine", await ready(), log.slice(-300));
-  browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
+  const launchArgs = { args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] };
+  try { browser = await chromium.launch(launchArgs); } catch (first) {
+    // The Playwright Chromium this repo asks for may be missing or broken. Use the Microsoft Edge that is already installed instead of downloading a browser.
+    try { browser = await chromium.launch({ ...launchArgs, channel: "msedge" }); } catch { throw first; }
+  }
   const mk = async () => { const ctx = await browser.newContext({ permissions: ["microphone"] }); const page = await ctx.newPage(); page.on("pageerror", (e) => check("page error", false, e.message)); return page; };
 
   const A = await mk();
