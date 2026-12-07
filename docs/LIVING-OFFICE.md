@@ -73,10 +73,12 @@ Personalities are one table, `personalities` in `office-idle.ts`:
   A one-shot already on record when the office opens is not replayed.
 - **Collaboration.** When two live statuses name each other as review partners at the table, the reviewer walks to
   stand beside the author and they face each other; `talk_*` (reviewer) and `listen_*` (author) play when produced.
-- **Sys.** His patrol is idle life. A genuine incident (a current Kuma reading with monitors offline, or a current
-  Windows security reading with findings that need a look; `sysIncident`) sends him to his desk to inspect it for 10
-  seconds, once per distinct incident, playing `inspect_*` when produced and standing until then. A new monitoring
-  reading still makes him check his screens, as before.
+- **Sys.** His patrol is idle life. The host's Sys signal (`sys` in the office state: open incident count, highest
+  severity, whether a threat is confirmed, whether monitoring is unavailable; incidents in the open state only, no
+  free text) drives his inspection: only when `openIncidents` is above zero, he goes to his desk and inspects for 10
+  seconds, playing `inspect_*` when produced and standing until then, once each time the open incidents change
+  (`sysIncident`). A missing `sys` field is no signal and his normal round continues. A new monitoring reading still
+  makes him check his screens, as before.
 
 ## Clips and the registry
 

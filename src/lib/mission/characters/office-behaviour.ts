@@ -12,8 +12,8 @@ import type { IdleKind } from "./office-idle.ts";
  * - **Sys checks his screens**: whenever a new monitoring reading arrives (a reading's own timestamp changes), he goes
  *   to his security desk and looks at his screens for a few seconds. The first reading a page sees sets the baseline,
  *   so opening the office does not count as a new reading.
- * - **Sys inspects a security event**: when a genuine incident is on record (a monitor Kuma reports offline, or a
- *   Windows security finding that needs a look), he goes to his desk and inspects it, once per distinct incident.
+ * - **Sys inspects a security event**: when the host's Sys signal reports open incidents, he goes to his desk and
+ *   inspects, once each time the open incidents change. No signal (an older host) means his normal round.
  * - Idle life (strolls, visits, the sofa, a drink, a patrol round, dozing) is the simulation's own, SIMULATED, and is
  *   labelled "Idle" on every tag. Nothing here makes anyone work or move without a record.
  *
@@ -127,21 +127,18 @@ export function isoPose(
 }
 
 /**
- * A genuine Sys incident on record, as a key that changes when the incident does: monitors Kuma reports offline in a
- * current reading, or Windows security findings that need a look in a current reading. Null when there is none (or no
- * current reading, so nothing is known). Stale or unavailable sources never count as an incident.
+ * A genuine Sys incident on record, from the host's Sys signal (`snapshot.sys`, counts of incidents in the open state
+ * only): a key that changes when the open incidents change, or null when none is open. A missing signal is no signal
+ * (Sys keeps his normal round). Never built from free text, so nothing of an incident's contents reaches the office.
  */
-export function sysIncident(s: Pick<OfficeSnapshot, "monitoring" | "windowsSecurity"> | null): { key: string; text: string } | null {
-  if (!s) return null;
-  const parts: string[] = [], keys: string[] = [];
-  const m = s.monitoring;
-  if (m && m.status === "current") {
-    const down = m.monitors.filter((x) => x.state === "offline").map((x) => x.name).sort();
-    if (down.length) { keys.push(`kuma:${down.join(",")}`); parts.push(`${down.length} monitor${down.length === 1 ? "" : "s"} offline`); }
-  }
-  const w = s.windowsSecurity;
-  if (w && w.status === "current" && w.attention.length) { keys.push(`windows:${[...w.attention].sort().join("|")}`); parts.push(w.attention[0]!); }
-  return keys.length ? { key: keys.join(";"), text: parts.join("; ") } : null;
+export function sysIncident(s: Pick<OfficeSnapshot, "sys"> | null): { key: string; text: string } | null {
+  const sig = s?.sys;
+  if (!sig || !(sig.openIncidents > 0)) return null;
+  const n = Math.floor(sig.openIncidents);
+  return {
+    key: `sys:${n}:${sig.highestSeverity ?? "none"}:${sig.confirmedThreat ? "threat" : "no-threat"}`,
+    text: `${n} open security incident${n === 1 ? "" : "s"}${sig.highestSeverity ? `, highest ${sig.highestSeverity}` : ""}${sig.confirmedThreat ? ", a confirmed threat" : ""}`,
+  };
 }
 /** How long Sys inspects a new incident at his desk, in simulation seconds. */
 export const INSPECT_SECONDS = 10;

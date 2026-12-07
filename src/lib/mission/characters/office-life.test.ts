@@ -227,21 +227,24 @@ it("personality weights: Grok wanders most, Sys patrols and never sits on the so
 // ---------------------------------------------------------------------------------------------------------------------
 // Sys and genuine incidents.
 // ---------------------------------------------------------------------------------------------------------------------
-it("a Sys incident is only a current reading's offline monitors or Windows findings, and each distinct one is inspected once", () => {
-  const kuma = (state: "current" | "unavailable", offline: string[]) => ({ status: state, monitors: offline.map((name) => ({ name, state: "offline" })) }) as never;
+it("a Sys incident comes only from the host's Sys signal with open incidents; each change is inspected once", () => {
+  const sig = (openIncidents: number, over: object = {}) => ({ sys: { openIncidents, highestSeverity: "high" as const, confirmedThreat: false, monitoringUnavailable: false, ...over } });
   assert.equal(sysIncident(null), null);
-  assert.equal(sysIncident({ monitoring: kuma("current", []), windowsSecurity: null }), null);
-  assert.equal(sysIncident({ monitoring: kuma("unavailable", ["nas"]), windowsSecurity: null }), null, "an unavailable source is not an incident");
-  const one = sysIncident({ monitoring: kuma("current", ["nas"]), windowsSecurity: null })!;
-  assert.match(one.text, /1 monitor offline/);
-  const win = sysIncident({ monitoring: null, windowsSecurity: { status: "current", attention: ["Real-time protection is off."] } as never })!;
-  assert.match(win.key, /^windows:/);
+  assert.equal(sysIncident({}), null, "no signal (older host): no incident, a normal round");
+  assert.equal(sysIncident({ sys: null }), null);
+  assert.equal(sysIncident(sig(0)), null, "nothing open, nothing to inspect");
+  assert.equal(sysIncident(sig(0, { monitoringUnavailable: true })), null, "monitoring unavailable is not an incident");
+  const one = sysIncident(sig(1))!;
+  assert.equal(one.text, "1 open security incident, highest high");
+  const two = sysIncident(sig(2, { highestSeverity: "critical", confirmedThreat: true }))!;
+  assert.notEqual(two.key, one.key);
+  assert.match(two.text, /confirmed threat/);
   let c = noIncidentCheck;
   let r = noteIncident(c, one.key, true); c = r.check;
   assert.equal(r.started, true);
   r = noteIncident(c, one.key, true); c = r.check;
-  assert.equal(r.started, false, "the same incident is not inspected again");
-  r = noteIncident(c, win.key, false); c = r.check;
+  assert.equal(r.started, false, "the same open incidents are not inspected again");
+  r = noteIncident(c, two.key, false); c = r.check;
   assert.equal(r.started, false, "not while he cannot act on it");
   r = noteIncident(c, null, true);
   assert.equal(r.check.seen, null);
