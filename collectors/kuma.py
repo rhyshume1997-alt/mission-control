@@ -69,8 +69,11 @@ def clean_name(value) -> str:
     """Untrusted text from Kuma: printable characters only, single spaces, capped."""
     if not isinstance(value, str):
         return ""
-    text = "".join(ch if ch.isprintable() else " " for ch in value)
-    return " ".join(text.split())[:NAME_MAX]
+    text = " ".join("".join(ch if ch.isprintable() else " " for ch in value).split())
+    # Capped in UTF-16 units, as Mission Control measures it, and trimmed after the cut so it never ends in a space.
+    while len(text.encode("utf-16-le")) // 2 > NAME_MAX:
+        text = text[:-1]
+    return text.strip()
 
 
 def kuma_time(value) -> float | None:
@@ -93,11 +96,12 @@ def iso(seconds: float | None) -> str | None:
     return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def _monitors(page) -> tuple[list[dict], bool]:
+def _monitors(page) -> tuple[list[dict], bool, set[str]]:
     if not isinstance(page, dict) or not isinstance(page.get("publicGroupList"), list):
         raise Invalid("the status page has no monitor groups")
     seen: dict[int, dict] = {}
     truncated = False
+    names: set[str] = set()  # every name on the page, including any beyond the cap
     for group in page["publicGroupList"]:
         if not isinstance(group, dict) or not isinstance(group.get("monitorList"), list):
             raise Invalid("a monitor group is not in the expected shape")
@@ -109,11 +113,13 @@ def _monitors(page) -> tuple[list[dict], bool]:
                 raise Invalid("a monitor has no valid id")
             if ident in seen:  # the same monitor shown in two groups is one monitor
                 continue
+            name = clean_name(monitor.get("name")) or f"Monitor {ident}"
+            names.add(name.casefold())
             if len(seen) >= MAX_MONITORS:
                 truncated = True
                 continue
-            seen[ident] = {"id": ident, "name": clean_name(monitor.get("name")) or f"Monitor {ident}"}
-    return list(seen.values()), truncated
+            seen[ident] = {"id": ident, "name": name}
+    return list(seen.values()), truncated, names
 
 
 def _beats(heartbeat) -> tuple[dict, dict]:
@@ -130,12 +136,13 @@ def classify(monitor: dict, beats: dict, uptime: dict, now: float, stale_after: 
     row = {**monitor, "state": "unknown", "lastBeatAt": None, "lastOnlineAt": None, "uptime24": None}
     ratio = uptime.get(f"{monitor['id']}_24")
     if isinstance(ratio, (int, float)) and not isinstance(ratio, bool) and 0 <= ratio <= 1:
-        row["uptime24"] = round(float(ratio), 6)
+        row["uptime24"] = round(float(ratio), 4)  # 4 places never prints in exponent form
     history = beats.get(str(monitor["id"]))
     if not isinstance(history, list) or not history:
         return row  # no heartbeat recorded: unknown, never healthy
     for beat in reversed(history):
-        if isinstance(beat, dict) and beat.get("status") == 1 and (at := kuma_time(beat.get("time"))) is not None:
+        if (isinstance(beat, dict) and beat.get("status") == 1 and (at := kuma_time(beat.get("time"))) is not None
+                and at <= now + FUTURE_SKEW_SEC):
             row["lastOnlineAt"] = iso(at)
             break
     latest = history[-1]
@@ -151,21 +158,27 @@ def classify(monitor: dict, beats: dict, uptime: dict, now: float, stale_after: 
 
 def summarise(page, heartbeat, now: float, section: dict) -> dict:
     """The report for one observation. Raises Invalid when either response is not Kuma's shape."""
-    monitors, truncated = _monitors(page)
+    monitors, truncated, present = _monitors(page)
     beats, uptime = _beats(heartbeat)
     rows = [classify(m, beats, uptime, now, section["staleAfterSec"]) for m in monitors]
-    present = {row["name"].casefold() for row in rows}
+    # Expected monitors missing from the page come first, so cutting the report to size never hides them.
+    missing = []
     for name in section["expect"]:
         if name.casefold() not in present:
-            rows.append({"id": None, "name": name, "state": "unmonitored", "lastBeatAt": None, "lastOnlineAt": None,
-                         "uptime24": None})
+            missing.append({"id": None, "name": name, "state": "unmonitored", "lastBeatAt": None, "lastOnlineAt": None,
+                            "uptime24": None})
             present.add(name.casefold())
     while True:
-        report = {**_report(section, now, "ok", None), "monitors": rows, "truncated": truncated,
-                  "counts": {state: sum(1 for row in rows if row["state"] == state) for state in STATES}}
-        if len(json.dumps(report, separators=(",", ":"))) <= MAX_REPORT_BYTES or not rows:
+        listed = missing + rows
+        report = {**_report(section, now, "ok", None), "monitors": listed, "truncated": truncated,
+                  "counts": {state: sum(1 for row in listed if row["state"] == state) for state in STATES}}
+        if len(json.dumps(report, separators=(",", ":"))) <= MAX_REPORT_BYTES or not listed:
             return report
-        rows, truncated = rows[:-1], True
+        if rows:
+            rows = rows[:-1]
+        else:
+            missing = missing[:-1]
+        truncated = True
 
 
 def _report(section: dict, now: float, state: str, reason: str | None) -> dict:

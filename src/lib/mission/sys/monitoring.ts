@@ -69,7 +69,7 @@ function count(value: unknown, what: string, max: number): number {
 const REPORT_KEYS = ["schema", "source", "statusPage", "observedAt", "staleAfterSec", "state", "reason", "monitors", "truncated", "counts"] as const;
 const MONITOR_KEYS = ["id", "name", "state", "lastBeatAt", "lastOnlineAt", "uptime24"] as const;
 
-function monitor(value: unknown, index: number, observedAt: number): Monitor {
+function monitor(value: unknown, index: number, observedAt: number, staleAfterSec: number): Monitor {
   const what = `monitor ${index + 1}`;
   const m = exactKeys(value, MONITOR_KEYS, what);
   const state = (MONITOR_STATES as readonly unknown[]).includes(m.state) ? (m.state as MonitorState) : reject(`${what} has an unknown state`);
@@ -84,6 +84,8 @@ function monitor(value: unknown, index: number, observedAt: number): Monitor {
   if (["online", "offline", "pending", "maintenance", "stale"].includes(state) && lastBeatAt === null) reject(`${what} has a state but no heartbeat`);
   if (state === "unmonitored" && (lastBeatAt !== null || lastOnlineAt !== null || m.uptime24 !== null)) reject(`${what} is unmonitored but has data`);
   if (state === "online" && lastOnlineAt === null) reject(`${what} is online but has no online time`);
+  // A current state needs a recent heartbeat: the collector's staleness decision is checked, not trusted (1 s rounding).
+  if (["online", "offline", "pending", "maintenance"].includes(state) && lastBeatAt !== null && observedAt - lastBeatAt > staleAfterSec * 1000 + 1000) reject(`${what} is ${state} but its heartbeat is stale`);
   const uptime24 = m.uptime24 === null ? null : typeof m.uptime24 === "number" && Number.isFinite(m.uptime24) && m.uptime24 >= 0 && m.uptime24 <= 1 ? m.uptime24 : reject(`${what} uptime`);
   return { id, name, state, lastBeatAt, lastOnlineAt, uptime24 };
 }
@@ -105,7 +107,7 @@ export function parseObservation(input: unknown, receivedAt: number): { ok: true
     if (state !== "ok" && reason === null) reject("an unavailable source must say why");
     if (typeof r.truncated !== "boolean") reject("truncated flag");
     if (!Array.isArray(r.monitors) || r.monitors.length > MAX_MONITORS) reject("monitor list");
-    const monitors = (r.monitors as unknown[]).map((m, i) => monitor(m, i, observedAt));
+    const monitors = (r.monitors as unknown[]).map((m, i) => monitor(m, i, observedAt, staleAfterSec));
     if (state !== "ok" && monitors.length) reject("an unavailable source cannot list monitors");
     const ids = monitors.flatMap((m) => (m.id === null ? [] : [m.id]));
     if (new Set(ids).size !== ids.length) reject("a monitor is listed twice");
@@ -152,9 +154,11 @@ export function sysMonitoring(latest: Observation | null, lastOk: Observation | 
   const total = latest.monitors.length;
   if (!total) return unavailable("the status page lists no monitors.");
   const parts = MONITOR_STATES.filter((s) => latest.counts[s]).map((s) => `${latest.counts[s]} ${label[s]}`);
-  const allOnline = latest.counts.online === total;
+  // A cut report never says "all": monitors it could not carry are unknown, not healthy.
+  const allOnline = latest.counts.online === total && !latest.truncated;
+  const cut = latest.truncated ? " Not every monitor fitted in the report; the rest are unknown." : "";
   return {
     ...base, status: "current", presence: "available", counts: latest.counts, monitors: latest.monitors, truncated: latest.truncated,
-    reason: allOnline ? `All ${plural(total, "service")} online.` : `Watching ${plural(total, "service")}: ${parts.join(", ")}.`,
+    reason: allOnline ? `All ${plural(total, "service")} online.` : `Watching ${plural(total, "service")}: ${parts.join(", ")}.${cut}`,
   };
 }

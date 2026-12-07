@@ -83,7 +83,7 @@ class Classify(unittest.TestCase):
         section = {**SECTION, "expect": ["Mission Control", "Jellyfin", "jellyfin"]}
         report = kuma.summarise(page((1, "mission control")), beats(m1=[beat(1, 30)]), NOW, section)
         self.assertEqual([(r["name"], r["state"]) for r in report["monitors"]],
-                         [("mission control", "online"), ("Jellyfin", "unmonitored")])
+                         [("Jellyfin", "unmonitored"), ("mission control", "online")])
         self.assertEqual(report["counts"]["unmonitored"], 1)
 
     def test_a_monitor_in_two_groups_counts_once_and_the_list_is_capped(self):
@@ -98,12 +98,14 @@ class Classify(unittest.TestCase):
     def test_the_worst_case_report_stays_under_its_byte_cap_and_says_it_was_cut(self):
         names = [(i, f"{i:02d}" + "N" * 58) for i in range(1, 51)]
         history = {"heartbeatList": {str(i): [beat(1, 5)] for i, _ in names}, "uptimeList": {f"{i}_24": 0.5 for i, _ in names}}
-        section = {**SECTION, "expect": ["E" * 58 + f"{i:02d}" for i in range(50)]}
+        section = {**SECTION, "expect": ["E" * 58 + f"{i:02d}" for i in range(5)]}
         report = kuma.summarise(page(*names), history, NOW, section)
         self.assertLessEqual(len(json.dumps(report, separators=(",", ":"))), kuma.MAX_REPORT_BYTES)
         self.assertTrue(report["truncated"])
         self.assertEqual(sum(report["counts"].values()), len(report["monitors"]))
-        self.assertEqual(report["monitors"][0]["name"], names[0][1], "the first monitors on the page are the ones kept")
+        self.assertEqual([row["state"] for row in report["monitors"][:5]], ["unmonitored"] * 5, "missing ones first")
+        kept = [row for row in report["monitors"] if row["id"] is not None]
+        self.assertEqual(kept[0]["name"], names[0][1], "the first monitors on the page are the ones kept")
         small = kuma.summarise(page((1, "A")), beats(m1=[beat(1, 5)]), NOW, SECTION)
         self.assertFalse(small["truncated"])
 
@@ -114,6 +116,33 @@ class Classify(unittest.TestCase):
         self.assertNotIn("\x1b", row["name"])
         self.assertLessEqual(len(row["name"]), kuma.NAME_MAX)
         self.assertEqual(kuma.summarise(page((1, " \t ")), beats(m1=[]), NOW, SECTION)["monitors"][0]["name"], "Monitor 1")
+
+    def test_names_are_cut_by_utf16_length_and_never_end_in_a_space(self):
+        for raw in ["a" * 59 + " bcd", "Web " + "🌐" * 58, "🌐" * 40]:
+            name = kuma.clean_name(raw)
+            self.assertLessEqual(len(name.encode("utf-16-le")) // 2, kuma.NAME_MAX, raw)
+            self.assertEqual(name, name.strip())
+            self.assertTrue(name)
+
+    def test_cutting_to_size_keeps_missing_expected_monitors(self):
+        names = [(i, f"{i:02d}" + "N" * 55) for i in range(1, 46)]
+        history = {"heartbeatList": {str(i): [beat(1, 5)] for i, _ in names}, "uptimeList": {}}
+        report = kuma.summarise(page(*names), history, NOW, {**SECTION, "expect": ["Backups"]})
+        self.assertTrue(report["truncated"])
+        self.assertEqual(report["monitors"][0], {"id": None, "name": "Backups", "state": "unmonitored", "lastBeatAt": None,
+                                                 "lastOnlineAt": None, "uptime24": None})
+        self.assertEqual(report["counts"]["unmonitored"], 1)
+
+    def test_an_expected_monitor_beyond_the_cap_is_not_called_missing(self):
+        many = page(*[(i, f"M{i}") for i in range(1, 60)])
+        report = kuma.summarise(many, {"heartbeatList": {}, "uptimeList": {}}, NOW, {**SECTION, "expect": ["M59"]})
+        self.assertEqual(report["counts"]["unmonitored"], 0)
+        self.assertTrue(report["truncated"])
+
+    def test_a_future_online_time_is_ignored(self):
+        report = kuma.summarise(page((1, "A")), beats(m1=[{"status": 1, "time": at(-3600), "msg": "", "ping": 1}, beat(0, 5)]),
+                                NOW, SECTION)
+        self.assertEqual((report["monitors"][0]["state"], report["monitors"][0]["lastOnlineAt"]), ("offline", None))
 
     def test_wrong_shapes_are_invalid(self):
         good_beats = beats(m1=[beat(1, 5)])
@@ -208,6 +237,22 @@ class Config(unittest.TestCase):
         self.assertEqual(payload, {"cpu": {"percent": 3}})
         transport.attach_monitoring({"uptimeKuma": SECTION}, payload, observe=lambda s: {"state": "ok"})
         self.assertEqual(payload["monitoring"], {"state": "ok"})
+
+    def test_monitoring_never_pushes_the_request_over_the_host_limit(self):
+        budget = transport.REQUEST_BUDGET_BYTES
+        def padded(room):  # a legacy payload that leaves exactly `room` bytes under the budget
+            return {"pad": "x" * (budget - transport._size({"pad": ""}) - room)}
+        report = kuma.summarise(page((1, "A")), beats(m1=[beat(1, 5)]), NOW, SECTION)
+        full = padded(10)
+        transport.attach_monitoring({"uptimeKuma": SECTION}, full, observe=lambda s: report)
+        self.assertNotIn("monitoring", full, "nothing fits, so nothing is added")
+        self.assertLessEqual(transport._size(full), budget)
+        medium = padded(1000)
+        big = kuma.summarise(page(*[(i, "N" * 60) for i in range(1, 51)]), {"heartbeatList": {}, "uptimeList": {}}, NOW, SECTION)
+        transport.attach_monitoring({"uptimeKuma": SECTION}, medium, observe=lambda s: big)
+        self.assertLessEqual(transport._size(medium), transport.REQUEST_BUDGET_BYTES)
+        self.assertEqual(medium["monitoring"]["state"], "unavailable")
+        self.assertIn("did not fit", medium["monitoring"]["reason"])
 
 
 if __name__ == "__main__":
