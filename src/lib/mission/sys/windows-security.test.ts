@@ -131,6 +131,35 @@ it("even a reading with nothing flagged says what was not read and is not a verd
   assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read. 1 part not read.");
 });
 
+// Sys's own words: the summary and the lists he builds. Product names and labels come from Windows and are quoted as read.
+const sysWords = (v: ReturnType<typeof sysWindowsSecurity>) => [v.reason, ...v.attention, ...v.notRead].join("\n");
+
+it("observed events are counts of what each log recorded, never confirmed threats or a compromise", () => {
+  const r = fresh();
+  const counts: Record<number, number> = { 104: 1, 1116: 2, 1117: 1, 4625: 5, 4740: 1, 1102: 1 };
+  r.events = r.events.map((e: any) => ({ ...e, state: "counted", count: counts[e.id] ?? 0 }));
+  const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED);
+  assert.equal(view.status, "current");
+  assert.ok(view.attention.includes("Defender detected malware: 2 in 24 h."), "attributed to Defender's own log, as a count");
+  assert.ok(view.attention.includes("Failed sign-in: 5 in 24 h."));
+  for (const line of view.attention.filter((a) => SECURITY_EVENTS.some((e) => a.startsWith(`${e.label}:`))))
+    assert.match(line, /^[^:]+: \d+ in 24 h\.$/, "an event line is a label and a count, nothing more");
+  assert.doesNotMatch(sysWords(view), /threat|attack|compromis|infect|breach|intru|hack|confirmed/i);
+  assert.match(view.reason, /^Desktop security: \d+ things to look at\.$/);
+});
+
+it("an enabled product, active Defender and every firewall profile on are not presented as proof the PC is secure", () => {
+  const r = fresh();
+  r.defender = { ...r.defender, runningMode: "active", realTimeProtection: true, lastQuickScanAt: r.defender.signaturesUpdatedAt };
+  r.events = r.events.map((e: any) => ({ ...e, state: "counted", count: 0 }));
+  const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED);
+  assert.deepEqual(view.attention, []);
+  assert.deepEqual(view.notRead, []);
+  assert.deepEqual(view.reading?.products?.antivirus, ["Windows Defender", "Norton 360 for Gamers"]);
+  assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read.");
+  assert.doesNotMatch(sysWords(view), /\bsecure\b|\bsafe\b|\bprotected\b|healthy|all clear|no threats|clean/i);
+});
+
 it("Sys says unavailable when the reading is late, failed or refused, and keeps the last successful time", () => {
   const reading = ok(fresh());
   assert.equal(freshFor(300), 660_000);

@@ -148,6 +148,23 @@ it("a failed security write never loses the core telemetry, and an older server 
   }
 });
 
+it("compatibility: an older Windows collector without the security reading is unaffected", async () => {
+  const s = await setup();
+  try {
+    const desktop = await s.enrol("windows");
+    const res = await desktop.post(legacy);
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as Record<string, unknown>;
+    assert.equal(body.stored, true);
+    assert.equal("windowsSecurity" in body, false, "no security answer for a collector that sent none");
+    const fleet = (await (await s.call("fleet")).json()) as { collectors: { payload: { hostname: string } }[] };
+    assert.equal(fleet.collectors[0]?.payload.hostname, "desktop");
+    assert.equal((await s.office()).windowsSecurity.status, "not_connected");
+  } finally {
+    s.done();
+  }
+});
+
 it("an old reading sent again is not current, whatever time it arrives", async () => {
   const s = await setup();
   try {
