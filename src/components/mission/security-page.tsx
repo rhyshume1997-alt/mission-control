@@ -405,7 +405,7 @@ function CoverageSummary({ rows }: { rows: LiveCoverageRow[] }) {
   const missing = rows.filter((r) => r.live === "not_connected" || r.live === "not_available").length;
   return (
     <p className="text-sm" data-testid="coverage-summary">
-      <span className="text-ok">{receiving} receiving</span> · <span className={stopped ? "text-bad" : "text-muted"}>{stopped} stopped</span> · <span className="text-muted">{missing} not connected or not available</span> · <span className="text-muted">{fixtures} tested on fixtures only</span>
+      {rows.length} sources: <span className="text-ok">{receiving} receiving</span> · <span className={stopped ? "text-bad" : "text-muted"}>{stopped} stopped</span> · <span className="text-muted">{missing} not connected or not available</span>. <span className="text-muted">{fixtures} of them have been tested on fixtures only so far.</span>
     </p>
   );
 }

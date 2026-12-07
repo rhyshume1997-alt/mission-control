@@ -299,11 +299,31 @@ Ask Sys, the Ozo feed and the Security page additions (same day, same install):
 | `node --test src/lib/mission/ozo/*.test.ts src/lib/mission/host/ozo*.test.ts src/lib/mission/host/agents*.test.ts` | 110 tests, 110 pass |
 | `npx eslint` on the changed files | no errors (one existing warning in `sys-router.ts`, unchanged) |
 
-NOT RUN for this change: `npx tsc --noEmit`, `npx vite build` and the Playwright browser check of the Security page at
-1440, 800x1280 and 390x844 (the heavy-step gate timed out after 90 minutes, exit 75: other agents held the lock and
-free memory was about 0.5 GB). A real local Qwen answer was not exercised; the tests use a stand-in model.
+| `npx tsc --noEmit` (heavy-step gate, slot 1) | no errors |
+| `npx vite build` (heavy-step gate, slot 1) | built (warnings only: existing chunk-size and directive notices) |
+| Browser check, Playwright 158.0.8127.108 Chromium, headless, through the gate alone (label `sys-browser`) | passed: see below |
 
-NOT RUN earlier: the full `npm test` suite, the e2e checks and a browser check of the Security page (shared machine, heavy steps
+Browser check: the built server (`node .output/server/index.mjs`, `NODE_ENV=production`, `127.0.0.1:8097`, a throwaway
+data folder, a password generated at run time) with five wrong sign-ins and one run of Sys, so the incidents are real:
+`auth.repeated_failed_logins` (high) and `backups.stale` (medium). No model was loaded (no local runtime configured;
+Qwen is paused for memory). At 1440x900, 800x1280 and 390x844:
+
+- `/security#incident=si-…` opens with that incident selected; the detail shows source, rule, evidence and history; the
+  address keeps the selection.
+- The coverage summary shows the 17 sources (5 receiving, 0 stopped, 12 not connected or not available).
+- Asking Sys shows "The local model is not reachable from this Mission Control, so Sys cannot answer. Nothing was sent
+  anywhere else." (503, as designed when no local runtime is configured).
+- No horizontal page overflow (the coverage table scrolls inside its own box on a phone).
+- `/assistant` at 1440x900 and 390x844 shows "Notices from Sys" with one notice linking to
+  `/security#incident=si-…`.
+- Console: only the expected 401s (before sign-in and the deliberate wrong sign-ins), 503s (ask without a model) and
+  three 404 responses whose requests were not traced (operator-only routes answer 404 to anyone else); no page errors.
+
+The coverage summary's wording was changed after the screenshots (it now says "17 sources: …" and that 7 of them are
+tested on fixtures only, because that count overlaps the others); typechecked after the change, browser not re-run.
+A real local Qwen answer was not exercised: Qwen is paused for memory; the tests use a stand-in model.
+
+NOT RUN: the full `npm test` suite and the e2e checks (shared machine, heavy steps
 limited to one at a time); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
 and the schema fixture is transcribed from Microsoft's documentation, not generated from a binary). Nothing has run
 against a live Mission Control or the Lenovo.
