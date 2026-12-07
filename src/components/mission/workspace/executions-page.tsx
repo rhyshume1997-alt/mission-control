@@ -14,6 +14,8 @@ type ExecutionRow = {
 type Step = {
   taskId: string; title: string; providerId: string; tool: Tool | null; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
   output: string | null; tokens: number | null; costBasis: string | null; reservedTokens?: number | null; reservationBasis?: string | null; sessions: { tool: Tool; id: string }[]; activity: { attempt: number; line: string; at: number }[];
+  /** Why the step is not moving, when the desktop side explains it (no worker online, the tool missing, the worker gone quiet). */
+  waiting?: string | null;
 };
 type Detail = { execution: ExecutionRow; review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] } | null; steps: Step[] };
 
@@ -170,6 +172,7 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
               </span>
               <span>task {shown.taskId}</span>
             </div>
+            {shown.waiting && <p role="status" className="mb-2 rounded-lg border border-border px-3 py-2 text-xs text-warn">{shown.waiting}</p>}
             <div className="mb-1 flex items-center gap-1 text-xs font-medium"><TerminalSquare className="size-3.5" />Live activity</div>
             <pre ref={term} aria-live="polite" className="max-h-80 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
               {shown.activity.length === 0 ? (shown.state === "queued" ? "Waiting for the desktop worker to pick this up. It starts when the desktop has enough free memory." : "No activity recorded.") : shown.activity.map((a) => `${clock(a.at)}  ${a.line}`).join("\n")}

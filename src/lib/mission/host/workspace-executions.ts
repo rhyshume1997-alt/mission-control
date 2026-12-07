@@ -28,10 +28,31 @@ export type ExecutionPort = {
   logs(taskId: string): { attempt: number; line: string; at: number }[];
   /** True while the global stop is engaged. */
   stopped(): boolean;
-  /** The repositories and agent this host may delegate to. */
-  /** The agent that receives delegated work, the approved repositories, and which tools an online desktop worker has installed and could run. */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>> };
+  /**
+   * The agent that receives delegated work, the approved repositories, which tools an online desktop worker has installed
+   * and could run, whether any worker is online, and how many delegated steps the agent may run at once.
+   */
+  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>>; online?: boolean; parallel?: number };
+  /** The worker holding a running step's lease, and whether it is still calling in. Null when no worker holds it. */
+  holder?(taskId: string): { online: boolean } | null;
+  /** Completed real runs per desktop tool on this host (evidence for plan proposals). */
+  measured?(): Record<string, number>;
 };
+
+/** Why a step is not moving, when the desktop side explains it: no worker online, the tool missing, or the worker gone quiet. */
+export type Availability = { online: boolean; installed: string[]; holderOnline: boolean | null };
+export function waitingReason(step: Pick<ChainStep, "state" | "providerId">, a: Availability | null): string | null {
+  if (!a) return null;
+  const tool = toolOf(step.providerId);
+  const name = tool ? executorLabel[tool] : step.providerId;
+  if (step.state === "queued") {
+    if (!a.online) return "No desktop worker is online, so this step is waiting. It starts by itself when the worker is back; nothing is lost. You can stop it instead.";
+    if (tool && !a.installed.includes(tool)) return `${name} is not available on the online desktop worker (not installed, switched off, or it failed its check). The step waits until it is, or you can stop it.`;
+    return null;
+  }
+  if (step.state === "running" && a.holderOnline === false) return "The desktop worker running this step has stopped calling in. If it does not come back before its lease runs out, the step goes back to the queue and is tried again (at most twice in all).";
+  return null;
+}
 
 export { executionMigration } from "./workspace-execution-migration.ts";
 
@@ -97,17 +118,18 @@ export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "rep
 }
 
 /** Live status while the chain runs: which step, which tool, and its latest activity lines. */
-export function progressText(view: ChainView | null, logs: (taskId: string) => string[]): string {
+export function progressText(view: ChainView | null, logs: (taskId: string) => string[], waiting?: (step: ChainStep) => string | null): string {
   if (!view) return "Starting…";
   const current = [...view.steps].reverse().find((s) => s.state === "running" || s.state === "queued") ?? view.steps[view.steps.length - 1];
   if (!current) return "Starting…";
   const tool = toolOf(current.providerId);
   const name = tool ? executorLabel[tool] : current.providerId;
   const tail = logs(current.taskId).slice(-6).map((l) => `> ${l.slice(0, 240)}`).join("\n");
-  const waiting = current.state === "queued" ? " (waiting for the desktop worker to pick it up)" : "";
+  const stalled = waiting?.(current) ?? null;
+  const pickUp = current.state === "queued" && !stalled ? " (waiting for the desktop worker to pick it up)" : "";
   // A blocked step needs the owner: say why, in the agents host's own words.
-  const why = current.state === "blocked" ? `\n\nReason: ${current.note || "not given."} It waits here until you decide in Agents and tasks, or stop it.` : "";
-  return `**${name}** is ${current.state === "running" ? "working" : current.state}${waiting}: ${current.title}${why}\n\n${tail}`;
+  const why = current.state === "blocked" ? `\n\nReason: ${current.note || "not given."} It waits here until you decide in Agents and tasks, or stop it.` : stalled ? `\n\n${stalled}` : "";
+  return `**${name}** is ${current.state === "running" ? "working" : current.state}${pickUp}: ${current.title}${why}\n\n${tail}`;
 }
 
 export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: ExecutionPort, clock: () => number = Date.now) {
@@ -119,10 +141,18 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
   // The worker store returns each job's log oldest first.
   const logLines = (taskId: string) => port.logs(taskId).map((l) => l.line);
   const sessionsOf = (taskId: string) => sessionsFrom(logLines(taskId));
+  /** Whether the desktop side explains a stalled step. Null when the host does not report worker presence. */
+  const waitingFor = () => {
+    const t = port.targets();
+    if (t.online === undefined) return () => null;
+    return (step: ChainStep) => waitingReason(step, { online: t.online === true, installed: t.installed, holderOnline: step.state === "running" ? port.holder?.(step.taskId)?.online ?? null : null });
+  };
 
   /** Moves every running execution on: live progress into its reply while it runs, the combined findings when it ends. */
   function sync(): void {
-    for (const r of db.prepare("select * from ws_executions where state = 'running'").all() as Row[]) {
+    const rows = db.prepare("select * from ws_executions where state = 'running'").all() as Row[];
+    const waiting = rows.length ? waitingFor() : () => null;
+    for (const r of rows) {
       const e = rowFrom(r);
       const view = port.chain(e.rootTaskId);
       if (!e.replyId) continue;
@@ -132,7 +162,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         store.event({ chatId: e.chatId, kind: "execution_delivered", detail: { execution: e.id, review: view.review.state } });
         continue;
       }
-      store.progress(e.replyId, progressText(view, logLines));
+      store.progress(e.replyId, progressText(view, logLines, waiting));
     }
   }
   const timer = setInterval(() => { try { sync(); } catch { /* the next tick retries */ } }, 3000);
@@ -195,9 +225,10 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     detail(owner: string, id: string) {
       const e = get(owner, id);
       const view = port.chain(e.rootTaskId);
+      const waiting = e.state === "running" ? waitingFor() : () => null;
       const steps = (view?.steps ?? []).map((s) => {
         const lines = port.logs(s.taskId).map((l) => ({ ...l, line: tidyPath(l.line) }));
-        return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400) };
+        return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400), waiting: waiting(s) };
       });
       return { execution: e, review: view?.review ?? null, steps };
     },
