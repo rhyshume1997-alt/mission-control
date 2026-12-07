@@ -109,7 +109,7 @@ Owner's directive 7 Dec ~11:55 UTC: maximum throughput, no fixed limit on worker
 | 13 | Sys security intelligence: coverage matrix, deterministic rules, incidents, briefing, dashboard; Sysmon config prepared for the owner | Claude (Opus) | `claude/sys-security` | – | In progress |
 | 14 | Umami, SearXNG and Stirling PDF installers (private, loopback plus Tailscale Serve) | Claude (Sonnet) | `claude/homelab-services` | – | In progress |
 | 15 | Character voices: research, licences, casting and plan (no downloads) | Claude (Sonnet), research | – | – | In progress |
-| 16 | Authoritative completion roadmap across the 19-section directive, with branch reconciliation | Claude (Sonnet), read-only | – | – | In progress |
+| 16 | Authoritative completion roadmap across the 19-section directive and the RC3 review, with branch reconciliation | Claude (Sonnet), read-only | `docs/COMPLETION-ROADMAP.md` | – | Done: 236 rows (Planned 71, In progress 44, Implemented 40, Tested 36, Deployed 29, Blocked 16, Integrated 0). Findings: the Kuma installer used in production (`95aab81`, `880a76d` on `claude/homelab-uptime-kuma`) is not in `c4df38e`, so it goes into RC3 first; old implementation/docs branches are superseded by the squash-merged releases; `planning/*` holds planning docs and Ozo art not in production (to be brought in); `docs/ROADMAP.md` at `c4df38e` is stale |
 
 Resources (RC3 review, section F): heavy steps (builds, full suites, browser tests, renders) run one at a time through a shared lock with at least 3 GB free; no new workstreams while existing ones finish; the owner's processes are never stopped. On 7 Dec free memory sat at 1.4 to 2.4 GB because of the owner's transcription jobs, so most full suites and browser checks are queued.
 
