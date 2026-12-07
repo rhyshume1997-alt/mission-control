@@ -467,8 +467,6 @@ namespace MissionControlCompanion.Tests
             Eq(PauseReason.None, PauseRules.Decide(Fg("explorer.exe", "Progman", Mon, Mon, 5), Heavy, true, false).Reason, "the desktop is not full screen");
             Eq(PauseReason.None, PauseRules.Decide(Fg("explorer.exe", "WorkerW", Mon, Mon, 5), Heavy, true, false).Reason, "nor is WorkerW");
             Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "x", new RectI(0, 0, 10, 10), Mon, 3), Heavy, true, false).Reason, "Direct3D exclusive full screen");
-            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("ppt.exe", "x", new RectI(0, 0, 10, 10), Mon, 4), Heavy, true, false).Reason, "presentation mode");
-            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("video.exe", "x", new RectI(0, 0, 10, 10), Mon, 2), Heavy, true, false).Reason, "busy (full-screen app)");
             Eq(PauseReason.None, PauseRules.Decide(Fg("game.exe", "x", Mon, Mon, 3), Heavy, false, false).Reason, "full-screen pausing can be turned off");
             var left = new RectI(-2560, 0, 2560, 1440);
             Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "x", left, left, 5), Heavy, true, false).Reason, "full screen on a monitor at negative coordinates");
@@ -552,6 +550,345 @@ namespace MissionControlCompanion.Tests
         {
             var arts = ManifestReader.Parse(File.ReadAllText(Path.Combine(repoRoot, "public", "characters", "v0.1", "manifest.json")), null);
             True(!arts["claude"].HasWalk && arts["sys"].HasWalk, "without the pack only Sys walks");
+        }
+
+        static void Test_Pause_ShellBusyNeedsACoveringWindow()
+        {
+            var small = new RectI(100, 100, 800, 600);
+            Eq(PauseReason.None, PauseRules.Decide(Fg("ppt.exe", "x", small, Mon, 4), Heavy, true, false).Reason, "presentation mode alone does not pause");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("video.exe", "x", small, Mon, 2), Heavy, true, false).Reason, "shell busy alone does not pause");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("video.exe", "x", Mon, Mon, 2), Heavy, true, false).Reason, "busy with a covering window pauses");
+            var cap = Fg("ppt.exe", "x", Mon, Mon, 4); cap.HasCaption = true; cap.IsMaximized = true;
+            Eq(PauseReason.FullScreen, PauseRules.Decide(cap, Heavy, true, false).Reason, "presentation mode with a covering window pauses");
+            // The development desktop's real case: the Claude app covering a 3840 x 2160 monitor, shell busy.
+            var real = Fg("claude.exe", "Chrome_WidgetWin_1", new RectI(0, 0, 3840, 2160), new RectI(0, 0, 3840, 2160), 2);
+            Eq(PauseReason.FullScreen, PauseRules.Decide(real, Heavy, true, false).Reason, "the observed full-screen app");
+        }
+
+        static void Test_Pause_MaximisedWithAutoHideTaskbar()
+        {
+            // Maximised on a monitor whose taskbar auto-hides: GetWindowRect includes the invisible 8 px borders.
+            var max = Fg("chrome.exe", "Chrome_WidgetWin_1", new RectI(-8, -8, 2576, 1456), Mon, 5);
+            max.FrameRect = Mon; max.HasCaption = true; max.IsMaximized = true;
+            Eq(PauseReason.None, PauseRules.Decide(max, Heavy, true, false).Reason, "an ordinary maximised window never pauses");
+            var noFrame = Fg("app.exe", "x", new RectI(-8, -8, 2576, 1456), Mon, 5);
+            noFrame.HasCaption = true; noFrame.IsMaximized = true;
+            Eq(PauseReason.None, PauseRules.Decide(noFrame, Heavy, true, false).Reason, "maximised, even without the DWM frame");
+            var exact = Fg("game.exe", "x", new RectI(-8, -8, 2576, 1456), Mon, 5);
+            exact.FrameRect = Mon; exact.HasCaption = true;
+            Eq(PauseReason.FullScreen, PauseRules.Decide(exact, Heavy, true, false).Reason, "a captioned, not maximised window exactly on the monitor");
+            var bigger = Fg("app.exe", "x", new RectI(-20, -20, 2600, 1500), Mon, 5);
+            bigger.FrameRect = new RectI(-12, -12, 2584, 1484); bigger.HasCaption = true;
+            Eq(PauseReason.None, PauseRules.Decide(bigger, Heavy, true, false).Reason, "a captioned window dragged larger than the monitor");
+            var borders = Fg("game.exe", "x", new RectI(-8, -8, 2576, 1456), Mon, 5);
+            borders.FrameRect = new RectI(0, 0, 2560, 1432);
+            Eq(PauseReason.None, PauseRules.Decide(borders, Heavy, true, false).Reason, "the visible frame decides, not the invisible borders");
+        }
+
+        // ---------- token binding ----------
+
+        static string Tok(char c) { return new string(c, 43); }
+
+        static void Test_TokenBinding_OriginOnly()
+        {
+            Eq("https://mission.example:443", TokenBinding.Origin("https://Mission.Example/office"), "origin normalised, path ignored");
+            Eq("https://mission.example:443", TokenBinding.Origin("https://mission.example:443"), "default port explicit");
+            Eq("http://localhost:3000", TokenBinding.Origin("http://localhost:3000"), "loopback http");
+            Eq(null, TokenBinding.Origin("http://mission.example"), "no origin for refused addresses");
+            string payload = TokenBinding.Pack("https://mission.example:443", Tok('a'));
+            string why;
+            Eq(Tok('a'), TokenBinding.TokenFor(payload, "https://mission.example", out why), "same origin");
+            Eq(Tok('a'), TokenBinding.TokenFor(payload, "https://MISSION.example:443/x", out why), "same origin, other spelling");
+            Eq(null, TokenBinding.TokenFor(payload, "https://other.example", out why), "different host refused");
+            True(why.Contains("different Mission Control address"), "says why");
+            Eq(null, TokenBinding.TokenFor(payload, "https://mission.example:8443", out why), "different port refused");
+            Eq(null, TokenBinding.TokenFor(payload, "http://localhost:443", out why), "different scheme and host refused");
+            Eq(null, TokenBinding.TokenFor(Tok('a'), "https://mission.example", out why), "an unbound (old) token is refused");
+            Eq(null, TokenBinding.TokenFor(null, "https://mission.example", out why), "nothing stored");
+            Throws<ArgumentException>(() => TokenBinding.Pack("https://a:443\nx", Tok('a')), "origin cannot smuggle a line");
+        }
+
+        // ---------- feed machine ----------
+
+        static FeedSnapshot Snap(long at, int approvals, params CharacterStatus[] s)
+        {
+            var snap = new FeedSnapshot { At = at, ApprovalsPending = approvals };
+            snap.Statuses.AddRange(s);
+            return snap;
+        }
+
+        static FetchResult Ok(FeedSnapshot s) { return new FetchResult { Status = 200, Snapshot = s }; }
+
+        const long T0 = 1765100000000L;
+
+        static FeedMachine Connected(out FetchTicket t)
+        {
+            var m = new FeedMachine();
+            True(m.Configure("https://mission.example", Tok('a'), null, false, 5), "configured to poll");
+            t = m.Begin("/api/v1/office/companion");
+            return m;
+        }
+
+        static void Test_Feed_TicketCarriesTheBoundOrigin()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            Eq("https://mission.example/api/v1/office/companion", t.Url, "url");
+            Eq("https://mission.example:443", t.Origin, "origin");
+            Eq(null, m.Begin("/x"), "only one request at a time");
+            var demo = new FeedMachine();
+            True(!demo.Configure("https://mission.example", null, "No token.", false, 5), "no token, no poll");
+            Eq(FeedMode.Demo, demo.State.Mode, "demo");
+            Eq(null, demo.Begin("/x"), "no ticket without a token");
+        }
+
+        static void Test_Feed_RepliesFromAnOlderConfigurationAreDiscarded()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            // The owner forgets the token while the request is in flight.
+            m.Configure("https://mission.example", null, "Forgotten.", false, 5);
+            var working = Snap(T0, 3, S("claude", Presence.Live, "build", "Working: X"));
+            Eq(-1, m.Complete(t, Ok(working), 1000, T0 + 500), "discarded");
+            Eq(FeedMode.Demo, m.State.Mode, "stays demo; the old reply cannot bring work back");
+            // Server changed.
+            var m2 = Connected(out t);
+            m2.Configure("https://other.example", Tok('b'), null, false, 5);
+            Eq(-1, m2.Complete(t, Ok(working), 1000, T0 + 500), "discarded after an address change");
+            True(m2.State.Mode != FeedMode.Live, "not live from the old server");
+            // Hidden.
+            var m3 = Connected(out t);
+            m3.Suspend();
+            Eq(-1, m3.Complete(t, Ok(working), 1000, T0 + 500), "discarded after hiding");
+            True(!m3.InFlight, "nothing left in flight");
+            True(m3.Resume(), "resuming polls again at once");
+            True(m3.Begin("/x") != null, "a new request can start");
+        }
+
+        static void Test_Feed_FreshnessFromTheServerClock()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            Eq(5, m.Complete(t, Ok(Snap(T0, 0)), 0, T0 + 1000), "fresh report accepted");
+            Eq(FeedMode.Live, m.State.Mode, "live");
+            t = m.Begin("/x");
+            m.Complete(t, Ok(Snap(T0 + 5000, 0)), 5000, T0 + 6000);
+            Eq(FeedMode.Live, m.State.Mode, "advancing reports stay live");
+            // The same "at" again and again: live for 30 s after it last moved, then stale.
+            t = m.Begin("/x"); m.Complete(t, Ok(Snap(T0 + 5000, 0)), 20000, T0 + 21000);
+            Eq(FeedMode.Live, m.State.Mode, "a repeat within 30 s is tolerated");
+            t = m.Begin("/x"); m.Complete(t, Ok(Snap(T0 + 5000, 0)), 36000, T0 + 37000);
+            Eq(FeedMode.Stale, m.State.Mode, "a report that never moves goes stale");
+            // Too old.
+            var old = Connected(out t);
+            old.Complete(t, Ok(Snap(T0, 1, S("claude", Presence.Live, "build", "Working: X"))), 0, T0 + FeedMachine.MaxAgeMs + 1);
+            True(old.State.Mode != FeedMode.Live, "an old report is not live");
+            True(!StateMapping.For("ozo", old.State, CompanionConfig.Defaults(), true, false).Shown, "and its approvals do not show Ozo");
+            // Small clock skew either way is fine; a lot is not.
+            var skew = Connected(out t);
+            skew.Complete(t, Ok(Snap(T0 + 30000, 0)), 0, T0);
+            Eq(FeedMode.Live, skew.State.Mode, "server 30 s ahead tolerated");
+            var ahead = Connected(out t);
+            ahead.Complete(t, Ok(Snap(T0 + FeedMachine.MaxAheadMs + 1000, 0)), 0, T0);
+            True(ahead.State.Mode != FeedMode.Live, "server far ahead refused");
+            var none = Connected(out t);
+            none.Complete(t, Ok(Snap(0, 0)), 0, T0);
+            True(none.State.Mode != FeedMode.Live, "no timestamp refused");
+        }
+
+        static void Test_Feed_OutOfOrderReportsIgnored()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            m.Complete(t, Ok(Snap(T0 + 5000, 0, S("claude", Presence.Available, "idle", "Ready."))), 0, T0 + 5000);
+            t = m.Begin("/x");
+            m.Complete(t, Ok(Snap(T0, 0, S("claude", Presence.Live, "build", "Working: older"))), 1000, T0 + 6000);
+            Eq(Presence.Available, m.State.Snapshot.Find("claude").Presence, "an older report does not replace a newer one");
+        }
+
+        static void Test_Feed_CheckAgeTurnsLiveStale()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            m.Complete(t, Ok(Snap(T0, 0)), 0, T0);
+            True(!m.CheckAge(29000), "fresh at 29 s");
+            True(m.CheckAge(31000), "stale after 30 s");
+            Eq(FeedMode.Stale, m.State.Mode, "stale");
+        }
+
+        static void Test_Feed_RefusalsAndCategories()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            Eq(60, m.Complete(t, new FetchResult { Status = 401, Error = FetchError.HttpStatus }, 0, T0), "refused: retry in a minute");
+            Eq(FeedMode.Refused, m.State.Mode, "refused");
+            t = m.Begin("/x");
+            Eq(120, m.Complete(t, new FetchResult { Status = 404, Error = FetchError.HttpStatus }, 0, T0), "no endpoint");
+            True(m.State.Why.Contains("Server follow-up"), "points at the README");
+            t = m.Begin("/x");
+            m.Complete(t, new FetchResult { Status = 302, Error = FetchError.HttpStatus }, 0, T0);
+            True(m.State.Why.Contains("redirect"), "redirect explained");
+            t = m.Begin("/x");
+            m.Complete(t, new FetchResult { Error = FetchError.Timeout }, 0, T0);
+            True(m.State.Why.Contains("timed out"), "timeout category");
+            var lines = m.TakeLog();
+            True(lines.Count == 4, "one log line per problem (" + lines.Count + ")");
+            Eq(0, m.TakeLog().Count, "log drained");
+        }
+
+        static void Test_UnknownLiveStateIsNeverWork()
+        {
+            var cfg = CompanionConfig.Defaults();
+            foreach (var state in new[] { null, "", "dance", "celebrate", "idle" })
+            {
+                var b = StateMapping.For("claude", Live(0, S("claude", Presence.Live, state, "Something.")), cfg, true, false);
+                True(b.Activity != Activity.Working && b.Badge != Badge.Work, "live with state '" + (state ?? "null") + "' is not work");
+            }
+            var parsed = FeedParser.Parse("{\"at\":1,\"approvalsPending\":0,\"statuses\":[{\"id\":\"claude\",\"presence\":\"live\",\"reason\":\"x\"}]}");
+            Eq(null, parsed.Find("claude").State, "a missing state stays missing");
+            True(StateMapping.For("claude", Live(0, parsed.Statuses[0]), cfg, true, false).Activity == Activity.Idle, "and maps to idle");
+        }
+
+        // ---------- transport, against local test servers on 127.0.0.1 ----------
+
+        sealed class TestServer : IDisposable
+        {
+            readonly System.Net.Sockets.TcpListener listener;
+            public int Port;
+            public int Hits;
+            public string LastRequest = "";
+            readonly System.Threading.Thread thread;
+            volatile bool stop;
+
+            public TestServer(Action<System.Net.Sockets.NetworkStream> respond)
+            {
+                listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                Port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                thread = new System.Threading.Thread(() =>
+                {
+                    while (!stop)
+                    {
+                        System.Net.Sockets.TcpClient c;
+                        try { c = listener.AcceptTcpClient(); } catch (Exception) { return; }
+                        System.Threading.Interlocked.Increment(ref Hits);
+                        try
+                        {
+                            using (c)
+                            {
+                                var s = c.GetStream();
+                                var req = new System.Text.StringBuilder();
+                                var buf = new byte[1];
+                                while (!req.ToString().EndsWith("\r\n\r\n") && s.Read(buf, 0, 1) == 1) req.Append((char)buf[0]);
+                                LastRequest = req.ToString();
+                                respond(s);
+                            }
+                        }
+                        catch (Exception) { }
+                    }
+                });
+                thread.IsBackground = true;
+                thread.Start();
+            }
+
+            public string Url { get { return "http://127.0.0.1:" + Port; } }
+            public void Dispose() { stop = true; listener.Stop(); }
+        }
+
+        static void Send(System.Net.Sockets.NetworkStream s, string text)
+        {
+            var b = System.Text.Encoding.UTF8.GetBytes(text);
+            s.Write(b, 0, b.Length);
+        }
+
+        static FetchTicket TicketFor(string baseUrl)
+        {
+            return new FetchTicket { Generation = 1, Url = baseUrl + "/api/v1/office/companion", Origin = TokenBinding.Origin(baseUrl), Token = Tok('z') };
+        }
+
+        static void Test_Transport_ReadsAGoodReply()
+        {
+            string body = "{\"at\":" + T0 + ",\"approvalsPending\":1,\"statuses\":[]}";
+            using (var srv = new TestServer(s => Send(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body)))
+            {
+                var r = Transport.Fetch(TicketFor(srv.Url), 5000, System.Threading.CancellationToken.None);
+                Eq(FetchError.None, r.Error, "no error");
+                Eq(1, r.Snapshot.ApprovalsPending, "parsed");
+                True(srv.LastRequest.Contains("Authorization: Bearer " + Tok('z')), "bearer sent to the bound origin");
+                True(srv.LastRequest.StartsWith("GET /api/v1/office/companion "), "the one endpoint");
+            }
+        }
+
+        static void Test_Transport_DripFeedHitsTheWholeRequestDeadline()
+        {
+            using (var srv = new TestServer(s =>
+            {
+                Send(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n{");
+                for (int i = 0; i < 40; i++) { System.Threading.Thread.Sleep(150); Send(s, " "); }
+            }))
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var r = Transport.Fetch(TicketFor(srv.Url), 1000, System.Threading.CancellationToken.None);
+                Eq(FetchError.Timeout, r.Error, "a slow drip times out");
+                True(sw.ElapsedMilliseconds < 2500, "within the deadline, not per read (" + sw.ElapsedMilliseconds + " ms)");
+            }
+        }
+
+        static void Test_Transport_CancelStopsAHangingRequest()
+        {
+            using (var srv = new TestServer(s => System.Threading.Thread.Sleep(5000)))
+            using (var cts = new System.Threading.CancellationTokenSource())
+            {
+                cts.CancelAfter(300);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var r = Transport.Fetch(TicketFor(srv.Url), 10000, cts.Token);
+                Eq(FetchError.Cancelled, r.Error, "cancelled");
+                True(sw.ElapsedMilliseconds < 2000, "promptly (" + sw.ElapsedMilliseconds + " ms)");
+            }
+        }
+
+        static void Test_Transport_RedirectNotFollowed()
+        {
+            using (var other = new TestServer(s => Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")))
+            using (var srv = new TestServer(s => Send(s, "HTTP/1.1 302 Found\r\nLocation: " + other.Url + "/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")))
+            {
+                var r = Transport.Fetch(TicketFor(srv.Url), 3000, System.Threading.CancellationToken.None);
+                Eq(302, r.Status, "redirect reported");
+                Eq(FetchError.HttpStatus, r.Error, "as a status");
+                System.Threading.Thread.Sleep(200);
+                Eq(0, other.Hits, "the other server never saw the token");
+            }
+        }
+
+        static void Test_Transport_RefusesAnotherOrigin()
+        {
+            using (var srv = new TestServer(s => Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")))
+            {
+                var t = TicketFor(srv.Url);
+                t.Origin = "https://mission.example:443";
+                var r = Transport.Fetch(t, 3000, System.Threading.CancellationToken.None);
+                Eq(FetchError.OriginMismatch, r.Error, "refused before connecting");
+                System.Threading.Thread.Sleep(200);
+                Eq(0, srv.Hits, "no connection was made");
+            }
+        }
+
+        static void Test_Transport_ReplyTextNeverReachesTheLog()
+        {
+            string secret = "ECHO-" + Tok('q');
+            string body = "{\"oops\": \"" + secret + "\" ";
+            using (var srv = new TestServer(s => Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body)))
+            {
+                var t = TicketFor(srv.Url);
+                var r = Transport.Fetch(t, 3000, System.Threading.CancellationToken.None);
+                Eq(FetchError.Unreadable, r.Error, "unreadable");
+                var m = new FeedMachine();
+                m.Configure(srv.Url, Tok('z'), null, false, 5);
+                var ticket = m.Begin("/api/v1/office/companion");
+                m.Complete(ticket, r, 0, T0);
+                foreach (var line in m.TakeLog()) True(!line.Contains("ECHO") && !line.Contains(Tok('q')) && !line.Contains(Tok('z')), "log line has no reply text or token: " + line);
+                True(!m.State.Why.Contains("ECHO"), "the reason shown has no reply text");
+            }
         }
     }
 }

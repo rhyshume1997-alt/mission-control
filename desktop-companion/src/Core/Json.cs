@@ -120,7 +120,7 @@ namespace MissionControlCompanion.Core
                 st.Id = id;
                 st.Presence = ParsePresence(Json.Str(o, "presence"));
                 if (st.Presence == Presence.Unknown) throw new FormatException("Unknown presence for " + id + ".");
-                st.State = Json.Clean(Json.Str(o, "state"), 24) ?? "idle";
+                st.State = Json.Clean(Json.Str(o, "state"), 24); // null when missing: never treated as work
                 st.Reason = Json.Clean(Json.Str(o, "reason"), 300) ?? "";
                 st.Place = Json.Clean(Json.Str(o, "place"), 24);
                 st.TaskId = Json.Clean(Json.Str(o, "taskId"), 80);

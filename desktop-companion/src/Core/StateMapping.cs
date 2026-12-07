@@ -35,6 +35,12 @@ namespace MissionControlCompanion.Core
     {
         public const string DemoLabel = "Demo — not connected";
 
+        /// <summary>Office states that mean real work. Anything else Mission Control sends while live is never shown as work.</summary>
+        static readonly System.Collections.Generic.HashSet<string> WorkStates = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
+        {
+            "type", "build", "research", "read", "draw", "review", "think",
+        };
+
         public static Behaviour For(string id, FeedState feed, CompanionConfig cfg, bool hasWalkFrames, bool reducedMotion)
         {
             var b = new Behaviour();
@@ -95,7 +101,12 @@ namespace MissionControlCompanion.Core
             {
                 case Presence.Live:
                     if (st.State == "wait") { b.Activity = Activity.Waiting; b.Badge = Badge.Wait; }
-                    else { b.Activity = Activity.Working; b.Badge = Badge.Work; }
+                    else if (st.State != null && WorkStates.Contains(st.State)) { b.Activity = Activity.Working; b.Badge = Badge.Work; }
+                    else
+                    {
+                        b.Activity = Activity.Idle;
+                        b.Detail = "Mission Control reported an activity this companion does not recognise, so it is shown as idle.";
+                    }
                     // Working characters stay at their spot (no work frames exist; the badge carries the meaning).
                     b.MayStroll = false;
                     break;
