@@ -181,7 +181,7 @@ function parseLikeCompanion(text: string) {
   return root as { at: number; approvalsPending: number; statuses: { id: string; presence: string; state: string; reason: string; place: string; taskId: null; oneShot: unknown; counts: Record<string, number> }[] };
 }
 
-it("through the host: only a signed-in operator with the request header creates, lists and revokes, and the companion route serves presence words only", async () => {
+it("through the host: only a signed-in operator with the request header creates, lists and revokes, and the companion route serves presence words and the click panel's task details only", async () => {
   const dataDir = tempDir();
   const clock = { t: T0 };
   const host = boot(dataDir, clock);
@@ -249,7 +249,7 @@ it("through the host: only a signed-in operator with the request header creates,
     for (const [name] of ok.headers) assert.equal(name.toLowerCase().startsWith("access-control-"), false, `no CORS header (${name})`);
     const text = await ok.text();
     const feed = parseLikeCompanion(text);
-    assert.deepEqual(Object.keys(feed).sort(), ["approvalsPending", "at", "statuses"]);
+    assert.deepEqual(Object.keys(feed).sort(), ["approvalsPending", "at", "statuses", "work"]);
     assert.equal(feed.at, T0);
     assert.equal(feed.approvalsPending, 1);
     assert.equal(feed.statuses.length, 8);
@@ -259,7 +259,13 @@ it("through the host: only a signed-in operator with the request header creates,
     assert.equal(claude.taskId, null);
     const chatgpt = feed.statuses.find((s) => s.id === "chatgpt")!;
     assert.equal(chatgpt.reason, "Waiting for your approval.");
-    for (const what of ["title", "othertitle", "brief", "otherbrief", "repo", "workername"]) assert.equal(text.includes(marker(what)), false, `no ${what} in the companion reply`);
+    // The click panel's real task: the title is shown, with a state in plain words; the brief, repository and worker name are not.
+    const work = (feed as unknown as { work: { character: string; state: string; title: string; project: string | null; update: unknown; output: unknown; waitingForOwner: boolean }[] }).work;
+    const claudeWork = work.find((w) => w.character === "claude")!;
+    assert.deepEqual({ state: claudeWork.state, title: claudeWork.title, update: claudeWork.update, output: claudeWork.output, waitingForOwner: claudeWork.waitingForOwner }, { state: "running", title: marker("title"), update: null, output: null, waitingForOwner: false }, "no worker output yet, so none is shown");
+    const chatgptWork = work.find((w) => w.character === "chatgpt")!;
+    assert.deepEqual({ state: chatgptWork.state, title: chatgptWork.title, waitingForOwner: chatgptWork.waitingForOwner }, { state: "waiting_for_owner", title: marker("othertitle"), waitingForOwner: true });
+    for (const what of ["brief", "otherbrief", "repo", "workername"]) assert.equal(text.includes(marker(what)), false, `no ${what} in the companion reply`);
     for (const word of ["operator@localhost", "Builder", "builder", enrolled.workerId, "apiUsd", "tokens", "prompt", "memory", "runs", "workers", "capabilities", "monitoring", "windowsSecurity", "ozo\":{"]) {
       assert.equal(text.includes(word), false, `the companion reply does not contain ${word}`);
     }

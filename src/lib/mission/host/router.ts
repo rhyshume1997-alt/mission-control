@@ -53,7 +53,7 @@ import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
-import { companionFeed } from "../characters/companion-view.ts";
+import { companionFeed, companionWork } from "../characters/companion-view.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
@@ -428,7 +428,10 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       }
       if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
       const snapshot = officeSnapshot(ctx);
-      return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals));
+      // The click panel's real task details: the task's title and project and the worker's own last log lines.
+      const projects = ctx.agents.projectsOfOpenTasks();
+      const work = companionWork(snapshot, { project: (id) => projects.get(id) ?? null, lines: (id) => ctx.workerStore.logs(id, null, 8) });
+      return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work));
     }
     if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path.startsWith("/api/v1/sys/")) {
