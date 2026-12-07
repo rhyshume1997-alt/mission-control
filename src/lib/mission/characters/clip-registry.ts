@@ -24,6 +24,12 @@ export const clipCatalogue = [
   { action: "celebrate", dirs: packDirections, loop: false, use: "Once, when a recorded run of its own finishes." },
   { action: "frustrated", dirs: packDirections, loop: false, use: "Once, when a recorded task of its own fails or times out." },
   { action: "drink", dirs: packDirections, loop: false, use: "At the drinks cooler (simulated idle life)." },
+  { action: "inspect", dirs: packDirections, loop: true, use: "Sys inspecting a genuine security incident at his desk." },
+  { action: "talk", dirs: packDirections, loop: true, use: "The reviewer at the table, during a recorded review." },
+  { action: "listen", dirs: packDirections, loop: true, use: "The author at the table, during a recorded review." },
+  { action: "run", dirs: packDirections, loop: true, use: "Not used by the office yet." },
+  { action: "turn", dirs: packDirections, loop: false, use: "Not used by the office yet (turning shows the new direction's clip)." },
+  { action: "blink", dirs: packDirections, loop: false, use: "Not used by the office yet." },
 ] as const satisfies readonly { action: string; dirs: readonly PackDirection[]; loop: boolean; use: string }[];
 export type ClipAction = (typeof clipCatalogue)[number]["action"];
 
@@ -39,7 +45,23 @@ export type ClipInfo = {
   loop: boolean;
   mirrored: boolean;
   quality: string;
+  /** How the frames were made, for the lab's label. */
+  method: ClipMethod;
 };
+/** The lab's label for how a clip's frames were made (or that there are none). */
+export type ClipMethod = "original frames" | "rigged animation" | "procedural effect";
+export type ClipLabel = ClipMethod | "missing";
+/**
+ * How a clip was made, from the pack's own words: an explicit `technique` or `method` if the art pipeline wrote one,
+ * otherwise its quality and source. Procedural (a still breathing or moved by code) and rigged (layered or skeletal
+ * parts) are named; anything else is original frames.
+ */
+export function clipMethod(c: Pick<PackClip, "quality"> & { source?: string; technique?: string; method?: string }): ClipMethod {
+  const text = (c.technique ?? c.method ?? `${c.quality} ${c.source ?? ""}`).toLowerCase();
+  if (/procedural/.test(text)) return "procedural effect";
+  if (/rig|skelet|layer|bone|puppet/.test(text)) return "rigged animation";
+  return "original frames";
+}
 export type CharacterClips = { atlas: string | null; clips: Record<string, ClipInfo> };
 export type ClipRegistry = Record<CharacterId, CharacterClips>;
 
@@ -55,7 +77,7 @@ function info(name: string, c: PackClip): ClipInfo {
   return {
     name, action, direction, frames: c.frameIds.length, durationMs,
     fps: Math.round((c.frameIds.length / (durationMs / 1000)) * 10) / 10,
-    anchor: c.anchor, loop: c.loop, mirrored: c.mirrored, quality: c.quality,
+    anchor: c.anchor, loop: c.loop, mirrored: c.mirrored, quality: c.quality, method: clipMethod(c),
   };
 }
 

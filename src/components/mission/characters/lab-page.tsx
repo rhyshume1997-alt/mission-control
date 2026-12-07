@@ -8,6 +8,7 @@ import { useCharacterManifest, useReducedMotion } from "./use-manifest";
 import { clockSubscribers } from "./clock";
 import { OfficeSimPreview } from "./office-sim-preview";
 import { IsoFramesPreview } from "./iso-frames-preview";
+import { ClipRegistryPreview } from "./clip-registry-preview";
 import { SysPreview } from "./sys-preview";
 
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
@@ -123,6 +124,8 @@ export function CharacterLabPage() {
       )}
 
       {manifest && <IsoFramesPreview manifest={manifest} reducedMotion={reducedMotion} />}
+
+      {manifest && <ClipRegistryPreview manifest={manifest} reducedMotion={reducedMotion} />}
 
       {manifest && <OfficeSimPreview manifest={manifest} />}
 

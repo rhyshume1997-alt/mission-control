@@ -745,7 +745,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
               reducedMotion,
               dozing: pose === "idle-doze",
               react: agent.react && (pose === "celebrating" || pose === "frustrated") ? { action: agent.react.state, key: agent.react.key } : null,
-              action: pose === "inspecting" ? "inspect" : pose === "idle-drink" ? "drink" : null,
+              action: pose === "inspecting" ? "inspect" : pose === "idle-drink" ? "drink" : pose === "talking" && status?.partner ? (status.state === "review" ? "talk" : "listen") : null,
             }, packClips);
             packChoice = chooseClip(actor.motion, now, packClips);
             // Stay at the desk while standing up plays, before walking off (office-sim.ts `standUp`).

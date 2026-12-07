@@ -34,6 +34,10 @@ const clip = z.object({
   quality: z.string().max(80),
   mirrored: z.boolean(),
   anchor: z.tuple([z.number(), z.number()]),
+  // Optional provenance, as the art pipeline writes it: where the frames came from and how they were made.
+  source: z.string().max(200).optional(),
+  technique: z.string().max(80).optional(),
+  method: z.string().max(80).optional(),
 }).refine((c) => c.frameIds.length === c.durationMs.length, "one duration per frame");
 const assetPath = z.string().regex(/^characters\/[a-z]+\/[a-z0-9_./-]+$/i).refine((p) => !p.includes(".."), "no parent paths");
 const packCharacter = z.object({

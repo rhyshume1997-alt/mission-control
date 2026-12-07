@@ -7,7 +7,7 @@ import { drinksSpot, positionFor, props, seats } from "./office-layout.ts";
 import { GRID, cellOf, createWorld, findPath, furnitureGrid, homeFor, propCells, seeded, step, visualFor, type Agent, type World } from "./office-sim.ts";
 import { patrolRound, personalities, pickIdle, type IdleKind } from "./office-idle.ts";
 import { idlePoses, isoPose, noIncidentCheck, noteIncident, poseLabel, sysIncident } from "./office-behaviour.ts";
-import { buildRegistry, coverage, hasClip, isDirectional, parseClipName, registryRows } from "./clip-registry.ts";
+import { buildRegistry, clipMethod, coverage, hasClip, isDirectional, parseClipName, registryRows } from "./clip-registry.ts";
 import { nextMotion, parsePackManifest, type MotionInput, type PackClip } from "./pack-v02.ts";
 import { rendererFor } from "./office-view.ts";
 
@@ -268,6 +268,11 @@ it("registry: built from the pack manifest; Ozo and Claude are directional, the 
   assert.deepEqual(parseClipName("standup_NW"), { action: "standup", direction: "NW" });
   assert.deepEqual(parseClipName("idle_front"), { action: "idle", direction: null });
   assert.equal(buildRegistry(null).ozo.atlas, null, "no pack: everyone on v0.1");
+  // Labels: the legacy breathing idle is a procedural effect; the generated directional frames are original frames.
+  assert.equal(r.chatgpt.clips.idle_front!.method, "procedural effect");
+  assert.equal(walk.method, "original frames");
+  assert.equal(clipMethod({ quality: "x", technique: "skeletal rig" }), "rigged animation");
+  assert.equal(clipMethod({ quality: "generated-art-provisional", source: "layered parts" }), "rigged animation");
 });
 
 it("registry: a new character's clips plug in from the manifest alone, with no code change", () => {

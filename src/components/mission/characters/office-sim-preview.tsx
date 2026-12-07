@@ -16,16 +16,26 @@ const scenarios = {
   approval: "Claude waiting for a simulated approval, the rest available",
   mixed: "Mixed: Claude on a simulated task, ChatGPT awaiting approval, Grok not connected, simulated readings for Sys",
   ozoTask: "Ozo on a simulated task (his provisional frames), the rest available",
+  finished: "Ozo just finished a simulated run, Claude's simulated task just failed (reactions)",
+  incident: "A simulated security incident for Sys (he inspects it), the rest available",
+  parade: "Everyone walking: all eight change place every ten seconds (performance test)",
 } as const;
 type Scenario = keyof typeof scenarios;
 
-function simulated(scenario: Scenario): CharacterStatus[] {
+const shared = ["rest", "collab", "approvals"] as const;
+function simulated(scenario: Scenario, round = 0): CharacterStatus[] {
   const base = (id: CharacterId): CharacterStatus => ({
     id, presence: "available", state: "idle", reason: "Simulated: available.", place: "station", taskId: null, partner: null, oneShot: null,
     counts: { running: 0, waiting: 0, queued: 0 },
   });
   return characterIds.map((id) => {
     const s = base(id);
+    if (scenario === "finished" && id === "ozo") return { ...s, oneShot: { state: "celebrate", key: "lab:run", reason: "Simulated: finished a run." } };
+    if (scenario === "finished" && id === "claude") return { ...s, oneShot: { state: "frustrated", key: "lab:fail", reason: "Simulated: a task failed." } };
+    if (scenario === "parade") {
+      const at = (characterIds.indexOf(id) + round) % 4;
+      return at === 3 ? s : { ...s, presence: "live", state: "wait", reason: "Simulated walking test.", place: shared[at]!, taskId: "simulated" };
+    }
     if (scenario === "disconnected") return { ...s, presence: "disconnected", state: "sleep", reason: "Simulated: disconnected.", place: "rest" };
     if (scenario === "ozoTask" && id === "ozo") return { ...s, presence: "live", state: "type", reason: "Simulated task.", taskId: "simulated" };
     if ((scenario === "oneLive" || scenario === "mixed") && id === "claude") return { ...s, presence: "live", state: "type", reason: "Simulated task.", taskId: "simulated" };
@@ -48,7 +58,15 @@ export function OfficeSimPreview({ manifest }: { manifest: CharacterManifest }) 
     const asked = new URLSearchParams(window.location.search).get("renderer");
     if (asked === "canvas" || asked === "pixi" || asked === "iso") setRenderer(asked);
   }, []);
-  const statuses = useMemo(() => simulated(scenario), [scenario]);
+  // The walking test moves everyone on every ten seconds of office time.
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (scenario !== "parade") return;
+    const t = window.setInterval(() => setRound((r) => r + 1), 10_000 / timeScale);
+    return () => window.clearInterval(t);
+  }, [scenario, timeScale]);
+  const statuses = useMemo(() => simulated(scenario, round), [scenario, round]);
+  const incident = scenario === "incident" ? "lab:simulated-incident" : null;
   // Simulated monitoring readings for Sys (mixed situation only): a first one sets the baseline, a new one follows three
   // seconds later and then one every 40 seconds of office time, so his look at his screens can be checked.
   const [readings, setReadings] = useState<ReadingStamps | null>(null);
@@ -83,9 +101,9 @@ export function OfficeSimPreview({ manifest }: { manifest: CharacterManifest }) 
             <option value="iso">Isometric, PixiJS (prototype)</option>
           </select>
         </label>
-        <p className="max-w-2xl text-sm text-muted">The same simulation as the office, fed made-up statuses. Idle characters stroll every one to two minutes in real time; walking speed is unchanged when time runs faster.</p>
+        <p className="max-w-2xl text-sm text-muted">The same simulation as the office, fed made-up statuses. Idle characters have simulated idle life (wandering, visits, the sofa, a drink, Sys's round, dozing) every one to two minutes in real time, always labelled Idle; walking speed is unchanged when time runs faster.</p>
       </div>
-      <OfficeScene manifest={manifest} statuses={statuses} snapshot={null} onOpen={() => {}} label="Simulated office movement test" timeScale={timeScale} renderer={renderer} readings={readings} pendingApprovals={pendingApprovals} />
+      <OfficeScene manifest={manifest} statuses={statuses} snapshot={null} onOpen={() => {}} label="Simulated office movement test" timeScale={timeScale} renderer={renderer} readings={readings} incident={incident} pendingApprovals={pendingApprovals} />
     </Panel>
   );
 }
