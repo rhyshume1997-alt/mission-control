@@ -13,6 +13,7 @@ import { createClient } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
 import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
+import { NotLaunched, runProcess } from "./process.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -84,7 +85,8 @@ async function stubOllama(mode: { slow: boolean }) {
 }
 
 type TestServer = Awaited<ReturnType<typeof startTestServer>>;
-async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"]; afterClaim?: (taskId: string, server: TestServer, skew: { ms: number }) => void } = {}) {
+type HoldStart = (call: number, server: TestServer, skew: { ms: number }, said: string[]) => Promise<void>;
+async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"]; afterClaim?: (taskId: string, server: TestServer, skew: { ms: number }) => void; holdStart?: HoldStart } = {}) {
   const skew = options.skew ?? { ms: 0 };
   const server = await startTestServer(jobs, { clock: () => Date.now() + skew.ms });
   const { token } = server.store.createEnrolment("owner@example.test");
@@ -94,8 +96,15 @@ async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], opt
   const base = createClient(server.url, enrolled);
   // Lets a test act between the claim reply and the worker's next step, as if the reply had been in transit.
   const afterClaim = options.afterClaim;
-  const client = afterClaim ? { ...base, claim: async (body: Parameters<typeof base.claim>[0]) => { const r = await base.claim(body); if (r.job) afterClaim(r.job.taskId, server, skew); return r; } } : base;
   const said: string[] = [];
+  // Lets a test hold Mission Control's answer to `jobs/start` after it was given, as if the reply were delayed in transit.
+  const holdStart = options.holdStart;
+  let starts = 0;
+  const client = {
+    ...base,
+    ...(afterClaim ? { claim: async (body: Parameters<typeof base.claim>[0]) => { const r = await base.claim(body); if (r.job) afterClaim(r.job.taskId, server, skew); return r; } } : {}),
+    ...(holdStart ? { start: async (body: Parameters<typeof base.start>[0]) => { const r = await base.start(body); await holdStart(++starts, server, skew, said); return r; } } : {}),
+  };
   const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
   const ac = new AbortController();
   const running = worker.run(ac.signal);
@@ -458,8 +467,81 @@ it("launches nothing on a lease that ran out before the start check, and runs th
     assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /\(lease lost\)/);
     assert.ok(!s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Started")), "attempt 1 never launched the tool");
     assert.ok(s.server.store.logs("t-demo1", 2).some((l) => l.line.startsWith("Started claude_code")));
-    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/start").length, 2);
+    // Attempt 1 is refused; attempt 2 asks before launching and once more as soon as the tool is running.
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/start").length, 3);
   } finally {
     await s.stop();
   }
+});
+
+// A start answer delayed in transit (RC3 review): Mission Control said yes, then the owner cancelled, the stop or a pause
+// came on, or the lease ran out, before the answer reached the worker.
+const hangJob = () => fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Look only, hang", messages: [] });
+
+it("a start answer held in transit while the owner cancels: the worker hears of the cancel first and launches nothing", async () => {
+  const s = await setup([ownerJob()], startClaude, {
+    holdStart: async (call, server, _skew, said) => {
+      if (call !== 1) return;
+      server.fq.cancel("t-demo1"); // committed after the yes was sent
+      await until("a heartbeat to report the cancel", () => said.some((l) => l === "Stopping t-demo1 (cancelled)"));
+    },
+  });
+  try {
+    await until("the job to end", () => s.said.some((l) => l.startsWith("Failed t-demo1")));
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/start").length, 1, "no second check: nothing was launched");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a start answer held in transit past the lease: the worker hears the lease is gone and launches nothing", async () => {
+  const s = await setup([ownerJob()], startClaude, {
+    holdStart: async (call, _server, skew, said) => {
+      if (call !== 1) return;
+      skew.ms += 95_000; // Mission Control's clock passes the 90 s lease while the answer is held
+      await until("a heartbeat to report the lost lease", () => said.some((l) => l === "Stopping t-demo1 (lease lost)"));
+    },
+  });
+  try {
+    await until("the lease loss", () => s.said.some((l) => l.startsWith("Lease lost for t-demo1")));
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    assert.equal(s.server.fq.task("t-demo1")?.attempt, 2, "the expired attempt went back to the queue");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a start answer held only briefly while new work is paused: the tool may start, and the check made as it starts kills it within one round trip", async () => {
+  // The remaining window, stated honestly: if the answer arrives before any heartbeat reports the change, the worker
+  // launches; it asks again at once and kills the process tree when refused. Nothing it produced is accepted.
+  const s = await setup([hangJob()], startClaude, {
+    holdStart: async (call, server) => { if (call === 1) server.fq.setPaused(true); },
+  });
+  try {
+    await until("the refusal after launch", () => s.said.some((l) => l.startsWith("Mission Control refused t-demo1 just after launch (paused)")));
+    await until("the job to end", () => s.worker.running().length === 0, 20_000);
+    const t = s.server.fq.task("t-demo1")!;
+    assert.deepEqual([t.state, t.result ?? null], ["queued", null], "back in the queue; no result accepted");
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/complete").length, 0, "nothing was published");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("runProcess refuses an already stopped job, or one whose lease could have run out, before spawning anything", async () => {
+  const marker = join(root, "spawned-marker.txt");
+  const args = ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")`];
+  const ac = new AbortController();
+  ac.abort("cancelled");
+  let spawned = false;
+  await assert.rejects(runProcess({ command: process.execPath, args, cwd: root, env: {}, timeoutMs: 5000, signal: ac.signal, onSpawn: () => { spawned = true; } }), (e: unknown) => e instanceof NotLaunched && e.reason === "aborted");
+  await assert.rejects(runProcess({ command: process.execPath, args, cwd: root, env: {}, timeoutMs: 5000, notAfter: Date.now() - 1, onSpawn: () => { spawned = true; } }), (e: unknown) => e instanceof NotLaunched && e.reason === "lease_expired");
+  assert.equal(spawned, false);
+  assert.equal(existsSync(marker), false, "no process ran");
+  const r = await runProcess({ command: process.execPath, args, cwd: root, env: {}, timeoutMs: 5000, notAfter: Date.now() + 60_000, onSpawn: () => { spawned = true; } });
+  assert.equal(r.code, 0);
+  assert.equal(spawned, true);
+  assert.equal(existsSync(marker), true, "inside its lease it runs");
 });

@@ -42,7 +42,7 @@ async function setup() {
   const worker = (path: string, body: object) => raw(`workers/${path}`, "POST", { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" }, body);
   const resources = () => ({ ramFreeBytes: 20 * GIB, ramTotalBytes: 32 * GIB, vramFreeBytes: 14 * GIB, vramTotalBytes: 16 * GIB, gpuUtil: 3, mode: "Dev", at: clock.t });
   const beat = (running: object[] = []) => worker("heartbeat", { resources: resources(), executors: tools.map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: [] })), running });
-  const claim = async () => (await json(await worker("claim", { resources: resources(), admissible: tools.map((executor) => ({ executor, model: null })) }))).job;
+  const claim = async () => (await json(await worker("claim", { capabilities: ["start_check"], resources: resources(), admissible: tools.map((executor) => ({ executor, model: null })) }))).job;
   const lease = (job: any) => ({ leaseId: job.leaseId, leaseToken: job.leaseToken });
   const start = (job: any) => worker("jobs/start", lease(job));
   const complete = (job: any) => worker("jobs/complete", { ...lease(job), output: "FIXTURE late result", usage: { inputTokens: 1000, outputTokens: 500, source: "subscription" }, artefacts: [] });
@@ -191,6 +191,44 @@ it("a result that arrives after a cancel or a stop never turns the task into don
     assert.equal(s.tasks.find((t: any) => t.id === job2.taskId).state, "cancelled");
     assert.equal(s.runs.filter((r: any) => r.taskId === job2.taskId).length, 0);
     assert.equal(await f.claim(), null);
+  } finally {
+    f.close();
+  }
+});
+
+it("a worker process that restarts: a job cancelled meanwhile is never picked up again, and one left mid-run goes back to the queue once, with the old lease refused", async () => {
+  const f = await setup();
+  try {
+    await f.beat();
+    const e = await f.delegate();
+    const job = await f.claim();
+    assert.equal((await f.start(job)).status, 200);
+    await f.beat([f.lease(job)]);
+    assert.equal((await f.call(`workspace/executions/${e.id}/cancel`, "POST", {})).status, 200);
+    // The restarted process knows nothing of the job: it reports nothing running. Past the 30 s grace the lease is released.
+    f.clock.t += 31_000;
+    await f.beat([]);
+    assert.equal((await f.start(job)).status, 409, "the old lease cannot be used to start again");
+    assert.equal((await f.complete(job)).status, 409, "nor to publish");
+    assert.equal((await f.task(job.taskId)).state, "cancelled");
+    assert.equal(await f.claim(), null, "a cancelled job is not handed to the restarted worker");
+
+    // Not cancelled: the job goes back to the queue once, and only the new attempt may start or publish.
+    await f.delegate();
+    const old = await f.claim();
+    assert.equal((await f.start(old)).status, 200);
+    f.clock.t += 31_000;
+    await f.beat([]);
+    f.clock.t += 10_000; // the retry's own back-off
+    await f.beat([]);
+    const again = await f.claim();
+    assert.ok(again);
+    assert.equal(again.taskId, old.taskId);
+    assert.equal(again.attempt, old.attempt + 1);
+    assert.equal((await f.complete(old)).status, 409, "the old attempt's result is refused");
+    assert.equal((await f.start(again)).status, 200);
+    assert.equal((await f.complete(again)).status, 200);
+    assert.equal((await f.task(again.taskId)).state, "succeeded");
   } finally {
     f.close();
   }

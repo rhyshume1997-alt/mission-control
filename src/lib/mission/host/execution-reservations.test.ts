@@ -36,9 +36,9 @@ async function setup(limit: number) {
   const { token } = await json(await call("workers/enrolment", "POST", {}));
   const enrolled = await json(await raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
   const worker = (path: string, body: object) => raw(`workers/${path}`, "POST", { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" }, body);
-  const claim = async () => (await json(await worker("claim", { resources: resources(clock.t), admissible: both }))).job;
-  const complete = (job: any, output: string, inputTokens: number | null, outputTokens: number | null) =>
-    worker("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens, outputTokens, source: "subscription" }, artefacts: [] });
+  const claim = async () => (await json(await worker("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: both }))).job;
+  const complete = async (job: any, output: string, inputTokens: number | null, outputTokens: number | null) =>
+    (await worker("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken }), worker("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens, outputTokens, source: "subscription" }, artefacts: [] }));
   const start = async () => {
     const made = await call("workspace/chats", "POST", {});
     assert.equal(made.status, 201, await made.clone().text());

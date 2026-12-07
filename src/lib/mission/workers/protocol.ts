@@ -82,14 +82,25 @@ export const heartbeatResponse = z.strictObject({
   cancel: z.array(leaseIdSchema).max(8),
   /** Leases that are no longer valid (expired, revoked or superseded). The worker stops and publishes nothing more. */
   lost: z.array(leaseIdSchema).max(8),
-  renewed: z.array(z.strictObject({ leaseId: leaseIdSchema, expiresAt: nonNegative })).max(4),
+  /** `validForMs` is the lease time granted, counted on Mission Control's clock; the worker counts it from when it asked. */
+  renewed: z.array(z.strictObject({ leaseId: leaseIdSchema, expiresAt: nonNegative, validForMs: nonNegative })).max(4),
   /** The server asks the worker not to claim anything (global stop, gate closed or worker paused). */
   pauseClaims: z.boolean(),
 });
 
 /** An (executor, model) pair the worker has checked against its own free memory right now. */
 export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), model: modelName.nullable() });
-export const claimRequest = z.strictObject({ resources: resourcesSchema, admissible: z.array(admissiblePair).max(40) });
+/**
+ * Protocol features a worker supports. Mission Control hands jobs only to workers that declare `start_check`: they ask
+ * `jobs/start` immediately before launching a tool and again as soon as it runs. Older workers get no jobs until upgraded.
+ */
+export const workerCapabilities = ["start_check"] as const;
+export type WorkerCapability = (typeof workerCapabilities)[number];
+export const claimRequest = z.strictObject({
+  resources: resourcesSchema,
+  admissible: z.array(admissiblePair).max(40),
+  capabilities: z.array(z.enum(workerCapabilities)).max(8).optional(),
+});
 
 export const messageSchema = z.strictObject({ role: z.enum(["system", "user", "assistant"]), content: z.string().max(workerLimits.messageChars) });
 export const checkpointPayload = z.record(z.string(), z.unknown()).refine((v) => Buffer.byteLength(JSON.stringify(v)) <= workerLimits.checkpointBytes, "checkpoint too large");
@@ -133,7 +144,7 @@ export const checkpointRequest = z.strictObject({ ...leaseAuth, payload: checkpo
  * cancelled, the global stop or a pause is on, or the lease has run out; the worker then launches nothing.
  */
 export const startRequest = z.strictObject({ ...leaseAuth });
-export const startResponse = z.strictObject({ ok: z.literal(true), expiresAt: z.number().int().min(0) });
+export const startResponse = z.strictObject({ ok: z.literal(true), expiresAt: z.number().int().min(0), validForMs: z.number().int().min(0) });
 
 export const artefactSchema = z.strictObject({
   path: z.string().max(200).refine((p) => safeArtefactPath(p) !== null, "unsafe artefact path"),

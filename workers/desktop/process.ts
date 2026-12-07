@@ -18,6 +18,13 @@ export type RunOptions = {
   onLine?: (line: string, stream: "stdout" | "stderr") => void;
   /** Stop collecting (and kill the tree) once this many characters of stdout have arrived. */
   maxStdoutChars?: number;
+  /**
+   * Local time after which the process must not be started (the worker's conservative reading of its lease). Checked,
+   * with the signal, immediately before spawn; either one refuses the launch with `NotLaunched` and nothing runs.
+   */
+  notAfter?: number;
+  /** Called synchronously once the process exists, before any output is read. */
+  onSpawn?: () => void;
 };
 export type RunResult = { code: number | null; stdout: string; stderr: string; killed: "timeout" | "aborted" | "output_limit" | null; pid: number | undefined };
 
@@ -31,8 +38,20 @@ export function killTree(child: ChildProcess): void {
   }
 }
 
+/** The launch was refused before spawn: the job was stopped, or the lease could have run out. No process was started. */
+export class NotLaunched extends Error {
+  reason: "aborted" | "lease_expired";
+  constructor(reason: "aborted" | "lease_expired") {
+    super(reason === "aborted" ? "stopped before the tool was launched" : "the lease could have run out before the tool was launched");
+    this.reason = reason;
+  }
+}
+
 export function runProcess(options: RunOptions): Promise<RunResult> {
   return new Promise((resolve, reject) => {
+    // The last local check, with nothing awaited between it and spawn.
+    if (options.signal?.aborted) { reject(new NotLaunched("aborted")); return; }
+    if (options.notAfter !== undefined && Date.now() > options.notAfter) { reject(new NotLaunched("lease_expired")); return; }
     let child: ChildProcess;
     try {
       child = spawn(options.command, options.args, {
@@ -45,6 +64,7 @@ export function runProcess(options: RunOptions): Promise<RunResult> {
       reject(error);
       return;
     }
+    try { options.onSpawn?.(); } catch { /* the caller's own bookkeeping; the abort signal still governs the process */ }
     let stdout = "";
     let stderr = "";
     let killed: RunResult["killed"] = null;

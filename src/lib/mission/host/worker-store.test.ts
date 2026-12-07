@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "node:test";
 import { createFakeQueue, fakeJob } from "../workers/fake-queue.ts";
 import type { QueueJob } from "./worker-store.ts";
-import { createWorkerStore, workerMigration, WorkerError, type WorkerRow } from "./worker-store.ts";
+import { createWorkerStore, workerMigration, workerStartSql, WorkerError, type WorkerRow } from "./worker-store.ts";
 
 const GiB = 1024 ** 3;
 const resources = (at: number) => ({ ramFreeBytes: 20 * GiB, ramTotalBytes: 32 * GiB, vramFreeBytes: 14 * GiB, vramTotalBytes: 16 * GiB, gpuUtil: 2, mode: "Dev" as const, at });
@@ -12,6 +12,7 @@ const pair = { executor: "ollama" as const, model: "qwen2.5-coder:14b" };
 function setup(jobs: QueueJob[] = [fakeJob()]) {
   const db = new DatabaseSync(":memory:");
   db.exec(workerMigration.sql);
+  db.exec(workerStartSql);
   let now = 1_000_000;
   const audits: string[] = [];
   const fq = createFakeQueue(jobs);
@@ -21,9 +22,11 @@ function setup(jobs: QueueJob[] = [fakeJob()]) {
   const worker = store.authenticate(`Bearer ${workerId}.${secret}`) as WorkerRow;
   return { db, store, fq, worker, workerId, secret, audits, tick: (ms: number) => { now += ms; }, now: () => now };
 }
-const claimOne = (s: ReturnType<typeof setup>) => {
-  const r = s.store.claim(s.worker, { resources: resources(s.now()), admissible: [pair] });
+/** Claims one job; by default also passes the start check, as a current worker does before it launches anything. */
+const claimOne = (s: ReturnType<typeof setup>, started = true) => {
+  const r = s.store.claim(s.worker, { capabilities: ["start_check"], resources: resources(s.now()), admissible: [pair] });
   assert.ok(r.job, "expected a job");
+  if (started) s.store.start(s.worker, { leaseId: r.job.leaseId, leaseToken: r.job.leaseToken });
   return r.job;
 };
 const lost = (fn: () => unknown) => assert.throws(fn, (e: unknown) => e instanceof WorkerError && e.status === 409);
@@ -114,19 +117,20 @@ it("completion is idempotent and clears the checkpoint; failures carry the retry
 
 it("resumes from the last checkpoint of an interrupted attempt", () => {
   const s = setup([fakeJob({ executor: "claude_code", model: null, ownerInitiated: true })]);
-  const first = s.store.claim(s.worker, { resources: resources(s.now()), admissible: [{ executor: "claude_code", model: null }] }).job!;
+  const first = s.store.claim(s.worker, { capabilities: ["start_check"], resources: resources(s.now()), admissible: [{ executor: "claude_code", model: null }] }).job!;
   assert.equal(first.resume, null);
+  s.store.start(s.worker, { leaseId: first.leaseId, leaseToken: first.leaseToken });
   s.store.checkpoint(s.worker, { leaseId: first.leaseId, leaseToken: first.leaseToken, payload: { claudeSessionId: "abc-123" } });
   s.tick(100_000); // past the 90 s lease, inside the job deadline
   s.store.sweep();
-  const second = s.store.claim(s.worker, { resources: resources(s.now()), admissible: [{ executor: "claude_code", model: null }] }).job!;
+  const second = s.store.claim(s.worker, { capabilities: ["start_check"], resources: resources(s.now()), admissible: [{ executor: "claude_code", model: null }] }).job!;
   assert.equal(second.attempt, 2);
   assert.deepEqual(second.resume, { claudeSessionId: "abc-123" });
 });
 
 it("refuses a subscription executor for an unattended job even if the queue offers it", () => {
   const s = setup([fakeJob({ executor: "codex", model: null, ownerInitiated: false })]);
-  const r = s.store.claim(s.worker, { resources: resources(s.now()), admissible: [{ executor: "codex", model: null }] });
+  const r = s.store.claim(s.worker, { capabilities: ["start_check"], resources: resources(s.now()), admissible: [{ executor: "codex", model: null }] });
   assert.equal(r.job, null);
   assert.equal(s.fq.task("t-demo1")?.state, "failed");
   assert.match(s.fq.calls.at(-1) ?? "", /final: subscription executors only run jobs the owner started/);
@@ -153,12 +157,12 @@ it("caps job logs, keeps retried batches idempotent and enforces the job deadlin
 it("pauses claims under the global stop and limits each worker to two jobs", () => {
   const s = setup([fakeJob(), fakeJob({ taskId: "t-demo2" }), fakeJob({ taskId: "t-demo3" })]);
   s.fq.setPaused(true);
-  assert.equal(s.store.claim(s.worker, { resources: resources(s.now()), admissible: [pair] }).job, null);
+  assert.equal(s.store.claim(s.worker, { capabilities: ["start_check"], resources: resources(s.now()), admissible: [pair] }).job, null);
   assert.equal(s.store.heartbeat(s.worker, { resources: resources(s.now()), executors: [], running: [] }).pauseClaims, true);
   s.fq.setPaused(false);
   claimOne(s);
   claimOne(s);
-  assert.equal(s.store.claim(s.worker, { resources: resources(s.now()), admissible: [pair] }).job, null);
+  assert.equal(s.store.claim(s.worker, { capabilities: ["start_check"], resources: resources(s.now()), admissible: [pair] }).job, null);
   assert.equal(s.fq.task("t-demo3")?.state, "queued");
 });
 
@@ -173,28 +177,59 @@ it("rate-limits each worker", () => {
 
 it("the start check refuses a job cancelled, paused or expired while its claim was in transit, and renews the lease from its own answer", () => {
   const ok = setup();
-  const job = claimOne(ok);
+  const job = claimOne(ok, false);
   ok.tick(30_000);
   const started = ok.store.start(ok.worker, { leaseId: job.leaseId, leaseToken: job.leaseToken });
   assert.equal(started.expiresAt, ok.now() + 90_000, "the lease counts from the start answer, not from the claim");
   lost(() => ok.store.start(ok.worker, { leaseId: job.leaseId, leaseToken: "x".repeat(43) }));
 
   const cancelled = setup();
-  const c = claimOne(cancelled);
+  const c = claimOne(cancelled, false);
   cancelled.fq.cancel(c.taskId);
   assert.throws(() => cancelled.store.start(cancelled.worker, { leaseId: c.leaseId, leaseToken: c.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "cancelled");
   assert.equal((cancelled.db.prepare("select state from worker_leases where lease_id = ?").get(c.leaseId) as { state: string }).state, "revoked");
 
   const paused = setup();
-  const p = claimOne(paused);
+  const p = claimOne(paused, false);
   paused.fq.setPaused(true); // the global stop or a closed gate
   assert.throws(() => paused.store.start(paused.worker, { leaseId: p.leaseId, leaseToken: p.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "paused");
   assert.equal(paused.fq.task(p.taskId)?.state, "queued", "returned to the queue, never launched");
   assert.match(paused.fq.task(p.taskId)?.failures[0]?.reason ?? "", /paused new work before the tool was launched/);
 
   const late = setup();
-  const l = claimOne(late);
+  const l = claimOne(late, false);
   late.tick(90_000);
   assert.throws(() => late.store.start(late.worker, { leaseId: l.leaseId, leaseToken: l.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "lease_lost");
   assert.equal(late.fq.task(l.taskId)?.attempt, 2, "the expired attempt goes back to the queue");
+});
+
+it("only workers that perform the start check get jobs, and nothing is accepted for a job that was never allowed to start", () => {
+  const s = setup([fakeJob(), fakeJob({ taskId: "t-demo2" })]);
+  // An older worker asks without declaring the start check: no job, an audit line, and the owner is told to upgrade it.
+  assert.deepEqual(s.store.claim(s.worker, { resources: resources(s.now()), admissible: [pair] }), { job: null, retryAfterMs: 60_000 });
+  assert.equal(s.fq.task("t-demo1")?.state, "queued");
+  assert.ok(s.audits.some((a) => a.endsWith("Worker needs upgrading")));
+  assert.equal((s.store.list()[0] as { upgradeNeeded: boolean }).upgradeNeeded, true);
+  // A current worker that skips the check anyway: its checkpoint and its result are refused, and the task goes back.
+  const job = claimOne(s, false);
+  assert.equal((s.store.list()[0] as { upgradeNeeded: boolean }).upgradeNeeded, false);
+  const auth = { leaseId: job.leaseId, leaseToken: job.leaseToken };
+  assert.throws(() => s.store.complete(s.worker, { ...auth, output: "unannounced", usage: { inputTokens: 1, outputTokens: 1, source: "local" }, artefacts: [] }), (e: unknown) => e instanceof WorkerError && e.code === "not_started");
+  assert.ok(!s.fq.calls.some((c) => c.startsWith("complete")), "no result accepted");
+  assert.equal(s.fq.task(job.taskId)?.state, "queued", "back in the queue for a proper attempt");
+  assert.equal((s.db.prepare("select state from worker_leases where lease_id = ?").get(job.leaseId) as { state: string }).state, "revoked", "the refusal's clean-up was committed");
+  const next = claimOne(s, false);
+  assert.throws(() => s.store.checkpoint(s.worker, { leaseId: next.leaseId, leaseToken: next.leaseToken, payload: { step: 1 } }), (e: unknown) => e instanceof WorkerError && e.code === "not_started");
+  assert.equal(s.db.prepare("select count(*) as n from worker_checkpoints").get()?.n, 0);
+  // The check made as the tool starts is the same call again: it renews and records the first start only.
+  const third = claimOne(s, false);
+  const a = s.store.start(s.worker, { leaseId: third.leaseId, leaseToken: third.leaseToken });
+  s.tick(10_000);
+  const b = s.store.start(s.worker, { leaseId: third.leaseId, leaseToken: third.leaseToken });
+  assert.equal(b.expiresAt, a.expiresAt + 10_000);
+  assert.equal(b.validForMs, 90_000);
+  assert.equal((s.db.prepare("select started_at from worker_leases where lease_id = ?").get(third.leaseId) as { started_at: number }).started_at, s.now() - 10_000);
+  // A revoked credential is refused inside the start check's own transaction.
+  s.db.prepare("update workers set revoked_at = ? where id = ?").run(s.now(), s.workerId);
+  assert.throws(() => s.store.start(s.worker, { leaseId: third.leaseId, leaseToken: third.leaseToken }), (e: unknown) => e instanceof WorkerError && e.status === 401);
 });

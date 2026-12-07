@@ -21,8 +21,9 @@ it("runs the whole protocol over HTTP: enrol, heartbeat, claim, log, complete, o
   const auth = { authorization: `Bearer ${workerId}.${secret}` };
   assert.equal((await post("heartbeat", { resources: resources(), executors: [], running: [] })).status, 401);
   assert.equal((await post("heartbeat", { resources: resources(), executors: [], running: [] }, auth)).status, 200);
-  const claim = await (await post("claim", { resources: resources(), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }, auth)).json() as { job: { leaseId: string; leaseToken: string; taskId: string } };
+  const claim = await (await post("claim", { capabilities: ["start_check"], resources: resources(), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }, auth)).json() as { job: { leaseId: string; leaseToken: string; taskId: string } };
   const lease = { leaseId: claim.job.leaseId, leaseToken: claim.job.leaseToken };
+  assert.equal((await post("jobs/start", lease, auth)).status, 200);
   assert.equal((await post("jobs/log", { ...lease, seq: 0, lines: ["hello"] }, auth)).status, 200);
   const done = await post("jobs/complete", { ...lease, output: "Hi", usage: { inputTokens: 3, outputTokens: 1, source: "local" }, artefacts: [] }, auth);
   assert.equal(done.status, 200);

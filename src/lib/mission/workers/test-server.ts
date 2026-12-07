@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import type { SessionUser } from "../host/auth.ts";
 import { createWorkerRouter } from "../host/worker-router.ts";
-import { createWorkerStore, workerMigration, type QueueJob } from "../host/worker-store.ts";
+import { createWorkerStore, workerMigration, workerStartSql, type QueueJob } from "../host/worker-store.ts";
 import { createFakeQueue } from "./fake-queue.ts";
 
 /**
@@ -12,6 +12,7 @@ import { createFakeQueue } from "./fake-queue.ts";
 export async function startTestServer(jobs: QueueJob[], options: { clock?: () => number; owner?: Partial<SessionUser> | null } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(workerMigration.sql);
+  db.exec(workerStartSql);
   const fq = createFakeQueue(jobs);
   const audits: string[] = [];
   const store = createWorkerStore(db, { queue: fq.queue, clock: options.clock, audit: (actor, action, detail) => audits.push(`${actor}: ${action}: ${detail}`) });
