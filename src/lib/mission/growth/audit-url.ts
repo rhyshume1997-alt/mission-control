@@ -21,11 +21,46 @@ export function isPrivateAddress(address: string): boolean {
       (p === 192 && q === 168) || (p === 192 && q === 0) || (p === 198 && (q === 18 || q === 19 || q === 51)) || (p === 203 && q === 0);
   }
   if (a.includes(":")) {
-    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(a);
-    if (mapped) return isPrivateAddress(mapped[1]!);
-    return a === "::" || a === "::1" || /^f[cd]/.test(a) || /^fe[89ab]/.test(a) || a.startsWith("ff") || a.startsWith("2001:db8");
+    const bytes = parseIpv6(a);
+    if (!bytes) return true; // anything that is not a well-formed address is refused
+    const v4 = (x: number, y: number, z: number, w: number) => isPrivateAddress(`${bytes[x]}.${bytes[y]}.${bytes[z]}.${bytes[w]}`);
+    const zero = (from: number, to: number) => bytes.slice(from, to).every((n) => n === 0);
+    if (zero(0, 10) && bytes[10] === 0xff && bytes[11] === 0xff) return v4(12, 13, 14, 15); // IPv4-mapped, including ::ffff:7f00:1
+    if (zero(0, 12)) return v4(12, 13, 14, 15); // IPv4-compatible ::a.b.c.d (also ::, ::1)
+    if (bytes[0] === 0 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) {
+      if (zero(4, 12)) return v4(12, 13, 14, 15); // NAT64 64:ff9b::/96
+      if (bytes[4] === 0 && bytes[5] === 1) return v4(6, 7, 9, 10); // 64:ff9b:1::/48 (RFC 6052: the byte after the /48 prefix is skipped)
+    }
+    if (bytes[0] === 0x20 && bytes[1] === 0x02) return v4(2, 3, 4, 5); // 6to4 2002::/16
+    if (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0xc0) return true; // fec0::/10, deprecated site-local
+    if (bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2]! < 2) return true; // 2001::/23, IETF protocol assignments (Teredo and others)
+    return (bytes[0]! & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) || bytes[0] === 0xff || (bytes[0] === 0x20 && bytes[1] === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8);
   }
   return true;
+}
+
+/** Parse an IPv6 address (with optional zone and dotted IPv4 tail) to 16 bytes, or null if it is not well formed. */
+function parseIpv6(text: string): number[] | null {
+  let a = text.split("%")[0]!;
+  const tail = /(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a);
+  let extra: number[] = [];
+  if (tail) {
+    extra = tail.slice(1, 5).map(Number);
+    if (extra.some((n) => n > 255)) return null;
+    a = a.slice(0, a.length - tail[0].length) + "0:0";
+  }
+  const halves = a.split("::");
+  if (halves.length > 2) return null;
+  const group = (part: string) => (part === "" ? [] : part.split(":"));
+  const head = group(halves[0]!); const rest = halves.length === 2 ? group(halves[1]!) : [];
+  const all = [...head, ...rest];
+  if (!all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  const missing = 8 - all.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+  const words = [...head, ...Array(halves.length === 2 ? missing : 0).fill("0"), ...rest].map((g) => parseInt(g, 16));
+  const bytes = words.flatMap((w) => [w >> 8, w & 255]);
+  if (tail) bytes.splice(12, 4, ...extra);
+  return bytes.length === 16 ? bytes : null;
 }
 
 export function checkAuditUrl(raw: string): AuditUrlResult {

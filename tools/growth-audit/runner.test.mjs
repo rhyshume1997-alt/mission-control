@@ -7,7 +7,7 @@ import { it } from "node:test";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { checkTarget, finalAddressOk, hostResolverRules, runChild } from "./runner-lib.mjs";
+import { chromeNetworkFlags, checkTarget, finalAddressOk, hostResolverRules, runChild } from "./runner-lib.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "growth-runner-"));
 const script = (name, body) => { const p = join(dir, name); writeFileSync(p, body); return p; };
@@ -76,7 +76,7 @@ const chrome = process.env.MC_GROWTH_CHROME || ["C:/Program Files/Google/Chrome/
 function listen(handler) { return new Promise((resolve) => { const srv = createServer(handler); srv.listen(0, "127.0.0.1", () => resolve(srv)); }); }
 function dom(url, rules) {
   return new Promise((resolve) => {
-    execFile(chrome, ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--user-data-dir=" + join(dir, "profile-" + Math.random().toString(16).slice(2)), rules, "--virtual-time-budget=4000", "--dump-dom", url], { encoding: "utf8", timeout: 60000 }, (_e, stdout) => resolve(stdout ?? ""));
+    execFile(chrome, ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--user-data-dir=" + join(dir, "profile-" + Math.random().toString(16).slice(2)), ...[].concat(rules), "--virtual-time-budget=4000", "--dump-dom", url], { encoding: "utf8", timeout: 60000 }, (_e, stdout) => resolve(stdout ?? ""));
   });
 }
 it("a real browser given the pinned rule cannot follow a redirect to loopback or the tailnet, and cannot reach another name", { skip: !chrome }, async () => {
@@ -98,6 +98,22 @@ it("a real browser given the pinned rule cannot follow a redirect to loopback or
     assert.doesNotMatch(await dom(`http://allowed.test:${port}/to-tailnet`, rules), /SECRET-REACHED/, "redirect to 100.x blocked");
     assert.doesNotMatch(await dom(`http://allowed.test:${port}/to-name`, rules), /SECRET-REACHED/, "redirect to another name blocked");
     assert.match(await dom(`http://127.0.0.1:${secretPort}/`, "--no-sandbox"), /SECRET-REACHED/, "control: the secret is reachable without the rule");
+  } finally { site.close(); secret.close(); }
+});
+
+it("a hostile page cannot make Chrome request a local or metadata address as a subresource, a script fetch or a form", { skip: !chrome }, async () => {
+  let hits = 0;
+  const secret = await listen((req, res) => { hits++; res.end("x"); });
+  const secretPort = secret.address().port;
+  const page = (target) => `<html><body>HOSTILE-LOADED<img src="http://127.0.0.1:${secretPort}/img"><script src="http://127.0.0.1:${secretPort}/s.js"></script><iframe src="http://127.0.0.1:${secretPort}/f"></iframe><link rel="stylesheet" href="http://127.0.0.1:${secretPort}/c.css"><script>fetch("http://127.0.0.1:${secretPort}/fetch",{mode:"no-cors"});fetch("http://169.254.169.254/latest/meta-data/",{mode:"no-cors"});fetch("http://100.78.237.15:${secretPort}/",{mode:"no-cors"});navigator.sendBeacon("http://127.0.0.1:${secretPort}/beacon","x");</script><form id="f" action="http://127.0.0.1:${secretPort}/form" method="post"></form><script>document.getElementById("f").submit()</script></body></html>`;
+  const site = await listen((req, res) => { res.setHeader("content-type", "text/html"); res.end(page()); });
+  const port = site.address().port;
+  const rules = ["--host-resolver-rules=MAP allowed.test 127.0.0.1, MAP * ~NOTFOUND", ...chromeNetworkFlags];
+  try {
+    await dom(`http://allowed.test:${port}/`, rules);
+    assert.equal(hits, 0, "the local server saw no request from the hostile page");
+    await dom(`http://127.0.0.1:${port}/`, "--no-sandbox");
+    assert.ok(hits > 0, "control: without the rule the same page does reach the local server");
   } finally { site.close(); secret.close(); }
 });
 

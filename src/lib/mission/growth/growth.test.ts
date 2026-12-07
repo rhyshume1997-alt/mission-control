@@ -16,6 +16,13 @@ it("private address ranges include loopback, RFC 1918, CGNAT (Tailscale), link-l
   for (const a of ["93.184.216.34", "8.8.8.8", "172.32.0.1", "100.128.0.1", "2606:2800:220:1:248:1893:25c8:1946"]) assert.equal(isPrivateAddress(a), false, a);
 });
 
+it("IPv6 forms that carry an IPv4 address, and reserved ranges, are judged by what they carry", () => {
+  const refused = ["::ffff:7f00:1", "::ffff:a00:1", "::ffff:100.78.237.15", "::127.0.0.1", "::10.0.0.1", "::7f00:1", "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::10.1.2.3", "64:ff9b:1:0:0:7f:0:1", "2002:7f00:1::", "2002:a9fe:a9fe::1", "2002:c0a8:101::", "fec0::1", "feff::1", "2001::1", "2001:1::1", "2001:1ff::1", "::", "::1", "0:0:0:0:0:0:0:1", "fe80::1%eth0", "not:an:address::::x", "1:2:3:4:5:6:7:8:9"];
+  for (const a of refused) assert.equal(isPrivateAddress(a), true, a);
+  const allowed = ["64:ff9b::808:808", "2002:808:808::", "::ffff:8.8.8.8", "::808:808", "2001:200::1", "2606:4700::1111", "2a00:1450:4009:81f::200e"];
+  for (const a of allowed) assert.equal(isPrivateAddress(a), false, a);
+});
+
 // A SYNTHETIC Lighthouse-shaped object, not from any real site.
 const fixtureLhr = {
   lighthouseVersion: "13.0.0-fixture", finalDisplayedUrl: "https://fixture.example.com/", fetchTime: "2026-12-07T12:00:00.000Z", configSettings: { formFactor: "desktop" },

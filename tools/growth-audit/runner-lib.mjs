@@ -16,6 +16,12 @@ export async function checkTarget(rawUrl, resolve = (host) => lookup(host, { all
   return { ok: true, url: checked.url, host: checked.host, ip: first.address };
 }
 
+/**
+ * Flags that stop Chrome using a proxy (which could resolve names itself or reach a private address for it) or WebRTC
+ * (which could send UDP to a local address), so the host-resolver rule is the only way out.
+ */
+export const chromeNetworkFlags = ["--no-proxy-server", "--proxy-bypass-list=*", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"];
+
 /** The Chrome flag that lets the browser reach exactly one name at exactly one checked address, and nothing else (IP literals included). */
 export function hostResolverRules(host, ip) {
   if (!/^[a-z0-9.-]+$/.test(host) || isPrivateAddress(ip)) throw new Error("refused");
