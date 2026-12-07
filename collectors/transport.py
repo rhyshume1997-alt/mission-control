@@ -43,11 +43,12 @@ def load_config() -> dict:
     try:
         uptime_kuma = kuma.config_section(data.get("uptimeKuma"))
         security = _security_section(data.get("windowsSecurity"))
+        sources = _sources_section(data.get("sysSources"))
     except ValueError as error:
         raise SystemExit(str(error)) from None
     return {"baseUrl": base, "token": token, "intervalSec": interval,
             "hardwareIntervalSec": hardware_interval, "hardwareDailyBytes": hardware_budget, "uptimeKuma": uptime_kuma,
-            "windowsSecurity": security}
+            "windowsSecurity": security, "sysSources": sources}
 
 
 def _security_section(raw):
@@ -59,6 +60,17 @@ def _security_section(raw):
     except ImportError:
         raise ValueError("windowsSecurity is read only by the Windows collector") from None
     return windows_security.config_section(raw)
+
+
+def _sources_section(raw):
+    """sys_sources.py is imported only when the section is present, so an older install without it is unaffected."""
+    if raw is None:
+        return None
+    try:
+        import sys_sources
+    except ImportError:
+        raise ValueError("sysSources needs sys_sources.py: reinstall the collector") from None
+    return sys_sources.config_section(raw)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -437,13 +449,59 @@ class SecurityCycle:
             return False
 
 
-def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=None, security_observe=None) -> int:
+class SourcesCycle:
+    """Sys's network inventory (tailnet devices, listening ports), on its own cadence, exactly as SecurityCycle: read
+    after a post, sent with the next request, attached only while the request fits, never at the cost of telemetry."""
+
+    def __init__(self, config: dict, observe=None, clock=None):
+        self.section = config.get("sysSources")
+        self.observe = observe
+        self.clock = clock or time.monotonic
+        self.next_due = self.clock()
+        self.pending = None
+
+    def read(self) -> None:
+        if not self.section or self.clock() < self.next_due:
+            return
+        self.next_due = self.clock() + self.section["intervalSec"]
+        try:
+            if self.observe is None:
+                import sys_sources
+                self.observe = sys_sources.observe
+            reading = self.observe(self.section)
+            self.pending = reading if isinstance(reading, dict) else None
+        except Exception as error:  # SystemExit and KeyboardInterrupt still propagate.
+            print(f"Sys sources reading unavailable: {type(error).__name__}", file=sys.stderr)
+            self.pending = None
+
+    def attach(self, payload: dict) -> bool:
+        reading, self.pending = self.pending, None
+        if reading is None:
+            return False
+        try:
+            payload["sysSources"] = reading
+            if _size(payload) > REQUEST_BUDGET_BYTES:
+                import sys_sources
+                payload["sysSources"] = sys_sources.unavailable(self.section, time.time())
+                if _size(payload) > REQUEST_BUDGET_BYTES:
+                    payload.pop("sysSources", None)
+                    return False
+            return True
+        except Exception as error:
+            print(f"Sys sources reading not attached: {type(error).__name__}", file=sys.stderr)
+            payload.pop("sysSources", None)
+            return False
+
+
+def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=None, security_observe=None,
+                  sources_observe=None) -> int:
     config = load_config()
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
     directory = Path(os.environ.get("MC_COLLECTOR_CONFIG", "collector.json")).resolve().parent
     cycle = HardwareCycle(config, directory, hardware_collect, clock)
     security = SecurityCycle(config, security_observe, clock)
+    sources = SourcesCycle(config, sources_observe, clock)
     next_start = clock()
     while True:
         try:
@@ -451,6 +509,7 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
             cycle.attach(payload)
             attach_monitoring(config, payload)
             security.attach(payload)
+            sources.attach(payload)
             cycle.settle(post(config, "/api/v1/telemetry", payload))
         except (TemporaryTransportError, OSError, ValueError) as error:
             print(f"Telemetry unavailable: {type(error).__name__}", file=sys.stderr)
@@ -459,6 +518,7 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
         if once:
             return 0
         security.read()  # after the post, so it never holds up core telemetry; sent with the next request
+        sources.read()
         # Legacy cadence is fixed. A slow cycle starts the next one immediately but never queues extras.
         next_start = max(next_start + config["intervalSec"], clock())
         sleep(max(0.0, next_start - clock()))

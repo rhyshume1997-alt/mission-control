@@ -6,7 +6,12 @@ One fixed PowerShell script reads, without changing anything:
   products     the antivirus and firewall products registered with Windows Security Center (names only)
   firewall     Get-NetFirewallProfile and Get-NetFirewallSetting from the active policy store
   events       counts over the last 24 hours of a small fixed set of event IDs (EVENTS below)
-Nothing is taken from configuration into the script, and the script never reads event text: only counts leave here.
+  threats      Get-MpThreatDetection: Defender's detection history, as counts only (schema 2)
+  sysmon       Sysmon's Operational log, if Sysmon is installed (schema 2): counts of process starts and network
+               connections by programs in user-writable folders, unsigned driver loads, and at most 8 program paths.
+               Only the Image and Signed fields are read; command lines, hashes, users and addresses never are.
+Nothing is taken from configuration into the script, and apart from the Sysmon program paths the script never reads
+event text: only counts leave here.
 
 What could not be read is reported as such and never as secure. Two traps found on the real desktop are handled:
   - `Get-WinEvent -FilterHashtable` on the Security log without admin says "no matching events", not "access denied",
@@ -29,13 +34,13 @@ from datetime import datetime, timezone
 
 from kuma import clean_name
 
-SCHEMA = 1
+SCHEMA = 2
 SOURCE = "windows-security"
 WINDOW_HOURS = 24
 TIMEOUT_SEC = 12
 MAX_OUTPUT_BYTES = 16 * 1024
 # Rides in the telemetry request beside hardware and any Kuma report, under the host's 32,000-byte limit.
-MAX_REPORT_BYTES = 4 * 1024
+MAX_REPORT_BYTES = 6 * 1024
 MAX_PRODUCTS = 4
 COUNT_CAP = 1000
 FUTURE_SKEW_SEC = 300
@@ -70,6 +75,17 @@ ROW_STATES = ("counted", "partial", "disabled", "needs_admin", "unavailable")
 PROFILES = ("domain", "private", "public")
 ACTIONS = {"Block": "block", "Allow": "allow", "NotConfigured": "not_configured"}
 UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+SYSMON_LOG = "Microsoft-Windows-Sysmon/Operational"
+SYSMON_STATES = ("ok", "not_installed", "disabled", "needs_admin", "unavailable", "invalid")
+MAX_IMAGES = 8
+SYSMON_READ_CAP = 2000
+IMAGE_MAX = 200
+# Folders a standard user can write to. A program started from one is not proof of anything (many installers and
+# updaters live in AppData), so Sys calls it unusual activity, never a confirmed threat.
+USER_WRITABLE = (r"^[A-Za-z]:\\(Users\\[^\\]+\\(AppData|Downloads|Desktop|Documents)\\|Users\\Public\\|"
+                 r"Windows\\Temp\\|ProgramData\\|PerfLogs\\|\$Recycle\.Bin\\)")
+# Defender ThreatStatusID values that mean the threat was not dealt with: detected only, or an action that failed.
+UNRESOLVED_STATUS = (1, 102, 103, 104, 105, 107)
 
 
 def _ps_list(rows) -> str:
@@ -108,6 +124,25 @@ foreach($q in __EVENTS__){
  try {$r.counts[$q[0]+':'+$q[2]]=@(Get-WinEvent -LogName $names[$q[0]] -FilterXPath $x -MaxEvents __MAX__).Count}
  catch { if(None $_){$r.counts[$q[0]+':'+$q[2]]=0} else {$r.counts[$q[0]+':'+$q[2]]=(Why $_)} }
 }
+# Defender's detection history, as counts only: no threat names, paths or users.
+try {$t=@(Get-MpThreatDetection); $since=[datetime]::UtcNow.AddHours(-__WINDOW_H__)
+$r.threats=@{total=$t.Count;recent=@($t | Where-Object {$_.InitialDetectionTime -is [datetime] -and $_.InitialDetectionTime.ToUniversalTime() -ge $since}).Count;unresolved=@($t | Where-Object {__UNRESOLVED__ -contains [int]$_.ThreatStatusID}).Count;failed=@($t | Where-Object {$_.ActionSuccess -eq $false}).Count;latest=(Utc (@($t | Sort-Object InitialDetectionTime -Descending | Select-Object -First 1).InitialDetectionTime))}} catch {$r.threatsError=(Why $_)}
+# Sysmon, if installed. Only the Image and Signed fields are read: never command lines, hashes, users or addresses.
+$sm=@{}
+try {$sm.enabled=[bool](Get-WinEvent -ListLog '__SYSMON__').IsEnabled} catch { if($_.FullyQualifiedErrorId -like 'NoMatchingLogsFound*'){$sm.missing=$true} else {$sm.error=(Why $_)} }
+if(-not $sm.ContainsKey('missing') -and -not $sm.ContainsKey('error')){
+ $ev=@()
+ try {$ev=@(Get-WinEvent -LogName '__SYSMON__' -FilterXPath "*[System[(EventID=1 or EventID=3 or EventID=6) and TimeCreated[timediff(@SystemTime) <= __WINDOW_MS__]]]" -MaxEvents __SYSMON_MAX__)}
+ catch { if(-not (None $_)){$sm.error=(Why $_)} }
+ if(-not $sm.ContainsKey('error')){
+  $p=0;$n=0;$d=0;$img=[ordered]@{}
+  foreach($v in $ev){ $f=@{}; foreach($x in ([xml]$v.ToXml()).Event.EventData.Data){ if($x.Name -eq 'Image' -or $x.Name -eq 'Signed'){$f[$x.Name]=[string]$x.'#text'} }
+   if($v.Id -eq 6){ if($f['Signed'] -eq 'false'){$d++}; continue }
+   $i=$f['Image']; if($i -and $i -match '__USER_WRITABLE__'){ if($v.Id -eq 1){$p++}else{$n++}; if($img.Count -le __IMAGES__ -and -not $img.Contains($i)){$img[$i]=1} } }
+  $sm.read=$ev.Count;$sm.process=$p;$sm.network=$n;$sm.drivers=$d;$sm.images=@($img.Keys)
+ }
+}
+$r.sysmon=$sm
 # Windows PowerShell writes redirected output in the OEM code page, so anything beyond ASCII is escaped first.
 $j=$r | ConvertTo-Json -Depth 5 -Compress
 [regex]::Replace($j,'[^\x00-\x7F]',{param($c) '\u{0:x4}' -f [int][char]$c.Value})
@@ -115,7 +150,10 @@ $j=$r | ConvertTo-Json -Depth 5 -Compress
 _NAMES = "@{" + ";".join(f"{key}='{name}'" for key, name in LOGS) + "}"
 SCRIPT = (SCRIPT.replace("__LOGS__", _ps_list(LOGS)).replace("__EVENTS__", _ps_list(EVENTS))
           .replace("__NAMES__", _NAMES).replace("__WINDOW_MS__", str(WINDOW_HOURS * 3_600_000))
-          .replace("__MAX__", str(COUNT_CAP + 1)))
+          .replace("__MAX__", str(COUNT_CAP + 1)).replace("__WINDOW_H__", str(WINDOW_HOURS))
+          .replace("__UNRESOLVED__", "@(" + ",".join(str(v) for v in UNRESOLVED_STATUS) + ")")
+          .replace("__SYSMON__", SYSMON_LOG).replace("__SYSMON_MAX__", str(SYSMON_READ_CAP + 1))
+          .replace("__USER_WRITABLE__", USER_WRITABLE).replace("__IMAGES__", str(MAX_IMAGES)))
 
 
 class Invalid(Exception):
@@ -298,10 +336,81 @@ def tally(rows: list[dict]) -> dict:
             "seen": sum(r["count"] or 0 for r in rows)}
 
 
+def _count(value, what: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise Invalid(f"{what} is not a count")
+    return value
+
+
+def _threats(raw, error, now: float) -> dict:
+    """Defender's detection history, counts only. `capped` when the history holds more than COUNT_CAP records."""
+    empty = {"total": None, "recent": None, "unresolved": None, "failed": None, "latestAt": None, "capped": False}
+    if raw is None:
+        return {"state": _error(error), **empty}
+    try:
+        if not isinstance(raw, dict) or set(raw) != {"total", "recent", "unresolved", "failed", "latest"}:
+            raise Invalid("threat history")
+        total = _count(raw["total"], "threat total")
+        parts = {k: _count(raw[k], f"threat {k}") for k in ("recent", "unresolved", "failed")}
+        if any(v > total for v in parts.values()):
+            raise Invalid("threat counts")
+        latest = _when(raw["latest"], now, "latest detection")
+        if total == 0 and latest is not None:
+            raise Invalid("a detection time without a detection")
+        return {"state": "ok", "total": min(total, COUNT_CAP), **{k: min(v, COUNT_CAP) for k, v in parts.items()},
+                "latestAt": iso(latest) if latest is not None else None, "capped": total > COUNT_CAP}
+    except Invalid:
+        return {"state": "invalid", **empty}
+
+
+_PROFILE = re.compile(r"^[A-Za-z]:\\Users\\[^\\]+\\", re.I)
+
+
+def image_path(value) -> str | None:
+    """A program path from Sysmon, with the user folder replaced (it names the account) and control characters removed."""
+    if not isinstance(value, str):
+        return None
+    text = _PROFILE.sub(r"%USERPROFILE%\\", "".join(c for c in value if c.isprintable()).strip())
+    return text[:IMAGE_MAX] or None
+
+
+def _sysmon(raw) -> dict:
+    empty = {"processUserWritable": None, "networkUserWritable": None, "unsignedDrivers": None, "capped": False,
+             "images": [], "imagesTruncated": False}
+    if raw == {"missing": True}:
+        return {"state": "not_installed", **empty}
+    if not isinstance(raw, dict):
+        return {"state": "invalid", **empty}
+    if "error" in raw and set(raw) - {"error", "enabled"} == set():
+        return {"state": _error(raw["error"]), **empty}
+    try:
+        if set(raw) != {"enabled", "read", "process", "network", "drivers", "images"} or not isinstance(raw["enabled"], bool):
+            raise Invalid("Sysmon")
+        if raw["enabled"] is False:
+            return {"state": "disabled", **empty}  # old records may remain, but nothing new is written: not a zero
+        read = _count(raw["read"], "Sysmon events read")
+        counts = {k: _count(raw[k], f"Sysmon {k}") for k in ("process", "network", "drivers")}
+        if sum(counts.values()) > read or not isinstance(raw["images"], list) or len(raw["images"]) > MAX_IMAGES + 1:
+            raise Invalid("Sysmon counts")
+        images = []
+        for value in raw["images"]:
+            path = image_path(value)
+            if path and path not in images:
+                images.append(path)
+        if len(images) > counts["process"] + counts["network"]:
+            raise Invalid("Sysmon images")
+        return {"state": "ok", "processUserWritable": min(counts["process"], COUNT_CAP),
+                "networkUserWritable": min(counts["network"], COUNT_CAP), "unsignedDrivers": min(counts["drivers"], COUNT_CAP),
+                "capped": read > SYSMON_READ_CAP or any(v > COUNT_CAP for v in counts.values()),
+                "images": images[:MAX_IMAGES], "imagesTruncated": len(images) > MAX_IMAGES}
+    except Invalid:
+        return {"state": "invalid", **empty}
+
+
 def _base(section: dict, now: float, state: str, reason: str | None) -> dict:
     return {"schema": SCHEMA, "source": SOURCE, "observedAt": iso(now), "intervalSec": section["intervalSec"],
             "windowHours": WINDOW_HOURS, "state": state, "reason": reason, "defender": None, "products": None,
-            "firewall": None, "events": [], "counts": tally([]), "truncated": False}
+            "firewall": None, "events": [], "counts": tally([]), "threats": None, "sysmon": None, "truncated": False}
 
 
 def summarise(text: str, now: float, section: dict) -> dict:
@@ -310,7 +419,8 @@ def summarise(text: str, now: float, section: dict) -> dict:
         data = json.loads(text)
     except (TypeError, ValueError):
         raise Invalid("PowerShell did not return JSON") from None
-    known = {"defender", "defenderError", "products", "productsError", "firewall", "firewallError", "logs", "counts"}
+    known = {"defender", "defenderError", "products", "productsError", "firewall", "firewallError", "logs", "counts",
+             "threats", "threatsError", "sysmon"}
     if not isinstance(data, dict) or set(data) - known or "logs" not in data or "counts" not in data:
         raise Invalid("PowerShell returned an unexpected shape")
     rows = _events(data["logs"], data["counts"], now)
@@ -319,14 +429,20 @@ def summarise(text: str, now: float, section: dict) -> dict:
               "defender": _defender(data.get("defender"), data.get("defenderError"), now),
               "products": products,
               "firewall": _firewall(data.get("firewall"), data.get("firewallError")),
-              "events": rows, "counts": tally(rows), "truncated": cut}
-    # Product names are the only free text; they go first if the report would not fit.
+              "events": rows, "counts": tally(rows),
+              "threats": _threats(data.get("threats"), data.get("threatsError"), now),
+              "sysmon": _sysmon(data.get("sysmon")), "truncated": cut}
+    # Product names go first if the report would not fit, then Sysmon's program paths (their counts stay).
     while len(json.dumps(report, separators=(",", ":"))) > MAX_REPORT_BYTES:
-        products = report["products"]
-        if not products["antivirus"] and not products["firewall"]:
+        products, sysmon = report["products"], report["sysmon"]
+        if products["antivirus"] or products["firewall"]:
+            products["firewall" if products["firewall"] else "antivirus"].pop()
+            report["truncated"] = True
+        elif sysmon["images"]:
+            sysmon["images"].pop()
+            sysmon["imagesTruncated"] = True
+        else:
             raise Invalid("the report is too large")
-        products["firewall" if products["firewall"] else "antivirus"].pop()
-        report["truncated"] = True
     return report
 
 

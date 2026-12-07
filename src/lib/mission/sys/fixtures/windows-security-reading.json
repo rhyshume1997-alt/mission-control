@@ -1,8 +1,8 @@
 {
-  "_comment": "FIXTURE, NOT LIVE DATA. The report collectors/windows_security.py builds from the shape recorded on the desktop on 7 Dec 2026 (collectors/test_windows_security.py LIVE_SHAPE), at a fixed clock. Both ends test against it.",
+  "_comment": "FIXTURE, NOT LIVE DATA. The report collectors/windows_security.py builds (schema 2) from the shape recorded on the desktop on 7 Dec 2026 (collectors/test_windows_security.py LIVE_SHAPE), at a fixed clock. Both ends test against it.",
   "receivedAt": "2026-12-07T08:00:05Z",
   "report": {
-    "schema": 1,
+    "schema": 2,
     "source": "windows-security",
     "observedAt": "2026-12-07T08:00:00Z",
     "intervalSec": 300,
@@ -157,6 +157,24 @@
       "needsAdmin": 6,
       "unavailable": 0,
       "seen": 1
+    },
+    "threats": {
+      "state": "ok",
+      "total": 0,
+      "recent": 0,
+      "unresolved": 0,
+      "failed": 0,
+      "latestAt": null,
+      "capped": false
+    },
+    "sysmon": {
+      "state": "not_installed",
+      "processUserWritable": null,
+      "networkUserWritable": null,
+      "unsignedDrivers": null,
+      "capped": false,
+      "images": [],
+      "imagesTruncated": false
     },
     "truncated": false
   }
