@@ -84,6 +84,7 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 | Characters on both monitors, transparent click-through windows, tray, hide shortcut | Planned | Tauri v2 and Electron to be compared on CPU and RAM. |
 | Gaming and focus modes; full-screen auto-hide | Planned | |
 | Synchronised with Mission Control | Planned | Needs a server event stream; the office polls today. |
+| Read-only viewer-device token and `GET /api/v1/office/companion` | Implemented | Branch `claude/viewer-device-token` (migration `0027_viewer_devices.sql`). The operator creates, lists and revokes tokens on the Agents page ("Viewer devices"); a token reads only presence and status words and the pending-approval count, and every other route treats it as anonymous. Unit and host tests pass; not yet used by the real companion, not deployed. |
 | Measured use alongside DaVinci Resolve, Ollama and games | Planned | |
 
 ## 6. Sys, the security officer

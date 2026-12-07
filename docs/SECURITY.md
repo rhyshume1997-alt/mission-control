@@ -17,6 +17,21 @@ process-wide and per account, apply to valid attempts as well as failures,
 and reset after a 15-minute window or restart. Keep application access private
 because an allowed peer can exhaust the shared rate limit.
 
+Viewer devices (a display such as the Windows desktop companion) get a named,
+read-only token created by an operator, shown once and stored as a salted
+SHA-256 hash, compared in constant time. It is accepted only by
+`GET /api/v1/office/companion`, which returns character presence and status
+words from a fixed list and the number of pending approvals: no task titles,
+task ids, briefs, prompts, repositories, workers, costs or memory. Every other
+route answers it exactly as it answers an anonymous caller, a session cookie is
+not accepted on the companion route, and it sends no CORS headers. Creation,
+first use, failures and revocation are audited. More than 30 failed attempts in
+15 minutes pause every attempt on that route until the window ends (only the
+first five failures and one summary are written to the audit log, so it cannot
+be flooded); this also means a peer on the tailnet can hold the companion off
+for up to 15 minutes. Each device is limited to 60 requests a minute.
+Revocation takes effect on the next request.
+
 A browser can retain cached profile information after sign-out. Use separate
 OS/browser profiles and clear site data before sharing or retiring a device.
 The dashboard has a single trusted operator role and manual collector rotation.
