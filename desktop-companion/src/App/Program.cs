@@ -433,7 +433,7 @@ namespace MissionControlCompanion
                         frame = (r.W.FacingLeft ? set.WalkLeft : set.WalkRight)[f];
                     }
                     else frame = set.Still; // labelled static fallback: the still moved as it is, never bounced
-                    until = 40;
+                    until = 66; // 15 Hz position updates; walk frames last 110 to 117 ms
                 }
                 else
                 {
@@ -561,11 +561,12 @@ namespace MissionControlCompanion
         void EvaluatePause()
         {
             if (disposed) return;
-            var d = PauseRules.Decide(ReadForeground(), cfg.HeavyApps, cfg.PauseOnFullScreen, userHidden);
+            var fg = ReadForeground();
+            var d = PauseRules.Decide(fg, cfg.HeavyApps, cfg.PauseOnFullScreen, userHidden);
             if (d.Reason == pause.Reason && d.Detail == pause.Detail) return;
             bool was = pause.Paused;
             pause = d;
-            Note("Pause state: " + (d.Paused ? d.Text : "showing") + " (at " + (clock.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s)");
+            Note("Pause state: " + (d.Paused ? d.Text : "showing") + " (at " + (clock.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s; in front: " + (fg.ProcessName ?? "?") + ", class " + fg.ClassName + ", window " + fg.WindowRect + ", monitor " + fg.MonitorBounds + ", notification state " + fg.NotificationState + ")");
             if (d.Paused && !was)
             {
                 anim.Stop();

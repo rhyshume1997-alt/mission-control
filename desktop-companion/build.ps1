@@ -20,7 +20,7 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed (csc exit $LASTEXITCODE)." }
 $art = Join-Path $bin 'art'
 if (Test-Path $art) { Remove-Item -Recurse -Force $art }
 $v01 = Join-Path $repo 'public\characters\v0.1'
-$v02 = Join-Path $repo 'assets\animation-handover-v0.2\pack'
+$v02 = Join-Path $repo 'docs\art\animation-handover-v0.2\pack'
 function Copy-Art($from, $root, $relative) {
   $src = Join-Path $from $relative
   if (-not (Test-Path $src)) { throw "Missing art file: $src" }

@@ -514,7 +514,7 @@ namespace MissionControlCompanion.Tests
         static void Test_RealManifests_ArtIsUsedAsTheHandoverSays()
         {
             string v01Dir = Path.Combine(repoRoot, "public", "characters", "v0.1");
-            string v02Dir = Path.Combine(repoRoot, "assets", "animation-handover-v0.2", "pack");
+            string v02Dir = Path.Combine(repoRoot, "docs", "art", "animation-handover-v0.2", "pack");
             var arts = ManifestReader.Parse(File.ReadAllText(Path.Combine(v01Dir, "manifest.json")), File.ReadAllText(Path.Combine(v02Dir, "manifest.json")));
             Eq(8, arts.Count, "all eight characters");
             foreach (var id in new[] { "ozo", "claude" })

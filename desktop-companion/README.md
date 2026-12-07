@@ -70,9 +70,14 @@ Art, from the committed files only (copied into `bin\art` by `build.ps1`):
 
 | Character | Source | Movement |
 |---|---|---|
-| Claude, Ozo | Animation handover v0.2 (`assets/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE` (screen right) and `walk_SW` (screen left, the pack's mirrored clip), `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
+| Claude, Ozo | Animation handover v0.2 (`docs/art/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE` (screen right) and `walk_SW` (screen left, the pack's mirrored clip), `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
 | Sys | Character pack v0.1 (`public/characters/v0.1/sys/`, provisional) | Walks with his v0.1 walk frames, mirrored by the companion for walking left; stands on his still, facing the way he last walked |
 | ChatGPT, Gemini, Grok, Qwen, Meta | v0.2 `idle_front` (the legacy v0.1 idle loops) | **No walk frames: they idle in place.** The panel says so. `stillsMayGlide: true` lets them move as an unchanged still, which the office allows; it is off by default and never a bounce or tilt |
+
+`build.ps1` copies only the files the companion uses (manifests, stills, and the `idle_front`, `walk_SE`, `walk_SW`,
+`stand_SE` and `stand_SW` strips) from those committed folders into `bin\art\v0.1` and `bin\art\v0.2`. The web app's
+own runtime copy of the v0.2 atlases is planned under `public/characters/v0.2/` on the office branch; once that is
+merged, `build.ps1` can read from there instead (the strip and manifest layout must match).
 
 Not used on the desktop: the v0.2 `sit`, `seated`, `type` and `standup` clips face a desk (NE/NW) and there is no desk
 on a taskbar; working is shown by the badge instead.
@@ -154,7 +159,7 @@ Once that exists: create a viewer token in Mission Control, then tray → Connec
   Interact mode removes only `WS_EX_TRANSPARENT`; fully transparent pixels still pass clicks through. Only changed
   rectangles are repainted and sent to the compositor. Frames are scaled once per size, so drawing never rescales.
 - **Timing**: one timer whose interval is the time to the next frame change (each frame's own duration from the
-  manifests), 40 ms steps while someone walks, up to 1 s when nothing changes. Idle loops share one clock so most frame
+  manifests), 66 ms steps (15 Hz) while someone walks, up to 1 s when nothing changes. Idle loops share one clock so most frame
   changes land together.
 - **DPI**: the process is per-monitor DPI aware (v2); monitor rectangles are physical pixels and each monitor's scale
   comes from `GetDpiForMonitor`.
@@ -166,6 +171,27 @@ Once that exists: create a viewer token in Mission Control, then tray → Connec
 
 Test-only switches: `--demo` (ignore any token), `--exit-after <s>`, `--hide-after <s>`, `--report <file>` (writes
 monitors, strips, art, pause decisions, CPU and memory), `--config <file>`, `--art <folder>`.
+
+## What has been checked (7 December 2026)
+
+On the development desktop: Windows 11 Home 10.0.26300, .NET Framework 4.8 (`csc` 4.8.x, C# 5), two 3840 × 2160
+monitors at 150% scaling (the second to the left of the primary), taskbar at the bottom.
+
+| Check | Result |
+|---|---|
+| `test.ps1` | 32 tests, 20,313 assertions, 0 failed |
+| `build.ps1` | Builds with no warnings; 9.3 MB of art copied |
+| Start, demo mode, 95 s (`--demo --hide-after 70 --exit-after 95`, `pauseOnFullScreen: false`) | Both monitors found with the right scale; one strip window per monitor at the bottom of each work area (3840 × 177 at y = 1911, physical pixels); extended style `0x080900A8` (layered, transparent, tool window, topmost, no-activate); all eight art sets loaded; hotkey registered; foreground hook installed; quit by itself with exit code 0 and no process left |
+| CPU while showing (7 characters, Claude and Sys strolling) | 0.58% of one core over 70 s (process CPU time, measured inside and outside the process) |
+| CPU while hidden | 0 ms over 25 s |
+| Memory | 66 MB working set, 50 MB private |
+| Pausing behind a full-screen app | Seen for real: with the Claude desktop app covering a whole monitor (Windows reported "busy", state 2), the companion paused after 2 s |
+| Visual check | A one-off capture of the primary strip showed the characters drawn with transparency over the app behind, feet on the work area's edge, and the "Demo — not connected" label (capture deleted afterwards) |
+
+Not run yet: live mode (no server endpoint exists), interact mode and the panel by hand, the tray menu by hand,
+monitors being added or removed while running, DPI changes while running, a heavy app such as DaVinci Resolve in
+front (the rule is unit-tested only), and anything on a machine other than this one. The CPU figures do not include the
+Desktop Window Manager's own work in composing the windows.
 
 ## Known limits
 
