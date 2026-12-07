@@ -20,6 +20,7 @@ import { loadConfig, type HostConfig } from "./config.ts";
 import { openDatabase, restoreData, writeBackupFile } from "./db.ts";
 import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
+import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -355,6 +356,7 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         ozo: ctx.ozo.snapshot(),
         workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
         ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
+        monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
@@ -713,12 +715,12 @@ async function revokeCollector(ctx: Ctx, request: Request): Promise<Response> {
   return json({ ok: true });
 }
 
-type Collector = { id: string; revoked_at: number | null; last_heartbeat_at: number | null };
+type Collector = { id: string; platform: string; revoked_at: number | null; last_heartbeat_at: number | null };
 
 function collectorFromBearer(ctx: Ctx, request: Request): Collector | undefined {
   const token = bearer(request);
   if (!token) return undefined;
-  return ctx.db.prepare("select id, revoked_at, last_heartbeat_at from collectors where token_hash = ?")
+  return ctx.db.prepare("select id, platform, revoked_at, last_heartbeat_at from collectors where token_hash = ?")
     .get(hashToken(token)) as Collector | undefined;
 }
 
@@ -802,9 +804,18 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ? ingestHardware(ctx.db, ctx.config.dataDir, collector.id, body.hardware, measured, now, ctx.config.hardwareLimits)
       : { stored: false, error: "hardware_time" };
   }
+  // Sys's monitoring (Uptime Kuma) is optional too, with its own savepoint: a refused or failed report never
+  // reaches the rows above. Only an Ubuntu collector reports it, and never from a preview or a simulation.
+  let monitoring: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "monitoring")) {
+    monitoring = collector.platform === "ubuntu" && !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestMonitoring(ctx.db, collector.id, body.monitoring, now)
+      : { stored: false, error: "not_accepted" };
+  }
   return json({
     ok: true,
     stored: Boolean(normalized),
+    ...(monitoring && { monitoring }),
     ...(hardware && { hardware: hardware.duplicate ? { stored: false, duplicate: true } : hardware.error ? { stored: false, error: hardware.error } : { stored: true } }),
     ...(normalized && { errors: normalized.errors }),
   });

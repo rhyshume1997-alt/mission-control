@@ -100,3 +100,18 @@ it("Sys is never shown working or available until a verified monitoring source e
   assert.equal(s.sys.taskId, null);
   assert.match(s.sys.reason, /No verified monitoring source/);
 });
+
+it("Sys follows the host's monitoring view: at his desk only while the reading is current, asleep when it is not", () => {
+  const counts = { online: 2, offline: 1, pending: 0, maintenance: 0, stale: 0, unknown: 0, unmonitored: 0 };
+  const current = { source: "uptime-kuma" as const, status: "current" as const, presence: "available" as const, reason: "Watching 3 services: 2 online, 1 offline.", statusPage: "homelab", lastReportAt: NOW, lastSuccessfulAt: NOW, counts, monitors: [], truncated: false };
+  let s = by(snap({ monitoring: current }));
+  assert.equal(s.sys.presence, "available");
+  assert.equal(s.sys.place, "station");
+  assert.equal(s.sys.reason, "Watching 3 services: 2 online, 1 offline.");
+  s = by(snap({ monitoring: { ...current, status: "unavailable", presence: "disconnected", reason: "Monitoring unavailable: Kuma did not answer.", counts: null } }));
+  assert.equal(s.sys.presence, "disconnected");
+  assert.equal(s.sys.state, "sleep");
+  assert.equal(s.sys.place, "rest");
+  // An older host sends no monitoring field: Sys stays not connected.
+  assert.equal(by(snap({ monitoring: undefined })).sys.presence, "not_connected");
+});

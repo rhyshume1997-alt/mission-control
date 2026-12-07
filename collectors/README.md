@@ -18,6 +18,15 @@ The suite uses temporary sensor fixtures and a loopback receiver. Windows
 PowerShell and NVIDIA output, Linux procfs and thermal readings, and Docker
 CLI results are simulated.
 
+## Optional Uptime Kuma reading for Sys (Ubuntu, off by default)
+
+Off unless `collector.json` has an `uptimeKuma` section: `statusPage` (the slug, required), `staleAfterSec` (120 to
+3600, default 600) and `expect` (monitor names that should be on the page, optional). `kuma.py` reads only
+`http://127.0.0.1:3001`, a fixed address, with a 3-second timeout and a 256 KiB limit per answer, uses only Kuma's public
+status page JSON, and counts the monitors itself. The report is capped at 8 KiB (monitors are dropped from the end and
+the report says so) so the telemetry request stays under the host's limit. Whatever goes wrong, the usual telemetry is
+still posted. Details: [deploy/homelab/uptime-kuma/README.md](../deploy/homelab/uptime-kuma/README.md).
+
 ## Optional hardware collection (v0.5, uncommissioned)
 
 Hardware collection is off unless the host policy allows it **and** the local environment sets
