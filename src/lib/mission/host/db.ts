@@ -6,6 +6,7 @@ import { workerMigration } from "./worker-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
+import { sysMigration } from "./sys-store.ts";
 import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -539,6 +540,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   memorySharingMigration,
   monitoringMigration,
   windowsSecurityMigration,
+  // Sys incidents, baselines, inventory and briefings. 0025 to 0028 are taken on other branches.
+  sysMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

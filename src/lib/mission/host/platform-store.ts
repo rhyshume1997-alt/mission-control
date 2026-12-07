@@ -42,8 +42,9 @@ const eventInput = z.strictObject({
     "approval.requested",
     "approval.decided",
     "fixture.measurement",
+    "sys.incident",
   ]),
-  source: z.enum(["operator", "fixture"]),
+  source: z.enum(["operator", "fixture", "sys"]),
   severity: severitySchema,
   observedAt: z.number().int().nonnegative(),
   correlationId: identifier,
@@ -66,10 +67,12 @@ const payloads = {
     integration: identifier.optional(),
     project: identifier.optional(),
   }),
+  // Sys's incidents (high and critical only). The incident id is the subject; the message is Sys's own sentence.
+  "sys.incident": z.strictObject({ subject: identifier, message: z.string().min(1).max(240) }),
 };
 
 const notificationInput = z.strictObject({
-  source: z.enum(["operator", "fixture"]),
+  source: z.enum(["operator", "fixture", "sys"]),
   subject: identifier,
   severity: severitySchema,
   title: z.string().min(1).max(100),
@@ -202,7 +205,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
     const payload = JSON.stringify(payloads[event.type].parse(event.payload));
     if (Buffer.byteLength(payload) > limits.payloadBytes)
       throw new PlatformError(413, "payload_too_large");
-    if ((event.source === "fixture") !== (event.type === "fixture.measurement")) {
+    if ((event.source === "fixture") !== (event.type === "fixture.measurement") || (event.source === "sys") !== (event.type === "sys.incident")) {
       throw new PlatformError(400, "invalid_source");
     }
     const existing = db

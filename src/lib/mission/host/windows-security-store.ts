@@ -25,7 +25,7 @@ export function ingestWindowsSecurity(db: DatabaseSync, collectorId: string, inp
   const parsed = parseSecurityReading(input, receivedAt);
   const value: SecurityReading = parsed.ok
     ? parsed.value
-    : { observedAt: receivedAt, intervalSec: 300, windowHours: 24, state: "invalid", reason: `Mission Control refused the reading (${parsed.error})`, defender: null, products: null, firewall: null, events: [], counts: tally([]), truncated: false };
+    : { observedAt: receivedAt, intervalSec: 300, windowHours: 24, state: "invalid", reason: `Mission Control refused the reading (${parsed.error})`, defender: null, products: null, firewall: null, events: [], counts: tally([]), threats: null, sysmon: null, truncated: false };
   db.exec("savepoint windows_security");
   try {
     db.prepare("insert into windows_security_readings (collector_id, received_at, observed_at, state, payload) values (?, ?, ?, ?, ?)")

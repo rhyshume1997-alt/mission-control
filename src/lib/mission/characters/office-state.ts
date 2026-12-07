@@ -3,6 +3,7 @@ import type { CapabilityEntry, VendorId } from "../agents/capabilities.ts";
 import { characterIds, type CharacterId, type CharacterState } from "./manifest.ts";
 import type { SysMonitoringView } from "../sys/monitoring.ts";
 import type { SysWindowsSecurityView } from "../sys/windows-security.ts";
+import type { SysOfficeSignal } from "../sys/rules.ts";
 
 /**
  * The office's state machine. A pure function from the host's own records to what each character is doing. Nothing here
@@ -30,6 +31,8 @@ export type OfficeSnapshot = {
   monitoring?: SysMonitoringView | null;
   /** Sys's desktop security reading (Defender, firewall, event counts). Absent on older hosts. */
   windowsSecurity?: SysWindowsSecurityView | null;
+  /** Sys's open incidents: counts and the highest severity only, no free text. Absent on older hosts. */
+  sys?: SysOfficeSignal | null;
 };
 
 /** live: working now. available: can work, nothing running. disconnected: has a channel that is down. not_connected: no authorised channel. */

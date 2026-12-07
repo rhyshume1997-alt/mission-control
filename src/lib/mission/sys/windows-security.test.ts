@@ -101,7 +101,7 @@ it("an unavailable reading says why and carries nothing", () => {
 
 it("refuses oversize, future-dated, wrong-source and wrong-version reports", () => {
   refused({ ...fresh(), source: "uptime-kuma" }, /unknown security source/);
-  refused({ ...fresh(), schema: 2 }, /version/);
+  refused({ ...fresh(), schema: 3 }, /version/);
   refused({ ...fresh(), observedAt: "2026-12-07T09:00:00Z" }, /future/);
   refused({ ...fresh(), intervalSec: 30 }, /interval/);
   refused({ ...fresh(), windowHours: 48 }, /event window/);
@@ -119,7 +119,8 @@ it("Sys never calls the desktop secure, and lists what he could not read", () =>
   assert.ok(view.attention.some((a) => a === "Service installed: 1 in 24 h."));
   assert.ok(view.notRead.some((n) => /6 event types need administrator rights/.test(n)));
   assert.doesNotMatch(JSON.stringify(view), /\bsecure\b|healthy|all clear/i);
-  assert.match(view.reason, /^Desktop security: 3 things to look at\. 1 part not read\.$/);
+  assert.match(view.reason, /^Desktop security: 3 things to look at\. 2 parts not read\.$/);
+  assert.ok(view.notRead.includes("Sysmon is not installed, so program starts and network connections are not recorded."), "a missing source is said, not silent");
 });
 
 it("even a reading with nothing flagged says what was not read and is not a verdict", () => {
@@ -128,7 +129,7 @@ it("even a reading with nothing flagged says what was not read and is not a verd
   r.events[0].count = 0;
   const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED);
   assert.deepEqual(view.attention, []);
-  assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read. 1 part not read.");
+  assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read. 2 parts not read.");
 });
 
 // Sys's own words: the summary and the lists he builds. Product names and labels come from Windows and are quoted as read.
@@ -145,7 +146,7 @@ it("observed events are counts of what each log recorded, never confirmed threat
   for (const line of view.attention.filter((a) => SECURITY_EVENTS.some((e) => a.startsWith(`${e.label}:`))))
     assert.match(line, /^[^:]+: \d+ in 24 h\.$/, "an event line is a label and a count, nothing more");
   assert.doesNotMatch(sysWords(view), /threat|attack|compromis|infect|breach|intru|hack|confirmed/i);
-  assert.match(view.reason, /^Desktop security: \d+ things to look at\.$/);
+  assert.match(view.reason, /^Desktop security: \d+ things to look at\. 1 part not read\.$/);
 });
 
 it("an enabled product, active Defender and every firewall profile on are not presented as proof the PC is secure", () => {
@@ -154,9 +155,9 @@ it("an enabled product, active Defender and every firewall profile on are not pr
   r.events = r.events.map((e: any) => ({ ...e, state: "counted", count: 0 }));
   const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED);
   assert.deepEqual(view.attention, []);
-  assert.deepEqual(view.notRead, []);
+  assert.deepEqual(view.notRead, ["Sysmon is not installed, so program starts and network connections are not recorded."]);
   assert.deepEqual(view.reading?.products?.antivirus, ["Windows Defender", "Norton 360 for Gamers"]);
-  assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read.");
+  assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read. 1 part not read.");
   assert.doesNotMatch(sysWords(view), /\bsecure\b|\bsafe\b|\bprotected\b|healthy|all clear|no threats|clean/i);
 });
 
@@ -199,4 +200,39 @@ it("a log that is turned off is flagged, and passive mode names what else is reg
   const unread = fresh();
   unread.products = { state: "unavailable", antivirus: [], firewall: [] };
   assert.ok(sysWindowsSecurity(ok(unread), null, OBSERVED).attention.some((a) => /could not be read/.test(a)));
+});
+
+it("schema 2: Defender's detection history and Sysmon are validated, and an older schema 1 collector is still accepted", () => {
+  const v1 = fresh();
+  delete v1.threats; delete v1.sysmon; v1.schema = 1;
+  const old = ok(v1);
+  assert.equal(old.threats, null);
+  const oldView = sysWindowsSecurity(old, old, OBSERVED);
+  assert.ok(oldView.notRead.includes("Defender's detection history was not sent (an older collector)."));
+  refused({ ...v1, threats: fresh().threats }, /unexpected fields/);
+  const v2 = fresh();
+  delete v2.sysmon;
+  refused(v2, /unexpected fields/);
+
+  const hit = fresh();
+  hit.threats = { state: "ok", total: 3, recent: 2, unresolved: 1, failed: 1, latestAt: "2026-12-07T07:00:00Z", capped: false };
+  hit.sysmon = { state: "ok", processUserWritable: 4, networkUserWritable: 1, unsignedDrivers: 1, capped: false, images: ["%USERPROFILE%\\Downloads\\tool.exe"], imagesTruncated: false };
+  const view = sysWindowsSecurity(ok(hit), null, OBSERVED);
+  assert.ok(view.attention.includes("Defender has 1 detection on record that was not dealt with."));
+  assert.ok(view.attention.includes("Defender recorded 2 detections in 24 h."));
+  assert.ok(view.attention.includes("Programs started from user-writable folders: 4 in 24 h."));
+  assert.ok(view.attention.includes("Unsigned drivers loaded: 1 in 24 h."));
+
+  const bad = (mutate: (r: any) => void, why: RegExp) => { const r = fresh(); mutate(r); refused(r, why); };
+  bad((r) => { r.threats = { ...hit.threats, recent: 9 }; }, /exceed the total/);
+  bad((r) => { r.threats = { ...hit.threats, total: 0, recent: 0, unresolved: 0, failed: 0 }; }, /without a detection/);
+  bad((r) => { r.threats = { state: "needs_admin", total: 1, recent: null, unresolved: null, failed: null, latestAt: null, capped: false }; }, /not read but has values/);
+  bad((r) => { r.threats = { ...hit.threats, latestAt: "2026-12-07T09:30:00Z" }; }, /future/);
+  bad((r) => { r.sysmon = { ...hit.sysmon, images: ["C:\\Users\\someone\\AppData\\x.exe"] }; }, /names an account/);
+  bad((r) => { r.sysmon = { ...hit.sysmon, images: ["relative.exe"] }; }, /program path/);
+  bad((r) => { r.sysmon = { ...hit.sysmon, processUserWritable: 0, networkUserWritable: 0 }; }, /more Sysmon programs than events/);
+  bad((r) => { r.sysmon = { state: "not_installed", processUserWritable: 0, networkUserWritable: null, unsignedDrivers: null, capped: false, images: [], imagesTruncated: false }; }, /not read but has values/);
+  const off = fresh();
+  off.sysmon = { ...off.sysmon, state: "disabled" };
+  assert.ok(sysWindowsSecurity(ok(off), null, OBSERVED).attention.includes("Sysmon's log is turned off, so program starts are not being recorded."));
 });

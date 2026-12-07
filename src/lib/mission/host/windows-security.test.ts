@@ -14,7 +14,7 @@ const fixture = JSON.parse(readFileSync(new URL("../sys/fixtures/windows-securit
 const T0 = Date.parse(fixture.report.observedAt) + 5_000;
 const iso = (ms: number) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.000Z$/, "Z");
 const reading = (at: number) => ({ ...structuredClone(fixture.report), observedAt: iso(at) });
-const failed = (at: number, reason: string) => ({ ...reading(at), state: "unavailable", reason, defender: null, products: null, firewall: null, events: [], counts: tally([]) });
+const failed = (at: number, reason: string) => ({ ...reading(at), state: "unavailable", reason, defender: null, products: null, firewall: null, events: [], counts: tally([]), threats: null, sysmon: null });
 const legacy = { hostname: "desktop", cpu: { percent: 4, tempC: null }, memory: { usedBytes: 1, totalBytes: 2 }, errors: [] };
 
 async function setup() {

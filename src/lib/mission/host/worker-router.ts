@@ -47,7 +47,7 @@ export async function readBounded(request: Request, limit: number): Promise<unkn
   }
 }
 
-export function createWorkerRouter(store: WorkerStore) {
+export function createWorkerRouter(store: WorkerStore, hooks: { refused?: () => void } = {}) {
   async function body<T extends z.ZodType>(request: Request, schema: T): Promise<z.infer<T>> {
     const parsed = schema.safeParse(await readBounded(request, workerLimits.bodyBytes));
     if (!parsed.success) throw new WorkerError(400, "invalid_body");
@@ -61,7 +61,11 @@ export function createWorkerRouter(store: WorkerStore) {
       return json(store.enrol(input.token, input.name), 201);
     }
     const worker = store.authenticate(request.headers.get("authorization"));
-    if (!worker) return json({ error: "unauthorised" }, 401);
+    if (!worker) {
+      // Counted for Sys (a revoked or wrong worker credential still in use). The credential itself is never kept.
+      if (request.headers.get("authorization")) hooks.refused?.();
+      return json({ error: "unauthorised" }, 401);
+    }
     if (!store.allow(worker.id)) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429, headers: { "content-type": "application/json", "retry-after": "30" } });
     if (route === "heartbeat") return json(store.heartbeat(worker, await body(request, heartbeatRequest)));
     if (route === "claim") return json(store.claim(worker, await body(request, claimRequest)));

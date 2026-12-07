@@ -22,6 +22,8 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
 import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
+import { createSysStore, ingestSysSources, recordCredentialRefusal } from "./sys-store.ts";
+import { createSysRouter } from "./sys-router.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -48,7 +50,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -72,6 +74,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
   let workspace: ReturnType<typeof createWorkspace>;
+  let sysStore: ReturnType<typeof createSysStore>;
+  let sysTimer: ReturnType<typeof setInterval> | null = null;
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -138,7 +142,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     if (production && config.agentsTicker === true) agents.start();
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
     workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
-    workers = createWorkerRouter(workerStore);
+    workers = createWorkerRouter(workerStore, { refused: () => recordCredentialRefusal(db, "worker_credential_refused", config.now?.() ?? Date.now()) });
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });
@@ -181,11 +185,26 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           ]
         : [],
     });
+    // Sys: deterministic rules over what Mission Control already records. High and critical incidents also reach the
+    // notifications inbox; nothing here acts on any system.
+    sysStore = createSysStore(db, {
+      clock: config.now,
+      backupsEnabled: () => platform.enabled("backups"),
+      notify: (incident, kind) => {
+        if (incident.severity !== "high" && incident.severity !== "critical") return;
+        try {
+          platform.notifySys({ incidentId: incident.id, occurrence: incident.occurrences, severity: incident.severity === "critical" ? "critical" : "warning", title: `Sys: ${incident.title}`, message: kind === "returned" ? `Seen again. ${incident.summary}` : incident.summary, observedAt: Math.min(incident.lastSeen, Date.now()) });
+        } catch { /* a full inbox never stops Sys recording the incident */ }
+      },
+    });
+    sysTimer = setInterval(() => { try { sysStore.run(); } catch (error) { console.error(`[sys] evaluation failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
+    sysTimer.unref?.();
   } catch (error) {
+    if (sysTimer) clearInterval(sysTimer);
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, sys: createSysRouter(sysStore!) };
   return {
     get db() {
       return ctx.db;
@@ -193,7 +212,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { if (workerSweep) clearInterval(workerSweep); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
@@ -359,6 +378,17 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
         monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
         windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
+        // Stable, no free text: whether a genuine open Sys incident exists and how severe. The office keys on this.
+        sys: ctx.sysStore.office(),
+      });
+    }
+    if (path.startsWith("/api/v1/sys/")) {
+      return await ctx.sys({
+        request, path, json, read: () => readJson(request, 16 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
@@ -761,8 +791,9 @@ function hardwareAllowed(ctx: Ctx, id: string) {
 
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
   const initial = collectorFromBearer(ctx, request);
-  if (!initial) return json({ error: "unauthorized" }, 401);
-  if (initial.revoked_at != null) return json({ error: "revoked" }, 403);
+  const refused = () => { if (request.headers.get("authorization")) recordCredentialRefusal(ctx.db, "collector_credential_refused", ctx.config.now?.() ?? Date.now()); };
+  if (!initial) { refused(); return json({ error: "unauthorized" }, 401); }
+  if (initial.revoked_at != null) { refused(); return json({ error: "revoked" }, 403); }
   const body = heartbeatOnly ? null : await readJson(request);
   if (!ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
@@ -821,10 +852,18 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ? ingestWindowsSecurity(ctx.db, collector.id, body.windowsSecurity, now)
       : { stored: false, error: "not_accepted" };
   }
+  // Sys's network inventory (tailnet devices, listening ports) likewise, from either platform, never from a preview.
+  let sysSources: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "sysSources")) {
+    sysSources = !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestSysSources(ctx.db, collector.id, body.sysSources, now)
+      : { stored: false, error: "not_accepted" };
+  }
   return json({
     ok: true,
     stored: Boolean(normalized),
     ...(monitoring && { monitoring }),
+    ...(sysSources && { sysSources }),
     ...(windowsSecurity && { windowsSecurity }),
     ...(hardware && { hardware: hardware.duplicate ? { stored: false, duplicate: true } : hardware.error ? { stored: false, error: hardware.error } : { stored: true } }),
     ...(normalized && { errors: normalized.errors }),
