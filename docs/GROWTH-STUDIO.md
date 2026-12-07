@@ -121,3 +121,8 @@ curl -X POST -H "authorization: Bearer $TOKEN" -H "content-type: application/jso
 - The real-Chrome redirect test uses local servers; a real Lighthouse run through the pinned rule is recorded in the evidence file only if it was run.
 - No message is ever sent to an enquirer or client. There is no email, no n8n call out, no webhook out.
 - The enquiry inbox is read and written only by the owner (operator) and by the intake credential; viewers see nothing.
+
+## Known limits
+
+7. **Prompt injection through the research subject.** The subject is put into the brief as written. It is typed by the owner, limited to 300 characters on one line, and the output is labelled as an unchecked agent draft. Hostile web pages the agent reads are a bigger source of injection, and the same label covers them.
+8. **Agent scope.** Any active agent built from the two research templates can be chosen, not only one tied to this business, so another business's agent memory could show up in the output. Subjects may include URLs with query strings (only `user:password@` is refused), so do not paste URLs that carry private tokens.
