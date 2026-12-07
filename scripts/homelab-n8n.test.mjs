@@ -39,8 +39,10 @@ test("n8n: its own network, one port on loopback only, no Docker socket and noth
   assert.match(body, /ports:\n      - "127\.0\.0\.1:5678:5678"\n    [a-z]/, "exactly one published port, on 127.0.0.1");
   assert.doesNotMatch(body, /0\.0\.0\.0:|"5678:5678"|- "?::/);
   assert.doesNotMatch(body, /docker\.sock|privileged|cap_add|devices:/);
-  assert.match(body, /volumes:\n      - data:\/home\/node\/\.n8n\n    healthcheck/, "one named volume, no bind mount");
-  assert.doesNotMatch(body, /type: bind|- \/|- \.\//, "nothing from the host is mounted");
+  assert.match(body, /volumes:\n      - data:\/home\/node\/\.n8n\n    tmpfs:/, "one named volume, no bind mount");
+  // The only "- /" entries are the two in-memory folders (tmpfs), which come from no host path.
+  const noTmpfs = body.replace(/\n    tmpfs:\n(      - \/home\/node\/[^\n]+\n)+/, "\n");
+  assert.doesNotMatch(noTmpfs, /type: bind|- \/|- \.\//, "nothing from the host is mounted");
 });
 
 test("n8n: non-root, least privilege, bounded resources, restart and health check", () => {
@@ -90,6 +92,9 @@ test("n8n: renders as Docker Compose sees it", { skip: hasCompose ? false : "doc
     assert.equal(rendered.volumes.data.name, "n8n_n8n-data");
     assert.deepEqual(svc.volumes.map((v) => `${v.type}:${v.target}`), ["volume:/home/node/.n8n"]);
     assert.equal(svc.environment.N8N_DIAGNOSTICS_ENABLED, "false", "compose.yml's own settings win over the key file");
+    const o = "rw,noexec,nosuid,nodev,uid=10050,gid=10050,mode=0700";
+    assert.deepEqual(svc.tmpfs, [`/home/node/.cache:${o},size=128m`, `/home/node/.n8n-files:${o},size=64m`]);
+    assert.deepEqual(JSON.parse(svc.environment.NODES_EXCLUDE), ["n8n-nodes-base.executeCommand", "n8n-nodes-base.localFileTrigger"]);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -105,6 +110,7 @@ const BOTH = MC.replace(/\}\}\}$/, '},"homelab:5443":{"Handlers":{"/":{"Proxy":"
 const NO_JELLYFIN = BOTH.replace(',"homelab:8920":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8096"}}}', "");
 const POSTURE = "privileged=false drop=ALL add= opts=no-new-privileges:true";
 const NETS = "n8n_n8n|n8n_n8n ";
+const FILES_OK = '[["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger"],"true","/home/node/.n8n-files"]';
 const D = "$";
 const stubs = {
   id: String.raw`echo "$SC_UID"`,
@@ -130,6 +136,10 @@ const stubs = {
   "ps -a --filter network="*) printf '%s\n' ${D}{SC_MEMBERS:-${name}};;
   "ps -q"*) if [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
   *getuid*) echo "${D}{SC_CONTAINER_IDS:-$HOMELAB_N8N_UID:$HOMELAB_N8N_UID}";;
+  *proc/self/mounts*) u=$HOMELAB_N8N_UID; printf '%s' "${D}{SC_TMPFS_IN:-/home/node/.cache=tmpfs:$u:$u:700 /home/node/.n8n-files=tmpfs:$u:$u:700}";;
+  *NODES_EXCLUDE*) printf '%s' "$SC_FILES_IN";;
+  *HostConfig.Tmpfs*) u=$HOMELAB_N8N_UID; o="rw,noexec,nosuid,nodev,uid=$u,gid=$u,mode=0700"; echo "${D}{SC_TMPFS:-/home/node/.cache=$o,size=128m /home/node/.n8n-files=$o,size=64m }";;
+  *State.Status*) echo "${D}{SC_STATE:-running 0}";;
   *accessSync*) [ "$SC_WRITABLE" = 1 ];;
   *'"/home/node/.n8n"'*) if [ -f "$SC_DIR/up" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/up" ] && [ -n "$HOMELAB_N8N_DATA_VOLUME" ]; then echo "$HOMELAB_N8N_DATA_VOLUME"; else echo "${D}{SC_IN_USE:-n8n_n8n-data}"; fi;;
   *" logs"*) echo "(logs)";;
@@ -191,6 +201,7 @@ function runInstall(args, s = {}) {
     SC_PASSWD: s.passwd ?? "", SC_GROUP: s.group ?? "", SC_CHOWN_FAILS: s.chownFails ? "1" : "0", SC_HANDED: s.handed ?? "",
     SC_IMAGE_MISSING: s.imageMissing ? "1" : "0", SC_PULL_FAILS: s.pullFails ? "1" : "0", SC_OFF_FAILS: s.offFails ? "1" : "0",
     SC_MV_FAILS: s.mvFails ? "1" : "0", HOMELAB_N8N_UID: s.uidOverride ?? "",
+    SC_TMPFS: s.tmpfs ?? "", SC_TMPFS_IN: s.tmpfsIn ?? "", SC_FILES_IN: s.filesIn ?? FILES_OK, SC_STATE: s.containerState ?? "",
     HOMELAB_N8N_STATE_DIR: state, HOMELAB_N8N_SERVE_BACKUP_DIR: `${tmp}/backups`,
     HOMELAB_N8N_DATA_VOLUME: s.useVolume ?? "",
     HOMELAB_N8N_TAILNET_HOST: s.host === undefined ? (s.envFile ? "" : HOST) : s.host,
@@ -555,7 +566,7 @@ test("install script: --stop keeps the container, data and key, and gives the ba
   assert.match(r.calls, /docker stop n8n-n8n-1\n/);
   assert.doesNotMatch(r.calls, /down|volume rm|up -d/);
   assert.match(r.out, /container and its data volume \(n8n_n8n-data\) are kept/);
-  assert.match(r.out, /sudo MC_DATA_VOLUME=n8n_n8n-data deploy\/volume-backup\.sh ~\/n8n-backups/);
+  assert.match(r.out, /sudo MC_DATA_VOLUME=n8n_n8n-data deploy\/volume-backup\.sh \/var\/backups\/homelab-n8n\n/);
   assert.match(r.out, /Back up the key file as well/);
   assert.equal(r.key, fakeKey());
   keyHidden(r);
@@ -727,4 +738,111 @@ test("install script (review): a slow first start is asked again, and 'could not
   assert.match(r.out, /did not say whether its owner account exists/);
   assert.match(r.out, /create n8n's owner account now/);
   assert.match(r.out, /run with --serve/);
+});
+
+// Second review. n8n 3.4.5 writes its editor's pages to <home>/.cache/n8n/public at every start and stops if it
+// cannot; /home/node belongs to the image's user 1000, so n8n's own id needs that folder given to it (tmpfs). Its file
+// nodes' one folder, ~/.n8n-files, is given the same way. Both are checked as configured and as n8n sees them.
+const tmpfsEntries = [...body.matchAll(/\n      - (\/home\/node\/[^:\n]+):([^\n]+)/g)].map((m) => [m[1], m[2]]);
+const TMPFS_OPTS = "rw,noexec,nosuid,nodev,uid=${HOMELAB_N8N_UID:-10050},gid=${HOMELAB_N8N_UID:-10050},mode=0700";
+
+test("n8n (second review): in-memory .cache and .n8n-files, n8n's id's alone and inside the memory limit; file access settings written out", () => {
+  assert.deepEqual(tmpfsEntries, [
+    ["/home/node/.cache", `${TMPFS_OPTS},size=128m`],
+    ["/home/node/.n8n-files", `${TMPFS_OPTS},size=64m`],
+  ]);
+  const total = tmpfsEntries.reduce((n, [, o]) => n + Number(o.match(/size=(\d+)m$/)[1]), 0);
+  assert.match(body, /\n    mem_limit: 1g\n/);
+  assert.ok(total <= 256, `in-memory folders at most a quarter of the 1 GB limit (${total} MB)`);
+  assert.match(body, /\n      N8N_RESTRICT_FILE_ACCESS_TO: \/home\/node\/\.n8n-files\n/);
+  assert.match(body, /\n      N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: "true"\n/);
+  const exclude = body.match(/\n      NODES_EXCLUDE: '([^'\n]*)'\n/);
+  assert.ok(exclude, "NODES_EXCLUDE is set");
+  // n8n reads a value that is not a JSON list of strings as an empty list, which would load every node: so parse it.
+  assert.deepEqual(JSON.parse(exclude[1]), ["n8n-nodes-base.executeCommand", "n8n-nodes-base.localFileTrigger"]);
+  assert.ok(tmpfsEntries.some(([p]) => p === "/home/node/.n8n-files"), "the file nodes' folder is one of the in-memory ones");
+  assert.ok(!"/home/node/.n8n-files/".startsWith("/home/node/.n8n/"), "and not inside n8n's data, which n8n blocks anyway");
+});
+
+test("install script (second review): it expects exactly the in-memory folders compose.yml asks for", bashOpts, () => {
+  const def = script.split("\n").filter((l) => /^(tmpfs_opts\(\)|want_tmpfs=)/.test(l));
+  assert.equal(def.length, 2);
+  const r = spawnSync("bash", ["-c", `run_uid=10050\n${def.join("\n")}\nprintf '%s' "$want_tmpfs"`], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const fromCompose = tmpfsEntries.map(([p, o]) => `${p}=${o.replaceAll("${HOMELAB_N8N_UID:-10050}", "10050")} `).join("");
+  assert.equal(r.stdout, fromCompose);
+});
+
+test("install script (second review): the in-memory folders and file settings are checked, for the id in use", bashOpts, () => {
+  const r = runInstall([], { setup: "true" });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.calls, /docker inspect n8n-n8n-1 --format \{\{range \$p, \$o := \.HostConfig\.Tmpfs\}\}/);
+  assert.match(r.calls, /docker exec n8n-n8n-1 node -e .*\/proc\/self\/mounts/);
+  assert.match(r.calls, /docker exec n8n-n8n-1 node -e .*NODES_EXCLUDE/);
+  assert.match(r.out, /In memory \(tmpfs, n8n's user only\): \/home\/node\/\.cache 128 MB, \/home\/node\/\.n8n-files 64 MB/);
+  assert.match(r.out, /Execute Command and Local File Trigger not loaded/);
+  const other = runInstall([], { setup: "true", uidOverride: "23456" });
+  assert.equal(other.status, 0, other.out);
+  // The stand-in answers for the id the script exported, so a script still expecting 10050 would fail here.
+  const wrongId = runInstall([], { setup: "true", uidOverride: "23456", tmpfsIn: "/home/node/.cache=tmpfs:10050:10050:700 /home/node/.n8n-files=tmpfs:10050:10050:700" });
+  assert.notEqual(wrongId.status, 0);
+});
+
+test("install script (second review): in-memory folders or file settings not as configured take n8n down", bashOpts, () => {
+  const o = "rw,noexec,nosuid,nodev,uid=10050,gid=10050";
+  const okIn = "/home/node/.n8n-files=tmpfs:10050:10050:700";
+  const cases = [
+    [{ tmpfs: "none" }, /in-memory folders are not the ones in compose\.yml/],
+    [{ tmpfs: `/home/node/.cache=${o},mode=0700,size=128m ` }, /in-memory folders are not the ones in compose\.yml/],
+    [{ tmpfs: `/home/node/.cache=${o},mode=0755,size=128m /home/node/.n8n-files=${o},mode=0700,size=64m ` }, /not the ones in compose\.yml/],
+    [{ tmpfs: `/home/node/.cache=${o},mode=0700,size=900m /home/node/.n8n-files=${o},mode=0700,size=64m ` }, /not the ones in compose\.yml/],
+    [{ tmpfsIn: `/home/node/.cache=tmpfs:1000:1000:700 ${okIn}` }, /not tmpfs owned by n8n's user alone with mode 0700/],
+    [{ tmpfsIn: `/home/node/.cache=overlay:10050:10050:700 ${okIn}` }, /not tmpfs owned by n8n's user alone/],
+    [{ tmpfsIn: `/home/node/.cache=tmpfs:10050:10050:755 ${okIn}` }, /not tmpfs owned by n8n's user alone/],
+    [{ tmpfsIn: "/home/node/.cache=tmpfs:10050:10050:700" }, /not tmpfs owned by n8n's user alone/],
+    [{ filesIn: '[[],"true","/home/node/.n8n-files"]' }, /file access settings are not the ones in compose\.yml/],
+    [{ filesIn: '["unreadable","true","/home/node/.n8n-files"]' }, /file access settings are not the ones/],
+    [{ filesIn: FILES_OK.replace('"true"', '"false"') }, /file access settings are not the ones/],
+    [{ filesIn: FILES_OK.replace('"/home/node/.n8n-files"', '""') }, /file access settings are not the ones/],
+    [{ filesIn: "" }, /file access settings are not the ones in compose\.yml \(unreadable\)/],
+  ];
+  for (const [c, message] of cases) {
+    for (const s of [c, { ...c, existed: true, envFile: true, volumes: "n8n_n8n-data" }]) {
+      const r = runInstall([], s);
+      assert.notEqual(r.status, 0, JSON.stringify(s));
+      assert.match(r.out, message, JSON.stringify(s));
+      assert.match(r.out, /taking n8n down so it does not keep running like that/, JSON.stringify(s));
+      assert.ok(removed(r), `taken down after ${JSON.stringify(s)}`);
+      assert.doesNotMatch(r.calls, /down -v|volume rm/);
+      assert.equal(r.state, null, "nothing recorded");
+    }
+  }
+});
+
+test("install script (second review): a container that stopped as it started shows its state and logs, not an exposure", bashOpts, () => {
+  for (const containerState of ["exited 1", "restarting 137"]) {
+    for (const s of [{ containerState }, { containerState, existed: true, envFile: true, volumes: "n8n_n8n-data" }]) {
+      const r = runInstall([], { ...s, bindings: "" });
+      assert.notEqual(r.status, 0, JSON.stringify(s));
+      const [st, code] = containerState.split(" ");
+      assert.match(r.out, new RegExp(`n8n is not running \\(state: ${st}, exit code ${code}\\)\\. Its last log lines:\\n\\(logs\\)`));
+      assert.match(r.calls, /docker compose -f .*compose\.yml logs --tail 40/);
+      assert.match(r.out, /n8n stopped as it started, so nothing is published; the log lines above say why/);
+      assert.doesNotMatch(r.out, /no port binding|nothing stays exposed/);
+      assert.doesNotMatch(r.calls, /curl .*healthz/, "no waiting on a stopped container");
+      assert.equal(removed(r), !s.existed, "a first install cleans up; an existing one is left as it was");
+    }
+  }
+});
+
+test("README (second review): backups go to a root-owned folder outside /home; agents paused while the owner is created", () => {
+  assert.doesNotMatch(readme + script, /~\/n8n-backups/, "no backups under the owner's home");
+  assert.match(readme, /`sudo install -d -m 700 -o root -g root \/var\/backups\/homelab-n8n`/);
+  assert.match(readme, /`sudo install -m 600 -o root -g root \/etc\/homelab-n8n\/n8n\.env \/var\/backups\/homelab-n8n\/n8n-key\.env`/);
+  assert.match(readme, /`sudo MC_DATA_VOLUME=n8n_n8n-data deploy\/volume-backup\.sh \/var\/backups\/homelab-n8n`/);
+  assert.match(readme, /global stop/i);
+  assert.match(readme, /setup\s+screen\s+is\s+already\s+gone/i);
+  assert.match(readme, /treat\s+the\s+key\s+as\s+exposed/i);
+  assert.match(readme, /\/home\/node\/\.cache/);
+  assert.match(readme, /\/home\/node\/\.n8n-files/);
 });

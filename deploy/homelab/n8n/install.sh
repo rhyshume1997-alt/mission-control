@@ -61,7 +61,7 @@ if [ "$mode" = "--stop" ]; then
   if [ "$existed" -eq 0 ]; then say "n8n is not installed here; nothing to stop."; exit 0; fi
   docker stop "$name" >/dev/null
   say "n8n stopped. The container and its data volume (${in_use:-unknown}) are kept; nothing was deleted."
-  [ -z "$in_use" ] || say "To back it up now: sudo MC_DATA_VOLUME=$in_use deploy/volume-backup.sh ~/n8n-backups"
+  [ -z "$in_use" ] || say "To back it up now: sudo MC_DATA_VOLUME=$in_use deploy/volume-backup.sh /var/backups/homelab-n8n"
   say "Back up the key file as well (README.md, \"Back up\"): the data cannot be read without it."
   exit 0
 fi
@@ -242,7 +242,18 @@ exposed() { existed=0; fail "$1; taking n8n down so nothing stays exposed (the d
 unsafe() { existed=0; fail "$1; taking n8n down so it does not keep running like that (the data volume and key file are kept)."; }
 check_bindings() {
   bindings="$(docker inspect "$name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
-  [ -n "$bindings" ] || exposed "Docker reports no port binding for it"
+  if [ -z "$bindings" ]; then
+    # A container that has stopped, or is restarting after a crash, has no bindings at all: that is n8n failing to
+    # start, not an exposure. Say so.
+    state="$(docker inspect "$name" --format '{{.State.Status}} {{.State.ExitCode}}' 2>/dev/null || true)"
+    read -r status exit_code <<<"$state"
+    if [ "${status:-}" != "running" ]; then
+      say "n8n is not running (state: ${status:-unknown}, exit code ${exit_code:-unknown}). Its last log lines:"
+      "${compose[@]}" logs --tail 40 || true
+      fail "n8n stopped as it started, so nothing is published; the log lines above say why."
+    fi
+    exposed "Docker reports no port binding for it"
+  fi
   for b in $bindings; do
     [ "$b" = "$port/tcp=127.0.0.1:$port" ] || exposed "Docker publishes it beyond loopback ($b)"
   done
@@ -308,6 +319,20 @@ mount_set="$(docker inspect "$name" --format '{{range .Mounts}}{{.Type}}:{{.Dest
   || unsafe "it has mounts other than its data volume ($mount_set); nothing else may be mounted"
 mounts="$(docker inspect "$name" --format '{{range .Mounts}}{{.Source}} {{end}}')"
 [[ $mounts != *docker.sock* ]] || unsafe "the Docker socket is mounted; it must not be"
+# Its two in-memory folders (compose.yml, "tmpfs"): exactly these, as configured, and, inside the running container,
+# really tmpfs and owned by n8n's user alone. Without .cache n8n cannot start; .n8n-files is the only folder its file
+# nodes may use.
+tmpfs_opts() { printf 'rw,noexec,nosuid,nodev,uid=%s,gid=%s,mode=0700,size=%s' "$run_uid" "$run_uid" "$1"; }
+want_tmpfs="/home/node/.cache=$(tmpfs_opts 128m) /home/node/.n8n-files=$(tmpfs_opts 64m) "
+tmpfs_set="$(docker inspect "$name" --format '{{range $p, $o := .HostConfig.Tmpfs}}{{$p}}={{$o}} {{end}}')"
+[ "$tmpfs_set" = "$want_tmpfs" ] || unsafe "its in-memory folders are not the ones in compose.yml ($tmpfs_set)"
+tmpfs_in="$(docker exec "$name" node -e 'const f=require("fs"),m=f.readFileSync("/proc/self/mounts","utf8").split(/\n/).map(l=>l.split(" "));process.stdout.write(["/home/node/.cache","/home/node/.n8n-files"].map(p=>{const e=m.filter(x=>x[1]===p).pop(),s=f.statSync(p);return p+"="+(e?e[2]:"none")+":"+s.uid+":"+s.gid+":"+(s.mode&0o777).toString(8)}).join(" "))' || true)"
+[ "$tmpfs_in" = "/home/node/.cache=tmpfs:$run_uid:$run_uid:700 /home/node/.n8n-files=tmpfs:$run_uid:$run_uid:700" ] \
+  || unsafe "its in-memory folders are not tmpfs owned by n8n's user alone with mode 0700 (${tmpfs_in:-unreadable})"
+# File access and the two nodes left out, as n8n itself sees them (only these three settings are read, never the key).
+files_in="$(docker exec "$name" node -e 'const e=process.env;let x;try{x=JSON.parse(e.NODES_EXCLUDE)}catch{x="unreadable"}process.stdout.write(JSON.stringify([x,e.N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES,e.N8N_RESTRICT_FILE_ACCESS_TO]))' || true)"
+[ "$files_in" = '[["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger"],"true","/home/node/.n8n-files"]' ] \
+  || unsafe "its file access settings are not the ones in compose.yml (${files_in:-unreadable})"
 ids_in="$(docker exec "$name" node -e 'process.stdout.write(process.getuid()+":"+process.getgid())')"
 [ "$ids_in" = "$run_uid:$run_uid" ] || unsafe "it runs as $ids_in, not n8n's own user $run_uid:$run_uid"
 
@@ -327,6 +352,7 @@ say "Restarts after a reboot: yes (unless-stopped)."
 docker exec "$name" node -e 'const f=require("fs");f.accessSync("/home/node/.n8n",f.constants.W_OK)' \
   || fail "it cannot write to its data volume (/home/node/.n8n)."
 say "Docker socket: not mounted. Host folders: none. User: $ids_in (no account on this machine). Data volume $volume: writable."
+say "In memory (tmpfs, n8n's user only): /home/node/.cache 128 MB, /home/node/.n8n-files 64 MB. Files nodes: .n8n-files only; Execute Command and Local File Trigger not loaded."
 (umask 077 && mkdir -p "$state_dir" && printf '%s\n' "$volume" > "$state_dir/data-volume" \
   && printf '%s\n' "$run_uid" > "$state_dir/uid") # folder 0700, files 0600
 # Installed and verified: from here on a refusal (for example to publish) leaves the working install in place.
