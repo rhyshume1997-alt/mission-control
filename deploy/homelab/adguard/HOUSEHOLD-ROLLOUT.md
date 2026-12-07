@@ -8,10 +8,10 @@ and the reboot) and you must have said so in so many words before stage 2.
 1. **One device** (what is prepared): the test device only, over Tailscale. Exit: every checklist item passed, a week of
    normal use, the original-DNS restore rehearsed on the test device, and the Lenovo's backup restore rehearsed.
 2. **A few devices**, still over Tailscale: add each device's address to the allowlist (this needs a reviewed change:
-   today `install.sh` accepts exactly one; the ingress rules and the tailnet grant name the same few), and each is
+   today `install.sh` accepts exactly one; the tailnet grant, the evidence checks and the allowlist name the same few), and each is
    checked with the "other device" refusal test. Exit: two weeks, no device left without DNS after a Lenovo restart.
 3. **The router hands it out (DHCP DNS)**: needs the Lenovo on a fixed home address (a router reservation), AdGuard
-   published on that address too (a changed `compose.dns.yml`, ingress rules and port checks; today they refuse anything
+   published on that address too (a changed `compose.dns.yml` and changed port checks in `validate.sh`; today they refuse anything
    but loopback and the Tailscale address), the allowlist widened to the home network (still never the Docker gateway),
    and the router able to change its DNS setting at all (some ISP routers cannot).
 

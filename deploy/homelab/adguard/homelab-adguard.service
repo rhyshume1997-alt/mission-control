@@ -11,8 +11,8 @@ Requires=docker.service
 Type=oneshot
 RemainAfterExit=yes
 # Replace /opt/mission-control with the folder you cloned the repository into.
-ExecStart=/opt/mission-control/deploy/homelab/adguard/boot.sh
-ExecStop=/usr/bin/docker stop adguard-adguard-1
+ExecStart=/bin/bash /opt/mission-control/deploy/homelab/adguard/boot.sh
+ExecStop=/bin/bash /opt/mission-control/deploy/homelab/adguard/boot.sh --stop
 TimeoutStartSec=360
 TimeoutStopSec=60
 

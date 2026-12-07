@@ -6,15 +6,28 @@
 #   delta BEFORE_FILE HOSTPORT PORT PROXY
 #                              serve status --json (after) -> exit 0 only if it equals BEFORE plus exactly this one
 #                              HTTPS address and its port entry, and nothing else was added, changed or removed
-import json, sys
+import json, os, sys
+
+
+def _die(kind, value, tb):  # any surprise (an odd shape, a missing field) is "could not read", exit 2: never "nothing there"
+    print("could not read Tailscale's setup: %s" % value, file=sys.stderr)
+    sys.stderr.flush()
+    os._exit(2)
+
+
+sys.excepthook = _die
 
 
 def load(fh):
     try:
-        return json.load(fh)
+        d = json.load(fh)
     except Exception as e:  # unreadable JSON is never "nothing there"
         print("unreadable JSON: %s" % e, file=sys.stderr)
         sys.exit(2)
+    if not isinstance(d, dict):
+        print("unreadable JSON: not an object", file=sys.stderr)
+        sys.exit(2)
+    return d
 
 
 def web(d):
@@ -62,7 +75,7 @@ elif cmd == "slot":
     w, t = web(d), tcp(d)
     others = [k for k in w if k.endswith(":" + port) and k != hostport]
     if hostport in w:
-        print("ours" if exact(w[hostport], proxy) and not others else "taken")
+        print("ours" if exact(w[hostport], proxy) and not others and t.get(port) == {"HTTPS": True} else "taken")
     elif others or port in t:
         print("taken")
     else:
