@@ -1,0 +1,326 @@
+[
+ {
+  "t": 8709,
+  "label": "available",
+  "id": "ozo",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 8890,
+  "label": "available",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 9015,
+  "label": "available",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 12084,
+  "label": "ozoTask",
+  "id": "ozo",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 12084,
+  "label": "ozoTask",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 12084,
+  "label": "ozoTask",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 12145,
+  "label": "ozoTask",
+  "id": "ozo",
+  "art": "pack v0.2 sit_NW | seated-typing"
+ },
+ {
+  "t": 12670,
+  "label": "ozoTask",
+  "id": "ozo",
+  "art": "pack v0.2 type_NW | seated-typing"
+ },
+ {
+  "t": 15378,
+  "console": "Failed to load resource: the server responded with a status of 401 ()"
+ },
+ {
+  "t": 18377,
+  "label": "task-ended",
+  "id": "ozo",
+  "art": "pack v0.2 type_NW | seated-typing"
+ },
+ {
+  "t": 18377,
+  "label": "task-ended",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 18377,
+  "label": "task-ended",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 18441,
+  "label": "task-ended",
+  "id": "ozo",
+  "art": "pack v0.2 standup_NW | idle"
+ },
+ {
+  "t": 18939,
+  "label": "task-ended",
+  "id": "ozo",
+  "art": "pack v0.2 stand_NW | idle"
+ },
+ {
+  "t": 22433,
+  "label": "oneLive",
+  "id": "ozo",
+  "art": "pack v0.2 stand_NW | idle"
+ },
+ {
+  "t": 22433,
+  "label": "oneLive",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 22433,
+  "label": "oneLive",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 22490,
+  "label": "oneLive",
+  "id": "claude",
+  "art": "pack v0.2 sit_NW | seated-typing"
+ },
+ {
+  "t": 23014,
+  "label": "oneLive",
+  "id": "claude",
+  "art": "pack v0.2 type_NW | seated-typing"
+ },
+ {
+  "t": 28584,
+  "label": "approval",
+  "id": "ozo",
+  "art": "pack v0.2 stand_NW | idle"
+ },
+ {
+  "t": 28584,
+  "label": "approval",
+  "id": "claude",
+  "art": "pack v0.2 standup_NW | idle"
+ },
+ {
+  "t": 28750,
+  "label": "approval",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 28821,
+  "label": "approval",
+  "id": "claude",
+  "art": "pack v0.2 standup_NW | walking"
+ },
+ {
+  "t": 29122,
+  "label": "approval",
+  "id": "claude",
+  "art": "pack v0.2 walk_SE | walking"
+ },
+ {
+  "t": 36883,
+  "apng": "claude-walk-animated.png",
+  "frames": 20,
+  "distinctFrames": 20
+ },
+ {
+  "t": 37123,
+  "label": "approval",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | approvals"
+ },
+ {
+  "t": 39518,
+  "label": "ozoTask-2",
+  "id": "ozo",
+  "art": "pack v0.2 stand_NW | idle"
+ },
+ {
+  "t": 39518,
+  "label": "ozoTask-2",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 39518,
+  "label": "ozoTask-2",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 39621,
+  "label": "ozoTask-2",
+  "id": "ozo",
+  "art": "pack v0.2 sit_NW | seated-typing"
+ },
+ {
+  "t": 39621,
+  "label": "ozoTask-2",
+  "id": "claude",
+  "art": "pack v0.2 walk_NW | strolling"
+ },
+ {
+  "t": 40180,
+  "label": "ozoTask-2",
+  "id": "ozo",
+  "art": "pack v0.2 type_NW | seated-typing"
+ },
+ {
+  "t": 42537,
+  "label": "disconnected",
+  "id": "ozo",
+  "art": "pack v0.2 type_NW | seated-typing"
+ },
+ {
+  "t": 42537,
+  "label": "disconnected",
+  "id": "claude",
+  "art": "pack v0.2 walk_NW | strolling"
+ },
+ {
+  "t": 42537,
+  "label": "disconnected",
+  "id": "gemini",
+  "art": "v0.1 previews/gemini-idle.png | idle"
+ },
+ {
+  "t": 42620,
+  "label": "disconnected",
+  "id": "ozo",
+  "art": "pack v0.2 walk_NE | walking"
+ },
+ {
+  "t": 47369,
+  "apng": "ozo-walk-animated.png",
+  "frames": 20,
+  "distinctFrames": 20
+ },
+ {
+  "t": 47369,
+  "label": "disconnected",
+  "id": "claude",
+  "art": "pack v0.2 walk_NW | walking"
+ },
+ {
+  "t": 47369,
+  "label": "disconnected",
+  "id": "gemini",
+  "art": "v0.1 still (frames-missing) | walking"
+ },
+ {
+  "t": 47430,
+  "label": "disconnected",
+  "id": "ozo",
+  "art": "pack v0.2 walk_SE | walking"
+ },
+ {
+  "t": 47501,
+  "label": "disconnected",
+  "id": "claude",
+  "art": "v0.1 still (procedural) | sleeping"
+ },
+ {
+  "t": 47501,
+  "label": "disconnected",
+  "id": "gemini",
+  "art": "v0.1 still (procedural) | sleeping"
+ },
+ {
+  "t": 47865,
+  "label": "disconnected",
+  "id": "ozo",
+  "art": "pack v0.2 walk_SW | walking"
+ },
+ {
+  "t": 48067,
+  "label": "disconnected",
+  "id": "ozo",
+  "art": "v0.1 still (procedural) | sleeping"
+ },
+ {
+  "t": 52516,
+  "console": "Failed to load resource: the server responded with a status of 401 ()"
+ },
+ {
+  "t": 53436,
+  "label": "reduced-approval",
+  "id": "ozo",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 53513,
+  "label": "reduced-approval",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 53572,
+  "label": "reduced-approval",
+  "id": "gemini",
+  "art": "v0.1 still (still) | idle"
+ },
+ {
+  "t": 53625,
+  "label": "reduced-approval",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | approvals"
+ },
+ {
+  "t": 62507,
+  "label": "reduced-ozoTask",
+  "id": "ozo",
+  "art": "pack v0.2 stand_SE | idle"
+ },
+ {
+  "t": 62507,
+  "label": "reduced-ozoTask",
+  "id": "claude",
+  "art": "pack v0.2 stand_SE | approvals"
+ },
+ {
+  "t": 62507,
+  "label": "reduced-ozoTask",
+  "id": "gemini",
+  "art": "v0.1 still (still) | idle"
+ },
+ {
+  "t": 62572,
+  "label": "reduced-ozoTask",
+  "id": "ozo",
+  "art": "pack v0.2 seated_NW | seated-typing"
+ },
+ {
+  "t": 62626,
+  "label": "reduced-ozoTask",
+  "id": "claude",
+  "art": "pack v0.2 stand_NW | idle"
+ },
+ {
+  "t": 68306,
+  "console": "Failed to load resource: the server responded with a status of 401 ()"
+ }
+]

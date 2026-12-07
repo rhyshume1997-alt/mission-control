@@ -87,11 +87,21 @@ how, and what was checked. Added 7 December 2026. **The art is provisional**; no
   `office-iso-pack-v02-ozo-walk-2026-12-07.png` (the Ozo one from the second run, before the room shading changed).
   Animated PNG rather than GIF: it needs no encoder beyond the pipeline's own.
 
-- **Not re-captured after the seat, chair, stand-up and name tag changes (commit ef94d59): NOT RUN.** Three attempts
-  were each stopped by the 3 GB free-memory gate (free memory stayed between 1.1 and 2.4 GB for about 15 minutes), so
-  the evidence above predates them: it still shows the hidden chair, hands short of the desk, and standing up cut by
-  walking. `npx vite build` was not re-run after those changes for the same reason. The changes are covered by unit
-  tests only (`reachSeat`, `standUpHold`, the simulation's stand-up hold, tag priority and lift).
+- **Re-captured after the seat, chair, stand-up and name tag changes (ef94d59), on 7 December at 14:20 UTC**, with
+  the behaviour layer (`e0d4411`) in place: dev server (`vite dev`, sign-in off, empty temporary data directory),
+  headless Chrome 158.0.8127.108 via Playwright, 1920 × 1080 (tablet shot 1280 × 800), the Character lab's simulated
+  situations. **Fixture data only, no real records.** Seen, from the recorded timeline:
+  - Ozo, given a simulated task: `sit_NW` then `type_NW` about 0.5 s later, seated on a visible chair with his hands
+    at the desk. When the task ended: `standup_NW`, then `stand_NW` about 0.5 s later, before any walking.
+  - Claude, sent to approvals from a task: `standup_NW` for about 0.5 s, then `walk_SE`, then `stand_SE` at the
+    approvals station.
+  - Disconnected mid-task: Ozo walks at once (`walk_NE`), with no stand-up, as designed (`office-sim.ts`).
+  - The animated captures of each walk have 20 frames, all 20 different.
+  - No page errors. One HTTP 401 from the app's own requests (sign-in off), not from the pack.
+  - Evidence: `docs/evidence/living-office-fixture-2026-12-07/pack-recapture/` (Ozo working, Claude at approvals,
+    the tablet shot, close-ups of sitting, typing, standing up and walking, Ozo seated with reduced motion, the two
+    animated walks and `timeline.json`).
+  - `npx vite build`: exit 0 on 7 December at 14:19 UTC.
 
 ## Not done, or limits
 
@@ -103,4 +113,5 @@ how, and what was checked. Added 7 December 2026. **The art is provisional**; no
 - The pack's `idle_front` and the other five characters' idle atlases are copied but not used: the office keeps their
   v0.1 idle, which the pack describes as the same legacy material.
 - Mirrored clips reverse asymmetric details (the pack says so); not reviewed against the approved stills here.
-- The Windows companion was not tested (not in this branch). No benchmark was run with the pack.
+- The Windows companion was not tested (not in this branch). The pack was benchmarked with the behaviour layer:
+  `docs/RENDERER-BENCHMARK.md`, "Living office".

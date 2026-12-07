@@ -1,0 +1,54 @@
+{
+  "at": "2026-12-07T14:27:00.164Z",
+  "url": "http://127.0.0.1:5197",
+  "renderer": "dom",
+  "scenario": "parade",
+  "timeScale": 4,
+  "seconds": 30,
+  "viewport": "1920x1080",
+  "cpuThrottle": 1,
+  "warmupSeconds": 5,
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "chromium": "158.0.8127.108",
+  "fps": 59.4,
+  "frameMs": {
+    "median": 16.7,
+    "p95": 17.3,
+    "p99": 20.5,
+    "max": 20.7
+  },
+  "framesOver33ms": 0,
+  "activityFrames": {
+    "walking": 6637,
+    "sitting": 1974,
+    "waiting": 2582,
+    "idle": 1670,
+    "talking": 1401
+  },
+  "framesWithMovementPerCharacter": {
+    "ozo": 922,
+    "claude": 926,
+    "meta": 657,
+    "sys": 707,
+    "grok": 561,
+    "gemini": 1013,
+    "chatgpt": 624,
+    "qwen": 679
+  },
+  "heapStartMB": 49.5,
+  "heapMB": 39.7,
+  "domNodes": 4922,
+  "chromeCpuPercentOfOneCore": {
+    "browser": 1,
+    "renderer": 30.9,
+    "GPU": 13.1,
+    "network.mojom.NetworkService": 0.2,
+    "storage.mojom.StorageService": 0,
+    "total": 45.2
+  },
+  "chromePrivateMB": 665,
+  "mainThreadPercent": 22.5,
+  "scriptPercent": 10.8,
+  "layoutPercent": 0.1,
+  "styleRecalcPercent": 2.1
+}

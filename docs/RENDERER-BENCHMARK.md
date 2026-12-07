@@ -177,3 +177,52 @@ the dev server (`vite dev` with `VITE_AUTH_ENABLED=false`, an empty temporary da
   the Character lab's "Mixed" simulated situation, as above. Grok sits on the sofa, dimmed; ChatGPT stands at the
   approvals counter facing it, with the badge showing 1; Sys is looking at his screens after a simulated reading. All
   furniture is placeholder art.
+
+## Living office: isometric against its fallbacks, all eight moving (7 December 2026)
+
+Branch `claude/office-isometric` at `e0d4411` (the behaviour layer: navigation with reservation, simulated idle life,
+reactions, Sys inspection). This asks what the isometric office costs against the offices it falls back to when WebGL
+is missing or PixiJS fails: the standard DOM office (the page's fallback) and the lab's Canvas 2D renderer.
+
+### Method
+
+- Dev server (`vite dev` with `VITE_AUTH_ENABLED=false VITE_GROK_EXTENSIONS=0`, an empty temporary data directory, a
+  sandbox preview session; no real data). Development mode, so React is unminified: these figures compare the three
+  with each other, not with the production figures above.
+- `node scripts/office-bench.mjs --renderer iso|canvas|dom --scenario parade --time 4 --seconds 30 --warmup 5` with
+  `BENCH_CHANNEL=chrome`: headless Chrome 158.0.8127.108, fresh profile, 1920 × 1080, no CPU throttling, WebGL on
+  `ANGLE (NVIDIA GeForce RTX 5080, Direct3D11)`. One round each, in the order isometric, Canvas 2D, DOM.
+- Scenario "parade" in the Character lab: every character is sent to a different place every few seconds (simulated
+  statuses), at 4× time, so all eight walk for most of the run, path-finding round furniture and each other.
+- Measured as above: CPU summed over every Chrome process from Chrome's own timers, as a percentage of one core;
+  private memory of those processes from Windows; JavaScript heap from the page. Raw JSON:
+  `docs/evidence/bench-life-2026-12-07/`.
+
+### Results (one 30-second round each)
+
+| Office | Frame rate | Median | p95 | p99 | Worst frame | Over 33 ms | Chrome CPU, % of one core | of which page / GPU | Page main thread | Chrome private memory | JS heap start → end |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Isometric (PixiJS) | 60.0 fps | 16.7 ms | 16.8 ms | 16.8 ms | 19.2 ms | 0 | **36.3** | 21.4 / 13.8 | 15.4% | 780 MB | 55.7 → 50.5 MB |
+| Canvas 2D | 59.9 fps | 16.7 ms | 16.8 ms | 17.0 ms | 19.6 ms | 0 | 45.9 | 30.4 / 14.3 | 23.0% | 750 MB | 45.3 → 43.4 MB |
+| DOM (the fallback) | 59.4 fps | 16.7 ms | 17.3 ms | 20.5 ms | 20.7 ms | 0 | 45.2 | 30.9 / 13.1 | 22.5% | **665 MB** | 49.5 → 39.7 MB |
+
+Every character moved in every run. Frames in which each character moved, isometric run: Ozo 928, Claude 933,
+ChatGPT 631, Gemini 1,020, Qwen 684, Meta 663, Grok 570, Sys 717 (of about 1,800 frames); the other two runs were
+within 2% of these, as they share the seeded simulation. Character-frames spent walking, summed over the eight: 6,699
+(isometric), 6,699 (Canvas 2D), 6,637 (DOM).
+
+### Reading it
+
+- **Smoothness: all three hold the display's 60 Hz.** None dropped a frame over 33 ms. The isometric office had the
+  tightest frame times (p99 16.8 ms); the DOM office had the loosest tail (p99 20.5 ms). The occasional 20 ms frames the
+  isometric office showed in the production comparison above did not appear here.
+- **CPU: the isometric office used the least**, about 9 points of one core fewer than either fallback, all of it in the
+  page's own process (main thread 15.4% against 22.5 to 23%). With everyone walking, moving sprites in one WebGL canvas
+  costs less than updating eight DOM elements or redrawing a 2D canvas. One round each, so this is a direction, not a
+  settled margin; the earlier production rounds varied by 1 to 3 points.
+- **Memory: the isometric office used the most**, 115 MB more Chrome private memory than the DOM office and 30 MB more
+  than Canvas 2D (GPU textures and the PixiJS scene). JavaScript heap differed by a few megabytes and fell during each
+  run, so no growth was seen in 30 seconds.
+- The fallback costs nothing in smoothness on this machine, so falling back to the DOM office when WebGL is missing
+  loses only the isometric view. Not measured: a production build of this commit, the Samsung tablet, and runs longer
+  than 30 seconds with the behaviour layer.
