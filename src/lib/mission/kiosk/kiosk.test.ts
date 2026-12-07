@@ -9,6 +9,7 @@ import { dimState, inDimHours, wakeUntil } from "./dimming.ts";
 import { choose, nextPanel, startRotation, tick, touched, type RotationConfig } from "./rotation.ts";
 import { monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles } from "./services.ts";
 import { defaultKioskSettings, loadKioskSettings, sanitiseKioskSettings, saveKioskSettings, KIOSK_STORAGE_KEY } from "./settings.ts";
+import { activityRows, approvalSummary, completedSummary, conversationSummary, desktopSummary, lenovoSummary, missionSummary, securitySummary, type KioskSnapshot } from "./panels.ts";
 import { wakeLockSupport, wakeText } from "./wake-lock.ts";
 
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
@@ -267,4 +268,70 @@ test("wake lock support: unsupported, not secure, usable, and the words shown", 
   assert.deepEqual(wakeLockSupport({ hasApi: true, secureContext: true }), { usable: true, reason: "ok" });
   assert.match(wakeText("insecure"), /HTTPS/);
   assert.match(wakeText("unsupported"), /screen timeout/);
+});
+
+// ---- panels: counts and kinds only, nothing private, desktop-off handling ----
+const priv = ["private", "brief", "text", String(T0)].join("-");
+const ksnap = {
+  at: T0, ozo: null, localModels: [], inferenceBusy: false, capabilities: [], workers: [],
+  tasks: [{ id: "t1", agentId: "a", title: priv, kind: "k", state: "running", providerId: "p", modelId: "m", createdAt: T0, startedAt: T0, finishedAt: null }, { id: "t2", agentId: "a", title: priv, kind: "k", state: "queued", providerId: "p", modelId: "m", createdAt: T0, startedAt: null, finishedAt: null }],
+  runs: [{ id: "r1", taskId: "t0", providerId: "p", modelId: "m", locality: "local", finishedAt: T0 - 1000, outcome: "succeeded", tokens: 1, apiUsdMicro: 0 }, { id: "r2", taskId: "t0", providerId: "p", modelId: "m", locality: "cloud", finishedAt: T0 - 2 * 86_400_000, outcome: "failed", tokens: 1, apiUsdMicro: 0 }],
+  reviews: [{ id: "v", state: "in_progress" }],
+  approvals: [{ id: "a1", taskId: "t1", state: "pending", kind: "send_message" }, { id: "a2", taskId: "t1", state: "pending", kind: "Free text: " + priv }, { id: "a3", taskId: "t1", state: "granted", kind: "send_message" }, { id: "a4", taskId: "t1", state: "pending", kind: "send_message" }],
+  kiosk: { conversations: { total: 12, activeLast24h: 3 }, missions: { queued: 1, executing: 2, blocked: 0, failedLast24h: 0, completedLast24h: 4 } },
+} as unknown as KioskSnapshot;
+
+test("approvals show count and kind only; a kind that is not a plain identifier becomes 'other'", () => {
+  const a = approvalSummary(ksnap)!;
+  assert.equal(a.total, 3);
+  assert.deepEqual(a.kinds.map((k) => [k.label, k.count]), [["send message", 2], ["other", 1]]);
+  assert.equal(JSON.stringify(a).includes(priv), false);
+  assert.equal(approvalSummary(null), null);
+});
+
+test("missions, completed work and conversations are counts; no title or text appears anywhere", () => {
+  const all = JSON.stringify([missionSummary(ksnap), completedSummary(ksnap, T0), conversationSummary(ksnap), approvalSummary(ksnap), activityRows([])]);
+  assert.equal(all.includes(priv), false);
+  assert.deepEqual(missionSummary(ksnap)!.server, { queued: 1, executing: 2, blocked: 0, failedLast24h: 0, completedLast24h: 4 });
+  assert.equal(missionSummary(ksnap)!.runningTasks, 1);
+  const c = completedSummary(ksnap, T0)!;
+  assert.deepEqual([c.last24h, c.succeeded, c.local, c.cloud], [1, 1, 1, 0]);
+  assert.deepEqual(conversationSummary(ksnap), { known: true, total: 12, activeLast24h: 3 });
+  assert.deepEqual(conversationSummary({ ...ksnap, kiosk: null }), { known: false, total: null, activeLast24h: null });
+});
+
+test("security shows enumerated facts and counts, 'desktop offline' and 'not connected' otherwise", () => {
+  assert.equal(securitySummary(null, null).state, "not_connected");
+  const down = { source: "windows-security", device: "d", status: "unavailable", presence: "disconnected", reason: priv, lastReportAt: null, lastSuccessfulAt: null, reading: null, attention: [], notRead: [] } as never;
+  const s = securitySummary(down, null);
+  assert.equal(s.state, "desktop_offline");
+  assert.match(s.headline, /Desktop offline/);
+  assert.equal(JSON.stringify(s).includes(priv), false, "the reason text is not passed through");
+  const reading = { observedAt: T0, intervalSec: 60, windowHours: 24, state: "ok", reason: null, truncated: false, events: [], counts: { counted: 4, partial: 0, disabled: 0, needsAdmin: 0, unavailable: 0, seen: 4 },
+    defender: { state: "ok", antivirusEnabled: true, signaturesOutOfDate: false }, products: null, firewall: { state: "ok", profiles: [{ name: "domain", enabled: true }, { name: "private", enabled: true }, { name: "public", enabled: false }] } };
+  const up = { ...(down as object), status: "current", presence: "available", reading, attention: [priv], notRead: [] } as never;
+  const cur = securitySummary(up, null);
+  assert.equal(cur.state, "current");
+  assert.equal(JSON.stringify(cur).includes(priv), false, "attention text is counted, not shown");
+  assert.ok(cur.facts.some((f) => f.label === "Needs a look" && f.value === "1"));
+  assert.ok(cur.facts.some((f) => f.label === "Firewall profiles on" && f.value === "2 of 3"));
+});
+
+test("with the desktop off, the desktop panel says so and the Lenovo still reports", () => {
+  assert.equal(desktopSummary([], undefined).text, "Desktop not connected");
+  const seenButDown = { link: "disconnected", payload: null } as never;
+  const d = desktopSummary([], seenButDown);
+  assert.deepEqual([d.state, d.text, d.gpuPercent], ["offline", "Desktop offline", null]);
+  const lenovo = { link: "online", payload: { cpu: { percent: 12 }, memory: { usedBytes: 4e9, totalBytes: 16e9 }, storage: [{ mount: "/", usedBytes: 50, totalBytes: 100 }], network: { rxBytesPerSec: 125_000, txBytesPerSec: null }, gpu: null } } as never;
+  const l = lenovoSummary(lenovo);
+  assert.deepEqual([l.state, l.cpuPercent, l.ramUsedGb, l.diskPercent, l.rxMbps, l.txMbps], ["online", 12, 4, 50, 1, null]);
+  assert.equal(lenovoSummary(undefined).state, "never");
+  assert.equal(lenovoSummary({ link: "disconnected", payload: null } as never).text, "Lenovo not answering");
+});
+
+test("service tiles for the other homelab services have no invented links", () => {
+  const t = serviceTiles(view([mon("AdGuard Home", "online"), mon("Mission Control", "online")]), "live");
+  assert.equal(tile(t, "adguard").state, "Online");
+  assert.equal(tile(t, "umami").state, "Not on the status page");
+  assert.ok(["adguard", "umami", "searxng", "stirling-pdf"].every((id) => tile(t, id).href === null));
 });

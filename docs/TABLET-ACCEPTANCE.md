@@ -16,11 +16,18 @@ Address: `https://<your Mission Control address>/kiosk`. Use the HTTPS address, 
 
 ## 2. The panels
 
+There are six: Office, Work, Security, Monitoring, Services, Hardware. Kiosk mode shows counts, states and kinds only: no conversation, mission or task titles, no approval text, and no free text from any record.
+
 | # | You do | You should see | Result |
 |---|---|---|---|
+| 4a | After adding it to the home screen, open it from the icon and look at the status bar colour. | Sage green, fullscreen, and it starts at the kiosk page. The icon is the Ozo portrait on sage. | NOT RUN |
+| 4b | Turn Wi-Fi off, force-close the app, open it from the icon. | A calm cream "Mission Control is not reachable" page that retries every 15 seconds, not the browser error. When Wi-Fi returns it loads the kiosk by itself. | NOT RUN |
 | 5 | Tap **Office**. | The living office with the team list under it. Tap a character: their profile opens. | NOT RUN |
+| 5a | Tap **Work**. | Agent activity per character (presence and counts), pending approvals as a count with kinds such as "send message", an active-conversations count (no titles), current missions, completed work in the last 24 hours. | NOT RUN |
+| 5b | Tap **Security**. | Sys's headline ("Nothing flagged", "Something needs a look" or "Needs attention") and facts: Defender, signatures, firewall profiles, events counted, items needing a look. No sentences from the logs. With the desktop off: "Desktop offline: no current security reading". | NOT RUN |
+| 5c | Tap **Hardware**. | The Lenovo's CPU, memory and disk, the desktop's GPU, VRAM and RAM, and network status. With the Windows desktop switched off the desktop card says "Desktop offline" and nothing else breaks. | NOT RUN |
 | 6 | Tap **Monitoring**. | Sys's summary from Uptime Kuma, such as "All online" or "1 offline", then each monitor with its state. If Kuma is not connected it says so. It never says "healthy" without a current reading. | NOT RUN |
-| 7 | Tap **Services**. | Four tiles. Mission Control and Uptime Kuma show their state. Jellyfin shows its real Kuma state, or "Paused / not monitored" while it is not on the status page. n8n shows "Not installed". | NOT RUN |
+| 7 | Tap **Services**. | Eight tiles. Mission Control and Uptime Kuma show their state. AdGuard Home, Umami, SearXNG and Stirling PDF show a real Kuma state only if they are on the status page, otherwise "Not on the status page" (no link). Jellyfin shows its real Kuma state, or "Paused / not monitored" while it is not on the status page. n8n shows "Not installed". | NOT RUN |
 | 8 | Tap the Uptime Kuma tile, then go back to the kiosk. | Uptime Kuma opens in the browser (port 3443). Jellyfin (port 8920) opens the same way. n8n has no link while it is not installed. | NOT RUN |
 | 9 | Create a pending approval (or note how many are waiting). Look at **Approvals** at the top. | The number matches the Approvals page. Tapping it opens that page. | NOT RUN |
 

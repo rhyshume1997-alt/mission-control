@@ -29,7 +29,7 @@ for (const size of sizes) {
   await page.waitForSelector("[data-testid=kiosk-connection]");
   await page.waitForTimeout(1500);
   check(`${size.name}: fixture banner is shown`, (await page.locator("[role=note]").innerText()).includes("FIXTURE DATA"));
-  for (const panel of ["Office", "Monitoring", "Services"]) {
+  for (const panel of ["Office", "Work", "Security", "Monitoring", "Services", "Hardware"]) {
     await page.getByRole("tab", { name: panel }).click();
     await page.waitForTimeout(700);
     await page.screenshot({ path: join(outDir, `kiosk-${size.name}-${panel.toLowerCase()}.png`) });
@@ -85,6 +85,22 @@ for (const size of sizes) {
   await c2.close();
 }
 
+// Removing ?fixture=1 by client-side navigation drops the fixture data and resumes real polling.
+{
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
+  const page = await context.newPage();
+  await page.route("**/api/v1/office/state", (route) => route.abort());
+  await seed(page, { rotate: false, dimEnabled: false, wakeLock: false });
+  await page.goto(`${base}/kiosk?fixture=1`, { waitUntil: "networkidle" });
+  await page.waitForSelector("[role=note]");
+  check("fixture: shown with its banner and Connected", /Connected/.test(await text(page, "kiosk-connection")) && (await page.locator("[role=note]").innerText()).includes("FIXTURE DATA"));
+  await page.evaluate(() => { history.pushState({}, "", "/kiosk"); });
+  await page.waitForFunction(() => !document.querySelector("[role=note]"), null, { timeout: 8000 });
+  await waitText(page, "kiosk-connection", /Reconnecting|Connecting/, 15000);
+  check("removing ?fixture=1 by client-side navigation drops the fixture and starts real polling", !/Connected/.test(await text(page, "kiosk-connection")) && /unavailable/i.test(await text(page, "kiosk-monitoring")));
+  await context.close();
+}
+
 // Night starting while Settings is open closes Settings; Shift+Tab cannot reach covered controls.
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true });
@@ -134,8 +150,10 @@ for (const size of sizes) {
 // ---------- Part B: loss after success, recovery, sign-out, offline (script-supplied responses) ----------
 {
   let mode = "ok"; // ok | abort | 401
-  const snapshot = () => ({ at: Date.now(), ozo: null, tasks: [], runs: [], reviews: [], workers: [], capabilities: [], localModels: [], inferenceBusy: false, windowsSecurity: null,
-    approvals: [{ id: "script-1", taskId: "script-task", state: "pending" }],
+  // A private-looking marker, assembled at run time, put in every free-text field a record has. It must never reach the screen.
+  const marker = ["private", "brief", String(Date.now())].join("-");
+  const snapshot = () => ({ at: Date.now(), ozo: null, tasks: [{ id: "s-t1", agentId: "a", title: marker, kind: "k", state: "running", providerId: "worker-claude_code", modelId: "m", createdAt: Date.now(), startedAt: Date.now(), finishedAt: null }], runs: [], reviews: [], workers: [], capabilities: [], localModels: [], inferenceBusy: false, windowsSecurity: null,
+    approvals: [{ id: "script-1", taskId: "script-task", state: "pending", kind: "send_message" }, { id: "script-2", taskId: "script-task", state: "pending", kind: marker }], kiosk: { conversations: { total: 9, activeLast24h: 2 }, missions: { queued: 0, executing: 1, blocked: 0, failedLast24h: 0, completedLast24h: 1 } },
     monitoring: { source: "uptime-kuma", status: "current", presence: "available", reason: "All 2 services online.", statusPage: "script-fixture", lastReportAt: Date.now(), lastSuccessfulAt: Date.now(), truncated: false,
       counts: { online: 2, offline: 0, pending: 0, maintenance: 0, stale: 0, unknown: 0, unmonitored: 0 },
       monitors: [{ id: 1, name: "Script fixture A", state: "online", lastBeatAt: Date.now(), lastOnlineAt: Date.now(), uptime24: 1 }, { id: 2, name: "Script fixture B", state: "online", lastBeatAt: Date.now(), lastOnlineAt: Date.now(), uptime24: 1 }] } });
@@ -148,6 +166,24 @@ for (const size of sizes) {
   await waitText(page, "kiosk-monitoring", /All online/);
   check("healthy: Connected, All online, approvals 1", (await text(page, "kiosk-approvals")).includes("1"));
   await page.screenshot({ path: join(outDir, "kiosk-1280x800-script-healthy.png") });
+  // Kiosk privacy: visit every panel; no title, brief or free text from any record may appear.
+  for (const panel of ["Office", "Work", "Security", "Monitoring", "Services", "Hardware"]) {
+    await page.getByRole("tab", { name: panel }).click();
+    await page.waitForTimeout(500);
+    check(`privacy: no record text on the ${panel} panel`, !(await page.locator("body").innerText()).includes(marker));
+    if (panel === "Work") {
+      const t = await page.getByTestId("kiosk-work-panel").innerText();
+      check("work panel: approvals show count and kind, conversations a count", /2\s*[\s\S]*send message/.test(t) && /other/.test(t) && /active in the last 24 hours, of 9/.test(t), t.slice(0, 300));
+      await page.screenshot({ path: join(outDir, "kiosk-1280x800-script-work.png") });
+    }
+    if (panel === "Hardware") {
+      const t = await page.getByTestId("kiosk-hardware-panel").innerText();
+      check("hardware panel: desktop-off is said plainly, not an error", /Desktop not connected|Desktop offline/.test(t) && !/error|failed|undefined|NaN/i.test(t), t.slice(0, 300));
+      await page.screenshot({ path: join(outDir, "kiosk-1280x800-script-hardware-desktop-off.png") });
+    }
+    if (panel === "Security") check("security panel: no security reading means 'not connected', not 'safe'", /not connected|Desktop offline/i.test(await page.getByTestId("kiosk-security-panel").innerText()));
+  }
+  await page.getByRole("tab", { name: "Office" }).click();
 
   // Sample continuously: Connected or a monitoring figure must never sit beside a known failure.
   const contradictions = [];

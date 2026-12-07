@@ -22,6 +22,7 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
 import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
+import { kioskCounts } from "./kiosk-counts.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -359,6 +360,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
         monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
         windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
+        // Counts for the tablet kiosk: numbers only.
+        kiosk: kioskCounts(ctx.db, (ctx.config.now ?? Date.now)()),
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {

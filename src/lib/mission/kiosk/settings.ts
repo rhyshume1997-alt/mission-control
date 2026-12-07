@@ -3,9 +3,9 @@
  * credentials. Pure apart from the optional storage passed in, so it can be tested without a browser.
  */
 
-export const PANEL_IDS = ["office", "monitoring", "services"] as const;
+export const PANEL_IDS = ["office", "work", "security", "monitoring", "services", "hardware"] as const;
 export type PanelId = (typeof PANEL_IDS)[number];
-export const PANEL_LABELS: Record<PanelId, string> = { office: "Office", monitoring: "Monitoring", services: "Services" };
+export const PANEL_LABELS: Record<PanelId, string> = { office: "Office", work: "Work", security: "Security", monitoring: "Monitoring", services: "Services", hardware: "Hardware" };
 
 export type DimLevel = "soft" | "medium" | "deep";
 export const DIM_LEVELS: DimLevel[] = ["soft", "medium", "deep"];

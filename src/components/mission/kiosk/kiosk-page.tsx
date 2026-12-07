@@ -15,6 +15,8 @@ import { PANEL_LABELS, defaultKioskSettings, loadKioskSettings, saveKioskSetting
 import type { SysMonitoringView } from "@/lib/mission/sys/monitoring";
 import type { OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import "./kiosk-flag";
+import { HardwarePanel, SecurityPanel, WorkPanel } from "./kiosk-panels";
+import type { KioskSnapshot } from "@/lib/mission/kiosk/panels";
 import { KioskSettingsPanel } from "./kiosk-settings-panel";
 import { useKioskFeed } from "./use-kiosk-feed";
 import { useWakeLock } from "./use-wake-lock";
@@ -105,6 +107,18 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
     else void document.documentElement.requestFullscreen?.().catch(() => undefined);
   };
 
+  // Installable as an app: point this page at the kiosk manifest (start at /kiosk, full screen) while it is open, and
+  // register the small service worker in a production build. The worker never touches /api/ or caches a page.
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>("link[rel=manifest]");
+    const was = link?.getAttribute("href") ?? null;
+    link?.setAttribute("href", "/kiosk.webmanifest");
+    let timer: ReturnType<typeof setInterval> | undefined;
+    if (import.meta.env.PROD && "serviceWorker" in navigator && window.isSecureContext) {
+      void navigator.serviceWorker.register("/kiosk-sw.js", { scope: "/kiosk" }).then((reg) => { timer = setInterval(() => void reg.update().catch(() => undefined), 3_600_000); }).catch(() => undefined);
+    }
+    return () => { if (timer) clearInterval(timer); if (link && was) link.setAttribute("href", was); };
+  }, []);
   const [wakingUntil, setWakingUntil] = useState(0);
   const { status: wake, retry: retryWake } = useWakeLock(loaded && settings.wakeLock);
   const now = useNow(1000);
@@ -112,7 +126,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
   const conn = connectionStatus({ online: feed.online, signedOut: feed.signedOut, failures: feed.failures, current, lastOkAt: feed.lastOkAt, nextTryAt: feed.nextTryAt, now });
 
   // Anything not current is dropped from the screen at once: no approvals count, no office activity, no monitoring figures.
-  const snapshot = current ? feed.snapshot : null;
+  const snapshot = (current ? feed.snapshot : null) as KioskSnapshot | null;
   const statuses = useMemo(
     () => (snapshot ? officeState(snapshot) : offlineStatuses(feed.lastOkAt === null ? "Waiting for Mission Control." : "Lost contact with Mission Control.")),
     [snapshot, feed.lastOkAt],
@@ -124,6 +138,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
   const headline = monitoringHeadline(view);
   const approvals = pendingApprovals(snapshot);
   const panel: PanelId = settings.panels.includes(rotation.panel) ? rotation.panel : settings.panels[0]!;
+  const names = useMemo(() => Object.fromEntries(characterIds.map((id) => [id, manifest?.characters[id]?.name ?? id])), [manifest]);
   const openStatus = open ? statuses.find((s) => s.id === open) : undefined;
   const dim = loaded ? dimState(new Date(now), settings, wakingUntil) : { dimmed: false };
   const covered = dim.dimmed || showSettings;
@@ -169,9 +184,9 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
           <span className="text-xl tabular-nums" aria-label="Time">{clock}</span>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label="Kiosk panels" className="flex flex-1 gap-2">
+          <div role="tablist" aria-label="Kiosk panels" className="flex flex-1 flex-wrap gap-2">
             {settings.panels.map((id) => (
-              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panel === id ? panelIds(id).panel : undefined} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-28 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
+              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panel === id ? panelIds(id).panel : undefined} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-24 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
             ))}
           </div>
           <button type="button" className="inline-flex h-12 items-center gap-2 rounded-xl border border-border px-4 text-base" onClick={() => setShowSettings(true)}><Settings className="size-5" /> Settings</button>
@@ -189,7 +204,10 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
             {manifest ? <Roster manifest={manifest} statuses={statuses} onOpen={setOpen} /> : null}
           </div>
         ) : null}
+        {panel === "work" ? <WorkPanel snapshot={snapshot} statuses={statuses} names={names} /> : null}
+        {panel === "security" ? <SecurityPanel snapshot={snapshot} /> : null}
         {panel === "monitoring" ? <MonitoringPanel view={view} /> : null}
+        {panel === "hardware" ? <HardwarePanel snapshot={snapshot} phase={conn.phase} monitoring={view} /> : null}
         {panel === "services" ? (servicesVisible ? <ServicesPanel tiles={tiles} /> : <p className={`${card} text-lg text-muted`} data-testid="kiosk-services-hidden">Sign in on this tablet to see the services. Their addresses are not shown until you have.</p>) : null}
       </main>
 

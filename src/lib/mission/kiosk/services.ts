@@ -4,7 +4,7 @@ import type { ConnectionPhase } from "./backoff.ts";
 /** The home lab's services as the kiosk shows them. States come only from real readings; nothing is invented. */
 export type ServiceTone = "ok" | "warn" | "bad" | "muted";
 export type ServiceTile = {
-  id: "mission-control" | "uptime-kuma" | "jellyfin" | "n8n";
+  id: "mission-control" | "uptime-kuma" | "jellyfin" | "n8n" | "adguard" | "umami" | "searxng" | "stirling-pdf";
   name: string;
   /** Where the tile opens in the browser; null when there is nothing to open. */
   href: string | null;
@@ -63,11 +63,19 @@ export function serviceTiles(view: SysMonitoringView | null | undefined, phase: 
   if (n8nMonitor) n8n = fromMonitor(n8nMonitor);
   else n8n = { state: "Not installed", tone: "muted", detail: "Not installed yet." };
 
+  // Other homelab services: a real state only if Kuma lists them. They have no address here, so no link is invented.
+  const others = ([["adguard", "AdGuard Home", /adguard/i], ["umami", "Umami", /umami/i], ["searxng", "SearXNG", /searx/i], ["stirling-pdf", "Stirling PDF", /stirling/i]] as const).map(([id, name, pattern]): ServiceTile => {
+    const m = findMonitor(view, pattern);
+    const state = m ? fromMonitor(m) : current ? { state: "Not on the status page", tone: "muted" as const, detail: "Not monitored by Uptime Kuma, so its state is not known." } : { state: "Unknown", tone: "warn" as const, detail: monitoringDown };
+    return { id, name, href: null, address: "", ...state };
+  });
+
   return [
     { id: "mission-control", name: "Mission Control", href: "/", address: "This server", ...mc },
     { id: "uptime-kuma", name: "Uptime Kuma", href: SERVICE_URLS.kuma, address: ":3443", ...kuma },
     { id: "jellyfin", name: "Jellyfin", href: SERVICE_URLS.jellyfin, address: ":8920", ...jellyfin },
     { id: "n8n", name: "n8n", href: n8nMonitor ? SERVICE_URLS.n8n : null, address: ":5443", ...n8n },
+    ...others,
   ];
 }
 
