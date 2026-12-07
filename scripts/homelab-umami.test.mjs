@@ -229,7 +229,7 @@ const breaks = [
   [{ db: { Config: { Env: ["POSTGRES_PASSWORD=x"] } } }, /POSTGRES_PASSWORD is set in its environment/],
   [{ umami: { Mounts: [{ Type: "bind", Destination: "/var/run/docker.sock", Source: "/var/run/docker.sock", RW: false }] } }, /mounts are/],
   [{ umami: { HostConfig: { Memory: 0 } } }, /limit is missing/],
-  [{ umami: { HostConfig: { LogConfig: { Type: "json-file", Config: {} } } } }, /log size/],
+  [{ umami: { HostConfig: { LogConfig: { Type: "json-file", Config: { "max-size": "" } } } } }, /log size/],
   [{ umami: { HostConfig: { RestartPolicy: { Name: "no" } } } }, /restart policy/],
   [{ umami: { HostConfig: { PidMode: "host" } } }, /host's process/],
 ];
