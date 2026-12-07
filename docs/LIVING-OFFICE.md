@@ -35,6 +35,9 @@ office, which share one simulation. Code: `src/lib/mission/characters/office-sim
 - **Turning.** The direction on screen comes from the path, measured over 0.15 tiles with hysteresis (`nextHeading`),
   and the clip for that direction plays (`walk_NE` and so on). Settled characters face what they are about: their
   desk, the approvals station, the table, a colleague they visit or work with, the cooler.
+- **Standing face to face.** A reviewer or a visitor stands two or three cells from the other character, to one side
+  on screen in the isometric view (`faceToFaceCell`), never in the next cell straight in front, where one would hide
+  the other. Tested for every review pair and for an hour of simulated visits.
 
 ## Simulated idle life
 
@@ -44,7 +47,7 @@ minutes (scaled by personality) it picks one of these, among those possible at t
 | Activity | What happens | Possible when |
 | --- | --- | --- |
 | Wander | Walks to an open spot and lingers 6 to 15 s | A spot is free |
-| Visit | Stands beside a colleague's desk, facing them, 8 to 16 s | The colleague is idle and settled at its own desk (never someone working) |
+| Visit | Stands to one side of a colleague at their desk, facing them, 8 to 16 s | The colleague is idle and settled at its own desk (never someone working) |
 | Sofa | Sits on a sofa seat for 20 to 40 s | A sofa seat is free |
 | Drink | Stands at the drinks cooler, facing it, 5 to 9 s | Nobody is at the cooler |
 | Patrol | Walks a round of five points on the open floor, pausing at each | The first point is free |
@@ -72,7 +75,7 @@ Personalities are one table, `personalities` in `office-idle.ts`:
 - **Completion.** A finished run plays `celebrate_*` once if the character has it, otherwise its v0.1 celebration.
   A one-shot already on record when the office opens is not replayed.
 - **Collaboration.** When two live statuses name each other as review partners at the table, the reviewer walks to
-  stand beside the author and they face each other; `talk_*` (reviewer) and `listen_*` (author) play when produced.
+  stand to one side of the author and they face each other; `talk_*` (reviewer) and `listen_*` (author) play when produced.
 - **Sys.** His patrol is idle life. The host's Sys signal (`sys` in the office state: open incident count, highest
   severity, whether a threat is confirmed, whether monitoring is unavailable; incidents in the open state only, no
   free text) drives his inspection: only when `openIncidents` is above zero, he goes to his desk and inspects for 10
@@ -111,6 +114,12 @@ isometric office reports that it could not start (PixiJS failed to load or initi
 the page draws the standard DOM office instead and says why. The DOM and Canvas 2D offices never fall back. Tested in
 `office-life.test.ts`.
 
+## Performance
+
+With all eight characters walking, the isometric office held 60 frames a second with no frame over 33 ms and used the
+least CPU of the three offices, but the most memory (about 115 MB more than the DOM office). Figures, method and
+limits: `docs/RENDERER-BENCHMARK.md`, "Living office".
+
 ## Limits
 
 - The drinks cooler is drawn only in the isometric office; the standard office shows characters standing by the back
@@ -118,3 +127,5 @@ the page draws the standard DOM office instead and says why. The DOM and Canvas 
 - Only Ozo and Claude have directional clips today; the others walk as their v0.1 drawing until the art pipeline adds
   theirs. No character has sofa, sleep, reaction, inspect, drink, talk or listen clips yet, so those use v0.1 or stand.
 - Dozing at a desk uses the seated drawing (`seated_*`, or the v0.1 sleep pose) until `sleep_*` clips exist.
+- On the sofa, a character without `sit_SW` and `seated_SW` (everyone today) shows its v0.1 idle picture placed on the
+  seat, which for most characters is a standing figure. It is not animated to look seated.
