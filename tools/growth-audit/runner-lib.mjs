@@ -2,14 +2,41 @@ import { lookup } from "node:dns/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { checkAuditUrl, isPrivateAddress } from "../../src/lib/mission/growth/audit-url.ts";
 
-/** Resolves the audit target and refuses anything that is not a public address. Returns the checked URL or a reason. */
+/**
+ * Resolves the audit target and refuses anything that is not a public address. Returns the checked URL, the host and the one
+ * address the browser will be allowed to use (it is pinned with hostResolverRules, so a later DNS change cannot move it).
+ */
 export async function checkTarget(rawUrl, resolve = (host) => lookup(host, { all: true })) {
   const checked = checkAuditUrl(rawUrl);
   if (!checked.ok) return { ok: false, reason: checked.reason };
   let addresses;
   try { addresses = await resolve(checked.host); } catch { return { ok: false, reason: "The site name did not resolve." }; }
   if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) return { ok: false, reason: "The site name resolves to an address inside a private network." };
-  return { ok: true, url: checked.url };
+  const first = addresses.find((a) => !a.address.includes(":")) ?? addresses[0];
+  return { ok: true, url: checked.url, host: checked.host, ip: first.address };
+}
+
+/** The Chrome flag that lets the browser reach exactly one name at exactly one checked address, and nothing else (IP literals included). */
+export function hostResolverRules(host, ip) {
+  if (!/^[a-z0-9.-]+$/.test(host) || isPrivateAddress(ip)) throw new Error("refused");
+  const target = ip.includes(":") ? `[${ip}]` : ip;
+  return `--host-resolver-rules=MAP ${host} ${target}, MAP * ~NOTFOUND`;
+}
+
+/**
+ * After a run: discard the result unless it ended on the address that was checked, and the name still resolves publicly now.
+ * Catches a redirect to another name or to an IP literal (private or not) and a name whose DNS changed during the run.
+ */
+export async function finalAddressOk(finalUrl, host, resolve = (h) => lookup(h, { all: true })) {
+  let u;
+  try { u = new URL(finalUrl); } catch { return { ok: false, reason: "The audit did not report where it ended." }; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return { ok: false, reason: "The audit ended on an address that is not a web page." };
+  const finalHost = u.hostname.toLowerCase().replace(/[.]$/, "");
+  if (finalHost !== host) return { ok: false, reason: `The site redirected to ${finalHost.slice(0, 80)}, which was not checked. The result was discarded. Add that address instead if it is the real site.` };
+  let addresses;
+  try { addresses = await resolve(host); } catch { return { ok: false, reason: "The site name no longer resolves, so the result was discarded." }; }
+  if (!addresses.length || addresses.some((a) => isPrivateAddress(a.address))) return { ok: false, reason: "The site name now resolves to a private address, so the result was discarded." };
+  return { ok: true };
 }
 
 function killTree(child) {

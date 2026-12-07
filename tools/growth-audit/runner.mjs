@@ -8,7 +8,7 @@
 //   node runner.mjs --once          take at most one audit, then exit (use this with heavy.sh)
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { checkTarget, runChild } from "./runner-lib.mjs";
+import { checkTarget, finalAddressOk, runChild } from "./runner-lib.mjs";
 
 const base = process.env.MC_URL || "http://127.0.0.1:8080";
 const token = (process.env.MC_GROWTH_RUNNER_TOKEN_FILE ? readFileSync(process.env.MC_GROWTH_RUNNER_TOKEN_FILE, "utf8") : process.env.MC_GROWTH_RUNNER_TOKEN || "").trim();
@@ -27,7 +27,8 @@ async function takeOne() {
   if (!job) return false;
   console.log(`audit ${job.auditId}: starting`);
   const target = await checkTarget(job.url);
-  const outcome = target.ok ? await runChild(child, [target.url], { timeoutMs: Math.max(60_000, job.deadlineMs - 60_000) }) : target;
+  const outcome = target.ok ? await runChild(child, [target.url, target.host, target.ip], { timeoutMs: Math.max(60_000, job.deadlineMs - 60_000) }) : target;
+  if (outcome.ok) { const after = await finalAddressOk(outcome.summary?.finalUrl ?? "", target.host); if (!after.ok) { outcome.ok = false; outcome.reason = after.reason; delete outcome.summary; } }
   if (outcome.ok) await api("complete", { auditId: job.auditId, summary: outcome.summary });
   else await api("fail", { auditId: job.auditId, reason: outcome.reason });
   console.log(`audit ${job.auditId}: ${outcome.ok ? "done" : "failed"}`);
