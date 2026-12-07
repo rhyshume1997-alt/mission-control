@@ -166,3 +166,9 @@ sheets and must reproduce the committed strips byte for byte.
 3. Run without `--write` and with `--check`; look at the check sheet and the report.
 4. Run with `--write`, then `npm test`, and look at it in the Character lab and `/office?renderer=iso`.
 5. Mark it provisional in `kind` until the owner has looked at it.
+
+## Characters with only a still: the rig
+
+For a character that has approved art but no drawn motion, `scripts/character-rig/` cuts the art into parts and
+animates them (pack v0.3, rigged animation, labelled as such). See [CHARACTER-RIG-PIPELINE.md](CHARACTER-RIG-PIPELINE.md).
+Drawn frames, when they exist, still come through this pipeline and replace the rigged clips.
