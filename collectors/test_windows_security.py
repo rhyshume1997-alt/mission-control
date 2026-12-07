@@ -28,13 +28,19 @@ LIVE_SHAPE = {
         {"outbound": "Allow", "name": "Domain", "inbound": "Block", "enabled": "True"},
         {"outbound": "Allow", "name": "Private", "inbound": "Block", "enabled": "True"},
         {"outbound": "Allow", "name": "Public", "inbound": "Block", "enabled": "True"}]},
-    "products": {"av": ["Windows Defender", "Norton 360 for Gamers"], "fw": ["Norton 360 for Gamers"]},
+    # productState as read live and unelevated on 7 December 2026 (Get-CimInstance root/SecurityCenter2 AntiVirusProduct):
+    # Windows Defender 393472 (0x060100), Norton 360 for Gamers 331792 (0x051010).
+    "products": {"av": ["Windows Defender", "Norton 360 for Gamers"], "avState": [393472, 331792], "fw": ["Norton 360 for Gamers"]},
     "counts": {"defender:5001": 0, "firewall:2083": 0, "defender:1116": 0, "system:104": 0, "system:7045": 1,
                "system:6008": 0, "defender:1117": 0},
     "logs": {"firewall": {"oldest": stamp(3 * DAY), "enabled": True}, "security": {"error": "needs_admin"},
              "system": {"oldest": stamp(50 * DAY), "enabled": True}, "defender": {"oldest": stamp(110 * DAY), "enabled": True}},
     "defender": {"mode": "Passive Mode", "outOfDate": False, "rtp": False, "full": None, "tamper": True, "quick": None,
                  "sig": stamp(8 * 3600), "service": True, "av": True},
+    # Added with schema 2, also read live and unelevated on the desktop on 7 December 2026: Get-MpThreatDetection was
+    # readable with no detections on record, and Sysmon is not installed.
+    "threats": {"total": 0, "recent": 0, "unresolved": 0, "failed": 0, "latest": None},
+    "sysmon": {"missing": True},
 }
 
 
@@ -63,7 +69,7 @@ class Summarise(unittest.TestCase):
         self.assertIsNone(d["lastQuickScanAt"], "no scan recorded stays null, never a made-up date")
         self.assertEqual(d["signaturesUpdatedAt"], stamp(8 * 3600))
         self.assertEqual(report["products"], {"state": "ok", "antivirus": ["Windows Defender", "Norton 360 for Gamers"],
-                                              "firewall": ["Norton 360 for Gamers"]})
+                                              "antivirusStates": [393472, 331792], "firewall": ["Norton 360 for Gamers"]})
         self.assertEqual([(p["name"], p["enabled"], p["inbound"], p["active"]) for p in report["firewall"]["profiles"]],
                          [("domain", True, "block", False), ("private", True, "block", True),
                           ("public", True, "block", True)])
@@ -72,6 +78,15 @@ class Summarise(unittest.TestCase):
         self.assertEqual(report["counts"], {"counted": 7, "partial": 0, "disabled": 0, "needsAdmin": 6, "unavailable": 0,
                                             "seen": 1})
         self.assertLessEqual(len(json.dumps(report, separators=(",", ":"))), ws.MAX_REPORT_BYTES)
+
+    def test_product_states_stay_paired_with_their_names(self):
+        products = {"av": ["Norton", "Norton", "B"], "avState": [331792, 1, 393472], "fw": []}
+        p = ws.summarise(raw(products=products), NOW, SECTION)["products"]
+        self.assertEqual((p["antivirus"], p["antivirusStates"]), (["Norton", "B"], [331792, 393472]))
+        for bad in ([1], [1, 2, "3"], [1, 2, -1], [1, 2, 0x1000000], [1, 2, True]):
+            self.assertEqual(ws.summarise(raw(products={**products, "avState": bad}), NOW, SECTION)["products"]["state"], "invalid", bad)
+        old = ws.summarise(raw(products={"av": ["A"], "fw": []}), NOW, SECTION)["products"]
+        self.assertEqual((old["state"], old["antivirusStates"]), ("ok", None), "no states read is null, never a guess")
 
     def test_matches_the_fixture_mission_control_is_tested_against(self):
         from pathlib import Path
@@ -225,15 +240,109 @@ class Observe(unittest.TestCase):
         self.assertEqual((seen["timeout"], seen["maximum"]), (12, 16 * 1024))
 
 
+class Threats(unittest.TestCase):
+    def test_the_recorded_desktop_has_no_detections_and_no_sysmon(self):
+        report = ws.summarise(raw(), NOW, SECTION)
+        self.assertEqual(report["schema"], 2)
+        self.assertEqual(report["threats"], {"state": "ok", "total": 0, "recent": 0, "unresolved": 0, "failed": 0,
+                                             "latestAt": None, "capped": False})
+        self.assertEqual(report["sysmon"]["state"], "not_installed")
+        self.assertIsNone(report["sysmon"]["processUserWritable"], "not installed is never a zero")
+
+    def test_detections_are_counted_and_checked(self):
+        report = ws.summarise(raw(threats={"total": 3, "recent": 1, "unresolved": 1, "failed": 1,
+                                           "latest": stamp(3600)}), NOW, SECTION)
+        self.assertEqual(report["threats"], {"state": "ok", "total": 3, "recent": 1, "unresolved": 1, "failed": 1,
+                                             "latestAt": stamp(3600), "capped": False})
+        capped = ws.summarise(raw(threats={"total": 1500, "recent": 0, "unresolved": 0, "failed": 0,
+                                           "latest": stamp(DAY * 9)}), NOW, SECTION)["threats"]
+        self.assertEqual((capped["total"], capped["capped"]), (1000, True))
+
+    def test_odd_threat_answers_are_invalid_or_unread(self):
+        for bad in ({"total": 1, "recent": 2, "unresolved": 0, "failed": 0, "latest": stamp(60)},
+                    {"total": 0, "recent": 0, "unresolved": 0, "failed": 0, "latest": stamp(60)},
+                    {"total": -1, "recent": 0, "unresolved": 0, "failed": 0, "latest": None},
+                    {"total": True, "recent": 0, "unresolved": 0, "failed": 0, "latest": None},
+                    {"total": 1, "recent": 0, "unresolved": 0, "failed": 0, "latest": ws.iso(NOW + 3600)},
+                    {"total": 0}):
+            self.assertEqual(ws.summarise(raw(threats=bad), NOW, SECTION)["threats"]["state"], "invalid", bad)
+        unread = ws.summarise(raw(threats=None, threatsError="needs_admin"), NOW, SECTION)["threats"]
+        self.assertEqual((unread["state"], unread["total"]), ("needs_admin", None))
+        missing = ws.summarise(raw(threats=None), NOW, SECTION)["threats"]
+        self.assertEqual(missing["state"], "invalid", "a script that wrote neither is not believed")
+
+
+class Sysmon(unittest.TestCase):
+    def reading(self, **values):
+        sysmon = {"enabled": True, "read": 12, "process": 2, "network": 3, "drivers": 1,
+                  "images": ["C:\\Users\\someone\\AppData\\Local\\Temp\\x.exe", "C:\\ProgramData\\y\\y.exe"]}
+        sysmon.update(values)
+        return ws.summarise(raw(sysmon=sysmon), NOW, SECTION)["sysmon"]
+
+    def test_counts_and_paths_without_the_account_name(self):
+        s = self.reading()
+        self.assertEqual((s["state"], s["processUserWritable"], s["networkUserWritable"], s["unsignedDrivers"]),
+                         ("ok", 2, 3, 1))
+        self.assertEqual(s["images"], ["%USERPROFILE%\\AppData\\Local\\Temp\\x.exe", "C:\\ProgramData\\y\\y.exe"])
+        self.assertNotIn("someone", json.dumps(s))
+
+    def test_states_that_are_not_readings(self):
+        self.assertEqual(ws.summarise(raw(sysmon={"error": "needs_admin"}), NOW, SECTION)["sysmon"]["state"], "needs_admin")
+        self.assertEqual(ws.summarise(raw(sysmon={"enabled": True, "error": "unavailable"}), NOW, SECTION)["sysmon"]["state"],
+                         "unavailable")
+        off = self.reading(enabled=False)
+        self.assertEqual((off["state"], off["processUserWritable"]), ("disabled", None), "a log that is off is not a zero")
+
+    def test_capped_and_truncated(self):
+        many = [f"C:\\ProgramData\\p{i}.exe" for i in range(9)]
+        s = self.reading(read=2001, process=9, network=0, drivers=0, images=many)
+        self.assertTrue(s["capped"])
+        self.assertEqual((len(s["images"]), s["imagesTruncated"]), (8, True))
+
+    def test_impossible_answers_are_invalid(self):
+        for values in ({"process": 20}, {"images": "C:\\x.exe"}, {"read": -1}, {"process": 0, "network": 0},
+                       {"extra": 1}):
+            self.assertEqual(self.reading(**values)["state"], "invalid", values)
+
+    def test_control_characters_are_removed_from_paths(self):
+        self.assertEqual(ws.image_path("C:\\ProgramData\\a\x1b[31m.exe"), "C:\\ProgramData\\a[31m.exe")
+        self.assertIsNone(ws.image_path(5))
+
+    def test_the_script_renders_only_the_event_id_image_and_signed(self):
+        """Review H2: no whole record is materialised (no ToXml, no Get-WinEvent with its formatted message) for Sysmon."""
+        block = ws.SCRIPT[ws.SCRIPT.index("# Sysmon, if installed"):ws.SCRIPT.index("$r.sysmon=$sm")]
+        selectors = re.findall(r'"(Event/[^"]+)"', block)
+        self.assertEqual(selectors, ["Event/System/EventID", "Event/EventData/Data[@Name='Image']", "Event/EventData/Data[@Name='Signed']"])
+        self.assertIn("GetPropertyValues($sel)", block)
+        self.assertNotIn("ToXml", ws.SCRIPT)
+        self.assertNotIn("Get-WinEvent -LogName '" + ws.SYSMON_LOG, ws.SCRIPT)
+        for member in (".Properties", ".Message", "FormatDescription", "ToXml"):
+            self.assertNotIn(member, block)
+        for field in ("CommandLine", "User", "Hashes", "DestinationIp", "ParentCommandLine"):
+            self.assertNotIn(f"'{field}'", ws.SCRIPT)
+
+    def test_user_writable_pattern(self):
+        pattern = re.compile(ws.USER_WRITABLE, re.I)
+        for path in ("C:\\Users\\a\\AppData\\Roaming\\x.exe", "c:\\users\\a\\downloads\\setup.exe",
+                     "C:\\Windows\\Temp\\t.exe", "C:\\ProgramData\\x.exe", "C:\\Users\\Public\\p.exe"):
+            self.assertTrue(pattern.search(path), path)
+        for path in ("C:\\Windows\\System32\\svchost.exe", "C:\\Program Files\\App\\app.exe"):
+            self.assertFalse(pattern.search(path), path)
+
+
 class Script(unittest.TestCase):
     def test_the_script_only_reads(self):
         cmdlets = set(re.findall(r"(?:^|[|({;=\s])([A-Z][A-Za-z]+-(?:Mp|Net|Cim|Win|Object|Json)[A-Za-z]*)", ws.SCRIPT))
-        self.assertEqual(cmdlets, {"Get-MpComputerStatus", "Get-CimInstance", "Get-NetFirewallProfile",
-                                   "Get-NetFirewallSetting", "Get-WinEvent", "Select-Object", "ForEach-Object",
-                                   "ConvertTo-Json"})
-        for word in ("Set-", "Add-", "Remove-", "New-", "Start-", "Stop-", "Enable-", "Disable-", "Invoke-", "RunAs",
+        self.assertEqual(cmdlets, {"Get-MpComputerStatus", "Get-MpThreatDetection", "Get-CimInstance",
+                                   "Get-NetFirewallProfile", "Get-NetFirewallSetting", "Get-WinEvent", "Select-Object",
+                                   "ForEach-Object", "Where-Object", "Sort-Object", "ConvertTo-Json", "New-Object"})
+        for word in ("Set-", "Add-", "Remove-", "Start-", "Stop-", "Enable-", "Disable-", "Invoke-", "RunAs",
                      "Message", "Clear-", "Update-"):
             self.assertNotIn(word, ws.SCRIPT)
+        # New-Object only builds the read-only Sysmon reader (selector, query, reader), nothing else.
+        self.assertEqual(sorted(set(re.findall(r"New-Object ([\w.]+)", ws.SCRIPT))),
+                         ["System.Diagnostics.Eventing.Reader.EventLogPropertySelector", "System.Diagnostics.Eventing.Reader.EventLogQuery",
+                          "System.Diagnostics.Eventing.Reader.EventLogReader"])
 
     def test_every_event_belongs_to_a_known_log(self):
         self.assertEqual({k for k, _, _ in ws.EVENTS}, set(ws.LOG_NAMES))

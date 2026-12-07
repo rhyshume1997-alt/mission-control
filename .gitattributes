@@ -1,2 +1,9 @@
 # Shell scripts run on Linux; keep them LF in every checkout, Windows included.
 *.sh text eol=lf
+
+# The animation pack v0.2 runtime copies are byte-for-byte copies of docs/art/animation-handover-v0.2/pack/.
+public/characters/v0.2/** -text
+
+# Rig pack v0.3 output is generated binary and JSON; keep it byte for byte so renders compare exactly.
+public/characters/v0.3/** -text
+docs/art/character-rig-v0.3/** -text

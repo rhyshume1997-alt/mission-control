@@ -26,7 +26,16 @@ async function client(host: ReturnType<typeof createMissionHost>) {
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
   const cookie = (await raw("auth/login", "POST", { "x-mc-request": "1" }, { email: "operator@localhost", password: "isolated-worker-test-pw" })).headers.get("set-cookie")!.split(";")[0]!;
   const call = (path: string, method = "GET", body?: object) => raw(path, method, { "x-mc-request": "1", cookie }, body);
-  const worker = (auth: string) => (path: string, body: object) => raw(`workers/${path}`, "POST", { authorization: auth, "content-type": "application/json" }, body);
+  // A current worker passes the start check before it reports anything for a job, so the helper does that first.
+  const started = new Set<string>();
+  const worker = (auth: string) => async (path: string, body: object) => {
+    const b = body as { leaseId?: string; leaseToken?: string };
+    if ((path === "jobs/checkpoint" || path === "jobs/complete") && b.leaseId && !started.has(b.leaseId)) {
+      started.add(b.leaseId);
+      await raw("workers/jobs/start", "POST", { authorization: auth, "content-type": "application/json" }, { leaseId: b.leaseId, leaseToken: b.leaseToken });
+    }
+    return raw(`workers/${path}`, "POST", { authorization: auth, "content-type": "application/json" }, body);
+  };
   const json = async (res: Response) => (await res.json()) as any;
   const task = async (id: string) => (await json(await call("agents/state"))).tasks.find((t: any) => t.id === id);
   return { raw, call, worker, json, task };
@@ -66,9 +75,9 @@ it("hands an owner-started task to the desktop worker through the agents queue, 
     assert.equal((await c.task(created.id)).state, "queued");
 
     // A worker that cannot run Claude Code right now gets nothing.
-    let claim = await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }));
+    let claim = await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }));
     assert.equal(claim.job, null);
-    claim = await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }));
+    claim = await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }));
     const job = claim.job;
     assert.equal(job.taskId, created.id);
     assert.equal(job.ownerInitiated, true);
@@ -93,7 +102,7 @@ it("hands an owner-started task to the desktop worker through the agents queue, 
     const requeued = await c.task(created.id);
     assert.equal(requeued.state, "queued");
     clock.t += 60_000;
-    const second = (await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
+    const second = (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
     assert.equal(second.attempt, 2);
     assert.deepEqual(second.resume, { sessionId: "session-fixture" }, "the interrupted session resumes, so progress is not lost");
     assert.equal((await w("jobs/log", { leaseId: job.leaseId, leaseToken: job.leaseToken, seq: 1, lines: ["late"] })).status, 409, "the old lease is fenced off");
@@ -133,7 +142,7 @@ it("refuses subscription tools for scheduled work, pauses claims under the globa
     // A task the scheduler created is never owner-initiated, so Claude Code refuses it outright.
     const created = await c.json(await c.call("agents/tasks", "POST", { agentId: "builder", title: "Nightly", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: "owner" } }));
     host.db.prepare("update agent_tasks set created_by = 'scheduler' where id = ?").run(created.id);
-    assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job, null);
+    assert.equal((await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job, null);
     const blocked = await c.task(created.id);
     assert.equal(blocked.state, "blocked");
     assert.match(blocked.note, /subscription tools only run tasks the owner started/);
@@ -143,7 +152,7 @@ it("refuses subscription tools for scheduled work, pauses claims under the globa
     assert.equal((await c.call("agents/stop", "PUT", { engaged: true, reason: "drill" })).status, 200);
     const beat = await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [] }));
     assert.equal(beat.pauseClaims, true);
-    assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
+    assert.equal((await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
 
     // Without MC_AGENTS_WORKER_LIVE nothing is handed out, whatever the gates say.
     host.close();
@@ -152,7 +161,7 @@ it("refuses subscription tools for scheduled work, pauses claims under the globa
     w = c.worker(auth);
     await c.call("agents/stop", "PUT", { engaged: false, reason: "drill over" });
     assert.equal((await c.json(await w("heartbeat", { resources: resources(clock.t), executors: [], running: [] }))).pauseClaims, true);
-    assert.equal((await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
+    assert.equal((await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job, null);
   } finally {
     host.close();
     rmSync(dataDir, { recursive: true, force: true });
@@ -172,7 +181,7 @@ it("reviews Claude Code's work with Codex, revises once on a major finding, then
     const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
     const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
     const both = [{ executor: "claude_code", model: null }, { executor: "codex", model: null }];
-    const claim = async () => (await c.json(await w("claim", { resources: resources(clock.t), admissible: both }))).job;
+    const claim = async () => (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: both }))).job;
     const finish = (job: any, output: string) => w("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
     const base = { agentId: "builder", title: "Contact section", input: "Add a contact section.", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { project: "rdh-site", repo: "rdh-site" } };
 
@@ -237,7 +246,7 @@ it("hands a chain to the owner when the reviewer's reply has no verdict, or a st
     const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
     const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
     const both = [{ executor: "claude_code", model: null }, { executor: "codex", model: null }];
-    const claim = async () => (await c.json(await w("claim", { resources: resources(clock.t), admissible: both }))).job;
+    const claim = async () => (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: both }))).job;
     const base = { agentId: "builder", title: "Task", input: "Do it.", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: { providerId: "worker-codex", modelId: "default" } } };
 
     await c.call("agents/tasks", "POST", base);
@@ -278,7 +287,7 @@ it("a job with no repository is framed as the owner's task, not as a code review
     const both = [{ executor: "claude_code", model: null }, { executor: "codex", model: null }];
     const base = { agentId: "reviewer", input: "FIXTURE: write a welcome email.", budgetId: "agent-reviewer", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: { providerId: "worker-codex", modelId: "default" }, maxRevisions: 0 } };
     await c.call("agents/tasks", "POST", { ...base, title: "Welcome email", params: { project: "general", profile: "read_only" } });
-    const job = (await c.json(await w("claim", { resources: resources(clock.t), admissible: both }))).job;
+    const job = (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: both }))).job;
     assert.doesNotMatch(job.prompt, /pull request/i);
     assert.match(job.prompt, /research, writing, planning or business work/);
     assert.match(job.prompt, /You cannot create, edit or delete files/);
@@ -305,7 +314,7 @@ it("serves the Digital Office a read-only view with no task input or output, and
     const outputMarker = ["private", "output", String(T0)].join("-");
     await c.call("agents/tasks", "POST", { agentId: "builder", title: "Contact section", input: `Do this: ${inputMarker}`, budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, review: { reviewer: "owner" } });
     await w("heartbeat", { resources: resources(clock.t), executors: [{ id: "claude_code", version: "test", verified: true, models: [] }], running: [] });
-    const job = (await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
+    const job = (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
 
     let office = await c.json(await c.call("office/state"));
     assert.equal(office.tasks[0].state, "running");
@@ -325,7 +334,7 @@ it("serves the Digital Office a read-only view with no task input or output, and
     // The rack lights only while a local model job really holds the shared inference lease.
     assert.equal(office.inferenceBusy, false);
     await c.call("agents/tasks", "POST", { agentId: "builder", title: "Local summary", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-ollama", modelId: "qwen2.5-coder:14b" } });
-    const local = (await c.json(await w("claim", { resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job;
+    const local = (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }))).job;
     assert.ok(local, "the local job is claimed");
     assert.equal((await c.json(await c.call("office/state"))).inferenceBusy, true, "busy while the desktop runs Qwen");
     await w("jobs/complete", { leaseId: local.leaseId, leaseToken: local.leaseToken, output: "ok", usage: { inputTokens: 10, outputTokens: 5, source: "local" }, artefacts: [] });
@@ -356,5 +365,146 @@ it("development access is refused unless the host switches it on (MC_EXEC_DEVELO
       host.close();
       rmSync(dataDir, { recursive: true, force: true });
     }
+  }
+});
+
+it("closing the gate with two claims in flight leaves the budget untouched, and a lease that runs out before launch charges nothing (RC3 review N2)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    // Two agents, one step each at a time, on one shared budget, so two claims can be in flight together.
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/agents", "POST", { id: "helper", templateId: "website-prospect-researcher", name: "Helper" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const auth = { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" };
+    const post = async (path: string, body: object) => c.raw(`workers/${path}`, "POST", auth, body);
+    const budget = async () => {
+      const b = (await c.json(await c.call("agents/state"))).budgets.find((x: any) => x.id === "agent-builder" && x.dimension === "tokens");
+      return { reserved: b.reserved, spent: b.spent };
+    };
+    const newTask = async (title: string, agentId = "builder") => (await c.json(await c.call("agents/tasks", "POST", {
+      agentId, title, input: "Write a short note.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-codex", modelId: "default" }, timeoutMs: 600_000, maxAttempts: 3, review: { reviewer: "owner" },
+    }))).id as string;
+    const claim = async () => (await c.json(await post("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "codex", model: null }] }))).job;
+
+    const a = await newTask("First");
+    const b = await newTask("Second", "helper");
+    const jobA = await claim();
+    const jobB = await claim();
+    assert.deepEqual([jobA.taskId, jobB.taskId].sort(), [a, b].sort());
+    assert.deepEqual(await budget(), { reserved: 4000, spent: 0 }, "both claims hold their reservations");
+
+    // The owner closes the execute gate while both claim replies are in transit: neither tool is launched.
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: false });
+    for (const job of [jobA, jobB]) {
+      const refused = await post("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken });
+      assert.equal(refused.status, 409);
+      assert.equal((await c.json(refused)).error, "paused");
+    }
+    assert.deepEqual(await budget(), { reserved: 0, spent: 0 }, "nothing ran, so nothing is charged and nothing stays held");
+    for (const id of [a, b]) assert.equal((await c.task(id)).state, "queued", "returned to the queue for later");
+
+    // A lease that runs out before its start check also ran nothing; one that ran and then failed is charged in full.
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    clock.t += 60_000; // past the retry delay
+    const late = await claim();
+    clock.t += 120_000;
+    await post("heartbeat", { resources: resources(clock.t), executors: [], running: [] });
+    assert.equal((await c.task(late.taskId)).state, "queued");
+    assert.deepEqual(await budget(), { reserved: 0, spent: 0 }, "an expired, never-started lease charges nothing");
+    clock.t += 60_000;
+    const ran = await claim();
+    assert.equal((await post("jobs/start", { leaseId: ran.leaseId, leaseToken: ran.leaseToken })).status, 200);
+    assert.equal((await post("jobs/fail", { leaseId: ran.leaseId, leaseToken: ran.leaseToken, reason: "the tool exited with an error", retryable: true })).status, 200);
+    assert.deepEqual(await budget(), { reserved: 0, spent: 2000 }, "a launched attempt's usage is unknown, so its reservation is counted as spent");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("repeated refusals before launch cannot drain a budget (RC3 review N2)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    const gates = (execute: boolean) => c.call("agents/gates", "PUT", { register: true, schedule: true, execute });
+    await gates(true);
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    // Room for two reservations of 2,000 tokens, not three: if a refusal were charged, the third claim would be refused.
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 5_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const auth = { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" };
+    const post = async (path: string, body: object) => c.raw(`workers/${path}`, "POST", auth, body);
+    const claim = async () => (await c.json(await post("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "codex", model: null }] }))).job;
+    const budget = async () => {
+      const b = (await c.json(await c.call("agents/state"))).budgets.find((x: any) => x.id === "agent-builder" && x.dimension === "tokens");
+      return { reserved: b.reserved, spent: b.spent };
+    };
+    const newTask = async (title: string) => (await c.json(await c.call("agents/tasks", "POST", {
+      agentId: "builder", title, input: "Write a short note.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-codex", modelId: "default" }, timeoutMs: 600_000, maxAttempts: 1, review: { reviewer: "owner" },
+    }))).id as string;
+
+    for (let round = 1; round <= 6; round++) {
+      const id = await newTask(`Refused ${round}`);
+      const job = await claim();
+      assert.equal(job?.taskId, id, `round ${round}: the budget still has room, so the claim succeeds`);
+      await gates(false);
+      assert.equal((await post("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken })).status, 409);
+      await gates(true);
+      assert.deepEqual(await budget(), { reserved: 0, spent: 0 }, `round ${round}: nothing held or charged`);
+      clock.t += 60_000;
+    }
+    const last = await newTask("Runs");
+    const job = await claim();
+    assert.equal(job?.taskId, last);
+    assert.equal((await post("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken })).status, 200, "the budget is intact for real work");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("a result that cannot be recorded fails the task instead of leaving it running with its lease completed (RC3 review of 322c8fc)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    const created = await c.json(await c.call("agents/tasks", "POST", {
+      agentId: "builder", title: "Contact section", input: "Add a contact section.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-claude_code", modelId: "default" }, params: { project: "rdh-site", repo: "rdh-site" },
+      review: { reviewer: { providerId: "worker-codex", modelId: "default" } },
+    }));
+    const job = (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
+    assert.equal(job.taskId, created.id);
+    // FIXTURE: the agent is paused while the author works, so the review step cannot be created when the result arrives.
+    host.db.prepare("update agents set status = 'paused' where id = 'builder'").run();
+    const done = await w("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output: "FIXTURE work", usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
+    assert.equal(done.status, 200);
+    const t = await c.task(created.id);
+    assert.equal(t.state, "failed", "not left running with no lease");
+    assert.match(t.note, /could not be recorded \(agent_not_active\)/);
+    const lease = host.db.prepare("select state from worker_leases where task_id = ?").get(created.id) as { state: string };
+    assert.equal(lease.state, "completed");
+    assert.equal((await c.json(await c.call("agents/state"))).runs.filter((r: any) => r.taskId === created.id).length, 0, "no half-recorded run");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
   }
 });

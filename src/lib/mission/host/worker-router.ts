@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SessionUser } from "./auth.ts";
 import { WorkerError, type WorkerStore } from "./worker-store.ts";
 import {
-  checkpointRequest, claimRequest, completeRequest, enrolRequest, failRequest, heartbeatRequest, logAppend, workerIdSchema, workerLimits,
+  checkpointRequest, claimRequest, completeRequest, enrolRequest, failRequest, heartbeatRequest, logAppend, startRequest, workerIdSchema, workerLimits,
 } from "../workers/protocol.ts";
 
 /**
@@ -20,7 +20,7 @@ export type WorkerRouteContext = {
 
 export const workerPathPrefix = "/api/v1/workers/";
 /** Paths that authenticate with a worker credential instead of a session. The main router exempts exactly these from CSRF. */
-export const workerAuthPaths = ["enrol", "heartbeat", "claim", "jobs/log", "jobs/checkpoint", "jobs/complete", "jobs/fail"].map((p) => `${workerPathPrefix}${p}`);
+export const workerAuthPaths = ["enrol", "heartbeat", "claim", "jobs/start", "jobs/log", "jobs/checkpoint", "jobs/complete", "jobs/fail"].map((p) => `${workerPathPrefix}${p}`);
 
 /** Reads at most `limit` bytes; anything larger is refused without buffering the rest. */
 export async function readBounded(request: Request, limit: number): Promise<unknown> {
@@ -47,7 +47,7 @@ export async function readBounded(request: Request, limit: number): Promise<unkn
   }
 }
 
-export function createWorkerRouter(store: WorkerStore) {
+export function createWorkerRouter(store: WorkerStore, hooks: { refused?: () => void } = {}) {
   async function body<T extends z.ZodType>(request: Request, schema: T): Promise<z.infer<T>> {
     const parsed = schema.safeParse(await readBounded(request, workerLimits.bodyBytes));
     if (!parsed.success) throw new WorkerError(400, "invalid_body");
@@ -61,10 +61,22 @@ export function createWorkerRouter(store: WorkerStore) {
       return json(store.enrol(input.token, input.name), 201);
     }
     const worker = store.authenticate(request.headers.get("authorization"));
-    if (!worker) return json({ error: "unauthorised" }, 401);
-    if (!store.allow(worker.id)) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429, headers: { "content-type": "application/json", "retry-after": "30" } });
+    if (!worker) {
+      // Counted for Sys (a revoked or wrong worker credential still in use). The credential itself is never kept.
+      if (request.headers.get("authorization")) hooks.refused?.();
+      return json({ error: "unauthorised" }, 401);
+    }
+    // Heartbeats, start checks and everything else each have their own allowance. Whatever is refused, the refusal names
+    // any of this worker's jobs that were cancelled or stopped, under a fourth allowance that no other traffic uses, so
+    // no amount of logging, heartbeats or start checks can delay a cancel.
+    const kind = route === "heartbeat" ? "heartbeat" : route === "jobs/start" ? "start" : "general";
+    if (!store.allow(worker.id, kind)) {
+      const cancel = store.allow(worker.id, "cancel") ? store.pendingCancels(worker.id) : [];
+      return new Response(JSON.stringify({ error: "rate_limited", cancel }), { status: 429, headers: { "content-type": "application/json", "retry-after": "30" } });
+    }
     if (route === "heartbeat") return json(store.heartbeat(worker, await body(request, heartbeatRequest)));
     if (route === "claim") return json(store.claim(worker, await body(request, claimRequest)));
+    if (route === "jobs/start") return json(store.start(worker, await body(request, startRequest)));
     if (route === "jobs/log") return json(store.appendLog(worker, await body(request, logAppend)));
     if (route === "jobs/checkpoint") return json(store.checkpoint(worker, await body(request, checkpointRequest)));
     if (route === "jobs/complete") return json(store.complete(worker, await body(request, completeRequest)));

@@ -1,0 +1,114 @@
+{
+  "at": "2026-12-07T18:08:42.442Z",
+  "url": "http://127.0.0.1:5197",
+  "renderer": "iso",
+  "scenario": "parade",
+  "timeScale": 4,
+  "seconds": 30,
+  "viewport": "1920x1080",
+  "cpuThrottle": 1,
+  "warmupSeconds": 15,
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "chromium": "158.0.8127.108",
+  "fps": 62,
+  "frameMs": {
+    "median": 16.6,
+    "p95": 20.6,
+    "p99": 20.7,
+    "max": 484.3
+  },
+  "framesOver33ms": 4,
+  "longFrames": [
+    [
+      10.92,
+      226.4
+    ],
+    [
+      11.51,
+      484.3
+    ],
+    [
+      15.28,
+      400.5
+    ],
+    [
+      21.72,
+      50
+    ]
+  ],
+  "activityFrames": {
+    "walking": 7162,
+    "waiting": 2652,
+    "sitting": 2030,
+    "idle": 1685,
+    "talking": 1351
+  },
+  "poseFrames": {
+    "walking": 5128,
+    "strolling": 2034,
+    "approvals": 2628,
+    "resting": 2030,
+    "idle": 1709,
+    "talking": 1351
+  },
+  "framesWithMovementPerCharacter": {
+    "ozo": 1004,
+    "claude": 988,
+    "chatgpt": 731,
+    "gemini": 1070,
+    "qwen": 725,
+    "meta": 710,
+    "grok": 602,
+    "sys": 750
+  },
+  "artFramesPerCharacter": {
+    "ozo": {
+      "pack v0.2": 1810,
+      "v0.1": 50
+    },
+    "claude": {
+      "pack v0.2": 1464,
+      "v0.1": 396
+    },
+    "chatgpt": {
+      "pack v0.3": 1504,
+      "v0.1": 356
+    },
+    "gemini": {
+      "pack v0.3": 1592,
+      "v0.1": 268
+    },
+    "qwen": {
+      "pack v0.3": 1625,
+      "v0.1": 235
+    },
+    "meta": {
+      "pack v0.3": 1654,
+      "v0.1": 206
+    },
+    "grok": {
+      "pack v0.3": 1631,
+      "v0.1": 229
+    },
+    "sys": {
+      "pack v0.3": 1570,
+      "v0.1": 290
+    }
+  },
+  "heapStartMB": 65,
+  "heapMB": 59.1,
+  "domNodes": 5457,
+  "chromeCpuPercentOfOneCore": {
+    "browser": 1.1,
+    "renderer": 23,
+    "GPU": 14.5,
+    "network.mojom.NetworkService": 0.1,
+    "storage.mojom.StorageService": 0,
+    "total": 38.7
+  },
+  "chromePrivateMB": 1242,
+  "mainThreadPercent": 17.8,
+  "scriptPercent": 8,
+  "layoutPercent": 0,
+  "styleRecalcPercent": 1.3
+}

@@ -8,6 +8,7 @@ import { CharacterSprite } from "./sprite";
 import { CharacterActions } from "./office-actions";
 import { SysMonitoring } from "./office-sys-monitoring";
 import { SysWindowsSecurity } from "./office-sys-windows-security";
+import { SysIncidents } from "./office-sys-incidents";
 
 const vendorOf: Partial<Record<CharacterId, string>> = { claude: "claude", chatgpt: "chatgpt", gemini: "gemini", qwen: "qwen", meta: "meta" };
 export const presenceText = { live: "Live", available: "Available", disconnected: "Disconnected", not_connected: "Not connected" } as const;
@@ -72,6 +73,7 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
           {status.counts.queued + status.counts.waiting > 0 && <p className="text-xs text-muted">{status.counts.queued} queued, {status.counts.waiting} awaiting approval.</p>}
         </section>
 
+        {status.id === "sys" && <SysIncidents signal={snapshot?.sys} />}
         {status.id === "sys" && <SysMonitoring view={snapshot?.monitoring} />}
         {status.id === "sys" && <SysWindowsSecurity view={snapshot?.windowsSecurity} />}
 

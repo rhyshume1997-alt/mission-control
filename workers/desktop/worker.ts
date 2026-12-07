@@ -7,6 +7,7 @@ import { emptyHooksDir, jobEnv } from "./env.ts";
 import { ExecError, type Executor } from "./executors.ts";
 import { appendSecurityEvent, securityEvent } from "./security-events.ts";
 import type { Probe } from "./resources.ts";
+import { NotLaunched } from "./process.ts";
 import { WorkspaceError, jobDirs, prepareWorktree } from "./workspace.ts";
 
 type StopReason = "cancelled" | "lease_lost" | "shutdown";
@@ -27,6 +28,14 @@ export type WorkerDeps = {
 
 const LEASE_MARGIN_MS = 5_000;
 
+/**
+ * Mission Control said no at the last check before launch (cancelled, stopped, paused or the lease ran out), or the
+ * worker's own reading of the lease ran out before launch. Nothing ran.
+ */
+class StartRefused extends Error {}
+/** A local deadline from a lease answer: counted from when the request was sent, so it never overstates the time left. */
+const deadlineFrom = (sentAt: number, validForMs: number) => sentAt + validForMs - LEASE_MARGIN_MS;
+
 /** Splits, trims and redacts lines, then sends them in batches. Stops for good once the lease is lost. */
 function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (why: StopReason) => void) {
   const lease = { leaseId: job.leaseId, leaseToken: job.leaseToken };
@@ -39,7 +48,8 @@ function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (
   let chain: Promise<void> = Promise.resolve();
   const redact = (s: string) => secrets.reduce((acc, secret) => (secret ? acc.split(secret).join("[redacted]") : acc), s).replace(/\b(sk-[A-Za-z0-9_-]{16,})\b/g, "[redacted]");
 
-  async function send(lines: string[]) {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function send(lines: string[], final: boolean) {
     const s = seq++;
     for (let attempt = 0; attempt < 3 && !lost; attempt++) {
       try {
@@ -48,35 +58,45 @@ function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (
         return;
       } catch (error) {
         if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) { lost = true; onStop("lease_lost"); return; }
-        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        if (error instanceof ServerError && error.cancel.includes(job.leaseId)) { onStop("cancelled"); return; }
+        // Rate limited: wait as asked rather than adding to the load. Logs never share an allowance with the heartbeat
+        // or the start check, so waiting here cannot delay a cancel.
+        // The last flush of a job that is ending does not hold the job up for long: it tries briefly, then gives up.
+        await sleep(error instanceof ServerError && error.status === 429 && !final ? 30_000 : 1000 * (attempt + 1));
       }
     }
   }
-  function flush(): Promise<void> {
+  /** Sends what is queued. A timed flush spaces batches a second apart; the final flush sends at once. */
+  function flush(final = true): Promise<void> {
     if (timer) { clearTimeout(timer); timer = null; }
     chain = chain.then(async () => {
       while (queue.length && !lost) {
         const batch = queue.slice(0, workerLimits.logLinesPerBatch);
         queue = queue.slice(batch.length);
-        await send(batch);
+        await send(batch, final);
+        if (!final && queue.length) await sleep(1000);
       }
       if (lost) queue = [];
     });
     return chain;
   }
+  let lastBlank = false;
   return {
     push(line: string) {
       if (lost || capped) return;
+      // A run of blank lines is kept as one: it carries nothing, and every line counts towards the job's log limit.
+      const blank = line.trim() === "";
+      if (blank && lastBlank) return;
+      lastBlank = blank;
       for (let i = 0; i < Math.max(1, line.length); i += workerLimits.logLineChars) {
         const piece = redact(line.slice(i, i + workerLimits.logLineChars));
         bytes += Buffer.byteLength(piece) + 1;
         if (bytes > job.limits.maxLogBytes) { capped = true; queue.push("[log limit reached on the worker]"); break; }
         queue.push(piece);
       }
-      if (queue.length >= workerLimits.logLinesPerBatch) void flush();
-      else if (!timer) timer = setTimeout(() => void flush(), 1000);
+      if (!timer) timer = setTimeout(() => void flush(false), 1000);
     },
-    flush,
+    flush: () => flush(true),
     /** Drops anything unsent and refuses further lines (the lease is gone). */
     close() {
       if (timer) { clearTimeout(timer); timer = null; }
@@ -138,15 +158,18 @@ export function createWorker(deps: WorkerDeps) {
     try {
       const resources = await deps.probe();
       lastResources = resources;
+      const sentAt = Date.now();
       const reply = await deps.client.heartbeat({ resources, executors: infos, running: [...running.values()].map((r) => ({ leaseId: r.job.leaseId, leaseToken: r.job.leaseToken })) });
       pauseClaims = reply.pauseClaims;
       for (const leaseId of reply.cancel) stopJob(leaseId, "cancelled");
       for (const leaseId of reply.lost) stopJob(leaseId, "lease_lost");
       for (const renewal of reply.renewed) {
         const r = running.get(renewal.leaseId);
-        if (r) r.localDeadline = Date.now() + workerLimits.leaseMs - LEASE_MARGIN_MS;
+        if (r) r.localDeadline = Math.max(r.localDeadline, deadlineFrom(sentAt, renewal.validForMs));
       }
     } catch (error) {
+      // A rate-limited reply still names the jobs that were cancelled or stopped (Mission Control keeps an allowance for that).
+      if (error instanceof ServerError) for (const leaseId of error.cancel) stopJob(leaseId, "cancelled");
       if (error instanceof ServerError && error.unauthorised) {
         say("Mission Control refused this worker's credential. Stopping; enrol again if it was revoked by mistake.");
         stopped = true;
@@ -170,9 +193,10 @@ export function createWorker(deps: WorkerDeps) {
       logger.push(`Security: permission refused: ${event.action}`);
       try { appendSecurityEvent(deps.dataDir, event); } catch (error) { say(`Could not record a security event for ${job.taskId}: ${error instanceof Error ? error.message : String(error)}`); }
     };
-    const publish = async (fn: () => Promise<unknown>) => {
+    /** `evenIfClosed`: sent although the log is closed (the lease may still be live on Mission Control's side). */
+    const publish = async (fn: () => Promise<unknown>, evenIfClosed = false) => {
       for (let attempt = 0; attempt < 5; attempt++) {
-        if (logger.lost) return;
+        if (logger.lost && !evenIfClosed) return;
         try { await fn(); return; } catch (error) {
           if (error instanceof ServerError) { say(`Mission Control refused the result for ${job.taskId}: ${error.code}`); return; }
           await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
@@ -190,11 +214,62 @@ export function createWorker(deps: WorkerDeps) {
       // an empty folder and could not see the code (found 6 December 2026).
       const needsRepo = job.executor === "claude_code" || job.executor === "codex" || job.executor === "gemini" || job.executor === "grok" || job.executor === "opencode";
       const cwd = (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
-      logger.push(`Started ${job.executor}${job.model ? ` (${job.model})` : ""}, attempt ${job.attempt}`);
+      const entry = running.get(job.leaseId);
+      // The last check before launch, made by the executor immediately before it spawns (after the checkout and anything
+      // else it prepares). A claim can be in transit while the owner cancels or stops, or the lease can run out meanwhile.
+      // Nothing is launched unless Mission Control confirms, and the time allowed counts from the lease it grants then.
+      let authorised = false;
+      const authorise = async (): Promise<number> => {
+        if (ac.signal.aborted) throw new ExecError("stopped", false);
+        if (entry && Date.now() > entry.localDeadline) throw new StartRefused("lease_lost");
+        const sentAt = Date.now();
+        let grant: { validForMs: number };
+        try {
+          grant = await deps.client.start(lease);
+        } catch (error) {
+          if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) throw new StartRefused(error.code);
+          throw new ExecError(`could not confirm the start with Mission Control (${error instanceof Error ? error.message : String(error)})`, true);
+        }
+        const notAfter = deadlineFrom(sentAt, grant.validForMs);
+        if (entry) entry.localDeadline = notAfter;
+        // Checked again after the wait: the answer may have taken longer than the lease it granted.
+        if (ac.signal.aborted) throw new ExecError("stopped", false);
+        if (Date.now() > notAfter) throw new StartRefused("lease_lost");
+        authorised = true;
+        if (!logger.lost) logger.push(`Started ${job.executor}${job.model ? ` (${job.model})` : ""}, attempt ${job.attempt}`);
+        return notAfter;
+      };
+      // As soon as the tool is running, ask again: a stop committed while the first answer was in transit is seen within
+      // one round trip and the process tree is killed. A busy or failing server (429, 5xx, no answer) is asked again with
+      // a short back-off; if the start cannot be confirmed within one heartbeat interval, the tool is stopped.
+      const launched = () => {
+        const bound = Date.now() + heartbeatMs;
+        void (async () => {
+          for (let wait = 250; !ac.signal.aborted; wait = Math.min(wait * 2, 4000)) {
+            try {
+              await deps.client.start(lease);
+              return;
+            } catch (error) {
+              if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) {
+                say(`Mission Control refused ${job.taskId} just after launch (${error.code.replace("_", " ")}); stopping it`);
+                stop(error.code === "cancelled" ? "cancelled" : "lease_lost");
+                return;
+              }
+              if (error instanceof ServerError && error.cancel.includes(job.leaseId)) { stop("cancelled"); return; }
+              if (Date.now() + wait > bound) {
+                say(`Mission Control could not confirm ${job.taskId} just after launch (${error instanceof Error ? error.message : String(error)}); stopping it`);
+                stop("lease_lost");
+                return;
+              }
+              await new Promise((r) => setTimeout(r, wait));
+            }
+          }
+        })();
+      };
       const result = await executor.run({
-        job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line), refused,
+        job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line), refused, authorise, launched,
         checkpoint: async (payload) => {
-          if (logger.lost || ac.signal.aborted) return;
+          if (logger.lost || ac.signal.aborted || !authorised) return;
           try {
             const r = await deps.client.checkpoint({ ...lease, payload });
             if (r.cancel) stop("cancelled");
@@ -212,6 +287,20 @@ export function createWorker(deps: WorkerDeps) {
       await publish(() => deps.client.complete({ ...lease, output: result.output, usage: result.usage, artefacts }));
       say(`Completed ${job.taskId}`);
     } catch (error) {
+      if (error instanceof NotLaunched && error.reason === "lease_expired") {
+        // Nothing ran. The lease may still be valid on Mission Control's side, so the task is handed back for a retry
+        // (closing the log first must not stop that report: it was skipped until the RC3 review found it).
+        logger.close();
+        await publish(() => deps.client.fail({ ...lease, reason: "the worker's lease could have run out before the tool was launched; nothing ran", retryable: true }), true);
+        say(`Not started ${job.taskId}: its lease could have run out before launch`);
+        return;
+      }
+      if (error instanceof StartRefused) {
+        // Mission Control has already settled the task (cancelled, stopped, paused or expired); there is nothing to publish.
+        logger.close();
+        say(`Not started ${job.taskId}: Mission Control refused the start (${error.message.replace("_", " ")})`);
+        return;
+      }
       const why = ac.signal.aborted ? (ac.signal.reason as StopReason) : null;
       if (why === "lease_lost" || logger.lost) {
         logger.close();
@@ -231,9 +320,10 @@ export function createWorker(deps: WorkerDeps) {
     }
   }
 
-  function start(job: Job) {
+  /** `askedAt` is when the claim was sent: the lease was granted after it, so counting from it never overstates the time left. */
+  function start(job: Job, askedAt: number) {
     const ac = new AbortController();
-    const entry = { job, ac, localDeadline: Date.now() + workerLimits.leaseMs - LEASE_MARGIN_MS } as RunningJob;
+    const entry = { job, ac, localDeadline: askedAt + workerLimits.leaseMs - LEASE_MARGIN_MS } as RunningJob;
     running.set(job.leaseId, entry);
     say(`Claimed ${job.taskId} attempt ${job.attempt} for ${job.executor}`);
     entry.done = execute(job, ac).finally(() => { running.delete(job.leaseId); wake?.(); });
@@ -251,8 +341,9 @@ export function createWorker(deps: WorkerDeps) {
       lastResources = resources;
       const pairs = admissiblePairs(resources);
       if (!pairs.length) return heartbeatMs;
-      const reply = await deps.client.claim({ resources, admissible: pairs });
-      if (reply.job) { start(reply.job); return 1000; }
+      const askedAt = Date.now();
+      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check"] });
+      if (reply.job) { start(reply.job, askedAt); return 1000; }
       return Math.max(1000, reply.retryAfterMs);
     },
     /** Runs until the signal aborts or the credential is refused. Idle between claims; never a busy loop. */

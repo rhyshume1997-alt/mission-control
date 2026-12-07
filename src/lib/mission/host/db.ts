@@ -4,9 +4,12 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
 import { growthMigration } from "./growth-migration.ts";
+import { rc3Migration } from "./rc3-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
+import { sysMigration } from "./sys-store.ts";
+import { agentParallelMigration, planDispatchMigration, planMigration } from "./plans-migration.ts";
 import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -540,7 +543,13 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   memorySharingMigration,
   monitoringMigration,
   windowsSecurityMigration,
-  // Digital Growth Studio (0032): enquiries, clients, sites and audits. Additive. 0025 to 0031 belong to other branches.
+  agentParallelMigration,
+  planMigration,
+  planDispatchMigration,
+  // Sys incidents, baselines, inventory and briefings (0029). 0028 is taken on another branch; 0034 is Qwen Ops.
+  sysMigration,
+  rc3Migration,
+  // Digital Growth Studio (0032): enquiries, clients, sites, audits and research requests. Additive.
   growthMigration,
 ];
 

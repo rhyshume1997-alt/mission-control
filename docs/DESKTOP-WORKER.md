@@ -14,8 +14,9 @@ The desktop worker lets Mission Control run agent jobs on the desktop PC. Missio
 
    Mission Control renews those leases, names any to cancel or that are lost, and can ask the worker to stop claiming (global stop).
 2. When this desktop has room, the worker works out which (executor, model) pairs it could start right now. It uses the same admission rules as the rest of Mission Control (see below) and sends the list with a claim. Mission Control hands back at most one approved job that matches. If nothing is admissible the worker sleeps until the next heartbeat. It never busy-loops.
-3. Each claimed job carries a lease that lasts 90 seconds and is renewed by heartbeats. The lease is also capped at the job's time limit plus one minute. Every log batch, checkpoint and result must present the lease.
-4. Mission Control refuses a lease that has expired, been revoked or been superseded by a later attempt (fencing). As soon as the worker sees a refusal it kills the job and publishes nothing more for it. A lost lease goes back to the queue as retryable. A job that runs past its time limit fails.
+3. Immediately before it launches a tool, the worker asks Mission Control whether the job may still start (`jobs/start`). The answer is no if the owner cancelled it, the global stop or a pause is on, or the lease has run out, and then nothing is launched. This closes the gap where a claim reply was in transit while the owner stopped the work. The worker counts its lease from when it sent the claim, then from when it asked to start, never from when a reply arrived, and keeps a 5-second margin. The process launcher itself refuses to spawn once that time has passed or the job has been stopped. As soon as the tool is running the worker asks again, and kills the process tree if the answer is now no. Mission Control accepts checkpoints and results only for a job whose start it allowed. The remaining window is described in [SECURITY.md](SECURITY.md).
+4. Each claimed job carries a lease that lasts 90 seconds and is renewed by heartbeats. The lease is also capped at the job's time limit plus one minute. Every log batch, checkpoint and result must present the lease.
+5. Mission Control refuses a lease that has expired, been revoked or been superseded by a later attempt (fencing). As soon as the worker sees a refusal it kills the job and publishes nothing more for it. A lost lease goes back to the queue as retryable. A job that runs past its time limit fails.
 
 ## Security
 
@@ -30,7 +31,8 @@ The desktop worker lets Mission Control run agent jobs on the desktop PC. Missio
 | Git hooks off | Git config is set through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`:<br>• `core.hooksPath` points to an empty folder;<br>• `credential.helper` is cleared;<br>• `core.fsmonitor` is off;<br>• pushes to `origin` go to an invalid address.<br>`GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT=0` are also set. |
 | No bypass flags | The worker refuses to run any CLI with a permission-bypass flag, wherever the flag appears, including in the owner's own `prefixArgs`. Examples: `--dangerously-skip-permissions`, `bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--full-auto`, `danger-full-access`. |
 | No shell | Child processes are started directly, never through a shell. Prompts for Claude Code and Codex go in on standard input, not the command line. |
-| Process tree kill | On cancel, timeout, lease loss or shutdown, the whole tree is killed: `taskkill /T /F` on Windows, the process group elsewhere. |
+| Process tree kill | On cancel, timeout, lease loss or shutdown, the whole tree is killed: `taskkill /T /F` on Windows, the process group elsewhere. This also holds after the tool itself has exited while something it started still runs: the process group outlives its leader on Linux; on Windows the survivors are found by their parent's process ID (only those created after the tool started, and only if that ID has not been reused) and each tree is ended. |
+| Reservations | A step refused before any tool was launched (a closed gate or the stop at the start check, a lease that ran out before the check, a claim the worker never took up, a job that could not be prepared) releases its budget reservation. A step that was launched and then failed is charged its whole reservation, because what it used is unknown. |
 | Safe artefacts | Only files under the job's `out` folder are reported. Links are never followed. Unsafe names are skipped, including `..`, drive letters, hidden files and device names. Size and count limits apply. Only metadata is sent: path, size, SHA-256 and type. |
 | Project scope | Job folders live under `jobs/<project>/<task>`, and every path is checked to stay inside the worker folder. A job can only name a repository id the owner approved in `worker.json` **for that project**, never a path. |
 | Tailnet only | The worker refuses any Mission Control address that is not HTTPS on a `.ts.net` name or a `100.64.0.0/10` address. Plain HTTP is allowed only on loopback, which the tests use. Ollama must be on 127.0.0.1. |
@@ -99,6 +101,19 @@ ChatGPT), in both directions, on Windows 11. Grok Build, the Antigravity CLI and
 folder under `%TEMP%` that account could not start in the job's worktree, so its commands ran in `C:\` and it could not
 see the repository (error 267). The worker warns at start-up if this is the case.
 
+## Upgrading together with Mission Control
+
+From RC3, Mission Control gives jobs only to a worker that performs the start
+check and says so when it claims (`capabilities: ["start_check"]`). An older worker keeps calling in but receives no
+work, and the Workers page says it is out of date. Upgrade the desktop worker in the same maintenance window as the host:
+
+1. Stop the desktop worker. Any job it was running goes back to the queue when its lease runs out (90 seconds).
+2. Upgrade and restart Mission Control (take the cold backup first, see [BACKUP-AND-RESTORE.md](BACKUP-AND-RESTORE.md)).
+3. Update the worker's checkout to the same commit and start it again. It keeps its enrolment.
+
+A lease that was active during the upgrade is treated as already started (migration `0030_start_check_and_holds.sql`
+fills in its start time), so a job that was running when the host restarted can still report its result.
+
 ## Setting it up on the desktop
 
 Do these yourself, in this order:
@@ -142,14 +157,22 @@ Unregister-ScheduledTask -TaskName 'Mission Control Worker' -Confirm:$false
 | Route | Body |
 | --- | --- |
 | `POST /api/v1/workers/enrol` | `{token, name}` returns `{workerId, secret}` |
-| `POST /api/v1/workers/heartbeat` | `{resources, executors, running}` returns `{cancel, lost, renewed, pauseClaims}` |
-| `POST /api/v1/workers/claim` | `{resources, admissible}` returns `{job, retryAfterMs}` |
+| `POST /api/v1/workers/heartbeat` | `{resources, executors, running}` returns `{cancel, lost, renewed, pauseClaims}`; each renewal carries `validForMs` |
+| `POST /api/v1/workers/claim` | `{resources, admissible, capabilities}` returns `{job, retryAfterMs}`. A worker that does not list `start_check` in `capabilities` gets no job |
+| `POST /api/v1/workers/jobs/start` | `{leaseId, leaseToken}` returns `{ok, expiresAt, validForMs}`, or 409 `cancelled`, `paused` or `lease_lost`. Called before launch and again just after; the second call is idempotent |
 | `POST /api/v1/workers/jobs/log` | `{leaseId, leaseToken, seq, lines}` |
-| `POST /api/v1/workers/jobs/checkpoint` | `{leaseId, leaseToken, payload}` (4 KB at most) |
-| `POST /api/v1/workers/jobs/complete` | `{leaseId, leaseToken, output, usage, artefacts}` |
+| `POST /api/v1/workers/jobs/checkpoint` | `{leaseId, leaseToken, payload}` (4 KB at most). 409 `not_started` if `jobs/start` never succeeded for this lease |
+| `POST /api/v1/workers/jobs/complete` | `{leaseId, leaseToken, output, usage, artefacts}`. 409 `not_started` as for checkpoints |
 | `POST /api/v1/workers/jobs/fail` | `{leaseId, leaseToken, reason, retryable}` |
 
-Bodies are capped at 512 KB, and each worker is limited to 240 requests a minute.
+Bodies are capped at 512 KB. Each worker has separate allowances, so no kind of traffic can crowd out another: 240
+requests a minute for logs, claims, checkpoints and results, 60 heartbeats and 120 start checks. Any refused request
+(429) names the worker's jobs that were cancelled or stopped, under a fourth allowance of 60 a minute that nothing else
+uses, and the worker stops those jobs at once. So no amount of logging, heartbeats or start checks can delay a cancel;
+the cancel itself is recorded on the task when the owner makes it, whatever the worker is doing. The worker spaces log batches a second apart, waits 30 seconds when told it is sending too much, and
+keeps a run of blank lines as one (every line counts towards the job's log limit). If the check just after launch gets
+no clear answer (a 429, a server error, no reply), it is asked again with a short back-off; if the start cannot be
+confirmed within one heartbeat interval, the tool is stopped.
 
 **Owner routes.** These use the operator session. Preview sessions can read but not change anything.
 

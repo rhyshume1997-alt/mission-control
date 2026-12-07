@@ -80,6 +80,15 @@ export function createPlatform(db: DatabaseSync, dataDir: string, simulation: bo
   return {
     manifest,
     allowed,
+    /** Sys raises a notification for a high or critical incident. Deduplicated per incident and occurrence. */
+    notifySys(input: { incidentId: string; occurrence: number; severity: "warning" | "critical"; title: string; message: string; observedAt: number }) {
+      if (!moduleState(db, "notifications", undefined).enabled) return null;
+      const key = `${input.incidentId}.${input.occurrence}`;
+      return store.publishNotification(
+        { workspace, type: "sys.incident", source: "sys", severity: input.severity, observedAt: input.observedAt, correlationId: input.incidentId, dedupKey: key, payload: { subject: input.incidentId, message: input.message } },
+        { source: "sys", subject: input.incidentId, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+      );
+    },
     enabled(id: ModuleId) {
       return moduleState(db, id, undefined).enabled;
     },

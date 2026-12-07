@@ -23,6 +23,7 @@ import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as GrowthRouteImport } from './routes/growth'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
+import { Route as KioskRouteImport } from './routes/kiosk'
 import { Route as LabRouteImport } from './routes/lab'
 import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NetworkRouteImport } from './routes/network'
@@ -30,6 +31,7 @@ import { Route as NotificationsRouteImport } from './routes/notifications'
 import { Route as OfficeRouteImport } from './routes/office'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ProjectsRouteImport } from './routes/projects'
+import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
 import { Route as SystemsRouteImport } from './routes/systems'
@@ -113,6 +115,11 @@ const IntegrationsRoute = IntegrationsRouteImport.update({
   path: '/integrations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const KioskRoute = KioskRouteImport.update({
+  id: '/kiosk',
+  path: '/kiosk',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LabRoute = LabRouteImport.update({
   id: '/lab',
   path: '/lab',
@@ -146,6 +153,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
 const ProjectsRoute = ProjectsRouteImport.update({
   id: '/projects',
   path: '/projects',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SecurityRoute = SecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -224,6 +236,7 @@ export interface FileRoutesByFullPath {
   '/docs': typeof DocsRoute
   '/growth': typeof GrowthRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
   '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
@@ -231,6 +244,7 @@ export interface FileRoutesByFullPath {
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
@@ -259,6 +273,7 @@ export interface FileRoutesByTo {
   '/docs': typeof DocsRoute
   '/growth': typeof GrowthRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
   '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
@@ -266,6 +281,7 @@ export interface FileRoutesByTo {
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
@@ -295,6 +311,7 @@ export interface FileRoutesById {
   '/docs': typeof DocsRoute
   '/growth': typeof GrowthRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
   '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
@@ -302,6 +319,7 @@ export interface FileRoutesById {
   '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
   '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
@@ -332,6 +350,7 @@ export interface FileRouteTypes {
     | '/docs'
     | '/growth'
     | '/integrations'
+    | '/kiosk'
     | '/lab'
     | '/memory'
     | '/network'
@@ -339,6 +358,7 @@ export interface FileRouteTypes {
     | '/office'
     | '/onboarding'
     | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
     | '/systems'
@@ -367,6 +387,7 @@ export interface FileRouteTypes {
     | '/docs'
     | '/growth'
     | '/integrations'
+    | '/kiosk'
     | '/lab'
     | '/memory'
     | '/network'
@@ -374,6 +395,7 @@ export interface FileRouteTypes {
     | '/office'
     | '/onboarding'
     | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
     | '/systems'
@@ -402,6 +424,7 @@ export interface FileRouteTypes {
     | '/docs'
     | '/growth'
     | '/integrations'
+    | '/kiosk'
     | '/lab'
     | '/memory'
     | '/network'
@@ -409,6 +432,7 @@ export interface FileRouteTypes {
     | '/office'
     | '/onboarding'
     | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
     | '/systems'
@@ -438,6 +462,7 @@ export interface RootRouteChildren {
   DocsRoute: typeof DocsRoute
   GrowthRoute: typeof GrowthRoute
   IntegrationsRoute: typeof IntegrationsRoute
+  KioskRoute: typeof KioskRoute
   LabRoute: typeof LabRoute
   MemoryRoute: typeof MemoryRoute
   NetworkRoute: typeof NetworkRoute
@@ -445,6 +470,7 @@ export interface RootRouteChildren {
   OfficeRoute: typeof OfficeRoute
   OnboardingRoute: typeof OnboardingRoute
   ProjectsRoute: typeof ProjectsRoute
+  SecurityRoute: typeof SecurityRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
   SystemsRoute: typeof SystemsRoute
@@ -559,6 +585,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IntegrationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/kiosk': {
+      id: '/kiosk'
+      path: '/kiosk'
+      fullPath: '/kiosk'
+      preLoaderRoute: typeof KioskRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/lab': {
       id: '/lab'
       path: '/lab'
@@ -606,6 +639,13 @@ declare module '@tanstack/react-router' {
       path: '/projects'
       fullPath: '/projects'
       preLoaderRoute: typeof ProjectsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -710,6 +750,7 @@ const rootRouteChildren: RootRouteChildren = {
   DocsRoute: DocsRoute,
   GrowthRoute: GrowthRoute,
   IntegrationsRoute: IntegrationsRoute,
+  KioskRoute: KioskRoute,
   LabRoute: LabRoute,
   MemoryRoute: MemoryRoute,
   NetworkRoute: NetworkRoute,
@@ -717,6 +758,7 @@ const rootRouteChildren: RootRouteChildren = {
   OfficeRoute: OfficeRoute,
   OnboardingRoute: OnboardingRoute,
   ProjectsRoute: ProjectsRoute,
+  SecurityRoute: SecurityRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,
   SystemsRoute: SystemsRoute,

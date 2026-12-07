@@ -2,10 +2,14 @@
 // characters did. Uses the Character lab's simulated movement test, so no agent has to be running.
 //
 //   node scripts/office-bench.mjs [--url http://127.0.0.1:5190] [--seconds 30] [--scenario available] [--time 16]
-//                                 [--renderer dom] [--width 1920] [--height 1080] [--shot office.png]
+//                                 [--renderer dom|canvas|pixi|iso] [--width 1920] [--height 1080] [--cpu 1]
+//                                 [--warmup 5] [--shot office.png] [--out result.json]
 //
-// Prints one JSON object. Needs a running dev server (a preview session is enough) and Playwright's Chromium.
+// --renderer iso is the isometric PixiJS prototype. --cpu 4 slows the page's CPU fourfold (Chrome's own throttling,
+// as for a tablet). --warmup runs the scene that many seconds before measuring. Prints one JSON object (and writes it to
+// --out). Needs a running server (a preview session is enough) and Playwright's Chromium or BENCH_CHANNEL / BENCH_CHROME.
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 
 const arg = (name, fallback) => {
@@ -21,6 +25,9 @@ const width = Number(arg("width", "1920"));
 const height = Number(arg("height", "1080"));
 
 const shot = arg("shot", null);
+const cpu = Number(arg("cpu", "1"));
+const warmup = Number(arg("warmup", "1.5"));
+const out = arg("out", null);
 
 // BENCH_CHROME (a path) or BENCH_CHANNEL (for example "chrome") picks an already-installed browser, so no download is needed.
 // Either way Playwright uses a fresh temporary profile.
@@ -32,10 +39,19 @@ try {
   await page.goto(`${url}/lab${renderer === "dom" ? "" : `?renderer=${renderer}`}`, { waitUntil: "load" });
   const group = page.getByRole("group", { name: "Simulated office movement test" });
   await group.waitFor({ timeout: 60_000 });
+  // The isometric renderer is loaded on demand: wait for its canvas, so the placeholder is not what gets measured.
+  if (renderer === "iso") await page.locator("[data-testid=office-layer-iso]").waitFor({ timeout: 60_000 });
   await group.scrollIntoViewIfNeeded();
   await page.getByTestId("sim-scenario").selectOption(scenario);
   await page.getByTestId("sim-time").selectOption(time);
-  await page.waitForTimeout(1500); // let images decode and the first frames settle
+  // Which GPU WebGL reports, so a software fallback would be visible in the results.
+  const gpu = await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+    return gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : null;
+  });
+  if (cpu > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpu });
+  await page.waitForTimeout(warmup * 1000); // let images decode and the first frames settle
 
   const metric = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((m) => [m.name, m.value]));
   // Every Chrome process (browser, renderer, GPU, utility): canvas and WebGL work largely happens outside the page's
@@ -48,7 +64,10 @@ try {
   const result = await page.evaluate(async (ms) => {
     const g = document.querySelector('[aria-label="Simulated office movement test"]');
     const frames = [];
+    const long = [];
     const seen = {};
+    const poses = {};
+    const art = {};
     const moved = {};
     const lastPos = {};
     const heapStart = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
@@ -57,10 +76,14 @@ try {
     await new Promise((done) => {
       const tick = (t) => {
         frames.push(t - last);
+        if (t - last > 33.4 && frames.length > 1) long.push([+((t - t0) / 1000).toFixed(2), +(t - last).toFixed(1)]);
         last = t;
         for (const a of g.querySelectorAll("[data-activity]")) {
           const id = a.dataset.testid?.replace("office-actor-", "") ?? "?";
           seen[a.dataset.activity] = (seen[a.dataset.activity] ?? 0) + 1;
+          if (a.dataset.pose) poses[a.dataset.pose] = (poses[a.dataset.pose] ?? 0) + 1;
+          // Which art drew each character (isometric office): the pack and version, or v0.1.
+          if (a.dataset.art) { const src = /^pack v[\d.]+/.exec(a.dataset.art)?.[0] ?? "v0.1"; const t = (art[id] ??= {}); t[src] = (t[src] ?? 0) + 1; }
           const pos = a.style.transform;
           if (lastPos[id] !== undefined && lastPos[id] !== pos) moved[id] = (moved[id] ?? 0) + 1;
           lastPos[id] = pos;
@@ -75,8 +98,12 @@ try {
       fps: +(frames.length / (ms / 1000)).toFixed(1),
       frameMs: { median: +pct(0.5).toFixed(1), p95: +pct(0.95).toFixed(1), p99: +pct(0.99).toFixed(1), max: +sorted[sorted.length - 1].toFixed(1) },
       framesOver33ms: sorted.filter((d) => d > 33.4).length,
+      // When each frame over 33 ms ended (seconds into the measurement) and how long it took, ms.
+      longFrames: long.slice(0, 200),
       activityFrames: seen,
+      ...(Object.keys(poses).length ? { poseFrames: poses } : {}),
       framesWithMovementPerCharacter: moved,
+      ...(Object.keys(art).length ? { artFramesPerCharacter: art } : {}),
       heapStartMB: heapStart,
       heapMB: performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null,
       domNodes: document.getElementsByTagName("*").length,
@@ -96,10 +123,12 @@ try {
       privateMB = +(Number(out.trim()) / 1048576).toFixed(0);
     } catch { /* leave null */ }
   }
+  if (cpu > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
   if (shot) await group.screenshot({ path: shot });
   const wall = seconds;
-  console.log(JSON.stringify({
+  const report = JSON.stringify({
     at: new Date().toISOString(), url, renderer, scenario, timeScale: Number(time), seconds, viewport: `${width}x${height}`,
+    cpuThrottle: cpu, warmupSeconds: warmup, gpu,
     chromium: browser.version(),
     ...result,
     // Main-thread busy time as a share of one core over the run (CDP's TaskDuration, ScriptDuration, LayoutDuration).
@@ -109,7 +138,10 @@ try {
     scriptPercent: +(((after.ScriptDuration - before.ScriptDuration) / wall) * 100).toFixed(1),
     layoutPercent: +(((after.LayoutDuration - before.LayoutDuration) / wall) * 100).toFixed(1),
     styleRecalcPercent: +(((after.RecalcStyleDuration - before.RecalcStyleDuration) / wall) * 100).toFixed(1),
-  }, null, 2));
+  }, null, 2);
+  console.log(report);
+  if (out) writeFileSync(out, `${report}
+`);
 } finally {
   await browser.close();
 }

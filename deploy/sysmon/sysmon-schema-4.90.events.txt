@@ -1,0 +1,44 @@
+# Sysmon schema 4.90 (Sysmon 15.x): event IDs and the configuration tag (rulename) of each event.
+#
+# TRANSCRIBED, NOT GENERATED. Sysmon is not installed on any machine Mission Control is built on, and the build does
+# not download it, so this list was transcribed from Microsoft's Sysmon documentation
+# (https://learn.microsoft.com/sysinternals/downloads/sysmon, "Events" section) for schema 4.90, not taken from
+# `sysmon64 -s` output. The owner replaces it with real output by following "Check the schema" in docs/SYSMON.md:
+#   Sysmon64.exe -s > sysmon-schema.xml
+#   python collectors/sysmon_schema_check.py sysmon-schema.xml --write-fixture deploy/sysmon/sysmon-schema-<version>.events.txt
+#
+# Format: one event per line, "<event id> <rulename>"; events with no rulename (4, 16, 255) cannot be filtered and
+# are listed as "-". Lines starting with # are comments.
+schemaversion 4.90
+binaryversion 15 (transcribed; not checked against a binary)
+source transcribed
+1 ProcessCreate
+2 FileCreateTime
+3 NetworkConnect
+4 -
+5 ProcessTerminate
+6 DriverLoad
+7 ImageLoad
+8 CreateRemoteThread
+9 RawAccessRead
+10 ProcessAccess
+11 FileCreate
+12 RegistryEvent
+13 RegistryEvent
+14 RegistryEvent
+15 FileCreateStreamHash
+16 -
+17 PipeEvent
+18 PipeEvent
+19 WmiEvent
+20 WmiEvent
+21 WmiEvent
+22 DnsQuery
+23 FileDelete
+24 ClipboardChange
+25 ProcessTampering
+26 FileDeleteDetected
+27 FileBlockExecutable
+28 FileBlockShredding
+29 FileExecutableDetected
+255 -

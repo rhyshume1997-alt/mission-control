@@ -175,15 +175,22 @@ export function anthropicAdapter(options: { secretsDir: string; prices: () => Re
 export function loopbackOllama(base: string, fetcher: typeof fetch = fetch): OzoProvider {
   const url = new URL(base);
   if (url.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)) throw new Error("Loopback Ollama must be http on 127.0.0.1");
+  // Ollama can list a cloud model under an ordinary-looking local name; its tags and details then carry remote_host or
+  // remote_model. Any such model is left out and refused, as the private transport does, so a prompt never leaves the
+  // machine through an alias. Redirects are refused too, so a loopback answer cannot send the request elsewhere.
+  const remote = (m: { remote_host?: unknown; remote_model?: unknown }) => Boolean(m.remote_host) || Boolean(m.remote_model);
   return {
     async models(signal) {
-      const res = await fetcher(new URL("/api/tags", url), { signal });
+      const res = await fetcher(new URL("/api/tags", url), { signal, redirect: "error" });
       if (!res.ok) throw new Error("ollama_tags");
-      const json = (await res.json()) as { models?: { name: string; digest: string }[] };
-      return (json.models ?? []).map((m) => ({ name: m.name, digest: m.digest }));
+      const json = (await res.json()) as { models?: { name: string; digest: string; remote_host?: unknown; remote_model?: unknown }[] };
+      return (json.models ?? []).filter((m) => !remote(m)).map((m) => ({ name: m.name, digest: m.digest }));
     },
     async chat(model, messages, hooks) {
-      const res = await fetcher(new URL("/api/chat", url), { method: "POST", signal: hooks.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({
+      const shown = await fetcher(new URL("/api/show", url), { method: "POST", signal: hooks.signal, redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+      if (!shown.ok) throw new Error("ollama_show");
+      if (remote((await shown.json()) as { remote_host?: unknown; remote_model?: unknown })) throw new Error("ollama_remote_model");
+      const res = await fetcher(new URL("/api/chat", url), { method: "POST", signal: hooks.signal, redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({
         model, messages, stream: true, keep_alive: "5m", think: false,
         // The same window as the private Ozo transport, and an error rather than silent truncation when a prompt is too long.
         truncate: false, shift: false,

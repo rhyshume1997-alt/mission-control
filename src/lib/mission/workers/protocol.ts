@@ -35,7 +35,7 @@ export type WorkerMode = (typeof workerModes)[number];
 export const workerLimits = {
   promptChars: 40_000, messages: 64, messageChars: 40_000, logLinesPerBatch: 200, logLineChars: 2000, checkpointBytes: 4096,
   outputChars: 200_000, artefacts: 50, artefactBytes: 20 * 1024 * 1024, bodyBytes: 512 * 1024, leaseMs: 90_000, heartbeatMs: 15_000,
-  enrolmentMs: 15 * 60_000, requestsPerMinute: 240, logBytesDefault: 2 * 1024 * 1024, logRowsTotal: 200_000,
+  enrolmentMs: 15 * 60_000, requestsPerMinute: 240, heartbeatsPerMinute: 60, startChecksPerMinute: 120, cancelNoticesPerMinute: 60, logBytesDefault: 2 * 1024 * 1024, logRowsTotal: 200_000,
 };
 
 const id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[a-z0-9]{6,40}$`));
@@ -82,14 +82,25 @@ export const heartbeatResponse = z.strictObject({
   cancel: z.array(leaseIdSchema).max(8),
   /** Leases that are no longer valid (expired, revoked or superseded). The worker stops and publishes nothing more. */
   lost: z.array(leaseIdSchema).max(8),
-  renewed: z.array(z.strictObject({ leaseId: leaseIdSchema, expiresAt: nonNegative })).max(4),
+  /** `validForMs` is the lease time granted, counted on Mission Control's clock; the worker counts it from when it asked. */
+  renewed: z.array(z.strictObject({ leaseId: leaseIdSchema, expiresAt: nonNegative, validForMs: nonNegative })).max(4),
   /** The server asks the worker not to claim anything (global stop, gate closed or worker paused). */
   pauseClaims: z.boolean(),
 });
 
 /** An (executor, model) pair the worker has checked against its own free memory right now. */
 export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), model: modelName.nullable() });
-export const claimRequest = z.strictObject({ resources: resourcesSchema, admissible: z.array(admissiblePair).max(40) });
+/**
+ * Protocol features a worker supports. Mission Control hands jobs only to workers that declare `start_check`: they ask
+ * `jobs/start` immediately before launching a tool and again as soon as it runs. Older workers get no jobs until upgraded.
+ */
+export const workerCapabilities = ["start_check"] as const;
+export type WorkerCapability = (typeof workerCapabilities)[number];
+export const claimRequest = z.strictObject({
+  resources: resourcesSchema,
+  admissible: z.array(admissiblePair).max(40),
+  capabilities: z.array(z.enum(workerCapabilities)).max(8).optional(),
+});
 
 export const messageSchema = z.strictObject({ role: z.enum(["system", "user", "assistant"]), content: z.string().max(workerLimits.messageChars) });
 export const checkpointPayload = z.record(z.string(), z.unknown()).refine((v) => Buffer.byteLength(JSON.stringify(v)) <= workerLimits.checkpointBytes, "checkpoint too large");
@@ -128,6 +139,12 @@ export const claimResponse = z.strictObject({ job: jobSchema.nullable(), retryAf
 export const logAppend = z.strictObject({ ...leaseAuth, seq: z.number().int().min(0).max(1_000_000), lines: z.array(z.string().max(workerLimits.logLineChars)).min(1).max(workerLimits.logLinesPerBatch) });
 export const writeResponse = z.strictObject({ ok: z.literal(true), cancel: z.boolean() });
 export const checkpointRequest = z.strictObject({ ...leaseAuth, payload: checkpointPayload });
+/**
+ * The worker's last check with Mission Control immediately before it launches a tool. Refused (409) when the task was
+ * cancelled, the global stop or a pause is on, or the lease has run out; the worker then launches nothing.
+ */
+export const startRequest = z.strictObject({ ...leaseAuth });
+export const startResponse = z.strictObject({ ok: z.literal(true), expiresAt: z.number().int().min(0), validForMs: z.number().int().min(0) });
 
 export const artefactSchema = z.strictObject({
   path: z.string().max(200).refine((p) => safeArtefactPath(p) !== null, "unsafe artefact path"),

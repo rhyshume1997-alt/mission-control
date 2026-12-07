@@ -36,3 +36,5 @@ services:
         max-file: "3"
 volumes:
   kuma-data:
+    # Fixed name; install.sh sets UPTIME_KUMA_DATA_VOLUME only to move Kuma onto a restored copy (README.md, "Restore").
+    name: ${UPTIME_KUMA_DATA_VOLUME:-uptime-kuma_kuma-data}

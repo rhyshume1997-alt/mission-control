@@ -297,3 +297,24 @@ it("the office sees finished mission steps and chat replies as real runs, under 
   assert.equal(office.tasks.length, 0, "nothing is running any more");
   assert.equal(office.reviews.length, 0);
 });
+
+it("a session that ends while model discovery is pending creates no mission (RC3 review)", async () => {
+  // A FIXTURE runtime whose model list waits until the test lets it answer, as a slow provider would.
+  let answer: () => void = () => undefined;
+  const pending = new Promise<void>((r) => { answer = r; });
+  let asked = false;
+  const base = fixtureModel("ollama", true);
+  const slow: Adapter = { ...base, async models(signal: AbortSignal) { asked = true; await pending; return base.models(signal); } };
+  const { db, ws } = setup([slow]);
+  let session = "s1";
+  const user = (): SessionUser | null => (session ? { id: "u1", email: "u1@localhost", role: "operator", sessionId: session, expiresAt: Infinity, preview: false } : null);
+  const request = new Request("http://127.0.0.1/api/v1/workspace/missions", { method: "POST" });
+  const res = ws.handle({ request, path: "/api/v1/workspace/missions", url: new URL(request.url), json: (b, s = 200) => new Response(JSON.stringify(b), { status: s }), user, allowed: () => true, read: async () => ({ objective: "FIXTURE: research local AI tools for a small team", localOnly: true }) });
+  while (!asked) await new Promise((r) => setTimeout(r, 5));
+  session = ""; // signed out (or the session expired) while the providers were being asked
+  answer();
+  const done = await res;
+  assert.equal(done.status, 401, await done.clone().text());
+  assert.equal(Number((db.prepare("select count(*) as n from ws_missions").get() as { n: number }).n), 0, "no mission");
+  assert.equal(Number((db.prepare("select count(*) as n from ws_steps").get() as { n: number }).n), 0, "and no steps");
+});

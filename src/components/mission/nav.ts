@@ -8,7 +8,7 @@ export type NavGroup = "Workspace" | "Today" | "Team" | "Machines" | "More";
 export type NavEntry = { to: string; label: string; group: NavGroup; icon: NavIcon; module?: ModuleId; hint: string };
 export type NavIcon =
   | "home" | "chat" | "memory" | "connections" | "missions" | "execution" | "artefacts" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
-  | "local-ai" | "systems" | "fleet" | "network" | "backups" | "settings" | "integrations" | "tablet" | "lab" | "docs" | "setup";
+  | "local-ai" | "systems" | "security" | "fleet" | "network" | "backups" | "settings" | "integrations" | "tablet" | "lab" | "docs" | "setup";
 
 export const navGroups: NavGroup[] = ["Workspace", "Today", "Team", "Machines", "More"];
 
@@ -34,6 +34,7 @@ export const navEntries: NavEntry[] = [
   { to: "/automations", label: "Automations", group: "Team", icon: "automations", module: "automations", hint: "Scheduled and repeatable jobs" },
   { to: "/ai", label: "Local AI", group: "Machines", icon: "local-ai", module: "models", hint: "Models on your own computers" },
   { to: "/systems", label: "Systems", group: "Machines", icon: "systems", hint: "How your machines are doing" },
+  { to: "/security", label: "Security", group: "Machines", icon: "security", hint: "Sys's incidents, daily briefing and what is monitored" },
   { to: "/devices", label: "Devices", group: "Machines", icon: "fleet", module: "fleet", hint: "Every device you have recorded" },
   { to: "/network", label: "Network", group: "Machines", icon: "network", module: "network", hint: "Connections and Tailscale" },
   { to: "/storage", label: "Backups", group: "Machines", icon: "backups", module: "backups", hint: "Backups, storage and recovery" },

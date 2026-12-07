@@ -195,6 +195,13 @@ function AgentDetail({ agent, state, wf, act, busy }: { agent: Agent; state: Age
           {agent.status === "active" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act("Agent paused.", `agents/${agent.id}/status`, "PUT", { status: "paused" })}>Pause</Button> : null}
           {agent.status === "paused" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void act("Agent resumed.", `agents/${agent.id}/status`, "PUT", { status: "active" })}>Resume</Button> : null}
           {agent.status !== "retired" ? <Button size="sm" variant="secondary" disabled={busy} onClick={() => void after(entry.profile.enabled ? "Agent switched off." : "Agent switched on.", `agents/${agent.id}/profile`, "PUT", { ...entry.profile, enabled: !entry.profile.enabled })}>{entry.profile.enabled ? "Switch off" : "Switch on"}</Button> : null}
+          {agent.status !== "retired" && wf.parallel ? (
+            <Button size="sm" variant="secondary" disabled={busy}
+              title="How many of this agent's delegated desktop steps may run at the same time. A second step starts only if the budget left covers both reservations with a 50% margin. The global stop and the desktop's free-memory rule still apply to each step."
+              onClick={() => { const next = (wf.parallel?.[agent.id] ?? 1) === 1 ? 2 : 1; if (next === 1 || window.confirm(`Let ${entry.profile.displayName} run two delegated steps at once? Subscription tools cannot be stopped at a token count mid-run, so a second step starts only when the budget left covers both reservations with a 50% margin, and after any overrun nothing new starts until the running steps have settled. Each step also needs free memory on the desktop.`)) void act(`Delegated steps at once: ${next}.`, `agents/${agent.id}/parallel`, "PUT", { workerSteps: next }); }}>
+              Steps at once: {wf.parallel[agent.id] ?? 1}
+            </Button>
+          ) : null}
           {agent.status !== "retired" ? <Button size="sm" variant="danger" disabled={busy} onClick={() => { if (window.confirm(`Retire ${entry.profile.displayName}? A retired agent cannot be brought back.`)) void act("Agent retired.", `agents/${agent.id}/status`, "PUT", { status: "retired" }); }}>Retire</Button> : null}
         </span>
       </div>

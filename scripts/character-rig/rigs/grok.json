@@ -1,0 +1,324 @@
+{
+ "id": "grok",
+ "displayName": "Grok",
+ "front": {
+  "source": "docs/art/animation-handover-v0.2/pack/characters/grok/approved-still.png",
+  "root": [
+   106,
+   242
+  ],
+  "parts": [
+   {
+    "name": "head",
+    "role": "head",
+    "parent": "torso",
+    "pivot": [
+     96,
+     128
+    ],
+    "z": 4,
+    "polygon": [
+     [
+      14,
+      18
+     ],
+     [
+      178,
+      18
+     ],
+     [
+      178,
+      114
+     ],
+     [
+      156,
+      126
+     ],
+     [
+      130,
+      134
+     ],
+     [
+      96,
+      136
+     ],
+     [
+      64,
+      134
+     ],
+     [
+      36,
+      126
+     ],
+     [
+      14,
+      112
+     ]
+    ]
+   },
+   {
+    "name": "cape",
+    "role": "cloth",
+    "parent": "torso",
+    "pivot": [
+     150,
+     140
+    ],
+    "z": 1.5,
+    "polygon": [
+     [
+      146,
+      116
+     ],
+     [
+      240,
+      116
+     ],
+     [
+      240,
+      172
+     ],
+     [
+      150,
+      172
+     ]
+    ]
+   },
+   {
+    "name": "legL",
+    "role": "leg",
+    "parent": null,
+    "pivot": [
+     68,
+     196
+    ],
+    "z": 1,
+    "polygon": [
+     [
+      34,
+      200
+     ],
+     [
+      82,
+      198
+     ],
+     [
+      98.5,
+      206
+     ],
+     [
+      98.5,
+      250
+     ],
+     [
+      30,
+      250
+     ]
+    ],
+    "underlay": [
+     [
+      [
+       46,
+       178
+      ],
+      [
+       98.5,
+       178
+      ],
+      [
+       98.5,
+       208
+      ],
+      [
+       46,
+       208
+      ]
+     ]
+    ]
+   },
+   {
+    "name": "legR",
+    "role": "leg",
+    "parent": null,
+    "pivot": [
+     130,
+     196
+    ],
+    "z": 1,
+    "polygon": [
+     [
+      98.5,
+      206
+     ],
+     [
+      116,
+      198
+     ],
+     [
+      166,
+      200
+     ],
+     [
+      170,
+      250
+     ],
+     [
+      98.5,
+      250
+     ]
+    ],
+    "underlay": [
+     [
+      [
+       98.5,
+       178
+      ],
+      [
+       150,
+       178
+      ],
+      [
+       150,
+       208
+      ],
+      [
+       98.5,
+       208
+      ]
+     ]
+    ]
+   },
+   {
+    "name": "torso",
+    "role": "torso",
+    "default": true,
+    "parent": null,
+    "pivot": [
+     98,
+     196
+    ],
+    "z": 2,
+    "underlay": [
+     [
+      [
+       140,
+       126
+      ],
+      [
+       156,
+       126
+      ],
+      [
+       156,
+       170
+      ],
+      [
+       140,
+       170
+      ]
+     ],
+     [
+      [
+       76,
+       114
+      ],
+      [
+       116,
+       114
+      ],
+      [
+       116,
+       134
+      ],
+      [
+       76,
+       134
+      ]
+     ]
+    ]
+   }
+  ],
+  "eyes": [
+   {
+    "c": [
+     83,
+     101
+    ],
+    "r": [
+     13,
+     4
+    ]
+   },
+   {
+    "c": [
+     125,
+     101
+    ],
+    "r": [
+     13,
+     4
+    ]
+   }
+  ],
+  "eyeStyle": "visor",
+  "visor": "#07070c"
+ },
+ "back": {
+  "mode": "derived",
+  "face": [
+   [
+    30,
+    30
+   ],
+   [
+    156,
+    30
+   ],
+   [
+    162,
+    64
+   ],
+   [
+    162,
+    112
+   ],
+   [
+    142,
+    128
+   ],
+   [
+    96,
+    134
+   ],
+   [
+    56,
+    130
+   ],
+   [
+    34,
+    114
+   ],
+   [
+    28,
+    64
+   ]
+  ],
+  "hairBand": [
+   66,
+   90
+  ],
+  "hairColour": "#232329",
+  "hairTexture": 0.15,
+  "bodyTexture": 0.3
+ },
+ "motion": {
+  "legSwing": 5,
+  "armSwing": 0,
+  "bob": 2,
+  "lift": 0.18,
+  "sitWiden": 0
+ },
+ "notes": [
+  "arms are folded in the approved art, so they stay folded (part of the torso): no arm swing, typing is a lean and nod"
+ ]
+}

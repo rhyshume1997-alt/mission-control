@@ -617,7 +617,7 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
                 checked={agentActivity}
                 onChange={(event) => setAgentActivity(event.target.checked)}
               />
-              Include agent activity (read-only summary of the workforce)
+              Include agent and security activity (read-only summaries of the workforce and of Sys's notices)
             </label>
             {status?.memoryEnabled && !!chat.use_memory && (
               <fieldset className="space-y-1">

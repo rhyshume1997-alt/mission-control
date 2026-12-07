@@ -22,6 +22,12 @@ import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
 import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
 import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
+import { createRefusalCounter, createSysStore, ingestSysSources } from "./sys-store.ts";
+import { createSysRouter } from "./sys-router.ts";
+import { createAskSys } from "./sys-ask.ts";
+import { combineActivity, noticeDigest } from "../sys/notices.ts";
+import type { OzoProvider } from "./ozo-provider.ts";
+import { kioskCounts } from "./kiosk-counts.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -44,12 +50,14 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
+import { workerRefusal } from "./workspace-executions.ts";
+import { planStoppedFor } from "./workspace-plans.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; growth: ReturnType<typeof createGrowth>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; growth: ReturnType<typeof createGrowth>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -74,6 +82,12 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
   let workspace: ReturnType<typeof createWorkspace>;
+  let sysStore: ReturnType<typeof createSysStore>;
+  // The desktop's local model runtime, if any. Ask Sys uses it and nothing else.
+  let localModels: OzoProvider | undefined;
+  let sysTimer: ReturnType<typeof setInterval> | null = null;
+  // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
+  const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
@@ -89,7 +103,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         }
       },
       /** Agent activity for Ozo to summarise. Read-only; the agents host is created below and read only when asked. */
-      agentActivity: () => (agents ? agents.activity() : null),
+      // Agent activity plus Sys's notices to Ozo (closed fields only), attached to a turn only when the owner asks.
+      agentActivity: () => combineActivity(agents ? agents.activity() : null, sysStore ? noticeDigest(sysStore.notices("ozo", 30), config.now?.() ?? Date.now(), 700) : null),
       ...ozoOptions,
     });
     network = createNetwork(db, config.dataDir, config.platformSimulation === true);
@@ -140,8 +155,11 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
     if (production && config.agentsTicker === true) agents.start();
     // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
-    workerStore = createWorkerStore(db, { queue: agents.workerQueue, clock: config.now });
-    workers = createWorkerRouter(workerStore);
+    // A step of a stopped plan counts as cancelled for the worker routes (start, heartbeat, log, checkpoint, result), even
+    // if its chain was created concurrently with the stop.
+    const agentQueue = agents.workerQueue;
+    workerStore = createWorkerStore(db, { queue: { ...agentQueue, cancelled: (taskId, attempt) => agentQueue.cancelled(taskId, attempt) || planStoppedFor(db, taskId) }, clock: config.now });
+    workers = createWorkerRouter(workerStore, { refused: () => refusals.note("worker_credential_refused") });
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
     resilience = createResilience(db, config, { clock: config.now });
@@ -149,6 +167,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
     const reachable = config.platformSimulation !== true && !config.previewSession;
     const localRuntime = ozoOptions.provider ?? (reachable && config.workspaceOllama ? loopbackOllama(config.workspaceOllama) : undefined);
+    localModels = localRuntime;
     const secretsDir = config.integrationSecretDir ?? join(config.dataDir, "integration-secrets");
     workspace = createWorkspace(db, {
       secretsDir,
@@ -169,7 +188,20 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
           // Models each verified executor offers on an online worker (OpenCode needs one: it runs a local model).
           models: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? []).filter((x) => x.verified && x.models.length).map((x) => [x.id, x.models]))),
+          online: (workerStore?.list() ?? []).some((w) => w.revokedAt === null && w.online),
+          // The owner's per-agent setting: how many delegated steps may run at once (1 unless raised to 2).
+          parallel: config.execAgent ? agents.workerSteps(config.execAgent) : 1,
+          // The worker's own admission rule on what it last reported, for the step's own tool and model (memory, GPU, job limit).
+          refusal: workerRefusal(workerStore?.list() ?? [], config.now?.() ?? Date.now()),
         }),
+        holder: (taskId) => {
+          const lease = workerStore?.leaseFor(taskId) ?? null;
+          if (!lease) return null;
+          const w = workerStore!.list().find((x) => x.id === lease.workerId);
+          return { online: Boolean(w && w.revokedAt === null && w.online), stale: lease.expiresAt <= (config.now?.() ?? Date.now()) };
+        },
+        measured: () => agents.measured(),
+        briefs: (input) => agents.previewBriefs(input),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable
@@ -184,11 +216,38 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           ]
         : [],
     });
+    // Sys: deterministic rules over what Mission Control already records. Genuine incidents reach the owner's
+    // notifications inbox and Ozo's notices automatically (the owner's standing authority); nothing here acts on any system.
+    sysStore = createSysStore(db, {
+      clock: config.now,
+      backupsEnabled: () => platform.enabled("backups"),
+      refusals,
+      // Preview and simulated hosts hold fixtures: they never notify anyone or queue an investigation.
+      fixture: config.previewSession || config.platformSimulation === true,
+      // Called only for incidents Sys's automation chose (genuine, medium or above or a confirmed threat, within the
+      // hourly cap). Title and summary are Sys's own words; collector text stays in the evidence.
+      notify: (incident, kind) => {
+        try {
+          platform.notifySys({ incidentId: incident.id, occurrence: incident.occurrences, severity: incident.severity === "critical" ? "critical" : "warning", title: `Sys: ${incident.title}`, message: kind === "returned" ? `Seen again. ${incident.summary}` : incident.summary, observedAt: Math.min(incident.lastSeen, Date.now()) });
+        } catch { /* a full inbox never stops Sys recording the incident */ }
+      },
+    });
+    // The only evaluator: the timer (and the owner's rate-limited refresh). Reading Sys's pages never evaluates.
+    sysTimer = setInterval(() => { try { sysStore.run(); } catch (error) { console.error(`[sys] evaluation failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
+    sysTimer.unref?.();
   } catch (error) {
+    if (sysTimer) clearInterval(sysTimer);
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, growth: growth!, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace! };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, growth: growth!, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, sys: createSysRouter(sysStore!, {
+    ask: createAskSys({
+      provider: () => localModels,
+      lease: inference,
+      clock: config.now,
+      records: () => ({ incidents: sysStore!.incidents({ limit: 60 }), briefing: sysStore!.briefing(), at: sysStore!.state().at }),
+    }),
+  }) };
   return {
     get db() {
       return ctx.db;
@@ -196,7 +255,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { if (workerSweep) clearInterval(workerSweep); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
@@ -364,6 +423,19 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
         monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
         windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
+        // Stable, no free text: whether a genuine open Sys incident exists and how severe. The office keys on this.
+        sys: ctx.sysStore.office(),
+        // Counts for the tablet kiosk: numbers only.
+        kiosk: kioskCounts(ctx.db, (ctx.config.now ?? Date.now)()),
+      });
+    }
+    if (path.startsWith("/api/v1/sys/")) {
+      return await ctx.sys({
+        request, path, json, read: () => readJson(request, 16 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
       });
     }
     if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
@@ -776,8 +848,9 @@ function hardwareAllowed(ctx: Ctx, id: string) {
 
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
   const initial = collectorFromBearer(ctx, request);
-  if (!initial) return json({ error: "unauthorized" }, 401);
-  if (initial.revoked_at != null) return json({ error: "revoked" }, 403);
+  const refused = () => { if (request.headers.get("authorization")) ctx.sysStore.noteRefusal("collector_credential_refused"); };
+  if (!initial) { refused(); return json({ error: "unauthorized" }, 401); }
+  if (initial.revoked_at != null) { refused(); return json({ error: "revoked" }, 403); }
   const body = heartbeatOnly ? null : await readJson(request);
   if (!ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
@@ -836,10 +909,18 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ? ingestWindowsSecurity(ctx.db, collector.id, body.windowsSecurity, now)
       : { stored: false, error: "not_accepted" };
   }
+  // Sys's network inventory (tailnet devices, listening ports) likewise, from either platform, never from a preview.
+  let sysSources: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "sysSources")) {
+    sysSources = !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestSysSources(ctx.db, collector.id, body.sysSources, now)
+      : { stored: false, error: "not_accepted" };
+  }
   return json({
     ok: true,
     stored: Boolean(normalized),
     ...(monitoring && { monitoring }),
+    ...(sysSources && { sysSources }),
     ...(windowsSecurity && { windowsSecurity }),
     ...(hardware && { hardware: hardware.duplicate ? { stored: false, duplicate: true } : hardware.error ? { stored: false, error: hardware.error } : { stored: true } }),
     ...(normalized && { errors: normalized.errors }),

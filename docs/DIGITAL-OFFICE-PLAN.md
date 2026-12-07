@@ -94,3 +94,17 @@ All plain TypeScript and React with CSS. No game engine, canvas library or new d
 | 2. State machine and endpoint | Done (`e011b16`) | 7 state-machine tests; host test of `/api/v1/office/state` (no input or output, 404 without a session, 405 on writes, inference flag follows the lease). |
 | 3. Office scene and profiles | Done (`e011b16`) | 3 layout tests; browser check at 800 × 600, 375 × 812 and 1280 × 800 with stand-in data from a local test worker. Reduced motion: unit test only. Frame rate not measured on a real tablet. |
 | 4. Review and regression | In progress | ChatGPT architecture review taken (see the ledger). Windows suites as recorded. Linux suite and the owner's go-ahead still needed before deployment. |
+
+## 10. Isometric prototype (7 December 2026, branch `claude/office-isometric`)
+
+Approved by the architecture reviewer: isometric 2.5D in PixiJS (not three.js), keeping the simulation engine. Built as
+an opt-in prototype; the DOM office stays the default and is unchanged unless `/office?renderer=iso` is asked for.
+
+- Projection layer `src/lib/mission/characters/office-iso.ts` (floor grid to screen and back, furniture on the
+  simulation's own blocked cells, depth order, headings). The simulation is not forked.
+- Behaviour hooks `src/lib/mission/characters/office-behaviour.ts`: seated at the desk only while a real task runs,
+  approvals walk from real pending approvals, Sys checks his screens when a reading's own timestamp changes.
+- Renderer `src/components/mission/characters/office-iso.tsx`, loaded lazily. All furniture is placeholder art
+  (`public/office/README.md`).
+- Benchmark and screenshots: `docs/RENDERER-BENCHMARK.md`, section "Isometric prototype".
+- Next: Ozo's directional sheets (`docs/CHARACTER-ASSET-GAPS.md`), then a direction key in the manifest.
