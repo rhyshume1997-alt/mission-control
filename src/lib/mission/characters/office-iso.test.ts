@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { characterIds, type CharacterId } from "./manifest.ts";
 import type { CharacterStatus } from "./office-state.ts";
-import { pieces, positionFor, seats, type Point } from "./office-layout.ts";
-import { GRID, centreOf, createWorld, furnitureGrid, pieceCells, seeded, step } from "./office-sim.ts";
+import { pieces, positionFor, props, seats, type Point } from "./office-layout.ts";
+import { GRID, centreOf, createWorld, furnitureGrid, pieceCells, propCells, seeded, step } from "./office-sim.ts";
 import { facingPiece, isoPose, sofaPoses } from "./office-behaviour.ts";
 import {
-  ACTOR_RADIUS, FLOOR, SOFA, actorBox, cellToScreen, depthOrder, drawnBefore, facingFor, floorToRoom, headingToBox, isoHeading, pieceBox, projection,
+  ACTOR_RADIUS, FLOOR, SOFA, actorBox, cellToScreen, depthOrder, drawnBefore, facingFor, floorToRoom, headingToBox, isoHeading, pieceBox, projection, propBox,
   roomToFloor, screenToCell, separateTags, sofaSeat, type Drawable, type FloorBox,
 } from "./office-iso.ts";
 
@@ -58,6 +58,15 @@ it("furniture is drawn on exactly the cells the simulation blocks", () => {
       covered[r * GRID.cols + c] = 1;
       const f = P.toFloor(cellToScreen(P, { c, r }));
       assert.ok(f.u > b.u0 && f.u < b.u1 && f.v > b.v0 && f.v < b.v1, `${piece.id}: cell ${c},${r} outside its drawn box`);
+    }
+  }
+  for (const prop of props) {
+    const { from, to } = propCells(prop.at, prop.half);
+    const b = propBox(prop);
+    for (let r = from.r; r <= to.r; r++) for (let c = from.c; c <= to.c; c++) {
+      covered[r * GRID.cols + c] = 1;
+      const f = P.toFloor(cellToScreen(P, { c, r }));
+      assert.ok(f.u > b.u0 && f.u < b.u1 && f.v > b.v0 && f.v < b.v1, `${prop.id}: cell ${c},${r} outside its drawn box`);
     }
   }
   assert.deepEqual([...covered], [...blocked]);

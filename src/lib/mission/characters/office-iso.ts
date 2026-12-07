@@ -1,5 +1,5 @@
-import { GRID, cellOf, centreOf, pieceCells, type Cell } from "./office-sim.ts";
-import { pieces, type Piece, type PieceId } from "./office-layout.ts";
+import { GRID, cellOf, centreOf, pieceCells, propCells, type Cell } from "./office-sim.ts";
+import { pieces, type Piece, type PieceId, type Prop } from "./office-layout.ts";
 
 /**
  * Isometric (2.5D) projection of the office floor, for the isometric renderer prototype.
@@ -77,6 +77,14 @@ export type FloorBox = { u0: number; u1: number; v0: number; v1: number };
 /** The floor rectangle a piece of furniture stands on: exactly its blocked cells in the simulation's grid. */
 export function pieceBox(piece: Piece): FloorBox {
   const { from, to } = pieceCells(piece);
+  const cw = 100 / GRID.cols, ch = (100 - GRID.top) / GRID.rows;
+  const a = roomToFloor({ x: from.c * cw, y: GRID.top + from.r * ch });
+  const b = roomToFloor({ x: (to.c + 1) * cw, y: GRID.top + (to.r + 1) * ch });
+  return { u0: a.u, u1: b.u, v0: a.v, v1: b.v };
+}
+/** The floor rectangle a prop (plant, drinks cooler) stands on: exactly its blocked cells. */
+export function propBox(prop: Prop): FloorBox {
+  const { from, to } = propCells(prop.at, prop.half);
   const cw = 100 / GRID.cols, ch = (100 - GRID.top) / GRID.rows;
   const a = roomToFloor({ x: from.c * cw, y: GRID.top + from.r * ch });
   const b = roomToFloor({ x: (to.c + 1) * cw, y: GRID.top + (to.r + 1) * ch });

@@ -7,7 +7,7 @@ import { officeState, type CharacterStatus, type OfficeSnapshot, type OfficeTask
 import { positionFor } from "./office-layout.ts";
 import { callHome, createWorld, seeded, step, type World } from "./office-sim.ts";
 import {
-  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, readingStamps, seatPhase, sofaPoses, sysCanCheck,
+  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, idlePoses, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, readingStamps, seatPhase, sofaPoses, sysCanCheck,
 } from "./office-behaviour.ts";
 
 const NOW = Date.UTC(2026, 11, 7, 12);
@@ -162,7 +162,7 @@ it("idle strolls stay idle: labelled idle, never seated or working, and screens 
     for (const a of w.agents) {
       const s = statuses.find((x) => x.id === a.id);
       const pose = isoPose(a, s, { typingFrames: true, checking: false });
-      if (a.wandering) { assert.equal(pose, "strolling"); seen.add(a.id); }
+      if (a.wandering) { assert.ok(idlePoses.has(pose), `${a.id} on an idle trip is ${pose}`); assert.match(poseLabel[pose], /^Idle/); seen.add(a.id); }
       assert.notEqual(pose, "seated");
       assert.notEqual(pose, "seated-typing");
     }
@@ -173,14 +173,16 @@ it("idle strolls stay idle: labelled idle, never seated or working, and screens 
   assert.deepEqual(deskScreen({ ...statuses.find((s) => s.id === "claude")!, presence: "disconnected" }), { mode: "disconnected", text: "Disconnected" });
 });
 
-it("a settled character faces what its pose is about, and only resting poses sit on the sofa", () => {
+it("a settled character faces what its pose is about, and only resting poses (and the simulated idle sofa) sit on the sofa", () => {
   assert.equal(facingPiece("seated", "claude"), "claude");
   assert.equal(facingPiece("seated-typing", "claude"), "claude");
   assert.equal(facingPiece("checking-screens", "sys"), "sys");
   assert.equal(facingPiece("approvals", "chatgpt"), "approvals");
   assert.equal(facingPiece("talking", "gemini"), "collab");
   for (const pose of ["idle", "strolling", "walking", "resting", "sleeping", "absent"] as const) assert.equal(facingPiece(pose, "ozo"), null, pose);
-  assert.deepEqual([...sofaPoses].sort(), ["absent", "resting", "sleeping"]);
+  assert.equal(facingPiece("inspecting", "sys"), "sys");
+  assert.equal(facingPiece("idle-doze", "gemini"), "gemini");
+  assert.deepEqual([...sofaPoses].sort(), ["absent", "idle-sofa", "resting", "sleeping"]);
 });
 
 it("sitting down plays once when a character becomes seated, standing up plays in reverse only while it stays put", () => {

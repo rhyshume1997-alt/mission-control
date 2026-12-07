@@ -1,6 +1,7 @@
 import type { CharacterManifest } from "./manifest.ts";
 import type { CharacterStatus, OfficeSnapshot } from "./office-state.ts";
 import type { Activity } from "./office-sim.ts";
+import type { IdleKind } from "./office-idle.ts";
 
 /**
  * What a character is visibly doing in the isometric office, derived only from real records.
@@ -11,7 +12,10 @@ import type { Activity } from "./office-sim.ts";
  * - **Sys checks his screens**: whenever a new monitoring reading arrives (a reading's own timestamp changes), he goes
  *   to his security desk and looks at his screens for a few seconds. The first reading a page sees sets the baseline,
  *   so opening the office does not count as a new reading.
- * - Idle strolls are the simulation's own and are labelled idle. Nothing here makes anyone work or move without a record.
+ * - **Sys inspects a security event**: when a genuine incident is on record (a monitor Kuma reports offline, or a
+ *   Windows security finding that needs a look), he goes to his desk and inspects it, once per distinct incident.
+ * - Idle life (strolls, visits, the sofa, a drink, a patrol round, dozing) is the simulation's own, SIMULATED, and is
+ *   labelled "Idle" on every tag. Nothing here makes anyone work or move without a record.
  *
  * Pure: no browser code, so every rule is unit tested.
  */
@@ -75,12 +79,18 @@ export function deskScreen(status: CharacterStatus | undefined, checking = false
   return { mode: "off", text: "Not connected" };
 }
 
-export type IsoPose = "walking" | "seated-typing" | "seated" | "approvals" | "checking-screens" | "talking" | "resting" | "sleeping" | "absent" | "idle" | "strolling";
-/** The short label shown on a character's name tag for each pose. */
+export type IsoPose =
+  | "walking" | "seated-typing" | "seated" | "approvals" | "checking-screens" | "inspecting" | "talking" | "resting" | "sleeping" | "absent"
+  | "idle" | "strolling" | "patrolling" | "idle-visit" | "idle-sofa" | "idle-drink" | "idle-doze" | "celebrating" | "frustrated";
+/** The short label shown on a character's name tag for each pose. Every simulated idle pose says "Idle". */
 export const poseLabel: Record<IsoPose, string> = {
   "walking": "Walking", "seated-typing": "Working", "seated": "Working", "approvals": "Awaiting approval", "checking-screens": "Checking a reading",
-  "talking": "At the table", "resting": "Resting", "sleeping": "Asleep", "absent": "Not connected", "idle": "Idle", "strolling": "Idle",
+  "inspecting": "Inspecting a security event", "talking": "At the table", "resting": "Resting", "sleeping": "Asleep", "absent": "Not connected",
+  "idle": "Idle", "strolling": "Idle", "patrolling": "Idle (walking a round)", "idle-visit": "Idle (visiting)", "idle-sofa": "Idle (on the sofa)",
+  "idle-drink": "Idle (getting a drink)", "idle-doze": "Idle (dozing)", "celebrating": "Finished a task", "frustrated": "A task failed",
 };
+/** Poses that are simulated idle life, never work. */
+export const idlePoses: ReadonlySet<IsoPose> = new Set<IsoPose>(["idle", "strolling", "patrolling", "idle-visit", "idle-sofa", "idle-drink", "idle-doze"]);
 
 /** Whether a dedicated typing frame animation exists for a character. Today none does. */
 export const hasTypingFrames = (m: CharacterManifest, id: CharacterStatus["id"]) => !!m.characters[id]?.states?.type;
@@ -89,30 +99,74 @@ export const hasTypingFrames = (m: CharacterManifest, id: CharacterStatus["id"])
  * The pose for one character, from the simulation's activity (which only follows real statuses) and its real status.
  * Walking on a stroll (or back from one) is labelled idle; walking because a record moved it is plain walking.
  */
-export function isoPose(agent: { activity: Activity; wandering: boolean }, status: CharacterStatus | undefined, o: { typingFrames: boolean; checking: boolean }): IsoPose {
+export function isoPose(
+  agent: { activity: Activity; wandering: boolean; idle?: { kind: IdleKind | "doze" } | null; react?: { state: "celebrate" | "frustrated" } | null },
+  status: CharacterStatus | undefined,
+  o: { typingFrames: boolean; checking: boolean; inspecting?: boolean },
+): IsoPose {
+  const idle = agent.idle?.kind ?? null;
   switch (agent.activity) {
-    // An available character at its station walks only on a stroll or on the way back from one.
-    case "walking": return agent.wandering || (status?.presence === "available" && status.place === "station") ? "strolling" : "walking";
-    case "lingering": return "strolling";
+    // An available character at its station walks only on an idle trip or on the way back from one.
+    case "walking":
+      if (idle === "patrol") return "patrolling";
+      return agent.wandering || (status?.presence === "available" && status.place === "station") ? "strolling" : "walking";
+    case "lingering":
+      return idle === "visit" ? "idle-visit" : idle === "sofa" ? "idle-sofa" : idle === "drink" ? "idle-drink" : idle === "doze" ? "idle-doze" : idle === "patrol" ? "patrolling" : "strolling";
     case "working": return status && status.presence === "live" && status.place === "station" && status.taskId ? (o.typingFrames ? "seated-typing" : "seated") : "idle";
     case "waiting": return status?.place === "approvals" ? "approvals" : "idle";
     case "talking": return "talking";
     case "sitting": return "resting";
     case "sleeping": return "sleeping";
     case "absent": return "absent";
-    case "idle": return o.checking && status?.id === "sys" ? "checking-screens" : agent.wandering ? "strolling" : "idle";
+    case "idle":
+      if (status?.id === "sys" && o.inspecting) return "inspecting";
+      if (o.checking && status?.id === "sys") return "checking-screens";
+      if (agent.react) return agent.react.state === "celebrate" ? "celebrating" : "frustrated";
+      return agent.wandering ? "strolling" : "idle";
   }
 }
 
+/**
+ * A genuine Sys incident on record, as a key that changes when the incident does: monitors Kuma reports offline in a
+ * current reading, or Windows security findings that need a look in a current reading. Null when there is none (or no
+ * current reading, so nothing is known). Stale or unavailable sources never count as an incident.
+ */
+export function sysIncident(s: Pick<OfficeSnapshot, "monitoring" | "windowsSecurity"> | null): { key: string; text: string } | null {
+  if (!s) return null;
+  const parts: string[] = [], keys: string[] = [];
+  const m = s.monitoring;
+  if (m && m.status === "current") {
+    const down = m.monitors.filter((x) => x.state === "offline").map((x) => x.name).sort();
+    if (down.length) { keys.push(`kuma:${down.join(",")}`); parts.push(`${down.length} monitor${down.length === 1 ? "" : "s"} offline`); }
+  }
+  const w = s.windowsSecurity;
+  if (w && w.status === "current" && w.attention.length) { keys.push(`windows:${[...w.attention].sort().join("|")}`); parts.push(w.attention[0]!); }
+  return keys.length ? { key: keys.join(";"), text: parts.join("; ") } : null;
+}
+/** How long Sys inspects a new incident at his desk, in simulation seconds. */
+export const INSPECT_SECONDS = 10;
+export type IncidentCheck = { seen: string | null; due: boolean; until: number };
+export const noIncidentCheck: IncidentCheck = { seen: null, due: false, until: -Infinity };
+/** Notes the current incident key; a new one (not seen before) is due for inspection if Sys can act on it now. */
+export function noteIncident(c: IncidentCheck, key: string | null, eligible: boolean): { check: IncidentCheck; started: boolean } {
+  if (!key) return { check: { ...c, seen: null, due: false }, started: false };
+  if (key === c.seen) return { check: c, started: false };
+  return { check: { ...c, seen: key, due: eligible }, started: eligible };
+}
+export function advanceIncident(c: IncidentCheck, atDesk: boolean, now: number): IncidentCheck {
+  return c.due && atDesk ? { ...c, due: false, until: now + INSPECT_SECONDS } : c;
+}
+export const isInspecting = (c: IncidentCheck, atDesk: boolean, now: number) => atDesk && now < c.until;
+
 /** Poses drawn seated on the sofa when a character has settled on one of its seats (resting, asleep, not connected). */
-export const sofaPoses: ReadonlySet<IsoPose> = new Set<IsoPose>(["resting", "sleeping", "absent"]);
+export const sofaPoses: ReadonlySet<IsoPose> = new Set<IsoPose>(["resting", "sleeping", "absent", "idle-sofa"]);
 
 /**
  * What a settled character faces: its own desk while seated or looking at its screens, the approvals station while
  * waiting there, the table while at it. Null leaves the facing as it was (for example the way it last walked).
  */
 export function facingPiece(pose: IsoPose, id: CharacterStatus["id"]): CharacterStatus["id"] | "approvals" | "collab" | null {
-  if (pose === "seated" || pose === "seated-typing" || pose === "checking-screens") return id;
+  if (pose === "seated" || pose === "seated-typing" || pose === "checking-screens" || pose === "inspecting" || pose === "idle-doze") return id;
   if (pose === "approvals") return "approvals";
   if (pose === "talking") return "collab";
   return null;

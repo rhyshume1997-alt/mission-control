@@ -12,3 +12,16 @@ export function validateOfficeSearch(search: Record<string, unknown>): OfficeSea
   return { ...(search.view === "full" ? { view: "full" as const } : {}), ...(search.renderer === "iso" ? { renderer: "iso" as const } : {}) };
 }
 export const officeViewFrom = (search: OfficeSearch): OfficeView => (search.renderer === "iso" ? "iso" : DEFAULT_OFFICE_VIEW);
+
+/** The renderers a page can ask for (office-page.tsx `OfficeRenderer`). */
+export type RequestedRenderer = "dom" | "canvas" | "pixi" | "iso";
+/**
+ * The renderer actually drawn, and why it differs from the one asked for. The isometric office and the PixiJS layer
+ * need WebGL; without it, or once the isometric office has reported that it could not start, the page draws the
+ * standard DOM office (v0.1), which needs neither, and says so. The DOM and Canvas 2D offices never fall back.
+ */
+export function rendererFor(requested: RequestedRenderer, env: { webgl: boolean; isoFailed: string | null }): { renderer: RequestedRenderer; fallback: string | null } {
+  if (requested === "iso" && env.isoFailed) return { renderer: "dom", fallback: `The isometric office could not start (${env.isoFailed}), so the standard office is shown.` };
+  if ((requested === "iso" || requested === "pixi") && !env.webgl) return { renderer: "dom", fallback: "This browser has no WebGL, so the standard office is shown." };
+  return { renderer: requested, fallback: null };
+}

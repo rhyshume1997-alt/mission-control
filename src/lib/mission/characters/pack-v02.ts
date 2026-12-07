@@ -105,8 +105,9 @@ export const rearFacing = (towardsDesk: Heading | null): "NE" | "NW" => (towards
 // ---------------------------------------------------------------------------------------------------------------------
 // The clip to show.
 // ---------------------------------------------------------------------------------------------------------------------
-export type MotionKind = "walk" | "stand" | "sit" | "seated" | "type" | "standup";
-export type Motion = { kind: MotionKind; clip: string; startedAt: number };
+export type MotionKind = "walk" | "stand" | "sit" | "seated" | "type" | "standup" | "react" | "act";
+/** `played`: the last reaction key already played, so a reaction plays once per real event. */
+export type Motion = { kind: MotionKind; clip: string; startedAt: number; played?: string };
 export type MotionInput = {
   now: number;
   /** The position changed since the last frame (the simulation moved the character). */
@@ -117,11 +118,17 @@ export type MotionInput = {
   working: boolean;
   /** Heading for walking and standing. */
   heading: Heading;
-  /** The rear-facing view for the workstation. */
-  desk: "NE" | "NW";
-  /** Not drawn from the pack at all now (on the sofa, absent, disconnected): any transition is dropped at once. */
+  /** The view for the seat: rear-facing (north-east or north-west) at a workstation, south-west on the sofa. */
+  desk: PackDirection;
+  /** Not drawn from the pack at all now (on the sofa without sofa clips, absent, disconnected): any transition is dropped at once. */
   elsewhere: boolean;
   reducedMotion: boolean;
+  /** Seated and dozing (simulated idle life): `sleep_*` if the character has it, otherwise `seated_*`. */
+  dozing?: boolean;
+  /** A reaction to a real finished or failed run, once per key: `celebrate_*` or `frustrated_*` if the character has it. */
+  react?: { action: "celebrate" | "frustrated"; key: string } | null;
+  /** A standing action with its own clip if the character has one (`inspect` for Sys, `drink`); otherwise it stands. */
+  action?: string | null;
 };
 
 /** What a clip resolves to: the clip itself, a static stand-in for a missing one, or nothing in the pack. */
@@ -156,6 +163,10 @@ export function clipFrame(c: PackClip, t: number): number {
  * same answer, so the rules are unit tested.
  */
 export function nextMotion(prev: Motion | null, i: MotionInput, clips: Record<string, PackClip>): Motion | null {
+  const m = motionFor(prev, i, clips);
+  return m && prev?.played && !m.played ? { ...m, played: prev.played } : m;
+}
+function motionFor(prev: Motion | null, i: MotionInput, clips: Record<string, PackClip>): Motion | null {
   if (i.elsewhere) return null;
   const start = (kind: MotionKind, name: string): Motion => (prev && prev.kind === kind && prev.clip === name ? prev : { kind, clip: name, startedAt: i.now });
   const dir = toPackDirection(i.heading);
@@ -170,14 +181,22 @@ export function nextMotion(prev: Motion | null, i: MotionInput, clips: Record<st
     if (prev?.kind === "sit" && !done(prev)) return prev;
     const seatedAlready = prev && (prev.kind === "seated" || prev.kind === "type" || prev.kind === "sit");
     if (!seatedAlready) return start("sit", `sit_${i.desk}`);
-    return i.working ? start("type", `type_${i.desk}`) : start("seated", `seated_${i.desk}`);
+    if (i.working) return start("type", `type_${i.desk}`);
+    return start("seated", i.dozing && clips[`sleep_${i.desk}`] ? `sleep_${i.desk}` : `seated_${i.desk}`);
   }
-  // Not at the desk and not moving: stand up once if just seated there, then stand.
+  // Not at the seat and not moving: stand up once if just seated there, then stand.
   if (prev && (prev.kind === "seated" || prev.kind === "type" || prev.kind === "sit")) {
-    const side = prev.clip.endsWith("NW") ? "NW" : "NE";
-    return start("standup", `standup_${side}`);
+    return start("standup", `standup_${prev.clip.slice(-2)}`);
   }
   if (prev?.kind === "standup" && !done(prev)) return prev;
+  // A reaction to a real event: its clip once, then standing; without the clip, nothing from the pack (the office
+  // shows the character's existing v0.1 reaction instead).
+  if (i.react && prev?.played !== i.react.key) {
+    const name = `${i.react.action}_${dir}`;
+    if (prev?.kind === "react" && prev.clip === name) return done(prev) ? { kind: "stand", clip: `stand_${dir}`, startedAt: i.now, played: i.react.key } : prev;
+    return clips[name] ? { kind: "react", clip: name, startedAt: i.now, played: prev?.played } : null;
+  }
+  if (i.action && clips[`${i.action}_${dir}`]) return start("act", `${i.action}_${dir}`);
   return start("stand", `stand_${dir}`);
 }
 

@@ -3,15 +3,16 @@ import type { Container, Graphics, Sprite, Spritesheet, Text, Texture, TextureSo
 import { CHARACTER_BASE, characterIds, frameAt, resolveIsoVisual, resolveVisual, type CharacterId, type CharacterManifest, type CharacterState, type Heading } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/office-state";
-import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
+import { pieces, positionFor, props as floorProps, type PieceId } from "@/lib/mission/characters/office-layout";
 import { callHome, visualFor, type Agent, type World } from "@/lib/mission/characters/office-sim";
 import {
-  ACTOR_RADIUS, SOFA, actorBox, depthOrder, facingFor, headingToBox, isoHeading, pieceBox, projection, reachSeat, roomToFloor, separateTags, sofaSeat,
+  ACTOR_RADIUS, SOFA, actorBox, depthOrder, facingFor, headingToBox, isoHeading, pieceBox, projection, propBox, reachSeat, roomToFloor, separateTags, sofaSeat,
   type Drawable, type FloorBox, type FloorPoint, type Projection, type Tag,
 } from "@/lib/mission/characters/office-iso";
 import {
-  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, seatPhase, sofaPoses, sysCanCheck,
-  type DeskScreen, type IsoPose, type ReadingStamps, type ScreenCheck,
+  INSPECT_SECONDS, SCREEN_CHECK_SECONDS, advanceCheck, advanceIncident, deskScreen, facingPiece, hasTypingFrames, isChecking, isInspecting, isoPose, noIncidentCheck,
+  noScreenCheck, noteIncident, noteReadings, poseLabel, seatPhase, sofaPoses, sysCanCheck,
+  type DeskScreen, type IncidentCheck, type IsoPose, type ReadingStamps, type ScreenCheck,
 } from "@/lib/mission/characters/office-behaviour";
 import {
   DESK_TOP, PACK_REACH, PACK_V02_BASE, chooseClip, clipMs, floorDeltaToScreen, nextHeading, nextMotion, parsePackManifest, rearFacing, standUpHold, usesPack,
@@ -55,6 +56,10 @@ type Props = {
   timeScale: number;
   /** Sys's sources' reading timestamps (real in the office, a labelled fixture in the lab). */
   readings: ReadingStamps | null;
+  /** A genuine Sys incident on record (`sysIncident`), as a key; null when there is none. */
+  incident: string | null;
+  /** Called when the isometric office cannot start (no WebGL, PixiJS failed), so the page can show the standard office. */
+  onFail?: (why: string) => void;
   /** Approvals waiting, for the badge on the approvals station. */
   pendingApprovals: number;
 };
@@ -173,6 +178,14 @@ function plant(d: Draw, f: FloorPoint, size = 1) {
   g.ellipse(top.x, top.y - k * 0.2, k * 0.2, k * 0.2).fill({ color: pal["leaf-dark"] });
   g.ellipse(top.x - k * 0.08, top.y - k * 0.3, k * 0.14, k * 0.16).fill({ color: pal.leaf });
   g.ellipse(top.x + k * 0.09, top.y - k * 0.26, k * 0.12, k * 0.13).fill({ color: pal.leaf });
+}
+/** The drinks cooler against the back wall: a cabinet and a water bottle on top. */
+function cooler(d: Draw, b: FloorBox) {
+  const { pal } = d;
+  box(d, b, 0, 0.62, pal.ivory);
+  const cu = (b.u0 + b.u1) / 2, cv = (b.v0 + b.v1) / 2, r = Math.min(b.u1 - b.u0, b.v1 - b.v0) * 0.3;
+  box(d, { u0: cu - r, u1: cu + r, v0: cv - r, v1: cv + r }, 0.62, 0.95, pal.dusty, { edge: false });
+  box(d, { u0: b.u0 + 0.04, u1: b.u1 - 0.04, v0: b.v1 - 0.02, v1: b.v1 }, 0.36, 0.42, pal.metal, { edge: false });
 }
 function books(d: Draw, b: FloorBox) {
   const { pal } = d;
@@ -399,12 +412,12 @@ const HEADING_STEP = 0.15;
  * stand between two simulation steps. */
 const MOVING_GRACE_MS = 160;
 const ANCHOR_Y = 0.953;
-const seatedPoses = new Set<IsoPose>(["seated", "seated-typing"]);
+const seatedPoses = new Set<IsoPose>(["seated", "seated-typing", "idle-doze"]);
 /** Seated: the share of the picture kept (head to hips), and the chair's seat height in tiles. */
 const SEATED_CROP = 0.7;
 const SEAT_HEIGHT = 0.4;
 
-export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label, timeScale, readings, pendingApprovals }: Props) {
+export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label, timeScale, readings, incident, pendingApprovals, onFail }: Props) {
   const reducedMotion = useReducedMotion();
   const roomRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -434,6 +447,15 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
     check.current = r.check;
     if (r.started && world.current) callHome(world.current, "sys", SCREEN_CHECK_SECONDS + 1);
   }, [readings, live, world]);
+  // A genuine security incident on record: Sys goes to his desk and inspects it, once per incident.
+  const inspect = useRef<IncidentCheck>(noIncidentCheck);
+  useEffect(() => {
+    const r = noteIncident(inspect.current, incident, sysCanCheck(live.current.find((s) => s.id === "sys")));
+    inspect.current = r.check;
+    if (r.started && world.current) callHome(world.current, "sys", INSPECT_SECONDS + 1);
+  }, [incident, live, world]);
+  const failed = useRef(onFail);
+  failed.current = onFail;
 
   useEffect(() => {
     const host = hostRef.current, roomEl = roomRef.current;
@@ -442,9 +464,17 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
     let stop: (() => void) | null = null;
     let app: import("pixi.js").Application | null = null;
     void (async () => {
-      const PIXI = await import("pixi.js");
-      const a = new PIXI.Application();
-      await a.init({ width: room.w, height: room.h, backgroundAlpha: 0, antialias: true, autoStart: false, sharedTicker: false, resolution: window.devicePixelRatio || 1, autoDensity: true, preference: "webgl" });
+      let PIXI: typeof import("pixi.js");
+      let a: import("pixi.js").Application;
+      try {
+        PIXI = await import("pixi.js");
+        a = new PIXI.Application();
+        await a.init({ width: room.w, height: room.h, backgroundAlpha: 0, antialias: true, autoStart: false, sharedTicker: false, resolution: window.devicePixelRatio || 1, autoDensity: true, preference: "webgl" });
+      } catch (e) {
+        // No WebGL, or PixiJS could not start: the page falls back to the standard office.
+        if (!destroyed) failed.current?.(e instanceof Error ? e.message : String(e));
+        return;
+      }
       if (destroyed) { a.destroy(true); return; }
       app = a;
       a.ticker.stop();
@@ -518,8 +548,12 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           addExtra(`chair-${piece.owner}`, f, (d) => chair(d, f, pal.sage), 0.22, { pack: { id: piece.owner, on: false } });
         } else addExtra(`chair-${piece.owner}`, f, (d) => chair(d, f, pal.sage));
       }
-      addExtra("plant-left", { u: 3.1, v: 0.35 }, (d) => plant(d, { u: 3.1, v: 0.35 }, 1.05), 0.2);
-      addExtra("plant-right", { u: 15.5, v: 0.5 }, (d) => plant(d, { u: 15.5, v: 0.5 }, 1.2), 0.2);
+      // Plants and the drinks cooler stand on exactly the cells the simulation keeps clear of walkers (office-layout.ts `props`).
+      for (const prop of floorProps) {
+        const b = propBox(prop), f = { u: (b.u0 + b.u1) / 2, v: (b.v0 + b.v1) / 2 };
+        if (prop.id === "drinks") addExtra(prop.id, f, (d) => cooler(d, { u0: f.u - 0.16, u1: f.u + 0.16, v0: f.v - 0.14, v1: f.v + 0.14 }), 0, { box: b });
+        else addExtra(prop.id, f, (d) => plant(d, f, prop.id === "plant-left" ? 1.05 : 1.2), 0, { box: b });
+      }
 
       // Live overlays on the furniture: screens, desk glow, rack lights, approvals badge.
       const ledG = new PIXI.Graphics();
@@ -634,6 +668,8 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         const sysAtDesk = !!sysAgent && sysAgent.activity === "idle" && atHome(sysAgent);
         check.current = advanceCheck(check.current, sysAtDesk, sNow);
         const sysChecking = isChecking(check.current, sysAtDesk, sNow);
+        inspect.current = advanceIncident(inspect.current, sysAtDesk, sNow);
+        const sysInspecting = isInspecting(inspect.current, sysAtDesk, sNow);
 
         const items: Drawable[] = built.map((p) => ({ id: p.id, kind: "piece", box: p.box }));
         const tags: (Tag & { actor: Actor })[] = [];
@@ -649,8 +685,8 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const actor = actorFor(agent.id);
           const packSheet = packSheets.get(agent.id);
           const packClips = packSheet ? pack?.characters[agent.id]?.clips : undefined;
-          const pose = isoPose(agent, status, { typingFrames: (typing[agent.id] ?? false) || !!packClips?.type_NE || !!packClips?.type_NW, checking: agent.id === "sys" && sysChecking });
-          screenModes[agent.id] = deskScreen(status, agent.id === "sys" && sysChecking);
+          const pose = isoPose(agent, status, { typingFrames: (typing[agent.id] ?? false) || !!packClips?.type_NE || !!packClips?.type_NW, checking: agent.id === "sys" && sysChecking, inspecting: agent.id === "sys" && sysInspecting });
+          screenModes[agent.id] = deskScreen(status, agent.id === "sys" && (sysChecking || sysInspecting));
           const v = visualFor(agent, status);
           // Settled on a sofa seat (resting, asleep or not connected): drawn sitting on the cushions, not standing in
           // the sofa. Everyone else is drawn exactly where the simulation has them.
@@ -677,6 +713,8 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             heading = actor.walkHeading ?? (actor.last ? isoHeading(actor.last, agent) : null);
           } else if (!moving) { actor.headingFrom = null; actor.walkHeading = null; }
           else heading = actor.walkHeading;
+          // Facing a colleague (a visit, or a real partner at the table) or the drinks cooler.
+          if (!heading && !moving && agent.face && (agent.activity === "lingering" || pose === "talking")) heading = isoHeading(agent, agent.face);
           if (!heading && !moving) {
             const target = facingPiece(pose, agent.id);
             const piece = target ? built.find((p) => p.id === target) : undefined;
@@ -697,11 +735,17 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           let packChoice: ClipChoice = null;
           if (packSheet && packClips) {
             const desk = built.find((p) => p.id === agent.id);
+            // The sofa faces the viewer, so a sofa sitter faces south-west; the pack is used there only once the
+            // character has its own sofa clips (sit and seated, south-west), otherwise the v0.1 seated drawing.
+            const sofaClips = !!packClips.sit_SW && !!packClips.seated_SW;
             actor.motion = nextMotion(actor.motion, {
-              now, moving, atDesk, working: pose === "seated-typing", heading: actor.heading,
-              desk: rearFacing(desk ? headingToBox(f, desk.box) : null),
-              elsewhere: !!onSofa || sofaPoses.has(pose) || !status,
+              now, moving, atDesk: atDesk || (!!onSofa && sofaClips), working: pose === "seated-typing", heading: actor.heading,
+              desk: onSofa ? "SW" : rearFacing(desk ? headingToBox(f, desk.box) : null),
+              elsewhere: (!!onSofa && !sofaClips) || (sofaPoses.has(pose) && !onSofa) || !status,
               reducedMotion,
+              dozing: pose === "idle-doze",
+              react: agent.react && (pose === "celebrating" || pose === "frustrated") ? { action: agent.react.state, key: agent.react.key } : null,
+              action: pose === "inspecting" ? "inspect" : pose === "idle-drink" ? "drink" : null,
             }, packClips);
             packChoice = chooseClip(actor.motion, now, packClips);
             // Stay at the desk while standing up plays, before walking off (office-sim.ts `standUp`).
@@ -742,7 +786,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           // Seated with real frames: the frames show him seated, feet on the floor, so he is drawn whole at floor level
           // with the chair under him. Seated without frames: the still's legs are hidden and its hips rest on the seat.
           const realSeatFrames = visual.kind === "strip" && (atDesk || phase.phase === "standing-up") && (visual.animation === sitStrip || chosen.direction !== null);
-          const seated = (atDesk && !realSeatFrames && !packChoice) || !!onSofa;
+          const seated = (atDesk && !realSeatFrames && !packChoice) || (!!onSofa && !packChoice);
           const crop = seated ? SEATED_CROP : 1;
           let t: Texture | null;
           const packFrame = packChoice ? packSheet!.textures[packClips![packChoice.clip]!.frameIds[packChoice.frame]!] ?? null : null;

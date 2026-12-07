@@ -67,6 +67,19 @@ export const seats: Record<Exclude<Place, "station">, Point[]> = {
   ],
 };
 
+/**
+ * Small floor props the walking grid avoids, besides the furniture: two plants by the back corners and the drinks cooler
+ * against the back wall. `half` is half the prop's floor size, in room percentages. Characters fetching a drink stand
+ * at `drinksSpot`, in front of the cooler.
+ */
+export type Prop = { id: "plant-left" | "plant-right" | "drinks"; at: Point; half: { x: number; y: number }; label: string };
+export const props: Prop[] = [
+  { id: "plant-left", at: { x: 19.4, y: 33.5 }, half: { x: 1.4, y: 2.2 }, label: "Plant" },
+  { id: "plant-right", at: { x: 96.9, y: 35 }, half: { x: 1.4, y: 2.2 }, label: "Plant" },
+  { id: "drinks", at: { x: 50, y: 32.6 }, half: { x: 1.3, y: 2 }, label: "Drinks cooler" },
+];
+export const drinksSpot: Point = { x: 50, y: 38.2 };
+
 /** Where a character stands. A character at its station stands beside its own furniture, on the side towards the room's middle. */
 export function positionFor(status: CharacterStatus, all: CharacterStatus[]): Point {
   if (status.place === "station") {

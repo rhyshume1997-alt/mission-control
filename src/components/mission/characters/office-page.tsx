@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Maximize2, Minimize2 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { characterIds, type CharacterId, type CharacterManifest, type CharacterState } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import { officeState, type CharacterStatus, type OfficeSnapshot } from "@/lib/mission/characters/office-state";
@@ -11,8 +11,8 @@ import { useOfficeFeed, type OfficeFeed } from "./use-office";
 import { useLivingOffice, type ActorVisual } from "./use-living-office";
 import { CanvasCharacters, PixiCharacters } from "./office-layers";
 import { useNight, useRoomSize } from "./use-room";
-import { readingStamps, type ReadingStamps } from "@/lib/mission/characters/office-behaviour";
-import { DEFAULT_OFFICE_VIEW, type OfficeView } from "@/lib/mission/characters/office-view";
+import { readingStamps, sysIncident, type ReadingStamps } from "@/lib/mission/characters/office-behaviour";
+import { DEFAULT_OFFICE_VIEW, rendererFor, type OfficeView } from "@/lib/mission/characters/office-view";
 
 /**
  * How the office is drawn. The office uses DOM sprites by default. "canvas" and "pixi" are the earlier character-layer
@@ -143,17 +143,50 @@ function Pieces({ manifest, statuses, snapshot, night, art, onOpen }: { manifest
   );
 }
 
+/** Whether this browser can give a WebGL context (checked once; false outside a browser). */
+let webglCache: boolean | null = null;
+function hasWebGL(): boolean {
+  if (webglCache !== null) return webglCache;
+  if (typeof document === "undefined") return false;
+  try {
+    const c = document.createElement("canvas");
+    webglCache = !!(c.getContext("webgl2") ?? c.getContext("webgl"));
+  } catch { webglCache = false; }
+  return webglCache;
+}
+
+/** Catches the isometric office failing to load or render, so the page can fall back. */
+class IsoBoundary extends Component<{ onFail: (why: string) => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(e: unknown) { this.props.onFail(e instanceof Error ? e.message : String(e)); }
+  render() { return this.state.failed ? null : this.props.children; }
+}
+
 /** The room with its furniture and characters. Used on the home page, the office page and the full-screen view. */
-export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; pendingApprovals?: number }) {
-  if (props.renderer === "iso") {
+export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; incident?: string | null; pendingApprovals?: number }) {
+  const [isoFailed, setIsoFailed] = useState<string | null>(null);
+  const [webgl, setWebgl] = useState(true);
+  useEffect(() => { setWebgl(hasWebGL()); }, []);
+  const chosen = rendererFor(props.renderer ?? "dom", { webgl, isoFailed });
+  const note = chosen.fallback ? <p role="status" className="mb-2 text-sm text-muted" data-testid="office-fallback">{chosen.fallback}</p> : null;
+  if (chosen.renderer === "iso") {
     const { snapshot } = props;
     return (
-      <Suspense fallback={<div className="office-viewport" role="group" aria-label={props.label ?? "The digital office"}><div className="office-room" /></div>}>
-        <IsoOffice {...props} label={props.label ?? "The digital office"} timeScale={props.timeScale ?? 1} readings={props.readings !== undefined ? props.readings : readingStamps(snapshot)} pendingApprovals={props.pendingApprovals ?? snapshot?.approvals.filter((a) => a.state === "pending").length ?? 0} />
-      </Suspense>
+      <IsoBoundary onFail={setIsoFailed}>
+        <Suspense fallback={<div className="office-viewport" role="group" aria-label={props.label ?? "The digital office"}><div className="office-room" /></div>}>
+          <IsoOffice
+            {...props} label={props.label ?? "The digital office"} timeScale={props.timeScale ?? 1}
+            readings={props.readings !== undefined ? props.readings : readingStamps(snapshot)}
+            incident={props.incident !== undefined ? props.incident : sysIncident(snapshot)?.key ?? null}
+            pendingApprovals={props.pendingApprovals ?? snapshot?.approvals.filter((a) => a.state === "pending").length ?? 0}
+            onFail={setIsoFailed}
+          />
+        </Suspense>
+      </IsoBoundary>
     );
   }
-  return <FlatOfficeScene {...props} />;
+  return <>{note}<FlatOfficeScene {...props} renderer={chosen.renderer} /></>;
 }
 
 function FlatOfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer }) {

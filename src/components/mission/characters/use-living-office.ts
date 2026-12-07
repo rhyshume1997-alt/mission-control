@@ -19,8 +19,8 @@ const same = (a: ActorVisual | undefined, b: ActorVisual) =>
  *
  * Positions change every frame, so they are written straight to each character's element rather than through React;
  * React re-renders a character only when what it shows changes (walking, sitting, working, facing). The clock stops when
- * the tab is hidden, so a hidden office costs nothing. With reduced motion there is no walking: characters are placed
- * where their real status puts them.
+ * the tab is hidden, so a hidden office costs nothing. With reduced motion there is no walking and no idle life:
+ * characters are placed where their real status puts them, at once.
  */
 export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry, reducedMotion: boolean, timeScale = 1) {
   const rng = useRef(seeded(20261206));
@@ -67,7 +67,8 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
 
   // A new world on first use; with reduced motion, a fresh placement for every status change (nobody walks).
   useEffect(() => {
-    if (!world.current || reducedMotion) world.current = createWorld(statuses, rng.current);
+    // Simulated idle life (office-idle.ts) only with motion; with reduced motion nobody wanders and nothing transitions.
+    if (!world.current || reducedMotion) world.current = createWorld(statuses, rng.current, { idleLife: !reducedMotion });
     paint();
   }, [statuses, reducedMotion, paint]);
 
