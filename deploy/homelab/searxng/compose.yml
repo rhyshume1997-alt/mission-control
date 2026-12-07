@@ -1,0 +1,74 @@
+# SearXNG: a private metasearch engine for the homelab's single user. Prepared by Mission Control's agents, not yet
+# run. The owner installs it (needs sudo) with install.sh beside this file:
+#
+#   sudo HOMELAB_SEARXNG_TAILNET_HOST=<lenovo>.<tailnet>.ts.net deploy/homelab/searxng/install.sh
+#
+# Private by design:
+# - Published on 127.0.0.1:8888 only (container port 8080). Reach it from your other devices with Tailscale Serve
+#   (install.sh --serve, HTTPS port 7443; never Funnel, no router port forward).
+# - Its own Docker network (searxng_searxng), not host networking. It needs the internet (it asks search engines on your
+#   behalf); nothing can reach it except through the one port above.
+# - Runs as 10062:10062, an id that is no account on the Lenovo, with every capability dropped, no-new-privileges, a
+#   read-only root filesystem, memory/CPU/process limits, bounded logs, and no Docker socket. The only host file mounted is
+#   its settings file, read-only; it holds the secret key and is readable by that user alone. It is mounted as a file,
+#   so the key is not an environment variable and "docker inspect" does not show it.
+# - Limiter, bot detection and every public-instance feature are off (settings.yml.template says why); no Valkey is run.
+# - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
+name: searxng
+services:
+  searxng:
+    # Release 2026.12.6 (build 410179429), the newest tag on Docker Hub on 7 December 2026; the digest is the
+    # multi-platform index for that tag.
+    image: searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581
+    container_name: searxng
+    user: "10062:10062"
+    networks:
+      - searxng
+    ports:
+      - "127.0.0.1:8888:8080"
+    environment:
+      # The image defaults to the IPv6 wildcard; this network has no IPv6.
+      GRANIAN_HOST: 0.0.0.0
+      GRANIAN_PORT: "8080"
+      GRANIAN_WORKERS: "1"
+      # The settings file is mounted read-only and owned by this user; the entrypoint must not try to change it.
+      FORCE_OWNERSHIP: "false"
+      TZ: Europe/London
+    secrets:
+      - source: settings
+        target: /etc/searxng/settings.yml
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+      - /var/cache/searxng:size=64m,uid=10062,gid=10062,mode=0700
+    read_only: true
+    healthcheck:
+      test: ["CMD", "/usr/local/searxng/.venv/bin/python", "-c", "import urllib.request,sys;sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/healthz',timeout=5).status==200 else 1)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: searxng
+networks:
+  searxng:
+    name: searxng_searxng
+    enable_ipv6: false
+    labels:
+      homelab.installer: searxng
+secrets:
+  settings:
+    # Written by install.sh from settings.yml.template: root-only folder, the file owned by 10062 and mode 0400.
+    file: ${HOMELAB_SEARXNG_STATE_DIR:-/etc/homelab-searxng}/settings.yml
