@@ -84,9 +84,9 @@ export function CharacterLabPage() {
             </select>
           </label>
           <div className="flex flex-col gap-1 text-sm">
-            <label><input type="checkbox" checked={poses} onChange={(e) => setPoses(e.target.checked)} /> Key poses (Ozo, Claude)</label>
-            <label><input type="checkbox" checked={strips} onChange={(e) => setStrips(e.target.checked)} /> Play idle from frame strip</label>
-            <label><input type="checkbox" checked={forceReduced} onChange={(e) => setForceReduced(e.target.checked)} /> Reduced motion{systemReduced ? " (on in system)" : ""}</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={poses} onChange={(e) => setPoses(e.target.checked)} />Key poses (Ozo, Claude)</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={strips} onChange={(e) => setStrips(e.target.checked)} />Play idle from frame strip</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={forceReduced} onChange={(e) => setForceReduced(e.target.checked)} />Reduced motion{systemReduced ? " (on in system)" : ""}</label>
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <Button type="button" variant="ghost" onClick={() => setFacing((f) => (f === "left" ? "right" : "left"))}>Face {facing === "left" ? "right" : "left"}</Button>

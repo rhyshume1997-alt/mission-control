@@ -262,7 +262,7 @@ export function SettingsPage() {
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-sm">
+    <div className="flex items-center justify-between gap-3 text-sm pointer-coarse:min-h-11">
       <span>{label}</span>
       {children}
     </div>
