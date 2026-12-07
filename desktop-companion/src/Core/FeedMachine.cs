@@ -21,7 +21,8 @@ namespace MissionControlCompanion.Core
 
         int generation;
         bool suspended, inFlight, demoOnly;
-        string url, origin, token;
+        McAddress address;
+        Func<string, byte[]> tokenSource;
         int pollSeconds = 5;
         int failures;
         FeedSnapshot last;
@@ -32,7 +33,7 @@ namespace MissionControlCompanion.Core
         public FeedState State = FeedState.Demo("No Mission Control token is stored yet.");
         public int Generation { get { return generation; } }
         public bool InFlight { get { return inFlight; } }
-        public bool Connected { get { return !demoOnly && token != null && origin != null; } }
+        public bool Connected { get { return !demoOnly && tokenSource != null && address != null; } }
 
         /// <summary>Lines for the log: fixed wording plus status codes only.</summary>
         public List<string> TakeLog()
@@ -43,23 +44,24 @@ namespace MissionControlCompanion.Core
         }
 
         /// <summary>
-        /// (Re)starts from settings. tokenOrNull must already be bound to this URL's origin (TokenBinding.TokenFor);
-        /// tokenWhy says why there is none. Returns true when a poll should start now.
+        /// (Re)starts from settings. tokenSourceOrNull reads the token afresh for each request (and returns null unless the
+        /// stored token is bound to the origin it is asked for); tokenWhy says why there is none. The machine never holds
+        /// the token itself. Returns true when a poll should start now.
         /// </summary>
-        public bool Configure(string configuredUrl, string tokenOrNull, string tokenWhy, bool demo, int poll)
+        public bool Configure(string configuredUrl, Func<string, byte[]> tokenSourceOrNull, string tokenWhy, bool demo, int poll)
         {
             generation++;
             inFlight = false;
             failures = 0; last = null; lastAt = -1; lastAdvanceLocal = -1; lastOkUtc = null;
             demoOnly = demo;
             pollSeconds = Math.Max(5, poll);
-            url = configuredUrl == null ? null : configuredUrl.TrimEnd('/');
-            origin = TokenBinding.Origin(url);
-            token = demo || origin == null ? null : tokenOrNull;
+            string addressWhy;
+            address = McAddress.Parse(configuredUrl, out addressWhy);
+            tokenSource = demo || address == null ? null : tokenSourceOrNull;
             string why = null;
             if (demo) why = "Started in demo mode.";
-            else if (origin == null) why = CompanionConfig.CheckUrl(url);
-            else if (token == null) why = tokenWhy ?? "No Mission Control token is stored yet.";
+            else if (address == null) why = addressWhy;
+            else if (tokenSource == null) why = tokenWhy ?? "No Mission Control token is stored yet.";
             if (why != null) { State = FeedState.Demo(why); return false; }
             State = FeedState.Demo("Connecting to Mission Control…");
             return !suspended;
@@ -84,8 +86,11 @@ namespace MissionControlCompanion.Core
         public FetchTicket Begin(string endpointPath)
         {
             if (suspended || inFlight || !Connected) return null;
+            Uri endpoint;
+            try { endpoint = address.Endpoint(endpointPath); }
+            catch (Exception) { return null; }
             inFlight = true;
-            return new FetchTicket { Generation = generation, Url = url + endpointPath, Origin = origin, Token = token };
+            return new FetchTicket { Generation = generation, Endpoint = endpoint, Origin = address.Origin, TokenSource = tokenSource };
         }
 
         /// <summary>
@@ -100,10 +105,11 @@ namespace MissionControlCompanion.Core
             {
                 var s = r.Snapshot;
                 if (s.At <= 0) return Failed(FetchError.Unreadable, r.Status);
+                // An older reply than one already accepted is dropped first, so it can never change a newer state.
+                if (lastAt > 0 && s.At < lastAt) { logLines.Add("Discarded an out-of-order report from Mission Control."); return pollSeconds; }
                 long age = unixMs - s.At;
                 if (age > MaxAgeMs) return Stale("Mission Control's report is " + (age / 1000) + " s old; check its clock or its connection.");
                 if (-age > MaxAheadMs) return Stale("Mission Control's clock is " + (-age / 1000) + " s ahead of this PC's; its reports cannot be trusted as current.");
-                if (lastAt > 0 && s.At < lastAt) { logLines.Add("Discarded an out-of-order report from Mission Control."); return pollSeconds; }
                 if (s.At > lastAt) { lastAt = s.At; lastAdvanceLocal = localMs; }
                 else if (localMs - lastAdvanceLocal > StaleAfterMs) return Stale("Mission Control keeps sending the same report (from " + Clock(s.At) + ").");
                 failures = 0;
@@ -169,10 +175,17 @@ namespace MissionControlCompanion.Core
             }
         }
 
-        /// <summary>Live turns stale once no fresh report has arrived for 30 seconds. Returns true when the state changed.</summary>
-        public bool CheckAge(long localMs)
+        /// <summary>
+        /// Called on a timer. Live turns stale once no newer report has arrived for 30 seconds, or once the accepted report's
+        /// own timestamp is older than the age limit. Returns true when the state changed.
+        /// </summary>
+        public bool CheckAge(long localMs, long unixMs)
         {
-            if (State.Mode != FeedMode.Live || lastAdvanceLocal < 0 || localMs - lastAdvanceLocal <= StaleAfterMs) return false;
+            if (State.Mode != FeedMode.Live || lastAdvanceLocal < 0) return false;
+            bool stuck = localMs - lastAdvanceLocal > StaleAfterMs;
+            bool tooOld = lastAt > 0 && unixMs - lastAt > MaxAgeMs;
+            if (!stuck && !tooOld) return false;
+            logLines.Add("Mission Control's report was not current.");
             State = new FeedState { Mode = FeedMode.Stale, Snapshot = last, ReceivedUtc = lastOkUtc, Why = "No current report since " + Clock(lastAt) + "." };
             return true;
         }

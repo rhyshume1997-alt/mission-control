@@ -10,7 +10,7 @@ namespace MissionControlCompanion.Tests
     /// A tiny command-line test harness for the companion's pure logic (no window, no network). Run test.ps1.
     /// Every status in here is a FIXTURE: made-up data in the shape of the proposed endpoint, not Mission Control output.
     /// </summary>
-    static class Program
+    static partial class Program
     {
         static int passed, failed;
         static string current;
@@ -52,7 +52,8 @@ namespace MissionControlCompanion.Tests
 
         static CharacterStatus S(string id, Presence p, string state, string reason)
         {
-            return new CharacterStatus { Id = id, Presence = p, State = state, Reason = reason };
+            // The reason argument documents what the server might say; the companion never keeps it.
+            return new CharacterStatus { Id = id, Presence = p, State = state };
         }
 
         static FeedState Live(int approvals, params CharacterStatus[] statuses)
@@ -62,7 +63,7 @@ namespace MissionControlCompanion.Tests
             return new FeedState { Mode = FeedMode.Live, Snapshot = snap, ReceivedUtc = DateTime.UtcNow };
         }
 
-        static bool Walks(string id) { return id == "sys" || id == "claude" || id == "ozo"; }
+        static bool Walks(string id) { return id == "claude" || id == "ozo"; }
 
         const string FixtureFeed = @"{
   ""at"": 1765100000000,
@@ -86,7 +87,6 @@ namespace MissionControlCompanion.Tests
             var c = s.Find("claude");
             Eq(Presence.Live, c.Presence, "claude presence");
             Eq("build", c.State, "claude state");
-            Eq("Working: FIXTURE task", c.Reason, "claude reason");
             Eq(2, c.Queued, "queued count");
             Eq("celebrate", s.Find("chatgpt").OneShotState, "one-shot");
             Eq(Presence.NotConnected, s.Find("grok").Presence, "grok presence");
@@ -102,13 +102,17 @@ namespace MissionControlCompanion.Tests
             Throws<FormatException>(() => FeedParser.Parse(new string(' ', FeedParser.MaxChars + 1)), "too large");
         }
 
-        static void Test_FeedParser_CleansServerText()
+        static void Test_FeedParser_KeepsClosedListsOnly()
         {
-            var long_ = new string('x', 400);
-            var s = FeedParser.Parse("{\"approvalsPending\":0,\"statuses\":[{\"id\":\"qwen\",\"presence\":\"available\",\"state\":\"idle\",\"reason\":\"a\\u0007b\\n" + long_ + "\"}]}");
-            var r = s.Find("qwen").Reason;
-            True(!r.Any(char.IsControl), "control characters removed");
-            True(r.Length <= 301, "reason capped at 300 characters plus ellipsis");
+            var s = FeedParser.Parse("{\"at\":1,\"approvalsPending\":0,\"statuses\":[{\"id\":\"qwen\",\"presence\":\"live\",\"state\":\"build-SENTINEL\",\"place\":\"SENTINEL\",\"reason\":\"SENTINEL\",\"oneShot\":{\"state\":\"SENTINEL\"},\"counts\":{\"running\":1e9,\"queued\":-4}}]}");
+            var q = s.Find("qwen");
+            Eq(null, q.State, "an unknown state word is dropped");
+            Eq(null, q.Place, "an unknown place is dropped");
+            Eq(null, q.OneShotState, "an unknown one-shot is dropped");
+            Eq(9999, q.Running, "counts capped");
+            Eq(0, q.Queued, "negative counts are zero");
+            var known = FeedParser.Parse("{\"at\":1,\"approvalsPending\":0,\"statuses\":[{\"id\":\"qwen\",\"presence\":\"live\",\"state\":\"build\",\"place\":\"approvals\"}]}").Find("qwen");
+            True(object.ReferenceEquals(known.State, "build"), "a known word is our own constant, not the server's string");
         }
 
         // ---------- state mapping ----------
@@ -163,7 +167,7 @@ namespace MissionControlCompanion.Tests
             var b = StateMapping.For("claude", feed, cfg, true, false);
             Eq(Activity.Working, b.Activity, "working");
             Eq(Badge.Work, b.Badge, "work badge");
-            Eq("Working: Tidy the backlog", b.Headline, "real reason shown");
+            Eq("Working on a coding task.", b.Headline, "a fixed phrase for the real activity");
             True(!b.MayStroll, "working characters do not stroll");
         }
 
@@ -232,7 +236,7 @@ namespace MissionControlCompanion.Tests
         {
             var cfg = CompanionConfig.Defaults();
             var st = S("chatgpt", Presence.Available, "idle", "Ready.");
-            st.OneShotState = "celebrate"; st.OneShotReason = "Finished a task.";
+            st.OneShotState = "celebrate";
             Eq(Badge.Done, StateMapping.For("chatgpt", Live(0, st), cfg, false, false).Badge, "done");
             st.OneShotState = "frustrated";
             Eq(Badge.Failed, StateMapping.For("chatgpt", Live(0, st), cfg, false, false).Badge, "failed");
@@ -448,38 +452,39 @@ namespace MissionControlCompanion.Tests
 
         static readonly RectI Mon = new RectI(0, 0, 2560, 1440);
         static readonly List<string> Heavy = new List<string> { "Resolve.exe", "obs64" };
+        static readonly List<string> NoApps = new List<string>();
 
         static void Test_Pause_HeavyApps()
         {
-            var d = PauseRules.Decide(Fg("resolve.EXE", "Qt5QWindow", new RectI(100, 100, 800, 600), Mon, 5), Heavy, true, false);
+            var d = PauseRules.Decide(Fg("resolve.EXE", "Qt5QWindow", new RectI(100, 100, 800, 600), Mon, 5), Heavy, NoApps, true, false, false);
             Eq(PauseReason.HeavyApp, d.Reason, "Resolve pauses, case-insensitive");
             Eq("Paused: resolve.EXE is in front", d.Text, "says which app");
-            Eq(PauseReason.HeavyApp, PauseRules.Decide(Fg("obs64.exe", "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, true, false).Reason, "setting without .exe matches");
-            Eq(PauseReason.None, PauseRules.Decide(Fg("notepad.exe", "Notepad", new RectI(0, 0, 10, 10), Mon, 5), Heavy, true, false).Reason, "others do not pause");
-            Eq(PauseReason.HeavyApp, PauseRules.Decide(Fg("Resolve.exe", "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, false, false).Reason, "heavy apps pause even with full-screen pausing off");
-            Eq(PauseReason.None, PauseRules.Decide(Fg(null, "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, true, false).Reason, "unreadable process name does not pause");
+            Eq(PauseReason.HeavyApp, PauseRules.Decide(Fg("obs64.exe", "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, NoApps, true, false, false).Reason, "setting without .exe matches");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("notepad.exe", "Notepad", new RectI(0, 0, 10, 10), Mon, 5), Heavy, NoApps, true, false, false).Reason, "others do not pause");
+            Eq(PauseReason.HeavyApp, PauseRules.Decide(Fg("Resolve.exe", "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, NoApps, false, false, false).Reason, "heavy apps pause even with full-screen pausing off");
+            Eq(PauseReason.None, PauseRules.Decide(Fg(null, "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, NoApps, true, false, false).Reason, "unreadable process name does not pause");
         }
 
         static void Test_Pause_FullScreen()
         {
-            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "UnityWndClass", Mon, Mon, 5), Heavy, true, false).Reason, "borderless window covering the monitor");
-            Eq(PauseReason.None, PauseRules.Decide(Fg("chrome.exe", "Chrome_WidgetWin_1", new RectI(-8, -8, 2576, 1408), Mon, 5), Heavy, true, false).Reason, "a maximised window is not full screen");
-            Eq(PauseReason.None, PauseRules.Decide(Fg("explorer.exe", "Progman", Mon, Mon, 5), Heavy, true, false).Reason, "the desktop is not full screen");
-            Eq(PauseReason.None, PauseRules.Decide(Fg("explorer.exe", "WorkerW", Mon, Mon, 5), Heavy, true, false).Reason, "nor is WorkerW");
-            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "x", new RectI(0, 0, 10, 10), Mon, 3), Heavy, true, false).Reason, "Direct3D exclusive full screen");
-            Eq(PauseReason.None, PauseRules.Decide(Fg("game.exe", "x", Mon, Mon, 3), Heavy, false, false).Reason, "full-screen pausing can be turned off");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "UnityWndClass", Mon, Mon, 5), Heavy, NoApps, true, false, false).Reason, "borderless window covering the monitor");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("chrome.exe", "Chrome_WidgetWin_1", new RectI(-8, -8, 2576, 1408), Mon, 5), Heavy, NoApps, true, false, false).Reason, "a maximised window is not full screen");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("explorer.exe", "Progman", Mon, Mon, 5), Heavy, NoApps, true, false, false).Reason, "the desktop is not full screen");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("explorer.exe", "WorkerW", Mon, Mon, 5), Heavy, NoApps, true, false, false).Reason, "nor is WorkerW");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "x", new RectI(0, 0, 10, 10), Mon, 3), Heavy, NoApps, true, false, false).Reason, "Direct3D exclusive full screen");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("game.exe", "x", Mon, Mon, 3), Heavy, NoApps, false, false, false).Reason, "full-screen pausing can be turned off");
             var left = new RectI(-2560, 0, 2560, 1440);
-            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "x", left, left, 5), Heavy, true, false).Reason, "full screen on a monitor at negative coordinates");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("game.exe", "x", left, left, 5), Heavy, NoApps, true, false, false).Reason, "full screen on a monitor at negative coordinates");
         }
 
         static void Test_Pause_PrecedenceAndOwnWindows()
         {
-            Eq(PauseReason.HiddenByUser, PauseRules.Decide(Fg("Resolve.exe", "x", Mon, Mon, 3), Heavy, true, true).Reason, "hidden by the owner wins");
-            Eq(PauseReason.Away, PauseRules.Decide(Fg("x.exe", "x", Mon, Mon, 1), Heavy, true, false).Reason, "locked or away");
+            Eq(PauseReason.HiddenByUser, PauseRules.Decide(Fg("Resolve.exe", "x", Mon, Mon, 3), Heavy, NoApps, true, true, false).Reason, "hidden by the owner wins");
+            Eq(PauseReason.Away, PauseRules.Decide(Fg("x.exe", "x", Mon, Mon, 1), Heavy, NoApps, true, false, false).Reason, "locked or away");
             var own = Fg("MissionControlCompanion.exe", "x", Mon, Mon, 5);
             own.IsOwnProcess = true;
-            Eq(PauseReason.None, PauseRules.Decide(own, Heavy, true, false).Reason, "our own panel never pauses us");
-            Eq(PauseReason.None, PauseRules.Decide(null, Heavy, true, false).Reason, "no foreground window");
+            Eq(PauseReason.None, PauseRules.Decide(own, Heavy, NoApps, true, false, false).Reason, "our own panel never pauses us");
+            Eq(PauseReason.None, PauseRules.Decide(null, Heavy, NoApps, true, false, false).Reason, "no foreground window");
         }
 
         // ---------- art ----------
@@ -524,13 +529,11 @@ namespace MissionControlCompanion.Tests
                 True(a.Idle.Sheet.EndsWith("idle_front/strip.png"), id + " idles with idle_front");
                 Eq(110, a.WalkRight.DurationMs[0], id + " walk timing from the manifest");
             }
-            var sys = arts["sys"];
-            True(sys.HasWalk && sys.MirrorLeft && sys.WalkRight.Sheet == "v0.1/sys/sys-walk.png", "Sys keeps his v0.1 walk");
-            True(sys.StandRight == null, "no stand clip for Sys");
-            foreach (var id in new[] { "chatgpt", "gemini", "grok", "qwen", "meta" })
+            // Until their rigged v0.3 clips arrive, the other six stand (idle_front or their v0.1 idle) and say so.
+            foreach (var id in new[] { "chatgpt", "gemini", "grok", "qwen", "meta", "sys" })
             {
-                True(!arts[id].HasWalk, id + " has no walk: idles in place");
-                True(arts[id].ArtNote.Contains("does not walk"), id + " labelled");
+                True(!arts[id].HasWalk, id + " has no walk: stands in place");
+                True(arts[id].ArtNote.StartsWith("Not yet animated"), id + " labelled as not yet animated");
             }
             // Every sheet exists and is exactly frames wide.
             foreach (var a in arts.Values)
@@ -549,20 +552,23 @@ namespace MissionControlCompanion.Tests
         static void Test_V01Only_NoNewWalks()
         {
             var arts = ManifestReader.Parse(File.ReadAllText(Path.Combine(repoRoot, "public", "characters", "v0.1", "manifest.json")), null);
-            True(!arts["claude"].HasWalk && arts["sys"].HasWalk, "without the pack only Sys walks");
+            True(!arts["claude"].HasWalk && !arts["sys"].HasWalk, "without the pack nobody walks (the v0.1 provisional walk is not used)");
+            True(arts.Values.All(a => a.ArtNote.StartsWith("Not yet animated")), "and everyone is labelled");
         }
 
         static void Test_Pause_ShellBusyNeedsACoveringWindow()
         {
             var small = new RectI(100, 100, 800, 600);
-            Eq(PauseReason.None, PauseRules.Decide(Fg("ppt.exe", "x", small, Mon, 4), Heavy, true, false).Reason, "presentation mode alone does not pause");
-            Eq(PauseReason.None, PauseRules.Decide(Fg("video.exe", "x", small, Mon, 2), Heavy, true, false).Reason, "shell busy alone does not pause");
-            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("video.exe", "x", Mon, Mon, 2), Heavy, true, false).Reason, "busy with a covering window pauses");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("ppt.exe", "x", small, Mon, 4), Heavy, NoApps, true, false, false).Reason, "presentation mode alone does not pause");
+            Eq(PauseReason.None, PauseRules.Decide(Fg("video.exe", "x", small, Mon, 2), Heavy, NoApps, true, false, false).Reason, "shell busy alone does not pause");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(Fg("video.exe", "x", Mon, Mon, 2), Heavy, NoApps, true, false, false).Reason, "busy with a covering window pauses");
             var cap = Fg("ppt.exe", "x", Mon, Mon, 4); cap.HasCaption = true; cap.IsMaximized = true;
-            Eq(PauseReason.FullScreen, PauseRules.Decide(cap, Heavy, true, false).Reason, "presentation mode with a covering window pauses");
+            Eq(PauseReason.None, PauseRules.Decide(cap, Heavy, NoApps, true, false, false).Reason, "presentation mode with a maximised window does not pause");
+            var show = Fg("ppt.exe", "screenClass", Mon, Mon, 4);
+            Eq(PauseReason.FullScreen, PauseRules.Decide(show, Heavy, NoApps, true, false, false).Reason, "a slide show covering the monitor pauses");
             // The development desktop's real case: the Claude app covering a 3840 x 2160 monitor, shell busy.
             var real = Fg("claude.exe", "Chrome_WidgetWin_1", new RectI(0, 0, 3840, 2160), new RectI(0, 0, 3840, 2160), 2);
-            Eq(PauseReason.FullScreen, PauseRules.Decide(real, Heavy, true, false).Reason, "the observed full-screen app");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(real, Heavy, NoApps, true, false, false).Reason, "the observed full-screen app");
         }
 
         static void Test_Pause_MaximisedWithAutoHideTaskbar()
@@ -570,42 +576,50 @@ namespace MissionControlCompanion.Tests
             // Maximised on a monitor whose taskbar auto-hides: GetWindowRect includes the invisible 8 px borders.
             var max = Fg("chrome.exe", "Chrome_WidgetWin_1", new RectI(-8, -8, 2576, 1456), Mon, 5);
             max.FrameRect = Mon; max.HasCaption = true; max.IsMaximized = true;
-            Eq(PauseReason.None, PauseRules.Decide(max, Heavy, true, false).Reason, "an ordinary maximised window never pauses");
+            Eq(PauseReason.None, PauseRules.Decide(max, Heavy, NoApps, true, false, false).Reason, "an ordinary maximised window never pauses");
             var noFrame = Fg("app.exe", "x", new RectI(-8, -8, 2576, 1456), Mon, 5);
             noFrame.HasCaption = true; noFrame.IsMaximized = true;
-            Eq(PauseReason.None, PauseRules.Decide(noFrame, Heavy, true, false).Reason, "maximised, even without the DWM frame");
+            Eq(PauseReason.None, PauseRules.Decide(noFrame, Heavy, NoApps, true, false, false).Reason, "maximised, even without the DWM frame");
             var exact = Fg("game.exe", "x", new RectI(-8, -8, 2576, 1456), Mon, 5);
             exact.FrameRect = Mon; exact.HasCaption = true;
-            Eq(PauseReason.FullScreen, PauseRules.Decide(exact, Heavy, true, false).Reason, "a captioned, not maximised window exactly on the monitor");
+            Eq(PauseReason.FullScreen, PauseRules.Decide(exact, Heavy, NoApps, true, false, false).Reason, "a captioned, not maximised window exactly on the monitor");
             var bigger = Fg("app.exe", "x", new RectI(-20, -20, 2600, 1500), Mon, 5);
             bigger.FrameRect = new RectI(-12, -12, 2584, 1484); bigger.HasCaption = true;
-            Eq(PauseReason.None, PauseRules.Decide(bigger, Heavy, true, false).Reason, "a captioned window dragged larger than the monitor");
+            Eq(PauseReason.None, PauseRules.Decide(bigger, Heavy, NoApps, true, false, false).Reason, "a captioned window dragged larger than the monitor");
             var borders = Fg("game.exe", "x", new RectI(-8, -8, 2576, 1456), Mon, 5);
             borders.FrameRect = new RectI(0, 0, 2560, 1432);
-            Eq(PauseReason.None, PauseRules.Decide(borders, Heavy, true, false).Reason, "the visible frame decides, not the invisible borders");
+            Eq(PauseReason.None, PauseRules.Decide(borders, Heavy, NoApps, true, false, false).Reason, "the visible frame decides, not the invisible borders");
         }
 
         // ---------- token binding ----------
 
         static string Tok(char c) { return new string(c, 43); }
 
+        static Func<string, byte[]> TokSrc(char c) { return origin => System.Text.Encoding.ASCII.GetBytes(Tok(c)); }
+
         static void Test_TokenBinding_OriginOnly()
         {
-            Eq("https://mission.example:443", TokenBinding.Origin("https://Mission.Example/office"), "origin normalised, path ignored");
-            Eq("https://mission.example:443", TokenBinding.Origin("https://mission.example:443"), "default port explicit");
+            Eq("https://mission.example:443", TokenBinding.Origin("https://Mission.Example"), "origin normalised");
+            Eq("https://mission.example:443", TokenBinding.Origin("https://mission.example:443/"), "default port explicit, root path allowed");
             Eq("http://localhost:3000", TokenBinding.Origin("http://localhost:3000"), "loopback http");
             Eq(null, TokenBinding.Origin("http://mission.example"), "no origin for refused addresses");
-            string payload = TokenBinding.Pack("https://mission.example:443", Tok('a'));
-            string why;
-            Eq(Tok('a'), TokenBinding.TokenFor(payload, "https://mission.example", out why), "same origin");
-            Eq(Tok('a'), TokenBinding.TokenFor(payload, "https://MISSION.example:443/x", out why), "same origin, other spelling");
-            Eq(null, TokenBinding.TokenFor(payload, "https://other.example", out why), "different host refused");
-            True(why.Contains("different Mission Control address"), "says why");
-            Eq(null, TokenBinding.TokenFor(payload, "https://mission.example:8443", out why), "different port refused");
-            Eq(null, TokenBinding.TokenFor(payload, "http://localhost:443", out why), "different scheme and host refused");
-            Eq(null, TokenBinding.TokenFor(Tok('a'), "https://mission.example", out why), "an unbound (old) token is refused");
-            Eq(null, TokenBinding.TokenFor(null, "https://mission.example", out why), "nothing stored");
+            Eq(null, TokenBinding.Origin("https://mission.example/office"), "paths refused");
+            byte[] payload = TokenBinding.Pack("https://mission.example:443", Tok('a'));
+            Eq(null, TokenBinding.Check(payload, "https://mission.example"), "same origin");
+            Eq(null, TokenBinding.Check(payload, "https://MISSION.example:443"), "same origin, other spelling");
+            True(TokenBinding.Check(payload, "https://other.example").Contains("different Mission Control address"), "different host refused, and says why");
+            True(TokenBinding.Check(payload, "https://mission.example:8443") != null, "different port refused");
+            True(TokenBinding.Check(payload, "http://localhost:443") != null, "different scheme and host refused");
+            True(TokenBinding.Check(System.Text.Encoding.ASCII.GetBytes(Tok('a')), "https://mission.example") != null, "an unbound (old) token is refused");
+            True(TokenBinding.Check(null, "https://mission.example") != null, "nothing stored");
+            var bytes = TokenBinding.TokenBytesFor(payload, "https://mission.example:443");
+            Eq(Tok('a'), System.Text.Encoding.ASCII.GetString(bytes), "token released for its own origin");
+            Eq(null, TokenBinding.TokenBytesFor(payload, "https://other.example:443"), "never for another origin");
+            Eq("https://mission.example:443", TokenBinding.OriginOf(payload), "stored origin");
             Throws<ArgumentException>(() => TokenBinding.Pack("https://a:443\nx", Tok('a')), "origin cannot smuggle a line");
+            var bad = TokenBinding.Pack("https://mission.example:443", Tok('a'));
+            bad[bad.Length - 1] = (byte)' ';
+            Eq(null, TokenBinding.TokenBytesFor(bad, "https://mission.example:443"), "a damaged token is refused");
         }
 
         // ---------- feed machine ----------
@@ -624,7 +638,7 @@ namespace MissionControlCompanion.Tests
         static FeedMachine Connected(out FetchTicket t)
         {
             var m = new FeedMachine();
-            True(m.Configure("https://mission.example", Tok('a'), null, false, 5), "configured to poll");
+            True(m.Configure("https://mission.example", TokSrc('a'), null, false, 5), "configured to poll");
             t = m.Begin("/api/v1/office/companion");
             return m;
         }
@@ -633,7 +647,7 @@ namespace MissionControlCompanion.Tests
         {
             FetchTicket t;
             var m = Connected(out t);
-            Eq("https://mission.example/api/v1/office/companion", t.Url, "url");
+            Eq("https://mission.example/api/v1/office/companion", t.Endpoint.AbsoluteUri, "url");
             Eq("https://mission.example:443", t.Origin, "origin");
             Eq(null, m.Begin("/x"), "only one request at a time");
             var demo = new FeedMachine();
@@ -653,7 +667,7 @@ namespace MissionControlCompanion.Tests
             Eq(FeedMode.Demo, m.State.Mode, "stays demo; the old reply cannot bring work back");
             // Server changed.
             var m2 = Connected(out t);
-            m2.Configure("https://other.example", Tok('b'), null, false, 5);
+            m2.Configure("https://other.example", TokSrc('b'), null, false, 5);
             Eq(-1, m2.Complete(t, Ok(working), 1000, T0 + 500), "discarded after an address change");
             True(m2.State.Mode != FeedMode.Live, "not live from the old server");
             // Hidden.
@@ -711,8 +725,8 @@ namespace MissionControlCompanion.Tests
             FetchTicket t;
             var m = Connected(out t);
             m.Complete(t, Ok(Snap(T0, 0)), 0, T0);
-            True(!m.CheckAge(29000), "fresh at 29 s");
-            True(m.CheckAge(31000), "stale after 30 s");
+            True(!m.CheckAge(29000, T0 + 29000), "fresh at 29 s");
+            True(m.CheckAge(31000, T0 + 31000), "stale after 30 s");
             Eq(FeedMode.Stale, m.State.Mode, "stale");
         }
 
@@ -803,7 +817,8 @@ namespace MissionControlCompanion.Tests
 
         static FetchTicket TicketFor(string baseUrl)
         {
-            return new FetchTicket { Generation = 1, Url = baseUrl + "/api/v1/office/companion", Origin = TokenBinding.Origin(baseUrl), Token = Tok('z') };
+            var a = McAddress.Parse(baseUrl);
+            return new FetchTicket { Generation = 1, Endpoint = a.Endpoint("/api/v1/office/companion"), Origin = a.Origin, TokenSource = TokSrc('z') };
         }
 
         static void Test_Transport_ReadsAGoodReply()
@@ -883,12 +898,623 @@ namespace MissionControlCompanion.Tests
                 var r = Transport.Fetch(t, 3000, System.Threading.CancellationToken.None);
                 Eq(FetchError.Unreadable, r.Error, "unreadable");
                 var m = new FeedMachine();
-                m.Configure(srv.Url, Tok('z'), null, false, 5);
+                m.Configure(srv.Url, TokSrc('z'), null, false, 5);
                 var ticket = m.Begin("/api/v1/office/companion");
                 m.Complete(ticket, r, 0, T0);
                 foreach (var line in m.TakeLog()) True(!line.Contains("ECHO") && !line.Contains(Tok('q')) && !line.Contains(Tok('z')), "log line has no reply text or token: " + line);
                 True(!m.State.Why.Contains("ECHO"), "the reason shown has no reply text");
             }
+        }
+
+        // ---------- review fixes: address, freshness, pause, proxy, request ownership, sentinels ----------
+
+        static void Test_Address_CanonicalAndStrict()
+        {
+            var a = McAddress.Parse("HTTPS://Mission.EXAMPLE");
+            Eq("https://mission.example:443", a.Origin, "case folded, default port explicit");
+            Eq("https://mission.example", a.Base, "base without the default port");
+            Eq("https://mission.example/api/v1/office/companion", a.Endpoint("/api/v1/office/companion").AbsoluteUri, "endpoint built from parts");
+            var idn = McAddress.Parse("https://bücher.example");
+            Eq("https://xn--bcher-kva.example:443", idn.Origin, "Unicode host held as punycode");
+            Eq(idn.Origin, McAddress.Parse("https://XN--BCHER-KVA.example").Origin, "punycode in any case is the same origin");
+            Eq(idn.Origin, McAddress.Parse("https://BÜCHER.example").Origin, "upper-case Unicode is the same origin");
+            Eq("https://xn--bcher-kva.example/api/v1/office/companion", idn.Endpoint("/api/v1/office/companion").AbsoluteUri, "the request goes to the punycode host");
+            Eq("http://[::1]:3000", McAddress.Parse("http://[::1]:3000").Origin, "IPv6 loopback");
+            Eq("https://mission.example:8443", McAddress.Parse("https://mission.example:8443/").Origin, "root path allowed");
+            string why;
+            foreach (var bad in new[] { "https://mission.example/office", "https://mission.example?x=1", "https://mission.example/?x", "https://mission.example#frag", "https://u:p@mission.example", "https://mission.example\\evil", "https://mission.example/ x", "http://mission.example", "ftp://mission.example", "", "mission.example", "https://mission.example/api/v1/office/companion" })
+                True(McAddress.Parse(bad, out why) == null && why != null, "refused: " + bad);
+            Throws<ArgumentException>(() => a.Endpoint("/x?y"), "an endpoint cannot carry a query");
+            Throws<ArgumentException>(() => a.Endpoint("//other.example/x"), "nor a second authority");
+            Throws<ArgumentException>(() => a.Endpoint("/../x"), "nor a parent step");
+        }
+
+        static void Test_Feed_AgeRecheckedOnTimer()
+        {
+            FetchTicket t;
+            var m = Connected(out t);
+            m.Complete(t, Ok(Snap(T0, 0)), 0, T0 + 119000);
+            Eq(FeedMode.Live, m.State.Mode, "119 s old is accepted");
+            True(!m.CheckAge(1000, T0 + 119500), "still inside the limit");
+            True(m.CheckAge(2000, T0 + 121000), "the timer ages it out once the report itself passes 120 s");
+            Eq(FeedMode.Stale, m.State.Mode, "stale");
+            // An old, out-of-order reply is discarded before the age check, so it cannot spoil a newer live state.
+            var n = Connected(out t);
+            n.Complete(t, Ok(Snap(T0 + 200000, 0, S("claude", Presence.Live, "build", "x"))), 0, T0 + 200000);
+            t = n.Begin("/x");
+            n.Complete(t, Ok(Snap(T0, 0)), 1000, T0 + 201000);
+            Eq(FeedMode.Live, n.State.Mode, "the newer live state stays");
+            Eq(Presence.Live, n.State.Snapshot.Find("claude").Presence, "with its data");
+        }
+
+        static void Test_Pause_VisibilityToleranceAndOverrides()
+        {
+            var near = Fg("game.exe", "x", Mon, Mon, 5);
+            near.FrameRect = new RectI(1, 1, 2558, 1438);
+            Eq(PauseReason.FullScreen, PauseRules.Decide(near, Heavy, NoApps, true, false, false).Reason, "a frame 1 px short of each edge still counts");
+            near.FrameRect = new RectI(4, 0, 2556, 1440);
+            Eq(PauseReason.None, PauseRules.Decide(near, Heavy, NoApps, true, false, false).Reason, "4 px short does not");
+            var cloaked = Fg("game.exe", "x", Mon, Mon, 5); cloaked.IsCloaked = true;
+            Eq(PauseReason.None, PauseRules.Decide(cloaked, Heavy, NoApps, true, false, false).Reason, "a cloaked window never counts");
+            var hidden = Fg("game.exe", "x", Mon, Mon, 2); hidden.IsVisible = false;
+            Eq(PauseReason.None, PauseRules.Decide(hidden, Heavy, NoApps, true, false, false).Reason, "nor an invisible one, even with shell busy");
+            var maxBusy = Fg("electron.exe", "Chrome_WidgetWin_1", Mon, Mon, 2); maxBusy.IsMaximized = true;
+            Eq(PauseReason.None, PauseRules.Decide(maxBusy, Heavy, NoApps, true, false, false).Reason, "maximised, captionless, covering, shell busy: not full screen");
+            var never = new List<string> { "game" };
+            Eq(PauseReason.None, PauseRules.Decide(Fg("game.exe", "x", Mon, Mon, 3), Heavy, never, true, false, false).Reason, "never-pause list wins over Direct3D full screen");
+            Eq(PauseReason.HeavyApp, PauseRules.Decide(Fg("Resolve.exe", "x", Mon, Mon, 5), Heavy, new List<string> { "Resolve.exe" }, true, false, false).Reason, "always-pause (heavy) wins over never-pause");
+            Eq(PauseReason.GamingMode, PauseRules.Decide(Fg("notepad.exe", "x", new RectI(0, 0, 10, 10), Mon, 5), Heavy, NoApps, true, false, true).Reason, "gaming mode by hand");
+            Eq(PauseReason.HiddenByUser, PauseRules.Decide(null, Heavy, NoApps, true, true, true).Reason, "hidden wins over gaming mode");
+        }
+
+        sealed class RecordingProxy : System.Net.IWebProxy
+        {
+            readonly Uri proxy;
+            public RecordingProxy(Uri proxy) { this.proxy = proxy; }
+            public System.Net.ICredentials Credentials { get; set; }
+            public Uri GetProxy(Uri destination) { return proxy; }
+            public bool IsBypassed(Uri host) { return false; }
+        }
+
+        static void Test_Transport_NeverUsesAProxy()
+        {
+            string body = "{\"at\":" + T0 + ",\"approvalsPending\":0,\"statuses\":[]}";
+            Action<System.Net.Sockets.NetworkStream> ok = s => Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + body.Length + "\r\nConnection: close\r\n\r\n" + body);
+            var saved = System.Net.WebRequest.DefaultWebProxy;
+            using (var proxy = new TestServer(ok))
+            {
+                try
+                {
+                    // .NET never proxies loopback, so a non-loopback https address is used; it does not resolve, which is fine.
+                    const string remote = "https://companion-test.invalid";
+                    System.Net.WebRequest.DefaultWebProxy = new RecordingProxy(new Uri(proxy.Url));
+                    // Control: an ordinary request does go to the configured proxy, so the check below means something.
+                    var plain = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(remote + "/control");
+                    plain.Timeout = 3000;
+                    try { using (plain.GetResponse()) { } } catch (System.Net.WebException) { }
+                    int before = proxy.Hits;
+                    True(before >= 1, "control request went to the proxy");
+                    var r = Transport.Fetch(TicketFor(remote), 3000, System.Threading.CancellationToken.None);
+                    Eq(FetchError.Network, r.Error, "the companion tried to go direct (and the name does not resolve)");
+                    System.Threading.Thread.Sleep(100);
+                    Eq(before, proxy.Hits, "the bearer request never went to the proxy");
+                }
+                finally { System.Net.WebRequest.DefaultWebProxy = saved; }
+            }
+        }
+
+        static long NowMs() { return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds; }
+
+        /// <summary>Runs posted completions on the test's own thread, as the WinForms UI thread would.</summary>
+        sealed class Pump
+        {
+            readonly System.Collections.Concurrent.BlockingCollection<Action> q = new System.Collections.Concurrent.BlockingCollection<Action>();
+            public void Post(Action a) { q.Add(a); }
+            public bool RunUntil(Func<bool> done, int ms)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (!done())
+                {
+                    Action a;
+                    if (q.TryTake(out a, 20)) a();
+                    if (sw.ElapsedMilliseconds > ms) return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>A server that handles each connection on its own thread (so a slow one does not block the next).</summary>
+        sealed class ThreadedServer : IDisposable
+        {
+            readonly System.Net.Sockets.TcpListener listener;
+            public int Port, Hits;
+            public volatile bool HeadersSent;
+            volatile bool stop;
+            public ThreadedServer(Action<System.Net.Sockets.NetworkStream, ThreadedServer> respond)
+            {
+                listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                listener.Start();
+                Port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                var accept = new System.Threading.Thread(() =>
+                {
+                    while (!stop)
+                    {
+                        System.Net.Sockets.TcpClient c;
+                        try { c = listener.AcceptTcpClient(); } catch (Exception) { return; }
+                        System.Threading.Interlocked.Increment(ref Hits);
+                        var worker = new System.Threading.Thread(() =>
+                        {
+                            try
+                            {
+                                using (c)
+                                {
+                                    var s = c.GetStream();
+                                    var req = new System.Text.StringBuilder();
+                                    var buf = new byte[1];
+                                    while (!req.ToString().EndsWith("\r\n\r\n") && s.Read(buf, 0, 1) == 1) req.Append((char)buf[0]);
+                                    LastRequest = req.ToString();
+                                    respond(s, this);
+                                }
+                            }
+                            catch (Exception) { }
+                        });
+                        worker.IsBackground = true;
+                        worker.Start();
+                    }
+                });
+                accept.IsBackground = true;
+                accept.Start();
+            }
+            public string LastRequest = "";
+            public string Url { get { return "http://127.0.0.1:" + Port; } }
+            public void Dispose() { stop = true; listener.Stop(); }
+        }
+
+        static string GoodBody(int approvals)
+        {
+            return "{\"at\":" + NowMs() + ",\"approvalsPending\":" + approvals + ",\"statuses\":[{\"id\":\"claude\",\"presence\":\"live\",\"state\":\"build\",\"place\":\"station\",\"counts\":{\"running\":1,\"waiting\":0,\"queued\":0}}]}";
+        }
+
+        /// <summary>A FeedLoop wired to a pump, counting how many requests are really running at once (client side).</summary>
+        sealed class LoopRig
+        {
+            public readonly Pump Pump = new Pump();
+            public readonly List<string> Log = new List<string>();
+            public int InFlight, MaxInFlight;
+            public FeedLoop Loop;
+            readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+            public LoopRig(int deadlineMs)
+            {
+                Loop = new FeedLoop(Pump.Post, s => { }, Log.Add, () => clock.ElapsedMilliseconds, NowMs, (t, c) =>
+                {
+                    int now = System.Threading.Interlocked.Increment(ref InFlight);
+                    lock (this) MaxInFlight = Math.Max(MaxInFlight, now);
+                    return System.Threading.Tasks.Task.Run(() => Transport.FetchAsync(t, deadlineMs, c))
+                        .ContinueWith(x => { System.Threading.Interlocked.Decrement(ref InFlight); return x.Result; });
+                });
+            }
+        }
+
+        static void Test_FeedLoop_OneRequestThroughTeardown_WhileWaitingForHeaders()
+        {
+            using (var srv = new ThreadedServer((s, me) => { System.Threading.Thread.Sleep(600); var b = GoodBody(0); Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + b.Length + "\r\nConnection: close\r\n\r\n" + b); }))
+            {
+                var rig = new LoopRig(3000);
+                rig.Loop.Configure(srv.Url, TokSrc('k'), null, false, 5);
+                Eq(1, rig.Loop.Started, "first request started");
+                for (int i = 0; i < 5; i++)
+                {
+                    rig.Loop.Suspend(); rig.Loop.Resume();
+                    rig.Loop.Configure(srv.Url, TokSrc('k'), null, false, 5);
+                }
+                Eq(1, rig.Loop.Started, "nothing new starts while the cancelled request is still unwinding");
+                True(rig.Pump.RunUntil(() => rig.Loop.Started == 2 && !rig.Loop.Busy, 8000), "the replacement ran once the first had finished");
+                Eq(1, rig.MaxInFlight, "never two requests at once");
+                Eq(FeedMode.Live, rig.Loop.State.Mode, "the current configuration's reply applied");
+                rig.Loop.Dispose();
+            }
+        }
+
+        static void Test_FeedLoop_OneRequestThroughTeardown_DuringBodyReads()
+        {
+            using (var srv = new ThreadedServer((s, me) =>
+            {
+                var b = GoodBody(0);
+                Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + b.Length + "\r\nConnection: close\r\n\r\n" + b.Substring(0, 5));
+                me.HeadersSent = true;
+                for (int i = 0; i < 6; i++) { System.Threading.Thread.Sleep(150); Send(s, b.Substring(5 + i, 1)); }
+                Send(s, b.Substring(11));
+            }))
+            {
+                var rig = new LoopRig(3000);
+                rig.Loop.Configure(srv.Url, TokSrc('k'), null, false, 5);
+                True(rig.Pump.RunUntil(() => srv.HeadersSent, 3000), "body started");
+                for (int i = 0; i < 4; i++) { rig.Loop.Suspend(); rig.Loop.Resume(); }
+                rig.Loop.Configure(srv.Url, TokSrc('k'), null, false, 5);
+                True(rig.Pump.RunUntil(() => rig.Loop.Started >= 2 && !rig.Loop.Busy && rig.Loop.State.Mode == FeedMode.Live, 10000), "settled live on a fresh request");
+                Eq(1, rig.MaxInFlight, "never two requests at once");
+                Eq(2, rig.Loop.Started, "exactly one replacement");
+                rig.Loop.Dispose();
+            }
+        }
+
+        static void Test_FeedLoop_ReconfigureDuringNameLookup()
+        {
+            var rig = new LoopRig(3000);
+            rig.Loop.Configure("https://companion-test.invalid", TokSrc('k'), null, false, 5);
+            for (int i = 0; i < 3; i++) rig.Loop.Configure("https://companion-test.invalid", TokSrc('k'), null, false, 5);
+            True(rig.Pump.RunUntil(() => !rig.Loop.Busy && rig.Loop.State.Mode != FeedMode.Demo, 15000), "settled");
+            Eq(1, rig.MaxInFlight, "never two requests at once");
+            True(rig.Loop.Started <= 2, "at most one replacement (" + rig.Loop.Started + ")");
+            True(rig.Loop.State.Mode != FeedMode.Live, "a failed lookup is never live");
+            rig.Loop.Dispose();
+        }
+
+        static void Test_FeedLoop_DisposeIsBounded()
+        {
+            using (var srv = new ThreadedServer((s, me) => System.Threading.Thread.Sleep(10000)))
+            {
+                var rig = new LoopRig(8000);
+                rig.Loop.Configure(srv.Url, TokSrc('k'), null, false, 5);
+                True(rig.Pump.RunUntil(() => srv.Hits == 1, 3000), "request reached the server");
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                rig.Loop.Dispose();
+                True(sw.ElapsedMilliseconds < 2000, "teardown cancels and finishes promptly (" + sw.ElapsedMilliseconds + " ms)");
+                System.Threading.Thread.Sleep(100);
+                Eq(0, rig.InFlight, "nothing left running");
+            }
+        }
+
+        static void Test_Sentinels_NeverReachLogsReportConfigTrayOrPanel()
+        {
+            string reply = "REPLYSENTINEL" + Guid.NewGuid().ToString("N");
+            string token = "TOKENSENTINEL" + Guid.NewGuid().ToString("N");
+            Func<string, byte[]> src = o => System.Text.Encoding.ASCII.GetBytes(token);
+            var seen = new List<string>();
+            // 1. A hostile server: echoes the bearer header back and puts its own text in every field.
+            Action<System.Net.Sockets.NetworkStream, ThreadedServer> hostile = (s, me) =>
+            {
+                string auth = "";
+                foreach (var line in me.LastRequest.Split('\n')) if (line.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase)) auth = line.Trim();
+                string esc = auth.Replace("\"", "'");
+                var b = "{\"at\":" + NowMs() + ",\"approvalsPending\":1,\"echo\":\"" + esc + "\",\"statuses\":[" +
+                    "{\"id\":\"claude\",\"presence\":\"live\",\"state\":\"build\",\"reason\":\"" + reply + " " + esc + "\",\"taskId\":\"" + reply + "\",\"place\":\"approvals\",\"oneShot\":{\"state\":\"celebrate\",\"reason\":\"" + reply + "\"},\"counts\":{\"running\":1,\"waiting\":1,\"queued\":1}}," +
+                    "{\"id\":\"gemini\",\"presence\":\"live\",\"state\":\"" + reply + "\",\"place\":\"" + reply + "\",\"reason\":\"" + reply + "\",\"counts\":{}}]}";
+                Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + System.Text.Encoding.UTF8.GetByteCount(b) + "\r\nX-Echo: " + reply + "\r\nConnection: close\r\n\r\n" + b);
+            };
+            using (var srv = new ThreadedServer(hostile))
+            {
+                True(srv.Url.Length > 0, "server up");
+                var rig = new LoopRig(3000);
+                rig.Loop.Configure(srv.Url, src, null, false, 5);
+                True(rig.Pump.RunUntil(() => !rig.Loop.Busy && rig.Loop.State.Mode == FeedMode.Live, 5000), "live from the hostile server");
+                True(srv.LastRequest.Contains(token), "the token really was sent (so the sentinel could have leaked)");
+                var cfg = CompanionConfig.Defaults();
+                cfg.MissionControlUrl = srv.Url;
+                var feed = rig.Loop.State;
+                foreach (var id in Cast.Ids)
+                {
+                    var b = StateMapping.For(id, feed, cfg, true, false);
+                    seen.Add(StateMapping.ReportLine(id, b, 10, false));
+                    seen.AddRange(PanelModel.For(id, id, "role", b, feed, "art note", cfg.MissionControlUrl).AllText().Where(x => x != null));
+                }
+                seen.Add(StateMapping.ModeLine(feed, "Paused: x"));
+                seen.Add(feed.Why ?? "");
+                seen.Add(cfg.Serialize());
+                seen.AddRange(rig.Log);
+                rig.Loop.Dispose();
+            }
+            // 2. Failures carrying the same text: an unreadable body, an error status with a body, and a redirect.
+            foreach (var status in new[] { "200 OK", "500 Internal Server Error", "302 Found" })
+            {
+                string st = status;
+                using (var srv = new ThreadedServer((s, me) =>
+                {
+                    var b = "{\"oops\":\"" + reply + "\" " + me.LastRequest.Replace("\r\n", " ");
+                    Send(s, "HTTP/1.1 " + st + "\r\nLocation: http://127.0.0.1:1/" + reply + "\r\nContent-Length: " + System.Text.Encoding.UTF8.GetByteCount(b) + "\r\nConnection: close\r\n\r\n" + b);
+                }))
+                {
+                    var rig = new LoopRig(3000);
+                    rig.Loop.Configure(srv.Url, src, null, false, 5);
+                    True(rig.Pump.RunUntil(() => !rig.Loop.Busy && rig.Loop.State.Mode != FeedMode.Demo, 5000), "settled after " + st);
+                    seen.AddRange(rig.Log);
+                    seen.Add(rig.Loop.State.Why ?? "");
+                    seen.Add(StateMapping.ModeLine(rig.Loop.State, null));
+                    foreach (var id in Cast.Ids)
+                    {
+                        var b = StateMapping.For(id, rig.Loop.State, CompanionConfig.Defaults(), true, false);
+                        seen.Add(StateMapping.ReportLine(id, b, 0, false));
+                        seen.AddRange(PanelModel.For(id, id, "", b, rig.Loop.State, null, srv.Url).AllText().Where(x => x != null));
+                    }
+                    rig.Loop.Dispose();
+                }
+            }
+            True(seen.Count > 40, "checked " + seen.Count + " strings");
+            foreach (var text in seen)
+            {
+                True(!text.Contains("SENTINEL"), "no sentinel in: " + (text.Length > 80 ? text.Substring(0, 80) : text));
+                True(!text.Contains(token) && !text.Contains(reply), "neither sentinel in full");
+            }
+        }
+
+        static void Test_FolderSafety()
+        {
+            const string me = "S-1-5-21-1-2-3-1001", other = "S-1-5-21-1-2-3-1002", users = "S-1-5-32-545", everyone = "S-1-1-0";
+            var ok = new List<AceInfo> { new AceInfo(me, true, true), new AceInfo(FolderSafety.SystemSid, true, true), new AceInfo(FolderSafety.AdministratorsSid, true, true) };
+            Eq(null, FolderSafety.Problem(me, ok, me), "this user, SYSTEM and Administrators only");
+            True(FolderSafety.Problem(other, ok, me) != null, "owned by another account");
+            True(FolderSafety.Problem(me, new List<AceInfo>(ok) { new AceInfo(users, true, true) }, me) != null, "Users can read");
+            True(FolderSafety.Problem(me, new List<AceInfo>(ok) { new AceInfo(everyone, true, true) }, me) != null, "Everyone can read");
+            Eq(null, FolderSafety.Problem(me, new List<AceInfo>(ok) { new AceInfo(everyone, false, true) }, me), "a deny rule is fine");
+            Eq(null, FolderSafety.Problem(me, new List<AceInfo>(ok) { new AceInfo(users, true, false) }, me), "a right that cannot read is fine");
+            True(FolderSafety.MayTighten(me, me) && !FolderSafety.MayTighten(other, me), "only our own folder is tightened");
+            True(FolderSafety.Problem(me, ok, null) != null, "unknown user refused");
+        }
+
+        static void Test_Hotkey_NormaliseSameAndDuplicates()
+        {
+            Hotkey k;
+            Eq("Ctrl+Alt+Shift+M", Hotkey.Normalise("shift + alt + control + m"), "canonical spelling");
+            Eq("Ctrl+F9", Hotkey.Normalise("ctrl+f9"), "F-key");
+            True(Hotkey.Same("Ctrl+Alt+H", "alt+ctrl+h"), "same combination in any order");
+            True(!Hotkey.Same("Ctrl+Alt+H", "Ctrl+Alt+J"), "different keys");
+            True(!Hotkey.TryParse("Ctrl+Ctrl+M", out k), "a repeated modifier is refused");
+            True(!Hotkey.TryParse("Ctrl+Alt+", out k), "missing key refused");
+            True(!Hotkey.TryParse("Ctrl+Alt+MM", out k), "two-letter key refused");
+            var c = CompanionConfig.Parse("{\"interactHotkey\":\"alt+ctrl+shift+k\",\"hideHotkey\":\"Ctrl+Alt+Shift+K\"}");
+            Eq("Ctrl+Alt+Shift+K", c.InteractHotkey, "interact normalised");
+            Eq("Ctrl+Alt+Shift+H", c.HideHotkey, "a hide shortcut equal to the interact one is refused");
+            Eq("Ctrl+Alt+Shift+J", CompanionConfig.Parse("{\"hideHotkey\":\"ctrl+alt+shift+j\"}").HideHotkey, "a distinct hide shortcut is kept");
+        }
+
+        static void Test_Config_NewSettingsRoundTrip()
+        {
+            var d = CompanionConfig.Defaults();
+            Eq("off", d.FocusMode, "focus off by default");
+            Eq("desktop", d.Mode, "desktop mode by default");
+            Eq(96, d.SizeFor("claude"), "size from the default percent");
+            d.FocusMode = "ozo"; d.Mode = "floating"; d.GamingMode = true; d.WindowEdges = false; d.FreeRoam = false;
+            d.Sizes["claude"] = 150; d.Positions["sys"] = new[] { -1200, 2000 }; d.NeverPauseApps.Add("Video.exe");
+            var back = CompanionConfig.Parse(d.Serialize());
+            Eq("ozo", back.FocusMode, "focus");
+            Eq("floating", back.Mode, "mode");
+            True(back.GamingMode && !back.WindowEdges && !back.FreeRoam, "flags");
+            Eq(144, back.SizeFor("claude"), "per-character size");
+            Eq(-1200, back.Positions["sys"][0], "position x");
+            Eq(2000, back.Positions["sys"][1], "position y");
+            Eq("Video.exe", back.NeverPauseApps[0], "never-pause list");
+            var junk = CompanionConfig.Parse("{\"focusMode\":\"nap\",\"mode\":\"orbit\",\"sizes\":{\"claude\":900,\"nobody\":100},\"positions\":{\"sys\":[1],\"grok\":[1,\"x\"],\"qwen\":[1e9,0]}}");
+            Eq("off", junk.FocusMode, "bad focus ignored");
+            Eq("desktop", junk.Mode, "bad mode ignored");
+            Eq(200, junk.SizePercent("claude"), "size clamped to 200%");
+            Eq(0, junk.Positions.Count, "bad positions ignored");
+        }
+
+        // ---------- desktop world: floors, window edges, drops (FIXTURE geometry, not a real desktop) ----------
+
+        static ScreenInfo MonX(string id, int x, int w, int h, int taskbar, double scale, bool primary)
+        {
+            return new ScreenInfo(id, new RectI(x, 0, w, h), new RectI(x, 0, w, h - taskbar), scale, primary);
+        }
+
+        static WinInfo Win(long id, int x, int y, int w, int h) { return new WinInfo { Id = id, Frame = new RectI(x, y, w, h), ClassName = "AppWindowClass", AppWindow = true }; }
+
+        static void Test_World_FloorsJoinAcrossMonitors()
+        {
+            var a = MonX("A", 0, 1920, 1080, 40, 1, true);
+            var b = MonX("B", 1920, 1920, 1080, 40, 1, false);
+            var floors = World.Floors(new List<ScreenInfo> { b, a }, "all");
+            Eq(1, floors.Count, "side by side, same bottom and scale: one floor");
+            Eq(0, floors[0].X0, "from the left edge");
+            Eq(3840, floors[0].X1, "to the right edge");
+            Eq(1040, floors[0].Y, "on the taskbar's top edge");
+            var c = MonX("C", 1920, 2560, 1440, 48, 1.5, false);
+            Eq(2, World.Floors(new List<ScreenInfo> { a, c }, "all").Count, "different height or scale: separate floors");
+            var p = World.Floors(new List<ScreenInfo> { a, b }, "primary");
+            Eq(1, p.Count, "primary only");
+            Eq(1920, p[0].X1, "primary only: its own width");
+        }
+
+        static void Test_World_LedgesFilterSensibly()
+        {
+            var screens = new List<ScreenInfo> { MonX("A", 0, 1920, 1080, 40, 1, true) };
+            Func<WinInfo, int> count = one => World.Ledges(new List<WinInfo> { one }, screens, 96, 40).Count;
+            var ok = Win(1, 100, 300, 800, 600);
+            var ledges = World.Ledges(new List<WinInfo> { ok }, screens, 96, 40);
+            Eq(1, ledges.Count, "an ordinary application window gives a ledge");
+            Eq(300, ledges[0].Y, "at its visible top edge");
+            Eq(148, ledges[0].X0, "inset by half a character at the left");
+            Eq(852, ledges[0].X1, "and at the right");
+            Eq(100, ledges[0].WindowX, "remembers where the window was");
+            var w = Win(2, 100, 300, 800, 600); w.ToolWindow = true; Eq(0, count(w), "tool windows are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.Maximised = true; Eq(0, count(w), "maximised windows are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.Minimised = true; Eq(0, count(w), "minimised windows are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.Cloaked = true; Eq(0, count(w), "cloaked windows (another desktop) are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.Visible = false; Eq(0, count(w), "hidden windows are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.OwnProcess = true; Eq(0, count(w), "our own windows are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.Topmost = true; Eq(0, count(w), "always-on-top windows are not ledges");
+            w = Win(2, 100, 300, 800, 600); w.ClassName = "Shell_TrayWnd"; Eq(0, count(w), "the taskbar is not a ledge");
+            w = Win(2, 100, 300, 800, 600); w.HasCaption = false; w.AppWindow = false; Eq(0, count(w), "an owned popup without a title bar is not a ledge");
+            w = Win(2, 100, 300, 800, 600); w.HasCaption = false; Eq(1, count(w), "an app window without a title bar (a browser) is");
+            Eq(0, count(Win(2, 100, 50, 800, 600)), "no room above the edge for a character");
+            Eq(0, count(Win(2, 100, 980, 800, 100)), "an edge too close to the floor");
+            Eq(0, count(Win(2, 100, 300, 150, 600)), "a window narrower than two characters");
+            Eq(0, count(Win(2, 100, 300, 800, 60)), "a window too short");
+            var many = new List<WinInfo>();
+            for (int i = 0; i < 60; i++) many.Add(Win(100 + i, 10 * i, 300 + 5 * i, 400, 300));
+            True(World.Ledges(many, screens, 96, 40).Select(l => l.WindowId).Distinct().Count() <= 40, "at most the 40 topmost candidates are looked at");
+        }
+
+        static void Test_World_LedgesCutWhereCovered()
+        {
+            var screens = new List<ScreenInfo> { MonX("A", 0, 1920, 1080, 40, 1, true) };
+            var top = Win(1, 300, 250, 200, 400);
+            var under = Win(2, 100, 300, 800, 600);
+            var ledges = World.Ledges(new List<WinInfo> { top, under }, screens, 96, 40);
+            var pieces = ledges.Where(l => l.WindowId == 2).OrderBy(l => l.X0).ToList();
+            Eq(2, pieces.Count, "the covered middle of the lower edge is cut out");
+            Eq(252, pieces[0].X1, "left piece ends half a character before the covering window");
+            Eq(548, pieces[1].X0, "right piece starts half a character after it");
+            var nonCandidate = Win(3, 300, 250, 200, 400); nonCandidate.Topmost = true; nonCandidate.ToolWindow = true;
+            Eq(2, World.Ledges(new List<WinInfo> { nonCandidate, under }, screens, 96, 40).Count, "a window that is not a ledge itself still covers");
+            var lower = Win(4, 300, 400, 200, 400);
+            Eq(1, World.Ledges(new List<WinInfo> { under, lower }, screens, 96, 40).Count(l => l.WindowId == 2), "a window below in z-order does not cut");
+        }
+
+        static void Test_World_DropFollowAndClamp()
+        {
+            var screens = new List<ScreenInfo> { MonX("A", 0, 1920, 1080, 40, 1, true) };
+            var floors = World.Floors(screens, "all");
+            var ledges = World.Ledges(new List<WinInfo> { Win(7, 100, 300, 800, 600) }, screens, 96, 40);
+            double x;
+            var s = World.DropTarget(400, 280, floors, ledges, 12, out x);
+            True(s != null && !s.IsFloor && s.WindowId == 7, "dropped just above a window's edge: stands on it");
+            Eq(400.0, x, "where it was dropped");
+            s = World.DropTarget(400, 309, floors, ledges, 12, out x);
+            True(s != null && !s.IsFloor, "a little below the edge, within the tolerance, still lands on it");
+            s = World.DropTarget(400, 320, floors, ledges, 12, out x);
+            True(s != null && s.IsFloor, "dropped inside the window, below its edge: falls to the floor");
+            s = World.DropTarget(50, 280, floors, ledges, 12, out x);
+            True(s != null && s.IsFloor, "beside the window: the floor");
+            s = World.DropTarget(400, 1070, floors, ledges, 12, out x);
+            True(s != null && s.IsFloor && s.Y == 1040, "dropped on the taskbar: the floor nearest");
+            s = World.DropTarget(5000, 500, floors, ledges, 12, out x);
+            True(s != null && s.IsFloor, "dropped off every screen: the nearest floor");
+            Eq(1920.0, x, "x clamped onto it");
+
+            var moved = World.Ledges(new List<WinInfo> { Win(7, 150, 320, 800, 600) }, screens, 96, 40);
+            double nx;
+            var f = World.Follow(7, 100, 400, moved, out nx);
+            True(f != null && f.Y == 320, "rides along when the window moves");
+            Eq(450.0, nx, "shifted with the window");
+            True(World.Follow(7, 100, 400, new List<Surface>(), out nx) == null, "window gone: back to the floor");
+            var covered = World.Ledges(new List<WinInfo> { Win(9, 380, 200, 300, 300), Win(7, 100, 300, 800, 600) }, screens, 96, 40);
+            True(World.Follow(7, 100, 400, covered, out nx) == null, "covered where it stands: back to the floor");
+            True(World.Follow(8, 100, 400, moved, out nx) == null, "only its own window counts");
+
+            int fx = 5000, fy = -50;
+            True(World.ClampFloating(screens, 96, ref fx, ref fy), "floating: clamped");
+            Eq(1920 - 48, fx, "kept whole on the right");
+            Eq(96, fy, "head below the top");
+            fx = 600; fy = 700;
+            World.ClampFloating(screens, 96, ref fx, ref fy);
+            True(fx == 600 && fy == 700, "a spot inside the work area is kept exactly");
+        }
+
+        static void Test_Focus_Modes()
+        {
+            True(Focus.Allows("off", "claude") && Focus.Allows("off", "ozo"), "off: everyone");
+            True(Focus.Allows("ozo", "ozo") && !Focus.Allows("ozo", "claude"), "ozo: only Ozo");
+            True(!Focus.Allows("all", "ozo") && !Focus.Allows("all", "sys"), "all: nobody");
+        }
+
+        // ---------- start with Windows ----------
+
+        static void Test_Autostart_NeverDuplicates()
+        {
+            const string exe = @"C:\Users\someone\AppData\Local\Programs\MissionControlCompanion\MissionControlCompanion.exe";
+            var none = new List<KeyValuePair<string, string>>();
+            var run = new Dictionary<string, string> { { "OneDrive", "\"C:\\Program Files\\OneDrive\\OneDrive.exe\" /background" } };
+            var p = Autostart.Plan(run, none, exe, true);
+            Eq("\"" + exe + "\"", p.Write, "nothing yet: our value is written, quoted");
+            True(p.WillStart && !p.RemoveOurs && p.Others.Count == 0, "and it will start");
+            run[Autostart.ValueName] = "\"" + exe + "\"";
+            p = Autostart.Plan(run, none, exe, true);
+            True(p.Write == null && p.WillStart, "already ours: nothing written twice");
+            run[Autostart.ValueName] = "\"D:\\old\\MissionControlCompanion.exe\"";
+            p = Autostart.Plan(run, none, exe, true);
+            Eq("\"" + exe + "\"", p.Write, "ours points elsewhere: rewritten in place (same value name)");
+            run.Remove(Autostart.ValueName);
+            run["Companion (old)"] = "D:\\tools\\MissionControlCompanion.exe --demo";
+            p = Autostart.Plan(run, none, exe, true);
+            True(p.Write == null && p.WillStart && p.Others.Count == 1, "another Run value starts it: nothing added");
+            run.Remove("Companion (old)");
+            var lnk = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("Companion.lnk", "\"" + exe + "\"") };
+            p = Autostart.Plan(run, lnk, exe, true);
+            True(p.Write == null && p.Others.Count == 1, "a Startup-folder shortcut starts it: nothing added");
+            run[Autostart.ValueName] = "\"" + exe + "\"";
+            p = Autostart.Plan(run, lnk, exe, true);
+            True(p.RemoveOurs && p.Write == null, "both ours and a shortcut: ours removed, so it starts once");
+            p = Autostart.Plan(run, none, exe, false);
+            True(p.RemoveOurs && !p.WillStart, "switched off: ours removed");
+            p = Autostart.Plan(run, lnk, exe, false);
+            True(p.RemoveOurs && p.WillStart && p.Note != null, "switched off but a shortcut remains: says so");
+            Eq(@"C:\a b\MissionControlCompanion.exe", Autostart.ProgramOf("\"C:\\a b\\MissionControlCompanion.exe\" --x"), "quoted command");
+            Eq(@"C:\tools\MissionControlCompanion.exe", Autostart.ProgramOf("C:\\tools\\MissionControlCompanion.exe --demo"), "unquoted command");
+            True(!Autostart.StartsCompanion("notepad.exe") && !Autostart.StartsCompanion("") && !Autostart.StartsCompanion("\"unterminated"), "other programs and junk are not ours");
+            True(Autostart.IsOn(new Dictionary<string, string>(), lnk) && !Autostart.IsOn(new Dictionary<string, string>(), none), "IsOn");
+        }
+
+        // ---------- character registry (v0.3 atlases) ----------
+
+        /// <summary>FIXTURE: a made-up atlas in the office's v0.3 format. Not real art.</summary>
+        const string FixtureAtlas = @"{
+  ""frames"": {
+    ""i0"": { ""frame"": { ""x"": 0, ""y"": 0, ""w"": 64, ""h"": 64 }, ""anchor"": { ""x"": 32, ""y"": 60 } },
+    ""i1"": { ""frame"": { ""x"": 64, ""y"": 0, ""w"": 64, ""h"": 64 } },
+    ""e0"": { ""frame"": { ""x"": 0, ""y"": 64, ""w"": 64, ""h"": 64 } },
+    ""e1"": { ""frame"": { ""x"": 64, ""y"": 64, ""w"": 64, ""h"": 64 } },
+    ""w0"": { ""frame"": { ""x"": 0, ""y"": 128, ""w"": 64, ""h"": 64 } },
+    ""w1"": { ""frame"": { ""x"": 64, ""y"": 128, ""w"": 64, ""h"": 64 } },
+    ""s0"": { ""frame"": { ""x"": 128, ""y"": 0, ""w"": 64, ""h"": 64 } }
+  },
+  ""animations"": { ""idle_front"": [""i0"", ""i1""], ""walk_SE"": [""e0"", ""e1""], ""walk_SW"": [""w0"", ""w1""], ""stand_SE"": [""s0""], ""stand_SW"": [""s0""] },
+  ""durationsMs"": { ""walk_SE"": [100, 120], ""idle_front"": 250 },
+  ""meta"": { ""image"": ""atlas.png"", ""size"": { ""w"": 192, ""h"": 192 } }
+}";
+
+        static void Test_Registry_V03AtlasAppearsOncePresent()
+        {
+            string v01 = File.ReadAllText(Path.Combine(repoRoot, "public", "characters", "v0.1", "manifest.json"));
+            string v02 = File.ReadAllText(Path.Combine(repoRoot, "docs", "art", "animation-handover-v0.2", "pack", "manifest.json"));
+            var before = ManifestReader.Parse(v01, v02, id => null);
+            True(!before["gemini"].HasWalk && before["gemini"].ArtNote.StartsWith("Not yet animated"), "no atlas yet: Gemini stands, labelled");
+            var arts = ManifestReader.Parse(v01, v02, id => id == "gemini" ? FixtureAtlas : null);
+            var g = arts["gemini"];
+            True(g.HasWalk && !g.MirrorLeft, "atlas present: Gemini walks with its own SE and SW clips");
+            Eq("v0.3 atlas", g.Source, "source");
+            Eq("v0.3/gemini/atlas.png", g.WalkRight.Sheet, "sheet inside the character's own folder");
+            Eq(2, g.WalkRight.Cells.Length, "cells from the frames");
+            Eq(128, g.WalkLeft.Cells[0].Y, "walk_SW uses its own cells");
+            Eq(100, g.WalkRight.DurationMs[0], "per-frame times from durationsMs");
+            Eq(120, g.WalkRight.DurationMs[1], "second frame time");
+            Eq(110, g.WalkLeft.DurationMs[0], "default walk time when none is given");
+            Eq(250, g.Idle.DurationMs[1], "a single number applies to every frame");
+            True(g.StandRight != null && g.StandRight.Frames == 1 && !g.StandRight.Loop, "stand clips");
+            True(!g.ArtNote.StartsWith("Not yet animated"), "no longer labelled as not animated");
+            True(arts["claude"].Source == "v0.2 pack" && !arts["grok"].HasWalk, "others unchanged");
+
+            var outside = FixtureAtlas.Replace("\"x\": 128, \"y\": 0, \"w\": 64", "\"x\": 160, \"y\": 0, \"w\": 64");
+            var a1 = ManifestReader.Parse(v01, v02, id => id == "gemini" ? outside : null)["gemini"];
+            True(a1.WalkRight != null && a1.StandRight == null, "a cell outside the image drops that clip only");
+            var escape = FixtureAtlas.Replace("\"atlas.png\"", "\"../../evil.png\"");
+            True(!ManifestReader.Parse(v01, v02, id => id == "gemini" ? escape : null)["gemini"].HasWalk, "an image path that leaves the folder is refused");
+            True(!ManifestReader.Parse(v01, v02, id => id == "gemini" ? "{not json" : null)["gemini"].HasWalk, "a malformed atlas is ignored whole");
+            var oneWalk = FixtureAtlas.Replace("\"walk_SW\": [\"w0\", \"w1\"], ", "");
+            True(!ManifestReader.Parse(v01, v02, id => id == "gemini" ? oneWalk : null)["gemini"].HasWalk, "only one direction: still stands (never a half walk)");
+        }
+
+        // ---------- click panel ----------
+
+        static void Test_Panel_ModelFromFixedPhrases()
+        {
+            var cfg = CompanionConfig.Defaults();
+            var st = new CharacterStatus { Id = "claude", Presence = Presence.Live, State = "build", Running = 1, Queued = 2 };
+            var feed = Live(1, st);
+            var b = StateMapping.For("claude", feed, cfg, true, false);
+            var m = PanelModel.For("claude", "Claude", "Builder", b, feed, "art note", "https://mission.example");
+            Eq("Claude — Builder", m.Title, "title");
+            Eq("1 running · 0 waiting for approval · 2 queued", m.Progress, "genuine counts");
+            Eq("https://mission.example/office", m.LinkUrl, "link to the office");
+            Eq("Open in Mission Control", m.LinkText, "link text");
+            var oz = PanelModel.For("ozo", "Ozo", "", StateMapping.For("ozo", feed, cfg, true, false), feed, null, "https://mission.example");
+            Eq("https://mission.example/approvals", oz.LinkUrl, "Ozo links to approvals");
+            Eq("Ozo", oz.Title, "no dash without a role");
+            True(PanelModel.For("claude", "Claude", "", b, feed, null, "http://evil.example").LinkUrl == null, "no link for an address the companion refuses");
+            var demo = PanelModel.For("claude", "Claude", "", StateMapping.For("claude", FeedState.Demo(null), cfg, true, false), FeedState.Demo(null), null, "");
+            True(demo.Progress == null && demo.LinkUrl == null, "demo: no progress, no link");
+            Eq(PanelModel.NeedsInteractiveAccess, m.InteractiveNote, "interactive actions are marked as needing interactive access");
+            True(m.AllText().Contains(m.InteractiveNote), "and that note is part of the checked text");
         }
     }
 }

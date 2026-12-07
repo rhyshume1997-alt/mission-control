@@ -120,26 +120,34 @@ namespace MissionControlCompanion.Core
                 st.Id = id;
                 st.Presence = ParsePresence(Json.Str(o, "presence"));
                 if (st.Presence == Presence.Unknown) throw new FormatException("Unknown presence for " + id + ".");
-                st.State = Json.Clean(Json.Str(o, "state"), 24); // null when missing: never treated as work
-                st.Reason = Json.Clean(Json.Str(o, "reason"), 300) ?? "";
-                st.Place = Json.Clean(Json.Str(o, "place"), 24);
-                st.TaskId = Json.Clean(Json.Str(o, "taskId"), 80);
-                var oneShot = Json.Obj(Json.Get(o, "oneShot"));
-                if (oneShot != null)
-                {
-                    st.OneShotState = Json.Clean(Json.Str(oneShot, "state"), 24);
-                    st.OneShotReason = Json.Clean(Json.Str(oneShot, "reason"), 200);
-                }
+                // Closed lists only. "reason", "taskId" and any other text are deliberately not read.
+                st.State = OneOf(Json.Str(o, "state"), KnownStates); // null when missing or unknown: never treated as work
+                st.Place = OneOf(Json.Str(o, "place"), KnownPlaces);
+                st.OneShotState = OneOf(Json.Str(Json.Obj(Json.Get(o, "oneShot")), "state"), KnownOneShots);
                 var counts = Json.Obj(Json.Get(o, "counts"));
-                st.Running = (int)Json.Num(counts, "running", 0);
-                st.Waiting = (int)Json.Num(counts, "waiting", 0);
-                st.Queued = (int)Json.Num(counts, "queued", 0);
+                st.Running = Count(Json.Num(counts, "running", 0));
+                st.Waiting = Count(Json.Num(counts, "waiting", 0));
+                st.Queued = Count(Json.Num(counts, "queued", 0));
                 bool duplicate = false;
                 foreach (var existing in snap.Statuses) if (existing.Id == id) duplicate = true;
                 if (!duplicate) snap.Statuses.Add(st);
             }
             return snap;
         }
+
+        /// <summary>The office's state words (src/lib/mission/characters/manifest.ts stateIds).</summary>
+        public static readonly string[] KnownStates = { "idle", "blink", "walk", "run", "sleep", "wake", "think", "type", "read", "research", "draw", "build", "review", "pass", "receive", "task", "celebrate", "frustrated", "mistake", "confused", "wait", "wave" };
+        static readonly string[] KnownPlaces = { "station", "collab", "approvals", "rest" };
+        static readonly string[] KnownOneShots = { "celebrate", "frustrated" };
+
+        static string OneOf(string s, string[] allowed)
+        {
+            if (s == null) return null;
+            foreach (var a in allowed) if (string.Equals(a, s, StringComparison.Ordinal)) return a; // our own constant, never the server's string
+            return null;
+        }
+
+        static int Count(double n) { return double.IsNaN(n) || n <= 0 ? 0 : (int)Math.Min(9999, Math.Floor(n)); }
 
         public static Presence ParsePresence(string s)
         {

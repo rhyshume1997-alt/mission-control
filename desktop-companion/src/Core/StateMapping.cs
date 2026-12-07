@@ -19,7 +19,7 @@ namespace MissionControlCompanion.Core
         /// <summary>Hold one frame (no idle loop): sleeping, not connected, or reduced motion.</summary>
         public bool Still;
         public Badge Badge;
-        /// <summary>The panel's main line: the real activity from Mission Control, or why there is none.</summary>
+        /// <summary>The panel's main line: a fixed phrase for the real activity, or why there is none. Never server text.</summary>
         public string Headline;
         public string Detail;
         /// <summary>Where the panel's link goes inside Mission Control.</summary>
@@ -38,7 +38,7 @@ namespace MissionControlCompanion.Core
         /// <summary>Office states that mean real work. Anything else Mission Control sends while live is never shown as work.</summary>
         static readonly System.Collections.Generic.HashSet<string> WorkStates = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal)
         {
-            "type", "build", "research", "read", "draw", "review", "think",
+            "type", "build", "research", "read", "draw", "review", "think", "task",
         };
 
         public static Behaviour For(string id, FeedState feed, CompanionConfig cfg, bool hasWalkFrames, bool reducedMotion)
@@ -95,7 +95,7 @@ namespace MissionControlCompanion.Core
                 return b;
             }
 
-            b.Headline = string.IsNullOrEmpty(st.Reason) ? "No details given." : st.Reason;
+            b.Headline = Phrase(st);
             b.Detail = CountsLine(st);
             switch (st.Presence)
             {
@@ -131,9 +131,39 @@ namespace MissionControlCompanion.Core
                 if (st.OneShotState == "celebrate") b.Badge = Badge.Done;
                 else if (st.OneShotState == "frustrated") b.Badge = Badge.Failed;
                 if (b.Badge == Badge.Done || b.Badge == Badge.Failed)
-                    b.Detail = (st.OneShotReason ?? "") + (b.Detail == null ? "" : " " + b.Detail);
+                    b.Detail = (b.Badge == Badge.Done ? "Finished a task." : "A task did not finish.") + (b.Detail == null ? "" : " " + b.Detail);
             }
             return b;
+        }
+
+        static string Plural(int n, string word) { return n + " " + word + (n == 1 ? "" : "s"); }
+
+        /// <summary>A fixed phrase for a status, chosen from closed lists (as Mission Control's companion view does).</summary>
+        public static string Phrase(CharacterStatus s)
+        {
+            switch (s.Presence)
+            {
+                case Presence.NotConnected: return "Not connected to Mission Control.";
+                case Presence.Disconnected: return "Offline or paused.";
+                case Presence.Available: return s.State == "wait" && s.Queued > 0 ? Plural(s.Queued, "task") + " queued." : "Ready.";
+            }
+            switch (s.State)
+            {
+                case "think": return "Answering a question.";
+                case "review": return "Reviewing work.";
+                case "wait": return s.Place == "approvals" ? "Waiting for your approval." : s.Place == "collab" ? "Waiting for an independent review." : "Waiting.";
+                case "research": return "Working on a research task.";
+                case "build": return "Working on a coding task.";
+                case "type": case "read": case "draw": case "task": return "Working on a task.";
+                default: return "Activity not recognised; shown as idle.";
+            }
+        }
+
+        /// <summary>One line per character for the diagnostic report: enum values and fixed phrases only.</summary>
+        public static string ReportLine(string id, Behaviour b, double x, bool walking)
+        {
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, "  {0}: shown={1} activity={2} badge={3} stroll={4} x={5:0} walking={6} headline=\"{7}\"",
+                id, b.Shown, b.Activity, b.Badge, b.MayStroll, x, walking, b.Headline);
         }
 
         static string CountsLine(CharacterStatus s)

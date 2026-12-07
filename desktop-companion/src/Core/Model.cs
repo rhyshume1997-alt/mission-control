@@ -33,19 +33,20 @@ namespace MissionControlCompanion.Core
     /// <summary>Mirrors Mission Control's office presence (src/lib/mission/characters/office-state.ts).</summary>
     public enum Presence { Live, Available, Disconnected, NotConnected, Unknown }
 
-    /// <summary>One character's status, as Mission Control's officeState() computes it on the server.</summary>
+    /// <summary>
+    /// One character's status, as Mission Control's companion view reports it. Every field here is from a closed list or
+    /// a number: the server's free text (its "reason", task ids) is never kept, so it can never be shown, logged or saved.
+    /// </summary>
     public sealed class CharacterStatus
     {
         public string Id;
         public Presence Presence;
-        /// <summary>The visual state word (idle, type, build, research, review, wait, think, sleep, ...).</summary>
+        /// <summary>The visual state word, only if it is one of the office's known states; otherwise null (never work).</summary>
         public string State;
-        /// <summary>Plain sentence from Mission Control, for example "Working: Tidy the backlog".</summary>
-        public string Reason;
+        /// <summary>station, collab, approvals or rest; otherwise null.</summary>
         public string Place;
-        public string TaskId;
+        /// <summary>celebrate or frustrated; otherwise null.</summary>
         public string OneShotState;
-        public string OneShotReason;
         public int Running, Waiting, Queued;
     }
 
