@@ -187,3 +187,12 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Explicit commands, project names and "send that reply to X" are parsed without a model. Confirm-before-forward stays, because the test set is small.
 - Both models are unloaded (`ollama ps` is empty). qwen4 was not touched.
 - Evidence: scratchpad `ozo-model-bench/results.md`.
+
+## 7 Dec 2026, 23:00: live demo blocked by free memory
+
+- A local server and worker were set up from `claude/ozo-v1`. The worker enrolled and verified Claude Code 2.1.337, Codex 0.174.0 and Gemini (agy 1.5.25).
+- "Give this to Claude: …" in a chat created a delegated job, but the job never started. The worker's admission rule keeps 4 GB free in Dev mode, and the PC had 0.4 to 3.3 GB free for 33 minutes. Nothing was killed to make room.
+- Real replies, the Codex hop on "yes", and Gemini: NOT RUN. They will be rerun once the other agents finish and memory is free (scratchpad `ozo-live/run-live3.mjs`).
+- Two bugs were found and passed to the project-conversations work:
+  - a named-tool command as the first message on "New chat" isn't relayed;
+  - "forward that to X" isn't recognised.
