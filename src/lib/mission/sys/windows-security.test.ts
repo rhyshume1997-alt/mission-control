@@ -1,0 +1,148 @@
+// FIXTURES, NOT LIVE DATA: fixtures/windows-security-reading.json is the report collectors/windows_security.py builds
+// from the shape recorded on the desktop (the Python suite checks it still does); the variations below are hand-made.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { it } from "node:test";
+import { MAX_SECURITY_BYTES, SECURITY_EVENTS, freshFor, parseSecurityReading, sysWindowsSecurity, tally, type SecurityReading } from "./windows-security.ts";
+
+const fixture = JSON.parse(readFileSync(new URL("./fixtures/windows-security-reading.json", import.meta.url), "utf8")) as { receivedAt: string; report: any };
+const RECEIVED = Date.parse(fixture.receivedAt);
+const OBSERVED = Date.parse(fixture.report.observedAt);
+const fresh = () => structuredClone(fixture.report);
+function withRows(report: any) {
+  report.counts = tally(report.events);
+  return report;
+}
+const parse = (report: unknown) => parseSecurityReading(report, RECEIVED);
+const ok = (report: unknown): SecurityReading => {
+  const result = parse(report);
+  assert.ok(result.ok, result.ok ? "" : result.error);
+  return result.value;
+};
+const refused = (report: unknown, why: RegExp) => {
+  const result = parse(report);
+  assert.equal(result.ok, false, "should be refused");
+  if (!result.ok) assert.match(result.error, why);
+};
+
+it("accepts the collector's report of the recorded desktop reading and keeps every fact", () => {
+  const r = ok(fresh());
+  assert.equal(r.state, "ok");
+  assert.equal(r.defender?.runningMode, "passive");
+  assert.equal(r.defender?.realTimeProtection, false);
+  assert.equal(r.defender?.lastQuickScanAt, null);
+  assert.deepEqual(r.products?.antivirus, ["Windows Defender", "Norton 360 for Gamers"]);
+  assert.deepEqual(r.firewall?.profiles.map((p) => [p.name, p.enabled, p.active]), [["domain", true, false], ["private", true, true], ["public", true, true]]);
+  assert.deepEqual(r.counts, { counted: 7, partial: 0, needsAdmin: 6, unavailable: 0, seen: 1 });
+  assert.deepEqual(r.events.map((e) => [e.log, e.id]), SECURITY_EVENTS.map((e) => [e.log, e.id]));
+});
+
+it("refuses counts that disagree with the rows, and rows that are not the fixed set", () => {
+  refused({ ...fresh(), counts: { ...fresh().counts, seen: 0 } }, /seen count does not match/);
+  refused({ ...fresh(), counts: { ...fresh().counts, needsAdmin: 0, counted: 13 } }, /count does not match/);
+  const swapped = fresh();
+  [swapped.events[0], swapped.events[1]] = [swapped.events[1], swapped.events[0]];
+  refused(swapped, /event row 1 is not system 7045/);
+  refused(withRows({ ...fresh(), events: fresh().events.slice(1) }), /not the fixed set/);
+  const extra = fresh();
+  extra.events[0].note = "x";
+  refused(extra, /unexpected fields/);
+});
+
+it("refuses a row that was not read but carries a number, or a zero for the Security log without admin", () => {
+  const r = fresh();
+  r.events[7].count = 0; // security 4625, needs_admin
+  refused(withRows(r), /was not read but has a count/);
+  const s = fresh();
+  s.events[0].count = null;
+  refused(withRows(s), /was read but has no count/);
+  const c = fresh();
+  c.events[0] = { ...c.events[0], count: 1000, capped: false };
+  refused(withRows(c), /capped flag/);
+  const d = fresh();
+  d.events[0] = { ...d.events[0], count: 1001, capped: true };
+  refused(withRows(d), /not a valid count/);
+});
+
+it("refuses sections that claim values they did not read", () => {
+  const d = fresh();
+  d.defender.state = "needs_admin";
+  refused(d, /Defender was not read but has values/);
+  const f = fresh();
+  f.firewall.state = "unavailable";
+  refused(f, /firewall was not read but lists profiles/);
+  const g = fresh();
+  g.firewall.profiles = g.firewall.profiles.slice(0, 2);
+  refused(g, /domain, private and public/);
+  const p = fresh();
+  p.products.antivirus = ["A\u0007"];
+  refused(p, /antivirus product name/);
+  const q = fresh();
+  q.defender.signaturesUpdatedAt = new Date(RECEIVED + 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  refused(q, /signature date is in the future/);
+});
+
+it("an unavailable reading says why and carries nothing", () => {
+  const empty = { schema: 1, source: "windows-security", observedAt: fixture.report.observedAt, intervalSec: 300, windowHours: 24, state: "unavailable", reason: "PowerShell did not finish within 12 seconds", defender: null, products: null, firewall: null, events: [], counts: tally([]), truncated: false };
+  assert.equal(ok(empty).state, "unavailable");
+  refused({ ...empty, reason: null }, /must say why/);
+  refused({ ...empty, defender: fresh().defender }, /cannot carry readings/);
+  refused({ ...fresh(), reason: "x" }, /has no reason/);
+});
+
+it("refuses oversize, future-dated, wrong-source and wrong-version reports", () => {
+  refused({ ...fresh(), source: "uptime-kuma" }, /unknown security source/);
+  refused({ ...fresh(), schema: 2 }, /version/);
+  refused({ ...fresh(), observedAt: "2026-12-07T09:00:00Z" }, /future/);
+  refused({ ...fresh(), intervalSec: 30 }, /interval/);
+  refused({ ...fresh(), windowHours: 48 }, /event window/);
+  refused({ ...fresh(), padding: "x".repeat(MAX_SECURITY_BYTES) }, /too large/);
+  refused(null, /not an object/);
+});
+
+it("Sys never calls the desktop secure, and lists what he could not read", () => {
+  const reading = ok(fresh());
+  const view = sysWindowsSecurity(reading, reading, OBSERVED + 60_000);
+  assert.equal(view.status, "current");
+  assert.equal(view.presence, "available");
+  assert.ok(view.attention.some((a) => /passive mode/.test(a)), "passive Defender is flagged");
+  assert.ok(view.attention.some((a) => /no scan on record/.test(a)));
+  assert.ok(view.attention.some((a) => a === "Service installed: 1 in 24 h."));
+  assert.ok(view.notRead.some((n) => /6 event types need administrator rights/.test(n)));
+  assert.doesNotMatch(JSON.stringify(view), /\bsecure\b|healthy|all clear/i);
+  assert.match(view.reason, /^Desktop security: 3 things to look at\. 1 part not read\.$/);
+});
+
+it("even a reading with nothing flagged says what was not read and is not a verdict", () => {
+  const r = fresh();
+  r.defender = { ...r.defender, runningMode: "active", realTimeProtection: true, lastQuickScanAt: r.defender.signaturesUpdatedAt };
+  r.events[0].count = 0;
+  const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED);
+  assert.deepEqual(view.attention, []);
+  assert.equal(view.reason, "Desktop security: nothing flagged in what Sys could read. 1 part not read.");
+});
+
+it("Sys says unavailable when the reading is late, failed or refused, and keeps the last successful time", () => {
+  const reading = ok(fresh());
+  assert.equal(freshFor(300), 660_000);
+  assert.equal(freshFor(60), 180_000);
+  const late = sysWindowsSecurity(reading, reading, OBSERVED + 661_000);
+  assert.equal(late.status, "unavailable");
+  assert.equal(late.reading, null, "old figures are not shown as current");
+  assert.equal(late.lastSuccessfulAt, OBSERVED);
+  const failed = sysWindowsSecurity({ ...reading, state: "unavailable", reason: "PowerShell could not be run", defender: null, products: null, firewall: null, events: [] }, reading, OBSERVED);
+  assert.equal(failed.presence, "disconnected");
+  assert.equal(failed.reason, "Desktop security reading unavailable: PowerShell could not be run.");
+  assert.equal(sysWindowsSecurity(null, null, OBSERVED).status, "not_connected");
+});
+
+it("a firewall profile that is off, or open inbound, is flagged; partial logs are not read as zero", () => {
+  const r = fresh();
+  r.firewall.profiles[2] = { ...r.firewall.profiles[2], enabled: false };
+  r.firewall.profiles[1] = { ...r.firewall.profiles[1], inbound: "allow" };
+  r.events[6] = { ...r.events[6], state: "partial" };
+  const view = sysWindowsSecurity(ok(withRows(r)), null, OBSERVED);
+  assert.ok(view.attention.includes("Windows Firewall is off for the public profile, including one in use."));
+  assert.ok(view.attention.includes("Windows Firewall allows inbound connections by default on the private profile."));
+  assert.ok(view.notRead.includes("1 event type comes from a log that does not reach back 24 h, so a zero there proves nothing."));
+});
