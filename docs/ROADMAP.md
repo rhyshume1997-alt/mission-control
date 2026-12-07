@@ -84,7 +84,8 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 | Characters on both monitors, transparent click-through windows, tray, hide shortcut | Planned | Tauri v2 and Electron to be compared on CPU and RAM. |
 | Gaming and focus modes; full-screen auto-hide | Planned | |
 | Synchronised with Mission Control | Planned | Needs a server event stream; the office polls today. |
-| Read-only viewer-device token and `GET /api/v1/office/companion` | Implemented | Branch `claude/viewer-device-token` (migration `0027_viewer_devices.sql`). The operator creates, lists and revokes tokens on the Agents page ("Viewer devices"); a token reads only presence and status words and the pending-approval count, and every other route treats it as anonymous. Unit and host tests pass; not yet used by the real companion, not deployed. |
+| Read-only viewer-device token and `GET /api/v1/office/companion` | Implemented | Branch `claude/viewer-device-token` (migration `0028_viewer_devices.sql`). The operator creates, lists and revokes tokens on the Agents page ("Viewer devices"); a token reads only presence and status words and the pending-approval count, and every other route treats it as anonymous. Unit and host tests pass; not yet used by the real companion, not deployed. Planned for RC4 with the companion. |
+| Interactive companion credential (chat, prompt, approvals), host side | Implemented | Same branch, migration `0030_companion_credentials.sql`. Host-bound, expiring (90 days by default), rotatable, revocable, audited; routes under `/api/v1/companion/`. No operator screen yet (API only) and no companion client: RC4. Unit and host tests pass; not deployed. |
 | Measured use alongside DaVinci Resolve, Ollama and games | Planned | |
 
 ## 6. Sys, the security officer
