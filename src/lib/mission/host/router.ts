@@ -43,6 +43,7 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
+import { refusingTools } from "./workspace-executions.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
@@ -169,14 +170,17 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           online: (workerStore?.list() ?? []).some((w) => w.revokedAt === null && w.online),
           // The owner's per-agent setting: how many delegated steps may run at once (1 unless raised to 2).
           parallel: config.execAgent ? agents.workerSteps(config.execAgent) : 1,
+          // The worker's own admission rule on what it last reported: a tool it would refuse now (memory, GPU, job limit).
+          refusing: refusingTools(workerStore?.list() ?? [], config.now?.() ?? Date.now()),
         }),
         holder: (taskId) => {
           const lease = workerStore?.leaseFor(taskId) ?? null;
           if (!lease) return null;
           const w = workerStore!.list().find((x) => x.id === lease.workerId);
-          return { online: Boolean(w && w.revokedAt === null && w.online) };
+          return { online: Boolean(w && w.revokedAt === null && w.online), stale: lease.expiresAt <= (config.now?.() ?? Date.now()) };
         },
         measured: () => agents.measured(),
+        briefs: (input) => agents.previewBriefs(input),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable

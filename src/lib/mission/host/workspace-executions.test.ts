@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { consolidate, progressText, sessionsFrom, tidyPath, type ChainView } from "./workspace-executions.ts";
+import { consolidate, progressText, refusingTools, sessionsFrom, tidyPath, waitingReason, type ChainView } from "./workspace-executions.ts";
 
 test("paths inside a job folder are shown relative to it", () => {
   assert.equal(tidyPath(String.raw`tool: Read C:\Users\x\mc-worker\data\jobs\exec-test\t-d4fa7f28-47d\worktree\src\stock.js`), "tool: Read worktree/src/stock.js");
@@ -46,4 +46,28 @@ test("a stopped run says so instead of 'still in progress'", () => {
   const text = consolidate({ id: "ex-2", objective: "x", profile: "read_only", repo: null }, running, () => [], true);
   assert.match(text, /### Outcome\nYou stopped this before it finished\./);
   assert.doesNotMatch(text, /Still in progress/);
+});
+
+test("a stalled step names the reason: a budget hold, a tool the worker refuses for now, or a lease gone stale on a worker still calling in", () => {
+  const available = { online: true, installed: ["claude_code", "codex"], holderOnline: null };
+  assert.match(waitingReason({ state: "queued", providerId: "worker-codex", note: "Waiting: a step on this budget used more than it reserved; nothing more starts on it until the steps running then have settled." }, available)!, /^Waiting: a step on this budget used more than it reserved.*It starts by itself/);
+  assert.match(waitingReason({ state: "queued", providerId: "worker-codex" }, { ...available, refusing: { codex: "only 3.0 GB of RAM free; this job needs about 0.8 GB and Dev mode keeps 4.0 GB free" } })!, /Codex is installed on the online desktop worker, but the worker is not taking it on now: only 3\.0 GB of RAM free/);
+  assert.equal(waitingReason({ state: "queued", providerId: "worker-codex" }, available), null, "a tool the worker would take has no excuse to give");
+  assert.match(waitingReason({ state: "running", providerId: "worker-codex" }, { ...available, holderOnline: true, holderStale: true })!, /online but has stopped reporting this step, and its lease has run out/);
+  assert.equal(waitingReason({ state: "running", providerId: "worker-codex" }, { ...available, holderOnline: true, holderStale: false }), null);
+});
+
+test("the tools a worker refuses come from its own admission rule on what it last reported", () => {
+  const GiB = 1024 ** 3;
+  const now = Date.UTC(2026, 11, 7, 12);
+  const worker = (ramFreeBytes: number, leases: { executor: string }[] = []) => ({
+    online: true, revokedAt: null, leases,
+    resources: { ramFreeBytes, ramTotalBytes: 32 * GiB, vramFreeBytes: 14 * GiB, vramTotalBytes: 16 * GiB, gpuUtil: 2, mode: "Dev", at: now },
+    executors: [{ id: "codex", version: "FIXTURE", verified: true, models: [] }, { id: "grok", version: "FIXTURE", verified: false, models: [] }],
+  });
+  assert.deepEqual(refusingTools([worker(20 * GiB)], now), {});
+  assert.match(refusingTools([worker(4 * GiB)], now).codex!, /RAM free/);
+  assert.match(refusingTools([worker(20 * GiB, [{ executor: "codex" }, { executor: "claude_code" }])], now).codex!, /maximum number of jobs/);
+  assert.deepEqual(refusingTools([worker(4 * GiB), worker(20 * GiB)], now), {}, "another online worker would take it");
+  assert.deepEqual(refusingTools([{ ...worker(4 * GiB), online: false }], now), {}, "an offline worker is reported elsewhere");
 });

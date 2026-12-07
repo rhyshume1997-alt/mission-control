@@ -61,7 +61,9 @@ export class NotFound extends Error {}
 
 export function createWorkspaceStore(db: DatabaseSync, clock: () => number = Date.now) {
   const now = () => clock();
+  // Joins a transaction already open on this connection (plan dispatch starts a part's chain inside its own).
   const tx = <T>(fn: () => T): T => {
+    if (db.isTransaction) return fn();
     db.exec("begin immediate");
     try { const out = fn(); db.exec("commit"); return out; } catch (e) { db.exec("rollback"); throw e; }
   };

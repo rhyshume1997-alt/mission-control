@@ -40,10 +40,40 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
   const setStep = (planId: string, idx: number, patch: { state: PlanStepRow["state"]; executionId?: string | null; outcome?: string }) =>
     db.prepare("update ws_plan_steps set state = ?, execution_id = coalesce(?, execution_id), outcome = coalesce(?, outcome) where plan_id = ? and idx = ?").run(patch.state, patch.executionId ?? null, patch.outcome ?? null, planId, idx);
   const setPlan = (id: string, state: PlanRow["state"]) => db.prepare("update ws_plans set state = ?, updated_at = ? where id = ?").run(state, clock(), id);
-  const view = (p: PlanRow) => ({ ...p, steps: stepsOf(p.id).map((s) => ({ ...s, authorLabel: planToolLabel(s.author), reviewerLabel: planToolLabel(s.reviewer) })) });
+  /** The exact text each tool would receive for a part, as the agents host would build it. */
+  const briefsFor = (s: Pick<PlanStep, "objective" | "repo" | "profile">) => {
+    const targets = port.targets();
+    const project = (s.repo ? targets.repos.find((r) => r.id === s.repo)?.project : null) ?? "general";
+    return targets.agentId ? port.briefs?.({ agentId: targets.agentId, objective: s.objective, project, repo: s.repo, profile: s.profile }) ?? null : null;
+  };
+  /** The digest covers every part's tools, access, order and the full text each tool receives. */
+  const digestOf = (steps: PlanStep[], maxParallel: number) => planDigest({ steps, maxParallel }, steps.flatMap((s) => { const b = briefsFor(s); return b ? [b.author, b.reviewer] : []; }));
+  // While a plan waits for approval the owner sees every brief in full, exactly as each tool will receive it.
+  const view = (p: PlanRow) => ({ ...p, steps: stepsOf(p.id).map((s) => ({ ...s, authorLabel: planToolLabel(s.author), reviewerLabel: planToolLabel(s.reviewer), ...(p.state === "proposed" ? { briefs: briefsFor(s) } : {}) })) });
 
   /** The approving owner acts for every later step: the plan named each step's tools, and the owner approved exactly that. */
   const actorFor = (p: PlanRow): SessionUser => ({ id: p.owner, email: p.approvedBy ?? "", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser);
+
+  /**
+   * Starts one part, exactly once. In one immediate transaction: the part moves from waiting to running with a fresh
+   * execution id (only if the plan is still running and the part still waiting), and the delegated chain and its
+   * execution are created under that id. A crash, a second host on the same database or a global stop in between
+   * leaves either nothing or the whole start, never two chains for one part. A unique index backs the link.
+   */
+  function dispatch(p: PlanRow, s: PlanStepRow): void {
+    const executionId = randomUUID();
+    db.exec("begin immediate");
+    try {
+      const claimed = db.prepare("update ws_plan_steps set state = 'running', execution_id = ? where plan_id = ? and idx = ? and state = 'waiting' and exists (select 1 from ws_plans where id = ? and state = 'running')")
+        .run(executionId, p.id, s.idx, p.id);
+      if (Number(claimed.changes) !== 1) { db.exec("rollback"); return; }
+      executions.start(actorFor(p), p.chatId, { objective: s.objective, repo: s.repo, profile: s.profile, author: s.author, reviewer: s.reviewer, maxRevisions: 1 }, executionId);
+      db.exec("commit");
+    } catch (err) {
+      if (db.isTransaction) db.exec("rollback");
+      throw err;
+    }
+  }
 
   /** Moves running plans on: records finished parts, skips parts whose earlier part was not accepted, starts what is ready. */
   function advance(p: PlanRow): void {
@@ -70,11 +100,11 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
       for (const idx of start) {
         const s = stepsOf(p.id).find((x) => x.idx === idx)!;
         try {
-          const e = executions.start(actorFor(p), p.chatId, { objective: s.objective, repo: s.repo, profile: s.profile, author: s.author, reviewer: s.reviewer, maxRevisions: 1 });
-          setStep(p.id, idx, { state: "running", executionId: e.id });
+          dispatch(p, s);
         } catch (err) {
           // Refused now (a tool went offline, the repository was withdrawn, the stop is on): say so; later parts that wait for it are skipped.
-          setStep(p.id, idx, { state: "skipped", outcome: `Not started: ${err instanceof ExecutionRefused ? err.message : err instanceof Error ? `the agents host refused it (${err.message})` : "refused"}`.slice(0, 300) });
+          db.prepare("update ws_plan_steps set state = 'skipped', outcome = ? where plan_id = ? and idx = ? and state = 'waiting'")
+            .run(`Not started: ${err instanceof ExecutionRefused ? err.message : err instanceof Error ? `the agents host refused it (${err.message})` : "refused"}`.slice(0, 300), p.id, idx);
         }
       }
       if (!skip.length && !start.length) break;
@@ -105,7 +135,7 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
       const proposal = proposePlan({ objective: input.objective, repo: input.repo, available: targets.installed, online: targets.online ?? targets.installed.length > 0, measured: port.measured?.() ?? {}, workerSteps: targets.parallel ?? 1 });
       const id = randomUUID();
       const t = clock();
-      const digest = planDigest(proposal);
+      const digest = digestOf(proposal.steps, proposal.maxParallel);
       // A proposal with blockers is kept for the record but cannot be approved.
       db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, null, null, ?, ?)")
         .run(id, user.id, chatId, input.objective.slice(0, planLimits.objectiveChars), proposal.blockers.length ? "discarded" : "proposed", proposal.maxParallel, digest, JSON.stringify([...proposal.blockers.map((b) => `Blocked: ${b}`), ...proposal.notes]), t, t);
@@ -117,8 +147,10 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
       return { ...view(get(user.id, id)), blockers: proposal.blockers };
     },
     /**
-     * The owner approves the plan they saw (its digest), optionally choosing different tools for a part. Every choice is
-     * checked as if the owner had picked it in the message box; development access is never added here.
+     * The owner approves the plan they saw (its digest, which covers every part's full brief, tools, access, repository
+     * and order). Choosing different tools for a part does not start anything: it saves the changed plan as a new
+     * proposal with its own digest, which the owner then approves as shown. Every choice is checked as if the owner had
+     * picked it in the message box; development access is never added here.
      */
     approve(user: SessionUser, id: string, input: { digest: string; changes?: { idx: number; author?: PlanTool; reviewer?: PlanTool }[] }) {
       const p = get(user.id, id);
@@ -127,7 +159,8 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
       if (port.stopped()) throw new ExecutionRefused("The global stop is on, so nothing new can start.");
       const steps = stepsOf(id);
       const targets = port.targets();
-      for (const c of input.changes ?? []) {
+      const changes = input.changes ?? [];
+      for (const c of changes) {
         const s = steps.find((x) => x.idx === c.idx);
         if (!s) throw new ExecutionRefused("That part is not in the plan.");
         if (c.author) s.author = c.author;
@@ -138,19 +171,41 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
         if (s.author === s.reviewer) throw new ExecutionRefused(`Part ${s.idx + 1}: the reviewer must be a different tool from the one doing the work.`);
         if (!targets.installed.includes(s.author) || !targets.installed.includes(s.reviewer)) throw new ExecutionRefused(`Part ${s.idx + 1}: ${planToolLabel(targets.installed.includes(s.author) ? s.reviewer : s.author)} is not available on an online desktop worker now.`);
       }
-      const finalDigest = planDigest({ steps, maxParallel: p.maxParallel });
+      const finalDigest = digestOf(steps, p.maxParallel);
       const t = clock();
+      if (finalDigest !== p.digest) {
+        // Different tools (or a brief that would now read differently) make a different plan. It is saved as a new proposal
+        // and nothing starts: the owner approves the changed version, as shown, with its own digest.
+        const nextId = randomUUID();
+        db.exec("begin immediate");
+        try {
+          const res = db.prepare("update ws_plans set state = 'discarded', updated_at = ? where id = ? and state = 'proposed'").run(t, id);
+          if (Number(res.changes) !== 1) throw new ExecutionRefused("This plan is no longer waiting for approval.");
+          db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, ?, ?, ?, 'proposed', ?, ?, ?, null, null, ?, ?)")
+            .run(nextId, p.owner, p.chatId, p.objective, p.maxParallel, finalDigest, JSON.stringify([...p.notes, changes.length ? "You changed the tools for this plan. Check it and approve this version to start it." : "What a tool would receive has changed since this plan was proposed. Check it and approve this version to start it."].slice(-12)), t, t);
+          for (const s of steps) {
+            db.prepare("insert into ws_plan_steps (plan_id, idx, objective, author, reviewer, profile, repo, after, reasons, state, execution_id, outcome) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', null, '')")
+              .run(nextId, s.idx, s.objective, s.author, s.reviewer, s.profile, s.repo, JSON.stringify(s.after), JSON.stringify(changes.some((c) => c.idx === s.idx) ? ["Tools chosen by you."] : s.reasons));
+          }
+          db.exec("commit");
+        } catch (err) {
+          if (db.isTransaction) db.exec("rollback");
+          throw err;
+        }
+        writeAudit(db, user.email, "Agent plan changed", `${id} to ${nextId} digest ${finalDigest}: ${steps.map((s) => `${s.idx + 1} ${s.author}/${s.reviewer} ${s.profile}`).join("; ")}`.slice(0, 600));
+        store.event({ chatId: p.chatId, kind: "plan_proposed", detail: { plan: nextId, replaces: id, steps: steps.length, blockers: 0 } });
+        return view(get(user.id, nextId));
+      }
       db.exec("begin immediate");
       try {
-        const res = db.prepare("update ws_plans set state = 'running', digest = ?, approved_by = ?, approved_at = ?, updated_at = ? where id = ? and state = 'proposed'").run(finalDigest, user.email, t, t, id);
+        const res = db.prepare("update ws_plans set state = 'running', approved_by = ?, approved_at = ?, updated_at = ? where id = ? and state = 'proposed' and digest = ?").run(user.email, t, t, id, input.digest);
         if (Number(res.changes) !== 1) throw new ExecutionRefused("This plan is no longer waiting for approval.");
-        for (const s of steps) db.prepare("update ws_plan_steps set author = ?, reviewer = ? where plan_id = ? and idx = ?").run(s.author, s.reviewer, id, s.idx);
         db.exec("commit");
       } catch (err) {
-        try { db.exec("rollback"); } catch { /* already rolled back */ }
+        if (db.isTransaction) db.exec("rollback");
         throw err;
       }
-      writeAudit(db, user.email, "Agent plan approved", `${id} digest ${finalDigest}${finalDigest !== p.digest ? ` (proposed ${p.digest}, tools changed by the owner)` : ""}: ${steps.map((s) => `${s.idx + 1} ${s.author}/${s.reviewer} ${s.profile}`).join("; ")}`.slice(0, 600));
+      writeAudit(db, user.email, "Agent plan approved", `${id} digest ${finalDigest}: ${steps.map((s) => `${s.idx + 1} ${s.author}/${s.reviewer} ${s.profile}`).join("; ")}`.slice(0, 600));
       store.event({ chatId: p.chatId, kind: "plan_approved", detail: { plan: id, digest: finalDigest } });
       advance(get(user.id, id));
       return view(get(user.id, id));

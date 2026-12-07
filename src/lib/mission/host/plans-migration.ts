@@ -60,3 +60,14 @@ create table ws_plan_steps (
 ) strict;
 `,
 };
+
+/**
+ * A plan part links to at most one execution, and an execution to at most one part. Dispatch claims the part and creates
+ * its chain in one transaction; this index is the database's own guarantee behind that.
+ */
+export const planDispatchMigration = {
+  name: "0027_plan_dispatch.sql",
+  sql: `
+create unique index ws_plan_steps_execution on ws_plan_steps (execution_id) where execution_id is not null;
+`,
+};

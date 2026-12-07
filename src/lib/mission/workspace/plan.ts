@@ -117,9 +117,12 @@ export function proposePlan(input: { objective: string; repo: string | null; ava
   return { steps, maxParallel, notes, blockers };
 }
 
-/** What the owner approves: the steps exactly as shown. A changed plan has a different digest, so an approval cannot carry over. */
-export function planDigest(p: { steps: Pick<PlanStep, "objective" | "author" | "reviewer" | "profile" | "repo" | "after">[]; maxParallel: number }): string {
-  const canonical = JSON.stringify({ maxParallel: p.maxParallel, steps: p.steps.map((s) => [s.objective, s.author, s.reviewer, s.profile, s.repo, [...s.after].sort()]) });
+/**
+ * What the owner approves: the steps exactly as shown, and the full text each tool will receive (`briefs`, one entry per
+ * step, when the host can render it). A changed plan has a different digest, so an approval cannot carry over.
+ */
+export function planDigest(p: { steps: Pick<PlanStep, "objective" | "author" | "reviewer" | "profile" | "repo" | "after">[]; maxParallel: number }, briefs: string[] = []): string {
+  const canonical = JSON.stringify({ maxParallel: p.maxParallel, steps: p.steps.map((s) => [s.objective, s.author, s.reviewer, s.profile, s.repo, [...s.after].sort()]), ...(briefs.length ? { briefs } : {}) });
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 

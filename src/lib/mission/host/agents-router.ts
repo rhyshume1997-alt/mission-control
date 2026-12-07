@@ -25,6 +25,7 @@ import { accessNote, executorIds, jobProfiles, subscriptionExecutors, gpuExecuto
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
+import { reviewPrompt } from "../agents/review.ts";
 import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
@@ -878,6 +879,22 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     return { ok: true, reason: "" };
   }
 
+  /** What a desktop tool receives for a delegated step: the prompt and the same text as messages. */
+  function workerPrompt(template: NonNullable<ReturnType<typeof templateById.get>>, t: Pick<TaskRow, "title" | "input" | "params">): { prompt: string; messages: WireMessage[] } {
+    const wp = workerParams.parse(t.params);
+    const base = promptParts(template, t as TaskRow);
+    // Without a repository the work is research, writing or business work: the agent's code-review framing would mislead it.
+    const p = wp.repo ? base : {
+      ...base,
+      preamble: [`Objective: do the owner's task below directly. It may be research, writing, planning or business work rather than code.`, "Output format: Markdown, shaped to suit the task.", `Task title: ${t.title}`].join("\n"),
+      closing: "Write the answer now. Finish with a short list of anything you could not verify.",
+    };
+    const access = accessNote(wp.profile ?? "read_only");
+    const messages: WireMessage[] = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n${access}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
+    const prompt = `${p.preamble}\n\n${access}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
+    return { prompt, messages };
+  }
+
   function jobFor(t: TaskRow): QueueJob {
     const executor = executorOf(t.route.providerId)!;
     const agent = store.agents().find((a) => a.id === t.agentId)!;
@@ -893,19 +910,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       const plan = planChat({ template, profile, version, memories: wf.activeMemories(t.agentId), history, message: said.content, budgetTokens: Math.max(t.budgetRequest.tokens ?? 0, 4000), contextTokens: 8192 });
       messages = plan.ok ? plan.messages : [{ role: "user", content: said.content }];
       prompt = said.content;
-    } else {
-      const wp = workerParams.parse(t.params);
-      const base = promptParts(template, t);
-      // Without a repository the work is research, writing or business work: the agent's code-review framing would mislead it.
-      const p = wp.repo ? base : {
-        ...base,
-        preamble: [`Objective: do the owner's task below directly. It may be research, writing, planning or business work rather than code.`, "Output format: Markdown, shaped to suit the task.", `Task title: ${t.title}`].join("\n"),
-        closing: "Write the answer now. Finish with a short list of anything you could not verify.",
-      };
-      const access = accessNote(wp.profile ?? "read_only");
-      messages = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n${access}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
-      prompt = `${p.preamble}\n\n${access}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
-    }
+    } else ({ prompt, messages } = workerPrompt(template, t));
     const params = conversation === null ? workerParams.parse(t.params) : {};
     return {
       taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
@@ -1002,6 +1007,27 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const reviewId = reviews.open(t.id, t.route, { reviewer: { providerId: `worker-${input.reviewer}`, modelId: input.reviewerModel ?? "default" }, maxRevisions: input.maxRevisions, criteria: "" }, t.input, user.email);
         return { rootTaskId: t.id, reviewId };
       });
+    },
+    /**
+     * The exact text each desktop tool would receive for a delegated step, built the way `delegate` and the review chain
+     * build it: the author's prompt in full, and the reviewer's with a placeholder where the author's work will go. For the
+     * owner to read before approving a plan. Creates nothing.
+     */
+    previewBriefs(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string } | null {
+      const agent = store.agents().find((a) => a.id === input.agentId);
+      const template = agent ? templateById.get(agent.templateId) : undefined;
+      if (!template) return null;
+      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), profile: input.profile });
+      const title = untrustedText(input.objective.replace(/\s+/g, " ").slice(0, 100)).slice(0, agentLimits.titleChars);
+      const brief = untrustedText(input.objective, agentLimits.inputChars);
+      const author = workerPrompt(template, { title, input: brief, params }).prompt.slice(0, workerLimits.promptChars);
+      const reviewProfile = input.profile === "research" ? "research" : "read_only";
+      const review = reviewPrompt({ brief, work: "[The first tool's work is placed here when it finishes.]", round: 1 });
+      const reviewInput = input.profile === "research" || input.profile === "read_only"
+        ? `${review}\n\nThe author worked under these rules: ${accessNote(input.profile)}\nDo not count anything those rules did not allow (such as saving a file) as a fault in the work.`
+        : review;
+      const reviewer = workerPrompt(template, { title: `Review work: ${title}`.slice(0, 120), input: untrustedText(reviewInput, agentLimits.inputChars), params: { ...params, profile: reviewProfile } }).prompt.slice(0, workerLimits.promptChars);
+      return { author, reviewer };
     },
     /** One delegated chain as recorded: the review state and every step with its task, run and output. Read-only. */
     chain(rootTaskId: string) {

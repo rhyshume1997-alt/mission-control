@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
+import { admit } from "../workers/admission.ts";
+import { executorIds, resourcesSchema, type ExecutorId } from "../workers/protocol.ts";
 
 /**
  * Executions: work a conversation hands to real tools on the desktop worker (Claude Code, Codex), with an independent
@@ -32,26 +34,64 @@ export type ExecutionPort = {
    * The agent that receives delegated work, the approved repositories, which tools an online desktop worker has installed
    * and could run, whether any worker is online, and how many delegated steps the agent may run at once.
    */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>>; online?: boolean; parallel?: number };
-  /** The worker holding a running step's lease, and whether it is still calling in. Null when no worker holds it. */
-  holder?(taskId: string): { online: boolean } | null;
+  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>>; online?: boolean; parallel?: number; refusing?: Partial<Record<string, string>> };
+  /**
+   * The worker holding a running step's lease: whether it is still calling in, and whether the lease itself has run out
+   * (a worker can keep calling in while no longer reporting this job). Null when no worker holds it.
+   */
+  holder?(taskId: string): { online: boolean; stale?: boolean } | null;
   /** Completed real runs per desktop tool on this host (evidence for plan proposals). */
   measured?(): Record<string, number>;
+  /** The exact text the author and the reviewer would receive for a delegated step. Creates nothing. */
+  briefs?(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string } | null;
 };
 
-/** Why a step is not moving, when the desktop side explains it: no worker online, the tool missing, or the worker gone quiet. */
-export type Availability = { online: boolean; installed: string[]; holderOnline: boolean | null };
-export function waitingReason(step: Pick<ChainStep, "state" | "providerId">, a: Availability | null): string | null {
+/**
+ * Why a step is not moving, when the host can explain it: the budget is holding it, no worker is online, the tool is
+ * missing or the worker is refusing it for now (memory, GPU, its job limit), or the worker running it has gone quiet.
+ * `refusing` is the worker's own admission reason per tool; `holderStale` means the step's lease has run out although the
+ * worker may still be calling in.
+ */
+export type Availability = { online: boolean; installed: string[]; holderOnline: boolean | null; holderStale?: boolean | null; refusing?: Partial<Record<string, string>> };
+export function waitingReason(step: Pick<ChainStep, "state" | "providerId"> & { note?: string }, a: Availability | null): string | null {
   if (!a) return null;
   const tool = toolOf(step.providerId);
   const name = tool ? executorLabel[tool] : step.providerId;
   if (step.state === "queued") {
     if (!a.online) return "No desktop worker is online, so this step is waiting. It starts by itself when the worker is back; nothing is lost. You can stop it instead.";
     if (tool && !a.installed.includes(tool)) return `${name} is not available on the online desktop worker (not installed, switched off, or it failed its check). The step waits until it is, or you can stop it.`;
+    const refusal = tool ? a.refusing?.[tool] : undefined;
+    if (refusal) return `${name} is installed on the online desktop worker, but the worker is not taking it on now: ${refusal}. The step starts by itself when that changes, or you can stop it.`;
+    // The budget hold is decided when a worker asks for work, so it is only the reason once a worker could take the step.
+    if (step.note?.startsWith("Waiting: ")) return `${step.note} It starts by itself when that changes, or you can stop it.`;
     return null;
   }
   if (step.state === "running" && a.holderOnline === false) return "The desktop worker running this step has stopped calling in. If it does not come back before its lease runs out, the step goes back to the queue and is tried again (at most twice in all).";
+  if (step.state === "running" && a.holderStale === true) return "The desktop worker is online but has stopped reporting this step, and its lease has run out. The step goes back to the queue and is tried again (at most twice in all).";
   return null;
+}
+
+/**
+ * Per tool, why the online desktop workers would not take a job for it now, using the worker's own admission rule on what
+ * it last reported (free memory, the GPU, its job limit). A tool any online worker would take is not listed.
+ */
+export function refusingTools(workers: { online: boolean; revokedAt: number | null; resources: unknown; executors: unknown; leases: { executor: string }[] }[], now: number): Partial<Record<string, string>> {
+  const verdicts = new Map<string, string | null>();
+  for (const w of workers) {
+    if (!w.online || w.revokedAt !== null) continue;
+    const resources = resourcesSchema.safeParse(w.resources);
+    if (!resources.success) continue;
+    const running = w.leases.filter((l) => (executorIds as readonly string[]).includes(l.executor)).map((l) => ({ executor: l.executor as ExecutorId }));
+    for (const x of (Array.isArray(w.executors) ? w.executors : []) as { id?: unknown; verified?: unknown; models?: unknown }[]) {
+      if (x.verified !== true || !(executorIds as readonly string[]).includes(String(x.id))) continue;
+      const id = String(x.id) as ExecutorId;
+      const model = Array.isArray(x.models) && typeof x.models[0] === "string" ? x.models[0] : null;
+      const v = admit({ executor: id, model, ownerInitiated: true, resources: resources.data, running, now });
+      if (v.ok) verdicts.set(id, null);
+      else if (!verdicts.has(id)) verdicts.set(id, v.reason);
+    }
+  }
+  return Object.fromEntries([...verdicts].filter((e): e is [string, string] => e[1] !== null));
 }
 
 export { executionMigration } from "./workspace-execution-migration.ts";
@@ -145,7 +185,10 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
   const waitingFor = () => {
     const t = port.targets();
     if (t.online === undefined) return () => null;
-    return (step: ChainStep) => waitingReason(step, { online: t.online === true, installed: t.installed, holderOnline: step.state === "running" ? port.holder?.(step.taskId)?.online ?? null : null });
+    return (step: ChainStep) => {
+      const held = step.state === "running" ? port.holder?.(step.taskId) ?? null : null;
+      return waitingReason(step, { online: t.online === true, installed: t.installed, holderOnline: held?.online ?? null, holderStale: held?.stale ?? null, refusing: t.refusing });
+    };
   };
 
   /** Moves every running execution on: live progress into its reply while it runs, the combined findings when it ends. */
@@ -172,7 +215,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     sync,
     close() { clearInterval(timer); },
     targets: () => port.targets(),
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number }): ExecutionRow {
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number }, presetId?: string): ExecutionRow {
       if (input.author === input.reviewer) throw new ExecutionRefused("The reviewer must be a different tool from the one doing the work.");
       if (port.stopped()) throw new ExecutionRefused("The global stop is on, so nothing new can start.");
       const chat = store.chat(user.id, chatId);
@@ -204,7 +247,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         throw err;
       }
       store.route(exchange.reply.id, "execution", `${input.author}+${input.reviewer}`, `Delegated to ${executorLabel[input.author]} on the desktop worker, reviewed independently by ${executorLabel[input.reviewer]}.`, []);
-      const id = randomUUID();
+      const id = presetId ?? randomUUID();
       const t = clock();
       db.prepare("insert into ws_executions (id, owner, chat_id, reply_id, root_task_id, objective, project, repo, profile, author, reviewer, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
         .run(id, user.id, chatId, exchange.reply.id, rootTaskId, input.objective, project, repo?.id ?? null, input.profile, input.author, input.reviewer, t, t);

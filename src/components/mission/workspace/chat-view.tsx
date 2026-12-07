@@ -459,14 +459,21 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
 /** A plan Ozo proposed for this chat, as the server holds it. */
 type AgentPlan = {
   id: string; state: "proposed" | "running" | "finished" | "cancelled" | "discarded"; maxParallel: number; digest: string; notes: string[];
-  steps: { idx: number; objective: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string }[];
+  steps: { idx: number; objective: string; authorLabel: string; reviewerLabel: string; profile: string; repo: string | null; after: number[]; reasons: string[]; state: string; outcome: string; briefs?: { author: string; reviewer: string } | null }[];
 };
 const profileLabel: Record<string, string> = { read_only: "read only", research: "research: web, no file changes", develop: "changes on a new branch" };
 const stepState: Record<string, string> = { waiting: "waiting", running: "running", done: "finished", skipped: "not started", stopped: "stopped" };
 const planTitle = (p: AgentPlan) => p.state === "proposed" ? "Ozo's plan: waiting for your approval" : p.state === "running" ? "Plan running"
   : p.notes.some((n) => n.startsWith("Blocked:")) ? "Ozo could not plan this now" : p.state === "finished" ? "Plan finished" : p.state === "cancelled" ? "Plan stopped" : "Plan discarded";
-/** The part's own text, without the shared request that is repeated in every part's brief. */
-const partText = (objective: string) => (objective.split("\n\n").pop() ?? objective).replace(/^Your part \(\d of \d\):\n/, "");
+/** A brief shown in full: scrollable, never cut short. */
+function FullText({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="mt-1">
+      <p className="text-[11px] text-subtle">{label}</p>
+      <pre className="mt-0.5 max-h-64 overflow-y-auto rounded-lg border border-border bg-surface px-2 py-1.5 font-sans text-xs whitespace-pre-wrap">{text}</pre>
+    </div>
+  );
+}
 
 /** Ozo's proposal, or the plan's progress once approved. Nothing runs until the owner presses Approve. */
 function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "discard" | "cancel") => void }) {
@@ -475,10 +482,15 @@ function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "di
       <h3 className="font-medium">{planTitle(p)}</h3>
       <ol className="mt-2 flex flex-col gap-2">
         {p.steps.map((s) => {
-          const text = partText(s.objective);
           return (
             <li key={s.idx}>
-              <p><span className="text-muted">Part {s.idx + 1}{s.after.length ? `, after part ${s.after.map((i) => i + 1).join(", ")}` : ""}:</span> {text.slice(0, 220)}{text.length > 220 ? "…" : ""}</p>
+              <p className="text-muted">Part {s.idx + 1}{s.after.length ? `, after part ${s.after.map((i) => i + 1).join(", ")}` : ""}</p>
+              {p.state === "proposed" && s.briefs ? (
+                <>
+                  <FullText label={`Exactly what ${s.authorLabel} receives`} text={s.briefs.author} />
+                  <FullText label={`Exactly what ${s.reviewerLabel} receives to review it (the work goes where marked)`} text={s.briefs.reviewer} />
+                </>
+              ) : <FullText label="The brief for this part" text={s.objective} />}
               <p className="text-xs text-muted">{s.authorLabel}, reviewed by {s.reviewerLabel} · {profileLabel[s.profile] ?? s.profile}{s.repo ? ` · ${s.repo}` : ""}{p.state !== "proposed" ? ` · ${stepState[s.state] ?? s.state}${s.outcome && s.state !== "running" ? ` (${s.outcome.replaceAll("_", " ")})` : ""}` : ""}</p>
               {p.state === "proposed" && s.reasons.length > 0 && <ul className="mt-0.5 list-disc pl-5 text-[11px] text-subtle">{s.reasons.map((r, i) => <li key={i}>{r}</li>)}</ul>}
             </li>
@@ -488,7 +500,7 @@ function PlanCard({ p, onDecide }: { p: AgentPlan; onDecide: (a: "approve" | "di
       <ul className="mt-2 flex flex-col gap-0.5 text-xs text-muted">{p.notes.map((n, i) => <li key={i} className={n.startsWith("Blocked:") ? "text-warn" : undefined}>{n}</li>)}</ul>
       {p.state === "proposed" && (
         <div className="mt-3 flex gap-2">
-          <button type="button" onClick={() => onDecide("approve")} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-xs text-accent-fg">Approve and start</button>
+          <button type="button" onClick={() => onDecide("approve")} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-xs text-accent-fg">Approve this plan and start</button>
           <button type="button" onClick={() => onDecide("discard")} className="text-xs text-muted underline">Discard</button>
         </div>
       )}

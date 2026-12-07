@@ -14,6 +14,9 @@ import { inferenceLimits } from "../ozo/policy.ts";
 import { handoffMessage, handoffModel, handoffProviders, handoffReason, type HandoffProvider } from "../workspace/handoff.ts";
 import { bestPassage, pickSources, chooseRoute, costMicro, dateGroup, estimateTokens, fitHistory, looksLikeTask, mayRetrieve, refersToEarlierWork, spendBlock, threadTo, type Choice, type ModelOption, type Price } from "../workspace/core.ts";
 
+/** The operator's session ended while a request body was being read. */
+class SessionGone extends Error {}
+
 type Context = {
   request: Request;
   path: string;
@@ -396,7 +399,13 @@ ${esc(body)}
       if (extra.length) return ctx.json({ error: "not_found" }, 404);
       const write = method !== "GET";
       if (write && user.preview) return ctx.json({ error: "preview_read_only" }, 403);
-      const body = async () => ctx.read();
+      // The session is checked again once the body has arrived: one revoked or expired while it was being read must not
+      // be used for the write (the agents routes do the same).
+      const body = async () => {
+        const read = await ctx.read();
+        if (ctx.user()?.sessionId !== user.sessionId) throw new SessionGone();
+        return read;
+      };
       try {
         if (area === "state" && method === "GET") {
           const s = settingsFor(owner);
@@ -645,6 +654,7 @@ ${esc(body)}
         }
         return ctx.json({ error: "not_found" }, 404);
       } catch (error) {
+        if (error instanceof SessionGone) return ctx.json({ error: "unauthorized" }, 401);
         if (error instanceof NotFound || error instanceof MissionNotFound || error instanceof ExecutionNotFound || error instanceof PlanNotFound) return ctx.json({ error: "not_found" }, 404);
         if (error instanceof ExecutionRefused) return ctx.json({ error: "refused", message: error.message }, 409);
         if (error instanceof Error && error.constructor.name === "AgentsError") return ctx.json({ error: "refused", message: `The agents host refused it: ${error.message}` }, 409);

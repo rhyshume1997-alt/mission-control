@@ -43,7 +43,7 @@ async function setup(limit: number) {
   const tasks = async () => (await json(await call("agents/state"))).tasks as any[];
   const plans = async (chatId: string) => (await json(await call(`workspace/plans?chatId=${chatId}`))).plans as any[];
   const messages = async (chatId: string) => (await json(await call(`workspace/chats/${chatId}`))).messages as any[];
-  return { host, clock, call, json, beat, claim, complete, chat, tasks, plans, messages, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  return { host, clock, cookie, call, json, beat, claim, complete, chat, tasks, plans, messages, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 
 it("Ozo proposes a plan and nothing runs until the owner approves that exact plan; independent parts then run two at a time when the agent allows it", async () => {
@@ -69,9 +69,21 @@ it("Ozo proposes a plan and nothing runs until the owner approves that exact pla
     assert.deepEqual(plan.steps.map((s: any) => s.profile), ["research", "read_only"]);
     assert.notEqual(plan.steps[0].author, plan.steps[1].author, "parts that run together go to different tools");
     assert.ok(plan.steps.every((s: any) => s.author !== s.reviewer));
-    // The owner swaps the second part's reviewer; the digest they approve is the one they were shown.
+    // The owner swaps the second part's reviewer. That makes a different plan: it is saved as a new proposal and nothing
+    // starts until the owner approves the changed version, under its own digest.
     const swap = plan.steps[1].reviewer === "gemini" ? "grok" : "gemini";
     res = await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest, changes: [{ idx: 1, reviewer: swap }] });
+    assert.equal(res.status, 200, await res.clone().text());
+    const changed = (await f.json(res)).plan;
+    assert.notEqual(changed.id, plan.id);
+    assert.equal(changed.state, "proposed", "a changed plan needs a fresh approval");
+    assert.notEqual(changed.digest, plan.digest);
+    assert.equal(changed.steps[1].reviewer, swap);
+    assert.deepEqual(changed.steps.map((s: any) => s.objective), plan.steps.map((s: any) => s.objective), "every brief is kept in full");
+    assert.equal((await f.tasks()).length, 0, "changing tools starts nothing");
+    assert.equal((await f.plans(c.id)).find((p) => p.id === plan.id).state, "discarded");
+    assert.equal((await f.call(`workspace/plans/${changed.id}/approve`, "POST", { digest: plan.digest })).status, 409, "the old digest does not approve the changed plan");
+    res = await f.call(`workspace/plans/${changed.id}/approve`, "POST", { digest: changed.digest });
     assert.equal(res.status, 200, await res.clone().text());
     plan = (await f.json(res)).plan;
     assert.equal(plan.state, "running");
@@ -98,9 +110,10 @@ it("Ozo proposes a plan and nothing runs until the owner approves that exact pla
     const replies = (await f.messages(c.id)).filter((m) => m.role === "assistant" && m.adapter === "execution");
     assert.equal(replies.length, 2, "each part reports back into the chat");
     assert.ok(replies.every((m) => m.status === "complete" && /The reviewer accepted the work/.test(m.content)));
-    const audit = f.host.db.prepare("select detail from audit_log where action = 'Agent plan approved'").all().map((r) => String(r.detail));
-    assert.equal(audit.length, 1);
-    assert.match(audit[0]!, /tools changed by the owner/);
+    const audit = (action: string) => f.host.db.prepare("select detail from audit_log where action = ?").all(action).map((r) => String(r.detail));
+    assert.equal(audit("Agent plan changed").length, 1);
+    assert.equal(audit("Agent plan approved").length, 1);
+    assert.match(audit("Agent plan approved")[0]!, new RegExp(changed.digest));
   } finally {
     f.close();
   }
@@ -152,7 +165,11 @@ it("the global stop ends a plan: nothing waiting starts, then or after the stop 
     await f.call("agents/stop", "PUT", { engaged: true, reason: "FIXTURE drill" });
     const refused = await f.call(`workspace/plans/${proposal.id}/approve`, "POST", { digest: proposal.digest });
     assert.equal(refused.status, 409);
-    assert.match((await f.json(refused)).message, /global stop/);
+    assert.match((await f.json(refused)).message, /no longer waiting for approval/, "the stop discarded the proposal made before it");
+    const during = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    const stillStopped = await f.call(`workspace/plans/${during.id}/approve`, "POST", { digest: during.digest });
+    assert.equal(stillStopped.status, 409);
+    assert.match((await f.json(stillStopped)).message, /global stop/);
   } finally {
     f.close();
   }
@@ -200,6 +217,88 @@ it("a stalled step says why: no worker online, the tool missing, or the worker g
     const [task] = await f.tasks();
     assert.equal(task.state, "queued", "the step goes back to the queue to be retried");
     assert.match(task.note, /Retry scheduled/);
+  } finally {
+    f.close();
+  }
+});
+
+it("a stop and release between scheduler passes still ends the plan: neither the next part nor an independent waiting part starts", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    // Part 2 follows part 1. Part 1 is accepted, then the stop is engaged and released before the scheduler looks again.
+    const seq = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "1. Review src/stock.js and list every bug you find\n2. Then write a short fix plan from that review", repo: "exec-test" }))).plan;
+    await f.call(`workspace/plans/${seq.id}/approve`, "POST", { digest: seq.digest });
+    await f.complete(await f.claim(), "FIXTURE work");
+    await f.complete(await f.claim(), verdict("approve"));
+    // Independent parts with one at a time: part 2 is waiting while part 1 runs.
+    const c2 = await f.chat();
+    const ind = (await f.json(await f.call("workspace/plans", "POST", { chatId: c2.id, objective: "1. Research three UK competitors and their prices\n2. Draft a welcome email for new clients" }))).plan;
+    assert.equal(ind.maxParallel, 1);
+    const started = (await f.json(await f.call(`workspace/plans/${ind.id}/approve`, "POST", { digest: ind.digest }))).plan;
+    assert.deepEqual(started.steps.map((s: any) => s.state), ["running", "waiting"]);
+    const before = (await f.tasks()).length;
+    // No plan list, no sync: straight from engage to release.
+    assert.equal((await f.call("agents/stop", "PUT", { engaged: true, reason: "FIXTURE drill" })).status, 200);
+    assert.equal((await f.call("agents/stop", "PUT", { engaged: false, reason: "FIXTURE release" })).status, 200);
+    await f.call("workspace/plans"); // a scheduler pass
+    const all = await f.plans(c.id);
+    assert.equal(all.find((p) => p.id === seq.id).state, "cancelled");
+    assert.deepEqual(all.find((p) => p.id === seq.id).steps.map((s: any) => s.state), ["stopped", "skipped"]);
+    const other = (await f.plans(c2.id)).find((p) => p.id === ind.id);
+    assert.equal(other.state, "cancelled");
+    assert.deepEqual(other.steps.map((s: any) => [s.state, s.outcome]), [["stopped", "global_stop"], ["skipped", "global_stop"]]);
+    assert.equal((await f.tasks()).length, before, "nothing new was created after the release");
+    assert.equal(await f.claim(), null);
+  } finally {
+    f.close();
+  }
+});
+
+it("a part starts exactly once: if creating its execution fails, the chain is rolled back with it, and an execution links to one part only", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    // FIXTURE crash: the database refuses the execution record after the chain's tasks were written in the same transaction.
+    f.host.db.exec("create temp trigger fixture_crash before insert on ws_executions begin select raise(abort, 'FIXTURE crash'); end");
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    const res = await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest });
+    assert.equal(res.status, 200, await res.clone().text());
+    const after = (await f.json(res)).plan;
+    assert.equal(after.steps[0].state, "skipped");
+    assert.match(after.steps[0].outcome, /Not started/);
+    assert.equal(after.steps[0].executionId, null);
+    assert.equal((await f.tasks()).length, 0, "no orphan chain: the task was rolled back with the failed start");
+    f.host.db.exec("drop trigger fixture_crash");
+    await f.call("workspace/plans"); // a scheduler pass
+    assert.equal((await f.tasks()).length, 0, "a later pass does not start it again");
+
+    const two = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "1. Research three UK competitors and their prices\n2. Draft a welcome email for new clients" }))).plan;
+    const running = (await f.json(await f.call(`workspace/plans/${two.id}/approve`, "POST", { digest: two.digest }))).plan;
+    await f.call("workspace/plans"); // a scheduler pass
+    await f.call("workspace/plans"); // a scheduler pass
+    assert.equal((await f.tasks()).length, 1, "repeated passes never start a running part again");
+    assert.throws(() => f.host.db.prepare("update ws_plan_steps set execution_id = ? where plan_id = ? and idx = 1").run(running.steps[0].executionId, two.id), /UNIQUE/i, "one execution cannot back two parts");
+  } finally {
+    f.close();
+  }
+});
+
+it("a plan approval is refused when the operator's session ends while its body is being read", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js and list every bug you find", repo: "exec-test" }))).plan;
+    const bytes = new TextEncoder().encode(JSON.stringify({ digest: plan.digest }));
+    // The session is signed out (deleted) at the moment the body is read, after the first session check has passed.
+    const body = new ReadableStream<Uint8Array>({ pull(ctrl) { f.host.db.exec("delete from sessions"); ctrl.enqueue(bytes); ctrl.close(); } }, { highWaterMark: 0 });
+    const res = await f.host.handle(new Request(`http://localhost/api/v1/workspace/plans/${plan.id}/approve`, { method: "POST", headers: { "x-mc-request": "1", cookie: f.cookie, "content-type": "application/json" }, body, duplex: "half" } as RequestInit));
+    assert.equal(res.status, 401);
+    assert.equal(f.host.db.prepare("select state from ws_plans where id = ?").get(plan.id)?.state, "proposed");
+    assert.equal(f.host.db.prepare("select count(*) as n from agent_tasks").get()?.n, 0);
   } finally {
     f.close();
   }
