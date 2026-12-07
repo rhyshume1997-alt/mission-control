@@ -71,7 +71,7 @@ on by editing the key file. The key file holds only what differs per machine: th
    Control's agents until step 4 is done: switch on its global stop (or pause their groups), so no agent is working on
    the Lenovo while n8n has no owner. Switch it off again after step 4.
 2. From the repository folder there, run
-   `sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net deploy/homelab/n8n/install.sh`. Nothing is published yet.
+   `sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net /bin/bash deploy/homelab/n8n/install.sh`. Nothing is published yet.
 3. On the desktop, open `http://localhost:5678` (it goes through the tunnel) in Chrome, Edge or Firefox, and create
    n8n's **owner account** with a strong password straight away. Until it exists, whoever reaches the page first could
    become the owner, and with it run code on the Lenovo inside n8n's container. That includes any program on the Lenovo
@@ -80,7 +80,7 @@ on by editing the key file. The key file holds only what differs per machine: th
    for `localhost`.
 
    If the page asks you to **sign in** instead of offering to set up the owner, the setup screen is already gone:
-   something else created the owner first. Stop n8n (`sudo deploy/homelab/n8n/install.sh --stop`) and treat the key as
+   something else created the owner first. Stop n8n (`sudo /bin/bash deploy/homelab/n8n/install.sh --stop`) and treat the key as
    exposed: do not save any credential in it, do not run `--serve`, and keep its key out of every other use. Look in
    Mission Control's agent activity, and in `sudo docker logs n8n-n8n-1`, for what reached it. It holds nothing of yours
    yet, so start again with a new key and empty data, keeping the old ones aside as a record:
@@ -91,7 +91,7 @@ on by editing the key file. The key file holds only what differs per machine: th
    remove n8n's container and data for good, which is why the copy comes first.
 4. Turn on two-factor authentication for the owner: **Settings > Personal > Two-factor authentication**.
 5. Back up the key now (below, "Back up the key"), before any credentials are saved in n8n.
-6. Run `sudo deploy/homelab/n8n/install.sh --serve` to publish it to your tailnet at `https://<lenovo>:5443`.
+6. Run `sudo /bin/bash deploy/homelab/n8n/install.sh --serve` to publish it to your tailnet at `https://<lenovo>:5443`.
 7. In your tailnet access rules (grants), limit port 5443 on the Lenovo to your own devices.
 8. In Uptime Kuma, add a monitor: **HTTP(s) - Keyword**, `http://127.0.0.1:5678/healthz`, keyword `"status":"ok"`,
    every 60 s. Kuma shares the Lenovo's network, so it reaches n8n's loopback port directly.
@@ -103,8 +103,11 @@ again with the new one; the script says it is changing it and keeps the key.
 
 Without `--serve` it:
 
-1. refuses to run without `sudo`, with an unknown or extra option, if Docker does not answer or is older than 28.0, or
-   if a program other than n8n already holds port 5678;
+1. refuses to run without `sudo`, with an unknown or extra option, while another run of it is still going (a lock in
+   `/run/lock`), if Docker does not answer or is older than 28.0, if a program other than n8n already holds port 5678,
+   or if a container named `n8n-n8n-1` or a network named `n8n_n8n` exists that Docker Compose did not make from this
+   `compose.yml` (its labels). A check that cannot run (Docker, `ss` or the account list not answering) stops it with
+   the reason; it is never read as "nothing there";
 2. refuses if `/etc/homelab-n8n` or the key file in it is not owned by root with mode 0700 and 0600 (or is a link),
    checked on the real files every run; if n8n's data volume exists but the key file is missing (it never makes a new
    key for old data); and if the tailnet name is missing or does not end in `.ts.net`;
@@ -112,47 +115,54 @@ Without `--serve` it:
 4. on a first install, generates a 256-bit key from the kernel's random source and writes the key file through a 0600
    temporary file in the root-only folder. The key is handled only by shell built-ins, so it is never printed and never
    appears in a process list;
-5. pulls the pinned image only if it is missing, creates the container without starting it, hands the data volume to
+5. checks `compose.yml` as Docker Compose reads it with the key file (image, user, the one loopback port, its own
+   network, no privileges or added capabilities, no devices, the data volume as its only mount, the two in-memory
+   folders, and every privacy and file setting) before anything is created, without printing the key;
+6. pulls the pinned image only if it is missing, creates the container without starting it, hands the data volume to
    n8n's id (above), starts it, checks at once that Docker publishes it on 127.0.0.1 only, and waits up to 3 minutes
    for `/healthz` to answer. If n8n stopped as soon as it started, it shows the container's state and its last 40 log
    lines instead;
-6. checks Docker publishes only `127.0.0.1:5678`, every listener on port 5678 (IPv4 and IPv6) is loopback, and it is
+7. checks Docker publishes only `127.0.0.1:5678`, every listener on port 5678 (IPv4 and IPv6) is loopback, and it is
    attached to its own network and no other, shared with no other container (running or stopped);
-7. checks it is not privileged, has every capability dropped and none added, has `no-new-privileges` set to true, has
+8. checks it is not privileged, has every capability dropped and none added, has `no-new-privileges` set to true, has
    no devices, has exactly one mount (its data volume: so no Docker socket and no host folder under any path), has
    exactly the two in-memory folders `compose.yml` names (and, inside the container, that they are tmpfs owned by n8n's
    id with mode 0700), that n8n sees the file settings and the two left-out nodes, and that it runs as exactly n8n's own
    user and group. If any check in this step or the one before fails, it takes the container down (never the
    volume or the key), even one that existed before, because running it again may just have recreated it from a
-   changed file;
-8. checks it runs the pinned digest, restarts after a reboot (`unless-stopped`), has its data on the expected volume
+   changed file: a container this run created is removed, one that was there before is stopped and kept;
+9. checks it runs the pinned digest, restarts after a reboot (`unless-stopped`), has its data on the expected volume
    and can write to it;
-9. records the verified data volume and user id in `/etc/homelab-n8n/` (root only);
-10. reports whether n8n's owner account exists, asking again for about a minute if n8n is still starting. It never
+10. records the verified data volume and user id in `/etc/homelab-n8n/` (root only);
+11. reports whether n8n's owner account exists, asking again for about a minute if n8n is still starting. It never
     creates it.
 
 With `--serve` it also:
 
 1. refuses while n8n says its owner setup is still waiting, or if Tailscale's setup cannot be read. If the check
    cannot tell and you have created the owner, run
-   `sudo deploy/homelab/n8n/install.sh --serve --owner-account-exists`. That flag is your confirmation: no agent may
+   `sudo /bin/bash deploy/homelab/n8n/install.sh --serve --owner-account-exists`. That flag is your confirmation: no agent may
    pass it for you. It never overrides n8n itself saying the setup is still waiting;
-2. refuses while Funnel (public access) is on anywhere on the machine, and withdraws n8n's address if it was already
-   published;
-3. refuses if port 5443 on Tailscale Serve already carries anything else, and changes nothing if it already carries n8n;
-4. saves the current Serve setup to `/var/backups/homelab-n8n/tailscale-serve-before-<time>.json` (root only), then
-   publishes with `tailscale serve --bg --https=5443`, which adds one address and leaves the others alone;
-5. withdraws that address again and stops if Funnel has been switched on meanwhile, or if the setup cannot be read back;
-6. stops if anything published before is missing afterwards: each address (Mission Control's on 443, Kuma's on 3443,
-   Jellyfin's on 8920), each port, each raw TCP forward, and each path with its target; and checks n8n's own address
-   is there.
+2. reads Tailscale Serve's setup as JSON (with `python3`). n8n's entry is exactly one handler: the Lenovo's tailnet
+   name, port 5443, path `/`, to `http://127.0.0.1:5678`;
+3. refuses while Funnel (public access) is on anywhere on the machine, changing nothing in Tailscale. Only if Funnel is
+   on for n8n's own address does it act: it withdraws n8n's handler and nothing else;
+4. refuses if port 5443 carries anything but n8n's handler (another handler or path, a raw TCP forward, or n8n's
+   target under another name), changing nothing, and changes nothing if n8n's handler is already all that is there;
+5. saves the current Serve setup to `/var/backups/homelab-n8n/tailscale-serve-before-<time>.json` (root only), then
+   publishes with `tailscale serve --bg --https=5443`, which adds one handler and leaves the others alone;
+6. reads the setup back and checks that the only change is n8n's handler, where it should be, and that Funnel is still
+   off. If anything else changed meanwhile (an address gone or moved, Funnel switched on), or the setup cannot be read,
+   it withdraws n8n's handler alone, with `tailscale serve --https=5443 --set-path=/ off` (never a whole port), checks
+   the rest is as Tailscale last showed it, and stops. A change someone else made is left for you to look at.
 
 It is safe to run again: an existing install is re-checked, not recreated, and the key is never replaced. If a check
-fails on a first install, it removes only the container and network it created. The data volume and the key file are
-always kept, together, because n8n may already have written data with that key. An install that existed before is
-never removed except when it is exposed beyond loopback, off its own network, or fails a privilege or mount check. It
-never resets Tailscale Serve, uses Funnel, opens a router port, or touches DNS, the firewall, or any other container,
-network or volume.
+fails, it undoes only what that run created, by Docker ID and after checking the Compose labels: the container if this
+run created it, and the network if there was none before. It never runs a project-wide `compose down`. A
+container that was there before is left running after an ordinary failure, and stopped (kept, with its network) when
+it is exposed beyond loopback, off its own network, or fails a privilege or mount check. The data volume and the key
+file are always kept, together, because n8n may already have written data with that key. It never resets Tailscale
+Serve, uses Funnel, opens a router port, or touches DNS, the firewall, or any other container, network or volume.
 
 ## Resource expectations
 
@@ -189,7 +199,7 @@ Record each result, with the date, wherever the homelab's measurements are kept.
 
 ## Stop, back up or roll back
 
-`sudo deploy/homelab/n8n/install.sh --stop` stops the container and keeps it, its data and the key file. It works even when the records in
+`sudo /bin/bash deploy/homelab/n8n/install.sh --stop` stops the container and keeps it, its data and the key file. It works even when the records in
 `/etc/homelab-n8n/` are missing or disagree with the container, and prints the backup command for the volume the
 container actually uses. Running `install.sh` again starts it with the same data. Removing the data is a separate,
 deliberate step, not offered here.
@@ -197,10 +207,10 @@ deliberate step, not offered here.
 A backup has two parts: the data volume, and the key. Stop n8n first so its database is not mid-write, then use the
 same backup script as Mission Control. The backup is checked (gzip and file count) and checksummed before it is kept:
 
-1. `sudo deploy/homelab/n8n/install.sh --stop`. It prints the backup command for the volume n8n is on now, which is
+1. `sudo /bin/bash deploy/homelab/n8n/install.sh --stop`. It prints the backup command for the volume n8n is on now, which is
    `n8n_n8n-data` unless you have restored. Run that command, not one from memory.
 2. `sudo MC_DATA_VOLUME=n8n_n8n-data deploy/volume-backup.sh /var/backups/homelab-n8n` (the printed command)
-3. `sudo deploy/homelab/n8n/install.sh`
+3. `sudo /bin/bash deploy/homelab/n8n/install.sh`
 
 The backups go to `/var/backups/homelab-n8n`, a root-only folder outside `/home`: a folder in your home could be made
 or swapped by your login (uid 1000) before root writes into it. Run as root, `volume-backup.sh` refuses a folder that
@@ -229,7 +239,7 @@ storage.
 A restore goes into a NEW volume; the current one is never overwritten, so you can always go back to it. The key file
 must be the one the backup was made with: `install.sh` checks that before moving, without showing either key.
 
-1. `sudo deploy/homelab/n8n/install.sh --stop`
+1. `sudo /bin/bash deploy/homelab/n8n/install.sh --stop`
 2. `sudo MC_RESTORE_OWNER=10050:10050 MC_DATA_VOLUME=<the volume step 1 named> deploy/volume-restore.sh /var/backups/homelab-n8n/<backup>.tgz n8n_n8n-restored`
    (it checks the checksum, the archive and its paths first, refuses a volume name already in use, and hands the files
    to n8n's id; use the id in `/etc/homelab-n8n/uid` if you chose another). Without `MC_RESTORE_OWNER` the files go to
@@ -238,7 +248,7 @@ must be the one the backup was made with: `install.sh` checks that before moving
 3. On a rebuilt Lenovo only, put the key file back first:
    `sudo install -d -m 700 -o root -g root /etc/homelab-n8n` then
    `sudo install -m 600 -o root -g root <your key backup> /etc/homelab-n8n/n8n.env`.
-4. `sudo HOMELAB_N8N_DATA_VOLUME=n8n_n8n-restored deploy/homelab/n8n/install.sh` moves n8n onto the restored copy and
+4. `sudo HOMELAB_N8N_DATA_VOLUME=n8n_n8n-restored /bin/bash deploy/homelab/n8n/install.sh` moves n8n onto the restored copy and
    runs every check above. Before moving, it refuses a volume that does not exist (a typo), one that holds no n8n data
    (`config` and `database.sqlite`, so a half-finished restore), one made with a different key, one that belongs to
    another Compose project, or one used by another container. Nothing changes when it refuses.
@@ -247,7 +257,7 @@ must be the one the backup was made with: `install.sh` checks that before moving
 Once the checks pass, the volume n8n is on is recorded in `/etc/homelab-n8n/data-volume` (root only). Later runs, and
 `--stop`, use that volume, even if the container is removed or pruned. If the container and the record ever disagree,
 `install.sh` stops and asks you to name the volume. To go back:
-`sudo HOMELAB_N8N_DATA_VOLUME=n8n_n8n-data deploy/homelab/n8n/install.sh`.
+`sudo HOMELAB_N8N_DATA_VOLUME=n8n_n8n-data /bin/bash deploy/homelab/n8n/install.sh`.
 
 **Rehearse it once**, right after the first workflow and credential are saved: back up, restore into
 `n8n_n8n-rehearsal`, move onto it, check the workflow runs and the credential works, then go back to `n8n_n8n-data`.
@@ -263,7 +273,7 @@ run anywhere; use the image line from `compose.yml`):
 ```bash
 sudo install -d -m 700 -o root -g root /etc/homelab-n8n
 sudo sh -c 'umask 077 && docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH -v n8n_n8n-data:/d:ro --entrypoint node <image from compose.yml> -e "console.log(\"N8N_ENCRYPTION_KEY=\" + JSON.parse(require(\"fs\").readFileSync(\"/d/config\", \"utf8\")).encryptionKey)" > /etc/homelab-n8n/n8n.env'
-sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net deploy/homelab/n8n/install.sh
+sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net /bin/bash deploy/homelab/n8n/install.sh
 ```
 
 The last line adds the tailnet address back and keeps the key. Then back the key up.
@@ -275,7 +285,7 @@ Tailscale itself. To put things back:
 
 1. Look at what was there: `sudo cat /var/backups/homelab-n8n/tailscale-serve-before-<time>.json`, and what is there
    now: `tailscale serve status`.
-2. Withdraw n8n's address: `sudo tailscale serve --https=5443 off`.
+2. Withdraw n8n's handler alone: `sudo tailscale serve --https=5443 --set-path=/ off`.
 3. Re-add the missing address the way it was first published: Mission Control with
    `sudo tailscale serve --bg http://127.0.0.1:8080`, Uptime Kuma with
    `sudo tailscale serve --bg --https=3443 http://127.0.0.1:3001`, Jellyfin with
@@ -319,8 +329,13 @@ Tailscale itself. To put things back:
 - `sudo docker inspect n8n-n8n-1` without a `--format`, and `sudo docker compose -f deploy/homelab/n8n/compose.yml config`,
   both print the key. Never run them where the output is shared or logged.
 - The root filesystem is not set read-only: whether n8n 3.4 runs that way has not been verified.
-- The Serve checks read `tailscale serve status --json` as text (no `jq` on the Lenovo), tested against stand-in JSON
-  in the shape Tailscale writes today. After `--serve`, read `tailscale serve status` yourself and check Mission
+- `install.sh` needs `python3` (to read Serve's JSON and Compose's rendered file; there is no `jq` on the Lenovo) and
+  `flock`. Both come with Ubuntu; it stops and says so if either is missing.
+- The Serve checks are tested against stand-in JSON in the shape Tailscale writes today, and the Compose check against
+  a stand-in of what Docker Compose's `config --format json` prints; neither has met the real programs yet. If the real
+  output differs, the check refuses (it never passes on something it cannot read). Tailscale has no "change only if
+  unchanged" for Serve, so a change made by someone else between the read and the publish is caught afterwards, and
+  then only n8n's handler is withdrawn. After `--serve`, read `tailscale serve status` yourself and check Mission
   Control, Kuma, Jellyfin and n8n are all listed and Funnel is off.
 - The stand-in tests run on Windows, where stand-in `sudo` and `chmod` do not enforce Linux file permissions (a real
   permission bug slipped past stand-ins that way before). So `install.sh` checks the real owner and mode of

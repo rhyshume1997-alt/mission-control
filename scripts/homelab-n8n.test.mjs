@@ -105,10 +105,45 @@ test("n8n: renders as Docker Compose sees it", { skip: hasCompose ? false : "doc
 const hasBash = spawnSync("bash", ["-c", "exit 0"]).status === 0;
 const pinned = text.match(/sha256:[0-9a-f]{64}/)[0];
 const name = "n8n-n8n-1";
-const MC = '{"Web":{"homelab:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8080"}}},"homelab:3443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3001"}}},"homelab:8920":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8096"}}}}}';
-const BOTH = MC.replace(/\}\}\}$/, '},"homelab:5443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:5678"}}}}}');
-const NO_JELLYFIN = BOTH.replace(',"homelab:8920":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8096"}}}', "");
+// Tailscale Serve's setup as `tailscale serve status --json` writes it: Mission Control on 443, Kuma 3443, Jellyfin 8920.
+const web = (proxy) => ({ Handlers: { "/": { Proxy: proxy } } });
+const MC_OBJ = {
+  TCP: { 443: { HTTPS: true }, 3443: { HTTPS: true }, 8920: { HTTPS: true } },
+  Web: { [`${HOST}:443`]: web("http://127.0.0.1:8080"), [`${HOST}:3443`]: web("http://127.0.0.1:3001"), [`${HOST}:8920`]: web("http://127.0.0.1:8096") },
+};
+const withOurs = (o) => ({ ...o, TCP: { ...o.TCP, 5443: { HTTPS: true } }, Web: { ...o.Web, [`${HOST}:5443`]: web("http://127.0.0.1:5678") } });
+const MC = JSON.stringify(MC_OBJ);
+const BOTH = JSON.stringify(withOurs(MC_OBJ));
 const POSTURE = "privileged=false drop=ALL add= opts=no-new-privileges:true";
+const IMAGE = body.match(/image: (\S+)/)[1];
+const ENV = Object.fromEntries([...body.match(/\n    environment:\n((?:      [A-Z0-9_]+: .*\n)+)/)[1].matchAll(/      ([A-Z0-9_]+): (.*)\n/g)]
+  .map(([, k, v]) => [k, v.replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")]));
+const RENDER_JS = `const fs = require("fs"), e = process.env, u = e.HOMELAB_N8N_UID;
+const key = (fs.readFileSync(e.HOMELAB_N8N_ENV_FILE, "utf8").match(/^N8N_ENCRYPTION_KEY=(.*)$/m) || [])[1] || "";
+const o = "rw,noexec,nosuid,nodev,uid=" + u + ",gid=" + u + ",mode=0700";
+const c = { name: "n8n", services: { n8n: { image: ${JSON.stringify(IMAGE)}, user: u + ":" + u, networks: { n8n: null },
+  ports: [{ mode: "ingress", host_ip: "127.0.0.1", target: 5678, published: "5678", protocol: "tcp" }],
+  cap_drop: ["ALL"], security_opt: ["no-new-privileges:true"], restart: "unless-stopped", mem_limit: "1073741824",
+  volumes: [{ type: "volume", source: "data", target: "/home/node/.n8n", volume: {} }],
+  tmpfs: ["/home/node/.cache:" + o + ",size=128m", "/home/node/.n8n-files:" + o + ",size=64m"],
+  environment: { ...${JSON.stringify(ENV)}, N8N_ENCRYPTION_KEY: key, N8N_HOST: "from-key-file" } } },
+  networks: { n8n: { name: "n8n_n8n", enable_ipv6: false } }, volumes: { data: { name: e.HOMELAB_N8N_DATA_VOLUME } } };
+if (e.SC_RENDER_PATCH) new Function("c", "s", e.SC_RENDER_PATCH)(c, c.services.n8n);
+process.stdout.write(JSON.stringify(c));
+`;
+// Tailscale's own edits: publishing adds n8n's one handler; withdrawing removes the "/" handler at <host>:5443 only.
+const SERVE_EDIT_JS = `const fs = require("fs"), [op, f] = process.argv.slice(2), h = process.env.SC_HOST + ":5443";
+const d = JSON.parse(fs.readFileSync(f, "utf8") || "{}");
+if (op === "add") {
+  d.TCP = { ...(d.TCP || {}), 5443: { HTTPS: true } };
+  d.Web = { ...(d.Web || {}), [h]: { Handlers: { ...((d.Web || {})[h] || {}).Handlers, "/": { Proxy: "http://127.0.0.1:5678" } } } };
+} else if (d.Web && d.Web[h]) {
+  delete d.Web[h].Handlers["/"];
+  if (!Object.keys(d.Web[h].Handlers).length) { delete d.Web[h]; if (d.TCP) delete d.TCP["5443"]; if (d.AllowFunnel) delete d.AllowFunnel[h]; }
+}
+for (const k of ["TCP", "Web", "AllowFunnel"]) if (d[k] && !Object.keys(d[k]).length) delete d[k];
+fs.writeFileSync(f, JSON.stringify(d));
+`;
 const NETS = "n8n_n8n|n8n_n8n ";
 const FILES_OK = '[["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger"],"true","/home/node/.n8n-files"]';
 const D = "$";
@@ -119,13 +154,21 @@ const stubs = {
   stat: String.raw`case "${D}{@: -1}" in *n8n.env) echo "${D}{SC_STAT_FILE:-600 0 0}";; *) echo "${D}{SC_STAT_DIR:-700 0 0}";; esac`,
   // Records each path it is asked to change, then does the change for real.
   chmod: String.raw`exec /usr/bin/chmod "$@"`,
-  ss: String.raw`if { [ -f "$SC_DIR/up" ] && [ "$SC_NO_LISTENER" != 1 ]; } || [ "$SC_OCCUPIED" = 1 ]; then for l in $SC_LISTEN; do echo "LISTEN 0 4096 $l 0.0.0.0:*"; done; fi`,
-  docker: String.raw`case "$*" in
+  ss: String.raw`[ "$SC_SS_FAILS" != 1 ] || exit 1; if { [ -f "$SC_DIR/up" ] && [ "$SC_NO_LISTENER" != 1 ]; } || [ "$SC_OCCUPIED" = 1 ]; then for l in $SC_LISTEN; do echo "LISTEN 0 4096 $l 0.0.0.0:*"; done; fi`,
+  docker: String.raw`c="$SC_DIR/container"; n="$SC_DIR/network"
+case "$*" in
   "compose version") exit 0;;
   "version --format"*) echo "$SC_ENGINE";;
-  *" up -d"*) touch "$SC_DIR/up"; echo "volume=$HOMELAB_N8N_DATA_VOLUME env-file=$HOMELAB_N8N_ENV_FILE uid=$HOMELAB_N8N_UID" >> "$SC_DIR/calls.log";;
-  *" down"*) if [ "$SC_DOWN_FAILS" = 1 ]; then exit 1; fi; rm -f "$SC_DIR/up"; touch "$SC_DIR/removed";;
-  "stop "*) rm -f "$SC_DIR/up";;
+  *" config --quiet") [ "$SC_CONFIG_INVALID" != 1 ];;
+  *" config --format json") node "$SC_DIR/render.js";;
+  *" up --no-start") if [ ! -f "$c" ] || [ "$SC_RECREATE" = 1 ]; then echo c-new > "$c"; rm -f "$SC_DIR/up"; fi; [ -f "$n" ] || echo n-new > "$n";;
+  *" up -d"*) touch "$SC_DIR/up" "$SC_DIR/started"; echo "volume=$HOMELAB_N8N_DATA_VOLUME env-file=$HOMELAB_N8N_ENV_FILE uid=$HOMELAB_N8N_UID" >> "$SC_DIR/calls.log";;
+  *" down"*) exit 9;;
+  "rm -f "*) [ "$SC_RM_FAILS" != 1 ] || exit 1; if [ "$(cat "$c" 2>/dev/null)" = "$3" ]; then rm -f "$c" "$SC_DIR/up"; else exit 1; fi;;
+  "stop "*) [ "$SC_STOP_FAILS" != 1 ] || exit 1; [ "$(cat "$c" 2>/dev/null)" = "$2" ] || exit 1; rm -f "$SC_DIR/up";;
+  "network ls"*) [ "$SC_PS_FAIL" != 1 ] || exit 1; cat "$n" 2>/dev/null; true;;
+  "network inspect"*) echo "${D}{SC_NET_PROJECT:-n8n}";;
+  "network rm "*) if [ "$(cat "$n" 2>/dev/null)" = "$3" ]; then rm -f "$n"; else exit 1; fi;;
   "volume inspect"*Labels*) echo "${D}{SC_PROJECT:-<no value>}";;
   "volume inspect"*) case " $SC_VOLUMES " in *" $3 "*) exit 0;; *) exit 1;; esac;;
   "run "*"--user 0:0 --cap-drop ALL --cap-add CHOWN"*) [ "$SC_CHOWN_FAILS" != 1 ] || exit 1; echo "${D}{SC_HANDED:-0}";;
@@ -134,16 +177,19 @@ const stubs = {
   "pull "*) [ "$SC_PULL_FAILS" != 1 ];;
   *"volume="*) printf '%s\n' ${name} $SC_VOLUME_USERS;;
   "ps -a --filter network="*) printf '%s\n' ${D}{SC_MEMBERS:-${name}};;
-  "ps -q"*) if [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
+  "ps -a -q --no-trunc --filter id="*) [ "$(cat "$c" 2>/dev/null)" = "${D}{6#id=}" ] && cat "$c"; true;;
+  "ps -a -q --no-trunc --filter name="*) [ "$SC_PS_FAIL" != 1 ] || exit 1; cat "$c" 2>/dev/null; true;;
   *getuid*) echo "${D}{SC_CONTAINER_IDS:-$HOMELAB_N8N_UID:$HOMELAB_N8N_UID}";;
   *proc/self/mounts*) u=$HOMELAB_N8N_UID; printf '%s' "${D}{SC_TMPFS_IN:-/home/node/.cache=tmpfs:$u:$u:700 /home/node/.n8n-files=tmpfs:$u:$u:700}";;
   *NODES_EXCLUDE*) printf '%s' "$SC_FILES_IN";;
   *HostConfig.Tmpfs*) u=$HOMELAB_N8N_UID; o="rw,noexec,nosuid,nodev,uid=$u,gid=$u,mode=0700"; echo "${D}{SC_TMPFS:-/home/node/.cache=$o,size=128m /home/node/.n8n-files=$o,size=64m }";;
   *State.Status*) echo "${D}{SC_STATE:-running 0}";;
+  *State.Running*) if [ -f "$SC_DIR/up" ] || [ "$SC_STOP_IGNORED" = 1 ]; then echo true; else echo false; fi;;
+  *Config.Labels*) echo "${D}{SC_LABELS:-n8n/n8n}";;
+  "inspect ${name} --format {{.Id}}") cat "$c";;
   *accessSync*) [ "$SC_WRITABLE" = 1 ];;
-  *'"/home/node/.n8n"'*) if [ -f "$SC_DIR/up" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/up" ] && [ -n "$HOMELAB_N8N_DATA_VOLUME" ]; then echo "$HOMELAB_N8N_DATA_VOLUME"; else echo "${D}{SC_IN_USE:-n8n_n8n-data}"; fi;;
+  *'"/home/node/.n8n"'*) if [ -f "$SC_DIR/started" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/started" ] && [ -n "$HOMELAB_N8N_DATA_VOLUME" ]; then echo "$HOMELAB_N8N_DATA_VOLUME"; else echo "${D}{SC_IN_USE:-n8n_n8n-data}"; fi;;
   *" logs"*) echo "(logs)";;
-  "ps -a"*) if [ "$SC_PS_FAIL" = 1 ]; then exit 1; fi; if { [ "$SC_EXISTED" = 1 ] && [ ! -f "$SC_DIR/removed" ]; } || [ -f "$SC_DIR/up" ]; then echo ${name}; fi;;
   *RestartPolicy*) echo "$SC_POLICY";;
   *NetworkSettings.Ports*) echo "$SC_BINDINGS";;
   *NetworkSettings.Networks*) echo "$SC_NETS";;
@@ -153,19 +199,22 @@ const stubs = {
   *Mounts*) echo "/var/lib/docker/volumes/n8n_n8n-data/_data $SC_EXTRA_MOUNT";;
   "image inspect"*) echo "n8nio/n8n@$SC_DIGEST";;
   *"{{.Image}}"*) echo sha256:0123;;
-  *) exit 0;;
+  *) echo "fake docker: unexpected call: $*" >&2; exit 3;;
 esac`,
   curl: String.raw`case "$*" in
   *http_code*) printf '%s' "$SC_HTTP";;
   *rest/settings*) case "$SC_SETUP" in true|false) printf '{"data":{"settingsMode":"public","userManagement":{"authenticationMethod":"email", "showSetupOnFirstLoad": %s,"smtpSetup":false}}}' "$SC_SETUP";; *) printf '<html>n8n is starting up</html>';; esac;;
 esac`,
-  tailscale: String.raw`case "$*" in
-  "serve status --json") if [ -f "$SC_DIR/served" ]; then [ "$SC_STATUS_FAIL" != after ] || exit 1; printf '%s' "$SC_AFTER"; else [ "$SC_STATUS_FAIL" != before ] || exit 1; printf '%s' "$SC_BEFORE"; fi;;
-  "serve --bg"*) [ "$SC_PUBLISH_FAILS" != 1 ] || exit 1; touch "$SC_DIR/served";;
-  *" off") [ "$SC_OFF_FAILS" != 1 ];;
-  *) true;;
+  tailscale: String.raw`f="$SC_DIR/serve.json"
+case "$*" in
+  "serve status --json") if [ -f "$SC_DIR/served" ]; then [ "$SC_STATUS_FAIL" != after ] || exit 1; else [ "$SC_STATUS_FAIL" != before ] || exit 1; fi; cat "$f";;
+  "serve --bg --https=5443 http://127.0.0.1:5678") [ "$SC_PUBLISH_FAILS" != 1 ] || exit 1; touch "$SC_DIR/served"; if [ -n "$SC_AFTER" ]; then printf '%s' "$SC_AFTER" > "$f"; else node "$SC_DIR/serve-edit.js" add "$f"; fi; [ "$SC_PUBLISH_FAILS" != late ] || exit 1;;
+  "serve --https=5443 --set-path=/ off") [ "$SC_OFF_FAILS" != 1 ] || exit 1; node "$SC_DIR/serve-edit.js" remove "$f";;
+  "serve status") cat "$f";;
+  *) echo "fake tailscale: unexpected call: $*" >&2; exit 3;;
 esac`,
-  getent: String.raw`case "$1" in passwd) [ -n "$SC_PASSWD" ] && echo "$SC_PASSWD" || exit 2;; group) [ -n "$SC_GROUP" ] && echo "$SC_GROUP" || exit 2;; esac`,
+  flock: String.raw`[ "$SC_LOCKED" != 1 ]`,
+  getent: String.raw`[ "$SC_GETENT_FAIL" != 1 ] || exit 1; case "$1" in passwd) [ -n "$SC_PASSWD" ] && echo "$SC_PASSWD" || exit 2;; group) [ -n "$SC_GROUP" ] && echo "$SC_GROUP" || exit 2;; esac`,
   // Records each key file it is asked to move; fails on request, to test an interrupted write.
   mv: String.raw`[ "$SC_MV_FAILS" != 1 ] || exit 1; exec /usr/bin/mv "$@"`,
 };
@@ -179,6 +228,11 @@ function runInstall(args, s = {}) {
   if (s.recorded) write(`${state}/data-volume`, `${s.recorded}\n`);
   if (s.recordedUid) { mkdirSync(state, { recursive: true }); write(`${state}/uid`, `${s.recordedUid}\n`); }
   if (s.leftoverNew) { mkdirSync(state, { recursive: true }); write(`${state}/n8n.env.new`, "N8N_ENCRYPTION_KEY=half\n"); }
+  write(`${tmp}/render.js`, RENDER_JS);
+  write(`${tmp}/serve-edit.js`, SERVE_EDIT_JS);
+  write(`${tmp}/serve.json`, s.before ?? MC);
+  if (s.existed) { write(`${tmp}/container`, "c-old\n"); write(`${tmp}/up`, ""); }
+  if (s.netExisted ?? s.existed) write(`${tmp}/network`, "n-old\n");
   for (const [cmd, body] of Object.entries(stubs)) {
     const p = join(tmp, cmd);
     write(p, `#!/usr/bin/env bash\necho "${cmd} $*" >> "$SC_DIR/calls.log"\n${body}\n`);
@@ -190,17 +244,21 @@ function runInstall(args, s = {}) {
     SC_NO_LISTENER: s.noListener ? "1" : "0", SC_EXISTED: s.existed ? "1" : "0", SC_POLICY: s.policy ?? "unless-stopped",
     SC_EXTRA_MOUNT: s.socket ? "/var/run/docker.sock" : "", SC_DIGEST: s.digest ?? pinned,
     SC_CONTAINER_IDS: s.containerIds ?? "", SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "200",
-    SC_SETUP: s.setup ?? "false", SC_BEFORE: s.before ?? MC, SC_AFTER: s.after ?? BOTH,
+    SC_SETUP: s.setup ?? "false", SC_AFTER: s.after ?? "",
     SC_BINDINGS: s.bindings ?? "5678/tcp=127.0.0.1:5678 ", SC_POSTURE: s.posture ?? POSTURE, SC_MEMBERS: s.members ?? "",
     SC_NETS: s.nets ?? NETS, SC_MOUNT_SET: s.mountSet ?? "volume:/home/node/.n8n ", SC_DEVICES: s.devices ?? "",
     SC_PS_FAIL: s.psFail ? "1" : "0", SC_DOWN_FAILS: s.downFails ? "1" : "0",
     SC_PROJECT: s.project ?? "", SC_HAS_DATA: s.hasData === false ? "0" : "1", SC_VOLUME_USERS: s.volumeUsers ?? "",
     SC_VOLUMES: s.volumes ?? "", SC_IN_USE: s.inUse ?? "", SC_UP_VOLUME: s.upVolume ?? "",
-    SC_ENGINE: s.engine ?? "29.1.3", SC_STATUS_FAIL: s.statusFail ?? "", SC_PUBLISH_FAILS: s.publishFails ? "1" : "0",
+    SC_ENGINE: s.engine ?? "29.1.3", SC_STATUS_FAIL: s.statusFail ?? "", SC_PUBLISH_FAILS: s.publishFails === "late" ? "late" : s.publishFails ? "1" : "0",
     SC_STAT_DIR: s.statDir ?? "", SC_STAT_FILE: s.statFile ?? "",
     SC_PASSWD: s.passwd ?? "", SC_GROUP: s.group ?? "", SC_CHOWN_FAILS: s.chownFails ? "1" : "0", SC_HANDED: s.handed ?? "",
     SC_IMAGE_MISSING: s.imageMissing ? "1" : "0", SC_PULL_FAILS: s.pullFails ? "1" : "0", SC_OFF_FAILS: s.offFails ? "1" : "0",
     SC_MV_FAILS: s.mvFails ? "1" : "0", HOMELAB_N8N_UID: s.uidOverride ?? "",
+    SC_HOST: HOST, HOMELAB_N8N_LOCK_FILE: `${tmp}/lock`, SC_LOCKED: s.locked ? "1" : "0", SC_LABELS: s.labels ?? "",
+    SC_NET_PROJECT: s.netProject ?? "", SC_RECREATE: s.recreate ? "1" : "0", SC_STOP_FAILS: s.stopFails ? "1" : "0",
+    SC_STOP_IGNORED: s.stopIgnored ? "1" : "0", SC_RM_FAILS: s.rmFails ? "1" : "0", SC_CONFIG_INVALID: s.configInvalid ? "1" : "0",
+    SC_RENDER_PATCH: s.renderPatch ?? "", SC_GETENT_FAIL: s.getentFail ? "1" : "0", SC_SS_FAILS: s.ssFails ? "1" : "0",
     SC_TMPFS: s.tmpfs ?? "", SC_TMPFS_IN: s.tmpfsIn ?? "", SC_FILES_IN: s.filesIn ?? FILES_OK, SC_STATE: s.containerState ?? "",
     HOMELAB_N8N_STATE_DIR: state, HOMELAB_N8N_SERVE_BACKUP_DIR: `${tmp}/backups`,
     HOMELAB_N8N_DATA_VOLUME: s.useVolume ?? "",
@@ -215,13 +273,20 @@ function runInstall(args, s = {}) {
     status: r.status, out: r.stdout + r.stderr, calls: tryRead(`${tmp}/calls.log`) ?? "", saved, tmp, envText,
     key: envText?.match(/^N8N_ENCRYPTION_KEY=(.*)$/m)?.[1] ?? key, state: tryRead(`${state}/data-volume`)?.trim() ?? null,
     uid: tryRead(`${state}/uid`)?.trim() ?? null,
+    // The end state: what is left of n8n's container and network, whether it runs, and Tailscale Serve's setup.
+    container: tryRead(`${tmp}/container`)?.trim() ?? null, network: tryRead(`${tmp}/network`)?.trim() ?? null,
+    running: tryRead(`${tmp}/up`) !== null, serve: (() => { const t = tryRead(`${tmp}/serve.json`); try { return JSON.parse(t || "{}"); } catch { return t; } })(),
     leftovers: (() => { try { return readdirSync(state); } catch { return []; } })(),
   };
   rmSync(tmp, { recursive: true, force: true });
   return result;
 }
 const bashOpts = { skip: hasBash ? false : "bash is not available" };
-const removed = (r) => /docker compose .* down/.test(r.calls);
+// Removing anything goes by Docker ID; a project-wide "compose down" is never used (the stand-in fails it).
+const removed = (r) => /^docker rm -f /m.test(r.calls);
+// A first install that failed leaves nothing of n8n's but the volume and key file; an existing one is stopped, kept.
+const undone = (r) => r.container === null && r.network === null && !/compose .* down/.test(r.calls);
+const keptStopped = (r) => r.container === "c-old" && r.network === "n-old" && !r.running && !removed(r) && !/network rm/.test(r.calls);
 const started = (r) => /up -d/.test(r.calls);
 // The key must never be shown or handed to a command: not in the output, and not in any stand-in's arguments.
 const keyHidden = (r, label = "") => {
@@ -408,11 +473,17 @@ test("install script: anything published or listening beyond loopback stops it, 
     const r = runInstall([], { ...s, existed: true, envFile: true, volumes: "n8n_n8n-data" });
     assert.notEqual(r.status, 0, JSON.stringify(s));
     assert.match(r.out, /taking n8n down so nothing stays exposed \(the data volume and key file are kept\)/, JSON.stringify(s));
-    assert.match(r.out, /Removed n8n's container and network; the data volume and the key file are kept/, JSON.stringify(s));
-    assert.ok(removed(r), JSON.stringify(s));
-    assert.doesNotMatch(r.calls, /down -v|volume rm/);
+    assert.match(r.out, /Stopped n8n's container\. It was there before this run, so it is kept \(stopped\), with its network/, JSON.stringify(s));
+    assert.ok(keptStopped(r), `stopped and kept: ${JSON.stringify(s)}`);
+    assert.doesNotMatch(r.calls, /volume rm/);
     assert.equal(r.key, fakeKey(), "the key file is kept");
     keyHidden(r, JSON.stringify(s));
+    const first = runInstall([], s);
+    assert.notEqual(first.status, 0, JSON.stringify(s));
+    assert.match(first.out, /Removed the n8n container this run created\.\nRemoved the network this run created \(n8n_n8n\)\.\nThe data volume and the key file are kept/, JSON.stringify(s));
+    assert.ok(undone(first), `nothing left from a first install: ${JSON.stringify(s)}`);
+    assert.match(first.calls, /^docker rm -f c-new$/m, "removed by its ID");
+    assert.match(first.calls, /^docker network rm n-new$/m, "removed by its ID");
   }
   assert.equal(runInstall([], { listen: "127.0.0.1:5678 [::1]:5678" }).status, 0, "IPv6 loopback is fine");
   const noProxy = runInstall([], { noListener: true });
@@ -430,20 +501,24 @@ test("install script: a failed first install removes only what it created; a fai
     const first = runInstall([], c);
     assert.notEqual(first.status, 0, JSON.stringify(c));
     assert.match(first.out, message, JSON.stringify(c));
-    assert.ok(removed(first), `removed after ${JSON.stringify(c)}`);
-    assert.match(first.out, /the data volume and the key file are kept/);
-    assert.doesNotMatch(first.calls, /down -v|volume rm/);
+    assert.ok(undone(first), `nothing left after ${JSON.stringify(c)}`);
+    assert.match(first.out, /the data volume and the key file are kept/i);
+    assert.doesNotMatch(first.calls, /volume rm/);
     assert.equal(first.state, null, "nothing recorded on a failure");
     assert.ok(first.envText, "the key file stays with the volume n8n may already have written to");
     keyHidden(first, JSON.stringify(c));
     const again = runInstall([], { ...c, existed: true, envFile: true, volumes: "n8n_n8n-data" });
     assert.notEqual(again.status, 0, JSON.stringify(c));
     assert.match(again.out, message, JSON.stringify(c));
-    assert.ok(!removed(again), `existing install kept after ${JSON.stringify(c)}`);
+    assert.ok(!removed(again) && !/docker stop|network rm/.test(again.calls), `existing install left as it was after ${JSON.stringify(c)}`);
+    assert.ok(again.container === "c-old" && again.network === "n-old" && again.running, "still there and running");
   }
-  const stuck = runInstall([], { http: "000", downFails: true });
-  assert.match(stuck.out, /Could not remove n8n's container, so it was stopped instead/);
-  assert.match(stuck.calls, /docker stop n8n-n8n-1/);
+  // A network that was there before the run is kept even when the container is removed.
+  const oldNet = runInstall([], { http: "000", netExisted: true });
+  assert.ok(oldNet.container === null && oldNet.network === "n-old", "only the container this run made is removed");
+  assert.doesNotMatch(oldNet.calls, /network rm/);
+  const stuck = runInstall([], { http: "000", rmFails: true });
+  assert.match(stuck.out, /WARNING: could not remove the n8n container this run created\. Stop it now by hand: sudo docker stop n8n-n8n-1/);
 });
 
 test("install script: an unsafe container is taken down, even if one existed before (volume and key kept)", bashOpts, () => {
@@ -465,8 +540,8 @@ test("install script: an unsafe container is taken down, even if one existed bef
       assert.notEqual(r.status, 0, JSON.stringify(s));
       assert.match(r.out, message, JSON.stringify(s));
       assert.match(r.out, /taking n8n down so (it does not keep running like that|nothing stays exposed)/, JSON.stringify(s));
-      assert.ok(removed(r), `taken down after ${JSON.stringify(s)}`);
-      assert.doesNotMatch(r.calls, /down -v|volume rm/);
+      assert.ok(s.existed ? keptStopped(r) : undone(r), `taken down after ${JSON.stringify(s)}`);
+      assert.doesNotMatch(r.calls, /volume rm/);
       assert.equal(r.state, null, "nothing recorded");
     }
   }
@@ -477,8 +552,9 @@ test("install script: --serve is refused until the owner account exists, and the
   assert.notEqual(r.status, 0);
   assert.match(r.out, /create n8n's owner account first/);
   assert.doesNotMatch(r.calls, /tailscale serve/);
-  assert.ok(!removed(r), "the working install is not removed");
+  assert.ok(!removed(r) && r.running, "the working install is not removed");
   assert.equal(r.state, "n8n_n8n-data", "the install itself was verified and recorded");
+  assert.deepEqual(r.serve, MC_OBJ, "Tailscale untouched");
   const forced = runInstall(["--serve", "--owner-account-exists"], { setup: "true" });
   assert.notEqual(forced.status, 0, "the flag never overrides n8n saying setup is still waiting");
   assert.doesNotMatch(forced.calls, /serve --bg/);
@@ -489,60 +565,98 @@ test("install script: --serve is refused until the owner account exists, and the
   const confirmed = runInstall(["--serve", "--owner-account-exists"], { setup: "" });
   assert.equal(confirmed.status, 0, confirmed.out);
   assert.match(confirmed.calls, /^tailscale serve --bg --https=5443 http:\/\/127\.0\.0\.1:5678$/m, "exactly these arguments");
+  assert.deepEqual(confirmed.serve, withOurs(MC_OBJ));
 });
 
-test("install script: --serve publishes to the tailnet only on 5443 and keeps every earlier address", bashOpts, () => {
+test("install script: --serve adds n8n's one handler on 5443 and changes nothing else", bashOpts, () => {
   const ok = runInstall(["--serve"]);
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.calls, /^tailscale serve --bg --https=5443 http:\/\/127\.0\.0\.1:5678$/m, "exactly these arguments");
-  assert.doesNotMatch(ok.calls, /tailscale funnel|serve reset|--https=443\b|--https=3443|--https=8920/);
+  assert.doesNotMatch(ok.calls, /tailscale funnel|serve reset|off/);
+  assert.deepEqual(ok.serve, withOurs(MC_OBJ), "the end state: everything before, plus n8n's handler");
   assert.match(ok.out, /existing addresses kept/);
   assert.equal(ok.saved.length, 1, "the setup before publishing is saved");
-  assert.equal(ok.saved[0].trim(), MC);
+  assert.deepEqual(JSON.parse(ok.saved[0]), MC_OBJ);
   keyHidden(ok);
-  const lost = runInstall(["--serve"], { after: NO_JELLYFIN });
-  assert.notEqual(lost.status, 0);
-  assert.match(lost.out, /existing Tailscale Serve entry \(("\/":\{"Proxy":"http:\/\/127\.0\.0\.1:8096"|"homelab:8920":\{"Handlers")\) is missing/);
-  assert.match(lost.out, /The setup before is saved in .*tailscale-serve-before-.*\.json/);
-  const moved = runInstall(["--serve"], { after: BOTH.replace('"homelab:3443"', '"homelab:4443"') });
-  assert.notEqual(moved.status, 0);
-  assert.match(moved.out, /existing Tailscale Serve entry \("homelab:3443":\{"Handlers"\) is missing/);
-  const tcp = '{"TCP":{"443":{"HTTPS":true},"2222":{"TCPForward":"127.0.0.1:22"}},' + MC.slice(1);
-  const lostTcp = runInstall(["--serve"], { before: tcp, after: '{"TCP":{"443":{"HTTPS":true}},' + BOTH.slice(1) });
-  assert.notEqual(lostTcp.status, 0);
-  assert.match(lostTcp.out, /existing Tailscale Serve entry \("2222":\{"TCPForward"\) is missing/);
-  const notAdded = runInstall(["--serve"], { after: MC });
-  assert.notEqual(notAdded.status, 0);
-  assert.match(notAdded.out, /n8n's address on port 5443 is not in Tailscale Serve after publishing/);
+  // From a setup with nothing published at all (Tailscale writes {}).
+  const empty = runInstall(["--serve"], { before: "{}" });
+  assert.equal(empty.status, 0, empty.out);
+  assert.deepEqual(empty.serve, withOurs({}));
 });
 
-test("install script: --serve never takes over port 5443 from something else, and changes nothing if already n8n's", bashOpts, () => {
-  const taken = runInstall(["--serve"], { before: MC.replace(/\}\}\}$/, '},"homelab:5443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9000"}}}}}') });
-  assert.notEqual(taken.status, 0);
-  assert.match(taken.out, /port 5443 on Tailscale Serve is already used by something else/);
-  assert.doesNotMatch(taken.calls, /serve --bg/);
-  const tcp = runInstall(["--serve"], { before: '{"TCP":{"5443":{"TCPForward":"127.0.0.1:22"}},' + MC.slice(1) });
-  assert.notEqual(tcp.status, 0, "a raw TCP forward on 5443 counts as taken");
-  assert.doesNotMatch(tcp.calls, /serve --bg/);
+test("install script: if anything else changes while publishing, only n8n's handler is withdrawn", bashOpts, () => {
+  const noJellyfin = structuredClone(MC_OBJ);
+  delete noJellyfin.Web[`${HOST}:8920`];
+  delete noJellyfin.TCP[8920];
+  const moved = structuredClone(MC_OBJ);
+  moved.Web[`${HOST}:3443`] = web("http://127.0.0.1:9999");
+  for (const meanwhile of [noJellyfin, moved]) {
+    const r = runInstall(["--serve"], { after: JSON.stringify(withOurs(meanwhile)) });
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /another Tailscale Serve entry changed while n8n was published/);
+    assert.match(r.out, /so n8n is not published \(its handler was withdrawn if it had been added\); nothing else was changed/);
+    assert.match(r.calls, /^tailscale serve --https=5443 --set-path=\/ off$/m);
+    assert.deepEqual(r.serve, meanwhile, "n8n's handler gone; the other change left as whoever made it left it");
+  }
+  // n8n's handler not where it should be (another host name, or another target): nothing is withdrawn.
+  for (const wrong of [
+    { ...MC_OBJ, TCP: { ...MC_OBJ.TCP, 5443: { HTTPS: true } }, Web: { ...MC_OBJ.Web, "other.tailnet-test.ts.net:5443": web("http://127.0.0.1:5678") } },
+    { ...MC_OBJ, TCP: { ...MC_OBJ.TCP, 5443: { HTTPS: true } }, Web: { ...MC_OBJ.Web, [`${HOST}:5443`]: web("http://127.0.0.1:9000") } },
+  ]) {
+    const r = runInstall(["--serve"], { after: JSON.stringify(wrong) });
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /n8n's address is not in Tailscale Serve as expected after publishing/);
+    assert.doesNotMatch(r.calls, /off/, "what is there is not exactly n8n's, so it is not touched");
+    assert.deepEqual(r.serve, wrong);
+  }
+});
+
+test("install script: --serve never touches port 5443 when it holds anything else, and changes nothing if already n8n's", bashOpts, () => {
+  const others = [
+    { ...MC_OBJ, Web: { ...MC_OBJ.Web, [`${HOST}:5443`]: web("http://127.0.0.1:9000") }, TCP: { ...MC_OBJ.TCP, 5443: { HTTPS: true } } },
+    { ...MC_OBJ, TCP: { ...MC_OBJ.TCP, 5443: { TCPForward: "127.0.0.1:22" } } },
+    // n8n's handler plus another path on the same port: not n8n's alone.
+    { ...withOurs(MC_OBJ), Web: { ...withOurs(MC_OBJ).Web, [`${HOST}:5443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:5678" }, "/x": { Proxy: "http://127.0.0.1:9000" } } } } },
+    { ...MC_OBJ, Web: { ...MC_OBJ.Web, "other.tailnet-test.ts.net:5443": web("http://127.0.0.1:5678") } },
+  ];
+  for (const before of others) {
+    const r = runInstall(["--serve"], { before: JSON.stringify(before) });
+    assert.notEqual(r.status, 0, JSON.stringify(before));
+    assert.match(r.out, /port 5443 on Tailscale Serve is already used by something else; it was not changed/);
+    assert.doesNotMatch(r.calls, /serve --bg|off/);
+    assert.deepEqual(r.serve, before, "left exactly as it was");
+  }
   const again = runInstall(["--serve"], { before: BOTH, existed: true, envFile: true, volumes: "n8n_n8n-data" });
   assert.equal(again.status, 0, again.out);
   assert.match(again.out, /Already published to your tailnet on port 5443; nothing changed/);
-  assert.doesNotMatch(again.calls, /serve --bg/);
+  assert.doesNotMatch(again.calls, /serve --bg|off/);
+  assert.deepEqual(again.serve, withOurs(MC_OBJ));
+  const garbled = runInstall(["--serve"], { before: "not json" });
+  assert.notEqual(garbled.status, 0);
+  assert.match(garbled.out, /could not read Tailscale Serve's setup as JSON; nothing in Tailscale was changed/);
+  assert.doesNotMatch(garbled.calls, /serve --bg|off/);
 });
 
-test("install script: --serve withdraws n8n's address if Funnel is on, before or after", bashOpts, () => {
-  const funnel = (j) => j.replace('{"Web"', '{"AllowFunnel":{"homelab:443":true},"Web"');
-  const fresh = runInstall(["--serve"], { before: funnel(MC) });
-  assert.notEqual(fresh.status, 0);
-  assert.match(fresh.out, /Funnel is on for this machine, so n8n is not published/);
-  assert.doesNotMatch(fresh.calls, /serve --bg|--https=5443 off/);
-  const already = runInstall(["--serve"], { before: funnel(BOTH) });
-  assert.notEqual(already.status, 0, "already published is not a pass while Funnel is on");
-  assert.match(already.calls, /tailscale serve --https=5443 off/);
-  const during = runInstall(["--serve"], { after: funnel(BOTH) });
+test("install script: Funnel on elsewhere is refused without touching Tailscale; on n8n's own address, n8n's handler alone is withdrawn", bashOpts, () => {
+  const funnelMc = { ...MC_OBJ, AllowFunnel: { [`${HOST}:443`]: true } };
+  for (const before of [funnelMc, withOurs(funnelMc)]) {
+    const r = runInstall(["--serve"], { before: JSON.stringify(before) });
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /Funnel is on for this machine, so n8n is not published\. Nothing in Tailscale was changed/);
+    assert.doesNotMatch(r.calls, /serve --bg|off/);
+    assert.deepEqual(r.serve, before);
+  }
+  const ownPublic = { ...withOurs(MC_OBJ), AllowFunnel: { [`${HOST}:5443`]: true } };
+  const own = runInstall(["--serve"], { before: JSON.stringify(ownPublic) });
+  assert.notEqual(own.status, 0);
+  assert.match(own.out, /Funnel was on for n8n's own address, so n8n's address was withdrawn/);
+  assert.match(own.calls, /^tailscale serve --https=5443 --set-path=\/ off$/m);
+  assert.deepEqual(own.serve, MC_OBJ, "n8n's handler and its Funnel flag gone; everything else as it was");
+  const during = runInstall(["--serve"], { after: JSON.stringify(withOurs(funnelMc)) });
   assert.notEqual(during.status, 0);
-  assert.match(during.calls, /tailscale serve --https=5443 off/);
-  assert.match(during.out, /Funnel is on/);
+  assert.match(during.out, /Tailscale Funnel is on for this machine, so n8n is not published/);
+  assert.deepEqual(during.serve, funnelMc, "n8n's handler withdrawn; Funnel, switched on by someone else, left alone");
+  for (const call of [own.calls, during.calls]) assert.doesNotMatch(call, /serve --https=5443 off/, "never a whole-port off");
 });
 
 test("install script: Tailscale not answering never leaves an unchecked address published", bashOpts, () => {
@@ -550,21 +664,29 @@ test("install script: Tailscale not answering never leaves an unchecked address 
   assert.notEqual(before.status, 0);
   assert.match(before.out, /could not read Tailscale Serve's setup \(is Tailscale running\?\)\. Not published/);
   assert.doesNotMatch(before.calls, /serve --bg/);
-  assert.ok(!removed(before), "the verified install stays");
+  assert.ok(!removed(before) && before.running, "the verified install stays");
   const publish = runInstall(["--serve"], { publishFails: true });
   assert.notEqual(publish.status, 0);
-  assert.match(publish.out, /tailscale serve did not publish n8n/);
+  assert.match(publish.out, /tailscale serve did not publish n8n, so n8n is not published/);
+  assert.doesNotMatch(publish.calls, /off/, "nothing of n8n's was there to withdraw");
+  assert.deepEqual(publish.serve, MC_OBJ);
+  const late = runInstall(["--serve"], { publishFails: "late" });
+  assert.notEqual(late.status, 0, "tailscale added the handler but reported failure");
+  assert.match(late.calls, /^tailscale serve --https=5443 --set-path=\/ off$/m);
+  assert.deepEqual(late.serve, MC_OBJ, "the handler it added is withdrawn");
   const after = runInstall(["--serve"], { statusFail: "after" });
   assert.notEqual(after.status, 0);
-  assert.match(after.calls, /tailscale serve --https=5443 off/);
-  assert.match(after.out, /could not read Tailscale Serve's setup back after publishing, so n8n's address was withdrawn/);
+  assert.match(after.calls, /^tailscale serve --https=5443 --set-path=\/ off$/m, "withdrawn, by path, though it could not be read");
+  assert.match(after.out, /could not read Tailscale Serve's setup back after publishing, and n8n's address could not be confirmed withdrawn/);
+  assert.deepEqual(after.serve, MC_OBJ);
 });
 
 test("install script: --stop keeps the container, data and key, and gives the backup command for the volume in use", bashOpts, () => {
   const r = runInstall(["--stop"], { existed: true, envFile: true });
   assert.equal(r.status, 0, r.out);
-  assert.match(r.calls, /docker stop n8n-n8n-1\n/);
-  assert.doesNotMatch(r.calls, /down|volume rm|up -d/);
+  assert.match(r.calls, /^docker stop c-old$/m, "stopped by the ID it had, after its labels were checked");
+  assert.doesNotMatch(r.calls, /down|volume rm|up -d|rm -f/);
+  assert.ok(r.container === "c-old" && !r.running && r.network === "n-old", "stopped, and kept");
   assert.match(r.out, /container and its data volume \(n8n_n8n-data\) are kept/);
   assert.match(r.out, /sudo MC_DATA_VOLUME=n8n_n8n-data deploy\/volume-backup\.sh \/var\/backups\/homelab-n8n\n/);
   assert.match(r.out, /Back up the key file as well/);
@@ -579,6 +701,12 @@ test("install script: --stop keeps the container, data and key, and gives the ba
   assert.equal(none.status, 0);
   assert.match(none.out, /not installed here; nothing to stop/);
   assert.doesNotMatch(none.calls, /docker stop/);
+  for (const [s, message] of [[{ stopFails: true }, /docker stop failed/], [{ stopIgnored: true }, /still running after docker stop/], [{ labels: "web/app" }, /was not made from this compose\.yml/]]) {
+    const r2 = runInstall(["--stop"], { existed: true, envFile: true, ...s });
+    assert.notEqual(r2.status, 0, JSON.stringify(s));
+    assert.match(r2.out, message, JSON.stringify(s));
+    assert.doesNotMatch(r2.out, /n8n stopped\./, "never says it stopped when it did not");
+  }
 });
 
 test("install script: moves onto a restored copy only when it is n8n's data made with the same key", bashOpts, () => {
@@ -676,28 +804,26 @@ test("install script (review): the volume is handed to n8n's id before it starts
   assert.notEqual(failed.status, 0);
   assert.match(failed.out, /could not hand volume n8n_n8n-data to n8n's user 10050/);
   assert.ok(!started(failed), "never started with the wrong owner");
-  assert.ok(removed(failed), "a first install removes the container it created");
-  assert.match(failed.out, /the data volume and the key file are kept/);
+  assert.ok(undone(failed), "a first install removes the container and network it created");
+  assert.match(failed.out, /the data volume and the key file are kept/i);
 });
 
 test("install script (review): a port published beyond loopback is taken down before waiting for n8n to answer", bashOpts, () => {
   const r = runInstall([], { bindings: "5678/tcp=0.0.0.0:5678 " });
   assert.notEqual(r.status, 0);
   assert.match(r.out, /Docker publishes it beyond loopback/);
-  assert.ok(removed(r));
+  assert.ok(undone(r));
   assert.doesNotMatch(r.calls, /^curl /m, "taken down before any wait on its health");
 });
 
 test("install script (review): an address that cannot be withdrawn is reported, never passed over", bashOpts, () => {
-  const funnel = (j) => j.replace('{"Web"', '{"AllowFunnel":{"homelab:443":true},"Web"');
-  for (const s of [{ after: funnel(BOTH), offFails: true }, { before: funnel(BOTH), offFails: true }]) {
-    const r = runInstall(["--serve"], s);
-    assert.notEqual(r.status, 0);
-    assert.match(r.out, /n8n's address could not be withdrawn\. Withdraw it now: sudo tailscale serve --https=5443 off/);
-  }
-  const unread = runInstall(["--serve"], { statusFail: "after", offFails: true });
-  assert.notEqual(unread.status, 0);
-  assert.match(unread.out, /nor withdraw n8n's address\. Withdraw it now/);
+  const ownPublic = JSON.stringify({ ...withOurs(MC_OBJ), AllowFunnel: { [`${HOST}:5443`]: true } });
+  const r = runInstall(["--serve"], { before: ownPublic, offFails: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /could not be withdrawn cleanly\. Withdraw it now: sudo tailscale serve --https=5443 --set-path=\/ off/);
+  const during = runInstall(["--serve"], { after: JSON.stringify({ ...withOurs(MC_OBJ), AllowFunnel: { [`${HOST}:443`]: true } }), offFails: true });
+  assert.notEqual(during.status, 0);
+  assert.match(during.out, /could not be confirmed withdrawn\. Check 'tailscale serve status'; if n8n is listed on port 5443, withdraw it \(sudo tailscale serve --https=5443 --set-path=\/ off\)/);
 });
 
 test("install script (review): a failed download is reported as one, not as bad data", bashOpts, () => {
@@ -812,8 +938,8 @@ test("install script (second review): in-memory folders or file settings not as 
       assert.notEqual(r.status, 0, JSON.stringify(s));
       assert.match(r.out, message, JSON.stringify(s));
       assert.match(r.out, /taking n8n down so it does not keep running like that/, JSON.stringify(s));
-      assert.ok(removed(r), `taken down after ${JSON.stringify(s)}`);
-      assert.doesNotMatch(r.calls, /down -v|volume rm/);
+      assert.ok(s.existed ? keptStopped(r) : undone(r), `taken down after ${JSON.stringify(s)}`);
+      assert.doesNotMatch(r.calls, /volume rm/);
       assert.equal(r.state, null, "nothing recorded");
     }
   }
@@ -845,4 +971,99 @@ test("README (second review): backups go to a root-owned folder outside /home; a
   assert.match(readme, /treat\s+the\s+key\s+as\s+exposed/i);
   assert.match(readme, /\/home\/node\/\.cache/);
   assert.match(readme, /\/home\/node\/\.n8n-files/);
+});
+
+// Same pattern as the AdGuard review: runs serialised, only this run's own resources touched, compose.yml checked
+// before anything starts, and every probe's failure reported rather than read as "nothing there".
+test("install script (pattern review): one run at a time", bashOpts, () => {
+  const r = runInstall([], { locked: true });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /another run of install\.sh is still going/);
+  assert.doesNotMatch(r.calls, /^docker (ps|inspect|network|run)|up --no-start/m, "nothing looked at or changed");
+  assert.equal(r.envText, null);
+  assert.match(script, /\nexec 9>"\$lock_file" \|\| fail .*\nflock -n 9 \|\| fail /, "the lock is taken before anything is read");
+  const lockAt = script.indexOf('flock -n 9');
+  assert.ok(lockAt > 0 && lockAt < script.indexOf('ids="$(docker ps'), "before the first look at Docker, --stop included");
+});
+
+test("install script (pattern review): a container or network not made from this compose.yml is never touched", bashOpts, () => {
+  for (const [s, message] of [
+    [{ existed: true, envFile: true, labels: "web/app" }, /a container named n8n-n8n-1 exists but was not made from this compose\.yml \(Compose labels: web\/app\)/],
+    [{ existed: true, envFile: true, labels: "<no value>/<no value>" }, /was not made from this compose\.yml/],
+    [{ netExisted: true, netProject: "mission-control" }, /a network named n8n_n8n exists but is not this install's \(Compose project: mission-control\)/],
+  ]) {
+    const r = runInstall([], s);
+    assert.notEqual(r.status, 0, JSON.stringify(s));
+    assert.match(r.out, message, JSON.stringify(s));
+    assert.doesNotMatch(r.calls, /up --no-start|docker stop|rm -f|network rm/, "nothing created, stopped or removed");
+    assert.equal(r.network, s.netExisted || s.existed ? "n-old" : null);
+    if (s.existed) assert.ok(r.container === "c-old" && r.running, "the other container is left running");
+  }
+  // Compose replaced the old container with a new one, which then failed a check: the new one is removed by its ID,
+  // the network that was there before is kept.
+  const recreated = runInstall([], { existed: true, envFile: true, volumes: "n8n_n8n-data", recreate: true, bindings: "5678/tcp=0.0.0.0:5678 " });
+  assert.notEqual(recreated.status, 0);
+  assert.match(recreated.calls, /^docker rm -f c-new$/m);
+  assert.ok(recreated.container === null && recreated.network === "n-old");
+  assert.doesNotMatch(recreated.calls, /network rm|compose .* down/);
+  assert.doesNotMatch(script, /compose\[@\]\}" down|compose .* down/, "no project-wide down anywhere");
+});
+
+test("install script (pattern review): compose.yml is checked as Docker Compose reads it before anything is created", bashOpts, () => {
+  const ok = runInstall([], { setup: "true" });
+  assert.equal(ok.status, 0, ok.out);
+  assert.match(ok.out, /compose\.yml: checked as Docker Compose reads it/);
+  const lines = ok.calls.split("\n");
+  const checked = lines.findIndex((l) => / config --format json$/.test(l));
+  assert.ok(checked >= 0 && checked < lines.findIndex((l) => / up --no-start$/.test(l)), "checked before creating");
+  keyHidden(ok);
+  const cases = [
+    [{ configInvalid: true }, /Docker Compose cannot read compose\.yml with the key file/],
+    [{ renderPatch: 's.user = "1000:1000"' }, /does not run as n8n's own user 10050:10050/],
+    [{ renderPatch: 's.ports[0].host_ip = "0.0.0.0"' }, /does not publish exactly 127\.0\.0\.1:5678/],
+    [{ renderPatch: 's.ports.push({ host_ip: "127.0.0.1", target: 22, published: "2222", protocol: "tcp" })' }, /does not publish exactly 127\.0\.0\.1:5678/],
+    [{ renderPatch: 's.network_mode = "host"' }, /it sets network_mode/],
+    [{ renderPatch: 's.privileged = true' }, /it is privileged/],
+    [{ renderPatch: 's.cap_add = ["SYS_ADMIN"]' }, /it sets cap_add/],
+    [{ renderPatch: 's.volumes.push({ type: "bind", source: "/var/run/docker.sock", target: "/var/run/docker.sock" })' }, /its only mount is not the data volume/],
+    [{ renderPatch: 's.tmpfs = []' }, /in-memory folders are not \.cache and \.n8n-files/],
+    [{ renderPatch: 's.environment.NODES_EXCLUDE = "[]"' }, /NODES_EXCLUDE does not leave out/],
+    [{ renderPatch: 's.environment.N8N_DIAGNOSTICS_ENABLED = "true"' }, /the setting N8N_DIAGNOSTICS_ENABLED is not the reviewed value/],
+    [{ renderPatch: 'delete s.environment.N8N_ENCRYPTION_KEY' }, /gives n8n no encryption key/],
+    [{ renderPatch: 's.image = "n8nio/n8n:latest"' }, /the image is not the pinned one/],
+  ];
+  for (const [c, message] of cases) {
+    const r = runInstall([], c);
+    assert.notEqual(r.status, 0, JSON.stringify(c));
+    assert.match(r.out, message, JSON.stringify(c));
+    assert.match(r.out, /Nothing was created or started/, JSON.stringify(c));
+    assert.doesNotMatch(r.calls, /up --no-start|up -d|docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN/);
+    assert.ok(r.container === null && r.network === null, "nothing created");
+    keyHidden(r, JSON.stringify(c));
+  }
+});
+
+test("install script (pattern review): a probe that fails is reported, never read as an empty answer", bashOpts, () => {
+  for (const [s, message] of [
+    [{ getentFail: true }, /could not read this machine's accounts \(getent passwd failed\)/],
+    [{ ssFails: true }, /could not list the ports in use \(ss failed\)/],
+    [{ psFail: true }, /Docker did not answer \(docker ps failed\)/],
+  ]) {
+    const r = runInstall([], s);
+    assert.notEqual(r.status, 0, JSON.stringify(s));
+    assert.match(r.out, message, JSON.stringify(s));
+    assert.ok(!started(r) && r.container === null, "nothing started on a guess");
+  }
+  // Every inspection of the running container stops with a reason if Docker does not answer.
+  assert.match(script, /\ndescribe\(\) \{ docker inspect "\$name" --format "\$1" \|\| fail /);
+  const unchecked = script.split("\n").filter((l) => /^\s*[a-z_]+="\$\((docker|ss|getent) /.test(l) && !/\|\| /.test(l) && !/\\$/.test(l));
+  assert.deepEqual(unchecked, [], "every probe assignment handles its own failure");
+});
+
+test("install script (pattern review): run through /bin/bash, never through sh or a bash found on PATH", () => {
+  assert.equal(script.split("\n")[0], "#!/bin/bash");
+  const runs = [...readme.matchAll(/`(sudo [^`]*install\.sh[^`]*)`/g)].map((m) => m[1]);
+  assert.ok(runs.length >= 8, `found ${runs.length} commands`);
+  for (const c of runs) assert.match(c, /^sudo (\S+=\S+ )*\/bin\/bash deploy\/homelab\/n8n\/install\.sh( |$)/, c);
+  for (const l of script.split("\n").filter((x) => /sudo .*install\.sh|sudo .*\$0/.test(x))) assert.match(l, /\/bin\/bash (deploy\/homelab\/n8n\/install\.sh|\$0)/, l.trim());
 });

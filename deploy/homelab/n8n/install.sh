@@ -1,15 +1,15 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Installs n8n on the Lenovo from compose.yml beside this script, then proves it is up, pinned and private.
 # Run it yourself from the repository folder, connected with:  ssh -L 5678:127.0.0.1:5678 <lenovo>
 #
-#   sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net deploy/homelab/n8n/install.sh
+#   sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net /bin/bash deploy/homelab/n8n/install.sh
 #                      install (or re-check) and verify; nothing is published. The tailnet name is remembered, so later
 #                      runs need no HOMELAB_N8N_TAILNET_HOST unless you want to change it.
 #   then open http://localhost:5678 on the desktop (through that SSH session, in Chrome, Edge or Firefox) and create
 #   n8n's owner account straight away
-#   sudo deploy/homelab/n8n/install.sh --serve   publish to your tailnet only, at https://<lenovo>:5443, refused until
+#   sudo /bin/bash deploy/homelab/n8n/install.sh --serve   publish to your tailnet only, at https://<lenovo>:5443, refused until
 #                                                the owner account exists
-#   sudo deploy/homelab/n8n/install.sh --stop    stop it; the container and its data are kept
+#   sudo /bin/bash deploy/homelab/n8n/install.sh --stop    stop it; the container and its data are kept
 #
 # The encryption key: a first install generates it from the kernel's random source and writes it, with the tailnet
 # address, to /etc/homelab-n8n/n8n.env (folder 0700, file 0600, root only). It is never printed, never passed to a
@@ -24,8 +24,12 @@
 # Data volume: n8n_n8n-data, or the one recorded in /etc/homelab-n8n/data-volume. After a restore (README.md,
 # "Restore"), run once with HOMELAB_N8N_DATA_VOLUME=<restored volume> to move onto it; the old one is kept.
 #
-# Safe to run again. It never opens a router port, uses Funnel, touches DNS or the firewall, mounts the Docker socket,
-# resets Tailscale Serve, or touches any container, network or volume it did not create.
+# Safe to run again, and never twice at once (a lock in /run/lock). It never opens a router port, uses Funnel, touches
+# DNS or the firewall, mounts the Docker socket, or resets Tailscale Serve. It changes only its own Serve entry (one
+# handler at <lenovo>:5443) and refuses a port that holds anything else. When a run fails it removes only what that run
+# created (by Docker ID, after checking n8n's Compose labels), stops but keeps a container that was there before, and
+# never removes the data volume or the key file. compose.yml, as Docker Compose reads it with the key file, is checked
+# against the reviewed settings before anything is created or started.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 name=n8n-n8n-1
@@ -36,6 +40,183 @@ serve_port=5443 # Mission Control has Serve's default HTTPS port (443), Uptime K
 say() { printf '%s\n' "$*"; }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
+# Reads `tailscale serve status --json` (python3, as Ubuntu ships it; there is no jq on the Lenovo). Given the setup
+# before (SERVE_BEFORE) and, after a change, the setup after (SERVE_AFTER), it answers in one word whether n8n's one
+# handler, at <host>:<port> path / to <target>, is all that is on the port, whether Funnel is on, and whether anything
+# else changed.
+serve_py="$(cat <<'PY'
+import copy, json, os, sys
+
+mode, host, port, target = sys.argv[1:5]
+ours = host + ":" + port
+
+
+def load(name):
+    text = os.environ.get(name, "").strip()
+    return json.loads(text) if text else {}
+
+
+def walk(d):
+    if isinstance(d, dict):
+        for k, v in d.items():
+            yield k, v
+            yield from walk(v)
+    elif isinstance(d, list):
+        for v in d:
+            yield from walk(v)
+
+
+def funnel(d, only=None):
+    for k, v in walk(d):
+        if k == "AllowFunnel" and isinstance(v, dict):
+            for a, on in v.items():
+                if on is True and (only is None or a == only):
+                    return True
+    return False
+
+
+def uses_port(d):
+    for k, v in walk(d):
+        if k == "TCP" and isinstance(v, dict) and port in v:
+            return True
+        if isinstance(k, str) and k.endswith(":" + port):
+            return True
+    return False
+
+
+def exact(d):
+    return (d.get("TCP") or {}).get(port) == {"HTTPS": True} and (d.get("Web") or {}).get(ours) == {
+        "Handlers": {"/": {"Proxy": target}}
+    }
+
+
+def without_ours(d):
+    d = copy.deepcopy(d)
+    for key, sub in (("TCP", port), ("Web", ours), ("AllowFunnel", ours)):
+        if isinstance(d.get(key), dict):
+            d[key].pop(sub, None)
+            if not d[key]:
+                del d[key]
+    return d
+
+
+try:
+    before = load("SERVE_BEFORE")
+    after = load("SERVE_AFTER") if mode != "before" else None
+except ValueError:
+    print("unreadable")
+    sys.exit(0)
+
+if mode == "before":
+    if exact(before) and not uses_port(without_ours(before)):
+        state = "ours"
+    elif uses_port(before):
+        state = "occupied"
+    else:
+        state = "free"
+    if funnel(before, ours):
+        state = "funnel-ours" if state == "ours" else "funnel-occupied"
+    elif funnel(before):
+        state = "funnel-elsewhere-" + state
+    print(state)
+elif mode == "after":
+    # Publishing must add exactly n8n's one handler, at this machine's name and port, and change nothing else.
+    if funnel(after, ours):
+        print("funnel-ours")
+    elif funnel(after):
+        print("funnel")
+    elif not exact(after) or uses_port(without_ours(after)):
+        print("not-ours")
+    elif without_ours(after) != without_ours(before):
+        print("changed")
+    else:
+        print("ok")
+elif mode == "withdrawn":
+    # After taking n8n's handler away: nothing on the port, and everything else exactly as before.
+    if uses_port(after):
+        print("still-there")
+    elif without_ours(after) != without_ours(before):
+        print("changed")
+    else:
+        print("ok")
+else:
+    print("unreadable")
+PY
+)"
+# Checks compose.yml as Docker Compose reads it (with the key file) against the reviewed settings, before anything is
+# created. The rendered file holds the key: it is read from stdin and never printed; only a reason is.
+config_py="$(cat <<'PY'
+import json, sys
+
+image, uid, volume = sys.argv[1:4]
+try:
+    c = json.load(sys.stdin)
+except ValueError:
+    print("Docker Compose's view of compose.yml could not be read")
+    sys.exit(0)
+
+
+def check():
+    services = c.get("services") or {}
+    if list(services) != ["n8n"]:
+        return "it must define the one service n8n"
+    s = services["n8n"]
+    if s.get("image") != image:
+        return "the image is not the pinned one"
+    if s.get("user") != uid + ":" + uid:
+        return "it does not run as n8n's own user " + uid + ":" + uid
+    for k in ("network_mode", "pid", "ipc", "userns_mode", "cap_add", "devices", "device_cgroup_rules", "extra_hosts"):
+        if s.get(k):
+            return "it sets " + k
+    if s.get("privileged"):
+        return "it is privileged"
+    if s.get("cap_drop") != ["ALL"]:
+        return "not every capability is dropped"
+    if "no-new-privileges:true" not in (s.get("security_opt") or []):
+        return "no-new-privileges is not set"
+    if list(s.get("networks") or {}) != ["n8n"] or (c.get("networks") or {}).get("n8n", {}).get("name") != "n8n_n8n":
+        return "it is not on its own network n8n_n8n alone"
+    ports = s.get("ports") or []
+    if len(ports) != 1 or ports[0].get("host_ip") != "127.0.0.1" or str(ports[0].get("published")) != "5678" \
+            or ports[0].get("target") != 5678 or ports[0].get("protocol", "tcp") != "tcp":
+        return "it does not publish exactly 127.0.0.1:5678"
+    vols = [(v.get("type"), v.get("source"), v.get("target")) for v in s.get("volumes") or []]
+    if vols != [("volume", "data", "/home/node/.n8n")] or (c.get("volumes") or {}).get("data", {}).get("name") != volume:
+        return "its only mount is not the data volume " + volume
+    o = "rw,noexec,nosuid,nodev,uid=" + uid + ",gid=" + uid + ",mode=0700"
+    if s.get("tmpfs") != ["/home/node/.cache:" + o + ",size=128m", "/home/node/.n8n-files:" + o + ",size=64m"]:
+        return "its in-memory folders are not .cache and .n8n-files as reviewed"
+    if s.get("restart") != "unless-stopped":
+        return "its restart policy is not unless-stopped"
+    env = s.get("environment") or {}
+    key = env.get("N8N_ENCRYPTION_KEY") or ""
+    if len(key) < 24:
+        return "the key file gives n8n no encryption key"
+    want = {
+        "N8N_DIAGNOSTICS_ENABLED": "false", "N8N_PERSONALIZATION_ENABLED": "false",
+        "N8N_VERSION_NOTIFICATIONS_ENABLED": "false", "N8N_VERSION_NOTIFICATIONS_WHATS_NEW_ENABLED": "false",
+        "N8N_DYNAMIC_BANNERS_ENABLED": "false", "N8N_HIRING_BANNER_ENABLED": "false", "N8N_TEMPLATES_ENABLED": "false",
+        "N8N_COMMUNITY_PACKAGES_ENABLED": "false", "N8N_SECURE_COOKIE": "true",
+        "N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS": "true", "N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES": "true",
+        "N8N_RESTRICT_FILE_ACCESS_TO": "/home/node/.n8n-files", "N8N_USER_FOLDER": "/home/node",
+        "N8N_LISTEN_ADDRESS": "0.0.0.0", "N8N_PORT": "5678", "DB_TYPE": "sqlite",
+    }
+    for k, v in want.items():
+        if env.get(k) != v:
+            return "the setting " + k + " is not the reviewed value"
+    try:
+        excluded = json.loads(env.get("NODES_EXCLUDE") or "")
+    except ValueError:
+        excluded = None
+    if excluded != ["n8n-nodes-base.executeCommand", "n8n-nodes-base.localFileTrigger"]:
+        return "NODES_EXCLUDE does not leave out Execute Command and Local File Trigger"
+    return "ok"
+
+
+print(check())
+PY
+)"
+
 [ "$#" -le 2 ] || fail "too many options (use --serve, --serve --owner-account-exists, or --stop)"
 mode="${1:-}"
 override="${2:-}"
@@ -44,22 +225,43 @@ case "$override" in ""|--owner-account-exists) ;; *) fail "unknown option: $over
 [ -z "$override" ] || [ "$mode" = "--serve" ] || fail "--owner-account-exists only goes with --serve."
 # Everything below runs as root, and only below this line does the script read or write its root-only files.
 [ "$(id -u)" -eq 0 ] || fail "run it with sudo (Docker needs it on this machine, and the key file is root's alone)."
-for tool in docker ss curl stat od getent; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
+for tool in docker ss curl stat od getent python3 flock; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not installed."
+# One run at a time: two runs could each take the other's container or Serve entry for their own.
+lock_file="${HOMELAB_N8N_LOCK_FILE:-/run/lock/homelab-n8n.lock}" # changed only by the tests
+exec 9>"$lock_file" || fail "could not open the lock file $lock_file; nothing was changed."
+flock -n 9 || fail "another run of install.sh is still going; wait for it to finish. Nothing was changed."
 
 valid_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
 # Does n8n's container exist? If Docker cannot answer, stop: guessing "no" would treat an existing install as new.
-ids="$(docker ps -a -q --filter "name=^${name}\$")" || fail "Docker did not answer (docker ps failed); nothing was changed."
+# A container or network with n8n's name is acted on only if Docker Compose made it for this compose.yml (its project
+# and service labels), and only by the ID it had when this run began.
+ids="$(docker ps -a -q --no-trunc --filter "name=^${name}\$")" || fail "Docker did not answer (docker ps failed); nothing was changed."
 existed=0
-[ -z "$ids" ] || existed=1
-data_volume() { docker inspect "$name" --format '{{range .Mounts}}{{if eq .Destination "/home/node/.n8n"}}{{.Name}}{{end}}{{end}}'; }
+old_id=""
+if [ -n "$ids" ]; then
+  existed=1
+  old_id="$(docker inspect "$name" --format '{{.Id}}')" || fail "Docker could not describe $name; nothing was changed."
+  labels="$(docker inspect "$old_id" --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}')" \
+    || fail "Docker could not describe $name; nothing was changed."
+  [ "$labels" = "n8n/n8n" ] || fail "a container named $name exists but was not made from this compose.yml (Compose labels: $labels); nothing was changed."
+fi
+net_old_id="$(docker network ls -q --no-trunc --filter "name=^${network}\$")" || fail "Docker did not answer (docker network ls failed); nothing was changed."
+if [ -n "$net_old_id" ]; then
+  net_project="$(docker network inspect "$net_old_id" --format '{{index .Labels "com.docker.compose.project"}}')" \
+    || fail "Docker could not describe network $network; nothing was changed."
+  [ "$net_project" = n8n ] || fail "a network named $network exists but is not this install's (Compose project: $net_project); nothing was changed."
+fi
+data_volume() { docker inspect "$1" --format '{{range .Mounts}}{{if eq .Destination "/home/node/.n8n"}}{{.Name}}{{end}}{{end}}'; }
 in_use=""
-[ "$existed" -eq 0 ] || in_use="$(data_volume)"
+[ "$existed" -eq 0 ] || in_use="$(data_volume "$old_id")" || fail "Docker could not describe $name; nothing was changed."
 
 # --stop needs nothing but the container: no record or key file can stand in its way.
 if [ "$mode" = "--stop" ]; then
   if [ "$existed" -eq 0 ]; then say "n8n is not installed here; nothing to stop."; exit 0; fi
-  docker stop "$name" >/dev/null
+  docker stop "$old_id" >/dev/null || fail "docker stop failed for n8n's container; check: sudo docker ps -a"
+  running="$(docker inspect "$old_id" --format '{{.State.Running}}')" || fail "Docker could not say whether n8n stopped; check: sudo docker ps -a"
+  [ "$running" = false ] || fail "n8n's container is still running after docker stop; check: sudo docker ps -a"
   say "n8n stopped. The container and its data volume (${in_use:-unknown}) are kept; nothing was deleted."
   [ -z "$in_use" ] || say "To back it up now: sudo MC_DATA_VOLUME=$in_use deploy/volume-backup.sh /var/backups/homelab-n8n"
   say "Back up the key file as well (README.md, \"Back up\"): the data cannot be read without it."
@@ -95,10 +297,12 @@ if [ -f "$state_dir/uid" ]; then recorded_uid="$(tr -d '[:space:]' < "$state_dir
 run_uid="${HOMELAB_N8N_UID:-${recorded_uid:-10050}}"
 [[ $run_uid =~ ^[1-9][0-9]{4}$ ]] && [ "$run_uid" -le 59999 ] \
   || fail "n8n's user id must be a number from 10000 to 59999 (got: '$run_uid'); nothing was changed."
-taken="$(getent passwd "$run_uid" || true)"
-[ -z "$taken" ] || fail "user id $run_uid is the account '${taken%%:*}' on this machine, which could then read n8n's key and data. Choose an unused id: sudo HOMELAB_N8N_UID=<unused number from 10000 to 59999> $0. Nothing was changed."
-taken="$(getent group "$run_uid" || true)"
-[ -z "$taken" ] || fail "group id $run_uid is the group '${taken%%:*}' on this machine, whose members could then read n8n's data. Choose an unused id: sudo HOMELAB_N8N_UID=<unused number from 10000 to 59999> $0. Nothing was changed."
+# getent: 0 found, 2 not found; anything else means the account list could not be read, which is not "free".
+lookup() { local out rc=0; out="$(getent "$1" "$2")" || rc=$?; case "$rc" in 0) printf '%s' "$out" ;; 2) ;; *) return 1 ;; esac; }
+taken="$(lookup passwd "$run_uid")" || fail "could not read this machine's accounts (getent passwd failed); nothing was changed."
+[ -z "$taken" ] || fail "user id $run_uid is the account '${taken%%:*}' on this machine, which could then read n8n's key and data. Choose an unused id: sudo HOMELAB_N8N_UID=<unused number from 10000 to 59999> /bin/bash $0. Nothing was changed."
+taken="$(lookup group "$run_uid")" || fail "could not read this machine's groups (getent group failed); nothing was changed."
+[ -z "$taken" ] || fail "group id $run_uid is the group '${taken%%:*}' on this machine, whose members could then read n8n's data. Choose an unused id: sudo HOMELAB_N8N_UID=<unused number from 10000 to 59999> /bin/bash $0. Nothing was changed."
 [ -z "$recorded_uid" ] || [ "$recorded_uid" = "$run_uid" ] || say "Changing n8n's user id from $recorded_uid to $run_uid; its data volume is handed over before it starts."
 export HOMELAB_N8N_UID="$run_uid" # compose.yml runs n8n as this user and group
 
@@ -132,7 +336,7 @@ else
   fi
 fi
 new_host="${HOMELAB_N8N_TAILNET_HOST:-$host}"
-[ -n "$new_host" ] || fail "say the Lenovo's tailnet name, for example: sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net $0 (the host in Mission Control's address, which 'tailscale serve status' shows, ending in .ts.net). Nothing was changed."
+[ -n "$new_host" ] || fail "say the Lenovo's tailnet name, for example: sudo HOMELAB_N8N_TAILNET_HOST=<lenovo>.<tailnet>.ts.net /bin/bash $0 (the host in Mission Control's address, which 'tailscale serve status' shows, ending in .ts.net). Nothing was changed."
 [[ $new_host =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$ ]] \
   || fail "'$new_host' is not a tailnet name (lower case, ending in .ts.net); n8n is only ever addressed on the tailnet. Nothing was changed."
 [ -z "$host" ] || [ "$host" = "$new_host" ] || say "Changing n8n's tailnet address from $host to $new_host (the key is kept)."
@@ -148,7 +352,8 @@ if [ -n "${HOMELAB_N8N_DATA_VOLUME:-}" ] && [ "$HOMELAB_N8N_DATA_VOLUME" != "$cu
   volume="$HOMELAB_N8N_DATA_VOLUME"
   valid_volume "$volume" || fail "invalid volume name: $volume"
   docker volume inspect "$volume" >/dev/null 2>&1 || fail "volume $volume does not exist; nothing was changed."
-  project="$(docker volume inspect "$volume" --format '{{index .Labels "com.docker.compose.project"}}')"
+  project="$(docker volume inspect "$volume" --format '{{index .Labels "com.docker.compose.project"}}')" \
+    || fail "Docker could not describe volume $volume; nothing was changed."
   case "$project" in ""|n8n|"<no value>") ;; *) fail "volume $volume belongs to $project, not n8n; nothing was changed." ;; esac
   users="$(docker ps -a --filter "volume=$volume" --format '{{.Names}}' | grep -vx "$name" || true)"
   [ -z "$users" ] || fail "volume $volume is used by another container ($users); nothing was changed."
@@ -167,7 +372,7 @@ fi
 # compose.yml names the volume and the key file from these.
 export HOMELAB_N8N_DATA_VOLUME="$volume" HOMELAB_N8N_ENV_FILE="$env_file"
 
-listening="$(ss -ltnH "sport = :$port")"
+listening="$(ss -ltnH "sport = :$port")" || fail "could not list the ports in use (ss failed); nothing was changed."
 if [ "$existed" -eq 0 ] && [ -n "$listening" ]; then
   fail "something else already listens on port $port; nothing was changed."
 fi
@@ -210,38 +415,69 @@ fi
 key="" # not needed again in this script
 
 compose=(docker compose -f "$here/compose.yml")
-# If anything below fails on a first install, remove only what this run created (the container and its network).
-# The data volume and the key file are always kept together: n8n may already have written data with that key. A
-# container that already existed is left as it was, unless it is exposed beyond loopback or unsafe (see below).
-cleanup() {
-  status=$?
-  if [ "$status" -ne 0 ] && [ "$existed" -eq 0 ]; then
-    "${compose[@]}" down >/dev/null 2>&1 || true
-    left="$(docker ps -a -q --filter "name=^${name}\$" 2>/dev/null || echo unknown)"
-    if [ -z "$left" ]; then
-      say "Removed n8n's container and network; the data volume and the key file are kept."
+# compose.yml as Docker Compose reads it, with this key file, volume and user id: checked before anything is created.
+"${compose[@]}" config --quiet >/dev/null 2>&1 \
+  || fail "Docker Compose cannot read compose.yml with the key file (see why with: sudo docker compose -f $here/compose.yml config --quiet). Nothing was created or started."
+verdict="$("${compose[@]}" config --format json 2>/dev/null | python3 -c "$config_py" "$image" "$run_uid" "$volume")" \
+  || fail "could not check compose.yml as Docker Compose reads it; nothing was created or started."
+[ "$verdict" = ok ] || fail "compose.yml is not as reviewed: $verdict. Nothing was created or started."
+say "compose.yml: checked as Docker Compose reads it (user, port, network, privileges, mounts, settings)."
+# If anything below fails: on a first install, or when the container is exposed or unsafe, undo this run. Only what
+# this run created is removed, by the Docker ID it has now: the container if its ID is not the one it had when the run
+# began, the network if there was none then (and only with n8n's Compose label). A container that was there before is
+# stopped and kept, with its network. The data volume and the key file are never removed: n8n may already have written
+# data with that key. Without a reason to take it down, an install that existed before is left as it was.
+take_down=0
+undo_run() {
+  local now_id now_net running project
+  if ! now_id="$(docker ps -a -q --no-trunc --filter "name=^${name}\$")"; then
+    say "WARNING: Docker did not answer, so n8n's container could not be checked. Look now: sudo docker ps -a"
+  elif [ -n "$now_id" ] && [ "$now_id" != "$old_id" ]; then
+    if docker rm -f "$now_id" >/dev/null 2>&1 && [ -z "$(docker ps -a -q --no-trunc --filter "id=$now_id" 2>/dev/null || echo unknown)" ]; then
+      say "Removed the n8n container this run created."
     else
-      docker stop "$name" >/dev/null 2>&1 || true
-      running="$(docker ps -q --filter "name=^${name}\$" 2>/dev/null || echo unknown)"
-      if [ -z "$running" ]; then
-        say "Could not remove n8n's container, so it was stopped instead; the volume and key file are kept. See: sudo docker ps -a"
+      say "WARNING: could not remove the n8n container this run created. Stop it now by hand: sudo docker stop $name"
+    fi
+  elif [ -n "$now_id" ]; then
+    docker stop "$now_id" >/dev/null 2>&1 || true
+    running="$(docker inspect "$now_id" --format '{{.State.Running}}' 2>/dev/null || echo unknown)"
+    if [ "$running" = false ]; then
+      say "Stopped n8n's container. It was there before this run, so it is kept (stopped), with its network."
+    else
+      say "WARNING: could not stop n8n's container. Stop it now by hand: sudo docker stop $name"
+    fi
+  fi
+  if [ -z "$net_old_id" ]; then
+    now_net="$(docker network ls -q --no-trunc --filter "name=^${network}\$" 2>/dev/null || true)"
+    if [ -n "$now_net" ]; then
+      project="$(docker network inspect "$now_net" --format '{{index .Labels "com.docker.compose.project"}}' 2>/dev/null || true)"
+      if [ "$project" = n8n ] && docker network rm "$now_net" >/dev/null 2>&1; then
+        say "Removed the network this run created ($network)."
       else
-        say "WARNING: could not stop n8n's container. Stop it now by hand: sudo docker stop $name"
+        say "Could not remove network $network, which this run created; see: sudo docker network ls"
       fi
     fi
   fi
+  say "The data volume and the key file are kept."
+}
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [ "$status" -ne 0 ] && { [ "$existed" -eq 0 ] || [ "$take_down" -eq 1 ]; }; then undo_run; fi
   exit "$status"
 }
 trap cleanup EXIT
 
 # Private: Docker may publish only 127.0.0.1:5678. Checked as soon as the container exists, before anything waits on it.
 # If not, it is taken down even if it existed before: it must never stay exposed.
-exposed() { existed=0; fail "$1; taking n8n down so nothing stays exposed (the data volume and key file are kept)."; }
+exposed() { take_down=1; fail "$1; taking n8n down so nothing stays exposed (the data volume and key file are kept)."; }
 # The same for privileges and mounts: a re-run may just have recreated the container from a changed file, and it must
 # never be left running privileged, as root, or with the Docker socket (restart: unless-stopped).
-unsafe() { existed=0; fail "$1; taking n8n down so it does not keep running like that (the data volume and key file are kept)."; }
+unsafe() { take_down=1; fail "$1; taking n8n down so it does not keep running like that (the data volume and key file are kept)."; }
+# Every probe's own failure stops the run with a reason (Docker not answering is never read as an empty answer).
+describe() { docker inspect "$name" --format "$1" || fail "Docker could not describe n8n's container."; }
 check_bindings() {
-  bindings="$(docker inspect "$name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
+  bindings="$(describe '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
   if [ -z "$bindings" ]; then
     # A container that has stopped, or is restarting after a crash, has no bindings at all: that is n8n failing to
     # start, not an exposure. Say so.
@@ -287,18 +523,20 @@ else "${compose[@]}" logs --tail 40; fail "it did not answer (last HTTP status $
 
 # Private again, now it runs: the binding, every listener on the port (IPv4 and IPv6) loopback, and its own network alone.
 check_bindings
-listeners="$(ss -ltnH "sport = :$port" | awk '{print $4}')"
+listeners="$(ss -ltnH "sport = :$port")" || fail "could not list the ports in use (ss failed)."
+listeners="$(awk '{print $4}' <<<"$listeners")"
 if [ -n "$listeners" ]; then
   say "Listening on: $(tr '\n' ' ' <<<"$listeners")"
   if grep -vqE "^(127\.0\.0\.1|\[::1\]):$port\$" <<<"$listeners"; then exposed "it listened beyond loopback"; fi
 else
   say "Listening on: no proxy process (Docker's userland proxy is off); Docker's binding is 127.0.0.1:$port only."
 fi
-nets="$(docker inspect "$name" --format '{{.HostConfig.NetworkMode}}|{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}')"
+nets="$(describe '{{.HostConfig.NetworkMode}}|{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}')"
 [ "$nets" = "$network|$network " ] || exposed "it is not on its own network $network alone ($nets)"
-members="$(docker ps -a --filter "network=$network" --format '{{.Names}}' | sort | tr '\n' ' ' | sed 's/ $//')"
+members="$(docker ps -a --filter "network=$network" --format '{{.Names}}')" || fail "Docker did not answer (docker ps failed)."
+members="$(sort <<<"$members" | tr '\n' ' ' | sed 's/ $//')"
 [ "$members" = "$name" ] || exposed "network $network is shared with other containers ($members); it must be n8n's alone"
-posture="$(docker inspect "$name" --format 'privileged={{.HostConfig.Privileged}} drop={{join .HostConfig.CapDrop ","}} add={{join .HostConfig.CapAdd ","}} opts={{join .HostConfig.SecurityOpt ","}}')"
+posture="$(describe 'privileged={{.HostConfig.Privileged}} drop={{join .HostConfig.CapDrop ","}} add={{join .HostConfig.CapAdd ","}} opts={{join .HostConfig.SecurityOpt ","}}')"
 case " $posture " in *" privileged=false "*) ;; *) unsafe "it runs privileged; it must not ($posture)" ;; esac
 case " $posture " in *" drop=ALL "*) ;; *) unsafe "not every capability is dropped ($posture)" ;; esac
 case " $posture " in *" add= "*) ;; *) unsafe "it has capabilities added; it must have none ($posture)" ;; esac
@@ -308,23 +546,23 @@ for o in "${security_opts[@]}"; do
   case "$o" in no-new-privileges|no-new-privileges:true|no-new-privileges=true) nnp=1 ;; esac
 done
 [ "$nnp" -eq 1 ] || unsafe "no-new-privileges is not set ($posture)"
-devices="$(docker inspect "$name" --format '{{range .HostConfig.Devices}}{{.PathOnHost}}:{{.PathInContainer}} {{end}}')"
+devices="$(describe '{{range .HostConfig.Devices}}{{.PathOnHost}}:{{.PathInContainer}} {{end}}')"
 [ -z "${devices// /}" ] || unsafe "it has devices '${devices}'; it must have none"
 say "Private: Docker publishes 127.0.0.1:$port only, IPv4 and IPv6 listeners checked; own network $network, shared with nothing."
 say "Least privilege: not privileged, every capability dropped, none added, no-new-privileges, no devices."
 
 # Mounts: exactly its data volume. Nothing from the host, so no Docker socket under any path.
-mount_set="$(docker inspect "$name" --format '{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}')"
+mount_set="$(describe '{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}')"
 [ "$mount_set" = "volume:/home/node/.n8n " ] \
   || unsafe "it has mounts other than its data volume ($mount_set); nothing else may be mounted"
-mounts="$(docker inspect "$name" --format '{{range .Mounts}}{{.Source}} {{end}}')"
+mounts="$(describe '{{range .Mounts}}{{.Source}} {{end}}')"
 [[ $mounts != *docker.sock* ]] || unsafe "the Docker socket is mounted; it must not be"
 # Its two in-memory folders (compose.yml, "tmpfs"): exactly these, as configured, and, inside the running container,
 # really tmpfs and owned by n8n's user alone. Without .cache n8n cannot start; .n8n-files is the only folder its file
 # nodes may use.
 tmpfs_opts() { printf 'rw,noexec,nosuid,nodev,uid=%s,gid=%s,mode=0700,size=%s' "$run_uid" "$run_uid" "$1"; }
 want_tmpfs="/home/node/.cache=$(tmpfs_opts 128m) /home/node/.n8n-files=$(tmpfs_opts 64m) "
-tmpfs_set="$(docker inspect "$name" --format '{{range $p, $o := .HostConfig.Tmpfs}}{{$p}}={{$o}} {{end}}')"
+tmpfs_set="$(describe '{{range $p, $o := .HostConfig.Tmpfs}}{{$p}}={{$o}} {{end}}')"
 [ "$tmpfs_set" = "$want_tmpfs" ] || unsafe "its in-memory folders are not the ones in compose.yml ($tmpfs_set)"
 tmpfs_in="$(docker exec "$name" node -e 'const f=require("fs"),m=f.readFileSync("/proc/self/mounts","utf8").split(/\n/).map(l=>l.split(" "));process.stdout.write(["/home/node/.cache","/home/node/.n8n-files"].map(p=>{const e=m.filter(x=>x[1]===p).pop(),s=f.statSync(p);return p+"="+(e?e[2]:"none")+":"+s.uid+":"+s.gid+":"+(s.mode&0o777).toString(8)}).join(" "))' || true)"
 [ "$tmpfs_in" = "/home/node/.cache=tmpfs:$run_uid:$run_uid:700 /home/node/.n8n-files=tmpfs:$run_uid:$run_uid:700" ] \
@@ -333,22 +571,22 @@ tmpfs_in="$(docker exec "$name" node -e 'const f=require("fs"),m=f.readFileSync(
 files_in="$(docker exec "$name" node -e 'const e=process.env;let x;try{x=JSON.parse(e.NODES_EXCLUDE)}catch{x="unreadable"}process.stdout.write(JSON.stringify([x,e.N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES,e.N8N_RESTRICT_FILE_ACCESS_TO]))' || true)"
 [ "$files_in" = '[["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger"],"true","/home/node/.n8n-files"]' ] \
   || unsafe "its file access settings are not the ones in compose.yml (${files_in:-unreadable})"
-ids_in="$(docker exec "$name" node -e 'process.stdout.write(process.getuid()+":"+process.getgid())')"
+ids_in="$(docker exec "$name" node -e 'process.stdout.write(process.getuid()+":"+process.getgid())')" || ids_in=unreadable
 [ "$ids_in" = "$run_uid:$run_uid" ] || unsafe "it runs as $ids_in, not n8n's own user $run_uid:$run_uid"
 
 # Pinned: the running image is the digest in compose.yml.
 pinned="$(grep -oE 'sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1)"
-image_id="$(docker inspect "$name" --format '{{.Image}}')"
-digests="$(docker image inspect "$image_id" --format '{{join .RepoDigests " "}}')"
+image_id="$(describe '{{.Image}}')"
+digests="$(docker image inspect "$image_id" --format '{{join .RepoDigests " "}}')" || fail "Docker could not describe the running image."
 case "$digests" in
   *"$pinned"*) say "Image: the pinned digest ${pinned:0:19}..." ;;
   *) fail "the running image ($digests) is not the pinned digest $pinned." ;;
 esac
 
-policy="$(docker inspect "$name" --format '{{.HostConfig.RestartPolicy.Name}}')"
+policy="$(describe '{{.HostConfig.RestartPolicy.Name}}')"
 [ "$policy" = "unless-stopped" ] || fail "restart policy is '$policy', expected unless-stopped."
 say "Restarts after a reboot: yes (unless-stopped)."
-[ "$(data_volume)" = "$volume" ] || fail "its data is not on volume $volume."
+[ "$(data_volume "$name")" = "$volume" ] || fail "its data is not on volume $volume."
 docker exec "$name" node -e 'const f=require("fs");f.accessSync("/home/node/.n8n",f.constants.W_OK)' \
   || fail "it cannot write to its data volume (/home/node/.n8n)."
 say "Docker socket: not mounted. Host folders: none. User: $ids_in (no account on this machine). Data volume $volume: writable."
@@ -383,12 +621,31 @@ case "$account" in
   *) say "Owner account: could not tell." ;;
 esac
 
-# What a Serve setup publishes, one entry per line: each web address (host:port), each port it listens on, and each
-# path with its target. Every entry there before publishing must be there after.
-serve_entries() {
-  grep -oE '"[^"]+:[0-9]+":\{"Handlers"|"[0-9]+":\{"(HTTPS|HTTP|TCPForward|TerminateTLS)"|"[^"]*":\{"(Proxy|Path|Text)":"[^"]*"' <<<"$1" | sort -u || true
+# Tailscale Serve, read as JSON. n8n's entry is exactly one handler: <tailnet name>:5443, path /, to 127.0.0.1:5678.
+target="http://127.0.0.1:$port"
+serve_check() { SERVE_BEFORE="$1" SERVE_AFTER="$2" python3 -c "$serve_py" "$3" "$new_host" "$serve_port" "$target"; }
+# Takes away n8n's handler and nothing else: only when what is on port 5443 is exactly n8n's handler, and then only
+# that path (never a whole port). Something else on the port is never touched. If Tailscale cannot be read just after
+# this run published n8n ($2 = just-published), the port was free a moment before under this run's lock, so the
+# path-scoped withdrawal is made anyway. Then it checks the port is empty and everything else is exactly as in $1.
+withdraw_ours() {
+  local now verdict
+  if now="$(tailscale serve status --json)"; then
+    verdict="$(serve_check "$now" "" before)" || return 1
+    case "$verdict" in
+      ours|funnel-ours|funnel-elsewhere-ours) tailscale serve --https="$serve_port" --set-path=/ off >/dev/null || return 1 ;;
+      free|funnel-elsewhere-free) ;; # nothing of n8n's there
+      *) return 1 ;;
+    esac
+  else
+    [ "${2:-}" = just-published ] || return 1
+    tailscale serve --https="$serve_port" --set-path=/ off >/dev/null || return 1
+  fi
+  now="$(tailscale serve status --json)" || return 1
+  verdict="$(serve_check "$1" "$now" withdrawn)" || return 1
+  [ "$verdict" = ok ]
 }
-funnel_on() { grep -qE '"AllowFunnel":\{[^}]*true' <<<"$1"; }
+withdraw_cmd="sudo tailscale serve --https=$serve_port --set-path=/ off"
 
 if [ "$mode" = "--serve" ]; then
   command -v tailscale >/dev/null || fail "Tailscale is not installed."
@@ -396,52 +653,51 @@ if [ "$mode" = "--serve" ]; then
   # when n8n itself says its setup screen is still waiting.
   [ "$account" != "needed" ] || fail "create n8n's owner account first (http://localhost:$port through your SSH session), then run --serve again. Not published."
   if [ "$account" = "unknown" ] && [ "$override" != "--owner-account-exists" ]; then
-    fail "could not confirm n8n's owner account exists. If you have created it, run: install.sh --serve --owner-account-exists. Not published."
+    fail "could not confirm n8n's owner account exists. If you have created it, run: sudo /bin/bash deploy/homelab/n8n/install.sh --serve --owner-account-exists. Not published."
   fi
   raw_before="$(tailscale serve status --json)" || fail "could not read Tailscale Serve's setup (is Tailscale running?). Not published."
-  before="$(tr -d '[:space:]' <<<"$raw_before")"
-  ours="\"Proxy\":\"http://127.0.0.1:$port\""
-  on_port="$(grep -oE ":$serve_port\":\{\"Handlers\":\{[^}]*\}" <<<"$before" || true)"
-  # Funnel would make it public: never publish while Funnel is on anywhere on this machine, and withdraw n8n's address
-  # if it is already there.
-  if funnel_on "$before"; then
-    if [[ $on_port == *"$ours"* ]]; then
-      tailscale serve --https=$serve_port off || fail "Tailscale Funnel is on and n8n's address could not be withdrawn. Withdraw it now: sudo tailscale serve --https=$serve_port off"
-    fi
-    fail "Tailscale Funnel is on for this machine, so n8n is not published. Switch Funnel off first."
-  fi
-  # Port 5443 must be free, or already n8n's. Anything else on it is never overwritten.
-  if grep -qE "(:$serve_port\"|\"$serve_port\":)" <<<"$before"; then # a web address or a raw TCP forward
-    if [[ $on_port == *"$ours"* ]]; then
+  state="$(serve_check "$raw_before" "" before)" || fail "could not check Tailscale Serve's setup (python3 failed). Not published."
+  case "$state" in
+    free) ;;
+    ours)
       say "Already published to your tailnet on port $serve_port; nothing changed."
       tailscale serve status
-      exit 0
-    fi
-    fail "port $serve_port on Tailscale Serve is already used by something else; it was not changed. Check 'tailscale serve status'."
-  fi
+      exit 0 ;;
+    funnel-ours)
+      # n8n's own address public: take n8n's handler away (that alone), and say so.
+      withdraw_ours "$raw_before" || fail "Tailscale Funnel is on for n8n's own address and it could not be withdrawn cleanly. Withdraw it now: $withdraw_cmd"
+      fail "Tailscale Funnel was on for n8n's own address, so n8n's address was withdrawn. Switch Funnel off, then run --serve again." ;;
+    funnel-*) fail "Tailscale Funnel is on for this machine, so n8n is not published. Nothing in Tailscale was changed. Switch Funnel off first." ;;
+    occupied) fail "port $serve_port on Tailscale Serve is already used by something else; it was not changed. Check 'tailscale serve status'." ;;
+    *) fail "could not read Tailscale Serve's setup as JSON; nothing in Tailscale was changed. Not published." ;;
+  esac
   # Keep a copy of what was published before, for recovery (README.md, "If a Serve address goes missing").
   saved_dir="${HOMELAB_N8N_SERVE_BACKUP_DIR:-/var/backups/homelab-n8n}" # changed only by the tests
   saved="$saved_dir/tailscale-serve-before-$(date -u +%Y%m%dT%H%M%SZ).json"
-  (umask 077 && mkdir -p "$saved_dir" && printf '%s\n' "$raw_before" > "$saved") # folder 0700, file 0600
+  (umask 077 && mkdir -p "$saved_dir" && printf '%s\n' "$raw_before" > "$saved") || fail "could not save Tailscale Serve's setup to $saved; not published."
   say "Saved the current Tailscale Serve setup to $saved."
-  tailscale serve --bg --https=$serve_port "http://127.0.0.1:$port" \
-    || fail "tailscale serve did not publish n8n. Check 'tailscale serve status' against the copy saved in $saved."
-  # Never leave an address published that could not be checked (for Funnel, or a lost address).
-  after="$(tailscale serve status --json)" || {
-    tailscale serve --https=$serve_port off || fail "could not read Tailscale Serve's setup back after publishing, nor withdraw n8n's address. Withdraw it now: sudo tailscale serve --https=$serve_port off"
-    fail "could not read Tailscale Serve's setup back after publishing, so n8n's address was withdrawn. Check 'tailscale serve status'."
+  # Undo this run's one change: n8n's handler, compared against the setup as Tailscale last showed it (before
+  # publishing, or just after if that could be read), so a change someone else made meanwhile is left as they made it.
+  baseline="$raw_before"
+  rollback() {
+    if withdraw_ours "$baseline" just-published; then
+      fail "$1, so n8n is not published (its handler was withdrawn if it had been added); nothing else was changed. Check 'tailscale serve status'."
+    fi
+    fail "$1, and n8n's address could not be confirmed withdrawn. Check 'tailscale serve status'; if n8n is listed on port $serve_port, withdraw it ($withdraw_cmd), then compare with $saved."
   }
-  after="$(tr -d '[:space:]' <<<"$after")"
-  if funnel_on "$after"; then
-    tailscale serve --https=$serve_port off || fail "Tailscale Funnel is on and n8n's address could not be withdrawn. Withdraw it now: sudo tailscale serve --https=$serve_port off"
-    fail "Tailscale Funnel is on for this machine, so n8n was not published. Switch Funnel off first."
-  fi
-  # Everything published before (Mission Control's, Kuma's and Jellyfin's addresses) must still be there, unchanged.
-  while IFS= read -r entry; do
-    [ -n "$entry" ] || continue
-    [[ $after == *"$entry"* ]] || fail "an existing Tailscale Serve entry ($entry) is missing after publishing n8n. The setup before is saved in $saved; see README.md, \"If a Serve address goes missing\"."
-  done <<<"$(serve_entries "$before")"
-  [[ $after == *":$serve_port\":{\"Handlers\":{\"/\":{$ours"* ]] || fail "n8n's address on port $serve_port is not in Tailscale Serve after publishing; check 'tailscale serve status'."
+  tailscale serve --bg --https="$serve_port" "$target" >/dev/null || rollback "tailscale serve did not publish n8n"
+  # Never leave an address published that could not be checked: n8n's handler alone, at this machine's name and port,
+  # with every earlier address (Mission Control's, Kuma's, Jellyfin's) exactly as before, and Funnel off.
+  raw_after="$(tailscale serve status --json)" || rollback "could not read Tailscale Serve's setup back after publishing"
+  baseline="$raw_after"
+  verdict="$(serve_check "$raw_before" "$raw_after" after)" || rollback "could not check Tailscale Serve's setup after publishing"
+  case "$verdict" in
+    ok) ;;
+    funnel*) rollback "Tailscale Funnel is on for this machine" ;;
+    changed) rollback "another Tailscale Serve entry changed while n8n was published (the setup before is saved in $saved; see README.md, \"If a Serve address goes missing\")" ;;
+    not-ours) fail "n8n's address is not in Tailscale Serve as expected after publishing (at $new_host:$serve_port, path /, to $target); nothing was withdrawn, as what is there is not exactly n8n's. Compare 'tailscale serve status' with $saved." ;;
+    *) rollback "could not read Tailscale Serve's setup after publishing" ;;
+  esac
   say "Published to your tailnet only (existing addresses kept):"
   tailscale serve status
   say "Limit who can reach port $serve_port with your tailnet access rules (grants) to your own devices."
