@@ -453,12 +453,17 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         return runId;
       });
     },
-    /** A failed or timed-out attempt settles its whole reservation (usage is unknown) then retries only within bounds. */
-    fail(id: string, outcome: "failed" | "timed_out", why: string, retry = true) {
+    /**
+     * A failed or timed-out attempt settles its whole reservation (usage is unknown) then retries only within bounds. When
+     * `nothingRan` is set (refused before any tool was launched: a closed gate, a lease that ran out before the start check,
+     * a claim the worker never took up, a job that could not be prepared), nothing was used, so the reservation is released.
+     */
+    fail(id: string, outcome: "failed" | "timed_out", why: string, retry = true, nothingRan = false) {
       tx(() => {
         const t = requireTask(id);
         if (t.state !== "running") fail(409, "not_running");
-        settle(id, "all", `${outcome}: usage unknown, counted as spent`);
+        if (nothingRan) settle(id, {}, `${outcome} before any tool was launched: nothing ran, reservation released`);
+        else settle(id, "all", `${outcome}: usage unknown, counted as spent`);
         if (retry) retryOrFinish(t, outcome, untrustedText(why).slice(0, 160));
         else {
           setState(t, outcome, untrustedText(why).slice(0, 160), { finished: clock() });

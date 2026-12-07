@@ -31,7 +31,7 @@ import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
 import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
-import { createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
+import { chainStepInput, createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
 import { capabilityRegistry } from "../agents/capabilities.ts";
 import { active as activeState } from "../agents/task-state.ts";
 import { estimateReservation, stepRole, type StepRole } from "../agents/reservation.ts";
@@ -114,20 +114,28 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
    * The next task in a review chain: same agent, budget, limits and workspace as the root task, created as the person who
    * started the chain, so an owner-started chain stays owner-started and a scheduled one never becomes so.
    */
-  const spawnStep: Spawn = (chain, next) => {
-    const root = store.task(chain.rootTaskId);
-    if (!root) throw new AgentsError(409, "review_root_missing");
-    const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
+  /**
+   * The parameters and input a later chain step gets from its root task. Shared by `spawnStep` and the approval check,
+   * which rebuilds a step of an approved plan part this way and compares it with the step as stored.
+   */
+  const chainStepTask = (root: TaskRow, next: { input: string; route: { providerId: string }; kind: "review" | "revision" }) => {
     const inherited = executorOf(next.route.providerId) !== null ? root.params : {};
     // A reviewer reads the same worktree but may never change it, whatever the work under review was allowed to do. A
     // research reviewer keeps web access so it can check the sources it is reviewing.
     const reviewProfile = (inherited as { profile?: string }).profile === "research" ? "research" : "read_only";
-    const keepParams = next.kind === "review" && "profile" in inherited ? { ...inherited, profile: reviewProfile } : inherited;
+    const params = next.kind === "review" && "profile" in inherited ? { ...inherited, profile: reviewProfile } : inherited;
     // The reviewer judges the work against what the author was allowed to do, so a refused file write is not a fault.
     const authorProfile = (inherited as { profile?: string }).profile;
     const input = next.kind === "review" && (authorProfile === "research" || authorProfile === "read_only")
       ? `${next.input}\n\nThe author worked under these rules: ${accessNote(authorProfile)}\nDo not count anything those rules did not allow (such as saving a file) as a fault in the work.`
       : next.input;
+    return { params, input };
+  };
+  const spawnStep: Spawn = (chain, next) => {
+    const root = store.task(chain.rootTaskId);
+    if (!root) throw new AgentsError(409, "review_root_missing");
+    const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
+    const { params: keepParams, input } = chainStepTask(root, next);
     // A chain whose first step was sized by the estimator sizes each later step for its own tool and role. A chain the
     // owner gave a fixed budget keeps it for every step.
     const sized = executorOf(next.route.providerId) !== null && store.reservationBasis(root.id) !== null ? sizeStep(next.route.providerId, next.kind === "review" ? "reviewer" : "revision", keepParams, input.length) : null;
@@ -916,20 +924,42 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     return { author, reviewer, revision };
   }
 
-  /** Refuses a step of an approved part if what it would receive, or where it would go, differs from the approval. */
+  /**
+   * Refuses a step of an approved part unless everything it would send matches the approval. The digest is recomputed
+   * from the root task's own prompt (exactly what the author step sends), the reviewer's and reviser's templates built
+   * from the brief the chain holds now (so a note added after approval changes them), each tool and model, the agent,
+   * project, repository, base branch and access. A later step must also be exactly the step the chain would create from
+   * that brief and the recorded work: same route, same parameters, same input.
+   */
   function checkApproval(t: TaskRow, approval: string): void {
+    const refused = (why: string) => new Error(`${why}, so it was not sent`);
     const chain = reviews.forTask(t.id);
-    const root = chain ? store.task(chain.rootTaskId) : t;
+    const record = chain ? reviews.record(chain.id) : null;
+    const root = chain ? store.task(chain.rootTaskId) : null;
     const author = root ? executorOf(root.route.providerId) : null;
     const reviewer = chain?.reviewerRoute ? executorOf(chain.reviewerRoute.providerId) : null;
     const agent = root ? store.agents().find((a) => a.id === root.agentId) : undefined;
     const template = agent ? templateById.get(agent.templateId) : undefined;
-    if (!root || !author || !reviewer || !template) throw new Error("the approved plan part this step belongs to could not be found");
+    if (!chain || !record || !root || !author || !reviewer || !template) throw refused("the approved plan part this step belongs to could not be found");
     const p = workerParams.parse(root.params);
     const profile = p.profile ?? "read_only";
-    const briefs = briefsFrom(template, { title: root.title, brief: root.input, project: p.project ?? "general", repo: p.repo ?? null, profile });
-    const now = approvalDigest({ agentId: root.agentId, project: p.project ?? "general", repo: p.repo ?? null, profile, author, reviewer, briefs });
-    if (now !== approval) throw new Error("what this step would receive changed after the owner approved the plan, so it was not sent");
+    const templates = briefsFrom(template, { title: root.title, brief: record.brief, project: p.project ?? "general", repo: p.repo ?? null, profile });
+    const briefs = { author: workerPrompt(template, root).prompt.slice(0, workerLimits.promptChars), reviewer: templates.reviewer, revision: templates.revision };
+    const now = approvalDigest({
+      agentId: root.agentId, project: p.project ?? "general", repo: p.repo ?? null, baseBranch: p.baseBranch ?? null, profile,
+      author, authorModel: workerModel(root.route.modelId), reviewer, reviewerModel: workerModel(chain.reviewerRoute!.modelId), briefs,
+    });
+    if (now !== approval) throw refused("what this step would send changed after the owner approved the plan (a note, an edit, another tool or model)");
+    if (t.id === root.id) return;
+    // A later step: rebuild it as the chain would from the approved brief and the recorded work, and compare.
+    const kind = /^Review (work|revision \d+):/.test(t.title) ? "review" : /^Revision \d+:/.test(t.title) ? "revision" : null;
+    const route = kind === "review" ? chain.reviewerRoute : chain.authorRoute;
+    const input = kind ? chainStepInput(kind, { brief: record.brief, lastAuthorOutput: record.lastAuthorOutput, revisions: chain.revisions, maxRevisions: chain.maxRevisions, lastVerdict: chain.lastVerdict }) : null;
+    if (!kind || !route || input === null || chain.currentTaskId !== t.id) throw refused("this step is not the one the approved part's review chain would take now");
+    const expected = chainStepTask(root, { input, route, kind });
+    if (t.route.providerId !== route.providerId || t.route.modelId !== route.modelId || t.input !== expected.input || JSON.stringify(t.params) !== JSON.stringify(expected.params)) {
+      throw refused("this step's text, tool or access differs from what the approved part's review chain would send");
+    }
   }
 
   function jobFor(t: TaskRow): QueueJob {
@@ -973,7 +1003,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       try {
         return jobFor(claimed.task);
       } catch (error) {
-        store.fail(claimed.task.id, "failed", `could not prepare the job: ${(error as Error).message}`.slice(0, 160), false);
+        // Refused before it reached a worker, so nothing ran and the reservation is released rather than charged.
+        store.fail(claimed.task.id, "failed", `could not prepare the job: ${(error as Error).message}`.slice(0, 160), false, true);
         lease?.release(claimed.task.id);
         return null;
       }
@@ -990,6 +1021,10 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       const costBasis = result.usage.source === "subscription"
         ? `desktop worker ${result.workerId}, ${executor}: the owner's subscription allowance; no API charge recorded`
         : result.usage.source === "local" ? `desktop worker ${result.workerId}, ${executor}: local model on the desktop; no API charge` : `desktop worker ${result.workerId}, ${executor}: reported as API use; no price recorded here`;
+      // The worker routes call this inside the lease's transaction. A savepoint keeps a refused completion all-or-nothing
+      // there, as its own transaction would be when called on its own.
+      const nested = db.isTransaction;
+      if (nested) db.exec("savepoint worker_complete");
       try {
         store.transaction(() => {
           const runId = completeTask(t.id, { providerId: t.route.providerId, modelId: t.route.modelId, locality: local ? "local" : "cloud", tokens, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis, output, profileVersion: wf.profile(t.agentId).version });
@@ -999,16 +1034,18 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
             wf.propose(t.agentId, runId, proposedMemories(output));
           }
         });
+        if (nested) db.exec("release worker_complete");
       } catch (error) {
+        if (nested) { db.exec("rollback to worker_complete"); db.exec("release worker_complete"); }
         if (!(error instanceof AgentsError)) throw error;
       }
     },
-    fail(taskId, attempt, reason, retryable) {
+    fail(taskId, attempt, reason, retryable, nothingRan) {
       lease?.release(taskId);
       const t = store.task(taskId);
       if (!t || t.state !== "running" || t.attempt !== attempt) return;
       try {
-        store.fail(taskId, "failed", `desktop worker: ${reason}`, retryable);
+        store.fail(taskId, "failed", `desktop worker: ${reason}`, retryable, nothingRan === true);
         if (conversationOf(t) !== null && store.task(taskId)?.state !== "queued") wf.addMessage(t.agentId, "notice", `No reply: ${untrustedText(reason).slice(0, 200)}.`, { taskId });
       } catch (error) {
         if (!(error instanceof AgentsError)) throw error;
@@ -1114,6 +1151,10 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     /** The owner's note for the next step of a running delegated chain. */
     noteChain(user: SessionUser, rootTaskId: string, text: string) {
+      // A part of an approved plan sends exactly what the owner approved; a note would change it, so it is refused here
+      // (and a changed brief would be refused at the next claim in any case).
+      const root = store.task(rootTaskId);
+      if (root && typeof root.params === "object" && root.params !== null && "approval" in root.params) throw new AgentsError(409, "approved_plan_part");
       return reviews.addNote(rootTaskId, text, user.email);
     },
     /** Start the one-minute ticker. The timer is unref'd so it never keeps the process alive. */

@@ -9,7 +9,7 @@ import type { QueueJob } from "../../src/lib/mission/host/worker-store.ts";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
 import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
-import { createClient } from "./client.ts";
+import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
 import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
@@ -544,4 +544,109 @@ it("runProcess refuses an already stopped job, or one whose lease could have run
   assert.equal(r.code, 0);
   assert.equal(spawned, true);
   assert.equal(existsSync(marker), true, "inside its lease it runs");
+});
+
+it("a cancel is seen within the heartbeat bound while logs have used up the worker's request allowance (RC3 review N1)", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "hang", messages: [] });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
+  try {
+    const pidFile = join(s.jobDir("t-demo1"), "sandbox", "grandchild.pid");
+    await until("the stub to start", () => existsSync(pidFile));
+    // FIXTURE load: the worker's general allowance (logs, results) is used up, as a very chatty tool would.
+    while (s.server.store.allow(s.enrolled.workerId)) { /* use it up */ }
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const t0 = Date.now();
+    s.server.fq.cancel("t-demo1");
+    // The heartbeat has its own allowance, so the cancel arrives at once and the whole tree is killed.
+    await until("the tool to be killed", () => !alive(), 5_000);
+    assert.ok(Date.now() - t0 < 5_000, "killed within a few heartbeats, not at the end of the lease");
+    assert.ok(s.said.includes("Stopping t-demo1 (cancelled)"));
+    s.skew.ms += 61_000; // the general allowance renews, so the worker can report the end and the test can close
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a cancel lands within a couple of seconds even when the worker has used up its log, heartbeat and start allowances (RC3 review N1)", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "hang", messages: [] });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
+  try {
+    const pidFile = join(s.jobDir("t-demo1"), "sandbox", "grandchild.pid");
+    await until("the stub to start", () => existsSync(pidFile));
+    // FIXTURE load: every ordinary allowance is used up, as a misbehaving or very busy worker would.
+    for (const kind of ["general", "heartbeat", "start"] as const) while (s.server.store.allow(s.enrolled.workerId, kind)) { /* use it up */ }
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const t0 = Date.now();
+    s.server.fq.cancel("t-demo1");
+    // Each refused heartbeat carries the cancel under its own allowance, so the tree is killed at once.
+    await until("the tool to be killed", () => !alive(), 3_000);
+    assert.ok(Date.now() - t0 < 3_000, "within a couple of seconds");
+    assert.ok(s.said.includes("Stopping t-demo1 (cancelled)"));
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled", "the cancel itself was recorded at once and stays recorded");
+    s.skew.ms += 61_000; // the allowances renew, so the worker can report the end and the test can close
+  } finally {
+    await s.stop();
+  }
+});
+
+it("the check just after launch is asked again when Mission Control is busy or failing, and the tool is stopped if it cannot be confirmed in time (RC3 review N1)", async () => {
+  const s = await setup([hangJob()], startClaude, {
+    // FIXTURE: every answer to the confirmation just after launch is lost to a server error.
+    holdStart: async (call) => { if (call >= 2) throw new ServerError(503, "unavailable"); },
+  });
+  try {
+    await until("the stop after launch", () => s.said.some((l) => l.startsWith("Mission Control could not confirm t-demo1 just after launch")));
+    await until("the job to end", () => s.worker.running().length === 0, 20_000);
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/complete").length, 0, "nothing was published");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a tool not launched because its lease could have run out is handed back for a retry, although its log is already closed (RC3 review)", async () => {
+  const server = await startTestServer([ownerJob()], { clock: () => Date.now() });
+  const { token } = server.store.createEnrolment("owner@example.test");
+  const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
+  const dataDir = mkdtempSync(join(root, "data-"));
+  const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: {}, executors: startClaude });
+  // FIXTURE executor: the start check succeeds, then the last local check finds the lease could have run out, as a slow
+  // machine between the answer and the spawn would.
+  const [claude] = buildExecutors(config);
+  const fixture = { ...claude!, run: async (ctx: Parameters<typeof claude.run>[0]) => { await ctx.authorise(); throw new NotLaunched("lease_expired"); } };
+  const said: string[] = [];
+  const worker = createWorker({ config, dataDir, client: createClient(server.url, enrolled), executors: [fixture], probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
+  const ac = new AbortController();
+  const running = worker.run(ac.signal);
+  try {
+    await until("the refusal before launch", () => said.includes("Not started t-demo1: its lease could have run out before launch"));
+    await until("the report to arrive", () => (server.fq.task("t-demo1")?.failures.length ?? 0) > 0);
+    const t = server.fq.task("t-demo1")!;
+    assert.match(t.failures[0]!.reason, /could have run out before the tool was launched; nothing ran/);
+    assert.equal(t.failures[0]!.retryable, true, "handed back for a retry, not left to wait for the lease to expire");
+  } finally {
+    ac.abort();
+    await running;
+    await server.close();
+  }
+});
+
+it("a stop kills what the tool started even after the tool itself has exited (RC3 review)", async () => {
+  // FIXTURE tool: starts a child that keeps the output open, records its ID, and exits at once. On Windows the child is
+  // detached only to leave Node's own job object (which would end it with its parent); a CLI not written in Node has none.
+  const pidFile = join(root, "orphan.pid");
+  const script = `const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" }); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); process.exit(0);`;
+  const ac = new AbortController();
+  const run = runProcess({ command: process.execPath, args: ["-e", script], cwd: root, env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, timeoutMs: 60_000, signal: ac.signal });
+  await until("the child to start", () => existsSync(pidFile));
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  await new Promise((r) => setTimeout(r, 500)); // the tool itself has exited by now; its child holds the output open
+  assert.equal(alive(), true);
+  ac.abort("cancelled");
+  const r = await run;
+  assert.equal(r.killed, "aborted");
+  await until("the orphan to be killed", () => !alive(), 20_000);
 });

@@ -30,7 +30,8 @@ export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; mod
 export type WorkerQueue = {
   claim(filter: ClaimFilter): QueueJob | null;
   complete(taskId: string, attempt: number, result: { output: string; usage: Usage; artefacts: Artefact[]; workerId: string }): void;
-  fail(taskId: string, attempt: number, reason: string, retryable: boolean): void;
+  /** `nothingRan`: refused before any tool was launched for this attempt, so its reservation is released, not charged. */
+  fail(taskId: string, attempt: number, reason: string, retryable: boolean, nothingRan?: boolean): void;
   cancelled(taskId: string, attempt: number): boolean;
   /** True under the global stop or while the workforce gate is closed. */
   paused?(): boolean;
@@ -138,7 +139,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       const timedOut = lease.deadline <= now;
       const reason = timedOut ? "the job ran past its time limit" : "the worker stopped renewing its lease";
       endLease(lease, "expired", reason);
-      queue.fail(lease.task_id, lease.attempt, reason, !timedOut);
+      queue.fail(lease.task_id, lease.attempt, reason, !timedOut, lease.started_at === null);
     }
     db.prepare("delete from worker_enrolments where expires_at < ?").run(now - 24 * 3600_000);
     return stale.length;
@@ -173,10 +174,13 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
    */
   function endCancelled(lease: LeaseRow, reason: string): void {
     endLease(lease, "revoked", reason);
-    queue.fail(lease.task_id, lease.attempt, reason, false);
+    queue.fail(lease.task_id, lease.attempt, reason, false, lease.started_at === null);
   }
 
-  /** Checkpoints and results are accepted only for a lease whose tool Mission Control allowed to start. */
+  /**
+   * Checkpoints and results are accepted only for a lease whose tool Mission Control allowed to start. The worker says it
+   * did work it was never allowed to start, so what it used is unknown and the reservation is charged, not released.
+   */
   function requireStarted(lease: LeaseRow): void {
     if (lease.started_at !== null) return;
     endLease(lease, "revoked", "a result or checkpoint arrived for a job Mission Control never allowed to start");
@@ -225,9 +229,24 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       return row;
     },
 
-    /** Per-worker request limit. */
-    allow(workerId: string): boolean {
+    /**
+     * Per-worker request limits, one allowance per kind of traffic so that none can crowd out another: logs, claims,
+     * checkpoints and results; heartbeats; start checks; and cancel notices (see `pendingCancels`).
+     */
+    allow(workerId: string, kind: "general" | "heartbeat" | "start" | "cancel" = "general"): boolean {
+      if (kind === "heartbeat") return rateOk(`h:${workerId}`, workerLimits.heartbeatsPerMinute);
+      if (kind === "start") return rateOk(`s:${workerId}`, workerLimits.startChecksPerMinute);
+      if (kind === "cancel") return rateOk(`x:${workerId}`, workerLimits.cancelNoticesPerMinute);
       return rateOk(`w:${workerId}`, workerLimits.requestsPerMinute);
+    },
+
+    /**
+     * The worker's active leases whose attempt was cancelled or stopped. Read only (the cancel itself is already durable
+     * on the task; the lease ends when the worker reports or the lease expires). Sent with a rate-limited reply, under its
+     * own allowance, so a worker whose other allowances are used up still hears of a cancel at once.
+     */
+    pendingCancels(workerId: string): string[] {
+      return activeLeases(workerId).filter((l) => l.expires_at > clock() && queue.cancelled(l.task_id, l.attempt)).map((l) => l.lease_id).slice(0, 8);
     },
 
     heartbeat(worker: WorkerRow, body: z.infer<typeof heartbeatRequest>): { cancel: string[]; lost: string[]; renewed: { leaseId: string; expiresAt: number }[]; pauseClaims: boolean } {
@@ -249,7 +268,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       for (const lease of activeLeases(worker.id)) {
         if (reported.has(lease.lease_id) || now - lease.created_at < ORPHAN_GRACE_MS) continue;
         endLease(lease, "expired", "the worker is not running this job");
-        queue.fail(lease.task_id, lease.attempt, "the worker is not running this job", true);
+        queue.fail(lease.task_id, lease.attempt, "the worker is not running this job", true, lease.started_at === null);
       }
       return { cancel: cancel.slice(0, 8), lost: lost.slice(0, 8), renewed, pauseClaims: queue.paused?.() ?? false };
     },
@@ -271,11 +290,11 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       if (!taken) return { job: null, retryAfterMs: workerLimits.heartbeatMs * 2 };
       // Second line of defence: the queue is trusted to filter, but authority is re-checked here.
       if (subscriptionExecutors.includes(taken.executor) && !taken.ownerInitiated) {
-        queue.fail(taken.taskId, taken.attempt, "subscription executors only run jobs the owner started", false);
+        queue.fail(taken.taskId, taken.attempt, "subscription executors only run jobs the owner started", false, true);
         return { job: null, retryAfterMs: 0 };
       }
       if (!pairs.some((p) => p.executor === taken.executor && p.model === taken.model)) {
-        queue.fail(taken.taskId, taken.attempt, "the queue offered a job this worker did not ask for", true);
+        queue.fail(taken.taskId, taken.attempt, "the queue offered a job this worker did not ask for", true, true);
         return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       }
       const now = clock();
@@ -286,7 +305,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       const checkpoint = db.prepare("select payload from worker_checkpoints where task_id = ?").get(taken.taskId) as { payload: string } | undefined;
       const parsed = jobSchema.safeParse({ ...taken, leaseId, leaseToken, leaseExpiresAt, resume: (parseJson(checkpoint?.payload ?? null) as Record<string, unknown> | null) ?? null });
       if (!parsed.success) {
-        queue.fail(taken.taskId, taken.attempt, "the job could not be sent to a worker", false);
+        queue.fail(taken.taskId, taken.attempt, "the job could not be sent to a worker", false, true);
         return { job: null, retryAfterMs: 0 };
       }
       try {
@@ -294,7 +313,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
           values (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, null, null, ?, 0, 0)`)
           .run(leaseId, taken.taskId, taken.attempt, worker.id, hashToken(leaseToken), taken.executor, leaseExpiresAt, deadline, now, taken.limits.maxLogBytes);
       } catch {
-        queue.fail(taken.taskId, taken.attempt, "the task already has an active lease", true);
+        queue.fail(taken.taskId, taken.attempt, "the task already has an active lease", true, true);
         return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       }
       return { job: parsed.data, retryAfterMs: 0 };
@@ -318,7 +337,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         if (lease.expires_at <= now || lease.deadline <= now) {
           const timedOut = lease.deadline <= now;
           endLease(lease, "expired", timedOut ? "the job ran past its time limit" : "the worker stopped renewing its lease");
-          queue.fail(lease.task_id, lease.attempt, timedOut ? "the job ran past its time limit" : "the worker stopped renewing its lease", !timedOut);
+          queue.fail(lease.task_id, lease.attempt, timedOut ? "the job ran past its time limit" : "the worker stopped renewing its lease", !timedOut, lease.started_at === null);
           throw new Refusal(new WorkerError(409, "lease_lost"));
         }
         if (queue.cancelled(lease.task_id, lease.attempt)) {
@@ -327,7 +346,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         }
         if (queue.paused?.()) {
           endLease(lease, "revoked", "paused before the tool was launched");
-          queue.fail(lease.task_id, lease.attempt, "Mission Control paused new work before the tool was launched", true);
+          queue.fail(lease.task_id, lease.attempt, "Mission Control paused new work before the tool was launched", true, lease.started_at === null);
           throw new Refusal(new WorkerError(409, "paused"));
         }
         const expiresAt = Math.min(now + workerLimits.leaseMs, lease.deadline);
@@ -379,13 +398,14 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
 
     /**
      * Idempotent: a retried completion of a completed lease succeeds without completing the task twice. Refused for a
-     * cancelled or stopped attempt and for one Mission Control never allowed to start; the lease is ended in the same
-     * transaction as the check, so a cancel cannot land between them.
+     * cancelled or stopped attempt and for one Mission Control never allowed to start. The check, the end of the lease and
+     * the task's completion are one transaction: a cancel cannot land between them, and a failure part-way leaves the
+     * lease active so the worker's retry is accepted.
      */
     complete(worker: WorkerRow, body: z.infer<typeof completeRequest>): { ok: true; cancel: boolean } {
-      const lease = atomically(() => {
+      atomically(() => {
         const l = fenced(worker, body, "completed");
-        if (l.state === "completed") return null;
+        if (l.state === "completed") return;
         if (queue.cancelled(l.task_id, l.attempt)) {
           endCancelled(l, "cancelled before the result arrived");
           throw new Refusal(new WorkerError(409, "cancelled"));
@@ -393,13 +413,10 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         requireStarted(l);
         const res = db.prepare("update worker_leases set state = 'completed', ended_at = ?, end_reason = 'completed' where lease_id = ? and state = 'active'").run(clock(), l.lease_id);
         if (Number(res.changes) !== 1) throw new WorkerError(409, "lease_lost");
-        return l;
+        // The task itself ignores a result for an attempt that is no longer running, so a late result never marks it done.
+        queue.complete(l.task_id, l.attempt, { output: body.output, usage: body.usage, artefacts: body.artefacts, workerId: worker.id });
+        db.prepare("delete from worker_checkpoints where task_id = ?").run(l.task_id);
       });
-      if (!lease) return { ok: true, cancel: false };
-      // The task itself ignores a result for an attempt that is no longer running (a cancel that landed after the lease
-      // ended), so a late result can never mark it done.
-      queue.complete(lease.task_id, lease.attempt, { output: body.output, usage: body.usage, artefacts: body.artefacts, workerId: worker.id });
-      db.prepare("delete from worker_checkpoints where task_id = ?").run(lease.task_id);
       return { ok: true, cancel: false };
     },
 
@@ -407,7 +424,8 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       const lease = fenced(worker, body, "failed");
       if (lease.state === "failed") return { ok: true, cancel: false };
       endLease(lease, "failed", body.reason);
-      if (!queue.cancelled(lease.task_id, lease.attempt)) queue.fail(lease.task_id, lease.attempt, body.reason, body.retryable);
+      // The worker launches a tool only after the start check succeeds, so a lease never started ran nothing.
+      if (!queue.cancelled(lease.task_id, lease.attempt)) queue.fail(lease.task_id, lease.attempt, body.reason, body.retryable, lease.started_at === null);
       return { ok: true, cancel: false };
     },
 
@@ -431,7 +449,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       if (Number(changed.changes) !== 1) return false;
       for (const lease of activeLeases(workerId)) {
         endLease(lease, "revoked", "the worker was revoked");
-        queue.fail(lease.task_id, lease.attempt, "the worker was revoked", true);
+        queue.fail(lease.task_id, lease.attempt, "the worker was revoked", true, lease.started_at === null);
       }
       audit(actor, "Worker revoked", workerId);
       return true;

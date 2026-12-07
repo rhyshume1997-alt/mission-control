@@ -85,7 +85,7 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
     const briefs = briefsFor(s);
     if (!targets.agentId || !briefs) return null;
     const project = (s.repo ? targets.repos.find((r) => r.id === s.repo)?.project : null) ?? "general";
-    return { agentId: targets.agentId, project, digest: approvalDigest({ agentId: targets.agentId, project, repo: s.repo, profile: s.profile, author: s.author, reviewer: s.reviewer, briefs }) };
+    return { agentId: targets.agentId, project, digest: approvalDigest({ agentId: targets.agentId, project, repo: s.repo, baseBranch: null, profile: s.profile, author: s.author, authorModel: null, reviewer: s.reviewer, reviewerModel: null, briefs }) };
   };
   const insertProposal = (id: string, owner: string, chatId: string, objective: string, state: "proposed" | "discarded", maxParallel: number, digest: string, notes: string[], steps: PlanStep[], t: number) => {
     db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, null, null, ?, ?)")
@@ -109,6 +109,11 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
    */
   function dispatch(p: PlanRow, s: PlanStepRow & { approved: { agentId: string; project: string; digest: string } | null }): void {
     if (!s.approved) throw new ExecutionRefused("This part has no record of what you approved, so it was not started. Propose the plan again.");
+    // Recomputed now from the setup as it is: the agent, project, tools, models and the exact text each step would send.
+    const now = approvedFor(s);
+    if (!now || now.agentId !== s.approved.agentId || now.project !== s.approved.project || now.digest !== s.approved.digest) {
+      throw new ExecutionRefused("What this part would send, or where it would go, changed after you approved the plan, so it was not started. Propose the plan again.");
+    }
     const executionId = randomUUID();
     db.exec("savepoint plan_dispatch");
     try {

@@ -367,3 +367,109 @@ it("development access is refused unless the host switches it on (MC_EXEC_DEVELO
     }
   }
 });
+
+it("closing the gate with two claims in flight leaves the budget untouched, and a lease that runs out before launch charges nothing (RC3 review N2)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    // Two agents, one step each at a time, on one shared budget, so two claims can be in flight together.
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/agents", "POST", { id: "helper", templateId: "website-prospect-researcher", name: "Helper" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const auth = { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" };
+    const post = async (path: string, body: object) => c.raw(`workers/${path}`, "POST", auth, body);
+    const budget = async () => {
+      const b = (await c.json(await c.call("agents/state"))).budgets.find((x: any) => x.id === "agent-builder" && x.dimension === "tokens");
+      return { reserved: b.reserved, spent: b.spent };
+    };
+    const newTask = async (title: string, agentId = "builder") => (await c.json(await c.call("agents/tasks", "POST", {
+      agentId, title, input: "Write a short note.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-codex", modelId: "default" }, timeoutMs: 600_000, maxAttempts: 3, review: { reviewer: "owner" },
+    }))).id as string;
+    const claim = async () => (await c.json(await post("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "codex", model: null }] }))).job;
+
+    const a = await newTask("First");
+    const b = await newTask("Second", "helper");
+    const jobA = await claim();
+    const jobB = await claim();
+    assert.deepEqual([jobA.taskId, jobB.taskId].sort(), [a, b].sort());
+    assert.deepEqual(await budget(), { reserved: 4000, spent: 0 }, "both claims hold their reservations");
+
+    // The owner closes the execute gate while both claim replies are in transit: neither tool is launched.
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: false });
+    for (const job of [jobA, jobB]) {
+      const refused = await post("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken });
+      assert.equal(refused.status, 409);
+      assert.equal((await c.json(refused)).error, "paused");
+    }
+    assert.deepEqual(await budget(), { reserved: 0, spent: 0 }, "nothing ran, so nothing is charged and nothing stays held");
+    for (const id of [a, b]) assert.equal((await c.task(id)).state, "queued", "returned to the queue for later");
+
+    // A lease that runs out before its start check also ran nothing; one that ran and then failed is charged in full.
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    clock.t += 60_000; // past the retry delay
+    const late = await claim();
+    clock.t += 120_000;
+    await post("heartbeat", { resources: resources(clock.t), executors: [], running: [] });
+    assert.equal((await c.task(late.taskId)).state, "queued");
+    assert.deepEqual(await budget(), { reserved: 0, spent: 0 }, "an expired, never-started lease charges nothing");
+    clock.t += 60_000;
+    const ran = await claim();
+    assert.equal((await post("jobs/start", { leaseId: ran.leaseId, leaseToken: ran.leaseToken })).status, 200);
+    assert.equal((await post("jobs/fail", { leaseId: ran.leaseId, leaseToken: ran.leaseToken, reason: "the tool exited with an error", retryable: true })).status, 200);
+    assert.deepEqual(await budget(), { reserved: 0, spent: 2000 }, "a launched attempt's usage is unknown, so its reservation is counted as spent");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+it("repeated refusals before launch cannot drain a budget (RC3 review N2)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    const gates = (execute: boolean) => c.call("agents/gates", "PUT", { register: true, schedule: true, execute });
+    await gates(true);
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    // Room for two reservations of 2,000 tokens, not three: if a refusal were charged, the third claim would be refused.
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 5_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const auth = { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" };
+    const post = async (path: string, body: object) => c.raw(`workers/${path}`, "POST", auth, body);
+    const claim = async () => (await c.json(await post("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "codex", model: null }] }))).job;
+    const budget = async () => {
+      const b = (await c.json(await c.call("agents/state"))).budgets.find((x: any) => x.id === "agent-builder" && x.dimension === "tokens");
+      return { reserved: b.reserved, spent: b.spent };
+    };
+    const newTask = async (title: string) => (await c.json(await c.call("agents/tasks", "POST", {
+      agentId: "builder", title, input: "Write a short note.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-codex", modelId: "default" }, timeoutMs: 600_000, maxAttempts: 1, review: { reviewer: "owner" },
+    }))).id as string;
+
+    for (let round = 1; round <= 6; round++) {
+      const id = await newTask(`Refused ${round}`);
+      const job = await claim();
+      assert.equal(job?.taskId, id, `round ${round}: the budget still has room, so the claim succeeds`);
+      await gates(false);
+      assert.equal((await post("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken })).status, 409);
+      await gates(true);
+      assert.deepEqual(await budget(), { reserved: 0, spent: 0 }, `round ${round}: nothing held or charged`);
+      clock.t += 60_000;
+    }
+    const last = await newTask("Runs");
+    const job = await claim();
+    assert.equal(job?.taskId, last);
+    assert.equal((await post("jobs/start", { leaseId: job.leaseId, leaseToken: job.leaseToken })).status, 200, "the budget is intact for real work");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

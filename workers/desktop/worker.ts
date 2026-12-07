@@ -48,7 +48,8 @@ function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (
   let chain: Promise<void> = Promise.resolve();
   const redact = (s: string) => secrets.reduce((acc, secret) => (secret ? acc.split(secret).join("[redacted]") : acc), s).replace(/\b(sk-[A-Za-z0-9_-]{16,})\b/g, "[redacted]");
 
-  async function send(lines: string[]) {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  async function send(lines: string[], final: boolean) {
     const s = seq++;
     for (let attempt = 0; attempt < 3 && !lost; attempt++) {
       try {
@@ -57,35 +58,45 @@ function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (
         return;
       } catch (error) {
         if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) { lost = true; onStop("lease_lost"); return; }
-        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        if (error instanceof ServerError && error.cancel.includes(job.leaseId)) { onStop("cancelled"); return; }
+        // Rate limited: wait as asked rather than adding to the load. Logs never share an allowance with the heartbeat
+        // or the start check, so waiting here cannot delay a cancel.
+        // The last flush of a job that is ending does not hold the job up for long: it tries briefly, then gives up.
+        await sleep(error instanceof ServerError && error.status === 429 && !final ? 30_000 : 1000 * (attempt + 1));
       }
     }
   }
-  function flush(): Promise<void> {
+  /** Sends what is queued. A timed flush spaces batches a second apart; the final flush sends at once. */
+  function flush(final = true): Promise<void> {
     if (timer) { clearTimeout(timer); timer = null; }
     chain = chain.then(async () => {
       while (queue.length && !lost) {
         const batch = queue.slice(0, workerLimits.logLinesPerBatch);
         queue = queue.slice(batch.length);
-        await send(batch);
+        await send(batch, final);
+        if (!final && queue.length) await sleep(1000);
       }
       if (lost) queue = [];
     });
     return chain;
   }
+  let lastBlank = false;
   return {
     push(line: string) {
       if (lost || capped) return;
+      // A run of blank lines is kept as one: it carries nothing, and every line counts towards the job's log limit.
+      const blank = line.trim() === "";
+      if (blank && lastBlank) return;
+      lastBlank = blank;
       for (let i = 0; i < Math.max(1, line.length); i += workerLimits.logLineChars) {
         const piece = redact(line.slice(i, i + workerLimits.logLineChars));
         bytes += Buffer.byteLength(piece) + 1;
         if (bytes > job.limits.maxLogBytes) { capped = true; queue.push("[log limit reached on the worker]"); break; }
         queue.push(piece);
       }
-      if (queue.length >= workerLimits.logLinesPerBatch) void flush();
-      else if (!timer) timer = setTimeout(() => void flush(), 1000);
+      if (!timer) timer = setTimeout(() => void flush(false), 1000);
     },
-    flush,
+    flush: () => flush(true),
     /** Drops anything unsent and refuses further lines (the lease is gone). */
     close() {
       if (timer) { clearTimeout(timer); timer = null; }
@@ -157,6 +168,8 @@ export function createWorker(deps: WorkerDeps) {
         if (r) r.localDeadline = Math.max(r.localDeadline, deadlineFrom(sentAt, renewal.validForMs));
       }
     } catch (error) {
+      // A rate-limited reply still names the jobs that were cancelled or stopped (Mission Control keeps an allowance for that).
+      if (error instanceof ServerError) for (const leaseId of error.cancel) stopJob(leaseId, "cancelled");
       if (error instanceof ServerError && error.unauthorised) {
         say("Mission Control refused this worker's credential. Stopping; enrol again if it was revoked by mistake.");
         stopped = true;
@@ -180,9 +193,10 @@ export function createWorker(deps: WorkerDeps) {
       logger.push(`Security: permission refused: ${event.action}`);
       try { appendSecurityEvent(deps.dataDir, event); } catch (error) { say(`Could not record a security event for ${job.taskId}: ${error instanceof Error ? error.message : String(error)}`); }
     };
-    const publish = async (fn: () => Promise<unknown>) => {
+    /** `evenIfClosed`: sent although the log is closed (the lease may still be live on Mission Control's side). */
+    const publish = async (fn: () => Promise<unknown>, evenIfClosed = false) => {
       for (let attempt = 0; attempt < 5; attempt++) {
-        if (logger.lost) return;
+        if (logger.lost && !evenIfClosed) return;
         try { await fn(); return; } catch (error) {
           if (error instanceof ServerError) { say(`Mission Control refused the result for ${job.taskId}: ${error.code}`); return; }
           await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
@@ -226,14 +240,31 @@ export function createWorker(deps: WorkerDeps) {
         return notAfter;
       };
       // As soon as the tool is running, ask again: a stop committed while the first answer was in transit is seen within
-      // one round trip and the process tree is killed. If this request fails, the next heartbeat does the same.
+      // one round trip and the process tree is killed. A busy or failing server (429, 5xx, no answer) is asked again with
+      // a short back-off; if the start cannot be confirmed within one heartbeat interval, the tool is stopped.
       const launched = () => {
-        void deps.client.start(lease).catch((error: unknown) => {
-          if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) {
-            say(`Mission Control refused ${job.taskId} just after launch (${error.code.replace("_", " ")}); stopping it`);
-            stop(error.code === "cancelled" ? "cancelled" : "lease_lost");
+        const bound = Date.now() + heartbeatMs;
+        void (async () => {
+          for (let wait = 250; !ac.signal.aborted; wait = Math.min(wait * 2, 4000)) {
+            try {
+              await deps.client.start(lease);
+              return;
+            } catch (error) {
+              if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) {
+                say(`Mission Control refused ${job.taskId} just after launch (${error.code.replace("_", " ")}); stopping it`);
+                stop(error.code === "cancelled" ? "cancelled" : "lease_lost");
+                return;
+              }
+              if (error instanceof ServerError && error.cancel.includes(job.leaseId)) { stop("cancelled"); return; }
+              if (Date.now() + wait > bound) {
+                say(`Mission Control could not confirm ${job.taskId} just after launch (${error instanceof Error ? error.message : String(error)}); stopping it`);
+                stop("lease_lost");
+                return;
+              }
+              await new Promise((r) => setTimeout(r, wait));
+            }
           }
-        });
+        })();
       };
       const result = await executor.run({
         job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line), refused, authorise, launched,
@@ -257,9 +288,10 @@ export function createWorker(deps: WorkerDeps) {
       say(`Completed ${job.taskId}`);
     } catch (error) {
       if (error instanceof NotLaunched && error.reason === "lease_expired") {
-        // Nothing ran. The lease may still be valid on Mission Control's side, so the task is handed back for a retry.
+        // Nothing ran. The lease may still be valid on Mission Control's side, so the task is handed back for a retry
+        // (closing the log first must not stop that report: it was skipped until the RC3 review found it).
         logger.close();
-        await publish(() => deps.client.fail({ ...lease, reason: "the worker's lease could have run out before the tool was launched; nothing ran", retryable: true }));
+        await publish(() => deps.client.fail({ ...lease, reason: "the worker's lease could have run out before the tool was launched; nothing ran", retryable: true }), true);
         say(`Not started ${job.taskId}: its lease could have run out before launch`);
         return;
       }

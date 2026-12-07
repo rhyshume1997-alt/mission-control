@@ -50,6 +50,23 @@ published or merged.
 The host gives jobs only to workers that report the `start_check` capability, so an older worker gets nothing. The
 desktop worker must be upgraded together with the host (see [DESKTOP-WORKER.md](DESKTOP-WORKER.md)).
 
+Each worker has separate request allowances for logs and results, for heartbeats and for start checks. A refused
+request names the worker's cancelled or stopped jobs, under a further allowance that no other traffic uses, so neither
+a tool that writes a great deal of output nor a worker that sends too many heartbeats or start checks can hold back a
+cancel. If the check just after launch cannot be confirmed within one heartbeat
+interval (the host is busy or failing), the worker stops the tool.
+
+## Approved plans run as approved
+
+When the owner approves a plan, each part records its agent, project and a digest of everything it will send: the
+author's, reviewer's and reviser's texts, the tools and models chosen for both, the repository, the base branch and the
+access. Dispatch recomputes the digest and refuses a part whose destination or text changed. When a worker claims a
+step, the host rebuilds the exact prompt that step will send (for a review or revision step, from the review chain's
+stored brief and the earlier output) and refuses it if the digest or the step's own text, tool or access differ. A note
+added to an approved part is refused: the owner stops the plan and proposes it again with the change. Approvals made
+before this check was widened (digest version 1) are refused at dispatch and at claim after the upgrade; such a plan has to be
+proposed and approved again.
+
 ## Backup
 
 Download a snapshot from Settings as an operator or use the maintenance

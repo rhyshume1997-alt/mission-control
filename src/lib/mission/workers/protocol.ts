@@ -35,7 +35,7 @@ export type WorkerMode = (typeof workerModes)[number];
 export const workerLimits = {
   promptChars: 40_000, messages: 64, messageChars: 40_000, logLinesPerBatch: 200, logLineChars: 2000, checkpointBytes: 4096,
   outputChars: 200_000, artefacts: 50, artefactBytes: 20 * 1024 * 1024, bodyBytes: 512 * 1024, leaseMs: 90_000, heartbeatMs: 15_000,
-  enrolmentMs: 15 * 60_000, requestsPerMinute: 240, logBytesDefault: 2 * 1024 * 1024, logRowsTotal: 200_000,
+  enrolmentMs: 15 * 60_000, requestsPerMinute: 240, heartbeatsPerMinute: 60, startChecksPerMinute: 120, cancelNoticesPerMinute: 60, logBytesDefault: 2 * 1024 * 1024, logRowsTotal: 200_000,
 };
 
 const id = (prefix: string) => z.string().regex(new RegExp(`^${prefix}-[a-z0-9]{6,40}$`));

@@ -62,7 +62,14 @@ export function createWorkerRouter(store: WorkerStore) {
     }
     const worker = store.authenticate(request.headers.get("authorization"));
     if (!worker) return json({ error: "unauthorised" }, 401);
-    if (!store.allow(worker.id)) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429, headers: { "content-type": "application/json", "retry-after": "30" } });
+    // Heartbeats, start checks and everything else each have their own allowance. Whatever is refused, the refusal names
+    // any of this worker's jobs that were cancelled or stopped, under a fourth allowance that no other traffic uses, so
+    // no amount of logging, heartbeats or start checks can delay a cancel.
+    const kind = route === "heartbeat" ? "heartbeat" : route === "jobs/start" ? "start" : "general";
+    if (!store.allow(worker.id, kind)) {
+      const cancel = store.allow(worker.id, "cancel") ? store.pendingCancels(worker.id) : [];
+      return new Response(JSON.stringify({ error: "rate_limited", cancel }), { status: 429, headers: { "content-type": "application/json", "retry-after": "30" } });
+    }
     if (route === "heartbeat") return json(store.heartbeat(worker, await body(request, heartbeatRequest)));
     if (route === "claim") return json(store.claim(worker, await body(request, claimRequest)));
     if (route === "jobs/start") return json(store.start(worker, await body(request, startRequest)));
