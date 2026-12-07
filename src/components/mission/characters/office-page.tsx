@@ -164,19 +164,21 @@ class IsoBoundary extends Component<{ onFail: (why: string) => void; children: R
 }
 
 /** The room with its furniture and characters. Used on the home page, the office page and the full-screen view. */
-export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; incident?: string | null; pendingApprovals?: number }) {
+export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; incident?: string | null; pendingApprovals?: number; isoNote?: ReactNode }) {
   const [isoFailed, setIsoFailed] = useState<string | null>(null);
   const [webgl, setWebgl] = useState(true);
   useEffect(() => { setWebgl(hasWebGL()); }, []);
   const chosen = rendererFor(props.renderer ?? "dom", { webgl, isoFailed });
   const note = chosen.fallback ? <p role="status" className="mb-2 text-sm text-muted" data-testid="office-fallback">{chosen.fallback}</p> : null;
   if (chosen.renderer === "iso") {
-    const { snapshot } = props;
+    const { isoNote, ...rest } = props;
+    const { snapshot } = rest;
     return (
       <IsoBoundary onFail={setIsoFailed}>
+        {isoNote}
         <Suspense fallback={<div className="office-viewport" role="group" aria-label={props.label ?? "The digital office"}><div className="office-room" /></div>}>
           <IsoOffice
-            {...props} label={props.label ?? "The digital office"} timeScale={props.timeScale ?? 1}
+            {...rest} label={props.label ?? "The digital office"} timeScale={props.timeScale ?? 1}
             readings={props.readings !== undefined ? props.readings : readingStamps(snapshot)}
             incident={props.incident !== undefined ? props.incident : sysIncident(snapshot)?.key ?? null}
             pendingApprovals={props.pendingApprovals ?? snapshot?.approvals.filter((a) => a.state === "pending").length ?? 0}
@@ -186,7 +188,8 @@ export function OfficeScene(props: { manifest: CharacterManifest; statuses: Char
       </IsoBoundary>
     );
   }
-  return <>{note}<FlatOfficeScene {...props} renderer={chosen.renderer} /></>;
+  const { isoNote: _shownOnlyForIso, ...flat } = props;
+  return <>{note}<FlatOfficeScene {...flat} renderer={chosen.renderer} /></>;
 }
 
 function FlatOfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer }) {
@@ -256,16 +259,17 @@ export function OfficePage({ full = false, renderer = DEFAULT_OFFICE_VIEW }: { f
     </header>
   );
 
+  // Shown only while the isometric office is actually drawn, not when it has fallen back to the standard office.
+  const isoNote = (
+    <p role="note" className="mb-2 rounded-lg border border-warn px-3 py-2 text-sm text-warn" data-testid="office-iso-note">
+      Isometric prototype, not the standard office: furniture is provisional placeholder art drawn in code. Characters with frames in the animation pack use them; the others keep their existing pictures until theirs are made. Everyone works only from real records, as in the standard office; tags such as “Idle (on the sofa)” are simulated idle life, not work. <Link to="/office" className="underline">Back to the standard office</Link>.
+    </p>
+  );
   return (
     <div className={full ? "office-full" : "space-y-4"}>
       {header}
       {error && <p role="alert" className="text-sm text-bad">The character manifest could not be loaded ({error}).</p>}
-      {renderer === "iso" && (
-        <p role="note" className="rounded-lg border border-warn px-3 py-2 text-sm text-warn" data-testid="office-iso-note">
-          Isometric prototype, not the standard office: furniture is provisional placeholder art drawn in code, and characters are the existing pictures (mirrored to face left). Everyone moves and works only from real records, as in the standard office. <Link to="/office" className="underline">Back to the standard office</Link>.
-        </p>
-      )}
-      {manifest ? <OfficeScene manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} renderer={renderer === "iso" ? "iso" : "dom"} /> : <div className="office-viewport"><div className="office-room" /></div>}
+      {manifest ? <OfficeScene manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} renderer={renderer === "iso" ? "iso" : "dom"} isoNote={isoNote} /> : <div className="office-viewport"><div className="office-room" /></div>}
       {manifest && <Roster manifest={manifest} statuses={statuses} onOpen={setOpen} />}
       {!full && <p className="max-w-4xl text-xs text-muted">{officeLegend} <Link to="/lab" className="underline">Open the Character lab</Link>.</p>}
       {manifest && openStatus && <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={() => setOpen(null)} />}
