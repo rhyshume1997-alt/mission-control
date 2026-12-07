@@ -9,10 +9,11 @@ import type { QueueJob } from "../../src/lib/mission/host/worker-store.ts";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
 import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
-import { createClient } from "./client.ts";
+import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
 import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
+import { NotLaunched, runProcess } from "./process.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -83,15 +84,27 @@ async function stubOllama(mode: { slow: boolean }) {
   return { endpoint: `http://127.0.0.1:${port}`, closed, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
-async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"] } = {}) {
+type TestServer = Awaited<ReturnType<typeof startTestServer>>;
+type HoldStart = (call: number, server: TestServer, skew: { ms: number }, said: string[]) => Promise<void>;
+async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"]; afterClaim?: (taskId: string, server: TestServer, skew: { ms: number }) => void; holdStart?: HoldStart } = {}) {
   const skew = options.skew ?? { ms: 0 };
   const server = await startTestServer(jobs, { clock: () => Date.now() + skew.ms });
   const { token } = server.store.createEnrolment("owner@example.test");
   const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
   const dataDir = mkdtempSync(join(root, "data-"));
   const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: options.repos ?? {}, executors });
-  const client = createClient(server.url, enrolled);
+  const base = createClient(server.url, enrolled);
+  // Lets a test act between the claim reply and the worker's next step, as if the reply had been in transit.
+  const afterClaim = options.afterClaim;
   const said: string[] = [];
+  // Lets a test hold Mission Control's answer to `jobs/start` after it was given, as if the reply were delayed in transit.
+  const holdStart = options.holdStart;
+  let starts = 0;
+  const client = {
+    ...base,
+    ...(afterClaim ? { claim: async (body: Parameters<typeof base.claim>[0]) => { const r = await base.claim(body); if (r.job) afterClaim(r.job.taskId, server, skew); return r; } } : {}),
+    ...(holdStart ? { start: async (body: Parameters<typeof base.start>[0]) => { const r = await base.start(body); await holdStart(++starts, server, skew, said); return r; } } : {}),
+  };
   const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
   const ac = new AbortController();
   const running = worker.run(ac.signal);
@@ -411,4 +424,229 @@ it("research jobs may read the web but never edit, write or run commands", () =>
   assert.equal(roSettings.permissions.allow, undefined);
   assert.ok(roSettings.permissions.deny.includes("read_url(*)"), "read-only has no web");
   assert.doesNotThrow(() => assertNoBypass(args));
+});
+
+// The start check: whatever happens while a claim reply is in transit, nothing is launched without Mission Control's go-ahead.
+const startClaude = { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } };
+const ownerJob = () => fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Look only", messages: [] });
+
+it("launches nothing for a job cancelled while its claim was in transit", async () => {
+  let once = false;
+  const s = await setup([ownerJob()], startClaude, { afterClaim: (taskId, server) => { if (!once) { once = true; server.fq.cancel(taskId); } } });
+  try {
+    await until("the refused start", () => s.said.some((l) => l.startsWith("Not started t-demo1")));
+    await until("the job to end", () => s.worker.running().length === 0);
+    assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /refused the start \(cancelled\)/);
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+    assert.ok(!s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Started")));
+  } finally {
+    await s.stop();
+  }
+});
+
+it("launches nothing when the global stop comes on while a claim is in transit; the task goes back to the queue", async () => {
+  const s = await setup([ownerJob()], startClaude, { afterClaim: (_taskId, server) => server.fq.setPaused(true) });
+  try {
+    await until("the refused start", () => s.said.some((l) => l.startsWith("Not started t-demo1")));
+    assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /\(paused\)/);
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    const t = s.server.fq.task("t-demo1")!;
+    assert.deepEqual([t.state, t.attempt], ["queued", 2]);
+  } finally {
+    await s.stop();
+  }
+});
+
+it("launches nothing on a lease that ran out before the start check, and runs the next attempt normally", async () => {
+  let once = false;
+  // The host's clock jumps past the 90 s lease (but not the job's deadline) between the claim reply and the start check.
+  const s = await setup([ownerJob()], startClaude, { afterClaim: (_taskId, _server, skew) => { if (!once) { once = true; skew.ms += 95_000; } } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done", 20_000);
+    assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /\(lease lost\)/);
+    assert.ok(!s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Started")), "attempt 1 never launched the tool");
+    assert.ok(s.server.store.logs("t-demo1", 2).some((l) => l.line.startsWith("Started claude_code")));
+    // Attempt 1 is refused; attempt 2 asks before launching and once more as soon as the tool is running.
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/start").length, 3);
+  } finally {
+    await s.stop();
+  }
+});
+
+// A start answer delayed in transit (RC3 review): Mission Control said yes, then the owner cancelled, the stop or a pause
+// came on, or the lease ran out, before the answer reached the worker.
+const hangJob = () => fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Look only, hang", messages: [] });
+
+it("a start answer held in transit while the owner cancels: the worker hears of the cancel first and launches nothing", async () => {
+  const s = await setup([ownerJob()], startClaude, {
+    holdStart: async (call, server, _skew, said) => {
+      if (call !== 1) return;
+      server.fq.cancel("t-demo1"); // committed after the yes was sent
+      await until("a heartbeat to report the cancel", () => said.some((l) => l === "Stopping t-demo1 (cancelled)"));
+    },
+  });
+  try {
+    await until("the job to end", () => s.said.some((l) => l.startsWith("Failed t-demo1")));
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/start").length, 1, "no second check: nothing was launched");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a start answer held in transit past the lease: the worker hears the lease is gone and launches nothing", async () => {
+  const s = await setup([ownerJob()], startClaude, {
+    holdStart: async (call, _server, skew, said) => {
+      if (call !== 1) return;
+      skew.ms += 95_000; // Mission Control's clock passes the 90 s lease while the answer is held
+      await until("a heartbeat to report the lost lease", () => said.some((l) => l === "Stopping t-demo1 (lease lost)"));
+    },
+  });
+  try {
+    await until("the lease loss", () => s.said.some((l) => l.startsWith("Lease lost for t-demo1")));
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    assert.equal(s.server.fq.task("t-demo1")?.attempt, 2, "the expired attempt went back to the queue");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a start answer held only briefly while new work is paused: the tool may start, and the check made as it starts kills it within one round trip", async () => {
+  // The remaining window, stated honestly: if the answer arrives before any heartbeat reports the change, the worker
+  // launches; it asks again at once and kills the process tree when refused. Nothing it produced is accepted.
+  const s = await setup([hangJob()], startClaude, {
+    holdStart: async (call, server) => { if (call === 1) server.fq.setPaused(true); },
+  });
+  try {
+    await until("the refusal after launch", () => s.said.some((l) => l.startsWith("Mission Control refused t-demo1 just after launch (paused)")));
+    await until("the job to end", () => s.worker.running().length === 0, 20_000);
+    const t = s.server.fq.task("t-demo1")!;
+    assert.deepEqual([t.state, t.result ?? null], ["queued", null], "back in the queue; no result accepted");
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/complete").length, 0, "nothing was published");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("runProcess refuses an already stopped job, or one whose lease could have run out, before spawning anything", async () => {
+  const marker = join(root, "spawned-marker.txt");
+  const args = ["-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran")`];
+  const ac = new AbortController();
+  ac.abort("cancelled");
+  let spawned = false;
+  await assert.rejects(runProcess({ command: process.execPath, args, cwd: root, env: {}, timeoutMs: 5000, signal: ac.signal, onSpawn: () => { spawned = true; } }), (e: unknown) => e instanceof NotLaunched && e.reason === "aborted");
+  await assert.rejects(runProcess({ command: process.execPath, args, cwd: root, env: {}, timeoutMs: 5000, notAfter: Date.now() - 1, onSpawn: () => { spawned = true; } }), (e: unknown) => e instanceof NotLaunched && e.reason === "lease_expired");
+  assert.equal(spawned, false);
+  assert.equal(existsSync(marker), false, "no process ran");
+  const r = await runProcess({ command: process.execPath, args, cwd: root, env: {}, timeoutMs: 5000, notAfter: Date.now() + 60_000, onSpawn: () => { spawned = true; } });
+  assert.equal(r.code, 0);
+  assert.equal(spawned, true);
+  assert.equal(existsSync(marker), true, "inside its lease it runs");
+});
+
+it("a cancel is seen within the heartbeat bound while logs have used up the worker's request allowance (RC3 review N1)", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "hang", messages: [] });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
+  try {
+    const pidFile = join(s.jobDir("t-demo1"), "sandbox", "grandchild.pid");
+    await until("the stub to start", () => existsSync(pidFile));
+    // FIXTURE load: the worker's general allowance (logs, results) is used up, as a very chatty tool would.
+    while (s.server.store.allow(s.enrolled.workerId)) { /* use it up */ }
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const t0 = Date.now();
+    s.server.fq.cancel("t-demo1");
+    // The heartbeat has its own allowance, so the cancel arrives at once and the whole tree is killed.
+    await until("the tool to be killed", () => !alive(), 5_000);
+    assert.ok(Date.now() - t0 < 5_000, "killed within a few heartbeats, not at the end of the lease");
+    assert.ok(s.said.includes("Stopping t-demo1 (cancelled)"));
+    s.skew.ms += 61_000; // the general allowance renews, so the worker can report the end and the test can close
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a cancel lands within a couple of seconds even when the worker has used up its log, heartbeat and start allowances (RC3 review N1)", async () => {
+  const job = fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "hang", messages: [] });
+  const s = await setup([job], { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } });
+  try {
+    const pidFile = join(s.jobDir("t-demo1"), "sandbox", "grandchild.pid");
+    await until("the stub to start", () => existsSync(pidFile));
+    // FIXTURE load: every ordinary allowance is used up, as a misbehaving or very busy worker would.
+    for (const kind of ["general", "heartbeat", "start"] as const) while (s.server.store.allow(s.enrolled.workerId, kind)) { /* use it up */ }
+    const pid = Number(readFileSync(pidFile, "utf8"));
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const t0 = Date.now();
+    s.server.fq.cancel("t-demo1");
+    // Each refused heartbeat carries the cancel under its own allowance, so the tree is killed at once.
+    await until("the tool to be killed", () => !alive(), 3_000);
+    assert.ok(Date.now() - t0 < 3_000, "within a couple of seconds");
+    assert.ok(s.said.includes("Stopping t-demo1 (cancelled)"));
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled", "the cancel itself was recorded at once and stays recorded");
+    s.skew.ms += 61_000; // the allowances renew, so the worker can report the end and the test can close
+  } finally {
+    await s.stop();
+  }
+});
+
+it("the check just after launch is asked again when Mission Control is busy or failing, and the tool is stopped if it cannot be confirmed in time (RC3 review N1)", async () => {
+  const s = await setup([hangJob()], startClaude, {
+    // FIXTURE: every answer to the confirmation just after launch is lost to a server error.
+    holdStart: async (call) => { if (call >= 2) throw new ServerError(503, "unavailable"); },
+  });
+  try {
+    await until("the stop after launch", () => s.said.some((l) => l.startsWith("Mission Control could not confirm t-demo1 just after launch")));
+    await until("the job to end", () => s.worker.running().length === 0, 20_000);
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/complete").length, 0, "nothing was published");
+  } finally {
+    await s.stop();
+  }
+});
+
+it("a tool not launched because its lease could have run out is handed back for a retry, although its log is already closed (RC3 review)", async () => {
+  const server = await startTestServer([ownerJob()], { clock: () => Date.now() });
+  const { token } = server.store.createEnrolment("owner@example.test");
+  const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
+  const dataDir = mkdtempSync(join(root, "data-"));
+  const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: {}, executors: startClaude });
+  // FIXTURE executor: the start check succeeds, then the last local check finds the lease could have run out, as a slow
+  // machine between the answer and the spawn would.
+  const [claude] = buildExecutors(config);
+  const fixture = { ...claude!, run: async (ctx: Parameters<typeof claude.run>[0]) => { await ctx.authorise(); throw new NotLaunched("lease_expired"); } };
+  const said: string[] = [];
+  const worker = createWorker({ config, dataDir, client: createClient(server.url, enrolled), executors: [fixture], probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
+  const ac = new AbortController();
+  const running = worker.run(ac.signal);
+  try {
+    await until("the refusal before launch", () => said.includes("Not started t-demo1: its lease could have run out before launch"));
+    await until("the report to arrive", () => (server.fq.task("t-demo1")?.failures.length ?? 0) > 0);
+    const t = server.fq.task("t-demo1")!;
+    assert.match(t.failures[0]!.reason, /could have run out before the tool was launched; nothing ran/);
+    assert.equal(t.failures[0]!.retryable, true, "handed back for a retry, not left to wait for the lease to expire");
+  } finally {
+    ac.abort();
+    await running;
+    await server.close();
+  }
+});
+
+it("a stop kills what the tool started even after the tool itself has exited (RC3 review)", async () => {
+  // FIXTURE tool: starts a child that keeps the output open, records its ID, and exits at once. On Windows the child is
+  // detached only to leave Node's own job object (which would end it with its parent); a CLI not written in Node has none.
+  const pidFile = join(root, "orphan.pid");
+  const script = `const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" }); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); process.exit(0);`;
+  const ac = new AbortController();
+  const run = runProcess({ command: process.execPath, args: ["-e", script], cwd: root, env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, timeoutMs: 60_000, signal: ac.signal });
+  await until("the child to start", () => existsSync(pidFile));
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  await new Promise((r) => setTimeout(r, 500)); // the tool itself has exited by now; its child holds the output open
+  assert.equal(alive(), true);
+  ac.abort("cancelled");
+  const r = await run;
+  assert.equal(r.killed, "aborted");
+  await until("the orphan to be killed", () => !alive(), 20_000);
 });

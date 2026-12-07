@@ -35,6 +35,8 @@ export type WorkforceState = {
   profiles: Record<string, { profile: Profile; version: number; scheduleText: string }>;
   usage: Record<string, WorkforceUsage>;
   proposedMemories: Record<string, number>;
+  /** Per agent: how many delegated desktop-worker steps may run at once (1 or 2). Absent on older servers. */
+  parallel?: Record<string, number>;
   cloud: { live: boolean; capBudget: string; presets: Provider[]; keys: Record<string, boolean> };
   lease: { id: string; kind: "ozo" | "agent"; since: number }[];
   ticker: { running: boolean; last: { at: number; created: number; ran: number; note: string } | null };

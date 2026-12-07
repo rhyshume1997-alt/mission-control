@@ -348,3 +348,172 @@ it("a usage figure that is not a whole, non-negative number is charged as reserv
   assert.deepEqual(store.budgets().find((x) => x.dimension === "tokens"), { id: "main", dimension: "tokens", limit: 10_000, reserved: 0, spent: bad.length * 600, remaining: 10_000 - bad.length * 600 }, "each is charged its whole 600 reservation");
   assert.deepEqual(store.measuredRuns("fixture"), [], "none feeds later reservations");
 });
+
+it("an agent's delegated desktop steps run one at a time unless the owner allows two; conversations and other runs stay one at a time", () => {
+  const { store, db, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const worker = { providerId: "worker-claude_code", modelId: "default" };
+  const a = store.createTask(owner, spec({ route: worker, params: { project: "general", profile: "read_only" } }));
+  time.now += 1; // queue order follows creation time
+  const b = store.createTask(owner, spec({ route: worker, params: { project: "general", profile: "read_only" } }));
+  assert.equal(store.workerSteps("bd-one"), 1, "no setting means one at a time, as before");
+  const first = store.claim(allow);
+  assert.ok("task" in first && first.task.id === a.id);
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" }, "the second step waits for the first");
+  assert.equal(code(() => store.setWorkerSteps(owner, "bd-one", 3)), "invalid", "never above the total cap");
+  assert.equal(code(() => store.setWorkerSteps(owner, "no-such", 2)), "not_found");
+  store.setWorkerSteps(owner, "bd-one", 2);
+  assert.ok(db.prepare("select 1 from audit_log where action='Agent parallel steps set'").get(), "the change is audited");
+  const second = store.claim(allow);
+  assert.ok("task" in second && second.task.id === b.id, "two delegated steps of one agent may now run together");
+  const held = db.prepare("select sum(amount) as n from agent_reservations where state='held'").get();
+  assert.equal(Number(held?.n), 1200, "each running step holds its own reservation against the same budget");
+  store.complete(a.id, { providerId: "worker-claude_code", modelId: "default", locality: "cloud", tokens: 100, apiUsdMicro: 0, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "FIXTURE", output: "FIXTURE" });
+  // A conversation turn (or any in-process run) of the same agent is still one at a time.
+  store.createTask(owner, spec({ route: worker, params: { conversation: 1 } }));
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" }, "a conversation waits while the agent has anything running");
+  store.createTask(owner, spec({ route: { providerId: "fixture", modelId: "fixture-model" } }));
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" }, "a fixture run of the same agent also waits");
+});
+
+it("the parallel setting never lets a budget be over-committed: the second step is blocked at the cap", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 1000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  store.createTask(owner, spec({ route: worker, params: { project: "general" } }));
+  time.now += 1; // queue order follows creation time
+  const b = store.createTask(owner, spec({ route: worker, params: { project: "general" } }));
+  assert.ok("task" in store.claim(allow));
+  store.claim(allow);
+  assert.equal(store.task(b.id)?.state, "blocked");
+  assert.match(store.task(b.id)?.note ?? "", /Budget exhausted or not approved: tokens/);
+});
+
+it("migrations 0025 to 0030 only add tables, columns and an index: a database from before them keeps every row and every agent stays one step at a time", async () => {
+  const { MIGRATIONS } = await import("./db.ts");
+  const db = new DatabaseSync(":memory:");
+  db.exec("pragma foreign_keys = ON");
+  db.exec("create table if not exists audit_log (id integer primary key autoincrement, at integer, actor text, action text, detail text)");
+  db.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
+  const older = MIGRATIONS.filter((m) => m.name < "0025");
+  for (const m of older) { db.exec(m.sql); db.prepare("insert into schema_migrations values (?, 1)").run(m.name); }
+  const before = createAgentsStore(db, () => 1_000_000);
+  before.register(owner, { id: "bd-one", templateId: "website-prospect-researcher", name: "BD one" });
+  before.setGates(owner, { register: true, schedule: true, execute: true });
+  before.setBudget(owner, "main", "tokens", 5000);
+  const t = before.createTask(owner, spec());
+  const tables = () => db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((r) => String(r.name));
+  const was = tables();
+  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql", "0030_start_check_and_holds.sql"]);
+  assert.deepEqual(tables().filter((n) => !was.includes(n)).sort(), ["agent_budget_holds", "agent_parallel", "ws_plan_steps", "ws_plans"]);
+  const after = createAgentsStore(db, () => 1_000_000);
+  assert.equal(after.task(t.id)?.state, "queued", "existing tasks are untouched");
+  assert.equal(after.budgets().find((b) => b.id === "main")?.limit, 5000);
+  assert.equal(after.workerSteps("bd-one"), 1, "no agent gains parallel steps from the upgrade");
+});
+
+const fixtureRun = (tokens: number) => ({ providerId: "worker-codex", modelId: "default", locality: "fixture" as const, tokens, apiUsdMicro: null, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "FIXTURE", output: "FIXTURE" });
+
+it("a second step at once needs room for both reservations with a margin; without it the step waits, queued, and starts once the first settles", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 1000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  const a = store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 400 } }));
+  time.now += 1;
+  const b = store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 400 } }));
+  assert.ok("task" in store.claim(allow));
+  // 400 + 400 fits the 1,000 limit, but not with the 50% margin (1,200): subscription tools cannot be stopped mid-run.
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" });
+  assert.equal(store.task(b.id)?.state, "queued", "deferred, not blocked");
+  assert.match(store.task(b.id)?.note ?? "", /^Waiting: another step holds tokens on this budget/);
+  time.now += 1;
+  store.complete(a.id, fixtureRun(300));
+  assert.ok("task" in store.claim(allow), "alone, it fits");
+  assert.equal(store.task(b.id)?.state, "running");
+
+  // Two smaller steps fit together with the margin.
+  const { store: s2, time: t2 } = fresh();
+  open(s2);
+  s2.setBudget(owner, "main", "tokens", 1000);
+  s2.setWorkerSteps(owner, "bd-one", 2);
+  s2.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 300 } }));
+  t2.now += 1;
+  s2.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 300 } }));
+  assert.ok("task" in s2.claim(allow));
+  assert.ok("task" in s2.claim(allow), "300 + 300 with the margin is 900, inside the limit");
+});
+
+it("after a step overruns its reservation, nothing new starts on that budget until the steps running then have settled", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  const mk = () => { time.now += 1; return store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 1000 } })); };
+  const a = mk();
+  const b = mk();
+  const c = mk();
+  assert.ok("task" in store.claim(allow));
+  assert.ok("task" in store.claim(allow));
+  time.now += 1;
+  store.complete(a.id, fixtureRun(5000)); // FIXTURE overrun: 5,000 used against 1,000 reserved
+  assert.ok(store.events(a.id).some((e) => e.kind === "budget_overrun"));
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" }, "held while the other step is still running");
+  assert.equal(store.task(c.id)?.state, "queued");
+  assert.match(store.task(c.id)?.note ?? "", /used more than it reserved/);
+  time.now += 1;
+  store.complete(b.id, fixtureRun(800));
+  assert.ok("task" in store.claim(allow), "once everything running at the overrun has settled, admissions resume");
+  assert.equal(store.task(c.id)?.state, "running");
+});
+
+it("the overrun hold is stored, so it survives a restart, and a tool route that uses tokens must reserve some", () => {
+  const { store, db, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  assert.equal(code(() => store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: {} }))), "token_reservation_required");
+  const mk = () => { time.now += 1; return store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 1000 } })); };
+  const a = mk();
+  const b = mk();
+  const c = mk();
+  assert.ok("task" in store.claim(allow));
+  assert.ok("task" in store.claim(allow));
+  time.now += 1;
+  store.complete(a.id, fixtureRun(5000)); // FIXTURE overrun
+  const again = createAgentsStore(db, () => time.now); // the host restarts
+  assert.deepEqual(again.claim(allow), { refused: "nothing_runnable" }, "the hold is read from the database, not from memory");
+  assert.equal(again.task(c.id)?.state, "queued");
+  time.now += 1;
+  again.complete(b.id, fixtureRun(800));
+  assert.ok("task" in again.claim(allow));
+});
+
+it("the global stop ends agent plans in its own transaction: running plans are cancelled, waiting parts skipped, proposals discarded", () => {
+  const { store, db, time } = fresh();
+  db.exec("insert into users (id, email, password_hash, role, created_at) values ('u1', 'owner@example.test', 'x', 'operator', 1)");
+  db.exec("insert into ws_chats (id, owner, title, created_at, updated_at) values ('c1', 'u1', 'FIXTURE', 1, 1)");
+  const plan = (id: string, state: string) => {
+    db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, 'u1', 'c1', 'FIXTURE', ?, 1, '0123456789abcdef', '[]', null, null, 1, 1)").run(id, state);
+    for (const [idx, s] of [[0, state === "running" ? "running" : "waiting"], [1, "waiting"]] as const) db.prepare("insert into ws_plan_steps (plan_id, idx, objective, author, reviewer, profile, repo, after, reasons, state, execution_id, outcome) values (?, ?, 'FIXTURE', 'codex', 'claude_code', 'read_only', null, '[]', '[]', ?, null, '')").run(id, idx, s);
+  };
+  plan("p-run", "running");
+  plan("p-new", "proposed");
+  plan("p-old", "finished");
+  time.now += 1;
+  store.setStop(owner, true, "FIXTURE drill");
+  const state = (id: string) => String(db.prepare("select state from ws_plans where id = ?").get(id)?.state);
+  const steps = (id: string) => db.prepare("select state, outcome from ws_plan_steps where plan_id = ? order by idx").all(id).map((r) => `${r.state}/${r.outcome}`);
+  assert.equal(state("p-run"), "cancelled");
+  assert.deepEqual(steps("p-run"), ["stopped/global_stop", "skipped/global_stop"]);
+  assert.equal(state("p-new"), "discarded", "a plan approved after the stop would be one the owner saw before it");
+  assert.equal(state("p-old"), "finished", "finished plans are left alone");
+  store.setStop(owner, false, "FIXTURE release");
+  assert.equal(state("p-run"), "cancelled", "a release restarts nothing");
+});

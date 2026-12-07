@@ -48,7 +48,10 @@ imports, executions, agent tasks). Compare them with the live server. The live d
 ## Upgrades and rollback
 
 Before an upgrade: stop the service, run `deploy/volume-backup.sh`, copy the `.tgz` and its `.sha256` to a second device,
-then upgrade. An older release does not work on a database a newer one has migrated: it reports "Database has unsupported
+then upgrade. This cold backup is the only pre-migration copy: the host does not make one itself. On start, the host runs
+every pending migration in one `begin immediate` transaction and rolls the whole set back on any error, so a failed
+upgrade leaves the database exactly as it was (tested against a populated schema-0026 database with a forced failure
+part-way, `src/lib/mission/host/migration-upgrade.test.ts`). An older release does not work on a database a newer one has migrated: it reports "Database has unsupported
 migrations", every request fails and the database is left untouched (tested; also in `d4b4cc5`), so rollback always means the pre-upgrade backup. To roll
 back, restore the
 pre-upgrade backup into a new volume (step 3 above) and run the **old** release's `install-host.sh`. The upgraded volume

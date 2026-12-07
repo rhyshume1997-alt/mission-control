@@ -2,6 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
+import { admit } from "../workers/admission.ts";
+import { executorIds, gpuExecutors, resourcesSchema, type ExecutorId } from "../workers/protocol.ts";
 
 /**
  * Executions: work a conversation hands to real tools on the desktop worker (Claude Code, Codex), with an independent
@@ -15,12 +17,12 @@ export const executors = ["claude_code", "codex", "gemini", "grok", "opencode"] 
 export type ExecutorName = (typeof executors)[number];
 export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", opencode: "OpenCode (local Qwen)" };
 
-export type ChainStep = { taskId: string; title: string; providerId: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null; reservedTokens?: number | null; reservationBasis?: string | null };
+export type ChainStep = { taskId: string; title: string; providerId: string; modelId?: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null; reservedTokens?: number | null; reservationBasis?: string | null };
 export type ChainView = { review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] }; steps: ChainStep[] };
 
 /** What the host supplies. Every call goes through the agents host's own gates, budgets and global stop. */
 export type ExecutionPort = {
-  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number }): { rootTaskId: string; reviewId: string };
+  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string }): { rootTaskId: string; reviewId: string };
   chain(rootTaskId: string): ChainView | null;
   cancel(user: SessionUser, rootTaskId: string): void;
   /** The owner's note for the chain's next agent step. Throws when no agent step can follow. */
@@ -28,10 +30,73 @@ export type ExecutionPort = {
   logs(taskId: string): { attempt: number; line: string; at: number }[];
   /** True while the global stop is engaged. */
   stopped(): boolean;
-  /** The repositories and agent this host may delegate to. */
-  /** The agent that receives delegated work, the approved repositories, and which tools an online desktop worker has installed and could run. */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>> };
+  /**
+   * The agent that receives delegated work, the approved repositories, which tools an online desktop worker has installed
+   * and could run, whether any worker is online, and how many delegated steps the agent may run at once.
+   */
+  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>>; online?: boolean; parallel?: number; refusal?: (tool: string, model: string | null) => string | null };
+  /**
+   * The worker holding a running step's lease: whether it is still calling in, and whether the lease itself has run out
+   * (a worker can keep calling in while no longer reporting this job). Null when no worker holds it.
+   */
+  holder?(taskId: string): { online: boolean; stale?: boolean } | null;
+  /** Completed real runs per desktop tool on this host (evidence for plan proposals). */
+  measured?(): Record<string, number>;
+  /** The exact text the author and the reviewer would receive for a delegated step. Creates nothing. */
+  briefs?(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null;
 };
+
+/**
+ * Why a step is not moving, when the host can explain it: the budget is holding it, no worker is online, the tool is
+ * missing or the worker is refusing it for now (memory, GPU, its job limit), or the worker running it has gone quiet.
+ * `refusing` is the worker's own admission reason per tool; `holderStale` means the step's lease has run out although the
+ * worker may still be calling in.
+ */
+export type Availability = { online: boolean; installed: string[]; holderOnline: boolean | null; holderStale?: boolean | null; refusal?: (tool: string, model: string | null) => string | null };
+export function waitingReason(step: Pick<ChainStep, "state" | "providerId"> & { modelId?: string; note?: string }, a: Availability | null): string | null {
+  if (!a) return null;
+  const tool = toolOf(step.providerId);
+  const name = tool ? executorLabel[tool] : step.providerId;
+  if (step.state === "queued") {
+    if (!a.online) return "No desktop worker is online, so this step is waiting. It starts by itself when the worker is back; nothing is lost. You can stop it instead.";
+    if (tool && !a.installed.includes(tool)) return `${name} is not available on the online desktop worker (not installed, switched off, or it failed its check). The step waits until it is, or you can stop it.`;
+    const model = step.modelId && step.modelId !== "default" ? step.modelId : null;
+    const refusal = tool ? a.refusal?.(tool, model) ?? null : null;
+    if (refusal) return `${name} is installed on the online desktop worker, but going by the worker's last report it is not taking this step on now: ${refusal}. The step starts by itself when that changes, or you can stop it.`;
+    // The budget hold is decided when a worker asks for work, so it is only the reason once a worker could take the step.
+    if (step.note?.startsWith("Waiting: ")) return `${step.note} It starts by itself when that changes, or you can stop it.`;
+    return null;
+  }
+  if (step.state === "running" && a.holderOnline === false) return "The desktop worker running this step has stopped calling in. If it does not come back before its lease runs out, the step goes back to the queue and is tried again (at most twice in all).";
+  if (step.state === "running" && a.holderStale === true) return "The desktop worker is online but has stopped reporting this step, and its lease has run out. The step goes back to the queue and is tried again (at most twice in all).";
+  return null;
+}
+
+/**
+ * Why the online desktop workers would not take this step now, going by each worker's last report: its own admission rule
+ * applied to the step's own tool and model, counting only leases that have not run out. Null if any online worker would
+ * take it (or none has reported enough to say).
+ */
+export function workerRefusal(workers: { online: boolean; revokedAt: number | null; resources: unknown; executors: unknown; leases: { executor: string; expiresAt?: number }[] }[], now: number): (tool: string, model: string | null) => string | null {
+  return (tool, model) => {
+    if (!(executorIds as readonly string[]).includes(tool)) return null;
+    let reason: string | null = null;
+    for (const w of workers) {
+      if (!w.online || w.revokedAt !== null) continue;
+      const resources = resourcesSchema.safeParse(w.resources);
+      if (!resources.success) continue;
+      const x = ((Array.isArray(w.executors) ? w.executors : []) as { id?: unknown; verified?: unknown; models?: unknown }[]).find((e) => e.id === tool && e.verified === true);
+      if (!x) continue;
+      // A local model the worker does not offer is not this worker's to refuse.
+      if (model !== null && gpuExecutors.includes(tool as ExecutorId) && !(Array.isArray(x.models) && x.models.includes(model))) continue;
+      const running = w.leases.filter((l) => (executorIds as readonly string[]).includes(l.executor) && (l.expiresAt === undefined || l.expiresAt > now)).map((l) => ({ executor: l.executor as ExecutorId }));
+      const v = admit({ executor: tool as ExecutorId, model, ownerInitiated: true, resources: resources.data, running, now });
+      if (v.ok) return null;
+      reason ??= v.reason;
+    }
+    return reason;
+  };
+}
 
 export { executionMigration } from "./workspace-execution-migration.ts";
 
@@ -97,17 +162,18 @@ export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "rep
 }
 
 /** Live status while the chain runs: which step, which tool, and its latest activity lines. */
-export function progressText(view: ChainView | null, logs: (taskId: string) => string[]): string {
+export function progressText(view: ChainView | null, logs: (taskId: string) => string[], waiting?: (step: ChainStep) => string | null): string {
   if (!view) return "Starting…";
   const current = [...view.steps].reverse().find((s) => s.state === "running" || s.state === "queued") ?? view.steps[view.steps.length - 1];
   if (!current) return "Starting…";
   const tool = toolOf(current.providerId);
   const name = tool ? executorLabel[tool] : current.providerId;
   const tail = logs(current.taskId).slice(-6).map((l) => `> ${l.slice(0, 240)}`).join("\n");
-  const waiting = current.state === "queued" ? " (waiting for the desktop worker to pick it up)" : "";
+  const stalled = waiting?.(current) ?? null;
+  const pickUp = current.state === "queued" && !stalled ? " (waiting for the desktop worker to pick it up)" : "";
   // A blocked step needs the owner: say why, in the agents host's own words.
-  const why = current.state === "blocked" ? `\n\nReason: ${current.note || "not given."} It waits here until you decide in Agents and tasks, or stop it.` : "";
-  return `**${name}** is ${current.state === "running" ? "working" : current.state}${waiting}: ${current.title}${why}\n\n${tail}`;
+  const why = current.state === "blocked" ? `\n\nReason: ${current.note || "not given."} It waits here until you decide in Agents and tasks, or stop it.` : stalled ? `\n\n${stalled}` : "";
+  return `**${name}** is ${current.state === "running" ? "working" : current.state}${pickUp}: ${current.title}${why}\n\n${tail}`;
 }
 
 export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: ExecutionPort, clock: () => number = Date.now) {
@@ -119,10 +185,21 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
   // The worker store returns each job's log oldest first.
   const logLines = (taskId: string) => port.logs(taskId).map((l) => l.line);
   const sessionsOf = (taskId: string) => sessionsFrom(logLines(taskId));
+  /** Whether the desktop side explains a stalled step. Null when the host does not report worker presence. */
+  const waitingFor = () => {
+    const t = port.targets();
+    if (t.online === undefined) return () => null;
+    return (step: ChainStep) => {
+      const held = step.state === "running" ? port.holder?.(step.taskId) ?? null : null;
+      return waitingReason(step, { online: t.online === true, installed: t.installed, holderOnline: held?.online ?? null, holderStale: held?.stale ?? null, refusal: t.refusal });
+    };
+  };
 
   /** Moves every running execution on: live progress into its reply while it runs, the combined findings when it ends. */
   function sync(): void {
-    for (const r of db.prepare("select * from ws_executions where state = 'running'").all() as Row[]) {
+    const rows = db.prepare("select * from ws_executions where state = 'running'").all() as Row[];
+    const waiting = rows.length ? waitingFor() : () => null;
+    for (const r of rows) {
       const e = rowFrom(r);
       const view = port.chain(e.rootTaskId);
       if (!e.replyId) continue;
@@ -132,7 +209,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         store.event({ chatId: e.chatId, kind: "execution_delivered", detail: { execution: e.id, review: view.review.state } });
         continue;
       }
-      store.progress(e.replyId, progressText(view, logLines));
+      store.progress(e.replyId, progressText(view, logLines, waiting));
     }
   }
   const timer = setInterval(() => { try { sync(); } catch { /* the next tick retries */ } }, 3000);
@@ -142,7 +219,12 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     sync,
     close() { clearInterval(timer); },
     targets: () => port.targets(),
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number }): ExecutionRow {
+    /**
+     * `approved` is set for a part of an approved plan: the agent and project the owner approved, and the digest of what
+     * they approved. The part is refused if either now resolves differently, and the digest goes with the chain so every
+     * later step is checked against it when a worker claims it.
+     */
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName; maxRevisions: number; approved?: { agentId: string; project: string; digest: string } }, presetId?: string): ExecutionRow {
       if (input.author === input.reviewer) throw new ExecutionRefused("The reviewer must be a different tool from the one doing the work.");
       if (port.stopped()) throw new ExecutionRefused("The global stop is on, so nothing new can start.");
       const chat = store.chat(user.id, chatId);
@@ -156,6 +238,9 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (input.profile === "develop" && !targets.develop) throw new ExecutionRefused("Development access is switched off on this server until it has been shown working. Use read-only or research.");
       if (input.profile === "develop" && !repo) throw new ExecutionRefused("Development needs an approved repository, so it can run in its own branch.");
       const project = repo?.project ?? "general";
+      if (input.approved && (input.approved.agentId !== targets.agentId || input.approved.project !== project)) {
+        throw new ExecutionRefused("Where this part would go changed after you approved the plan (a different agent or project is set up now), so it was not started. Propose the plan again.");
+      }
       // OpenCode runs a local model, so it needs a model the worker has enabled; the cloud tools use their own default.
       const localModel = targets.models?.opencode?.[0] ?? null;
       if ((input.author === "opencode" || input.reviewer === "opencode") && !localModel) throw new ExecutionRefused("OpenCode has no local model enabled on the desktop worker.");
@@ -167,6 +252,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         ({ rootTaskId } = port.delegate(user, {
           agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: null,
           profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: modelFor(input.author), reviewerModel: modelFor(input.reviewer), maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
+          ...(input.approved ? { approval: input.approved.digest } : {}),
         }));
       } catch (err) {
         // The request is already in the chat: say plainly that it was not handed over, rather than leaving it waiting forever.
@@ -174,7 +260,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         throw err;
       }
       store.route(exchange.reply.id, "execution", `${input.author}+${input.reviewer}`, `Delegated to ${executorLabel[input.author]} on the desktop worker, reviewed independently by ${executorLabel[input.reviewer]}.`, []);
-      const id = randomUUID();
+      const id = presetId ?? randomUUID();
       const t = clock();
       db.prepare("insert into ws_executions (id, owner, chat_id, reply_id, root_task_id, objective, project, repo, profile, author, reviewer, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
         .run(id, user.id, chatId, exchange.reply.id, rootTaskId, input.objective, project, repo?.id ?? null, input.profile, input.author, input.reviewer, t, t);
@@ -195,9 +281,10 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     detail(owner: string, id: string) {
       const e = get(owner, id);
       const view = port.chain(e.rootTaskId);
+      const waiting = e.state === "running" ? waitingFor() : () => null;
       const steps = (view?.steps ?? []).map((s) => {
         const lines = port.logs(s.taskId).map((l) => ({ ...l, line: tidyPath(l.line) }));
-        return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400) };
+        return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400), waiting: waiting(s) };
       });
       return { execution: e, review: view?.review ?? null, steps };
     },
@@ -209,6 +296,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         if (code === "no_agent_step_left") throw new ExecutionRefused("No agent step is left in this chain, so nobody would read the note. Stop it and start again with a new brief instead.");
         if (code === "brief_full") throw new ExecutionRefused("The brief is full. Stop it and start again with a shorter brief.");
         if (code === "chain_not_running") throw new ExecutionRefused("This chain is no longer running.");
+        if (code === "approved_plan_part") throw new ExecutionRefused("This is part of a plan you approved, and it runs exactly as approved: a note would change what the tools receive. Stop the plan and propose it again with the change instead.");
         throw err;
       }
     },

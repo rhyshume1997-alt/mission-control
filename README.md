@@ -11,6 +11,10 @@ unavailable sensors.
 - [Security and recovery](docs/SECURITY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 
+Upgrading to RC3 or later: upgrade the desktop worker in the same maintenance window as the host. The host gives jobs
+only to a worker that performs the start check, so an older worker receives no work. See
+[Upgrading together with Mission Control](docs/DESKTOP-WORKER.md#upgrading-together-with-mission-control).
+
 ## Local development
 
 Use Node.js 22.23.5 and Python 3.11 or later. Start a local sandbox with its own
