@@ -1,12 +1,13 @@
-# Mission Control desktop companion (Windows prototype)
+# Mission Control desktop companion (Windows)
 
-Mission Control's characters on the Windows desktop, outside the browser: they stand and walk along the bottom of each
-monitor's work area, just above the taskbar, and show what Mission Control says they are doing. It is a prototype: no
-installer, no Windows service, no startup entry and no registry changes. You start it by hand.
+Mission Control's characters on the Windows desktop, outside the browser. They stand and walk on the top edge of the
+taskbar and on the top edges of application windows, or float wherever you put them, and show what Mission Control says
+they are doing. It reads one read-only endpoint with its own viewer token. With a separate, optional interactive
+credential it can also hold Ozo chats and grant or refuse pending approvals, each after an explicit confirmation.
 
-Status: **prototype, demo mode only until the server follow-up below exists.** Mission Control has no read-only token
-for a device like this yet, so today the companion always runs in "Demo — not connected" mode, with characters idling
-and never shown as working.
+Status: **release candidate, not yet installed anywhere.** Live mode has been run against the `claude/viewer-device-token`
+branch's host on this PC (see "What has been checked"). The interactive features follow that branch's client contract
+(`docs/COMPANION-API.md`), which has not been merged yet.
 
 ## Start it
 
@@ -18,10 +19,10 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1     # builds bin\MissionCon
 .\bin\MissionControlCompanion.exe                        # starts it; a tray icon appears
 ```
 
-To stop it: tray icon → Quit. Only one copy runs at a time. `bin\` is git-ignored: the program and the copied art are
-never committed. Run `build.ps1` again after pulling new art.
+To stop it: tray icon → Quit. Quitting only stops this program: it sends nothing to Mission Control and no server work
+is touched. Only one copy runs at a time. `bin\` is git-ignored. Run `build.ps1` again after pulling new art.
 
-Unit tests (pure logic, no window, no network):
+Unit tests (pure logic, plus HTTP tests against local test servers on 127.0.0.1):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\test.ps1
@@ -29,38 +30,59 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
 
 ## Using it
 
-- **Click-through by default.** The characters never take focus and clicks pass through them to whatever is underneath.
-- **Interact mode**: press **Ctrl+Alt+Shift+M** (or tray → Interact). Click a character to open a small panel with its
-  current activity from Mission Control, a note on what art it has, and a link that opens Mission Control in your
-  browser (Ozo's link goes to Approvals). Press the hotkey again to go back to click-through. Clicking the orange
-  "Demo — not connected" label explains the connection state.
-- **Tray icon**: show or hide the characters (double-click also toggles), interact mode, per-character visibility,
-  full-screen pausing, Connect, Open Mission Control, open the settings folder, Quit.
-- **Ozo appears only when approvals are waiting** (live mode). He walks in, and his panel links to Approvals. The
-  companion cannot approve anything.
-- **Automatic pause**: the characters hide, the animation timer stops and polling stops while
-  - a full-screen app or game is in front, on any monitor: Windows reports exclusive Direct3D full screen; or the
-    window in front covers its whole monitor (its visible frame, not its invisible borders) and either has no title bar
-    or, not maximised, exactly matches the monitor; or Windows reports "busy" or presentation mode and the window in
-    front covers its monitor. An ordinary maximised window never counts, even with an auto-hiding taskbar;
+- **Click-through by default.** The characters never take focus and clicks pass through them.
+- **Interact mode**: **Ctrl+Alt+Shift+M** (or tray → Interact). Click a character for its panel: its current activity
+  (a fixed phrase), genuine counts (running, waiting for approval, queued), a note on its art, and **Open in Mission
+  Control** (Ozo's goes to Approvals). **Drag** a character to move it. Press the shortcut again to go back to
+  click-through.
+- **Hide shortcut**: **Ctrl+Alt+Shift+H** hides or shows everyone (tray double-click too). Both shortcuts are set in
+  the settings; if another program already holds one, the tray item says "shortcut unavailable" and the menu still
+  works.
+- **Desktop mode** (default): characters stand on the floor (the top of the taskbar; monitors side by side at the same
+  height and scale share one floor) and stroll along it. Drop one on the top edge of an application window and it
+  stands and strolls there, and rides along when the window moves. When the window closes, is minimised or maximised,
+  or another window covers that spot, it goes back to the floor below.
+- **Floating mode**: each character stays exactly where you drop it (kept whole on a monitor) and idles there.
+- **Focus**: Off, Only Ozo (who still appears only when approvals wait), or Hide everyone.
+- **Gaming**: automatic pausing for full-screen apps and games (on by default), and a manual "Gaming mode now" that
+  hides everything until you switch it off.
+- **Per character**: show or hide, size (75 to 150%), "Put back in its usual spot".
+- **Start with Windows** (tray): one value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, for your user
+  only, no administrator rights. It is never added twice: if another Run value or a shortcut in your Startup folder
+  already starts the companion, nothing is added. If Task Manager's "Startup apps" has it switched off, it says so.
+- **Ozo appears only when approvals are waiting** (live mode). His panel links to Approvals. Without an interactive
+  credential the companion cannot approve anything.
+- **Ozo chat and approvals** (tray, or "Open Ozo chat and approvals" in a character's panel; needs an interactive
+  credential, see below): a window with two tabs.
+  - **Ozo**: your Ozo conversations (newest first, "More" for older ones), the selected one's history, a message box
+    (at most 4,096 bytes), **Send**, **Stop reply** and **Try again**. A new conversation is created on your first
+    message, titled from it, with the first model Mission Control lists as installed, never with saved memory. The
+    reply streams in as it is written. Ozo must be switched on in Mission Control (the Assistant module).
+  - **Approvals**: what is waiting (action, agent, task, state, times, the brief), refreshed every 20 seconds while the
+    tab is open. **Grant…** and **Refuse…** show exactly what will be decided and ask again (No is the default); the
+    decision is sent once, with the version from the list. If Mission Control says it was already decided, expired,
+    the task stopped or something changed, nothing is recorded, nothing is resent, and the list is fetched again.
+  - Closing the window, or quitting the companion, stops only a reply this window is still receiving (by closing that
+    connection). Agent tasks, missions and anything else keep running on Mission Control.
+- **Automatic pause**: the characters hide, the animation timer and the polling stop while
+  - a full-screen app or game is in front: Windows reports exclusive Direct3D full screen; or the window in front is
+    visible, not cloaked, covers its whole monitor (its visible frame, within 2 px) and either has no title bar or, not
+    maximised, matches the monitor; or Windows reports "busy" or presentation mode and the (not maximised) window in
+    front covers its monitor. An ordinary maximised window never counts. Per app, `heavyApps` always pauses and
+    `neverPauseApps` never counts as full screen;
   - a heavy app from the settings list is in front (default `Resolve.exe`, DaVinci Resolve);
   - the screen is locked or the session is away.
-  They come back on their own when that ends. While paused the only work is a foreground-change hook plus a check every
-  3 seconds.
-- **Monitors**: one strip window per monitor, on the bottom of its work area, sized for that monitor's DPI. Characters
-  are shared between monitors in proportion to their width (or kept on the primary monitor, see settings). Plugging in
-  or removing a monitor, changing scaling, or moving the taskbar rebuilds the layout.
 - Windows' "Animation effects" setting off means still characters and no strolling.
 
 ## What each character does
 
-Same honesty rules as the office (`src/lib/mission/characters/office-state.ts` and `office-sim.ts`): a character works
-only while Mission Control says a real task bound to it is running; strolling is idle behaviour, never shown as work;
-with no live feed nobody works.
+Same honesty rules as the office (`src/lib/mission/characters/office-state.ts`): a character works only while Mission
+Control says a real task bound to it is running; strolling is idle behaviour, never shown as work; with no live feed
+nobody works.
 
 | Mission Control status | On the desktop |
 |---|---|
-| Live, working or reviewing (states `type`, `build`, `research`, `read`, `draw`, `review`, `think`) | Stays at its spot, idle loop, green dot; panel shows the real reason, e.g. "Working: …" |
+| Live, working or reviewing (states `type`, `build`, `research`, `read`, `draw`, `review`, `think`, `task`) | Stays at its spot, idle loop, green dot; panel: "Working on a task." and the counts |
 | Live with a missing or unrecognised state | Idle, no badge: never shown as work |
 | Live or available, waiting (approval or queue) | Stays at its spot, amber dot |
 | Available, idle | Idle loop; characters with real walk frames stroll now and then |
@@ -69,156 +91,202 @@ with no live feed nobody works.
 | Finished or failed a task (last 20 s) | Tick or "!" badge |
 | Demo, refused, unreachable or stale feed | Everyone idles; the label says which; nobody works |
 
-Art, from the committed files only (copied into `bin\art` by `build.ps1`):
+### The eight characters and their art
 
-| Character | Source | Movement |
+The companion loads every character from a registry, from committed art only (copied into `bin\art` by `build.ps1`):
+
+| Character | Art now | Movement |
 |---|---|---|
-| Claude, Ozo | Animation handover v0.2 (`docs/art/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE` (screen right) and `walk_SW` (screen left, the pack's mirrored clip), `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
-| Sys | Character pack v0.1 (`public/characters/v0.1/sys/`, provisional) | Walks with his v0.1 walk frames, mirrored by the companion for walking left; stands on his still, facing the way he last walked |
-| ChatGPT, Gemini, Grok, Qwen, Meta | v0.2 `idle_front` (the legacy v0.1 idle loops) | **No walk frames: they idle in place.** The panel says so. `stillsMayGlide: true` lets them move as an unchanged still, which the office allows; it is off by default and never a bounce or tilt |
+| Claude, Ozo | Animation pack v0.2 (`docs/art/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE`/`walk_SW`, `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
+| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | v0.2 `idle_front` or the v0.1 idle | **Not yet animated: they stand in place** and the panel and tray say so. No bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
 
-`build.ps1` copies only the files the companion uses (manifests, stills, and the `idle_front`, `walk_SE`, `walk_SW`,
-`stand_SE` and `stand_SW` strips) from those committed folders into `bin\art\v0.1` and `bin\art\v0.2`. The web app's
-own runtime copy of the v0.2 atlases is planned under `public/characters/v0.2/` on the office branch; once that is
-merged, `build.ps1` can read from there instead (the strip and manifest layout must match).
-
-Not used on the desktop: the v0.2 `sit`, `seated`, `type` and `standup` clips face a desk (NE/NW) and there is no desk
-on a taskbar; working is shown by the badge instead.
+When a rigged atlas arrives at `public/characters/v0.3/<id>/atlas.json` (the office's atlas format: `frames`,
+`animations`, `meta.image`, `meta.size`; optional `durationsMs`), `build.ps1` copies it and its image, and the companion
+uses its `idle_front`, `walk_SE`/`walk_SW` and `stand_SE`/`stand_SW` clips for that character on the next start. An
+atlas with a cell outside its image, an image name that leaves the folder, or only one walking direction is not used
+for walking. Sys no longer uses his provisional v0.1 walk sheet.
 
 ## Settings
 
-`%LOCALAPPDATA%\MissionControlCompanion\config.json`, written with defaults on first start. Restart after editing by
-hand (the tray changes save themselves).
+`%LOCALAPPDATA%\MissionControlCompanion\config.json`, written with defaults on first start. Tray changes save
+themselves; tray → Reload settings picks up hand edits.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `missionControlUrl` | `""` | Mission Control's address, e.g. `https://mission.example`. HTTPS only (plain HTTP only for localhost) |
+| `missionControlUrl` | `""` | Mission Control's address, e.g. `https://mission.example`: scheme, host and port only. HTTPS only (plain HTTP only for localhost) |
 | `characters` | all `true` | Per-character visibility. `ozo: true` means "appear when approvals wait" |
-| `heavyApps` | `["Resolve.exe"]` | Process names that pause the companion while in front (`.exe` optional, any case) |
+| `sizes` | `{}` | Per-character size in percent (50 to 200) |
+| `positions` | `{}` | Where a character was put by hand (feet, physical pixels) |
+| `mode` | `"desktop"` | `"desktop"` or `"floating"` |
+| `focusMode` | `"off"` | `"off"`, `"ozo"` or `"all"` |
+| `gamingMode` | `false` | Hide everything until switched off |
+| `windowEdges` | `true` | Characters may stand on application windows' top edges |
+| `freeRoam` | `true` | Strolling covers the whole floor, not just near the character's spot |
+| `heavyApps` | `["Resolve.exe"]` | Process names that pause the companion while in front |
+| `neverPauseApps` | `[]` | Process names never treated as full screen |
 | `pauseOnFullScreen` | `true` | Pause behind full-screen apps and games |
 | `monitors` | `"all"` | `"all"` or `"primary"` |
-| `sizePx` | `96` | Character height in logical pixels (48 to 256), scaled per monitor DPI |
+| `sizePx` | `96` | Base character height in logical pixels (48 to 256), scaled per monitor DPI |
 | `interactHotkey` | `"Ctrl+Alt+Shift+M"` | Two or more modifiers plus a letter or digit, or one modifier plus F1–F24 |
+| `hideHotkey` | `"Ctrl+Alt+Shift+H"` | Same rules; refused if it is the interact shortcut |
 | `stillsMayGlide` | `false` | Let characters without walk frames move as an unchanged still |
 | `hideNotConnected` | `false` | Hide characters Mission Control reports as not connected |
 | `pollSeconds` | `5` | Polling interval while live (5 to 300) |
 
-Files in that folder, and nowhere else: `config.json`, `token.dat` (the token and the address it belongs to,
-DPAPI-encrypted), `companion.log` (problems only, capped at 256 KB; fixed wording and status codes only, never the
-token and never anything from a reply).
+Files in that folder, and nowhere else: `config.json`, `token.dat`, `interactive.dat` (only if you store an interactive
+credential), `companion.log` (problems only, capped at
+256 KB). The folder is made private to your Windows user (inheritance off; your user and SYSTEM only) before a token
+is stored or read; if the folder belongs to someone else the token is not used.
 
 ## Connecting to Mission Control
 
-The companion never reads browser cookies, saved passwords or any other stored credential. It uses its own read-only
-token, which you paste once into tray → **Connect to Mission Control…**. The token is encrypted with Windows DPAPI for
-your Windows account (`CurrentUser` scope, plus fixed program entropy) and stored as
-`%LOCALAPPDATA%\MissionControlCompanion\token.dat`, **together with the origin (scheme, host and port) it was given
-for**, inside the same encrypted blob. It is released only when the configured address has that same origin, checked
-again just before each request, and sent only as `Authorization: Bearer …` over HTTPS (plain HTTP only to
-localhost); redirects are not followed. Changing the address without entering a new token forgets the old one, and a
-token stored for another origin is never used. "Forget token" in the same dialog deletes it.
+1. In Mission Control (signed in as the operator), create a viewer device: `POST /api/v1/viewer-devices` with a name
+   (the Settings screen for this is on the `claude/viewer-device-token` branch). The token is shown once.
+2. Tray → **Connect to Mission Control…**: paste the address and the token.
+3. Optional, for Ozo chat and approvals: in Mission Control's Agents page, "Companion credentials", create one (it
+   looks like `mcc1.<host>.cc-<id>.<secret>` and is shown once) and paste it in the second box of the same dialog. The
+   companion checks it with `GET /api/v1/companion/session` and refuses it if it was issued by a different Mission
+   Control. "Forget interactive credential" removes it; changing the address without a new one also forgets it.
 
-Until a matching token and address are both stored, it runs in **Demo — not connected** mode. A refused token
-(401/403), a missing endpoint (404), a redirect or an unreachable host shows "Not connected" with the reason in the
-label's panel. Replies are trusted only while current:
+The companion never reads browser cookies, saved passwords or any other stored credential.
 
-- Each request has a 10-second deadline for the whole exchange (connection and full body), and is cancelled when the
-  companion is hidden, paused or reconfigured. A reply to a request started under an older configuration (token
-  forgotten, address changed, hidden) is thrown away.
-- Freshness comes from Mission Control's own `at` timestamp: a report more than 2 minutes old or more than 2 minutes
-  ahead of this PC's clock, one that goes backwards, or one whose `at` has not moved for 30 seconds is not shown as
-  live. A live feed with no current report for 30 seconds becomes "Lost contact" and stops driving anyone.
+### How the token and the replies are handled
 
-## Server follow-up (owner): the endpoint and token the companion needs
-
-Mission Control has nothing suitable today. The office's data, `GET /api/v1/office/state` in
-`src/lib/mission/host/router.ts`, accepts only the operator's browser session cookie (`mc_session`); the only bearer
-credentials are collectors (which write telemetry) and desktop workers (which run tasks). Reusing either for a display
-would give it more than it needs, so no server code was added. What is needed:
-
-1. **A "viewer device" credential**: created by the operator in Settings, shown once, stored as `sha256` like collector
-   tokens (`token_hash`, `newToken()` gives 43 base64url characters, which the companion accepts), named, revocable,
-   with `created_at`, `last_used_at` and an audit entry on creation, use and revocation. It grants read access to the
-   one endpoint below and nothing else: no session, no writes, no other routes.
-2. **`GET /api/v1/office/companion`**, authenticated only by `Authorization: Bearer <viewer token>`, 401 for an
-   unknown or revoked token, 404 when the AI Agents module is off (as the office), GET only. It returns the statuses the
-   office already computes, so the state logic stays in one place:
-
-   ```json
-   {
-     "at": 1765100000000,
-     "approvalsPending": 2,
-     "statuses": [
-       { "id": "claude", "presence": "live", "state": "build", "reason": "Working: …", "place": "station",
-         "taskId": "…", "partner": null, "oneShot": null, "counts": { "running": 1, "waiting": 0, "queued": 2 } }
-     ]
-   }
-   ```
-
-   `statuses` is `officeState(snapshot)` from `src/lib/mission/characters/office-state.ts`, built from the same snapshot
-   `/api/v1/office/state` assembles; `approvalsPending` is the number of approvals in state `pending` (as the office
-   counts them). Nothing else from the snapshot (no costs, runs, workers or prompts) is needed. The companion shows
-   `reason` (which can contain a task title) only in its panel on your own desktop.
-3. Consider rate limiting per token (the companion polls every 5 seconds while showing, and not at all while paused).
-
-Once that exists: create a viewer token in Mission Control, then tray → Connect, paste the address and the token.
+- **Storage**: DPAPI for your Windows account (`CurrentUser` scope, fixed program entropy), together with the origin
+  it was given for, in one encrypted blob, written to a uniquely named file that only your user (and SYSTEM) can read
+  and swapped in atomically. Changing the address without a new token forgets the old one.
+- **Use**: before each request the blob is decrypted into a byte array, checked against the configured origin, used to
+  build the `Authorization: Bearer` header, and cleared. Residual risk: .NET strings are immutable, so the header
+  string itself, and copies inside the HTTP stack, can stay in the process's memory until the garbage collector
+  reuses it. A memory dump of the running companion could contain it.
+- **Where it goes**: only `GET /api/v1/office/companion` on the stored origin, built from the parsed address (paths,
+  queries, fragments and user info in the address are refused; host names are compared in one canonical form, so
+  Unicode, punycode and case variants match only when they are the same host). Never through a proxy (the system
+  proxy is ignored for every request), never after a redirect, HTTPS only except to localhost.
+- **TLS**: certificates are checked by Windows as usual. A root certificate trusted on this PC (for example one added
+  by antivirus or a company proxy) can still intercept HTTPS. Key pinning is an open item.
+- **Logs, report, crash dumps**: `companion.log`, the `--report` file, the settings and the tray tooltip only ever
+  hold fixed sentences, categories and numbers: never the token, never anything from a reply, never exception
+  messages. Unhandled failures log only a fixed sentence and the exception's type name. The companion asks Windows
+  Error Reporting not to collect crash reports for it, for your user only (`WerAddExcludedApplication`, which writes
+  `HKCU\Software\Microsoft\Windows\Windows Error Reporting\ExcludedApplications\MissionControlCompanion.exe`); the
+  report says whether that was confirmed.
+- **Untrusted replies**: everything in a reply is mapped through closed lists (presence, state, place, one-shot
+  state) or read as a capped number. The server's free text (`reason`, task ids, partner) is never kept, shown,
+  logged or saved; the panel shows the companion's own fixed phrases.
+- **The interactive credential** is a second, separate secret under the same rules: its own file
+  (`interactive.dat`), its own DPAPI entropy and blob header (neither store can be read as the other), bound to the
+  origin it was given for, decrypted per request into bytes that are cleared, never through a proxy, never after a
+  redirect. It is sent only to `/api/v1/companion/*` (a fixed pattern of routes and query characters; GET and POST
+  only); the read-only feed refuses to send it, and the interactive routes refuse the viewer token, so read-only mode
+  can never reach them. POSTs carry `x-mc-request: 1` and no `Origin`. After a 401 the companion stops using it until
+  you connect again; after a 429 it sends nothing for at least 60 seconds (longer if `retry-after` says so).
+- **Ozo replies, chat titles and approval details are untrusted**: they are shown only as plain text in the window,
+  after control, direction-override and zero-width characters are removed, and capped (titles 160 characters,
+  briefs 700, a reply 32,000). They are kept in memory only while the window shows them: never written to the log,
+  the report, the settings or any other file. Mission Control's error words are matched against a fixed list and
+  shown as the companion's own sentences.
+- **Freshness**: each request has a 10-second deadline for the whole exchange and is cancelled when the companion is
+  hidden, paused, reconfigured or closed; only one request is ever in flight. Replies from an older configuration, or
+  that arrive out of order, are discarded. A report whose `at` is more than 2 minutes old or ahead, goes backwards, or
+  has not moved for 30 seconds is not shown as live; with no current report for 30 seconds the feed becomes "Lost
+  contact".
 
 ## Design notes
 
-- **Technology**: C# 5 on .NET Framework 4.8, compiled by Windows' own `csc.exe`; no `dotnet` SDK is installed on this
-  machine and none is needed. Windows Forms for the tray, panel and dialog; raw Win32 for the overlay.
-- **Overlay**: per monitor, a `WS_POPUP` window with `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
-  WS_EX_NOACTIVATE | WS_EX_TOPMOST`, drawn with `UpdateLayeredWindowIndirect` from a premultiplied 32-bit DIB.
-  Interact mode removes only `WS_EX_TRANSPARENT`; fully transparent pixels still pass clicks through. Only changed
-  rectangles are repainted and sent to the compositor. Frames are scaled once per size, so drawing never rescales.
-- **Timing**: one timer whose interval is the time to the next frame change (each frame's own duration from the
-  manifests), 66 ms steps (15 Hz) while someone walks, up to 1 s when nothing changes. Idle loops share one clock so most frame
-  changes land together.
-- **DPI**: the process asks for per-monitor DPI awareness v2, falling back to v1, the Windows 8.1 call, then system
-  awareness; the mode it got is in the report (and in the log if it is not per-monitor). Monitor rectangles are then
-  physical pixels and each monitor's scale comes from `GetDpiForMonitor`.
-- **Compositor failures**: if `UpdateLayeredWindowIndirect` and the `UpdateLayeredWindow` fallback both fail, the
-  strip is marked not presented and repainted whole on the next check (within 2 s).
-- **Pause detection**: `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` plus a 2 s check (3 s while paused):
-  `GetForegroundWindow`, the process image name (`QueryFullProcessImageName`, limited access), window and monitor
-  rectangles, the DWM visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`), the title-bar and maximised styles, and
-  `SHQueryUserNotificationState`.
-- **Code**: `src/Core/` is the logic `test.ps1` tests: state mapping, layout, motion, pause rules, settings, token
-  binding, the feed state machine (`FeedMachine`), feed and manifest parsing, and the HTTP transport (tested against
-  local test servers on 127.0.0.1). `src/App/` is the Windows part.
+- **Technology**: C# 5 on .NET Framework 4.8, compiled by Windows' own `csc.exe`. Windows Forms for the tray, panel
+  and dialog; raw Win32 for the character windows.
+- **Windows**: one small window per character plus one for the status label: `WS_POPUP` with `WS_EX_LAYERED |
+  WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`, drawn with `UpdateLayeredWindowIndirect`
+  from a premultiplied DIB. A window is repainted only when its frame or badge changes, and only moved otherwise.
+  Interact mode removes `WS_EX_TRANSPARENT`; transparent pixels still pass clicks through.
+- **Window edges**: `EnumWindows` (top-most first), each window's DWM visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`),
+  cloaking (`DWMWA_CLOAKED`), minimised, maximised, tool-window, always-on-top and title-bar styles, owner, and shell
+  window classes. A window is an edge only if it is a visible, uncloaked, restored application window at least two
+  characters wide and 80 px tall, not ours, with room above it on its monitor; the parts of the edge covered by
+  windows above it are cut out. At most the 40 topmost candidates are looked at. Windows are read only while someone
+  stands on an edge or is being dragged (every 300 ms, and on every foreground change).
+- **Timing**: one timer whose interval is the time to the next frame change, 66 ms steps (15 Hz) while someone walks,
+  up to 1 s when nothing changes.
+- **DPI**: per-monitor DPI awareness v2 (with fallbacks, reported). Monitor rectangles and window frames are physical
+  pixels; frames are compared with monitors only when per-monitor aware.
+- **Code**: `src/Core/` is the tested logic (state mapping, world geometry, layout, motion, pause rules, settings,
+  start-up plan, address parsing, token binding, the feed state machine and request loop, parsing, transport, and the
+  interactive client in `Interactive.cs`: credential shape, untrusted text, route parsing, the companion transport and
+  stream reader, and the approval and chat state machines).
+  `src/App/` is the Windows part.
 
-Test-only switches: `--demo` (ignore any token), `--exit-after <s>`, `--hide-after <s>`, `--report <file>` (writes
-monitors, strips, art, pause decisions, CPU and memory), `--config <file>`, `--art <folder>`.
+Test-only switches: `--demo`, `--exit-after <s>`, `--hide-after <s>`, `--report <file>`, `--config <file>`,
+`--art <folder>`, `--data <folder>` (use a scratch folder instead of `%LOCALAPPDATA%\MissionControlCompanion`),
+`--place <id> <x> <y>` (drop a character at a screen point after start-up, as a drag would).
 
-## What has been checked (7 December 2026)
+## What has been checked
 
-On the development desktop: Windows 11 Home 10.0.26300, .NET Framework 4.8 (`csc` 4.8.x, C# 5), two 3840 × 2160
-monitors at 150% scaling (the second to the left of the primary), taskbar at the bottom.
+Anything not listed here was not run. All on the owner's PC (Windows 11 Home 10.0.26300, two 3840×2160 monitors at
+150%, .NET Framework 4.8 csc), 7 December 2026.
 
-| Check | Result |
-|---|---|
-| `test.ps1` | 48 tests, 20,405 assertions, 0 failed (includes the loopback server tests: good reply, drip-fed reply cut off by the deadline, cancellation, redirect not followed, token never sent to another origin, reply text never logged) |
-| `build.ps1` | Builds with no warnings; 9.3 MB of art copied |
-| Start, demo mode, 95 s (`--demo --hide-after 70 --exit-after 95`, `pauseOnFullScreen: false`) | Both monitors found with the right scale; one strip window per monitor at the bottom of each work area (3840 × 177 at y = 1911, physical pixels); extended style `0x080900A8` (layered, transparent, tool window, topmost, no-activate); all eight art sets loaded; hotkey registered; foreground hook installed; quit by itself with exit code 0 and no process left |
-| CPU while showing (7 characters, Claude and Sys strolling) | 0.58% of one core over 70 s (process CPU time, measured inside and outside the process) |
-| CPU while hidden | 0 ms over 25 s |
-| Memory | 66 MB working set, 50 MB private |
-| After the review fixes, 50 s (`--demo --hide-after 35 --exit-after 50`, `pauseOnFullScreen: false`) | DPI awareness per-monitor v2; 0.67% of one core while showing over 35 s; 0 ms while hidden over 15 s; 67 MB working set, 48 MB private; 729 redraw passes, 0 failed compositor updates; exit code 0, no process left |
-| Full-screen rule after the review fixes (default settings, 8 s) | Paused after 2 s: the app in front had no caption and its frame (from the compositor) exactly covered the second monitor, with Windows reporting "busy" (state 2) |
-| Pausing behind a full-screen app | Seen for real: with the Claude desktop app covering a whole monitor (Windows reported "busy", state 2), the companion paused after 2 s |
-| Visual check | A one-off capture of the primary strip showed the characters drawn with transparency over the app behind, feet on the work area's edge, and the "Demo — not connected" label (capture deleted afterwards) |
+**Unit tests**: `powershell -ExecutionPolicy Bypass -File .	est.ps1` at 467b36b: 84 tests, 21,388 assertions passed,
+0 failed, in 8 seconds (at 6574a09: 84 tests, 21,382 assertions, twice). The interactive client's tests run against a local fixture server on 127.0.0.1 whose replies
+are FIXTURES shaped like `docs/COMPANION-API.md`: credential shape, untrusted text, parsing, the host id check, the
+decision body (exactly `{grant, version}`, `x-mc-request`, no `Origin`), a 409 leading to a fresh list with nothing
+resent, 401 stopping and 429 waiting with no requests, conversations, the NDJSON stream (split lines and a split
+character), cancelling (the connection closes and no other route is called), a dropped stream retried with the same
+key and answered as a duplicate, no proxy, and server text never reaching anything written.
 
-Not run yet: live mode (no server endpoint exists), interact mode and the panel by hand, the tray menu by hand,
-monitors being added or removed while running, DPI changes while running, a heavy app such as DaVinci Resolve in
-front (the rule is unit-tested only), and anything on a machine other than this one. The CPU figures do not include the
-Desktop Window Manager's own work in composing the windows.
+**Live run, read-only mode and desktop behaviour** (host: `claude/viewer-device-token` at 0e07668 on scratch data,
+viewer token created through the operator route and stored with DPAPI; companion built from the RC4 working tree):
+- Demo at 1.1 s, Live at 1.8 s (one task running, one waiting, one approval), Refused at 57.2 s after the viewer
+  device was revoked at 62.8 s host time; 12 requests served, 11 answered 200 before the revocation.
+- Per-monitor DPI v2; Windows Error Reporting exclusion confirmed in HKCU; both shortcuts registered.
+- Two monitors joined into one floor at y 2088 from x −3840 to 3840; all eight characters placed from the registry
+  (Ozo and Claude animated from v0.2; the other six stand and are labelled not yet animated).
+- `--place claude 1600 795` landed on our own test window's top edge (feet 800); Claude went back to the floor at
+  3.6 s when that edge went away. **Riding along with a moving window was not observed** (0 rides).
+- 72 seconds with 8 windows: 1.13% of one core, working set 73.9 MB, private 50.2 MB; 1,677 repaints, 0 failed
+  compositor updates; exit code 0; no processes left.
+- The token secret, the device id and the private office text were absent from `companion.log`, `config.json` and
+  the report.
+
+**Live run, interactive routes** (host: `claude/viewer-device-token` at 69884b9 on scratch data, with a FIXTURE Ozo
+model provider that streams 30 numbered pieces; the viewer token and two interactive credentials created through the
+operator routes and stored with DPAPI; companion at 467b36b). The companion app connected its interactive credential
+("connected (chat and approvals)", one request) while its feed went live. A scratch driver then used the same client
+library and DPAPI store; 27 of 27 checks passed:
+- the viewer token was refused by the interactive transport and the interactive credential by the read-only feed,
+  both before sending; the session's host id matched the credential;
+- a decision with an old version got 409 stale and nothing was recorded; the grant with the listed version got 200;
+  the same decision again got 409 already decided; the list was then empty;
+- conversations listed, models listed, a conversation created; a reply streamed (1 accepted, 30 deltas, 1 completed)
+  and the history showed it completed; the same request key and body again was answered as a duplicate and the
+  model was not called again;
+- stopping after 3 deltas returned in 233 ms; the host saw the connection close, aborted the model call after 3
+  pieces and stored the turn as cancelled; nothing else was called;
+- a second credential, revoked on the host while connected, got 401, and the client sent nothing more;
+- the per-credential budget answered 429 after 106 quick requests; the client then waited 60 s and sent nothing.
+The three secrets, the private office text and the reply text were absent from every file the companion and the
+driver wrote. The first two attempts found two problems: the harness had Ozo switched off, and the client created
+conversations with no model, which Mission Control refuses to answer. The client now picks an installed model
+(467b36b).
+
+**Installer**: `install.ps1` and `uninstall.ps1` with `-Target`, `-StartMenu` and `-SettingsFolder` pointed at a
+scratch folder: 82 manifest lines, unchanged after a second install; uninstall removed 42 files and the shortcut and
+kept a file added by hand.
+
+**Not run** (needs the owner, by hand): the tray menu, dragging with the mouse, the interactive window's buttons and
+confirmation dialogs, Start with Windows against the real Run key, the hide shortcut held by another program, gaming
+mode with a real game, and the installer into the real `%LOCALAPPDATA%Programs`. Windows support is not verified
+until the owner has tried these.
 
 ## Known limits
 
-- Not signed. Windows SmartScreen may ask before the first run of a locally built program.
-- Pausing is all-or-nothing across monitors (a full-screen game on one monitor hides the characters on all).
+- Not signed. Windows SmartScreen may ask before the first run of a locally built or installed program ("More info" →
+  "Run anyway").
+- Pausing is all-or-nothing across monitors.
 - Full-screen detection does not cover a window that is full-screen on a monitor while another app has focus.
-- Characters stay on their own monitor; they do not walk between monitors.
-- The text in the panel uses Windows Forms at the monitor's scale; on mixed-DPI setups it is sized for the monitor the
-  character is on.
-- All animation art is provisional (see the pack's README and `docs/CHARACTER-ASSET-GAPS.md`).
+- Characters do not walk between floors that are not joined (different heights or scales); drag them instead.
+- A character standing on a window edge is drawn above every window (it is always on top), so a window brought in
+  front of that spot sends it back to the floor within 300 ms rather than hiding it.
+- All animation art is provisional; six characters are not yet animated.
+- The interactive window is plain Windows Forms. Replies are shown as plain text (no formatting).
+- The interactive features target an unmerged host branch; if the contract changes before it merges, the client must
+  follow.
