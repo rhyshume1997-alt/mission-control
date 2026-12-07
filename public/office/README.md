@@ -34,8 +34,10 @@ easel, sofa, table, approvals kiosk and plants. `art.json` does not apply to it 
 - Ozo and Claude are drawn from the owner's animation pack v0.2 (`public/characters/v0.2/`, see
   docs/ANIMATION-PACK-V0.2.md): walking and standing in four directions, and at their desks sitting down, seated,
   typing (only while a recorded task of theirs runs) and standing up, facing the desk from behind (north-east or
-  north-west). The office's chair stays a separate object. Until a pack atlas has loaded, or if it cannot, they fall
-  back to v0.1.
+  north-west). Seated, they sit where their frames' hands reach the desk (`reachSeat`), on the office's own chair
+  drawn there: the seat under them and the backrest as a separate object sorted in front of them. Finished chair
+  artwork needs the same split (seat and backrest as two pieces). Until a pack atlas has loaded, or if it cannot,
+  they fall back to v0.1, with the v0.1 chair at the station.
 - Everyone else uses v0.1: directional frame strips where they exist (docs/ASSET-PIPELINE.md), otherwise one view,
   mirrored for left, so one walking away from the viewer still shows its front. Seated characters without sitting
   frames are their picture with the legs hidden at seat height. Someone resting, asleep or not connected on a sofa

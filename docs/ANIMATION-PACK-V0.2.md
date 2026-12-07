@@ -30,7 +30,18 @@ how, and what was checked. Added 7 December 2026. **The art is provisional**; no
     facing what the pose is about (the approvals station, the table).
   - At the character's own desk: `sit_*` once, then `seated_*`; `type_*` loops only while a recorded task of theirs
     runs at the station (the office's "Working" pose, which needs a live status with a task); when the task stops,
-    seated at once. Leaving the desk without walking off plays `standup_*` once, then stands.
+    seated at once. Leaving the desk plays `standup_*` once, then stands or walks: when a task ends and the character
+    has somewhere to go, the simulation keeps it at the desk for the clip's length first (`World.standUp` in
+    `office-sim.ts`, set by the office from `standUpHold`: at most 1.5 s of real time, never more than 30 s of
+    simulation time). The task resuming or a disconnection cancels the wait at once.
+  - Seated, the character is drawn where its hands reach the desk (`reachSeat` in `office-iso.ts`): the hand point of
+    its `type_NE` frames (rightmost solid column, mean height; `PACK_REACH`, re-measured by a unit test) is read as a
+    point at desk height, and the seat is moved so that point lands on the desk's near edge, between its ends. It never
+    comes closer than the character's own floor radius, so it still sorts in front of the desk; Ozo sits there, so
+    his hands fall about 0.03 tiles (a few pixels) short. The character moves to and from that seat over `sit_*` and
+    `standup_*`. Its chair is drawn there: the seat under it, and the backrest as a separate object just behind it,
+    sorted in front of the rear-facing sitter. The v0.1 chair at the station is drawn instead while the pack is not
+    in use.
   - A workstation always uses the rear-facing views: north-east or north-west, whichever is towards the desk.
   - Walking cancels sitting or standing up at once. A disconnection sends the character walking to the sofa, which
     cancels any transition. Settled on the sofa (resting, asleep, not connected) the pack has no clip, so the v0.1
@@ -78,11 +89,11 @@ how, and what was checked. Added 7 December 2026. **The art is provisional**; no
 
 ## Not done, or limits
 
-- The pack's chair, desk and screens are the office's own placeholder objects. Seated characters are drawn in front of
-  the chair; a rear-facing sitter hides it, and the chair's back is not drawn in front of them. Their hands type in
-  the air just short of the desk edge.
-- Standing up shows when a task ends and the character stays at the desk; when they walk straight off, the walk
-  replaces it at once (the simulation does not wait for the clip, by design).
+- The chair, desk and screens are the office's own placeholder objects. Reading the frames' hand point as a point at
+  desk height is an assumption (the frames carry no depth), so the seat moves along the desk's end as well as towards
+  it.
+- Name tags: a seated character's tag is placed first and lifted at most 0.3 of the character's height, so it stays
+  above that character; if a screen's writing is in the way it may cover it rather than drift onto a neighbour.
 - The pack's `idle_front` and the other five characters' idle atlases are copied but not used: the office keeps their
   v0.1 idle, which the pack describes as the same legacy material.
 - Mirrored clips reverse asymmetric details (the pack says so); not reviewed against the approved stills here.
