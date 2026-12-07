@@ -31,8 +31,8 @@ it("voice routes: operator only, same-origin writes only", async () => {
     assert.equal((await f.raw("voice/state", "GET", { cookie: f.cookie })).status, 200);
     assert.equal((await f.raw("voice/speak", "POST", { cookie: f.cookie, "content-type": "application/json" }, "{}")).status, 403, "no same-origin header");
     assert.equal((await f.raw("voice/speak", "POST", { cookie: f.cookie, "x-mc-request": "1", origin: "https://evil.example", "content-type": "application/json" }, "{}")).status, 403, "foreign origin");
-    assert.equal((await f.raw("voice/transcribe", "POST", { cookie: f.cookie, "content-type": "audio/wav" }, clip(800))).status, 403);
-    assert.equal((await f.raw("voice/transcribe", "POST", { "x-mc-request": "1", "content-type": "audio/wav" }, clip(800))).status, 404);
+    assert.equal((await f.raw("voice/transcribe", "POST", { cookie: f.cookie, "content-type": "audio/wav" }, new Uint8Array(clip(800)))).status, 403);
+    assert.equal((await f.raw("voice/transcribe", "POST", { "x-mc-request": "1", "content-type": "audio/wav" }, new Uint8Array(clip(800)))).status, 404);
   } finally { f.close(); }
 });
 
