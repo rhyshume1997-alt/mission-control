@@ -62,7 +62,7 @@ When the owner approves a plan, each part records its agent, project and a diges
 author's, reviewer's and reviser's texts, the tools and models chosen for both, the repository, the base branch and the
 access. Dispatch recomputes the digest and refuses a part whose destination or text changed. When a worker claims a
 step, the host rebuilds the exact prompt that step will send (for a review or revision step, from the review chain's
-stored brief and the earlier output) and refuses it if the digest or the step's own text, tool or access differ. A note
+stored brief and the earlier output) and refuses it if the digest or the step's own title, text, tool or access differ. A note
 added to an approved part is refused: the owner stops the plan and proposes it again with the change. Approvals made
 before this check was widened (digest version 1) are refused at dispatch and at claim after the upgrade; such a plan has to be
 proposed and approved again.
