@@ -4,7 +4,7 @@ Each service is installed on its own, by the owner (installs need `sudo`), from 
 the architecture review of 6 December 2026:
 
 1. **Uptime Kuma**: availability monitoring, and Sys's first verified source. [uptime-kuma/](uptime-kuma/README.md)
-2. **Jellyfin**: personal media. Not prepared yet.
+2. **Jellyfin**: personal media. Prepared and reviewed, not yet installed. [jellyfin/](jellyfin/README.md)
 3. **n8n**: the first real Digital Growth Studio automation. Not prepared yet.
 4. **AdGuard Home, isolated test**: one explicitly configured device only (the tablet first). Not prepared yet.
 5. **AdGuard for the household**: router DNS or DHCP changes only with separate approval and a tested way back.
