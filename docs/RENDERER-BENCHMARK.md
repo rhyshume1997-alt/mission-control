@@ -267,3 +267,60 @@ every run.
   after the atlases had loaded) were longer than the other offices' (at most 401 ms). They may be the same machine
   noise or may come from the larger textures; not established. Not measured: a quiet machine, a production build with
   pack v0.3, the Samsung tablet.
+
+## Office atlases trimmed to the clips the office plays (7 December 2026)
+
+Branch `claude/office-v03-trim`, from `15ae9bb`. The six pack v0.3 characters each loaded a full atlas (2048 × 3840,
+2048 × 4096 for Grok, 4096 × 2560 for Sys) that also holds clips the office never plays: `run_*`, turns, `blink`,
+`idle_front` and the front-facing `sleep`. The office now loads `atlas-office.png` instead: only the clips `nextMotion`
+can reach (found by running it, not listed by hand: `src/lib/mission/characters/office-clips.ts`), each frame cut to its
+non-transparent pixels and packed tightly. Frame size, scale and ground anchor (128, 244) are unchanged, and a test
+checks every office frame is pixel-identical to the full atlas's once placed back in its 256 × 256 frame. The Character
+lab still loads the full atlases. If an office atlas cannot be loaded the office tries the full one, then v0.1.
+
+| | Full atlases | Office atlases |
+|---|---|---|
+| ChatGPT, Gemini, Meta | 2048 × 3840 | 2048 × 908, 832 × 2011, 1792 × 1130 |
+| Grok, Qwen | 2048 × 4096, 2048 × 3840 | 1728 × 1776, 1344 × 1781 |
+| Sys | 4096 × 2560 | 1472 × 2441 |
+| Six together | 58.2 million pixels | 14.6 million pixels (25%) |
+
+### Memory, before and after
+
+Method as in "Living office with pack v0.3" above, except for the order and the build: dev server (`vite dev`,
+`VITE_AUTH_ENABLED=false VITE_GROK_EXTENSIONS=0`, empty temporary data directory), headless Chrome 158.0.8127.108,
+1920 × 1080, scenario "parade" at 4× time, 15-second warm-up, 30 seconds measured. "Before" is a second worktree at
+`15ae9bb`, "after" is this branch; two rounds each, alternating before, after, before, after. Other agents' work was
+running on the machine throughout, but the benchmark ran alone in the heavy-step lock. Raw JSON:
+`docs/evidence/bench-v03trim-2026-12-07/`.
+
+| Round | Frame rate | p95 | Worst frame | Over 33 ms | Chrome CPU, % of a core | Chrome private memory |
+|---|---|---|---|---|---|---|
+| Before, 1 | 65.9 fps | 20.6 ms | 23.4 ms | 0 | 34.0 | 1,234 MB |
+| After, 1 | 67.5 fps | 20.5 ms | 20.7 ms | 0 | 36.5 | 882 MB |
+| Before, 2 | 64.6 fps | 20.6 ms | 22.8 ms | 0 | 37.6 | 1,258 MB |
+| After, 2 | 69.7 fps | 20.6 ms | 21.0 ms | 0 | 36.1 | 878 MB |
+
+Memory fell by about 360 MB (1,234 and 1,258 to 882 and 878 MB, 29%) with no change in frame rate or CPU. Every
+character was still drawn from its pack for most frames (v0.3 for the six, 1,533 to 1,676 frames of about 2,000 for
+ChatGPT in each run).
+
+**Short of the 780 MB target by about 100 MB.** What is left is the cost of the textures that remain: the six office
+atlases (14.6 million pixels) and Ozo's and Claude's pack v0.2 atlases (9.7 million pixels, loaded in full). The saving
+measured is about 8 bytes for each pixel removed (43.6 million pixels, 352 MB), so the 14.6 million pixels still held
+account for roughly 115 MB, which is the gap. Pack v0.2's atlases are the owner's art, stored byte for byte, so they were
+not repacked; trimming them the same way would save perhaps another 30 to 40 MB. Going further means fewer frames
+(for example one frame rate lower for walking) or half-resolution textures, both visible changes; not done. Not
+measured: the Samsung Galaxy Tab A8, a production build, and Chrome's per-tab memory on Android.
+
+### Seated and typing poses
+
+The office already uses `sit_*`, `seated_*`, `type_*` and `standup_*` at every desk for all eight characters, and places
+the figure where its hands reach the desk (`reachSeat`). That was not the problem; the art is. The six rigged characters'
+seated and typing clips are the standing figure seen from behind, lowered by the rig's sit drop (8 to 16 pixels out of
+256) and not bent, so at a desk they still look as if they stand at the chair. Ozo and Claude's come from original frames
+and are real seated drawings. Characters lacking a desk clip: none. Characters lacking sofa clips (`sit_SW`,
+`seated_SW`): all eight, so on the sofa everyone keeps the v0.1 seated picture. Nothing was faked: no cropping of legs
+or extra drop was added to the standing frames, because the chair and desk would then hide a body that is not drawn.
+Real seated art for the six would replace those clips. `office-clips.test.ts` checks the desk sequence (sit, then type
+or seated, then stand up) for every character and records both lists.
