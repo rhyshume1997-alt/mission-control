@@ -26,7 +26,7 @@ address could never be made public by switching Funnel on for its port. 5679 was
 internal port for its code runner, which would be confusing in logs.
 
 Why templates are off: browsing them calls `api.n8n.io`, and a template can bring in Code nodes and credential prompts
-nobody here has reviewed. Import a workflow file you have read instead (**Workflows > Import from file**). Community
+nobody here has reviewed. Import a workflow file you have read instead (a new workflow's menu, **Import from File**). Community
 nodes (packages installed from npm while n8n runs) are off for the same reason.
 
 The privacy settings are in `compose.yml`, not in the key file, so they are reviewed with it and cannot be switched back
