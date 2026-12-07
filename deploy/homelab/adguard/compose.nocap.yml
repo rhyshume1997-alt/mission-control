@@ -1,0 +1,8 @@
+# FALLBACK, NOT RUN. Used only if the stock image will not start with every capability dropped; see image/Dockerfile and
+# INTEGRATION-CHECKLIST.md, "If it will not start". Add it by hand as a third file:
+#   sudo docker build -t homelab-adguard:v1.0.1-nocap deploy/homelab/adguard/image
+#   (and add -f compose.nocap.yml to the compose commands; install.sh's pinned-image checks must be reviewed first)
+# Record the base digest it was built from (it is in the Dockerfile) and the new image ID in docs/TESTING.md.
+services:
+  adguard:
+    image: homelab-adguard:v1.0.1-nocap
