@@ -12,6 +12,9 @@ Lenovo, so only the owner can do it.
 2. From the repository folder there, run `sudo deploy/homelab/uptime-kuma/install.sh`. Nothing is published yet.
 3. On the desktop, open `http://localhost:3001` (it goes through the tunnel), choose **SQLite** and create your admin
    account. Until it exists, whoever reaches the page first could create it, which is why it is not published before.
+   From a phone, or anywhere without a tunnel: `python3 deploy/homelab/uptime-kuma/create-admin.py` in an SSH session
+   does the same over the Lenovo's loopback (chooses SQLite, then asks for the username and password in the terminal;
+   it refuses if an account exists). Used for the first install on 7 December 2026.
 4. Run `sudo deploy/homelab/uptime-kuma/install.sh --serve` to publish it to your tailnet at `https://<lenovo>:3443`.
 5. In your tailnet access rules (grants), limit port 3443 on the Lenovo to your own devices.
 
