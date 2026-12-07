@@ -30,7 +30,6 @@ export const navEntries: NavEntry[] = [
   { to: "/notifications", label: "Notifications", group: "Today", icon: "notifications", module: "notifications", hint: "Alerts from your systems" },
   { to: "/assistant", label: "Ozo", group: "Team", icon: "ozo", module: "assistant", hint: "Talk to your companion" },
   { to: "/businesses", label: "Businesses", group: "Team", icon: "projects", module: "business", hint: "Businesses and their work" },
-  { to: "/growth", label: "Growth Studio", group: "Team", icon: "projects", module: "business", hint: "Website enquiries, site audits and client reports" },
   { to: "/automations", label: "Automations", group: "Team", icon: "automations", module: "automations", hint: "Scheduled and repeatable jobs" },
   { to: "/ai", label: "Local AI", group: "Machines", icon: "local-ai", module: "models", hint: "Models on your own computers" },
   { to: "/systems", label: "Systems", group: "Machines", icon: "systems", hint: "How your machines are doing" },

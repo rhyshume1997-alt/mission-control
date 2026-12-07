@@ -17,7 +17,7 @@ const T0 = Date.UTC(2026, 11, 7, 18);
 const GIB = 1024 ** 3;
 const tools = ["claude_code", "codex", "gemini", "grok"];
 const password = "isolated-upgrade-test-pw";
-const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0032_growth_studio.sql"];
+const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql"];
 
 /** Every row of every table, in rowid order, with exactly the columns the table has now. */
 function snapshot(db: DatabaseSync, skip: string[] = []): Map<string, { columns: string[]; rows: unknown[] }> {
@@ -104,10 +104,7 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     // Sys's incidents (0029) were not in that release either: their tables and the worker_logs index go too.
     conn.exec("pragma foreign_keys = OFF");
     for (const { name } of conn.prepare("select name from sqlite_schema where type = 'table' and name like 'sys\\_%' escape '\\'").all() as { name: string }[]) conn.exec(`drop table "${name}"`);
-    conn.exec("drop index if exists worker_logs_at; delete from schema_migrations where name = '0029_sys_incidents.sql'; pragma foreign_keys = OFF");
-    // Neither were Growth Studio's tables (0032).
-    for (const { name } of conn.prepare("select name from sqlite_schema where type = 'table' and name like 'growth\\_%' escape '\\'").all() as { name: string }[]) conn.exec(`drop table "${name}"`);
-    conn.exec("delete from schema_migrations where name = '0032_growth_studio.sql'; pragma foreign_keys = ON");
+    conn.exec("drop index if exists worker_logs_at; delete from schema_migrations where name = '0029_sys_incidents.sql'; pragma foreign_keys = ON");
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a
     // part of another legacy plan pointing at it as well.
     const linked = conn.prepare("select execution_id from ws_plan_steps where execution_id is not null limit 1").get() as { execution_id: string };

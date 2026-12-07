@@ -21,7 +21,6 @@ import { Route as CommissioningRouteImport } from './routes/commissioning'
 import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
-import { Route as GrowthRouteImport } from './routes/growth'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
 import { Route as KioskRouteImport } from './routes/kiosk'
 import { Route as LabRouteImport } from './routes/lab'
@@ -103,11 +102,6 @@ const DevicesRoute = DevicesRouteImport.update({
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const GrowthRoute = GrowthRouteImport.update({
-  id: '/growth',
-  path: '/growth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IntegrationsRoute = IntegrationsRouteImport.update({
@@ -234,7 +228,6 @@ export interface FileRoutesByFullPath {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
-  '/growth': typeof GrowthRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -271,7 +264,6 @@ export interface FileRoutesByTo {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
-  '/growth': typeof GrowthRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -309,7 +301,6 @@ export interface FileRoutesById {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
-  '/growth': typeof GrowthRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -348,7 +339,6 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
-    | '/growth'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -385,7 +375,6 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
-    | '/growth'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -422,7 +411,6 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
-    | '/growth'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -460,7 +448,6 @@ export interface RootRouteChildren {
   ConnectionsRoute: typeof ConnectionsRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
-  GrowthRoute: typeof GrowthRoute
   IntegrationsRoute: typeof IntegrationsRoute
   KioskRoute: typeof KioskRoute
   LabRoute: typeof LabRoute
@@ -569,13 +556,6 @@ declare module '@tanstack/react-router' {
       path: '/docs'
       fullPath: '/docs'
       preLoaderRoute: typeof DocsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/growth': {
-      id: '/growth'
-      path: '/growth'
-      fullPath: '/growth'
-      preLoaderRoute: typeof GrowthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/integrations': {
@@ -748,7 +728,6 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectionsRoute: ConnectionsRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
-  GrowthRoute: GrowthRoute,
   IntegrationsRoute: IntegrationsRoute,
   KioskRoute: KioskRoute,
   LabRoute: LabRoute,
