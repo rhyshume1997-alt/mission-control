@@ -89,6 +89,18 @@ export function createPlatform(db: DatabaseSync, dataDir: string, simulation: bo
         { source: "sys", subject: input.incidentId, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
       );
     },
+    /**
+     * Ozo's progress updates and briefing notice. Deduplicated on the subject, so a state change is posted once.
+     * Returns false when the inbox is switched off (nothing was posted), so the caller can try again later.
+     */
+    notifyOzo(input: { subject: string; severity: "info" | "warning" | "critical"; title: string; message: string; observedAt: number }): boolean {
+      if (!moduleState(db, "notifications", undefined).enabled) return false;
+      const result = store.publishNotification(
+        { workspace, type: "ozo.update", source: "ozo", severity: input.severity, observedAt: Math.min(input.observedAt, Date.now()), correlationId: input.subject, dedupKey: input.subject, payload: { subject: input.subject, message: input.message.slice(0, 240) } },
+        { source: "ozo", subject: input.subject, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+      );
+      return result !== null;
+    },
     enabled(id: ModuleId) {
       return moduleState(db, id, undefined).enabled;
     },

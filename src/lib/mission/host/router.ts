@@ -49,6 +49,8 @@ import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
 import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
+import { createOzoUpdates, type OzoUpdates } from "./ozo-updates.ts";
+import { createBriefingRouter } from "./ozo-updates-router.ts";
 import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
@@ -56,7 +58,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -84,6 +86,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   // The desktop's local model runtime, if any. Ask Sys uses it and nothing else.
   let localModels: OzoProvider | undefined;
   let sysTimer: ReturnType<typeof setInterval> | null = null;
+  let updates: OzoUpdates;
+  let updatesTimer: ReturnType<typeof setInterval> | null = null;
   // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
   const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
   try {
@@ -232,12 +236,28 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The only evaluator: the timer (and the owner's rate-limited refresh). Reading Sys's pages never evaluates.
     sysTimer = setInterval(() => { try { sysStore.run(); } catch (error) { console.error(`[sys] evaluation failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
     sysTimer.unref?.();
+    // Ozo's progress updates and the morning briefing: read from the records above, posted to the inbox, no model involved.
+    updates = createOzoUpdates(db, {
+      clock: config.now ?? Date.now,
+      chain: (rootTaskId) => agents.chain(rootTaskId),
+      // Preview and simulated hosts hold fixtures: nothing is posted for them.
+      post: (n) => (config.previewSession || config.platformSimulation === true ? false : platform.notifyOzo(n)),
+      incidents: () => (sysStore.state().at === null ? null : sysStore.incidents({ state: "live", limit: 100 }).map((i) => ({ id: i.id, title: i.title, severity: i.severity, state: i.state, classification: i.classification, lastSeen: i.lastSeen }))),
+      services: () => {
+        const v = latestMonitoring(db, (config.now ?? Date.now)());
+        const down = v.monitors.filter((m) => m.state !== "online");
+        return { status: v.status, reason: v.reason, total: v.monitors.length, notOnline: down.map((m) => ({ name: m.name, state: m.state })), allOnline: v.status === "current" && !down.length && !v.truncated, at: v.lastReportAt };
+      },
+    });
+    updatesTimer = setInterval(() => updates.tick(), 15_000);
+    updatesTimer.unref?.();
   } catch (error) {
     if (sysTimer) clearInterval(sysTimer);
+    if (updatesTimer) clearInterval(updatesTimer);
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, sys: createSysRouter(sysStore!, {
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,
@@ -252,7 +272,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
@@ -505,6 +525,9 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
     if (path.startsWith("/api/v1/workspace/")) {
       return await ctx.workspace.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),
         allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, path === "/api/v1/workspace/imports" ? 2_000_000 : 256_000) });
+    }
+    if (path === "/api/v1/briefing" || path.startsWith("/api/v1/briefing/")) {
+      return await ctx.briefing({ request, path, json, user: () => userFromRequest(ctx, request), read: () => readJson(request, 2048) });
     }
     if (path.startsWith("/api/v1/ozo/")) {
       return await ctx.ozo.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),

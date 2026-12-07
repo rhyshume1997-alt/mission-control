@@ -5,6 +5,7 @@ import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
 import { rc3Migration } from "./rc3-migration.ts";
 import { ozoHopsMigration } from "./ozo-hops-migration.ts";
+import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
@@ -551,6 +552,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   rc3Migration,
   // Ozo-led hops (0036). 0034 is Qwen Ops and 0035 the workforce audit, both on other branches.
   ozoHopsMigration,
+  // Ozo progress updates and the morning briefing (0038). 0037 is taken on another branch.
+  ozoUpdatesMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

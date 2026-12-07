@@ -93,6 +93,7 @@ type InboxRow = {
   updated_at: number;
   occurrences: number;
   simulated: number;
+  link?: string | null;
 };
 
 export function NotificationsPage() {
@@ -223,6 +224,11 @@ export function NotificationsPage() {
                   </span>
                 </div>
                 <p className="mt-1 break-words text-sm text-muted">{row.message}</p>
+                {row.link && /^\/(?!\/)/.test(row.link) && (
+                  <p className="mt-1 text-sm">
+                    <a className="text-accent underline" href={row.link}>{row.link === "/" ? "Open the briefing" : "Open the conversation"}</a>
+                  </p>
+                )}
                 <p className="mt-1 break-words font-mono text-xs text-muted">
                   {[date(row.updated_at), row.device_id, row.integration_id, row.project_id]
                     .filter(Boolean)
