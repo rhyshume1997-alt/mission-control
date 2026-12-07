@@ -103,11 +103,23 @@ function box(d: Draw, b: FloorBox, z0: number, z1: number, color: number, o: { t
   poly(d, [[u0, v1, z0], [u1, v1, z0], [u1, v1, z1], [u0, v1, z1]], shade(color, 0.86));
   poly(d, [[u1, v0, z0], [u1, v1, z0], [u1, v1, z1], [u1, v0, z1]], shade(color, 0.7));
   poly(d, [[u0, v0, z1], [u1, v0, z1], [u1, v1, z1], [u0, v1, z1]], o.top ?? shade(color, 1.08));
-  if (o.edge !== false) d.g.poly(flat(d.P, [[u0, v1, z1], [u1, v1, z1], [u1, v0, z1]]), false).stroke({ width: 1, color: shade(color, 1.25), alpha: 0.6 });
+  const tall = z1 - z0;
+  // Shading that makes a box read as solid (all placeholder): the faces darken towards the floor (light from above),
+  // and the vertical corner nearest the viewer is a soft crease between the lit and the shaded face.
+  if (z0 === 0 && tall > 0.25) {
+    const k = Math.min(0.3, tall * 0.35);
+    poly(d, [[u0, v1, 0], [u1, v1, 0], [u1, v1, k], [u0, v1, k]], 0x2a1e12, 0.1);
+    poly(d, [[u1, v0, 0], [u1, v1, 0], [u1, v1, k], [u1, v0, k]], 0x2a1e12, 0.12);
+  }
+  if (o.edge !== false) {
+    d.g.poly(flat(d.P, [[u0, v1, z1], [u1, v1, z1], [u1, v0, z1]]), false).stroke({ width: 1, color: shade(color, 1.25), alpha: 0.6 });
+    if (tall > 0.2) d.g.poly(flat(d.P, [[u1, v1, z0], [u1, v1, z1]]), false).stroke({ width: 1, color: shade(color, 0.5), alpha: 0.35 });
+  }
 }
-/** A soft contact shadow on the floor under a box. */
+/** A soft contact shadow on the floor under a box: a wide faint layer and a tighter darker one, cast away from the light. */
 function floorShadow(d: Draw, b: FloorBox, grow = 0.12) {
-  poly(d, [[b.u0 - grow * 0.3, b.v0 - grow * 0.3, 0], [b.u1 + grow, b.v0, 0], [b.u1 + grow, b.v1 + grow, 0], [b.u0, b.v1 + grow, 0]], 0x4a341e, 0.14);
+  poly(d, [[b.u0 - grow * 0.3, b.v0 - grow * 0.3, 0], [b.u1 + grow * 1.8, b.v0, 0], [b.u1 + grow * 1.8, b.v1 + grow * 1.8, 0], [b.u0, b.v1 + grow * 1.8, 0]], 0x4a341e, 0.06);
+  poly(d, [[b.u0 - grow * 0.2, b.v0 - grow * 0.2, 0], [b.u1 + grow * 0.8, b.v0, 0], [b.u1 + grow * 0.8, b.v1 + grow * 0.8, 0], [b.u0, b.v1 + grow * 0.8, 0]], 0x4a341e, 0.12);
 }
 const inset = (b: FloorBox, k: number): FloorBox => ({ u0: b.u0 + k, u1: b.u1 - k, v0: b.v0 + k, v1: b.v1 - k });
 
@@ -280,6 +292,10 @@ function drawShell(d: Draw, night: boolean, PIXI: typeof import("pixi.js")): Con
   // Walls: the back wall along v = 0 and the side wall along u = 0, with wainscot, trim and skirting.
   poly(d, [[0, 0, 0], [across, 0, 0], [across, 0, H], [0, 0, H]], pal.wall);
   poly(d, [[0, 0, 0], [0, deep, 0], [0, deep, H], [0, 0, H]], shade(pal.wall, 0.9));
+  // Walls fade slightly darker towards the ceiling edge and the corner, so they do not read as flat cards.
+  poly(d, [[0, 0, 1.6], [across, 0, 1.6], [across, 0, H], [0, 0, H]], 0x6b5a45, 0.05);
+  poly(d, [[0, 0, 1.6], [0, deep, 1.6], [0, deep, H], [0, 0, H]], 0x6b5a45, 0.06);
+  poly(d, [[0, 0, 0], [0.5, 0, 0], [0.5, 0, H], [0, 0, H]], 0x6b5a45, 0.05);
   poly(d, [[0, 0, 0], [across, 0, 0], [across, 0, 0.85], [0, 0, 0.85]], pal.wainscot);
   poly(d, [[0, 0, 0], [0, deep, 0], [0, deep, 0.85], [0, 0, 0.85]], shade(pal.wainscot, 0.9));
   for (let u = 0.5; u < across; u += 0.5) poly(d, [[u, 0, 0.08], [u + 0.03, 0, 0.08], [u + 0.03, 0, 0.8], [u, 0, 0.8]], pal["wainscot-line"]);
@@ -308,7 +324,23 @@ function drawShell(d: Draw, night: boolean, PIXI: typeof import("pixi.js")): Con
   for (let u = 0; u < across; u++) for (let v = 0; v < deep; v++) poly(d, [[u, v, 0], [u + 1, v, 0], [u + 1, v + 1, 0], [u, v + 1, 0]], (u + v) % 2 ? pal.floor : pal["floor-grain"]);
   for (let u = 0; u <= across; u++) g.poly(flat(P, [[u, 0, 0], [u, deep, 0]]), false).stroke({ width: 1, color: pal["floor-line"], alpha: 0.7 });
   for (let v = 0; v <= deep; v++) g.poly(flat(P, [[0, v, 0], [across, v, 0]]), false).stroke({ width: 1, color: pal["floor-line"], alpha: 0.7 });
-  if (!night) for (const u0 of [1.6, 11.8]) poly(d, [[u0, 0, 0], [u0 + 2.4, 0, 0], [u0 + 3.4, 2.2, 0], [u0 + 1.0, 2.2, 0]], pal["light-pool"], 0.22);
+  // Soft shade where the floor meets the walls (light does not reach the corners), in fading bands.
+  [0.11, 0.075, 0.045, 0.02].forEach((alpha, i) => {
+    const w = 0.12 * (i + 1);
+    poly(d, [[0, 0, 0], [across, 0, 0], [across, w, 0], [w, w, 0]], 0x4a341e, alpha);
+    poly(d, [[0, 0, 0], [w, w, 0], [w, deep, 0], [0, deep, 0]], 0x4a341e, alpha);
+  });
+  // Daylight from the windows: a pool that fades with distance (three layers), not one flat patch.
+  if (!night) for (const u0 of [1.6, 11.8]) {
+    poly(d, [[u0 - 0.2, 0, 0], [u0 + 2.6, 0, 0], [u0 + 3.9, 2.8, 0], [u0 + 0.8, 2.8, 0]], pal["light-pool"], 0.1);
+    poly(d, [[u0, 0, 0], [u0 + 2.4, 0, 0], [u0 + 3.4, 2.2, 0], [u0 + 1.0, 2.2, 0]], pal["light-pool"], 0.16);
+    poly(d, [[u0 + 0.2, 0, 0], [u0 + 2.2, 0, 0], [u0 + 2.9, 1.4, 0], [u0 + 1.1, 1.4, 0]], pal["light-pool"], 0.14);
+  }
+  // The floor as a slab: its cut edges along the two open sides, so the room reads as a solid model.
+  const slab = 0.2;
+  poly(d, [[0, deep, 0], [across, deep, 0], [across, deep, -slab], [0, deep, -slab]], shade(pal["oak-dark"], 0.95));
+  poly(d, [[across, 0, 0], [across, deep, 0], [across, deep, -slab], [across, 0, -slab]], shade(pal["oak-dark"], 0.78));
+  g.poly(flat(P, [[0, deep, 0], [across, deep, 0], [across, 0, 0]]), false).stroke({ width: 1.5, color: shade(pal.floor, 1.2), alpha: 0.8 });
   poly(d, [[5.2, 3.5, 0], [10.8, 3.5, 0], [10.8, 5.5, 0], [5.2, 5.5, 0]], pal["rug-edge"]);
   poly(d, [[5.35, 3.6, 0], [10.65, 3.6, 0], [10.65, 5.4, 0], [5.35, 5.4, 0]], pal.rug);
   // The sign, lying on the back wall's plane.
