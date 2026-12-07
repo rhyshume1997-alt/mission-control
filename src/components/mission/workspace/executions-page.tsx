@@ -8,7 +8,7 @@ import { Markdown } from "./markdown";
 type Tool = "claude_code" | "codex" | "gemini" | "grok" | "opencode";
 type ExecutionRow = {
   id: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop";
-  author: Tool; reviewer: Tool; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number;
+  author: Tool; reviewer: Tool | "none"; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number;
   review?: string | null; steps?: { taskId: string; title: string; tool: Tool | null; state: string; startedAt: number | null; finishedAt: number | null }[];
 };
 type Step = {
@@ -131,8 +131,8 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <AgentChip tool={e.author} role="does the work" />
+          {e.reviewer !== "none" && <><ArrowRight className="size-3 text-subtle" /><AgentChip tool={e.reviewer} role="reviews independently" /></>}
           <ArrowRight className="size-3 text-subtle" />
-          <AgentChip tool={e.reviewer} role="reviews independently" />
           <ArrowRight className="size-3 text-subtle" />
           <span className="rounded-lg bg-surface-2 px-2 py-1.5">Result back to the chat</span>
         </div>

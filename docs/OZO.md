@@ -20,12 +20,31 @@ Use "Ask Ozo for a plan". Ozo suggests one tool and shows the full brief for it.
 
 The reply appears in the chat with the outcome, the tool's answer, the independent check, and the task and session ids. A job that fails or does not finish says so plainly ("This needs your decision").
 
+## No second tool for plain questions
+
+Read-only work with no repository (a named tool, a follow-up, a forward, a hop) runs as one step: the tool replies and you read it. The chat says "No second tool checked this reply". Any work with a repository, research access or write access keeps an independent second tool to check it. The server decides this from the access asked for. Nobody can ask for "no reviewer" on other jobs: the ordinary routes accept only a named tool, and Mission Control refuses a missing reviewer for anything but read-only work with no repository.
+
+## Ozo suggests the next step, one hop at a time
+
+After a reply to a relay job, Ozo may suggest passing it to another tool. The suggestion shows the tool, the exact brief and the access (always read-only, no repository). The brief is Ozo's fixed framing ("Check the reply below…") followed by the reply, marked as untrusted output from the first tool.
+
+- You approve it with one tap. Typing a plain yes ("yes", "go", "send it") also approves it, but only that exact suggestion: the page sends the suggestion's id and digest with your yes, and a yes for a suggestion that has since changed is ignored.
+- Each approval starts exactly one job. Nothing is filled in while a job runs.
+- At most 3 suggested steps follow one message of yours. A fourth needs a new message from you.
+- Choosing another tool makes a new suggestion, which you approve as shown.
+- A new tool, a rewritten brief or an extra step is always a new suggestion and a new tap.
+- Cancel works as for any job, from the task or the chat. Nothing starts after you cancel unless you approve a new suggestion.
+
 ## Rules
 
 - Only the owner can send, reply, forward, approve or stop. Viewers and the read-only kiosk cannot. At the moment the whole workspace is hidden from viewers, so they cannot see results either.
 - Tool output is shown as text and sent on only inside the untrusted marker.
-- The existing chain always has a second tool check the work, so a named tool needs a second tool online.
+- Ozo never approves anything itself.
 
 ## Not in v1
 
-Ozo does not yet decide by itself to hand work to a second tool and gather the replies. A multi-step hand-off approved once would need later briefs to be filled in from earlier replies while the job runs, and the existing plan approval binds fixed text only. That needs new scheduling code, so it was left out.
+Ozo does not run a whole multi-step hand-off from one approval. That would need later briefs to be filled in from earlier replies while the job runs, which the plan approval (fixed text) does not allow. One hop at a time gives the same result with a tap for each step.
+
+## For the release
+
+Adds one table, `ws_hops` (migration 0035). Migration 0034 is Qwen Ops on another branch, so check the numbering when the branches meet.

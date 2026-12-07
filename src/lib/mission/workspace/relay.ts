@@ -58,3 +58,14 @@ export function forwardBrief(i: { from: RelayTool; reply: string; note: string }
     end,
   ].join(NL);
 }
+
+/** At most this many hops Ozo may propose after one message of the owner's. A further one needs a new message. */
+export const hopLimit = 3;
+/** The fixed words Ozo puts in front of a reply it proposes to pass on. They are part of what the owner approves. */
+export const hopFraming = "Check the reply below. Say what is right, what is wrong and what is missing, briefly.";
+const yesWords = new Set(["yes", "yes please", "yep", "go", "go ahead", "send it", "do it", "approve", "approved"]);
+/** A plain yes, and nothing else: "yes", "go", "send it". Anything longer is an ordinary message, not an approval. */
+export function isPlainYes(text: string): boolean {
+  const words = text.toLowerCase().split("").map((c) => ((c >= "a" && c <= "z") || c === " " ? c : " ")).join("").split(" ").filter(Boolean).join(" ");
+  return yesWords.has(words);
+}

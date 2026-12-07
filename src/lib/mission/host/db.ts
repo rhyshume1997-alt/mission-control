@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
 import { rc3Migration } from "./rc3-migration.ts";
+import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
@@ -548,6 +549,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   // Sys incidents, baselines, inventory and briefings (0029). 0028 is taken on another branch; 0034 is Qwen Ops.
   sysMigration,
   rc3Migration,
+  // Ozo-led hops (0035). 0034 is Qwen Ops on another branch.
+  ozoHopsMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

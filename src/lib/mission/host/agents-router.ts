@@ -1075,7 +1075,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
-    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string }): { rootTaskId: string; reviewId: string } {
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
@@ -1087,7 +1087,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
           agentId: input.agentId, title: input.title, input: input.objective, budgetId: `agent-${input.agentId}`, budget: { tokens: sized.tokens },
           route: { providerId: `worker-${input.author}`, modelId: input.authorModel ?? "default" }, params, timeoutMs: input.timeoutMs, maxAttempts: 2,
         }, sized.basis);
-        const reviewId = reviews.open(t.id, t.route, { reviewer: { providerId: `worker-${input.reviewer}`, modelId: input.reviewerModel ?? "default" }, maxRevisions: input.maxRevisions, criteria: "" }, t.input, user.email);
+        // No reviewer means the owner reads the reply by hand: the existing "owner" review, one step, no second tool.
+        const reviewId = reviews.open(t.id, t.route, input.reviewer ? { reviewer: { providerId: `worker-${input.reviewer}`, modelId: input.reviewerModel ?? "default" }, maxRevisions: input.maxRevisions, criteria: "" } : { reviewer: "owner", maxRevisions: 0, criteria: "" }, t.input, user.email);
         return { rootTaskId: t.id, reviewId };
       });
     },

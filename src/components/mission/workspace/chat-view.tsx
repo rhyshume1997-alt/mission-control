@@ -2,8 +2,9 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, BookMarked, ClipboardPaste, ExternalLink, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, Hand, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { briefFrom, handoffProviders } from "@/lib/mission/workspace/handoff";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { parseNamedTool } from "@/lib/mission/workspace/relay";
+import { isPlainYes, parseNamedTool } from "@/lib/mission/workspace/relay";
 import { ReplyRelay } from "./reply-relay";
+import { HopCard, type HopView } from "./hop-card";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
@@ -264,6 +265,16 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
     try { setExecs(await ws("GET", `executions?chatId=${encodeURIComponent(chatId)}`)); } catch { setExecs(null); }
   }, [chatId]);
   useEffect(() => { void loadExecs(); }, [loadExecs]);
+  // Ozo-led hand-offs: after a relay reply Ozo may propose passing it on. Nothing is sent until the owner approves that proposal.
+  const [hop, setHop] = useState<HopView | null>(null);
+  const [hopNote, setHopNote] = useState<string | null>(null);
+  const asked = useRef("");
+  useEffect(() => {
+    const latest = execs?.executions[0];
+    if (!latest || latest.state !== "delivered" || asked.current === latest.id) return;
+    asked.current = latest.id;
+    ws<{ hop: HopView | null; why: string | null }>("POST", "relay/hop-suggest", { chatId }).then((r) => { setHop(r.hop); setHopNote(r.why); }).catch(() => undefined);
+  }, [execs, chatId]);
   const [plans, setPlans] = useState<AgentPlan[]>([]);
   const loadPlans = useCallback(async () => {
     try { setPlans((await ws<{ plans: AgentPlan[] }>("GET", `plans?chatId=${encodeURIComponent(chatId)}`)).plans); } catch { setPlans([]); }
@@ -354,6 +365,25 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
     }
   };
   // The owner named a tool ("hand this to Codex: ..."): their own words go straight to it. Ozo only carries them.
+  const afterHop = async () => { setHop(null); setHopNote(null); stick.current = true; await Promise.all([load(), loadExecs()]); void refreshChats(); };
+  const decideHop = async (action: "approve" | "decline" | "change", to?: string) => {
+    if (!hop) return;
+    setError(null);
+    try {
+      if (action === "approve") { await ws("POST", "relay/hop-approve", { hopId: hop.id, digest: hop.digest }); await afterHop(); }
+      else if (action === "decline") { await ws("POST", "relay/hop-decline", { hopId: hop.id }); setHop(null); }
+      else setHop((await ws<{ hop: HopView }>("POST", "relay/hop-change", { hopId: hop.id, to })).hop);
+    } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
+  };
+  // A plain "yes" typed while a proposal is showing approves that proposal only, as shown (its id and digest go with it).
+  const sayYes = async (text: string) => {
+    if (!hop) return;
+    setError(null);
+    try {
+      const r = await ws<{ approved: boolean; reason: string | null }>("POST", "relay/hop-yes", { chatId, text, proposalId: hop.id, digest: hop.digest });
+      if (r.approved) await afterHop(); else setError(r.reason ?? "Your yes was not used.");
+    } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
+  };
   const relaySend = async (text: string) => {
     setError(null);
     stick.current = true;
@@ -462,6 +492,8 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           <Link to="/executions/$executionId" params={{ executionId: running.id }} className="ml-auto text-accent underline">Watch them live</Link>
         </p>
       )}
+      {hop && <HopCard hop={hop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
+      {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
@@ -470,7 +502,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           initialArtefact={attach}
           delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o), onPropose: (text, repo) => void propose(text, repo) } : undefined}
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
-          onSend={(content, o) => (execs && parseNamedTool(content) ? void relaySend(content) : void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) }))} />
+          onSend={(content, o) => (hop && isPlainYes(content) ? void sayYes(content) : execs && parseNamedTool(content) ? void relaySend(content) : void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) }))} />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
     </div>

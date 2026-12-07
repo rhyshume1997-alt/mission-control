@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
+import { createHash, randomUUID } from "node:crypto";
 import { writeAudit, type SessionUser } from "./auth.ts";
 import { ExecutionRefused, type ExecutionRow, type Executions } from "./workspace-executions.ts";
 import type { Plans } from "./workspace-plans.ts";
-import { followUpBrief, forwardBrief, parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
+import { followUpBrief, forwardBrief, hopFraming, hopLimit, isPlainYes, parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
 
 /**
  * Owner-directed relay. Ozo carries messages between the owner and the desktop agents; it chooses nothing and approves
@@ -19,7 +20,10 @@ import { followUpBrief, forwardBrief, parseNamedTool, relayLabel, relayLimits, r
 type Profile = "read_only" | "research" | "develop";
 const isTool = (t: string): t is RelayTool => (relayTools as readonly string[]).includes(t);
 
-export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null) {
+type Row = Record<string, unknown>;
+export type Hop = { id: string; chatId: string; sourceExecution: string; hopNo: number; to: RelayTool; toLabel: string; brief: string; digest: string; state: "proposed" | "approved" | "declined" | "superseded"; executionId: string | null; limit: number };
+
+export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null, clock: () => number = Date.now) {
   const guard = (user: SessionUser) => {
     // The routes already hide the workspace from everyone but the owner; this keeps the rule in the module as well.
     if (user.role !== "operator" || user.preview) throw new ExecutionRefused("Only the owner can send work to the agents.");
@@ -46,10 +50,120 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
   const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string) => {
     if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
     mustBeInstalled(a.author);
-    const reviewer = reviewerFor(a.author, a.reviewer);
-    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: 1 });
-    writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} reviewed by ${reviewer}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
+    // Decided here from the access, never from the request: read-only with no repository runs as one step with no second tool;
+    // anything else keeps an independent reviewer (and `Executions.start` refuses a missing reviewer for it as well).
+    const reviewer = a.profile === "read_only" && !a.repo ? null : reviewerFor(a.author, a.reviewer);
+    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0 });
+    writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
     return execution;
+  };
+
+  // ---- Ozo-led hand-offs, one hop at a time ----
+  // After a reply, Ozo may propose passing it to another tool. The proposal is stored with the exact brief (Ozo's fixed
+  // framing plus the reply, marked untrusted) and a digest of it. Nothing is sent until the owner approves that proposal,
+  // and each approval starts exactly one read-only job with no repository. At most `hopLimit` hops follow one message of
+  // the owner's; a further one needs a new message from them. No brief is ever filled in while a job runs.
+  const hopFrom = (r: Row): Hop => ({
+    id: String(r.id), chatId: String(r.chat_id), sourceExecution: String(r.source_execution), hopNo: Number(r.hop_no), to: String(r.to_tool) as RelayTool, toLabel: relayLabel[String(r.to_tool) as RelayTool] ?? String(r.to_tool),
+    brief: String(r.brief), digest: String(r.digest), state: String(r.state) as Hop["state"], executionId: (r.execution_id as string) ?? null, limit: hopLimit,
+  });
+  const hopDigest = (source: string, to: string, brief: string, hopNo: number) => createHash("sha256").update(JSON.stringify([source, to, brief, "read_only", hopNo])).digest("hex").slice(0, 16);
+  const immediate = <T>(body: () => T): T => {
+    if (db.isTransaction) return body();
+    db.exec("begin immediate");
+    try { const out = body(); db.exec("commit"); return out; } catch (err) { if (db.isTransaction) db.exec("rollback"); throw err; }
+  };
+  /** How many hops have been approved on the way to this execution since the owner's own message. */
+  const hopsDone = (executionId: string): { origin: string; done: number } => {
+    const r = db.prepare("select origin, hop_no from ws_hops where execution_id = ? and state = 'approved'").get(executionId) as Row | undefined;
+    return r ? { origin: String(r.origin), done: Number(r.hop_no) } : { origin: executionId, done: 0 };
+  };
+  const pendingHop = (owner: string, chatId: string): Hop | null => {
+    const r = db.prepare("select * from ws_hops where owner = ? and chat_id = ? and state = 'proposed' order by created_at desc, rowid desc limit 1").get(owner, chatId) as Row | undefined;
+    return r ? hopFrom(r) : null;
+  };
+  const hopOf = (owner: string, id: string): Hop => {
+    const r = db.prepare("select * from ws_hops where id = ? and owner = ?").get(id, owner) as Row | undefined;
+    if (!r) throw new ExecutionRefused("That proposal was not found.");
+    return hopFrom(r);
+  };
+  const proposeHop = (user: SessionUser, chatId: string, sourceId: string, to?: RelayTool): Hop => {
+    const { e, reply } = source(user.id, sourceId);
+    if (e.chatId !== chatId) throw new ExecutionRefused("That reply belongs to another conversation.");
+    const at = hopsDone(e.id);
+    if (at.done >= hopLimit) throw new ExecutionRefused(`That was the ${hopLimit}rd step from your message. Write a new message to go further.`);
+    const from = e.author as RelayTool;
+    const others = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== from);
+    const next = to ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
+    if (!next || !others.includes(next)) throw new ExecutionRefused("No other tool is available on an online desktop worker now to pass this to.");
+    const brief = forwardBrief({ from, reply, note: hopFraming });
+    const hopNo = at.done + 1;
+    const id = randomUUID();
+    const t = clock();
+    immediate(() => {
+      db.prepare("update ws_hops set state = 'superseded', decided_at = ? where owner = ? and chat_id = ? and state = 'proposed'").run(t, user.id, chatId);
+      db.prepare("insert into ws_hops (id, owner, chat_id, source_execution, origin, hop_no, to_tool, brief, digest, state, execution_id, created_at, decided_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', null, ?, null)")
+        .run(id, user.id, chatId, e.id, at.origin, hopNo, next, brief, hopDigest(e.id, next, brief, hopNo), t);
+    });
+    return hopOf(user.id, id);
+  };
+  const approveHop = (user: SessionUser, id: string, digest: string) => {
+    guard(user);
+    const hop = hopOf(user.id, id);
+    if (hop.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+    if (digest !== hop.digest) throw new ExecutionRefused("The proposal changed since you looked at it. Read it again before approving.");
+    return immediate(() => {
+      const claimed = db.prepare("update ws_hops set state = 'approved', decided_at = ? where id = ? and owner = ? and state = 'proposed' and digest = ?").run(clock(), id, user.id, digest);
+      if (Number(claimed.changes) !== 1) throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+      // The text is the stored, approved text; the reply is read again only to be sure it still exists, and is not re-inserted.
+      source(user.id, hop.sourceExecution);
+      const at = hopsDone(hop.sourceExecution);
+      if (at.done >= hopLimit || hop.hopNo !== at.done + 1) throw new ExecutionRefused(`At most ${hopLimit} steps can follow one message of yours. Write a new message to go further.`);
+      const execution = start(user, hop.chatId, { author: hop.to, objective: hop.brief, repo: null, profile: "read_only" }, "hop");
+      db.prepare("update ws_hops set execution_id = ? where id = ?").run(execution.id, id);
+      return execution;
+    });
+  };
+  const hops = {
+    /** Ozo's proposal for the latest reply in a chat, made once. Returns the one waiting for the owner, if there is one. */
+    suggest(user: SessionUser, chatId: string): { hop: Hop | null; why: string | null } {
+      guard(user);
+      const latest = executions.list(user.id, chatId)[0];
+      const waiting = pendingHop(user.id, chatId);
+      // Only after a relay job (read-only, no repository, no reviewer): work with a repository or a plan has its own approval.
+      if (!latest || latest.state !== "delivered" || !isTool(latest.author) || latest.reviewer !== "none") return { hop: waiting, why: null };
+      if (db.prepare("select 1 from ws_hops where source_execution = ?").get(latest.id)) return { hop: waiting, why: null };
+      if (hopsDone(latest.id).done >= hopLimit) return { hop: null, why: `That was the ${hopLimit}rd step from your message. Write a new message to go further.` };
+      try { return { hop: proposeHop(user, chatId, latest.id), why: null }; } catch (err) { if (err instanceof ExecutionRefused) return { hop: waiting, why: err.message }; throw err; }
+    },
+    pending(user: SessionUser, chatId: string): Hop | null { guard(user); return pendingHop(user.id, chatId); },
+    /** The owner picks a different tool: a new proposal with its own brief and digest. It must be approved as shown. */
+    change(user: SessionUser, id: string, to: RelayTool): Hop {
+      guard(user);
+      const old = hopOf(user.id, id);
+      if (old.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+      return proposeHop(user, old.chatId, old.sourceExecution, to);
+    },
+    decline(user: SessionUser, id: string): Hop {
+      guard(user);
+      const hop = hopOf(user.id, id);
+      if (hop.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+      db.prepare("update ws_hops set state = 'declined', decided_at = ? where id = ? and state = 'proposed'").run(clock(), id);
+      return hopOf(user.id, id);
+    },
+    approve: approveHop,
+    /**
+     * A plain "yes" typed in reply to a proposal. It counts only for the latest waiting proposal, and only if the owner
+     * was looking at that proposal (its id and digest are sent with the yes). Otherwise it is ignored and nothing starts.
+     */
+    yes(user: SessionUser, chatId: string, input: { text: string; proposalId: string; digest: string }): { approved: boolean; reason: string | null; execution: ExecutionRow | null } {
+      guard(user);
+      if (!isPlainYes(input.text)) throw new ExecutionRefused("That is not a plain yes, so nothing was approved.");
+      const latest = pendingHop(user.id, chatId);
+      if (!latest) return { approved: false, reason: "Nothing is waiting for your yes.", execution: null };
+      if (latest.id !== input.proposalId || latest.digest !== input.digest) return { approved: false, reason: "The proposal changed since you saw it, so your yes was not used. Read the new one and approve it.", execution: null };
+      return { approved: true, reason: null, execution: approveHop(user, latest.id, latest.digest) };
+    },
   };
 
   return {
@@ -84,8 +198,9 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       const { e, reply } = source(user.id, executionId);
       if (input.message.trim().length < 3) throw new ExecutionRefused("Write your follow-up first.");
       const objective = followUpBrief({ tool: e.author as RelayTool, earlierRequest: e.objective, earlierReply: reply, message: input.message });
-      return start(user, e.chatId, { author: e.author as RelayTool, objective, repo: e.repo, profile: e.profile, reviewer: e.reviewer }, "follow-up");
+      return start(user, e.chatId, { author: e.author as RelayTool, objective, repo: e.repo, profile: e.profile, ...(e.reviewer === "none" ? {} : { reviewer: e.reviewer }) }, "follow-up");
     },
+    hops,
     forwardPreview(user: SessionUser, executionId: string, note: string) {
       guard(user);
       const { e, reply } = source(user.id, executionId);

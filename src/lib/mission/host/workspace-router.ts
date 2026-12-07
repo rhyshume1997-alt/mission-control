@@ -137,7 +137,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const imports = createImportStore(db, clock);
   const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
   const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
-  const relay = executions ? createRelay(db, executions, plans) : null;
+  const relay = executions ? createRelay(db, executions, plans, clock) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -527,6 +527,31 @@ ${esc(body)}
             const input = z.strictObject({ executionId: id, message: z.string().trim().min(3).max(2000), preview: z.boolean().default(false) }).parse(await body());
             if (input.preview) return ctx.json({ brief: relay.followUpPreview(user, input.executionId, input.message) });
             return ctx.json({ execution: relay.followUp(user, input.executionId, input) }, 201);
+          }
+          // Ozo-led hand-offs, one hop at a time: Ozo proposes, the owner approves that exact proposal, each approval starts one job.
+          if (rid === "hop-suggest" && method === "POST") {
+            const input = z.strictObject({ chatId: id }).parse(await body());
+            return ctx.json(relay.hops.suggest(user, input.chatId));
+          }
+          if (rid === "hop-pending" && method === "GET") {
+            const chat = id.parse(ctx.url.searchParams.get("chatId"));
+            return ctx.json({ hop: relay.hops.pending(user, chat) });
+          }
+          if (rid === "hop-change" && method === "POST") {
+            const input = z.strictObject({ hopId: id, to: tool }).parse(await body());
+            return ctx.json({ hop: relay.hops.change(user, input.hopId, input.to) });
+          }
+          if (rid === "hop-decline" && method === "POST") {
+            const input = z.strictObject({ hopId: id }).parse(await body());
+            return ctx.json({ hop: relay.hops.decline(user, input.hopId) });
+          }
+          if (rid === "hop-approve" && method === "POST") {
+            const input = z.strictObject({ hopId: id, digest: z.string().regex(/^[a-f0-9]{16}$/) }).parse(await body());
+            return ctx.json({ execution: relay.hops.approve(user, input.hopId, input.digest) }, 201);
+          }
+          if (rid === "hop-yes" && method === "POST") {
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(1).max(40), proposalId: id, digest: z.string().regex(/^[a-f0-9]{16}$/) }).parse(await body());
+            return ctx.json(relay.hops.yes(user, input.chatId, input));
           }
           if (rid === "forward" && method === "POST") {
             const input = z.strictObject({ executionId: id, to: tool, note: z.string().trim().max(2000).default(""), profile: profile.optional(), preview: z.boolean().default(false) }).parse(await body());
