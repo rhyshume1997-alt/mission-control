@@ -1,0 +1,724 @@
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import type { Container, Graphics, Sprite, Text, Texture, TextureSource } from "pixi.js";
+import { CHARACTER_BASE, frameAt, resolveVisual, type CharacterId, type CharacterManifest } from "@/lib/mission/characters/manifest";
+import { cast } from "@/lib/mission/characters/cast";
+import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/office-state";
+import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
+import { callHome, visualFor, type Agent, type World } from "@/lib/mission/characters/office-sim";
+import { actorBox, depthOrder, facingFor, isoHeading, pieceBox, projection, roomToFloor, type Drawable, type FloorBox, type FloorPoint, type Projection } from "@/lib/mission/characters/office-iso";
+import {
+  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, sysCanCheck,
+  type DeskScreen, type IsoPose, type ReadingStamps, type ScreenCheck,
+} from "@/lib/mission/characters/office-behaviour";
+import { presenceText } from "./office-profile";
+import { useReducedMotion } from "./use-manifest";
+import { useLivingOffice, type ActorVisual } from "./use-living-office";
+import { useNight, useRoomSize } from "./use-room";
+import { subscribe } from "./clock";
+import "./office.css";
+import "./office-iso.css";
+
+/**
+ * The isometric ("2.5D") office: a PROTOTYPE renderer in PixiJS (WebGL), opt-in only (`/office?renderer=iso` or the
+ * Character lab's Renderer menu). The DOM office stays the default.
+ *
+ * What drives it is unchanged: `useLivingOffice` runs the same simulation (`office-sim.ts`: floor grid from the
+ * furniture, A* without corner cutting, per-character speed, idle strolls only for idle characters, avoidance) on the
+ * same real statuses. This file only projects the simulation's points to isometric screen positions
+ * (`office-iso.ts`), sorts furniture and characters by depth, and draws them. What characters visibly do comes from
+ * `office-behaviour.ts`, which reads only real records.
+ *
+ * PROVISIONAL PLACEHOLDER ART: every room and furniture shape below (floor, walls, windows, desks, monitors, chairs,
+ * racks, shelves, boards, sofa, table, approvals kiosk, plants) is drawn procedurally as simple isometric boxes in the
+ * office's existing palette, as a stand-in. Finished art replaces it later; see public/office/README.md.
+ *
+ * Characters are the existing pictures, drawn as sprites standing on the floor with a soft shadow. Each has only one
+ * drawn view (front-on, facing right), so facing left is that picture mirrored horizontally, and walking away from the
+ * viewer still shows the front. Sys uses his provisional walk frames while moving; everyone else moves as a still,
+ * never with a faked step.
+ */
+
+type Props = {
+  manifest: CharacterManifest;
+  statuses: CharacterStatus[];
+  snapshot: OfficeSnapshot | null;
+  onOpen: (id: CharacterId) => void;
+  label: string;
+  timeScale: number;
+  /** Sys's sources' reading timestamps (real in the office, a labelled fixture in the lab). */
+  readings: ReadingStamps | null;
+  /** Approvals waiting, for the badge on the approvals station. */
+  pendingApprovals: number;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Palette: read from the office's own CSS custom properties, so the light and dark themes both apply.
+// ---------------------------------------------------------------------------------------------------------------------
+const paletteDefaults = {
+  wall: "#f3ecdd", wainscot: "#c9d3c3", "wainscot-line": "#b6c2b0", trim: "#a8b5a2", skirting: "#8c6a4b",
+  floor: "#d9b98f", "floor-line": "#c7a476", "floor-grain": "#cfae84", "light-pool": "#fff6df",
+  "oak-light": "#d8b083", oak: "#b98a5c", "oak-dark": "#8a6240", brass: "#c9a25a",
+  sage: "#a8b5a2", "sage-dark": "#8b9a85", forest: "#354b41", terracotta: "#c88870", "terracotta-dark": "#a96d57", "terracotta-soft": "#e3b7a5",
+  dusty: "#9cb5c9", "dusty-dark": "#6f8ea7", lavender: "#c2bbd5", ivory: "#fffcf6", paper: "#f8f3e8", line: "#6b6257",
+  metal: "#7d8680", bezel: "#39413e", "screen-off": "#2d3633", "screen-line": "#5f6b66",
+  rack: "#3b4442", "rack-inner": "#2c3331", "rack-unit": "#434c49", "led-off": "#59625e",
+  leaf: "#7d9a72", "leaf-dark": "#5d7a55", rug: "#e3d4c0", "rug-edge": "#c88870", sofa: "#9cb5c9", "sofa-dark": "#84a0b6", "sofa-light": "#b4c8d7",
+  "sign-bg": "#354b41", "window-frame": "#f8f3e8", "sky-top": "#b9d4e6", "sky-bottom": "#e6f0f2", "sky-night-top": "#1b2540", "sky-night-bottom": "#34406a",
+  "lamp-glow": "#ffe2a8",
+} as const;
+type PaletteKey = keyof typeof paletteDefaults;
+type Palette = Record<PaletteKey, number>;
+const hex = (s: string): number | null => (/^#[0-9a-f]{6}$/i.test(s.trim()) ? parseInt(s.trim().slice(1), 16) : null);
+function readPalette(el: HTMLElement): Palette {
+  const css = getComputedStyle(el);
+  return Object.fromEntries(Object.entries(paletteDefaults).map(([k, d]) => [k, hex(css.getPropertyValue(`--${k}`)) ?? hex(d)!])) as Palette;
+}
+/** A colour scaled towards black (k < 1) or white (k > 1), for the shaded faces of a box. */
+function shade(c: number, k: number): number {
+  const ch = (v: number) => Math.max(0, Math.min(255, Math.round(k <= 1 ? v * k : v + (255 - v) * (k - 1))));
+  return (ch(c >> 16) << 16) | (ch((c >> 8) & 255) << 8) | ch(c & 255);
+}
+const ok = 0x3f9d6b, warn = 0xd08a2c, muted = 0x8a8f8c;
+const presenceDot = { live: ok, available: 0x6aa7d8, disconnected: warn, not_connected: muted } as const;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Drawing helpers (placeholder art). Heights are in tiles; a desk top is at 0.78.
+// ---------------------------------------------------------------------------------------------------------------------
+type Pt = [number, number, number];
+type Draw = { g: Graphics; P: Projection; pal: Palette };
+const flat = (P: Projection, pts: Pt[]) => pts.flatMap(([u, v, z]) => { const s = P.toScreen({ u, v }, z); return [s.x, s.y]; });
+function poly({ g, P }: Draw, pts: Pt[], color: number, alpha = 1) {
+  g.poly(flat(P, pts)).fill({ color, alpha });
+}
+/** An upright box: top, front-left face (towards +v) and front-right face (towards +u), lit from the upper left. */
+function box(d: Draw, b: FloorBox, z0: number, z1: number, color: number, o: { top?: number; edge?: boolean } = {}) {
+  const { u0, u1, v0, v1 } = b;
+  poly(d, [[u0, v1, z0], [u1, v1, z0], [u1, v1, z1], [u0, v1, z1]], shade(color, 0.86));
+  poly(d, [[u1, v0, z0], [u1, v1, z0], [u1, v1, z1], [u1, v0, z1]], shade(color, 0.7));
+  poly(d, [[u0, v0, z1], [u1, v0, z1], [u1, v1, z1], [u0, v1, z1]], o.top ?? shade(color, 1.08));
+  if (o.edge !== false) d.g.poly(flat(d.P, [[u0, v1, z1], [u1, v1, z1], [u1, v0, z1]]), false).stroke({ width: 1, color: shade(color, 1.25), alpha: 0.6 });
+}
+/** A soft contact shadow on the floor under a box. */
+function floorShadow(d: Draw, b: FloorBox, grow = 0.12) {
+  poly(d, [[b.u0 - grow * 0.3, b.v0 - grow * 0.3, 0], [b.u1 + grow, b.v0, 0], [b.u1 + grow, b.v1 + grow, 0], [b.u0, b.v1 + grow, 0]], 0x4a341e, 0.14);
+}
+const inset = (b: FloorBox, k: number): FloorBox => ({ u0: b.u0 + k, u1: b.u1 - k, v0: b.v0 + k, v1: b.v1 - k });
+
+/** A desk: slab top, four legs and a drawer pedestal at the far end from its owner. */
+function desk(d: Draw, b: FloorBox, pedestalAtLowU: boolean) {
+  const { pal } = d;
+  floorShadow(d, b);
+  const leg = 0.07;
+  for (const [u, v] of [[b.u0, b.v0], [b.u1 - leg, b.v0], [b.u0, b.v1 - leg], [b.u1 - leg, b.v1 - leg]] as const) box(d, { u0: u, u1: u + leg, v0: v, v1: v + leg }, 0, 0.7, pal["oak-dark"], { edge: false });
+  const w = Math.min(0.55, (b.u1 - b.u0) * 0.3);
+  const ped = pedestalAtLowU ? { ...b, u1: b.u0 + w } : { ...b, u0: b.u1 - w };
+  box(d, inset({ ...ped, v1: b.v1 - 0.02 }, 0.03), 0, 0.7, pal.oak, { edge: false });
+  box(d, b, 0.7, 0.78, pal.oak, { top: pal["oak-light"] });
+}
+/** A monitor on a desk facing the viewer (+v). Returns its screen face, where the owner's real state is drawn. */
+function monitor(d: Draw, u: number, v: number, w: number, base = 0.78, tall = 0.5): Pt[] {
+  const { pal } = d;
+  box(d, { u0: u - 0.05, u1: u + 0.05, v0: v - 0.05, v1: v + 0.05 }, base, base + 0.12, pal.metal, { edge: false });
+  box(d, { u0: u - w / 2, u1: u + w / 2, v0: v - 0.04, v1: v + 0.04 }, base + 0.1, base + 0.1 + tall, pal.bezel, { edge: false });
+  const f = v + 0.04, m = 0.04;
+  return [[u - w / 2 + m, f, base + 0.1 + m], [u + w / 2 - m, f, base + 0.1 + m], [u + w / 2 - m, f, base + 0.1 + tall - m], [u - w / 2 + m, f, base + 0.1 + tall - m]];
+}
+function chair(d: Draw, f: FloorPoint, color: number) {
+  const { pal } = d;
+  const s = 0.2;
+  poly(d, [[f.u - s, f.v - s, 0], [f.u + s + 0.05, f.v - s, 0], [f.u + s + 0.05, f.v + s + 0.05, 0], [f.u - s, f.v + s + 0.05, 0]], 0x4a341e, 0.12);
+  box(d, { u0: f.u - 0.03, u1: f.u + 0.03, v0: f.v - 0.03, v1: f.v + 0.03 }, 0, 0.3, pal.metal, { edge: false });
+  box(d, { u0: f.u - s, u1: f.u + s, v0: f.v - s, v1: f.v + s }, 0.3, 0.4, color);
+  box(d, { u0: f.u - s, u1: f.u + s, v0: f.v - s, v1: f.v - s + 0.07 }, 0.4, 0.82, color);
+}
+function plant(d: Draw, f: FloorPoint, size = 1) {
+  const { g, P, pal } = d;
+  const r = 0.16 * size;
+  box(d, { u0: f.u - r, u1: f.u + r, v0: f.v - r, v1: f.v + r }, 0, 0.32 * size, pal.terracotta);
+  const top = P.toScreen(f, 0.32 * size);
+  const k = P.tile * size;
+  g.ellipse(top.x, top.y - k * 0.2, k * 0.2, k * 0.2).fill({ color: pal["leaf-dark"] });
+  g.ellipse(top.x - k * 0.08, top.y - k * 0.3, k * 0.14, k * 0.16).fill({ color: pal.leaf });
+  g.ellipse(top.x + k * 0.09, top.y - k * 0.26, k * 0.12, k * 0.13).fill({ color: pal.leaf });
+}
+function books(d: Draw, b: FloorBox) {
+  const { pal } = d;
+  box(d, b, 0, 1.9, pal["oak-dark"]);
+  const colours = [pal.terracotta, pal.dusty, pal.sage, pal.lavender, pal.brass, pal["terracotta-soft"]];
+  for (let shelf = 0; shelf < 4; shelf++) {
+    const z = 0.15 + shelf * 0.44;
+    const n = 7;
+    for (let i = 0; i < n; i++) {
+      const u0 = b.u0 + 0.05 + ((b.u1 - b.u0 - 0.1) * i) / n, u1 = u0 + (b.u1 - b.u0 - 0.1) / n - 0.015;
+      poly(d, [[u0, b.v1 + 0.001, z], [u1, b.v1 + 0.001, z], [u1, b.v1 + 0.001, z + 0.3 + ((i * 7) % 3) * 0.03], [u0, b.v1 + 0.001, z + 0.3 + ((i * 7) % 3) * 0.03]], colours[(i + shelf) % colours.length]!);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The scene description: furniture per piece, with where its screens are. Built once per size and theme.
+// ---------------------------------------------------------------------------------------------------------------------
+type Screen = { owner: CharacterId | null; face: Pt[]; label: boolean };
+type BuiltPiece = { id: string; box: FloorBox; container: Container; owner: CharacterId | null };
+
+/** Draws one piece's furniture (placeholder art) and returns its screen faces for the live overlay. */
+function drawPiece(d: Draw, id: PieceId, b: FloorBox, ownerOnHighU: boolean, leds: { at: Pt }[]): Screen[] {
+  const { pal } = d;
+  const mid = (b.u0 + b.u1) / 2, back = b.v0 + 0.18;
+  const near = (k: number) => (ownerOnHighU ? b.u1 - k : b.u0 + k); // a point along the desk, measured from the owner's end
+  const owner = id as CharacterId;
+  switch (id) {
+    case "lounge": {
+      floorShadow(d, b, 0.15);
+      box(d, { ...b, v0: b.v0 + 0.22 }, 0, 0.32, pal.sofa, { top: pal["sofa-light"] });
+      box(d, { ...b, v1: b.v0 + 0.22 }, 0, 0.82, pal["sofa-dark"], { top: pal.sofa });
+      box(d, { ...b, u1: b.u0 + 0.22 }, 0, 0.5, pal["sofa-dark"], { top: pal.sofa });
+      box(d, { ...b, u0: b.u1 - 0.22 }, 0, 0.5, pal["sofa-dark"], { top: pal.sofa });
+      for (let i = 0; i < 3; i++) {
+        const u = b.u0 + 0.3 + ((b.u1 - b.u0 - 0.6) * (i + 0.5)) / 3;
+        box(d, { u0: u - 0.2, u1: u + 0.2, v0: b.v0 + 0.22, v1: b.v0 + 0.3 }, 0.32, 0.62, [pal["terracotta-soft"], pal.lavender, pal.sage][i]!);
+      }
+      return [];
+    }
+    case "collab": {
+      floorShadow(d, b, 0.15);
+      const leg = 0.08;
+      for (const u of [b.u0 + 0.2, b.u1 - 0.2 - leg]) box(d, { u0: u, u1: u + leg, v0: (b.v0 + b.v1) / 2 - leg / 2, v1: (b.v0 + b.v1) / 2 + leg / 2 }, 0, 0.7, pal["oak-dark"], { edge: false });
+      box(d, b, 0.7, 0.78, pal.oak, { top: pal["oak-light"] });
+      box(d, { u0: mid - 0.3, u1: mid + 0.1, v0: back, v1: back + 0.2 }, 0.78, 0.8, pal.paper, { edge: false });
+      box(d, { u0: mid + 0.4, u1: mid + 0.52, v0: back, v1: back + 0.12 }, 0.78, 0.92, pal.ivory, { edge: false });
+      return [];
+    }
+    case "approvals": {
+      floorShadow(d, b, 0.12);
+      const k = { u0: mid - 0.32, u1: mid + 0.32, v0: b.v0 + 0.05, v1: b.v1 - 0.05 };
+      box(d, k, 0, 0.95, pal.sage, { top: pal["sage-dark"] });
+      box(d, { ...k, u0: k.u0 - 0.05, u1: k.u1 + 0.05 }, 0.95, 1.02, pal.forest);
+      const face = monitor(d, mid, (k.v0 + k.v1) / 2, 0.5, 1.02, 0.38);
+      return [{ owner: null, face, label: false }];
+    }
+    case "qwen": {
+      // Server racks; their lights blink only while the shared GPU lease says inference is running.
+      const n = 3, w = (b.u1 - b.u0) / n;
+      floorShadow(d, b);
+      const out: Screen[] = [];
+      for (let i = 0; i < n; i++) {
+        const r = { u0: b.u0 + i * w + 0.03, u1: b.u0 + (i + 1) * w - 0.03, v0: b.v0, v1: b.v1 };
+        box(d, r, 0, 1.85, pal.rack);
+        for (let row = 0; row < 7; row++) {
+          const z = 0.2 + row * 0.22;
+          poly(d, [[r.u0 + 0.05, r.v1 + 0.002, z], [r.u1 - 0.05, r.v1 + 0.002, z], [r.u1 - 0.05, r.v1 + 0.002, z + 0.14], [r.u0 + 0.05, r.v1 + 0.002, z + 0.14]], pal["rack-unit"]);
+          for (let l = 0; l < 3; l++) leds.push({ at: [r.u0 + 0.1 + l * 0.08, r.v1 + 0.003, z + 0.07] });
+        }
+        if (i === 1) out.push({ owner, face: [[r.u0 + 0.06, r.v1 + 0.004, 1.66], [r.u1 - 0.06, r.v1 + 0.004, 1.66], [r.u1 - 0.06, r.v1 + 0.004, 1.8], [r.u0 + 0.06, r.v1 + 0.004, 1.8]], label: true });
+      }
+      return out;
+    }
+    case "ozo": {
+      floorShadow(d, b);
+      box(d, inset(b, 0.02), 0, 0.62, pal.oak, { top: pal["oak-light"] });
+      const face = monitor(d, mid, back + 0.05, Math.min(0.9, (b.u1 - b.u0) * 0.5), 0.62, 0.42);
+      return [{ owner, face, label: true }];
+    }
+    default: break;
+  }
+  // Workstations: a desk, its screens near the owner's end, and something of the owner's own.
+  const out: Screen[] = [];
+  if (id === "chatgpt") {
+    // Planning board standing behind the desk.
+    const ub = { u0: ownerOnHighU ? b.u0 + 0.1 : mid - 0.2, u1: ownerOnHighU ? mid + 0.2 : b.u1 - 0.1, v0: b.v0 - 0.12, v1: b.v0 - 0.06 };
+    box(d, ub, 0.9, 1.95, pal.ivory);
+    const notes = [pal.sage, pal.lavender, pal.dusty, pal["terracotta-soft"], pal.sage, pal.lavender];
+    notes.forEach((c, i) => {
+      const u = ub.u0 + 0.1 + (i % 3) * ((ub.u1 - ub.u0 - 0.2) / 3), z = 1.15 + Math.floor(i / 3) * 0.4;
+      poly(d, [[u, ub.v1 + 0.002, z], [u + 0.22, ub.v1 + 0.002, z], [u + 0.22, ub.v1 + 0.002, z + 0.26], [u, ub.v1 + 0.002, z + 0.26]], c);
+    });
+  }
+  if (id === "gemini") books(d, { u0: ownerOnHighU ? b.u0 : b.u1 - 0.7, u1: ownerOnHighU ? b.u0 + 0.7 : b.u1, v0: b.v0, v1: b.v0 + 0.35 });
+  const deskBox = id === "gemini" ? (ownerOnHighU ? { ...b, u0: b.u0 + 0.75 } : { ...b, u1: b.u1 - 0.75 }) : b;
+  desk(d, deskBox, ownerOnHighU);
+  const screens = id === "claude" ? 2 : id === "grok" || id === "sys" ? 3 : 1;
+  const sw = id === "sys" || id === "grok" ? 0.5 : 0.72;
+  for (let i = 0; i < screens; i++) {
+    const face = monitor(d, near(0.45 + i * (sw + 0.06)), back + 0.04, sw, 0.78, id === "sys" || id === "grok" ? 0.4 : 0.48);
+    out.push({ owner, face, label: i === 0 });
+  }
+  const far = ownerOnHighU ? deskBox.u0 + 0.4 : deskBox.u1 - 0.4;
+  if (id === "claude") box(d, { u0: far - 0.22, u1: far + 0.22, v0: back, v1: back + 0.2 }, 0.78, 0.92, pal.terracotta);
+  if (id === "meta") {
+    // An easel with a canvas, beside the desk.
+    const u = far;
+    box(d, { u0: u - 0.03, u1: u + 0.03, v0: back - 0.1, v1: back - 0.04 }, 0.78, 1.5, pal["oak-dark"], { edge: false });
+    poly(d, [[u - 0.32, back - 0.03, 1.0], [u + 0.32, back - 0.03, 1.0], [u + 0.32, back - 0.03, 1.55], [u - 0.32, back - 0.03, 1.55]], pal.paper);
+    poly(d, [[u - 0.2, back - 0.02, 1.1], [u + 0.05, back - 0.02, 1.1], [u + 0.05, back - 0.02, 1.35], [u - 0.2, back - 0.02, 1.35]], pal.lavender);
+    poly(d, [[u + 0.02, back - 0.02, 1.2], [u + 0.25, back - 0.02, 1.2], [u + 0.25, back - 0.02, 1.48], [u + 0.02, back - 0.02, 1.48]], pal["terracotta-soft"]);
+  }
+  if (id === "sys" || id === "grok") box(d, { u0: far - 0.2, u1: far + 0.2, v0: back, v1: back + 0.25 }, 0.78, 0.83, pal.bezel); // a console tray
+  return out;
+}
+
+/** The floor, walls, windows and sign (placeholder art). */
+function drawShell(d: Draw, night: boolean, PIXI: typeof import("pixi.js")): Container[] {
+  const { g, P, pal } = d;
+  const { across, deep } = { across: 16, deep: 7 };
+  const H = 2.4;
+  // Walls: the back wall along v = 0 and the side wall along u = 0, with wainscot, trim and skirting.
+  poly(d, [[0, 0, 0], [across, 0, 0], [across, 0, H], [0, 0, H]], pal.wall);
+  poly(d, [[0, 0, 0], [0, deep, 0], [0, deep, H], [0, 0, H]], shade(pal.wall, 0.9));
+  poly(d, [[0, 0, 0], [across, 0, 0], [across, 0, 0.85], [0, 0, 0.85]], pal.wainscot);
+  poly(d, [[0, 0, 0], [0, deep, 0], [0, deep, 0.85], [0, 0, 0.85]], shade(pal.wainscot, 0.9));
+  for (let u = 0.5; u < across; u += 0.5) poly(d, [[u, 0, 0.08], [u + 0.03, 0, 0.08], [u + 0.03, 0, 0.8], [u, 0, 0.8]], pal["wainscot-line"]);
+  for (let v = 0.5; v < deep; v += 0.5) poly(d, [[0, v, 0.08], [0, v + 0.03, 0.08], [0, v + 0.03, 0.8], [0, v, 0.8]], shade(pal["wainscot-line"], 0.9));
+  poly(d, [[0, 0, 0.85], [across, 0, 0.85], [across, 0, 0.92], [0, 0, 0.92]], pal.trim);
+  poly(d, [[0, 0, 0.85], [0, deep, 0.85], [0, deep, 0.92], [0, 0, 0.92]], shade(pal.trim, 0.9));
+  poly(d, [[0, 0, 0], [across, 0, 0], [across, 0, 0.08], [0, 0, 0.08]], pal.skirting);
+  poly(d, [[0, 0, 0], [0, deep, 0], [0, deep, 0.08], [0, 0, 0.08]], shade(pal.skirting, 0.9));
+  // Wall tops, so the walls read as solid.
+  poly(d, [[-0.12, -0.12, H], [across, -0.12, H], [across, 0, H], [0, 0, H]], shade(pal.trim, 0.8));
+  poly(d, [[-0.12, -0.12, H], [0, 0, H], [0, deep, H], [-0.12, deep, H]], shade(pal.trim, 0.7));
+  // Windows on the back wall.
+  for (const u0 of [1.6, 11.8]) {
+    const u1 = u0 + 2.4;
+    poly(d, [[u0 - 0.08, 0, 1.08], [u1 + 0.08, 0, 1.08], [u1 + 0.08, 0, 2.12], [u0 - 0.08, 0, 2.12]], pal["window-frame"]);
+    poly(d, [[u0, 0, 1.6], [u1, 0, 1.6], [u1, 0, 2.04], [u0, 0, 2.04]], night ? pal["sky-night-top"] : pal["sky-top"]);
+    poly(d, [[u0, 0, 1.16], [u1, 0, 1.16], [u1, 0, 1.6], [u0, 0, 1.6]], night ? pal["sky-night-bottom"] : pal["sky-bottom"]);
+    poly(d, [[(u0 + u1) / 2 - 0.03, 0, 1.16], [(u0 + u1) / 2 + 0.03, 0, 1.16], [(u0 + u1) / 2 + 0.03, 0, 2.04], [(u0 + u1) / 2 - 0.03, 0, 2.04]], pal["window-frame"]);
+    poly(d, [[u0 - 0.15, 0.08, 1.04], [u1 + 0.15, 0.08, 1.04], [u1 + 0.15, 0, 1.1], [u0 - 0.15, 0, 1.1]], pal.trim);
+  }
+  // A framed picture on the side wall.
+  poly(d, [[0.001, 2.2, 1.25], [0.001, 3.6, 1.25], [0.001, 3.6, 2.0], [0.001, 2.2, 2.0]], pal["oak-dark"]);
+  poly(d, [[0.002, 2.3, 1.33], [0.002, 3.5, 1.33], [0.002, 3.5, 1.92], [0.002, 2.3, 1.92]], pal.sage);
+  poly(d, [[0.003, 2.3, 1.33], [0.003, 2.8, 1.62], [0.003, 3.1, 1.48], [0.003, 3.5, 1.7], [0.003, 3.5, 1.33]], pal.forest, 0.85);
+  // Floor tiles, light pools from the windows and the lounge rug.
+  for (let u = 0; u < across; u++) for (let v = 0; v < deep; v++) poly(d, [[u, v, 0], [u + 1, v, 0], [u + 1, v + 1, 0], [u, v + 1, 0]], (u + v) % 2 ? pal.floor : pal["floor-grain"]);
+  for (let u = 0; u <= across; u++) g.poly(flat(P, [[u, 0, 0], [u, deep, 0]]), false).stroke({ width: 1, color: pal["floor-line"], alpha: 0.7 });
+  for (let v = 0; v <= deep; v++) g.poly(flat(P, [[0, v, 0], [across, v, 0]]), false).stroke({ width: 1, color: pal["floor-line"], alpha: 0.7 });
+  if (!night) for (const u0 of [1.6, 11.8]) poly(d, [[u0, 0, 0], [u0 + 2.4, 0, 0], [u0 + 3.4, 2.2, 0], [u0 + 1.0, 2.2, 0]], pal["light-pool"], 0.22);
+  poly(d, [[5.2, 3.5, 0], [10.8, 3.5, 0], [10.8, 5.5, 0], [5.2, 5.5, 0]], pal["rug-edge"]);
+  poly(d, [[5.35, 3.6, 0], [10.65, 3.6, 0], [10.65, 5.4, 0], [5.35, 5.4, 0]], pal.rug);
+  // The sign, lying on the back wall's plane.
+  poly(d, [[5.5, 0.001, 1.7], [10.5, 0.001, 1.7], [10.5, 0.001, 2.14], [5.5, 0.001, 2.14]], pal["sign-bg"]);
+  const text = new PIXI.Text({ text: "MISSION CONTROL HQ", style: { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "700", fontSize: Math.max(7, P.tile * 0.13), fill: 0xf5f1e8, letterSpacing: Math.max(1, P.tile * 0.015) } });
+  text.anchor.set(0.5);
+  const at = P.toScreen({ u: 8, v: 0 }, 1.92);
+  text.position.set(at.x, at.y);
+  text.skew.set(0, Math.atan2(1, 2));
+  return [text];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Character textures, cut from the same sheets the DOM office uses.
+// ---------------------------------------------------------------------------------------------------------------------
+const images = new Map<string, HTMLImageElement>();
+function image(src: string): HTMLImageElement | null {
+  let img = images.get(src);
+  if (!img) {
+    img = new Image();
+    img.decoding = "async";
+    img.src = `${CHARACTER_BASE}${src}`;
+    images.set(src, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+type Actor = { shadow: Graphics; sprite: Sprite; tag: Container; tagText: Text; tagBg: Graphics; tagValue: string; flip: boolean; last: { x: number; y: number } | null; pose: IsoPose | null };
+const ANCHOR_Y = 0.953;
+const seatedPoses = new Set<IsoPose>(["seated", "seated-typing"]);
+/** Seated: the share of the picture kept (head to hips), and the chair's seat height in tiles. */
+const SEATED_CROP = 0.7;
+const SEAT_HEIGHT = 0.4;
+
+export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label, timeScale, readings, pendingApprovals }: Props) {
+  const reducedMotion = useReducedMotion();
+  const roomRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const room = useRoomSize(roomRef);
+  const { night } = useNight();
+  const proj = useMemo(() => (room.w > 0 ? projection(room.w, room.h) : null), [room.w, room.h]);
+  const actorSize = proj ? Math.round(proj.tile * 1.15) : 0;
+  const project = useCallback((p: { x: number; y: number }) => (proj ? proj.toScreen(roomToFloor(p)) : { x: 0, y: 0 }), [proj]);
+  const { visuals, register, world, statuses: live } = useLivingOffice(statuses, { room, size: actorSize, project }, reducedMotion, timeScale);
+
+  // Live inputs read by the render loop without rebuilding the scene.
+  const inputs = useRef({ pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen });
+  inputs.current = { pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen };
+  const buttons = useRef(new Map<CharacterId, HTMLElement>());
+  const registerButton = useCallback((id: CharacterId, el: HTMLElement | null) => {
+    if (el) buttons.current.set(id, el); else buttons.current.delete(id);
+    register(id, el);
+  }, [register]);
+
+  // Sys and his screens: a new reading (its own timestamp changed) sends him to his desk to look for a few seconds.
+  const check = useRef<ScreenCheck>(noScreenCheck);
+  const simNow = useCallback(() => (reducedMotion || !world.current ? performance.now() / 1000 : world.current.time), [reducedMotion, world]);
+  useEffect(() => {
+    const sys = live.current.find((s) => s.id === "sys");
+    const eligible = sysCanCheck(sys);
+    const r = noteReadings(check.current, readings, eligible);
+    check.current = r.check;
+    if (r.started && world.current) callHome(world.current, "sys", SCREEN_CHECK_SECONDS + 1);
+  }, [readings, live, world]);
+
+  useEffect(() => {
+    const host = hostRef.current, roomEl = roomRef.current;
+    if (!host || !roomEl || !proj) return;
+    let destroyed = false;
+    let stop: (() => void) | null = null;
+    let app: import("pixi.js").Application | null = null;
+    void (async () => {
+      const PIXI = await import("pixi.js");
+      const a = new PIXI.Application();
+      await a.init({ width: room.w, height: room.h, backgroundAlpha: 0, antialias: true, autoStart: false, sharedTicker: false, resolution: window.devicePixelRatio || 1, autoDensity: true, preference: "webgl" });
+      if (destroyed) { a.destroy(true); return; }
+      app = a;
+      a.ticker.stop();
+      a.canvas.setAttribute("aria-hidden", "true");
+      a.canvas.dataset.testid = "office-layer-iso";
+      Object.assign(a.canvas.style, { position: "absolute", inset: "0", width: "100%", height: "100%" });
+      host.appendChild(a.canvas);
+      const pal = readPalette(roomEl);
+      const P = proj;
+
+      // Layers, back to front: shell, floor shadows, furniture and characters (depth sorted together), labels.
+      const shellG = new PIXI.Graphics();
+      const shellExtras = drawShell({ g: shellG, P, pal }, night, PIXI);
+      const shell = new PIXI.Container();
+      shell.addChild(shellG, ...shellExtras);
+      const shadows = new PIXI.Container();
+      const scene = new PIXI.Container();
+      scene.sortableChildren = true;
+      const labels = new PIXI.Container();
+      a.stage.addChild(shell, shadows, scene, labels);
+
+      // Furniture.
+      const accentOf = (id: CharacterId) => parseInt(manifest.characters[id]!.colour.slice(1), 16);
+      const built: BuiltPiece[] = [];
+      const screens: Screen[] = [];
+      const leds: { at: Pt }[] = [];
+      for (const piece of pieces) {
+        const b = pieceBox(piece);
+        const c = new PIXI.Container();
+        const g = new PIXI.Graphics();
+        const ownerOnHighU = piece.at.x < 50;
+        screens.push(...drawPiece({ g, P, pal }, piece.id, b, ownerOnHighU, leds));
+        c.addChild(g);
+        if (piece.owner) {
+          const owner = piece.owner;
+          c.eventMode = "static";
+          c.cursor = "pointer";
+          c.on("pointertap", () => inputs.current.onOpen(owner));
+        }
+        scene.addChild(c);
+        built.push({ id: piece.id, box: b, container: c, owner: piece.owner ?? null });
+      }
+      // Chairs at each workstation, where its owner sits; and two plants by the back corners.
+      const extras: { id: string; box: FloorBox; container: Container }[] = [];
+      const addExtra = (id: string, f: FloorPoint, drawFn: (d: Draw) => void, r = 0.22) => {
+        const c = new PIXI.Container(), g = new PIXI.Graphics();
+        drawFn({ g, P, pal });
+        c.addChild(g);
+        scene.addChild(c);
+        extras.push({ id, box: { u0: f.u - r, u1: f.u + r, v0: f.v - r, v1: f.v + r }, container: c });
+      };
+      for (const piece of pieces) {
+        if (!piece.owner) continue;
+        const status = { id: piece.owner, place: "station" } as CharacterStatus;
+        const f = roomToFloor(positionFor(status, [status]));
+        addExtra(`chair-${piece.owner}`, f, (d) => chair(d, f, pal.sage));
+      }
+      addExtra("plant-left", { u: 3.1, v: 0.35 }, (d) => plant(d, { u: 3.1, v: 0.35 }, 1.05), 0.2);
+      addExtra("plant-right", { u: 15.5, v: 0.5 }, (d) => plant(d, { u: 15.5, v: 0.5 }, 1.2), 0.2);
+
+      // Live overlays on the furniture: screens, desk glow, rack lights, approvals badge.
+      const ledG = new PIXI.Graphics();
+      const screenTexts = new Map<Screen, Text>();
+      for (const s of screens) {
+        if (!s.label || !s.owner) continue;
+        const t = new PIXI.Text({ text: "", style: { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "600", fontSize: Math.max(7, P.tile * 0.085), fill: 0xffffff } });
+        t.anchor.set(0.5);
+        const a0 = P.toScreen({ u: s.face[0]![0], v: s.face[0]![1] }, s.face[0]![2]), a2 = P.toScreen({ u: s.face[2]![0], v: s.face[2]![1] }, s.face[2]![2]);
+        t.position.set((a0.x + a2.x) / 2, (a0.y + a2.y) / 2);
+        t.skew.set(0, Math.atan2(1, 2));
+        screenTexts.set(s, t);
+      }
+      // Each screen's overlay belongs to its piece's container, so it is depth sorted with the desk.
+      const pieceOf = (s: Screen) => built.find((p) => p.owner === s.owner) ?? built.find((p) => p.id === "approvals")!;
+      const perPiece = new Map<BuiltPiece, Graphics>();
+      for (const p of built) { const g = new PIXI.Graphics(); p.container.addChild(g); perPiece.set(p, g); }
+      for (const [s, t] of screenTexts) pieceOf(s).container.addChild(t);
+      const qwen = built.find((p) => p.id === "qwen")!;
+      qwen.container.addChild(ledG);
+      const approvals = built.find((p) => p.id === "approvals")!;
+      const badge = new PIXI.Container();
+      const badgeG = new PIXI.Graphics();
+      const badgeT = new PIXI.Text({ text: "", style: { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "700", fontSize: Math.max(9, P.tile * 0.14), fill: 0xffffff } });
+      badgeT.anchor.set(0.5);
+      badge.addChild(badgeG, badgeT);
+      const badgeAt = P.toScreen({ u: (approvals.box.u0 + approvals.box.u1) / 2, v: (approvals.box.v0 + approvals.box.v1) / 2 }, 1.75);
+      badge.position.set(badgeAt.x, badgeAt.y);
+      labels.addChild(badge);
+
+      // Characters.
+      const actors = new Map<CharacterId, Actor>();
+      const sources = new Map<string, TextureSource>();
+      const frames = new Map<string, Texture>();
+      /** One frame of a sheet; `crop` below 1 keeps only the top of it (the seated pose hides the legs below the seat). */
+      const texture = (src: string, frame: number, count: number, crop = 1) => {
+        const img = image(src);
+        if (!img) return null;
+        let source = sources.get(src);
+        if (!source) { source = PIXI.Texture.from(img).source; sources.set(src, source); }
+        const key = `${src}#${frame}#${crop}`;
+        let t = frames.get(key);
+        if (!t) {
+          const fw = img.naturalWidth / count;
+          t = new PIXI.Texture({ source, frame: new PIXI.Rectangle(frame * fw, 0, fw, Math.round(img.naturalHeight * crop)) });
+          frames.set(key, t);
+        }
+        return t;
+      };
+      const tagStyle = { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "600" as const, fontSize: Math.max(9, Math.min(14, P.tile * 0.1)), fill: 0xffffff };
+      const actorFor = (id: CharacterId): Actor => {
+        let actor = actors.get(id);
+        if (actor) return actor;
+        const shadow = new PIXI.Graphics();
+        // A soft shadow: three stacked ellipses, darkest in the middle.
+        for (const [k, al] of [[1, 0.08], [0.72, 0.1], [0.45, 0.12]] as const) shadow.ellipse(0, 0, k, k * 0.5).fill({ color: 0x2a2018, alpha: al });
+        const sprite = new PIXI.Sprite();
+        sprite.anchor.set(0.5, ANCHOR_Y);
+        const tag = new PIXI.Container();
+        const tagBg = new PIXI.Graphics();
+        const tagText = new PIXI.Text({ text: "", style: tagStyle });
+        tagText.anchor.set(0.5, 1);
+        tag.addChild(tagBg, tagText);
+        shadows.addChild(shadow);
+        scene.addChild(sprite);
+        labels.addChild(tag);
+        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", flip: false, last: null, pose: null };
+        actors.set(id, actor);
+        return actor;
+      };
+
+      const typing = Object.fromEntries(statuses.map((s) => [s.id, hasTypingFrames(manifest, s.id)])) as Record<CharacterId, boolean>;
+      const ledState = { blink: -1 };
+      let lastScreensKey = "";
+      let lastOrder = "";
+      let lastBadge = -1;
+      const atHome = (agent: Agent) => agent.path.length === 0 && Math.abs(agent.x - agent.home.point.x) < 0.01 && Math.abs(agent.y - agent.home.point.y) < 0.01;
+
+      stop = subscribe((now) => {
+        const w: World | null = world.current;
+        if (!w) return;
+        let dirty = false;
+        const sNow = simNow();
+        const all = live.current;
+        // Sys's look at his screens starts once he is standing at his desk.
+        const sysAgent = w.agents.find((x) => x.id === "sys");
+        const sysAtDesk = !!sysAgent && sysAgent.activity === "idle" && atHome(sysAgent);
+        check.current = advanceCheck(check.current, sysAtDesk, sNow);
+        const sysChecking = isChecking(check.current, sysAtDesk, sNow);
+
+        const items: Drawable[] = built.map((p) => ({ id: p.id, kind: "piece", box: p.box }));
+        for (const e of extras) items.push({ id: e.id, kind: "piece", box: e.box });
+        const screenModes: Partial<Record<CharacterId, DeskScreen>> = {};
+
+        for (const agent of w.agents) {
+          const status = all.find((s) => s.id === agent.id);
+          const actor = actorFor(agent.id);
+          const pose = isoPose(agent, status, { typingFrames: typing[agent.id] ?? false, checking: agent.id === "sys" && sysChecking });
+          screenModes[agent.id] = deskScreen(status, agent.id === "sys" && sysChecking);
+          const v = visualFor(agent, status);
+          const visual = resolveVisual(manifest, agent.id, v.state, { reducedMotion, preferStrip: true });
+          const f = roomToFloor(agent);
+          const feet = P.toScreen(f);
+          // Facing: the direction of travel on screen; seated or checking, towards the desk's screens.
+          let heading = actor.last ? isoHeading(actor.last, agent) : null;
+          if (!heading && (seatedPoses.has(pose) || pose === "checking-screens")) {
+            const own = built.find((p) => p.owner === agent.id);
+            if (own) heading = isoHeading(agent, { x: ((own.box.u0 + own.box.u1) / 2 / 16) * 100, y: 30 + own.box.v0 * 10 });
+          }
+          if (heading) actor.flip = facingFor(heading).flip;
+          actor.last = { x: agent.x, y: agent.y };
+          const c = manifest.characters[agent.id]!;
+          // Seated (no sitting frames exist yet): the picture's legs are hidden and its hips rest on the chair's seat.
+          const seated = seatedPoses.has(pose);
+          const crop = seated ? SEATED_CROP : 1;
+          let t: Texture | null;
+          if (visual.kind === "strip") {
+            const anim = visual.animation;
+            t = texture(anim.sheet, frameAt(anim, now / Math.max(0.25, cast[agent.id].pace)), anim.frames, crop);
+          } else t = texture(visual.src, 0, 1, crop);
+          const sprite = actor.sprite;
+          if (t && sprite.texture !== t) { sprite.texture = t; dirty = true; }
+          sprite.visible = !!t;
+          const h = actorSize * c.scale;
+          const anchorY = seated ? 1 : ANCHOR_Y;
+          if (sprite.anchor.y !== anchorY) { sprite.anchor.set(0.5, anchorY); dirty = true; }
+          if (t) {
+            const k = h / (t.frame.height / crop);
+            const sx = actor.flip ? -k : k;
+            if (sprite.scale.x !== sx || sprite.scale.y !== k) { sprite.scale.set(sx, k); dirty = true; }
+          }
+          const seatDrop = seated ? -SEAT_HEIGHT * P.lift : 0;
+          const px = Math.round(feet.x * 2) / 2, py = Math.round((feet.y + seatDrop) * 2) / 2;
+          if (sprite.x !== px || sprite.y !== py) { sprite.position.set(px, py); dirty = true; }
+          const alpha = v.dimmed ? 0.45 : pose === "sleeping" ? 0.85 : 1;
+          if (sprite.alpha !== alpha) { sprite.alpha = alpha; actor.shadow.alpha = alpha; dirty = true; }
+          if (actor.shadow.x !== px || actor.shadow.y !== Math.round(feet.y * 2) / 2) {
+            actor.shadow.position.set(px, Math.round(feet.y * 2) / 2);
+            actor.shadow.scale.set(h * 0.26, h * 0.26);
+            dirty = true;
+          }
+          // Name tag: name and what the pose means; strolls say "Idle".
+          const tagValue = `${c.name} · ${status ? (pose === "absent" ? presenceText[status.presence] : poseLabel[pose]) : "Unknown"}`;
+          if (tagValue !== actor.tagValue) {
+            actor.tagValue = tagValue;
+            actor.tagText.text = tagValue;
+            const tw = actor.tagText.width + 14, th = actor.tagText.height + 5;
+            actor.tagBg.clear().roundRect(-tw / 2, -th, tw, th, th / 2).fill({ color: 0x1d2321, alpha: 0.72 }).circle(-tw / 2 + 7, -th / 2, 2.6).fill({ color: status ? presenceDot[status.presence] : muted });
+            actor.tagText.position.set(4, -2);
+            dirty = true;
+          }
+          const tagY = Math.round(py - h * (seated ? SEATED_CROP - 0.1 : 0.86));
+          if (actor.tag.x !== px || actor.tag.y !== tagY) { actor.tag.position.set(px, tagY); dirty = true; }
+          if (actor.pose !== pose) {
+            actor.pose = pose;
+            const btn = buttons.current.get(agent.id);
+            if (btn) { btn.dataset.pose = pose; btn.title = `${c.name}: ${poseLabel[pose]}`; }
+          }
+          items.push({ id: `actor-${agent.id}`, kind: "actor", box: actorBox(f) });
+        }
+
+        // Depth order: furniture, chairs and characters sorted together; only reapplied when it changes.
+        const order = depthOrder(items);
+        const orderKey = order.join("|");
+        if (orderKey !== lastOrder) {
+          lastOrder = orderKey;
+          order.forEach((id, i) => {
+            if (id.startsWith("actor-")) { const a2 = actors.get(id.slice(6) as CharacterId); if (a2) a2.sprite.zIndex = i; return; }
+            const p = built.find((b) => b.id === id) ?? extras.find((e) => e.id === id);
+            if (p) p.container.zIndex = i;
+          });
+          dirty = true;
+        }
+
+        // Screens: their real state; working screens scroll a little and glow, stepped so nothing redraws every frame.
+        const step = reducedMotion ? 0 : Math.floor(now / 280) % 6;
+        const screensKey = `${step}|${screens.map((s) => (s.owner ? screenModes[s.owner]?.mode : inputs.current.pendingApprovals > 0 ? "waiting" : "idle")).join(",")}`;
+        if (screensKey !== lastScreensKey) {
+          lastScreensKey = screensKey;
+          for (const g of perPiece.values()) g.clear();
+          for (const s of screens) {
+            const g = perPiece.get(pieceOf(s))!;
+            const mode = s.owner ? screenModes[s.owner]?.mode ?? "off" : inputs.current.pendingApprovals > 0 ? "checking" : "available";
+            const accent = s.owner ? accentOf(s.owner) : pal.terracotta;
+            const pts = flat(P, s.face);
+            const base = mode === "working" || mode === "checking" ? accent : mode === "away" ? shade(accent, 0.55) : pal["screen-off"];
+            g.poly(pts).fill({ color: base, alpha: 1 });
+            if (mode === "working" || mode === "checking") {
+              // Lines of "code" (or scan bars for Sys) inside the screen face.
+              const [p0, p1, , p3] = s.face as [Pt, Pt, Pt, Pt];
+              for (let i = 0; i < 4; i++) {
+                const z = p0[2] + ((p3[2] - p0[2]) * (i + 0.6)) / 5;
+                const len = [0.7, 0.45, 0.85, 0.55, 0.65, 0.5][(i + step) % 6]!;
+                const u1 = p0[0] + (p1[0] - p0[0]) * 0.1, u2 = u1 + (p1[0] - p0[0]) * 0.8 * len;
+                g.poly(flat(P, [[u1, p0[1] + 0.001, z], [u2, p0[1] + 0.001, z], [u2, p0[1] + 0.001, z + 0.025], [u1, p0[1] + 0.001, z + 0.025]])).fill({ color: 0xffffff, alpha: 0.75 });
+              }
+              // Glow on the desk in front of a lit screen.
+              const cU = (p0[0] + p1[0]) / 2, v = p0[1];
+              const glowAlpha = reducedMotion ? 0.22 : 0.16 + 0.08 * Math.sin((step / 6) * Math.PI * 2);
+              g.poly(flat(P, [[cU - 0.45, v, s.owner === "qwen" ? 0 : 0.78], [cU + 0.45, v, s.owner === "qwen" ? 0 : 0.78], [cU + 0.6, v + 0.45, s.owner === "qwen" ? 0 : 0.78], [cU - 0.3, v + 0.45, s.owner === "qwen" ? 0 : 0.78]])).fill({ color: accent, alpha: glowAlpha });
+            } else if (mode === "available") {
+              const [p0, p1] = s.face as [Pt, Pt];
+              const z = p0[2] + 0.04;
+              g.poly(flat(P, [[p0[0] + 0.05, p0[1] + 0.001, z], [p0[0] + 0.1, p0[1] + 0.001, z], [p0[0] + 0.1, p0[1] + 0.001, z + 0.05], [p0[0] + 0.05, p0[1] + 0.001, z + 0.05]])).fill({ color: ok });
+              void p1;
+            } else if (mode === "disconnected") {
+              const [p0] = s.face as [Pt];
+              const z = p0[2] + 0.04;
+              g.poly(flat(P, [[p0[0] + 0.05, p0[1] + 0.001, z], [p0[0] + 0.1, p0[1] + 0.001, z], [p0[0] + 0.1, p0[1] + 0.001, z + 0.05], [p0[0] + 0.05, p0[1] + 0.001, z + 0.05]])).fill({ color: warn });
+            }
+          }
+          for (const [s, t] of screenTexts) {
+            const text = s.owner ? (screenModes[s.owner]?.text ?? "Not connected") : "";
+            const short = text === "Working on a recorded task" ? "Working" : text === "Waiting for your approval" ? "At approvals" : text;
+            if (t.text !== short) t.text = short;
+            t.alpha = screenModes[s.owner!]?.mode === "off" ? 0.55 : 0.95;
+          }
+          dirty = true;
+        }
+
+        // Rack lights: blinking only while inference is really running on the shared GPU.
+        const blink = inputs.current.inferenceBusy && !reducedMotion ? Math.floor(now / 200) % 4 : inputs.current.inferenceBusy ? 0 : -1;
+        if (blink !== ledState.blink) {
+          ledState.blink = blink;
+          ledG.clear();
+          leds.forEach((l, i) => {
+            const s = P.toScreen({ u: l.at[0], v: l.at[1] }, l.at[2]);
+            const on = blink >= 0 && (i * 7 + blink) % 4 !== 0;
+            ledG.circle(s.x, s.y, Math.max(1, P.tile * 0.012)).fill({ color: on ? (i % 3 === 0 ? ok : 0x6aa7d8) : pal["led-off"] });
+          });
+          dirty = true;
+        }
+        const pending = inputs.current.pendingApprovals;
+        if (pending !== lastBadge) {
+          lastBadge = pending;
+          badgeG.clear();
+          badge.visible = pending > 0;
+          if (pending > 0) {
+            const r = Math.max(9, P.tile * 0.12);
+            badgeG.circle(0, 0, r).fill({ color: 0xc0503a }).stroke({ width: 2, color: 0xffffff });
+            badgeT.text = String(pending);
+          }
+          dirty = true;
+        }
+
+        if (dirty) a.render();
+      });
+    })();
+    return () => {
+      destroyed = true;
+      stop?.();
+      app?.destroy(true, { children: true, texture: false });
+    };
+    // The scene is rebuilt when the size, theme time of day or manifest changes; statuses are read live.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proj, night, manifest, reducedMotion]);
+
+  return (
+    <div className="office-viewport" role="group" aria-label={label} data-renderer="iso">
+      <div ref={roomRef} className="office-room iso-room" data-testid="office-room">
+        <div ref={hostRef} className="iso-canvas-host" />
+        {room.w > 0 && statuses.map((s) => (
+          <IsoActorButton key={s.id} manifest={manifest} status={s} visual={visuals[s.id]} size={actorSize} register={registerButton} onOpen={onOpen} />
+        ))}
+        <p className="iso-caption" aria-hidden="true">Isometric prototype · placeholder furniture art</p>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The accessible, clickable stand-in for a character: a transparent button kept over the drawn sprite by the same
+ * placement code as the DOM office, so keyboard and screen-reader use, focus and tests work as there.
+ */
+function IsoActorButton({ manifest, status, visual, size, register, onOpen }: {
+  manifest: CharacterManifest; status: CharacterStatus; visual: ActorVisual | undefined; size: number;
+  register: (id: CharacterId, el: HTMLElement | null) => void; onOpen: (id: CharacterId) => void;
+}) {
+  const ref = useCallback((el: HTMLButtonElement | null) => register(status.id, el), [register, status.id]);
+  const name = manifest.characters[status.id]!.name;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="iso-actor"
+      data-presence={status.presence}
+      data-activity={visual?.activity}
+      data-testid={`office-actor-${status.id}`}
+      aria-label={`${name}, ${presenceText[status.presence].toLowerCase()}: ${status.reason.replace(/[.!?]?$/, ".")} Open profile.`}
+      style={{ width: size, height: size }}
+      onClick={() => onOpen(status.id)}
+    />
+  );
+}

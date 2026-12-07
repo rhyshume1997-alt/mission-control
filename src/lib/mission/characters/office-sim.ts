@@ -1,6 +1,6 @@
 import { characterIds, type CharacterId, type CharacterState } from "./manifest.ts";
 import { cast } from "./cast.ts";
-import { footprint, pieces, positionFor, stations, type Point } from "./office-layout.ts";
+import { footprint, pieces, positionFor, stations, type Piece, type Point } from "./office-layout.ts";
 import type { CharacterStatus, Place } from "./office-state.ts";
 
 /**
@@ -76,13 +76,20 @@ const idx = (cell: Cell) => cell.r * GRID.cols + cell.c;
 export function furnitureGrid(): Uint8Array {
   const blocked = new Uint8Array(GRID.cols * GRID.rows);
   for (const piece of pieces) {
-    const f = footprint(piece);
-    const depth = Math.max(CELL_H, (f.bottom - f.top) * 0.33);
-    const from = cellOf({ x: f.left + 0.5, y: Math.max(GRID.top, f.bottom - depth) });
-    const to = cellOf({ x: f.right - 0.5, y: Math.min(99.9, f.bottom - 0.01) });
+    const { from, to } = pieceCells(piece);
     for (let r = from.r; r <= to.r; r++) for (let c = from.c; c <= to.c; c++) blocked[idx({ c, r })] = 1;
   }
   return blocked;
+}
+
+/** The block of floor cells a piece stands on (first and last cell, inclusive). Renderers draw the piece on exactly these. */
+export function pieceCells(piece: Piece): { from: Cell; to: Cell } {
+  const f = footprint(piece);
+  const depth = Math.max(CELL_H, (f.bottom - f.top) * 0.33);
+  return {
+    from: cellOf({ x: f.left + 0.5, y: Math.max(GRID.top, f.bottom - depth) }),
+    to: cellOf({ x: f.right - 0.5, y: Math.min(99.9, f.bottom - 0.01) }),
+  };
 }
 
 /**
@@ -248,6 +255,23 @@ export function step(world: World, statuses: CharacterStatus[], dt: number, rng:
     }
   }
   return world;
+}
+
+/**
+ * Sends a character that is available at its own station straight back to its desk, ending any stroll, and keeps it
+ * there for at least `hold` seconds once it arrives. For renderers reacting to a real record that gives the character a
+ * reason to be at its desk (a new monitoring reading for Sys). Returns false, and changes nothing, for anyone whose
+ * real status puts it elsewhere, asleep or not connected.
+ */
+export function callHome(world: World, id: CharacterId, hold: number): boolean {
+  const agent = world.agents.find((a) => a.id === id);
+  if (!agent || agent.home.place !== "station" || agent.activity === "absent" || agent.activity === "sleeping") return false;
+  agent.wandering = false;
+  agent.linger = 0;
+  agent.restless = Math.max(agent.restless, hold);
+  if (samePoint({ x: agent.x, y: agent.y }, agent.home.point)) Object.assign(agent, { path: [], goal: agent.home.point });
+  else if (!routeTo(world, agent, agent.home.point, false)) Object.assign(agent, { x: agent.home.point.x, y: agent.home.point.y, path: [], goal: agent.home.point });
+  return true;
 }
 
 /** Moves towards a point at `speed` tiles per second; true when it got there this step. */

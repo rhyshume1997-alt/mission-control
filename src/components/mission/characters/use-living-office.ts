@@ -5,7 +5,11 @@ import { createWorld, seeded, step, visualFor, type Activity, type World } from 
 import { subscribe } from "./clock";
 
 export type ActorVisual = { state: CharacterState; facing: "left" | "right"; dimmed: boolean; activity: Activity };
-type Geometry = { room: { w: number; h: number }; size: number };
+/**
+ * Room size in pixels and character size. `project`, when given, maps a room point (percentages) to its screen position
+ * in pixels, for renderers with their own projection (the isometric prototype); without it the room is drawn flat.
+ */
+type Geometry = { room: { w: number; h: number }; size: number; project?: (p: { x: number; y: number }) => { x: number; y: number } };
 
 const same = (a: ActorVisual | undefined, b: ActorVisual) =>
   !!a && a.state === b.state && a.facing === b.facing && a.dimmed === b.dimmed && a.activity === b.activity;
@@ -34,9 +38,10 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
     const agent = world.current?.agents.find((a) => a.id === id);
     const node = nodes.current.get(id);
     if (!agent || !node) return;
-    const { room, size } = geo.current;
+    const { room, size, project } = geo.current;
     const depth = visualFor(agent, latest.current.find((s) => s.id === id)).depth;
-    const key = `translate3d(${((agent.x / 100) * room.w - size / 2).toFixed(1)}px, ${((agent.y / 100) * room.h - size).toFixed(1)}px, 0)|${Math.round(depth * 10) + 5}`;
+    const at = project ? project(agent) : { x: (agent.x / 100) * room.w, y: (agent.y / 100) * room.h };
+    const key = `translate3d(${(at.x - size / 2).toFixed(1)}px, ${(at.y - size).toFixed(1)}px, 0)|${Math.round(depth * 10) + 5}`;
     if (placed.current.get(id) === key) return; // unchanged: no style write, no layout work
     placed.current.set(id, key);
     const [transform, z] = key.split("|");
@@ -69,7 +74,7 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
   useEffect(() => {
     placed.current.clear();
     paint();
-  }, [geometry.room.w, geometry.room.h, geometry.size, paint]);
+  }, [geometry.room.w, geometry.room.h, geometry.size, geometry.project, paint]);
 
   useEffect(() => {
     if (reducedMotion) return;

@@ -1,0 +1,162 @@
+import { GRID, cellOf, centreOf, pieceCells, type Cell } from "./office-sim.ts";
+import { pieces, type Piece, type PieceId } from "./office-layout.ts";
+
+/**
+ * Isometric (2.5D) projection of the office floor, for the isometric renderer prototype.
+ *
+ * This is a projection layer only. The simulation (`office-sim.ts`) still works in room percentages on its own floor
+ * grid, finds its own paths and decides everything; nothing here changes where anyone goes. The renderer turns the
+ * simulation's points into screen positions with `toScreen`, and draws furniture on exactly the cells the simulation
+ * treats as blocked (`pieceBox`), so what is drawn and what is walkable cannot drift apart.
+ *
+ * Floor units are tiles, matching `plan.tiles` (16 across, 10 down including the wall): `u` runs along the back wall
+ * (0 to 16) and `v` from the back wall towards the viewer (0 to 7, the floor below the wall). Both grow towards the
+ * viewer, so a larger `u + v` is nearer. Screen projection is the usual 2:1 isometric: one tile is `tile` pixels wide
+ * and `tile / 2` high, and one tile of height lifts a point by `lift` pixels.
+ *
+ * Pure: no browser code, so it is unit tested directly.
+ */
+export const FLOOR = { across: 16, deep: (100 - GRID.top) / 10 } as const;
+/** Room percentage per tile, down the room (the floor is 70% of the room's height and 7 tiles deep). */
+const ROOM_Y_PER_TILE = 10;
+
+export type FloorPoint = { u: number; v: number };
+export type ScreenPoint = { x: number; y: number };
+
+export const roomToFloor = (p: { x: number; y: number }): FloorPoint => ({ u: (p.x / 100) * FLOOR.across, v: (p.y - GRID.top) / ROOM_Y_PER_TILE });
+export const floorToRoom = (f: FloorPoint): { x: number; y: number } => ({ x: (f.u / FLOOR.across) * 100, y: GRID.top + f.v * ROOM_Y_PER_TILE });
+
+/** Wall height and the free space kept round the room, in tiles. */
+export const WALL_TILES = 2.4;
+const MARGIN_TILES = 0.35;
+/** Screen height of one tile of vertical height, as a share of the tile width. */
+const LIFT = 0.55;
+
+export type Projection = {
+  /** Width of one floor tile on screen, in pixels. */
+  tile: number;
+  /** Pixels one tile of height lifts a point. */
+  lift: number;
+  width: number;
+  height: number;
+  /** Screen position of a floor point, raised by `z` tiles. */
+  toScreen: (f: FloorPoint, z?: number) => ScreenPoint;
+  /** The floor point under a screen position (height 0). */
+  toFloor: (s: ScreenPoint) => FloorPoint;
+};
+
+/** A projection that fits the whole room, walls included, inside `width` × `height` pixels, centred. */
+export function projection(width: number, height: number): Projection {
+  const span = FLOOR.across + FLOOR.deep;
+  const needW = span / 2 + 2 * MARGIN_TILES;
+  const needH = span / 4 + WALL_TILES * LIFT + 2 * MARGIN_TILES;
+  const tile = Math.max(1, Math.min(width / needW, height / needH));
+  const lift = tile * LIFT;
+  const usedW = (span / 2) * tile, usedH = (span / 4) * tile + WALL_TILES * lift;
+  const originX = (width - usedW) / 2 + (FLOOR.deep / 2) * tile;
+  const originY = (height - usedH) / 2 + WALL_TILES * lift;
+  return {
+    tile, lift, width, height,
+    toScreen: (f, z = 0) => ({ x: originX + ((f.u - f.v) * tile) / 2, y: originY + ((f.u + f.v) * tile) / 4 - z * lift }),
+    toFloor: (s) => {
+      const a = ((s.x - originX) * 2) / tile; // u - v
+      const b = ((s.y - originY) * 4) / tile; // u + v
+      return { u: (a + b) / 2, v: (b - a) / 2 };
+    },
+  };
+}
+
+/** Screen position of a simulation grid cell's centre. */
+export const cellToScreen = (p: Projection, cell: Cell): ScreenPoint => p.toScreen(roomToFloor(centreOf(cell)));
+/** The simulation grid cell under a screen position. */
+export const screenToCell = (p: Projection, s: ScreenPoint): Cell => cellOf(floorToRoom(p.toFloor(s)));
+
+/** A floor rectangle in tiles: `u0 < u1`, `v0 < v1`. */
+export type FloorBox = { u0: number; u1: number; v0: number; v1: number };
+
+/** The floor rectangle a piece of furniture stands on: exactly its blocked cells in the simulation's grid. */
+export function pieceBox(piece: Piece): FloorBox {
+  const { from, to } = pieceCells(piece);
+  const cw = 100 / GRID.cols, ch = (100 - GRID.top) / GRID.rows;
+  const a = roomToFloor({ x: from.c * cw, y: GRID.top + from.r * ch });
+  const b = roomToFloor({ x: (to.c + 1) * cw, y: GRID.top + (to.r + 1) * ch });
+  return { u0: a.u, u1: b.u, v0: a.v, v1: b.v };
+}
+export const pieceBoxes = (): Record<PieceId, FloorBox> => Object.fromEntries(pieces.map((p) => [p.id, pieceBox(p)])) as Record<PieceId, FloorBox>;
+
+/** Half the width of the floor a standing character takes, in tiles, for depth sorting. */
+export const ACTOR_RADIUS = 0.18;
+export const actorBox = (f: FloorPoint): FloorBox => ({ u0: f.u - ACTOR_RADIUS, u1: f.u + ACTOR_RADIUS, v0: f.v - ACTOR_RADIUS, v1: f.v + ACTOR_RADIUS });
+
+export type Drawable = { id: string; kind: "piece" | "actor"; box: FloorBox };
+const centreDepth = (b: FloorBox) => (b.u0 + b.u1 + b.v0 + b.v1) / 2;
+const overlaps = (a: FloorBox, b: FloorBox) => a.u0 < b.u1 && b.u0 < a.u1 && a.v0 < b.v1 && b.v0 < a.v1;
+
+/**
+ * How two items must be ordered: -1 when `a` must be drawn before (behind) `b`, 1 for the reverse, 0 when either order
+ * looks the same. Two floor rectangles that do not overlap are separated along `u` or `v`; the one on the lower side
+ * of that gap is further from the viewer. Rectangles separated along both (one further along `u`, the other along `v`)
+ * sit side by side on screen and can never cover each other, so they need no order. A character standing inside a
+ * piece's rectangle (a seat on the sofa) is drawn in front of it, as the flat office does.
+ */
+export function depthRelation(a: Drawable, b: Drawable): -1 | 0 | 1 {
+  if (overlaps(a.box, b.box)) {
+    if (a.kind !== b.kind) return a.kind === "piece" ? -1 : 1;
+    return centreDepth(a.box) <= centreDepth(b.box) ? -1 : 1;
+  }
+  const aBehind = a.box.u1 <= b.box.u0 || a.box.v1 <= b.box.v0;
+  const bBehind = b.box.u1 <= a.box.u0 || b.box.v1 <= a.box.v0;
+  return aBehind === bBehind ? 0 : aBehind ? -1 : 1;
+}
+/** Whether `a` is drawn before `b`; side-by-side items fall back to the nearer centre. */
+export function drawnBefore(a: Drawable, b: Drawable): boolean {
+  const r = depthRelation(a, b);
+  return r === 0 ? centreDepth(a.box) < centreDepth(b.box) : r < 0;
+}
+
+/**
+ * Draw order, back to front, for furniture and characters together: a topological sort of `depthRelation`, taking the
+ * furthest item (by centre) whenever there is a choice. If the rules ever form a loop, the rest are taken by centre
+ * depth, so the result is always complete. About twenty items, so a full comparison each frame is cheap.
+ */
+export function depthOrder(items: Drawable[]): string[] {
+  const n = items.length;
+  const after: number[][] = Array.from({ length: n }, () => []);
+  const incoming = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const r = depthRelation(items[i]!, items[j]!);
+    if (r < 0) { after[i]!.push(j); incoming[j]!++; } else if (r > 0) { after[j]!.push(i); incoming[i]!++; }
+  }
+  const depth = items.map((d) => centreDepth(d.box));
+  const done = new Array<boolean>(n).fill(false);
+  const out: string[] = [];
+  while (out.length < n) {
+    let pick = -1;
+    for (let i = 0; i < n; i++) if (!done[i] && incoming[i] === 0 && (pick < 0 || depth[i]! < depth[pick]!)) pick = i;
+    if (pick < 0) for (let i = 0; i < n; i++) if (!done[i] && (pick < 0 || depth[i]! < depth[pick]!)) pick = i; // a loop: nearest-centre rule
+    done[pick] = true;
+    out.push(items[pick]!.id);
+    for (const j of after[pick]!) incoming[j]!--;
+  }
+  return out;
+}
+
+/** Screen-space heading between two room points: north-east, north-west, south-east or south-west on screen. */
+export type IsoHeading = "ne" | "nw" | "se" | "sw";
+/** Heading of a step from `a` to `b` (room points), or null when the step is too small to show a direction. */
+export function isoHeading(a: { x: number; y: number }, b: { x: number; y: number }): IsoHeading | null {
+  const fa = roomToFloor(a), fb = roomToFloor(b);
+  const du = fb.u - fa.u, dv = fb.v - fa.v;
+  const dx = (du - dv) / 2, dy = (du + dv) / 4;
+  if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) return null;
+  return `${dy < 0 ? "n" : "s"}${dx < 0 ? "w" : "e"}` as IsoHeading;
+}
+
+/**
+ * How to draw a heading with the artwork that exists. Every character has only one drawn view (front-on, facing the
+ * viewer's right), so a heading to the left is that view mirrored horizontally, and a heading away from the viewer
+ * still shows the front view. `view` says which drawing would be ideal, so a future back view can slot in.
+ */
+export function facingFor(heading: IsoHeading): { flip: boolean; view: "front" | "back" } {
+  return { flip: heading === "nw" || heading === "sw", view: heading === "ne" || heading === "nw" ? "back" : "front" };
+}

@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Maximize2, Minimize2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { characterIds, type CharacterId, type CharacterManifest, type CharacterState } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import { officeState, type CharacterStatus, type OfficeSnapshot } from "@/lib/mission/characters/office-state";
@@ -10,9 +10,17 @@ import { useCharacterManifest, useReducedMotion } from "./use-manifest";
 import { useOfficeFeed, type OfficeFeed } from "./use-office";
 import { useLivingOffice, type ActorVisual } from "./use-living-office";
 import { CanvasCharacters, PixiCharacters } from "./office-layers";
+import { useNight, useRoomSize } from "./use-room";
+import { readingStamps, type ReadingStamps } from "@/lib/mission/characters/office-behaviour";
+import { DEFAULT_OFFICE_VIEW, type OfficeView } from "@/lib/mission/characters/office-view";
 
-/** How the characters are drawn. The office uses DOM sprites; the others are being compared in the Character lab. */
-export type OfficeRenderer = "dom" | "canvas" | "pixi";
+/**
+ * How the office is drawn. The office uses DOM sprites by default. "canvas" and "pixi" are the earlier character-layer
+ * comparison; "iso" is the isometric PixiJS prototype, loaded only when asked for, so the default office never
+ * downloads it.
+ */
+export type OfficeRenderer = "dom" | "canvas" | "pixi" | "iso";
+const IsoOffice = lazy(() => import("./office-iso"));
 import { OfficeProfile, presenceClass, presenceText } from "./office-profile";
 import { RoomShell, officeArt } from "./office-art";
 import { useArtOverrides, type ArtOverrides } from "./office-art-overrides";
@@ -53,29 +61,6 @@ export function feedLine(feed: OfficeFeed, statuses: CharacterStatus[]): { text:
   if (feed.kind === "loading") return { tone: "warn", text: "Connecting…" };
   if (feed.kind === "stale") return { tone: "warn", text: "Lost contact: showing nobody working until it returns." };
   return { tone: "warn", text: feed.why };
-}
-
-function useRoomSize(ref: React.RefObject<HTMLDivElement | null>) {
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  useEffect(() => {
-    if (!ref.current) return;
-    const observer = new ResizeObserver(([entry]) => { if (entry) setSize({ w: entry.contentRect.width, h: entry.contentRect.height }); });
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [ref]);
-  return size;
-}
-
-function useNight() {
-  const [now, setNow] = useState<Date | null>(null);
-  useEffect(() => {
-    const tick = () => setNow(new Date());
-    tick();
-    const id = window.setInterval(tick, 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-  const hour = now?.getHours() ?? 12;
-  return { now, night: hour >= 20 || hour < 7 };
 }
 
 /**
@@ -159,7 +144,19 @@ function Pieces({ manifest, statuses, snapshot, night, art, onOpen }: { manifest
 }
 
 /** The room with its furniture and characters. Used on the home page, the office page and the full-screen view. */
-export function OfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer }) {
+export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; pendingApprovals?: number }) {
+  if (props.renderer === "iso") {
+    const { snapshot } = props;
+    return (
+      <Suspense fallback={<div className="office-viewport" role="group" aria-label={props.label ?? "The digital office"}><div className="office-room" /></div>}>
+        <IsoOffice {...props} label={props.label ?? "The digital office"} timeScale={props.timeScale ?? 1} readings={props.readings !== undefined ? props.readings : readingStamps(snapshot)} pendingApprovals={props.pendingApprovals ?? snapshot?.approvals.filter((a) => a.state === "pending").length ?? 0} />
+      </Suspense>
+    );
+  }
+  return <FlatOfficeScene {...props} />;
+}
+
+function FlatOfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer }) {
   const reducedMotion = useReducedMotion();
   const roomRef = useRef<HTMLDivElement>(null);
   const room = useRoomSize(roomRef);
@@ -201,7 +198,7 @@ export function Roster({ manifest, statuses, onOpen }: { manifest: CharacterMani
 
 export const officeLegend = "Characters move and work only when a real record says so. Live: working on a recorded task. Available: has a working channel, nothing running. Disconnected: its channel is down. Not connected: no authorised channel yet. Idle characters stroll on real paths around the furniture and go back to work when a task arrives. Furniture is provisional artwork. Only Sys has walk frames so far (provisional, converted from his reference sheet); everyone else walks as a still picture, not a fake step. Simulated previews are only in the Character lab.";
 
-export function OfficePage({ full = false }: { full?: boolean }) {
+export function OfficePage({ full = false, renderer = DEFAULT_OFFICE_VIEW }: { full?: boolean; renderer?: OfficeView }) {
   const { manifest, error } = useCharacterManifest();
   const reducedMotion = useReducedMotion();
   const { feed, snapshot, statuses } = useOffice();
@@ -218,9 +215,9 @@ export function OfficePage({ full = false }: { full?: boolean }) {
       <div className="flex items-center gap-3">
         <p role="status" className={`text-sm ${line.tone === "ok" ? "text-ok" : "text-warn"}`}>{line.text}</p>
         {full ? (
-          <Link to="/office" className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Minimize2 className="size-4" /> Leave full screen</Link>
+          <Link to="/office" search={renderer === "iso" ? { renderer: "iso" } : {}} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Minimize2 className="size-4" /> Leave full screen</Link>
         ) : (
-          <Link to="/office" search={{ view: "full" }} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Maximize2 className="size-4" /> Full screen</Link>
+          <Link to="/office" search={renderer === "iso" ? { view: "full", renderer: "iso" } : { view: "full" }} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Maximize2 className="size-4" /> Full screen</Link>
         )}
       </div>
     </header>
@@ -230,7 +227,12 @@ export function OfficePage({ full = false }: { full?: boolean }) {
     <div className={full ? "office-full" : "space-y-4"}>
       {header}
       {error && <p role="alert" className="text-sm text-bad">The character manifest could not be loaded ({error}).</p>}
-      {manifest ? <OfficeScene manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} /> : <div className="office-viewport"><div className="office-room" /></div>}
+      {renderer === "iso" && (
+        <p role="note" className="rounded-lg border border-warn px-3 py-2 text-sm text-warn" data-testid="office-iso-note">
+          Isometric prototype, not the standard office: furniture is provisional placeholder art drawn in code, and characters are the existing pictures (mirrored to face left). Everyone moves and works only from real records, as in the standard office. <Link to="/office" className="underline">Back to the standard office</Link>.
+        </p>
+      )}
+      {manifest ? <OfficeScene manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} renderer={renderer === "iso" ? "iso" : "dom"} /> : <div className="office-viewport"><div className="office-room" /></div>}
       {manifest && <Roster manifest={manifest} statuses={statuses} onOpen={setOpen} />}
       {!full && <p className="max-w-4xl text-xs text-muted">{officeLegend} <Link to="/lab" className="underline">Open the Character lab</Link>.</p>}
       {manifest && openStatus && <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={() => setOpen(null)} />}
