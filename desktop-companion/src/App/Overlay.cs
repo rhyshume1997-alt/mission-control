@@ -40,6 +40,7 @@ namespace MissionControlCompanion
         public event Action<StripWindow, string, Point> ItemClicked;
         public event Action DisplayChanged;
         public string LabelText;
+        public int PresentFailures;
         RectI labelRect;
 
         public StripWindow(Strip strip, int index)
@@ -52,7 +53,8 @@ namespace MissionControlCompanion
             AutoScaleMode = AutoScaleMode.None;
             Bounds = new Rectangle(strip.Rect.X, strip.Rect.Y, strip.Rect.W, strip.Rect.H);
             Text = "Mission Control companion";
-            AllocateSurface();
+            try { AllocateSurface(); }
+            catch { FreeSurface(); throw; }
         }
 
         protected override CreateParams CreateParams
@@ -69,6 +71,22 @@ namespace MissionControlCompanion
 
         protected override bool ShowWithoutActivation { get { return true; } }
 
+        /// <summary>True when the last update to the compositor failed; the next redraw must be whole.</summary>
+        public bool NeedsFullRedraw { get { return !presentedOnce; } }
+
+        void FreeSurface()
+        {
+            if (g != null) { g.Dispose(); g = null; }
+            if (surface != null) { surface.Dispose(); surface = null; }
+            if (memDc != IntPtr.Zero)
+            {
+                if (oldBitmap != IntPtr.Zero) Native.SelectObject(memDc, oldBitmap);
+                Native.DeleteDC(memDc);
+                memDc = IntPtr.Zero;
+            }
+            if (dib != IntPtr.Zero) { Native.DeleteObject(dib); dib = IntPtr.Zero; }
+        }
+
         void AllocateSurface()
         {
             int w = Math.Max(1, Strip.Rect.W), h = Math.Max(1, Strip.Rect.H);
@@ -79,6 +97,7 @@ namespace MissionControlCompanion
             bmi.biPlanes = 1;
             bmi.biBitCount = 32;
             memDc = Native.CreateCompatibleDC(IntPtr.Zero);
+            if (memDc == IntPtr.Zero) throw new InvalidOperationException("CreateCompatibleDC failed.");
             dib = Native.CreateDIBSection(memDc, ref bmi, 0, out bits, IntPtr.Zero, 0);
             if (dib == IntPtr.Zero) throw new InvalidOperationException("CreateDIBSection failed.");
             oldBitmap = Native.SelectObject(memDc, dib);
@@ -231,13 +250,16 @@ namespace MissionControlCompanion
                 info.pblend = hBlend.AddrOfPinnedObject();
                 info.dwFlags = Native.ULW_ALPHA;
                 info.prcDirty = presentedOnce ? hRc.AddrOfPinnedObject() : IntPtr.Zero;
-                if (!Native.UpdateLayeredWindowIndirect(Handle, ref info))
+                bool ok = Native.UpdateLayeredWindowIndirect(Handle, ref info);
+                if (!ok)
                 {
                     // Fall back to a whole-window update if the dirty-rectangle form is refused.
                     var b = blend;
-                    Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, memDc, ref src, 0, ref b, Native.ULW_ALPHA);
+                    ok = Native.UpdateLayeredWindow(Handle, IntPtr.Zero, ref dst, ref size, memDc, ref src, 0, ref b, Native.ULW_ALPHA);
                 }
-                presentedOnce = true;
+                // A failed update leaves the window showing old pixels, so the next redraw repaints and sends everything.
+                presentedOnce = ok;
+                if (!ok) PresentFailures++;
             }
             finally
             {
@@ -281,18 +303,7 @@ namespace MissionControlCompanion
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
-            {
-                if (g != null) { g.Dispose(); g = null; }
-                if (surface != null) { surface.Dispose(); surface = null; }
-            }
-            if (memDc != IntPtr.Zero)
-            {
-                Native.SelectObject(memDc, oldBitmap);
-                Native.DeleteObject(dib);
-                Native.DeleteDC(memDc);
-                memDc = IntPtr.Zero;
-            }
+            FreeSurface();
             base.Dispose(disposing);
         }
     }

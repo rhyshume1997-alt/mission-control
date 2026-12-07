@@ -49,9 +49,7 @@ namespace MissionControlCompanion
         static int Main(string[] args)
         {
             var opts = Options.Parse(args);
-            // Per-monitor DPI awareness (v2) before any window exists, so every rectangle below is in physical pixels.
-            try { Native.SetProcessDpiAwarenessContext(new IntPtr(-4)); }
-            catch (EntryPointNotFoundException) { }
+            DpiMode = EnableDpiAwareness();
             bool created;
             using (var mutex = new Mutex(true, "Local\\MissionControlCompanion", out created))
             {
@@ -67,6 +65,29 @@ namespace MissionControlCompanion
                 finally { c.Dispose(); }
                 return c.ExitCode;
             }
+        }
+
+        /// <summary>Which DPI awareness the process ended up with, for the log and report.</summary>
+        public static string DpiMode = "unknown";
+
+        /// <summary>
+        /// Per-monitor DPI awareness before any window exists, so monitor rectangles are physical pixels. Tries per-monitor
+        /// v2, then v1, then the Windows 8.1 call, then system awareness, and says which one took.
+        /// </summary>
+        static string EnableDpiAwareness()
+        {
+            try
+            {
+                if (Native.SetProcessDpiAwarenessContext(new IntPtr(-4))) return "per-monitor v2";
+                if (Native.SetProcessDpiAwarenessContext(new IntPtr(-3))) return "per-monitor v1 (context)";
+            }
+            catch (EntryPointNotFoundException) { }
+            try { if (Native.SetProcessDpiAwareness(2) == 0) return "per-monitor (Windows 8.1 call)"; }
+            catch (EntryPointNotFoundException) { }
+            catch (DllNotFoundException) { }
+            try { if (Native.SetProcessDPIAware()) return "system aware only: on monitors with different scaling, positions may be off"; }
+            catch (EntryPointNotFoundException) { }
+            return "not DPI aware: positions may be off on scaled monitors";
         }
     }
 
@@ -141,6 +162,8 @@ namespace MissionControlCompanion
         public bool Start()
         {
             Note("Mission Control companion " + typeof(Controller).Assembly.GetName().Version + ", started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            Note("DPI awareness: " + Program.DpiMode);
+            if (!Program.DpiMode.StartsWith("per-monitor")) Log.Write("DPI awareness: " + Program.DpiMode);
             Note("Windows " + Environment.OSVersion.Version + ", .NET runtime " + Environment.Version + ", 64-bit process: " + Environment.Is64BitProcess);
             cfg = LoadConfig();
             string artDir = opts.ArtDir ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "art");
@@ -156,7 +179,7 @@ namespace MissionControlCompanion
             }
             catch (Exception e)
             {
-                Log.Write("Could not load the character art from " + artDir + ": " + e.Message);
+                Log.Write("Could not load the character art from " + artDir + " (" + e.GetType().Name + ").");
                 Note("ART ERROR: " + e.Message);
                 if (opts.ExitAfter == 0) MessageBox.Show("The companion could not load the character art from:\n" + artDir + "\n\n" + e.Message + "\n\nRun build.ps1 again; it copies the art next to the program.", "Mission Control companion");
                 WriteReport();
@@ -252,8 +275,8 @@ namespace MissionControlCompanion
             }
             catch (Exception e)
             {
-                Log.Write("Settings could not be read (" + e.Message + "); using defaults and leaving the file alone.");
-                Note("Settings unreadable, defaults used: " + e.Message);
+                Log.Write("Settings could not be read (" + e.GetType().Name + "); using defaults and leaving the file alone.");
+                Note("Settings unreadable, defaults used: " + e.GetType().Name);
                 return CompanionConfig.Defaults();
             }
         }
@@ -511,6 +534,10 @@ namespace MissionControlCompanion
             EvaluatePause();
             feed.CheckAge();
             slow.Interval = pause.Paused ? 3000 : 2000;
+            // A strip whose last compositor update failed is repainted whole.
+            if (!pause.Paused)
+                foreach (var w in windows)
+                    if (w.NeedsFullRedraw) w.Redraw(new RectI(0, 0, w.Strip.Rect.W, w.Strip.Rect.H), Drawables(w.Index));
         }
 
         ForegroundInfo ReadForeground()
@@ -530,6 +557,17 @@ namespace MissionControlCompanion
             fg.ClassName = cls.ToString();
             Native.RECT wr;
             if (Native.GetWindowRect(hwnd, out wr)) fg.WindowRect = new RectI(wr.Left, wr.Top, wr.Right - wr.Left, wr.Bottom - wr.Top);
+            // The visible frame, without the invisible resize borders GetWindowRect includes.
+            Native.RECT fr;
+            try
+            {
+                if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_EXTENDED_FRAME_BOUNDS, out fr, System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.RECT))) == 0)
+                    fg.FrameRect = new RectI(fr.Left, fr.Top, fr.Right - fr.Left, fr.Bottom - fr.Top);
+            }
+            catch (DllNotFoundException) { }
+            int style = Native.GetWindowLong(hwnd, Native.GWL_STYLE);
+            fg.HasCaption = (style & Native.WS_CAPTION) == Native.WS_CAPTION;
+            fg.IsMaximized = (style & Native.WS_MAXIMIZE) != 0;
             var mi = new Native.MONITORINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(Native.MONITORINFO)) };
             if (Native.GetMonitorInfo(Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONEAREST), ref mi))
                 fg.MonitorBounds = new RectI(mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right - mi.rcMonitor.Left, mi.rcMonitor.Bottom - mi.rcMonitor.Top);
@@ -566,7 +604,7 @@ namespace MissionControlCompanion
             if (d.Reason == pause.Reason && d.Detail == pause.Detail) return;
             bool was = pause.Paused;
             pause = d;
-            Note("Pause state: " + (d.Paused ? d.Text : "showing") + " (at " + (clock.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s; in front: " + (fg.ProcessName ?? "?") + ", class " + fg.ClassName + ", window " + fg.WindowRect + ", monitor " + fg.MonitorBounds + ", notification state " + fg.NotificationState + ")");
+            Note("Pause state: " + (d.Paused ? d.Text : "showing") + " (at " + (clock.ElapsedMilliseconds / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " s; in front: " + (fg.ProcessName ?? "?") + ", class " + fg.ClassName + ", window " + fg.WindowRect + ", frame " + fg.FrameRect + ", caption " + fg.HasCaption + ", maximised " + fg.IsMaximized + ", monitor " + fg.MonitorBounds + ", notification state " + fg.NotificationState + ")");
             if (d.Paused && !was)
             {
                 anim.Stop();
@@ -739,10 +777,12 @@ namespace MissionControlCompanion
 
         void ShowConnect()
         {
-            using (var dlg = new ConnectDialog(cfg.MissionControlUrl, TokenStore.Exists))
+            using (var dlg = new ConnectDialog(cfg.MissionControlUrl, TokenStore.StoredOrigin() != null && TokenStore.StoredOrigin() == TokenBinding.Origin(cfg.MissionControlUrl)))
             {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
                 if (!dlg.Forgot) { cfg.MissionControlUrl = dlg.Url; SaveConfig(); }
+                if (dlg.TokenForgotten && tray != null)
+                    tray.ShowBalloonTip(5000, "Mission Control companion", "The address changed, so the old token was forgotten. Enter a token for the new address to connect.", ToolTipIcon.None);
             }
             feed.Configure(cfg, opts.Demo);
             UpdateTray();
@@ -781,6 +821,7 @@ namespace MissionControlCompanion
                 }
                 Note(string.Format(CultureInfo.InvariantCulture, "Memory: working set {0:0.0} MB (peak {1:0.0} MB), private {2:0.0} MB", p.WorkingSet64 / 1048576.0, p.PeakWorkingSet64 / 1048576.0, p.PrivateMemorySize64 / 1048576.0));
                 Note("Redraw passes: " + redraws + ", dirty rectangles sent: " + presentsRects);
+                Note("Failed compositor updates: " + windows.Sum(w => w.PresentFailures));
                 Note("Windows: " + windows.Count + " strip window(s); visible now: " + windows.Count(w => w.Visible));
                 Note("Feed mode: " + feed.State.Mode + (feed.State.Why != null ? " (" + feed.State.Why + ")" : ""));
                 foreach (var id in LayoutOrder)

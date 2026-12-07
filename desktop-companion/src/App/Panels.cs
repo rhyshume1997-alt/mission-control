@@ -92,6 +92,8 @@ namespace MissionControlCompanion
         readonly Label message = new Label();
         public string Url { get { return url.Text.Trim().TrimEnd('/'); } }
         public bool Forgot;
+        /// <summary>True when the address changed without a new token, so the old token was forgotten.</summary>
+        public bool TokenForgotten;
 
         public ConnectDialog(string currentUrl, bool hasToken)
         {
@@ -106,7 +108,7 @@ namespace MissionControlCompanion
             table.Controls.Add(new Label { Text = "Mission Control address (https://…; http only for localhost)", AutoSize = true });
             url.Text = currentUrl ?? ""; url.Width = 420;
             table.Controls.Add(url);
-            table.Controls.Add(new Label { Text = hasToken ? "Read-only companion token (one is stored; leave empty to keep it)" : "Read-only companion token (from Mission Control; see README)", AutoSize = true, Margin = new Padding(3, 10, 3, 3) });
+            table.Controls.Add(new Label { Text = hasToken ? "Read-only companion token (one is stored for this address; leave empty to keep it; changing the address forgets it)" : "Read-only companion token (from Mission Control; see README)", AutoSize = true, Margin = new Padding(3, 10, 3, 3) });
             token.UseSystemPasswordChar = true; token.Width = 420;
             table.Controls.Add(token);
             table.Controls.Add(new Label { Text = "The token is encrypted for your Windows account with DPAPI and kept in %LOCALAPPDATA%\\MissionControlCompanion. Never use a browser cookie or your password here.", AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(3, 10, 3, 3) });
@@ -136,8 +138,16 @@ namespace MissionControlCompanion
             if (t.Length > 0)
             {
                 if (!CompanionConfig.TokenLooksValid(t)) { message.Text = "That does not look like a companion token (20 to 256 letters, digits, '-', '_' or '.')."; return; }
-                try { TokenStore.Save(t); }
+                if (TokenBinding.Origin(Url) == null) { message.Text = "Enter Mission Control's address first: the token is tied to that address."; return; }
+                try { TokenStore.Save(Url, t); }
                 catch (Exception e) { message.Text = "Could not store the token: " + e.GetType().Name; return; }
+            }
+            else if (hasToken && TokenStore.StoredOrigin() != TokenBinding.Origin(Url))
+            {
+                // A token is tied to the address it was given for. A new address without a new token forgets the old one,
+                // so it can never be sent anywhere else.
+                TokenStore.Forget();
+                TokenForgotten = true;
             }
             token.Text = "";
             DialogResult = DialogResult.OK;

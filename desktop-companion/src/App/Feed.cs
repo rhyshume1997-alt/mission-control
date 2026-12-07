@@ -3,9 +3,11 @@ using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using MissionControlCompanion.Core;
+using Timer = System.Windows.Forms.Timer;
 
 namespace MissionControlCompanion
 {
@@ -40,8 +42,8 @@ namespace MissionControlCompanion
     }
 
     /// <summary>
-    /// The read-only Mission Control token, encrypted with Windows DPAPI for the current user only. The plain token is
-    /// never written to disk, shown, or logged.
+    /// The read-only Mission Control token, encrypted with Windows DPAPI for the current user only, together with the
+    /// Mission Control origin it was given for. The plain token is never written to disk, shown, or logged.
     /// </summary>
     static class TokenStore
     {
@@ -50,27 +52,41 @@ namespace MissionControlCompanion
 
         public static bool Exists { get { return File.Exists(Paths.Token); } }
 
-        public static void Save(string token)
+        /// <summary>Stores the token bound to the origin of the given address.</summary>
+        public static void Save(string url, string token)
         {
+            var origin = TokenBinding.Origin(url);
+            if (origin == null) throw new ArgumentException("A valid Mission Control address is needed before a token can be stored.");
             Paths.Ensure();
-            var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(token), Entropy, DataProtectionScope.CurrentUser);
+            var blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(TokenBinding.Pack(origin, token)), Entropy, DataProtectionScope.CurrentUser);
             var tmp = Paths.Token + ".tmp";
             File.WriteAllBytes(tmp, blob);
             if (File.Exists(Paths.Token)) File.Delete(Paths.Token);
             File.Move(tmp, Paths.Token);
         }
 
-        public static string Load()
+        static string Payload()
         {
             try
             {
                 if (!File.Exists(Paths.Token)) return null;
-                var plain = ProtectedData.Unprotect(File.ReadAllBytes(Paths.Token), Entropy, DataProtectionScope.CurrentUser);
-                var token = Encoding.UTF8.GetString(plain);
-                return CompanionConfig.TokenLooksValid(token) ? token : null;
+                return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Paths.Token), Entropy, DataProtectionScope.CurrentUser));
             }
-            catch (CryptographicException) { Log.Write("The stored token could not be decrypted for this Windows user; ignoring it."); return null; }
-            catch (IOException) { return null; }
+            catch (CryptographicException) { Log.Write("The stored token could not be decrypted for this Windows user; ignoring it."); return ""; }
+            catch (IOException) { return ""; }
+        }
+
+        /// <summary>The token only if it was stored for this address's origin; otherwise null and the reason.</summary>
+        public static string LoadFor(string url, out string why)
+        {
+            return TokenBinding.TokenFor(Payload(), url, out why);
+        }
+
+        /// <summary>The origin the stored token belongs to, or null.</summary>
+        public static string StoredOrigin()
+        {
+            string origin, token;
+            return TokenBinding.Unpack(Payload(), out origin, out token) ? origin : null;
         }
 
         public static void Forget()
@@ -81,21 +97,18 @@ namespace MissionControlCompanion
 
     /// <summary>
     /// Polls Mission Control's proposed read-only endpoint, GET /api/v1/office/companion, with the stored token as a
-    /// bearer credential. Runs requests off the UI thread and reports results on it. Stops completely while suspended.
+    /// bearer credential. The rules live in FeedMachine (tested); this class adds the timer, the worker thread and
+    /// cancellation. Requests are cancelled when the companion is hidden, paused or reconfigured.
     /// </summary>
     sealed class FeedClient : IDisposable
     {
         public const string EndpointPath = "/api/v1/office/companion";
-        const int StaleAfterSeconds = 30;
         readonly Control ui;
         readonly Timer timer = new Timer();
-        CompanionConfig config;
-        string token;
-        bool suspended, inFlight, disposed, forceDemo;
-        int failures;
-        FeedSnapshot last;
-        DateTime? lastOkUtc;
-        public FeedState State = FeedState.Demo("No Mission Control token is stored yet.");
+        readonly FeedMachine machine = new FeedMachine();
+        readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+        CancellationTokenSource current;
+        bool disposed;
         public event Action Changed;
 
         public FeedClient(Control ui)
@@ -106,158 +119,79 @@ namespace MissionControlCompanion
             catch (NotSupportedException) { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; }
         }
 
-        /// <summary>(Re)starts from the current settings and token. Demo mode when either is missing.</summary>
+        public FeedState State { get { return machine.State; } }
+        public bool Connected { get { return machine.Connected; } }
+
+        /// <summary>(Re)starts from the current settings and token. Demo mode when either is missing or they do not match.</summary>
         public void Configure(CompanionConfig cfg, bool demoOnly)
         {
-            config = cfg;
-            forceDemo = demoOnly;
-            token = demoOnly ? null : TokenStore.Load();
-            failures = 0; last = null; lastOkUtc = null;
+            Cancel();
             timer.Stop();
             string why = null;
-            if (demoOnly) why = "Started in demo mode.";
-            else if (CompanionConfig.CheckUrl(cfg.MissionControlUrl) != null) why = CompanionConfig.CheckUrl(cfg.MissionControlUrl);
-            else if (token == null) why = "No Mission Control token is stored yet.";
-            if (why != null) { Set(FeedState.Demo(why)); return; }
-            Poll();
+            string token = demoOnly ? null : TokenStore.LoadFor(cfg.MissionControlUrl, out why);
+            bool start = machine.Configure(cfg.MissionControlUrl, token, why, demoOnly, cfg.PollSeconds);
+            Raise();
+            if (start) Poll();
         }
 
-        public bool Connected { get { return !forceDemo && token != null && CompanionConfig.CheckUrl(config.MissionControlUrl) == null; } }
-
-        public void Suspend() { suspended = true; timer.Stop(); }
+        public void Suspend()
+        {
+            Cancel();
+            timer.Stop();
+            machine.Suspend();
+        }
 
         public void Resume()
         {
-            if (!suspended) return;
-            suspended = false;
-            if (Connected) Poll();
+            if (machine.Resume()) Poll();
         }
 
-        void Schedule(int seconds)
+        void Cancel()
         {
-            if (disposed || suspended || !Connected) return;
-            timer.Interval = Math.Max(1000, seconds * 1000);
-            timer.Start();
+            if (current != null) { try { current.Cancel(); } catch (ObjectDisposedException) { } current = null; }
         }
 
         void Poll()
         {
-            if (disposed || suspended || inFlight || !Connected) return;
-            inFlight = true;
-            string url = config.MissionControlUrl.TrimEnd('/') + EndpointPath;
-            string bearer = token;
-            Task.Factory.StartNew(() => Fetch(url, bearer)).ContinueWith(t =>
-            {
-                if (disposed || ui.IsDisposed) return;
-                try { ui.BeginInvoke(new Action(() => Apply(t.Result))); } catch (InvalidOperationException) { }
-            });
-        }
-
-        sealed class Result
-        {
-            public FeedSnapshot Snapshot;
-            public int Status;
-            public string Error;
-        }
-
-        static Result Fetch(string url, string bearer)
-        {
-            var r = new Result();
-            try
-            {
-                var req = (HttpWebRequest)WebRequest.Create(url);
-                req.Method = "GET";
-                req.Accept = "application/json";
-                req.UserAgent = "MissionControlCompanion/0.1";
-                req.AllowAutoRedirect = false; // never carry the token to another address
-                req.Timeout = 8000;
-                req.ReadWriteTimeout = 8000;
-                req.Headers[HttpRequestHeader.Authorization] = "Bearer " + bearer;
-                req.Headers["x-mc-request"] = "1";
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                {
-                    r.Status = (int)resp.StatusCode;
-                    if (r.Status != 200) { r.Error = "Unexpected status " + r.Status + "."; return r; }
-                    using (var stream = resp.GetResponseStream())
-                    using (var reader = new StreamReader(stream, Encoding.UTF8))
-                    {
-                        var buf = new char[FeedParser.MaxChars + 1];
-                        int n = 0, got;
-                        while (n < buf.Length && (got = reader.Read(buf, n, buf.Length - n)) > 0) n += got;
-                        if (n > FeedParser.MaxChars) { r.Error = "Response too large."; return r; }
-                        r.Snapshot = FeedParser.Parse(new string(buf, 0, n));
-                    }
-                }
-            }
-            catch (WebException e)
-            {
-                var resp = e.Response as HttpWebResponse;
-                if (resp != null) { r.Status = (int)resp.StatusCode; resp.Close(); r.Error = "Status " + r.Status + "."; }
-                else r.Error = e.Status.ToString();
-            }
-            catch (FormatException e) { r.Error = "Unreadable reply: " + e.Message; }
-            catch (Exception e) { r.Error = e.GetType().Name; }
-            return r;
-        }
-
-        void Apply(Result r)
-        {
-            inFlight = false;
             if (disposed) return;
-            if (r.Snapshot != null)
-            {
-                failures = 0;
-                last = r.Snapshot;
-                lastOkUtc = DateTime.UtcNow;
-                var s = new FeedState { Mode = FeedMode.Live, Snapshot = r.Snapshot, ReceivedUtc = lastOkUtc };
-                Set(s);
-                Schedule(config.PollSeconds);
-                return;
-            }
-            failures++;
-            if (r.Status == 401 || r.Status == 403)
-            {
-                Log.Write("Mission Control refused the companion token (status " + r.Status + ").");
-                Set(new FeedState { Mode = FeedMode.Refused, Why = "Mission Control refused the token (status " + r.Status + ")." });
-                Schedule(60);
-                return;
-            }
-            if (r.Status == 404)
-            {
-                Set(new FeedState { Mode = FeedMode.Refused, Why = "This Mission Control has no companion endpoint yet (status 404). See the companion's README, \"Server follow-up\"." });
-                Schedule(120);
-                return;
-            }
-            if (r.Status >= 300 && r.Status < 400)
-            {
-                Set(new FeedState { Mode = FeedMode.Refused, Why = "Mission Control redirected the request; the companion does not follow redirects with its token." });
-                Schedule(120);
-                return;
-            }
-            Log.Write("Could not reach Mission Control: " + r.Error);
-            if (lastOkUtc == null)
-                Set(new FeedState { Mode = FeedMode.Refused, Why = "Cannot reach Mission Control (" + r.Error + ")." });
-            else
-                Set(new FeedState { Mode = FeedMode.Stale, Snapshot = last, ReceivedUtc = lastOkUtc, Why = "Last update " + lastOkUtc.Value.ToLocalTime().ToString("HH:mm:ss") + " (" + r.Error + ")." });
-            Schedule((int)Math.Min(60, config.PollSeconds * Math.Pow(2, Math.Min(failures, 4))));
+            var ticket = machine.Begin(EndpointPath);
+            if (ticket == null) return;
+            var cts = new CancellationTokenSource();
+            current = cts;
+            Task.Factory.StartNew(() => Transport.Fetch(ticket, Transport.DefaultDeadlineMs, cts.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)
+                .ContinueWith(t =>
+                {
+                    cts.Dispose();
+                    if (disposed || ui.IsDisposed) return;
+                    try { ui.BeginInvoke(new Action(() => Apply(ticket, t.Result, cts))); } catch (InvalidOperationException) { }
+                });
         }
 
-        /// <summary>Marks a live feed stale once no success has arrived for 30 seconds (called from the slow timer).</summary>
+        void Apply(FetchTicket ticket, FetchResult r, CancellationTokenSource cts)
+        {
+            if (disposed) return;
+            if (current == cts) current = null;
+            long unixMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            int next = machine.Complete(ticket, r, clock.ElapsedMilliseconds, unixMs);
+            foreach (var line in machine.TakeLog()) Log.Write(line);
+            if (next < 0) return; // a reply to an older configuration: ignored
+            Raise();
+            timer.Interval = Math.Max(1000, next * 1000);
+            timer.Start();
+        }
+
+        /// <summary>Called from the slow timer: a live feed with no fresh report for 30 s turns stale.</summary>
         public void CheckAge()
         {
-            if (State.Mode == FeedMode.Live && lastOkUtc != null && (DateTime.UtcNow - lastOkUtc.Value).TotalSeconds > StaleAfterSeconds)
-                Set(new FeedState { Mode = FeedMode.Stale, Snapshot = last, ReceivedUtc = lastOkUtc, Why = "No update since " + lastOkUtc.Value.ToLocalTime().ToString("HH:mm:ss") + "." });
+            if (machine.CheckAge(clock.ElapsedMilliseconds)) Raise();
         }
 
-        void Set(FeedState s)
-        {
-            State = s;
-            if (Changed != null) Changed();
-        }
+        void Raise() { if (Changed != null) Changed(); }
 
         public void Dispose()
         {
             disposed = true;
+            Cancel();
             timer.Stop();
             timer.Dispose();
         }

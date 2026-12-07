@@ -39,8 +39,10 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
 - **Ozo appears only when approvals are waiting** (live mode). He walks in, and his panel links to Approvals. The
   companion cannot approve anything.
 - **Automatic pause**: the characters hide, the animation timer stops and polling stops while
-  - a full-screen app or game is in front (a window covering its whole monitor, or Windows reporting Direct3D full
-    screen, presentation mode or a busy full-screen app), on any monitor;
+  - a full-screen app or game is in front, on any monitor: Windows reports exclusive Direct3D full screen; or the
+    window in front covers its whole monitor (its visible frame, not its invisible borders) and either has no title bar
+    or, not maximised, exactly matches the monitor; or Windows reports "busy" or presentation mode and the window in
+    front covers its monitor. An ordinary maximised window never counts, even with an auto-hiding taskbar;
   - a heavy app from the settings list is in front (default `Resolve.exe`, DaVinci Resolve);
   - the screen is locked or the session is away.
   They come back on their own when that ends. While paused the only work is a foreground-change hook plus a check every
@@ -58,7 +60,8 @@ with no live feed nobody works.
 
 | Mission Control status | On the desktop |
 |---|---|
-| Live, working or reviewing | Stays at its spot, idle loop, green dot; panel shows the real reason, e.g. "Working: …" |
+| Live, working or reviewing (states `type`, `build`, `research`, `read`, `draw`, `review`, `think`) | Stays at its spot, idle loop, green dot; panel shows the real reason, e.g. "Working: …" |
+| Live with a missing or unrecognised state | Idle, no badge: never shown as work |
 | Live or available, waiting (approval or queue) | Stays at its spot, amber dot |
 | Available, idle | Idle loop; characters with real walk frames stroll now and then |
 | Disconnected | Still image, grey "z" |
@@ -100,21 +103,31 @@ hand (the tray changes save themselves).
 | `hideNotConnected` | `false` | Hide characters Mission Control reports as not connected |
 | `pollSeconds` | `5` | Polling interval while live (5 to 300) |
 
-Files in that folder, and nowhere else: `config.json`, `token.dat` (the token, DPAPI-encrypted), `companion.log`
-(problems only, capped at 256 KB, never the token).
+Files in that folder, and nowhere else: `config.json`, `token.dat` (the token and the address it belongs to,
+DPAPI-encrypted), `companion.log` (problems only, capped at 256 KB; fixed wording and status codes only, never the
+token and never anything from a reply).
 
 ## Connecting to Mission Control
 
 The companion never reads browser cookies, saved passwords or any other stored credential. It uses its own read-only
 token, which you paste once into tray → **Connect to Mission Control…**. The token is encrypted with Windows DPAPI for
 your Windows account (`CurrentUser` scope, plus fixed program entropy) and stored as
-`%LOCALAPPDATA%\MissionControlCompanion\token.dat`. It is sent only as `Authorization: Bearer …` to the configured
-address over HTTPS, and redirects are not followed. "Forget token" in the same dialog deletes it.
+`%LOCALAPPDATA%\MissionControlCompanion\token.dat`, **together with the origin (scheme, host and port) it was given
+for**, inside the same encrypted blob. It is released only when the configured address has that same origin, checked
+again just before each request, and sent only as `Authorization: Bearer …` over HTTPS (plain HTTP only to
+localhost); redirects are not followed. Changing the address without entering a new token forgets the old one, and a
+token stored for another origin is never used. "Forget token" in the same dialog deletes it.
 
-Until a token and address are both stored, it runs in **Demo — not connected** mode. A refused token (401/403), a
-missing endpoint (404) or an unreachable host shows "Not connected" with the reason in the label's panel; a feed that
-stops answering shows "Lost contact" after the first failure (and after 30 seconds without an answer) and stops
-driving anyone.
+Until a matching token and address are both stored, it runs in **Demo — not connected** mode. A refused token
+(401/403), a missing endpoint (404), a redirect or an unreachable host shows "Not connected" with the reason in the
+label's panel. Replies are trusted only while current:
+
+- Each request has a 10-second deadline for the whole exchange (connection and full body), and is cancelled when the
+  companion is hidden, paused or reconfigured. A reply to a request started under an older configuration (token
+  forgotten, address changed, hidden) is thrown away.
+- Freshness comes from Mission Control's own `at` timestamp: a report more than 2 minutes old or more than 2 minutes
+  ahead of this PC's clock, one that goes backwards, or one whose `at` has not moved for 30 seconds is not shown as
+  live. A live feed with no current report for 30 seconds becomes "Lost contact" and stops driving anyone.
 
 ## Server follow-up (owner): the endpoint and token the companion needs
 
@@ -161,13 +174,18 @@ Once that exists: create a viewer token in Mission Control, then tray → Connec
 - **Timing**: one timer whose interval is the time to the next frame change (each frame's own duration from the
   manifests), 66 ms steps (15 Hz) while someone walks, up to 1 s when nothing changes. Idle loops share one clock so most frame
   changes land together.
-- **DPI**: the process is per-monitor DPI aware (v2); monitor rectangles are physical pixels and each monitor's scale
-  comes from `GetDpiForMonitor`.
+- **DPI**: the process asks for per-monitor DPI awareness v2, falling back to v1, the Windows 8.1 call, then system
+  awareness; the mode it got is in the report (and in the log if it is not per-monitor). Monitor rectangles are then
+  physical pixels and each monitor's scale comes from `GetDpiForMonitor`.
+- **Compositor failures**: if `UpdateLayeredWindowIndirect` and the `UpdateLayeredWindow` fallback both fail, the
+  strip is marked not presented and repainted whole on the next check (within 2 s).
 - **Pause detection**: `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` plus a 2 s check (3 s while paused):
   `GetForegroundWindow`, the process image name (`QueryFullProcessImageName`, limited access), window and monitor
-  rectangles and `SHQueryUserNotificationState`.
-- **Code**: `src/Core/` is pure logic (state mapping, layout, motion, pause rules, settings, feed and manifest parsing)
-  and is what `test.ps1` tests. `src/App/` is the Windows part.
+  rectangles, the DWM visible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`), the title-bar and maximised styles, and
+  `SHQueryUserNotificationState`.
+- **Code**: `src/Core/` is the logic `test.ps1` tests: state mapping, layout, motion, pause rules, settings, token
+  binding, the feed state machine (`FeedMachine`), feed and manifest parsing, and the HTTP transport (tested against
+  local test servers on 127.0.0.1). `src/App/` is the Windows part.
 
 Test-only switches: `--demo` (ignore any token), `--exit-after <s>`, `--hide-after <s>`, `--report <file>` (writes
 monitors, strips, art, pause decisions, CPU and memory), `--config <file>`, `--art <folder>`.
@@ -179,12 +197,14 @@ monitors at 150% scaling (the second to the left of the primary), taskbar at the
 
 | Check | Result |
 |---|---|
-| `test.ps1` | 32 tests, 20,313 assertions, 0 failed |
+| `test.ps1` | 48 tests, 20,405 assertions, 0 failed (includes the loopback server tests: good reply, drip-fed reply cut off by the deadline, cancellation, redirect not followed, token never sent to another origin, reply text never logged) |
 | `build.ps1` | Builds with no warnings; 9.3 MB of art copied |
 | Start, demo mode, 95 s (`--demo --hide-after 70 --exit-after 95`, `pauseOnFullScreen: false`) | Both monitors found with the right scale; one strip window per monitor at the bottom of each work area (3840 × 177 at y = 1911, physical pixels); extended style `0x080900A8` (layered, transparent, tool window, topmost, no-activate); all eight art sets loaded; hotkey registered; foreground hook installed; quit by itself with exit code 0 and no process left |
 | CPU while showing (7 characters, Claude and Sys strolling) | 0.58% of one core over 70 s (process CPU time, measured inside and outside the process) |
 | CPU while hidden | 0 ms over 25 s |
 | Memory | 66 MB working set, 50 MB private |
+| After the review fixes, 50 s (`--demo --hide-after 35 --exit-after 50`, `pauseOnFullScreen: false`) | DPI awareness per-monitor v2; 0.67% of one core while showing over 35 s; 0 ms while hidden over 15 s; 67 MB working set, 48 MB private; 729 redraw passes, 0 failed compositor updates; exit code 0, no process left |
+| Full-screen rule after the review fixes (default settings, 8 s) | Paused after 2 s: the app in front had no caption and its frame (from the compositor) exactly covered the second monitor, with Windows reporting "busy" (state 2) |
 | Pausing behind a full-screen app | Seen for real: with the Claude desktop app covering a whole monitor (Windows reported "busy", state 2), the companion paused after 2 s |
 | Visual check | A one-off capture of the primary strip showed the characters drawn with transparency over the app behind, feet on the work area's edge, and the "Demo — not connected" label (capture deleted afterwards) |
 
