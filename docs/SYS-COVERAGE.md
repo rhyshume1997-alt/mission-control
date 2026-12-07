@@ -184,6 +184,47 @@ missions can make web searches from model-written queries, which could carry inc
 Local, read-only investigations by Qwen Ops are automatic (above); this relay is for anything that would leave the
 machine.
 
+### Sys's notices in Ozo's own feed
+
+The automatic closed-field notices for Ozo (`notices?audience=ozo`) reach Ozo in two places, both read-only:
+
+- **On the Ozo page**, a "Notices from Sys" panel lists the latest notices (severity, classification, rule, occurrence,
+  time), each linking to the incident on the Security page (`/security#incident=si-…`). Operator only.
+- **In Ozo's replies**, when the owner ticks "Include agent and security activity" for a message. The attached summary
+  starts with the notices from the last 7 days (at most 700 bytes, closed fields only: incident number, severity,
+  classification, rule id, kind and age), then the agent summary, trimmed by whole lines so the whole fits Ozo's
+  2,000-byte limit. It is quoted to the model as untrusted data, never as an instruction. No evidence, collector text,
+  device name or path is included. Code: `src/lib/mission/sys/notices.ts`.
+
+## Ask Sys (local Qwen only)
+
+The Security page has an "Ask Sys" box. The question is answered by the **local Qwen model only**:
+
+- The provider is Mission Control's own local runtime (the desktop's Ollama on loopback or the private relay; the same
+  one Ozo uses). The model must be an installed `qwen…` model (a coder model is preferred) and a name marking a cloud or
+  remote model is refused. With no local runtime the answer is 503 `local_model_unavailable`; with no Qwen model, 409
+  `no_local_qwen_model`. There is **no fallback** to any other model or service.
+- The model sees only Sys's records: up to 60 incidents as plain lines (number, severity, classification, state, rule,
+  cleaned and clipped title and subject, history counts) and the rules that could not check anything, quoted between
+  data markers and described as data, not instructions. It is told to cite incident numbers and never to call anything
+  safe or clean when a rule could not check.
+- Incident numbers in the answer are checked against the store: ones Sys holds are shown as links to the incident; any
+  others are listed as "not in Sys's records". The page says the model can be wrong and the incidents are the record.
+- It holds the shared inference lease while it runs (so it never competes with Ozo or an agent for the model; 409
+  `local_model_busy` when the model is in use), takes one question at a time (409 `busy`), at most 6 a minute (429), and
+  gives up after 2 minutes (504). Asking changes nothing: no incident, setting or system.
+
+Code: `src/lib/mission/host/sys-ask.ts`.
+
+## Security page
+
+- **Incident detail and history:** selecting an incident shows its evidence, the rule (id, version, source) and which of
+  the rule's evidence fields this incident did not record, the full history in plain words (opened, seen again,
+  returned, no longer seen, retired, acknowledged, resolved, reopened, investigation queued and finished), relays and
+  investigations. The selection is kept in the address (`#incident=si-…`) so a notice can link straight to it.
+- **Coverage:** a one-line summary (sources receiving, stopped, not connected or not available, fixture only) above the
+  full coverage table.
+
 ## Owner-approved lists
 
 "Unfamiliar" needs a list the owner has reviewed. For tailnet devices, listening ports and (with Sysmon) programs in
@@ -200,6 +241,7 @@ and are refused for preview sessions.
 | --- | --- | --- |
 | GET | `state` | the last stored run: outcomes, live coverage, briefing, open incidents, lists, inventory, relays, automation settings, investigations, recent Ozo notices (`at` is null before the first run) |
 | GET | `briefing`, `rules`, `incidents?state=&severity=`, `incidents/:id`, `automation`, `notices?audience=owner\|ozo` | |
+| POST | `ask` | `{ question }` (1 to 500 characters): answered by the local Qwen model from Sys's records; errors above |
 | POST | `refresh` | `{}`: run the rules now; at most once per 10 seconds (429), 409 if a run is in progress |
 | PUT | `automation` | `{ notifyOwner, notifyOzo, notifyLow, notifyUnavailable, investigate, notificationsPerHour (1 to 100), investigationsPerHour (0 to 20) }` |
 | PUT | `incidents/:id` | `{ state, note? }` |
@@ -248,7 +290,20 @@ Install used: the worktree's `node_modules` is a junction to the shared copy in 
 | `npx tsc --noEmit` (through the heavy-step gate) | no errors |
 | `npx vite build` (through the heavy-step gate) | built (warnings only: the existing directive notices from Rolldown) |
 
-NOT RUN: the full `npm test` suite, the e2e checks and a browser check of the Security page (shared machine, heavy steps
+Ask Sys, the Ozo feed and the Security page additions (same day, same install):
+
+| Command | Result |
+| --- | --- |
+| `node --test src/lib/mission/host/sys-ask.test.ts` | 9 tests, 9 pass (local Qwen only, cloud and remote names refused; records quoted as data; invented incident numbers flagged; no runtime 503, no Qwen 409, busy model 409, 7th question in a minute 429; lease held and released; notice digest closed fields only; combined summary within 2,000 bytes, notices first; on a real host, failed sign-ins reach Ozo's attached activity and `POST sys/ask` answers through a stand-in local model, viewer 404) |
+| `node --test src/lib/mission/sys/*.test.ts src/lib/mission/host/sys.test.ts src/lib/mission/host/sys-ask.test.ts src/lib/mission/host/ozo.test.ts` | 130 tests, 130 pass |
+| `node --test src/lib/mission/ozo/*.test.ts src/lib/mission/host/ozo*.test.ts src/lib/mission/host/agents*.test.ts` | 110 tests, 110 pass |
+| `npx eslint` on the changed files | no errors (one existing warning in `sys-router.ts`, unchanged) |
+
+NOT RUN for this change: `npx tsc --noEmit`, `npx vite build` and the Playwright browser check of the Security page at
+1440, 800x1280 and 390x844 (the heavy-step gate timed out after 90 minutes, exit 75: other agents held the lock and
+free memory was about 0.5 GB). A real local Qwen answer was not exercised; the tests use a stand-in model.
+
+NOT RUN earlier: the full `npm test` suite, the e2e checks and a browser check of the Security page (shared machine, heavy steps
 limited to one at a time); the owner's Sysmon schema acceptance check in `docs/SYSMON.md` (Sysmon is not installed here,
 and the schema fixture is transcribed from Microsoft's documentation, not generated from a binary). Nothing has run
 against a live Mission Control or the Lenovo.

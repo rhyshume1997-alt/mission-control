@@ -24,6 +24,9 @@ import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
 import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
 import { createRefusalCounter, createSysStore, ingestSysSources } from "./sys-store.ts";
 import { createSysRouter } from "./sys-router.ts";
+import { createAskSys } from "./sys-ask.ts";
+import { combineActivity, noticeDigest } from "../sys/notices.ts";
+import type { OzoProvider } from "./ozo-provider.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -75,6 +78,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workerSweep: ReturnType<typeof setInterval> | null = null;
   let workspace: ReturnType<typeof createWorkspace>;
   let sysStore: ReturnType<typeof createSysStore>;
+  // The desktop's local model runtime, if any. Ask Sys uses it and nothing else.
+  let localModels: OzoProvider | undefined;
   let sysTimer: ReturnType<typeof setInterval> | null = null;
   // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
   const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
@@ -93,7 +98,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         }
       },
       /** Agent activity for Ozo to summarise. Read-only; the agents host is created below and read only when asked. */
-      agentActivity: () => (agents ? agents.activity() : null),
+      // Agent activity plus Sys's notices to Ozo (closed fields only), attached to a turn only when the owner asks.
+      agentActivity: () => combineActivity(agents ? agents.activity() : null, sysStore ? noticeDigest(sysStore.notices("ozo", 30), config.now?.() ?? Date.now(), 700) : null),
       ...ozoOptions,
     });
     network = createNetwork(db, config.dataDir, config.platformSimulation === true);
@@ -152,6 +158,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
     const reachable = config.platformSimulation !== true && !config.previewSession;
     const localRuntime = ozoOptions.provider ?? (reachable && config.workspaceOllama ? loopbackOllama(config.workspaceOllama) : undefined);
+    localModels = localRuntime;
     const secretsDir = config.integrationSecretDir ?? join(config.dataDir, "integration-secrets");
     workspace = createWorkspace(db, {
       secretsDir,
@@ -211,7 +218,14 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, sys: createSysRouter(sysStore!) };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, sys: createSysRouter(sysStore!, {
+    ask: createAskSys({
+      provider: () => localModels,
+      lease: inference,
+      clock: config.now,
+      records: () => ({ incidents: sysStore!.incidents({ limit: 60 }), briefing: sysStore!.briefing(), at: sysStore!.state().at }),
+    }),
+  }) };
   return {
     get db() {
       return ctx.db;

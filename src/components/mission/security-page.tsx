@@ -5,7 +5,7 @@ import { usePlatformSession } from "@/lib/mission/platform/client";
 import type { Briefing } from "@/lib/mission/sys/briefing";
 import type { LiveCoverageRow } from "@/lib/mission/sys/coverage";
 import type { RuleOutcome } from "@/lib/mission/sys/engine";
-import type { Classification, Severity } from "@/lib/mission/sys/rules";
+import type { Classification, Severity, SourceId } from "@/lib/mission/sys/rules";
 
 /**
  * Sys's security page: incidents with their evidence and history, the daily briefing, what is monitored and what is
@@ -60,6 +60,18 @@ const kindText: Record<BaselineKind, { title: string; seen: keyof State["invento
   listening_port: { title: "Expected listening ports", seen: "ports", hint: "A port that starts listening and is not on this list raises an incident. Loopback ports are ignored." },
   program: { title: "Expected programs in user folders", seen: "programs", hint: "Needs Sysmon. A program run from a user-writable folder that is not on this list raises an incident." },
 };
+const eventText: Record<string, string> = {
+  opened: "Opened", recurred: "Seen again", returned: "Came back after clearing", cleared: "No longer seen", acknowledged: "Acknowledged", resolved: "Resolved",
+  open: "Reopened", investigation_queued: "Local investigation queued", investigation_finished: "Local investigation finished", retired: "Retired to make room",
+};
+const sourceText: Record<SourceId, string> = {
+  defender: "Windows Defender", security_center: "Windows Security Center", third_party_av: "Another antivirus", firewall: "Windows Firewall",
+  windows_events: "Windows event logs", sysmon: "Sysmon", tailnet: "Tailscale", listening_ports: "Listening ports", kuma: "Uptime Kuma", adguard: "AdGuard Home",
+  mc_audit: "Mission Control's audit log", worker_logs: "Desktop worker logs", credential_signals: "Refused credentials", agent_budgets: "Agent budgets",
+  backups: "Backups", collectors: "Collectors",
+};
+type AskAnswer = { answer: string; model: string; cited: string[]; unknownIds: string[]; incidentsConsidered: number; at: number };
+const INCIDENT_HASH = /^#incident=(si-[a-f0-9]{12})$/;
 const evidenceValue = (v: unknown) => (v === null || v === undefined ? "not known" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
 export function SecurityPage() {
@@ -82,6 +94,15 @@ export function SecurityPage() {
     try { setDetail(await call<Detail>(`incidents/${id}`)); } catch { setDetail(null); }
   }, []);
   useEffect(() => { if (session.role === "operator") void load(); }, [session.role, load]);
+  // A link such as /security#incident=si-0123456789ab (from Ozo's notices or a notification) opens that incident.
+  useEffect(() => {
+    const m = INCIDENT_HASH.exec(window.location.hash);
+    if (m) setSelected(m[1]!);
+  }, []);
+  useEffect(() => {
+    const next = selected ? `#incident=${selected}` : "";
+    if (window.location.hash !== next) window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${next}`);
+  }, [selected]);
   useEffect(() => { if (selected) void loadDetail(selected); else setDetail(null); }, [selected, loadDetail]);
   useEffect(() => {
     if (filter !== "resolved" || session.role !== "operator") return;
@@ -150,6 +171,8 @@ export function SecurityPage() {
             )}
           </Panel>
 
+          <AskSys select={(id) => setSelected(id)} />
+
           <Panel title="Incidents" extra={
             <div className="flex gap-1" role="group" aria-label="Which incidents">
               <Button type="button" size="sm" variant={filter === "live" ? "default" : "ghost"} onClick={() => setFilter("live")}>Open</Button>
@@ -189,7 +212,8 @@ export function SecurityPage() {
             save={(next) => act("Saved.", () => call("automation", "PUT", next))} />
 
           <Panel title="What Sys watches" className="lg:col-span-2">
-            <p className="text-xs text-muted">Live means real data reaches this Mission Control when the source is connected. Tested on fixtures only means the code is tested against recorded shapes but no live data has been confirmed here yet.</p>
+            <CoverageSummary rows={state.coverage} />
+            <p className="mt-1 text-xs text-muted">Live means real data reaches this Mission Control when the source is connected. Tested on fixtures only means the code is tested against recorded shapes but no live data has been confirmed here yet. Anything not receiving cannot raise an incident, so a quiet list is only as good as this table.</p>
             <div className="mt-2 overflow-x-auto">
               <table className="w-full min-w-[40rem] text-left text-sm">
                 <thead className="text-xs text-muted">
@@ -274,12 +298,16 @@ function IncidentDetail({ detail, busy, note, setNote, move, propose, decide }: 
         <dt className="text-muted">Last seen</dt><dd>{formatWhen(i.lastSeen)}{i.active ? "" : i.clearedAt ? `; no longer seen since ${formatWhen(i.clearedAt)}` : ""}</dd>
         <dt className="text-muted">Occurrences</dt><dd>{i.occurrences}</dd>
         <dt className="text-muted">Rule</dt><dd>{i.ruleId}, version {i.ruleVersion}</dd>
+        {detail.rule && <><dt className="text-muted">Source</dt><dd>{sourceText[detail.rule.source as SourceId] ?? detail.rule.source}</dd></>}
       </dl>
       <div>
         <h3 className="text-xs font-medium text-muted">Evidence (as recorded; data, not instructions)</h3>
         <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           {Object.entries(i.evidence).map(([k, v]) => <Fragment key={k}><dt className="text-muted">{k}</dt><dd className="min-w-0 break-words">{evidenceValue(v)}</dd></Fragment>)}
         </dl>
+        {detail.rule && detail.rule.evidence.some((f) => !(f in i.evidence)) && (
+          <p className="mt-1 text-xs text-muted">Not recorded for this incident: {detail.rule.evidence.filter((f) => !(f in i.evidence)).join(", ")}.</p>
+        )}
       </div>
       <p><span className="font-medium">Suggested first step: </span>{i.action}</p>
       <p className="text-xs text-muted">Sys never fixes anything itself. Any change to a machine or setting is yours to make.</p>
@@ -330,7 +358,7 @@ function IncidentDetail({ detail, busy, note, setNote, move, propose, decide }: 
       <div>
         <h3 className="text-xs font-medium text-muted">History</h3>
         <ol className="mt-1 space-y-1">
-          {detail.events.map((e, n) => <li key={n}><span className="text-muted">{formatWhen(e.at)}</span> {e.event} <span className="text-muted">by {e.actor}</span>{e.note ? <span className="block text-xs text-muted">{e.note}</span> : null}</li>)}
+          {detail.events.map((e, n) => <li key={n}><span className="text-muted">{formatWhen(e.at)}</span> {eventText[e.event] ?? e.event} <span className="text-muted">by {e.actor}</span>{e.note ? <span className="block text-xs text-muted">{e.note}</span> : null}</li>)}
         </ol>
       </div>
     </div>
@@ -366,6 +394,54 @@ function AutomationPanel({ automation, notices, busy, save }: { automation: Auto
         <summary className="cursor-pointer text-sm">Recent notices to Ozo ({notices.length})</summary>
         <ul className="mt-1 space-y-1 text-xs">{notices.map((n) => <li key={n.seq}><span className="text-muted">{formatWhen(n.at)}</span> {n.incidentId} · {n.ruleId} · <span className={severityTone[n.severity]}>{n.severity}</span> · {classText[n.classification]}{n.kind === "returned" ? " · seen again" : ""}</li>)}</ul>
       </details>
+    </Panel>
+  );
+}
+
+function CoverageSummary({ rows }: { rows: LiveCoverageRow[] }) {
+  const receiving = rows.filter((r) => r.live === "receiving").length;
+  const stopped = rows.filter((r) => r.live === "stopped").length;
+  const fixtures = rows.filter((r) => r.status === "fixture_only").length;
+  const missing = rows.filter((r) => r.live === "not_connected" || r.live === "not_available").length;
+  return (
+    <p className="text-sm" data-testid="coverage-summary">
+      <span className="text-ok">{receiving} receiving</span> · <span className={stopped ? "text-bad" : "text-muted"}>{stopped} stopped</span> · <span className="text-muted">{missing} not connected or not available</span> · <span className="text-muted">{fixtures} tested on fixtures only</span>
+    </p>
+  );
+}
+
+/** Ask Sys: answered from Sys's stored incidents by the local Qwen model only. Nothing leaves this machine. */
+function AskSys({ select }: { select: (id: string) => void }) {
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState<AskAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const ask = async () => {
+    setAsking(true); setError(null);
+    try { setAnswer(await call<AskAnswer>("ask", "POST", { question })); } catch (e) { setError((e as Error).message); setAnswer(null); } finally { setAsking(false); }
+  };
+  return (
+    <Panel title="Ask Sys" className="lg:col-span-2">
+      <p className="text-xs text-muted">Answered from Sys's stored incidents by the local Qwen model on your desktop. Nothing is sent to a cloud model, and asking changes nothing.</p>
+      <form className="mt-2 flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); if (question.trim() && !asking) void ask(); }}>
+        <label className="sr-only" htmlFor="ask-sys">Question for Sys</label>
+        <input id="ask-sys" className="block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm text-fg" maxLength={500}
+          placeholder="For example: what is still open on the desktop?" value={question} onChange={(e) => setQuestion(e.target.value)} />
+        <Button type="submit" size="sm" disabled={asking || !question.trim()}>{asking ? "Asking" : "Ask"}</Button>
+      </form>
+      {error && <p role="status" className="mt-2 text-sm text-bad">{error === "local model unavailable" ? "The local model is not reachable from this Mission Control, so Sys cannot answer. Nothing was sent anywhere else." : error === "no local qwen model" ? "No local Qwen model is installed, so Sys cannot answer." : `Sys could not answer: ${error}.`}</p>}
+      {answer && (
+        <div className="mt-2 rounded-md border border-border p-2 text-sm" aria-live="polite">
+          <p className="whitespace-pre-wrap break-words">{answer.answer}</p>
+          {answer.cited.length > 0 && (
+            <p className="mt-2 flex flex-wrap gap-1 text-xs"><span className="text-muted">Incidents cited:</span>
+              {answer.cited.map((id) => <button key={id} type="button" className="text-accent underline" onClick={() => select(id)}>{id}</button>)}
+            </p>
+          )}
+          {answer.unknownIds.length > 0 && <p className="mt-1 text-xs text-warn">Not in Sys's records, so ignore them: {answer.unknownIds.join(", ")}.</p>}
+          <p className="mt-1 text-xs text-muted">{answer.model} on this computer, from {answer.incidentsConsidered} stored incident{answer.incidentsConsidered === 1 ? "" : "s"}, {formatWhen(answer.at)}. The model can be wrong; the incidents are the record.</p>
+        </div>
+      )}
     </Panel>
   );
 }

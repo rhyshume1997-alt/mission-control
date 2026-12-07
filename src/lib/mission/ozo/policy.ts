@@ -31,7 +31,7 @@ const lengths: Record<Detail, string> = {
  */
 export const ozoAbilities = [
   "What you can do: talk with the owner in this conversation, using a local model on their own computer;",
-  "read the messages here, any saved memories the owner selected, and a read-only summary of agent activity when the owner attaches one;",
+  "read the messages here, any saved memories the owner selected, and a read-only summary of agent activity and Sys's security notices when the owner attaches one;",
   "explain, summarise, draft text and suggest plans or next steps for the owner to carry out.",
   "What you cannot do: run commands, change settings, start or stop agents or tasks, browse the web, read email, calendars or files,",
   "manage schedules, send messages, contact anyone, or remember anything beyond the saved memories.",

@@ -4,6 +4,7 @@ import { INCIDENT_ID, RELAY_ID, SysError, type BaselineKind, type SysStore } fro
 import { RULES, SEVERITIES } from "../sys/rules.ts";
 import { COVERAGE } from "../sys/coverage.ts";
 import { AUTOMATION_LIMITS, PLAYBOOK } from "../sys/automation.ts";
+import { AskError, askLimits, type AskSys } from "./sys-ask.ts";
 
 /**
  * /api/v1/sys/*: Sys's incidents, briefing, coverage and approved lists. Operator only; anyone else gets 404. GETs only
@@ -18,7 +19,7 @@ type Context = {
 const kinds = ["tailnet_device", "listening_port", "program"] as const;
 const key = z.string().min(1).max(260);
 
-export function createSysRouter(store: SysStore) {
+export function createSysRouter(store: SysStore, options: { ask?: AskSys } = {}) {
   return async function handle(ctx: Context): Promise<Response> {
     const { request, json } = ctx;
     const user = ctx.operator();
@@ -52,6 +53,12 @@ export function createSysRouter(store: SysStore) {
         z.strictObject({}).parse(body);
         const result = store.refresh();
         return result === "done" ? json(store.state()) : json({ error: result }, result === "too_soon" ? 429 : 409);
+      }
+      // Ask Sys: answered from the stored incidents by the local Qwen model only. Reads; changes nothing.
+      if (route === "ask" && m === "POST") {
+        const p = z.strictObject({ question: z.string().min(1).max(askLimits.questionChars) }).parse(body);
+        if (!options.ask) return json({ error: "local_model_unavailable" }, 503);
+        return json(await options.ask(p.question, request.signal));
       }
       if (route === "automation" && m === "PUT") {
         const p = z.strictObject({
@@ -93,6 +100,7 @@ export function createSysRouter(store: SysStore) {
       return json({ error: "not_found" }, 404);
     } catch (error) {
       if (error instanceof SysError) return json({ error: error.message }, error.status);
+      if (error instanceof AskError) return json({ error: error.code }, error.status);
       if (error instanceof ZodError) return json({ error: "invalid" }, 400);
       if (error instanceof SyntaxError) return json({ error: "invalid_json" }, 400);
       return json({ error: "internal" }, 500);
