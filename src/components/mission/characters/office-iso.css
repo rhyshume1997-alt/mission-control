@@ -1,0 +1,15 @@
+/*
+ * The isometric office prototype (office-iso.tsx). The room, furniture and characters are drawn by PixiJS on one canvas;
+ * these rules only place that canvas, the transparent character buttons kept over the sprites, and the caption.
+ */
+.iso-room { background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--wall) 70%, var(--forest)) 0%, color-mix(in srgb, var(--wall) 35%, var(--forest)) 100%); }
+.iso-canvas-host { position: absolute; inset: 0; }
+.iso-actor {
+  position: absolute; left: 0; top: 0; z-index: 2; padding: 0; border: 0; border-radius: 14px; background: transparent; cursor: pointer;
+  will-change: transform; -webkit-tap-highlight-color: transparent;
+}
+.iso-actor:focus-visible { outline: 3px solid #3b5bdb; outline-offset: 2px; }
+.iso-caption {
+  position: absolute; left: 10px; bottom: 8px; z-index: 3; margin: 0; padding: 2px 9px; border-radius: 999px; pointer-events: none;
+  font: 600 11px/1.5 "IBM Plex Sans", system-ui, sans-serif; color: #fff; background: rgb(29 35 33 / 0.62);
+}

@@ -30,6 +30,18 @@ export type OfficeSnapshot = {
   monitoring?: SysMonitoringView | null;
   /** Sys's desktop security reading (Defender, firewall, event counts). Absent on older hosts. */
   windowsSecurity?: SysWindowsSecurityView | null;
+  /**
+   * Sys's incident signal (`SysOfficeSignal`, from the host's Sys rules): counts of incidents in the open state only, no
+   * free text. Absent on hosts without it, which means no signal.
+   */
+  sys?: SysOfficeSignal | null;
+};
+/** The shape of `SysOfficeSignal` in src/lib/mission/sys/rules.ts (claude/sys-security), mirrored here until that merges. */
+export type SysOfficeSignal = {
+  openIncidents: number;
+  highestSeverity: "info" | "low" | "medium" | "high" | "critical" | null;
+  confirmedThreat: boolean;
+  monitoringUnavailable: boolean;
 };
 
 /** live: working now. available: can work, nothing running. disconnected: has a channel that is down. not_connected: no authorised channel. */

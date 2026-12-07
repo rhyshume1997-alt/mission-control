@@ -79,3 +79,191 @@ to 3,400 moving frames each). A few seconds of unit tests ran on the same machin
 The canvas layer sits above the furniture and name tags, so a walker passes over the sofa instead of behind it, and
 one-shot reactions and procedural poses are not drawn. Making either canvas renderer production-ready would mean
 drawing the furniture on the canvas too.
+
+## Isometric prototype: DOM office against the isometric PixiJS office (7 December 2026)
+
+Branch `claude/office-isometric`, office code as of `a51f76d` plus the benchmark script changes committed with these
+results. This is a different comparison from the one above: the earlier runs changed only how the eight characters were
+drawn, over the same SVG furniture. Here the **whole scene** differs: the DOM office (SVG room and furniture, DOM
+character sprites) against the isometric prototype (room, furniture, screens, shadows and characters all drawn by
+PixiJS 8.23.0 in WebGL, with transparent DOM buttons kept over the characters for clicks and keyboard use). Both are
+driven by the same simulation on the same made-up statuses.
+
+### Method
+
+- Production build (`vite build` with `VITE_AUTH_ENABLED=false VITE_GROK_EXTENSIONS=0`, the values the build wrapper
+  would set; the wrapper itself cannot start Vite on Windows), served by `node .output/server/index.mjs` on 127.0.0.1
+  in a sandbox preview session with an empty temporary data directory. No real data.
+- `node scripts/office-bench.mjs --renderer dom|iso --seconds 60 --warmup 5`, with `BENCH_CHANNEL=chrome`: headless
+  Chrome 158.0.8127.108, fresh temporary profile. Scenario "everyone available" at 16× time, so there is plenty of
+  walking. WebGL reported `ANGLE (NVIDIA GeForce RTX 5080, Direct3D11)`, so nothing fell back to software rendering.
+- Desktop: 1920 × 1080. Tablet-sized: 1280 × 800 with Chrome's 4× CPU throttling (`--cpu 4`). Throttling slows only
+  the CPU; it does not imitate a tablet's GPU.
+- Two rounds of each, the second in the opposite order. Then 10 minutes of the isometric office at real speed.
+- CPU is summed over every Chrome process from Chrome's own process timers, as a percentage of one core; memory is
+  the private memory of those processes from Windows. Raw JSON: `docs/evidence/bench-iso-2026-12-07/`.
+
+### Results (round 1 / round 2)
+
+| Office | Viewport | Frame rate | Frame time p95 | Worst frame | Frames over 33 ms | Chrome CPU, % of one core | GPU process CPU | Page main thread | Chrome private memory | JS heap at end |
+|---|---|---|---|---|---|---|---|---|---|---|
+| DOM | 1920 × 1080 | 60.0 / 59.6 fps | **16.8 / 16.8 ms** | 33.2 / 20.8 ms | 0 / 0 | 21.9 / 19.8 | 8.9 / 8.2 | 7.6 / 6.5% | 492 / 498 MB | 9.1 / 9.3 MB |
+| Isometric | 1920 × 1080 | 60.0 / 57.4 fps | 16.8 / 20.6 ms | 17.0 / 20.9 ms | 0 / 0 | 19.2 / 19.0 | 9.0 / 8.7 | 6.1 / 6.3% | 512 / 467 MB | 19.1 / 16.9 MB |
+| DOM | 1280 × 800, CPU 4× | 60.0 / 59.3 fps | **16.8 / 18.5 ms** | 17.3 / 20.8 ms | 0 / 0 | 118.5 / 117.0 | 8.0 / 7.4 | 26.5 / 25.9% | 402 / 410 MB | 14.5 / 13.4 MB |
+| Isometric | 1280 × 800, CPU 4× | 57.7 / 58.4 fps | 20.6 / 20.5 ms | 20.8 / 20.9 ms | 0 / 0 | 117.2 / 116.5 | 8.0 / 7.9 | 26.1 / 26.3% | 411 / 403 MB | 18.8 / 19.0 MB |
+
+All eight characters walked in every run. The DOM office had 982 elements on the page, the isometric one 355 (its
+room is one canvas instead of SVG).
+
+**Endurance, isometric, 10 minutes at real speed (time 1×), 1920 × 1080:** 57.3 fps, p95 20.6 ms, worst frame 21.3 ms,
+no frame over 33 ms in about 34,000. JavaScript heap 19.5 MB at the start and 19.6 MB at the end; 355 elements at the
+end, as at the start, so no growth was seen. Whole-Chrome CPU 14.7% of one core (GPU process 7.0), private memory
+503 MB. Every character moved (about 1,600 to 3,000 moving frames each). For comparison, the DOM office's 10-minute run
+on 6 December (an older build, above) was 57.0 fps, p95 18.1 ms, 8.9% CPU and 429 MB.
+
+### Reading it
+
+- **Smoothness: the isometric office loses, slightly.** Its frame rate stays within about 4% of the DOM office's and
+  it never dropped a frame over 33 ms, but in three of its four runs (and in the endurance run) about one frame in
+  twenty took a 20 ms slot instead of 16.7 ms, where the DOM office stayed at 16.8 ms in three of four. On screen that
+  is an occasional missed refresh, not a stutter. The cause was not investigated; the likeliest is the WebGL canvas's
+  extra presentation step on frames where PixiJS redraws.
+- **CPU: a draw.** Whole-Chrome CPU was 1 to 3 points lower for the isometric office on the desktop (19 against 20 to
+  22% of a core), and the same under 4× throttling. Differences this small are within run-to-run noise. Under
+  throttling both read about 117% because Chrome's throttling itself is counted as renderer CPU; those figures only
+  compare with each other, not with the unthrottled ones.
+- **Memory: a draw for the whole browser** (467 to 512 MB against 492 to 498 MB on the desktop, about 405 MB each when
+  throttled), with about 7 to 10 MB more JavaScript heap for PixiJS and the scene.
+- Compared with the flat comparison above, drawing the whole room in WebGL costs no more than drawing it as SVG,
+  because the static room and furniture are built once and the canvas is redrawn only when something visible changes.
+- Before any decision to adopt it: run the same comparison on the Samsung tablet itself (remote debugging), since
+  4× CPU throttling on this desktop says nothing about the tablet's GPU, and look into the 20 ms frames.
+
+### Screenshots (fixture data only)
+
+- `docs/evidence/office-iso-desktop-1920-2026-12-07.png`: the isometric office at 1920 × 1080, Character lab,
+  "Mixed" simulated situation. **Fixture data only, no real records**: Claude seated at his desk on a simulated task,
+  ChatGPT at the approvals station for a simulated approval (badge 1), Grok not connected on the sofa (dimmed), Sys
+  looking at his screens after a simulated monitoring reading, the rest available. All furniture is placeholder art.
+- `docs/evidence/office-iso-tablet-1280-2026-12-07.png`: the same at 1280 × 800, fixture data only.
+
+These first two screenshots show three placement faults, fixed the same day:
+
+- **Grok drawn standing inside the sofa.** A character that is not connected (or disconnected, or resting) is placed on
+  one of the lounge's sofa seats. Those seat points lie inside the sofa's floor rectangle, in its backrest, because the
+  flat office draws people over the sofa's picture. The isometric renderer drew a standing figure there. It now draws a
+  settled character on a sofa seat sitting on the cushions, clear of the arms, at seat height (`sofaSeat` in
+  `office-iso.ts`); the simulation is unchanged.
+- **ChatGPT "awaiting approval" in the middle of the floor.** The first place in the approvals queue was about 1.5
+  tiles from the drawn kiosk (a narrow box in the middle of a wide floor rectangle). The queue now starts beside the
+  station (`seats.approvals` in `office-layout.ts`, which also brings the flat office's queue closer), the station is
+  drawn as a counter across its whole rectangle with the terminal at the queue's end, and whoever waits there faces it.
+- **Grok's own station was on the corner of Sys's desk.** Found by the new tests rather than the screenshot: Grok's
+  standing spot (and chair) overlapped Sys's security desk. Grok's watch station is now slightly narrower and further
+  left (`hangar` and `pieceWidth.grok`).
+
+Labels were also checked. The writing on a desk's screens was on the screen nearest its owner, so the owner standing
+beside the desk hid it ("Av…" on Gemini's desk), and name tags could cover screen writing or each other (Sys's tag over
+his screens). The state is now written on a screen further along the desk, and name tags move up just enough to clear
+each other and any screen's writing (`separateTags`). Tests in `office-iso.test.ts` cover every station point and
+every seat, the chairs, Grok's sofa seat, the walk to the approvals station and the tag spacing.
+
+After the fixes, captured with `node scripts/office-bench.mjs --renderer iso --scenario mixed --time 1 --seconds 1
+--warmup 4 --shot <file>` (`BENCH_CHANNEL=chrome`, headless Chrome 158.0.8127.108, WebGL on ANGLE Direct3D 11) against
+the dev server (`vite dev` with `VITE_AUTH_ENABLED=false`, an empty temporary data directory):
+
+- `docs/evidence/office-iso-desktop-1920-2026-12-07-placement.png` (1920 × 1080) and
+  `docs/evidence/office-iso-tablet-1280-2026-12-07-placement.png` (1280 × 800). **Fixture data only, no real records**:
+  the Character lab's "Mixed" simulated situation, as above. Grok sits on the sofa, dimmed; ChatGPT stands at the
+  approvals counter facing it, with the badge showing 1; Sys is looking at his screens after a simulated reading. All
+  furniture is placeholder art.
+
+## Living office: isometric against its fallbacks, all eight moving (7 December 2026)
+
+Branch `claude/office-isometric` at `e0d4411` (the behaviour layer: navigation with reservation, simulated idle life,
+reactions, Sys inspection). This asks what the isometric office costs against the offices it falls back to when WebGL
+is missing or PixiJS fails: the standard DOM office (the page's fallback) and the lab's Canvas 2D renderer.
+
+### Method
+
+- Dev server (`vite dev` with `VITE_AUTH_ENABLED=false VITE_GROK_EXTENSIONS=0`, an empty temporary data directory, a
+  sandbox preview session; no real data). Development mode, so React is unminified: these figures compare the three
+  with each other, not with the production figures above.
+- `node scripts/office-bench.mjs --renderer iso|canvas|dom --scenario parade --time 4 --seconds 30 --warmup 5` with
+  `BENCH_CHANNEL=chrome`: headless Chrome 158.0.8127.108, fresh profile, 1920 × 1080, no CPU throttling, WebGL on
+  `ANGLE (NVIDIA GeForce RTX 5080, Direct3D11)`. One round each, in the order isometric, Canvas 2D, DOM.
+- Scenario "parade" in the Character lab: every character is sent to a different place every few seconds (simulated
+  statuses), at 4× time, so all eight walk for most of the run, path-finding round furniture and each other.
+- Measured as above: CPU summed over every Chrome process from Chrome's own timers, as a percentage of one core;
+  private memory of those processes from Windows; JavaScript heap from the page. Raw JSON:
+  `docs/evidence/bench-life-2026-12-07/`.
+
+### Results (one 30-second round each)
+
+| Office | Frame rate | Median | p95 | p99 | Worst frame | Over 33 ms | Chrome CPU, % of one core | of which page / GPU | Page main thread | Chrome private memory | JS heap start → end |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Isometric (PixiJS) | 60.0 fps | 16.7 ms | 16.8 ms | 16.8 ms | 19.2 ms | 0 | **36.3** | 21.4 / 13.8 | 15.4% | 780 MB | 55.7 → 50.5 MB |
+| Canvas 2D | 59.9 fps | 16.7 ms | 16.8 ms | 17.0 ms | 19.6 ms | 0 | 45.9 | 30.4 / 14.3 | 23.0% | 750 MB | 45.3 → 43.4 MB |
+| DOM (the fallback) | 59.4 fps | 16.7 ms | 17.3 ms | 20.5 ms | 20.7 ms | 0 | 45.2 | 30.9 / 13.1 | 22.5% | **665 MB** | 49.5 → 39.7 MB |
+
+Every character moved in every run. Frames in which each character moved, isometric run: Ozo 928, Claude 933,
+ChatGPT 631, Gemini 1,020, Qwen 684, Meta 663, Grok 570, Sys 717 (of about 1,800 frames); the other two runs were
+within 2% of these, as they share the seeded simulation. Character-frames spent walking, summed over the eight: 6,699
+(isometric), 6,699 (Canvas 2D), 6,637 (DOM).
+
+### Reading it
+
+- **Smoothness: all three hold the display's 60 Hz.** None dropped a frame over 33 ms. The isometric office had the
+  tightest frame times (p99 16.8 ms); the DOM office had the loosest tail (p99 20.5 ms). The occasional 20 ms frames the
+  isometric office showed in the production comparison above did not appear here.
+- **CPU: the isometric office used the least**, about 9 points of one core fewer than either fallback, all of it in the
+  page's own process (main thread 15.4% against 22.5 to 23%). With everyone walking, moving sprites in one WebGL canvas
+  costs less than updating eight DOM elements or redrawing a 2D canvas. One round each, so this is a direction, not a
+  settled margin; the earlier production rounds varied by 1 to 3 points.
+- **Memory: the isometric office used the most**, 115 MB more Chrome private memory than the DOM office and 30 MB more
+  than Canvas 2D (GPU textures and the PixiJS scene). JavaScript heap differed by a few megabytes and fell during each
+  run, so no growth was seen in 30 seconds.
+- The fallback costs nothing in smoothness on this machine, so falling back to the DOM office when WebGL is missing
+  loses only the isometric view. Not measured: a production build of this commit, the Samsung tablet, and runs longer
+  than 30 seconds with the behaviour layer.
+
+## Living office with pack v0.3 (7 December 2026)
+
+The same comparison after the six other characters moved to pack v0.3's rigged atlases (one 4096 × 2560 atlas each,
+on top of Ozo's and Claude's pack v0.2 atlases). Method as in "Living office" above (dev server, headless Chrome
+158.0.8127.108, 1920 × 1080, scenario "parade" at 4× time, 30 seconds), with a 15-second warm-up so every atlas has
+loaded before measuring. The bench now also records which art drew each character and when each frame over 33 ms
+happened. Round 1 at commit `1cc9465`, in the order isometric, Canvas 2D, DOM; round 2 at `020988c` in the opposite
+order, then the isometric office again after a 45-second warm-up. Raw JSON: `docs/evidence/bench-v03-2026-12-07/`.
+
+| Office, round | Frame rate | Median | p95 | p99 | Worst | Over 33 ms | Chrome CPU, % of a core (page / GPU) | Page main thread | Chrome private memory |
+|---|---|---|---|---|---|---|---|---|---|
+| Isometric, 1 | 54.7 fps | 16.7 ms | 16.8 ms | 66.8 ms | 333 ms | 44 | 33.1 (19.4 / 12.4) | 14.6% | 1,237 MB |
+| Isometric, 2 | 62.0 fps | 16.6 ms | 20.6 ms | 20.7 ms | 484 ms | 4 | 38.7 (23.0 / 14.5) | 17.8% | 1,242 MB |
+| Isometric, 2, 45 s warm-up | 56.7 fps | 16.7 ms | 20.6 ms | 20.7 ms | 1,385 ms | 5 | 35.7 (21.1 / 13.7) | 17.4% | 1,214 MB |
+| Canvas 2D, 1 | 75.3 fps | 12.7 ms | 20.6 ms | 28.8 ms | 72 ms | 11 | 61.7 (41.1 / 19.4) | 37.2% | 742 MB |
+| Canvas 2D, 2 | 60.6 fps | 16.7 ms | 20.4 ms | 20.7 ms | 300 ms | 4 | 51.9 (34.2 / 16.5) | 28.6% | 734 MB |
+| DOM (the fallback), 1 | 59.3 fps | 16.7 ms | 18.5 ms | 21.7 ms | 401 ms | 11 | 52.3 (35.8 / 15.2) | 26.8% | 663 MB |
+| DOM (the fallback), 2 | 58.3 fps | 16.7 ms | 16.8 ms | 33.4 ms | 117 ms | 18 | 51.6 (33.6 / 14.8) | 27.4% | 700 MB |
+
+In the isometric runs every character was drawn from its pack for most frames (pack v0.2 for Ozo and Claude, pack
+v0.3 for the six; v0.1 for 2 to 22% of frames, on the sofa or not connected in the parade). Every character moved in
+every run.
+
+### Reading it
+
+- **This machine was busy.** Every renderer had stalls of 100 ms or more in round 2, the Canvas 2D office ran
+  unsynchronised at 75 frames a second in round 1, and other work was running on the computer throughout, so the
+  worst-frame and over-33 ms columns are not a fair comparison and need a quiet re-run.
+- **Typical frames: unchanged.** The median frame is 16.7 ms everywhere. The isometric office's p95 of 20.6 ms in
+  round 2 is the occasional 20 ms frame seen before (production comparison above), not new.
+- **CPU: the isometric office still used the least**, 33 to 39% of a core against 52 to 62% for the others, as before
+  pack v0.3 (36%).
+- **Memory: pack v0.3 costs about 450 MB.** Chrome's private memory with the isometric office rose from 780 MB before
+  pack v0.3 to 1,214 to 1,242 MB, against about 700 MB for the DOM office. That is the six large atlases held as GPU
+  textures. The atlases also carry clips the office does not use (`run_*`, turns), so trimming them, or loading them at
+  a lower resolution, would be the first thing to try.
+- **Open question: the isometric office's longest stalls** (484 ms and 1,385 ms in round 2, between 6 and 23 seconds in,
+  after the atlases had loaded) were longer than the other offices' (at most 401 ms). They may be the same machine
+  noise or may come from the larger textures; not established. Not measured: a quiet machine, a production build with
+  pack v0.3, the Samsung tablet.

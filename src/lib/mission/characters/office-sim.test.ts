@@ -152,3 +152,46 @@ it("depth puts a character on the sofa in front of the sofa, and otherwise order
   const point = positionFor(resting.find((s) => s.id === "ozo")!, resting);
   assert.equal(visualFor(ozo, resting[0]).depth, point.z ?? point.y);
 });
+
+it("standing up: a character with standing-up frames stays at its desk for them before walking off; bounded, and never when disconnected", () => {
+  const live = { claude: { presence: "live" as const, state: "type" as const, taskId: "t1" } };
+  const away = { claude: { presence: "live" as const, state: "wait" as const, place: "approvals" as Place, taskId: "t1" } };
+  const start = () => { const w = createWorld(everyone(live), seeded(3)); run(w, everyone(live), 0.5); return w; };
+  const claude = (w: World) => w.agents.find((a) => a.id === "claude")!;
+  const desk = positionFor(status("claude", live.claude), everyone(live));
+
+  // Without frames (the DOM office): leaves at once.
+  const plain = start();
+  assert.equal(claude(plain).activity, "working");
+  run(plain, everyone(away), 0.3);
+  assert.ok(claude(plain).x !== desk.x || claude(plain).y !== desk.y, "walks off at once");
+
+  // With 0.5 s of standing-up frames: still at the desk after 0.4 s, gone after 0.7 s.
+  const w = start();
+  w.standUp = { claude: 0.5 };
+  run(w, everyone(away), 0.4);
+  assert.deepEqual([claude(w).x, claude(w).y], [desk.x, desk.y], "stands up first");
+  assert.equal(claude(w).activity, "walking");
+  run(w, everyone(away), 0.3);
+  assert.ok(claude(w).x !== desk.x || claude(w).y !== desk.y, "then walks");
+
+  // Bounded.
+  const long = start();
+  long.standUp = { claude: 1e6 };
+  run(long, everyone(away), 0.1);
+  assert.ok(claude(long).rising! <= 30);
+
+  // Disconnected: no waiting.
+  const gone = start();
+  gone.standUp = { claude: 0.5 };
+  run(gone, everyone({ claude: { presence: "disconnected", state: "sleep", place: "rest" } }), 0.3);
+  assert.ok(claude(gone).x !== desk.x || claude(gone).y !== desk.y, "walks to rest at once");
+
+  // The task resumes while standing up: the wait is cancelled and the character is back at work.
+  const back = start();
+  back.standUp = { claude: 0.5 };
+  run(back, everyone(away), 0.2);
+  run(back, everyone(live), 0.3);
+  assert.equal(claude(back).rising, 0);
+  assert.equal(claude(back).activity, "working");
+});
