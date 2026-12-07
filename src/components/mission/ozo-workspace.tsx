@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/mission/bits";
+import { useVoiceTranscript } from "@/components/mission/voice/use-voice-transcript";
 import { OzoRequestError, ozoJson, ozoReadiness, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
 import {
   details,
@@ -72,6 +73,13 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
   const conversationAbort = useRef<AbortController | null>(null);
   const pendingRequest = useRef<{ chatId: string; input: string; key: string } | null>(null);
   const chatId = chat?.id;
+
+  // Push-to-talk text lands in the message box as ordinary editable text. It is never sent: the operator reads it, edits it and presses Send.
+  useVoiceTranscript((text) => {
+    if (!chat || sending) return false;
+    setPrompt((current) => `${current}${current && !/\s$/.test(current) ? " " : ""}${text}`.slice(0, inferenceLimits.userBytes));
+    return true;
+  });
 
   function showError(value: unknown) {
     if (mounted.current && !(value instanceof Error && value.name === "AbortError")) {

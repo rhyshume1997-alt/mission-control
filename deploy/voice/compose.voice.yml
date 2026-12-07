@@ -1,4 +1,4 @@
-# UNVERIFIED until first run on the Lenovo: the PTTS_* variable names (from the Phonon server README) and the whisper-server flags.
+# Verified 2026-12-07 against each project's own source (citations next to each setting). NOT RUN: no container has been started from this file.
 # Optional overlay: local speech engines for Mission Control. NOT DEPLOYED, NOT RUN. This is an owner action on the Lenovo.
 # Use: docker compose -f deploy/docker-compose.yml -f deploy/voice/compose.voice.yml up -d   (see OWNER-CHECKLIST.md first)
 #
@@ -6,8 +6,9 @@
 # container's own loopback (127.0.0.1) and nothing is published on the host or the LAN. Mission Control only talks to
 # loopback engines. The engines have no authentication, which is why they must never listen on a reachable address.
 #
-# The images must be pinned by digest before use: replace each ":<tag>@sha256:REPLACE_WITH_VERIFIED_DIGEST" with the digest the owner
-# has checked. Model files are staged on the host beforehand and mounted read-only, so no engine downloads anything at run time.
+# Images are pinned by index digest, read from ghcr.io on 2026-12-07 (anonymous read-only token, HEAD on the manifest). Re-read before
+# deploying: `docker buildx imagetools inspect <image>:<tag>` must print the same digest. Model files are staged on the host beforehand
+# and mounted read-only, so no engine downloads anything at run time.
 services:
   mission-control:
     environment:
@@ -17,9 +18,14 @@ services:
       phonon-tts: { condition: service_started }
   phonon-tts:
     # Phonon 31M English (Apache-2.0 code, weights and voices). CPU only.
-    image: ghcr.io/gradium-ai/ptts-openai-server:0.8.1@sha256:REPLACE_WITH_VERIFIED_DIGEST
+    image: ghcr.io/gradium-ai/ptts-openai-server:0.8.1@sha256:30cd25e41d2277c0f24dd698bcba0bc75151ed1bbf9e6ce47d5cd184a6f6fee9
     network_mode: "service:mission-control"
     restart: unless-stopped
+    # Variable names verified in gradium-ai/xn-ptts, ptts-openai-server/src/main.rs (each is an `env =` on a clap argument) and README.md:
+    #   PTTS_ADDR main.rs:26 (default 0.0.0.0:8880, README.md:62 says to bind 127.0.0.1 on a reachable machine); PTTS_MAX_CONCURRENT_REQUESTS main.rs:36,
+    #   README.md:64; PTTS_MODEL main.rs:50 (a checkpoint folder, README.md:60); PTTS_VOICE_DIR main.rs:64 (each *.safetensors is a voice named by
+    #   its file stem); PTTS_VOICE_CATALOG main.rs:72 (README.md:39: empty serves only the checkpoint's voices); PTTS_QUANT main.rs:96;
+    #   PTTS_LANG main.rs:103 (required); PTTS_IGNORE_SPEED main.rs:145 (README.md:124). Image user is uid 1000, entrypoint ptts-openai-server (Dockerfile:42-53).
     environment:
       PTTS_LANG: en
       PTTS_QUANT: q8
@@ -28,12 +34,15 @@ services:
       PTTS_VOICE_CATALOG: ""            # serve only the staged voices, never fetch a catalogue
       PTTS_MAX_CONCURRENT_REQUESTS: "1"
       PTTS_ADDR: 127.0.0.1:8880
+      # Phonon has no rate control: README.md:90 says any speed other than 1.0 is a 400 unless this is set, in which case it is accepted and ignored.
+      # Set so a character with a speed other than 1 still speaks (at the normal rate). Per-character pace is therefore not available with Phonon.
+      PTTS_IGNORE_SPEED: "true"
       HF_HUB_OFFLINE: "1"
     volumes:
       - ${MC_VOICE_MODEL_DIR:?Set the staged Phonon model folder}:/models:ro
       - ${MC_VOICE_VOICES_DIR:?Set the staged Phonon voices folder}:/voices:ro
     read_only: true
-    tmpfs: ["/tmp:size=64m"]
+    tmpfs: ["/tmp:size=64m", "/home/phonon/.cache/huggingface:size=16m,uid=1000"]   # writable HF_HOME (Dockerfile:47); unused offline
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 768m
@@ -43,7 +52,13 @@ services:
     logging: { driver: json-file, options: { max-size: "5m", max-file: "3" } }
   whisper-stt:
     # whisper.cpp server with ggml-base.en-q5_1 (MIT). Mounted model only. Replace with Moonshine only after the gate in the plan.
-    image: ghcr.io/ggml-org/whisper.cpp:main@sha256:REPLACE_WITH_VERIFIED_DIGEST
+    # Flags verified in ggml-org/whisper.cpp at tag v1.9.6, examples/server/server.cpp: --threads/-t :210, --no-timestamps/-nt :234, -m/--model :239,
+    # --port :251, --host :252 (default 127.0.0.1, :59), POST /inference multipart field "file" :831-844, GET /health :1229. The image's entrypoint is
+    # `bash -c` and PATH includes /app/build/bin (.devops/main.Dockerfile), so `entrypoint: whisper-server` is correct.
+    # Caveats: the "main" tag is a floating build, amd64 only, built with -DGGML_NATIVE=OFF (main.Dockerfile:7), so it may not use AVX2 and can be
+    # slower than a native build; and the Lenovo's speed is unmeasured. The digest below is the index of that tag on 2026-12-07; the project's
+    # latest release is v1.9.6 (2026-11-23) and the image also carries a commit-suffixed tag (docker.yml:61) the owner can pin instead.
+    image: ghcr.io/ggml-org/whisper.cpp:main@sha256:3035ceb84e41a5b80466faeb92fc154d3ed2325ccb6b17d1369bf5afbbe68597
     network_mode: "service:mission-control"
     restart: unless-stopped
     entrypoint: ["whisper-server"]

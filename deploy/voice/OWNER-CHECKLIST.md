@@ -3,12 +3,13 @@
 Status: prepared, not deployed, not run. Nothing here has been run on the Lenovo. Mission Control works without any of it: with no engine it
 shows subtitles and says so.
 
-1. **Check the CPU.** On the Lenovo run `sh deploy/voice/check-cpu.sh`. It must report AVX2, FMA and F16C and at least 1.5 GB available.
+1. **Check the CPU.** The Lenovo is an i5-1235U (told to us by the owner's side, not measured by this work) with AVX2, FMA and F16C all present, so Phonon's
+   Linux build is expected to run there. Still run `sh deploy/voice/check-cpu.sh` once: it must report AVX2, FMA and F16C and at least 1.5 GB available.
    If it does not, stop: the prebuilt Phonon engine will not run, and the plan's Kokoro or Piper fallback is needed.
 2. **Stage the files on a machine you trust, then copy them over.** Do not let the engines download at run time. The exact files, sizes and
    SHA-256 values are in `docs/VOICE.md` (and were verified on the desktop). Verify each hash again on the Lenovo with `sha256sum -c`.
-3. **Pin the images.** Pull each image once, read its digest (`docker image inspect --format '{{index .RepoDigests 0}}'`), and replace
-   `REPLACE_WITH_VERIFIED_DIGEST` in `compose.voice.yml`. Do not run with a floating tag.
+3. **Check the pinned images.** `compose.voice.yml` already pins both images by digest (read from ghcr.io on 2026-12-07). Before starting, run
+   `docker buildx imagetools inspect <image>:<tag>` for each and confirm the digest matches the file. Never run with a floating tag.
 4. **Set the three folder variables** in the environment file you pass to `install-host.sh`: `MC_VOICE_MODEL_DIR`, `MC_VOICE_VOICES_DIR`,
    `MC_VOICE_STT_MODEL_DIR`.
 5. **Start the overlay:** `docker compose -f deploy/docker-compose.yml -f deploy/voice/compose.voice.yml up -d`. The limits are 768 MB and 3 CPUs for

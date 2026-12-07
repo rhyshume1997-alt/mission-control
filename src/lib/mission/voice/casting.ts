@@ -56,5 +56,18 @@ export const fixedPhrases: Record<Exclude<VoiceEvent, "reply">, Record<Character
   },
 };
 
+/**
+ * Security alerts are announced by Sys in one fixed phrase per severity. Nothing from the incident (title, host, detail) is ever spoken:
+ * the words below are the whole announcement, and the subtitle shows the same words.
+ */
+export const alertSeverities = ["low", "medium", "high", "critical"] as const;
+export type AlertSeverity = (typeof alertSeverities)[number];
+export const alertPhrases: Record<AlertSeverity, string> = {
+  low: "Security notice. Please open Sys when convenient.",
+  medium: "Security alert. Please open Sys.",
+  high: "High severity security alert. Please open Sys now.",
+  critical: "Critical security alert. Please open Sys now.",
+};
+
 /** 3 is spoken first. */
 export const eventPriority: Record<VoiceEvent, number> = { alert: 3, approval_needed: 2, reply: 2, task_failed: 1, task_finished: 1 };

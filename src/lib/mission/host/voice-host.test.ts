@@ -59,15 +59,15 @@ it("voice routes: replies are spoken with an envelope and audio; muted replies g
     const r = await f.call("voice/speak", "POST", { character: "ozo", event: "reply", text: "Good morning. **Three** tasks are done." });
     assert.equal(r.status, 202);
     const { id } = (await r.json()) as any;
-    for (let i = 0; i < 50 && !((await (await f.call("voice/events")).json()) as any).events.length; i++) await new Promise((x) => setTimeout(x, 20));
-    const ev = ((await (await f.call("voice/events?after=0")).json()) as any).events;
+    for (let i = 0; i < 50 && !((await (await f.call("voice/events?device=devicea0001")).json()) as any).events.length; i++) await new Promise((x) => setTimeout(x, 20));
+    const ev = ((await (await f.call("voice/events?after=0&device=devicea0001")).json()) as any).events;
     assert.equal(ev[0].type, "ready");
     assert.equal(ev[0].text, "Good morning. Three tasks are done.");
     assert.ok(ev[0].envelope.length > 4 && ev[0].durationMs > 0);
-    const audio = await f.call(`voice/audio/${id}`);
+    const audio = await f.call(`voice/audio/${id}?device=devicea0001`);
     assert.equal(audio.headers.get("content-type"), "audio/wav");
     assert.equal(Buffer.from(await audio.arrayBuffer()).subarray(0, 4).toString(), "RIFF");
-    assert.equal(((await (await f.call(`voice/events?after=${ev.at(-1).seq}`)).json()) as any).events.length, 0);
+    assert.equal(((await (await f.call(`voice/events?after=${ev.at(-1).seq}&device=devicea0001`)).json()) as any).events.length, 0);
     assert.equal((await f.call("voice/speak", "POST", { character: "ozo", event: "reply", text: "private" }, { "x-mc-surface": "kiosk" })).status, 403);
     const s = (await (await f.call("voice/state")).json()) as any;
     await f.call("voice/settings", "PUT", { ...s.settings, globalMute: true });
@@ -111,5 +111,35 @@ it("voice verifier: only a pending approval or a task in the right final state i
   assert.deepEqual(v("approval_needed", "a1"), { ok: true, character: "qwen" });
   assert.equal(v("approval_needed", "a2").ok, false);
   assert.equal(v("alert", "x").ok, false, "alerts are not wired until Sys's incident store is merged");
+  const wired = createVerifier(db, (ref) => (ref === "inc-1" ? { severity: "high" } : ref === "inc-2" ? { severity: "weird" } : undefined));
+  assert.deepEqual(wired("alert", "inc-1"), { ok: true, character: "sys", severity: "high" });
+  assert.equal(wired("alert", "inc-2").ok, false, "an unknown severity is never announced");
+  assert.equal(wired("alert", "inc-3").ok, false);
   db.close();
+});
+
+it("voice routes: the last device to interact owns audio; other devices get subtitles only and cannot fetch the audio", async () => {
+  const f = await fixture();
+  try {
+    const { id } = (await (await f.call("voice/speak", "POST", { character: "ozo", event: "reply", text: "Hello there." })).json()) as any;
+    const A = "devicea0001", B = "deviceb0002";
+    for (let i = 0; i < 50 && !((await (await f.call(`voice/events?device=${A}`)).json()) as any).events.length; i++) await new Promise((x) => setTimeout(x, 20));
+    // A polled first while nobody held the lease, so A owns audio. B gets the same line as a subtitle without audio.
+    const a = (await (await f.call(`voice/events?after=0&device=${A}`)).json()) as any;
+    const b = (await (await f.call(`voice/events?after=0&device=${B}`)).json()) as any;
+    assert.equal(a.audioOwner, true); assert.ok(a.events[0].audioUrl && a.events[0].envelope);
+    assert.equal(b.audioOwner, false); assert.equal(b.events[0].text, a.events[0].text);
+    assert.equal(b.events[0].audioUrl, undefined); assert.equal(b.events[0].envelope, undefined); assert.equal(b.events[0].audio, false);
+    assert.equal((await f.call(`voice/audio/${id}?device=${B}`)).status, 409);
+    assert.equal((await f.call(`voice/audio/${id}`)).status, 409, "no device id: no audio");
+    assert.equal((await f.call(`voice/audio/${id}?device=${A}`)).status, 200);
+    // B interacts: it takes over at once, and A is now subtitles only.
+    assert.equal((await (await f.call("voice/lease", "POST", { device: B })).json() as any).audioOwner, true);
+    assert.equal((await f.call(`voice/audio/${id}?device=${A}`)).status, 409);
+    assert.equal((await f.call(`voice/audio/${id}?device=${B}`)).status, 200);
+    assert.equal(((await (await f.call(`voice/state?device=${B}`)).json()) as any).audioOwner, true);
+    assert.equal(((await (await f.call(`voice/state?device=${A}`)).json()) as any).audioOwner, false);
+    assert.equal((await f.call("voice/lease", "POST", { device: "x" })).status, 400, "a malformed id is refused");
+    assert.equal((await f.raw("voice/lease", "POST", { cookie: f.cookie, "content-type": "application/json" }, JSON.stringify({ device: B }))).status, 403, "same-origin header required");
+  } finally { f.close(); }
 });

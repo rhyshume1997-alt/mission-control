@@ -1,3 +1,4 @@
+import { TRANSCRIPT_EVENT } from "./use-voice-transcript";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { type CharacterId } from "@/lib/mission/characters/manifest";
@@ -44,14 +45,29 @@ export function VoiceDock() {
     };
     const handle = (e: VoiceEventRecord) => {
       if (e.type === "dropped") return;
-      const caption: Caption = { id: e.id, character: e.character, text: e.text, note: e.reason ? reasons[e.reason] ?? e.reason : undefined };
+      const elsewhere = e.type === "ready" && e.audio === false;
+      const caption: Caption = { id: e.id, character: e.character, text: e.text, note: e.reason ? reasons[e.reason] ?? e.reason : elsewhere ? "Playing on another device" : undefined };
       setCaptions((c) => [...c.slice(-2), caption]);
       setTimeout(() => setCaptions((c) => c.filter((x) => x.id !== e.id)), Math.max(4000, (e.durationMs ?? 0) + 2500));
-      if (e.type === "ready" && audioReady()) playing.current = playing.current.then(() => play(e)).catch(() => {});
+      if (e.type === "ready" && e.audioUrl && audioReady()) playing.current = playing.current.then(() => play(e)).catch(() => {});
     };
     const t = setInterval(poll, 1500);
     void poll();
     return () => { stopped = true; clearInterval(t); };
+  }, [state === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The last device to be used owns playback. A touch or key press here claims it; the others then show subtitles only.
+  useEffect(() => {
+    if (!state || kiosk) return;
+    let last = 0;
+    const claim = () => {
+      if (Date.now() - last < 10_000 || document.visibilityState !== "visible") return;
+      last = Date.now();
+      void voiceApi.claim().catch(() => {});
+    };
+    window.addEventListener("pointerdown", claim, { passive: true });
+    window.addEventListener("keydown", claim, { passive: true });
+    return () => { window.removeEventListener("pointerdown", claim); window.removeEventListener("keydown", claim); };
   }, [state === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setMute = async (globalMute: boolean) => {
@@ -79,8 +95,10 @@ export function VoiceDock() {
     if (!wav || wav.length < 1000) return;
     try {
       const { text } = await voiceApi.transcribe(wav);
-      setHeard(text || "(nothing was heard)");
-      window.dispatchEvent(new CustomEvent("mc-voice-transcript", { detail: { text } }));
+      // A text box on the page (the Ozo message box) may take the transcript as editable text. If one does, it is not shown twice.
+      const taken = !window.dispatchEvent(new CustomEvent(TRANSCRIPT_EVENT, { detail: { text }, cancelable: true }));
+      setHeard(taken ? null : text || "(nothing was heard)");
+      if (taken) setProblem(null);
     } catch (e) {
       const code = e instanceof Error ? e.message : "";
       setProblem(code === "no_engine" ? "No speech engine is running, so push to talk is unavailable." : code === "clip_too_short" ? "Hold the button while you speak." : "That did not transcribe. Try again.");

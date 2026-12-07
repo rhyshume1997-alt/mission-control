@@ -4,6 +4,7 @@ import { VoiceError, type Surface, type VoiceService } from "../voice/service.ts
 import { settingsSchema, type createVoiceStore } from "./voice-store.ts";
 import { castingDefaults } from "../voice/casting.ts";
 import { z } from "zod";
+import { DEVICE_ID, type Lease } from "../voice/lease.ts";
 
 type Context = {
   request: Request; path: string; json: (body: unknown, status?: number) => Response; read: () => Promise<Record<string, unknown>>;
@@ -13,18 +14,20 @@ type Context = {
 const speakBody = z.strictObject({ character: z.string().max(20), event: z.string().max(20), ref: z.string().max(80).optional(), text: z.string().max(4000).optional() });
 
 /** Operator only. Writes already passed the same-origin check in the dispatcher. */
-export function createVoiceRouter(service: VoiceService, store: ReturnType<typeof createVoiceStore>) {
+export function createVoiceRouter(service: VoiceService, store: ReturnType<typeof createVoiceStore>, lease: Lease) {
   return async function handle(ctx: Context): Promise<Response> {
     const { request, json } = ctx;
     if (!ctx.operator()) return json({ error: "not_found" }, 404);
     const route = ctx.path.slice("/api/v1/voice/".length);
     const surface: Surface = request.headers.get("x-mc-surface") === "kiosk" ? "kiosk" : "operator";
     const m = request.method;
+    const query = new URL(request.url).searchParams;
+    const device = DEVICE_ID.test(query.get("device") ?? "") ? query.get("device")! : "";
     try {
       if (route === "state" && m === "GET") {
         return json({
           settings: store.load(), casting: castingDefaults, engine: service.engine(), engineHealthy: await service.health(), queued: service.queued(),
-          cache: service.cacheStats(), limits: service.limits, surface,
+          cache: service.cacheStats(), limits: service.limits, surface, audioOwner: device ? lease.owns(device) : false,
           note: "Voices speak only real events and the operator's own replies. Microphone audio is never stored.",
         });
       }
@@ -37,12 +40,20 @@ export function createVoiceRouter(service: VoiceService, store: ReturnType<typeo
         const b = speakBody.parse(await ctx.read());
         return json(service.speak({ ...b, surface }), 202);
       }
-      if (route.startsWith("events") && m === "GET") {
-        const after = Number(new URL(request.url).searchParams.get("after") ?? 0);
-        return json({ events: service.events(Number.isFinite(after) ? after : 0) });
+      if (route === "lease" && m === "POST") {
+        const b = z.strictObject({ device: z.string().regex(DEVICE_ID) }).parse(await ctx.read());
+        return json({ audioOwner: lease.claim(b.device) });
+      }
+      if (route === "events" && m === "GET") {
+        const after = Number(query.get("after") ?? 0);
+        const owner = device ? lease.touch(device, query.get("visible") !== "0") : false;
+        // A device that does not hold the lease gets the lines as subtitles only: no audio address, no envelope.
+        const events = service.events(Number.isFinite(after) ? after : 0).map((e) => (owner || e.type !== "ready" ? e : { ...e, audioUrl: undefined, envelope: undefined, volume: undefined, audio: false }));
+        return json({ events, audioOwner: owner });
       }
       const audio = /^audio\/(vo-[a-f0-9]{12})$/.exec(route);
       if (audio && m === "GET") {
+        if (!device || !lease.owns(device)) return json({ error: "not_audio_owner" }, 409);
         const out = service.audio(audio[1]!);
         if (!out) return json({ error: "not_found" }, 404);
         return new Response(new Uint8Array(out.wav), { headers: { "content-type": "audio/wav", "cache-control": "no-store" } });

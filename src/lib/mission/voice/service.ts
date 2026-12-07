@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { characterIds, type CharacterId } from "../characters/manifest.ts";
-import { eventPriority, fixedPhrases, voiceEvents, type VoiceEvent, type VoiceSettings } from "./casting.ts";
+import { alertPhrases, eventPriority, fixedPhrases, voiceEvents, type AlertSeverity, type VoiceEvent, type VoiceSettings } from "./casting.ts";
 import { createPhraseCache, type PhraseCache } from "./cache.ts";
 import type { SpeakOutput, VoiceEngine } from "./engine.ts";
 import { createVoiceQueue, type VoiceQueue } from "./queue.ts";
@@ -16,9 +16,9 @@ export type Surface = "operator" | "kiosk";
 export type VoiceEventRecord = {
   seq: number; at: number; type: "ready" | "subtitle_only" | "failed" | "dropped"; id: string; character: CharacterId; event: VoiceEvent; text: string;
   /** Why there is no audio, when there is none. */
-  reason?: string; volume?: number; durationMs?: number; /** base64 of the 50 Hz byte envelope. */ envelope?: string; audioUrl?: string;
+  reason?: string; volume?: number; durationMs?: number; /** base64 of the 50 Hz byte envelope. */ envelope?: string; audioUrl?: string; /** false when this device is not the audio owner: subtitle only. */ audio?: boolean;
 };
-export type Verified = { ok: boolean; character?: CharacterId };
+export type Verified = { ok: boolean; character?: CharacterId; severity?: AlertSeverity };
 export const LIMITS = { maxClipBytes: 1_000_000, minClipMs: 300, maxClipMs: 30_000, maxText: 600, maxQueue: 6, keptUtterances: 12, keptBytes: 12 * 1024 * 1024, keptEvents: 100, synthTimeoutMs: 20_000 } as const;
 
 export type VoiceServiceOptions = {
@@ -109,8 +109,15 @@ export function createVoiceService(o: VoiceServiceOptions) {
         if (!/^[A-Za-z0-9_:.-]{1,80}$/.test(ref)) throw new VoiceError("ref_required", 400);
         const v = o.verify?.(event, ref) ?? { ok: false };
         if (!v.ok) throw new VoiceError("event_not_found", 409);
-        if (v.character) character = v.character;
-        text = fixedPhrases[event][character];
+        if (event === "alert") {
+          // Always Sys, always the fixed phrase for the severity. Anything else in the incident is never spoken.
+          if (!v.severity || !(v.severity in alertPhrases)) throw new VoiceError("event_not_found", 409);
+          character = "sys";
+          text = alertPhrases[v.severity];
+        } else {
+          if (v.character) character = v.character;
+          text = fixedPhrases[event][character];
+        }
         dedupeKey = event + ":" + ref;
         const now = clock();
         for (const [k, at] of recent) if (now - at > 60_000) recent.delete(k);

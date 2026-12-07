@@ -1,5 +1,5 @@
 import { decodeEnvelope, levelAt, speakingBus } from "@/lib/mission/voice/speaking";
-import type { VoiceEventRecord } from "./voice-api";
+import { deviceId, type VoiceEventRecord } from "./voice-api";
 
 /** One audio context for the page. A browser only lets it start after a tap, so `unlock` is called from a button. */
 let ctx: AudioContext | null = null;
@@ -18,7 +18,7 @@ export function stopSpeaking() { current?.stop(); current = null; }
 /** Plays one ready line at its volume and drives the speaking hook from the amplitude envelope. */
 export async function play(e: VoiceEventRecord): Promise<void> {
   if (!ctx || ctx.state !== "running" || !e.audioUrl || e.volume === undefined) return;
-  const r = await fetch(e.audioUrl, { credentials: "same-origin", headers: { "x-mc-request": "1" } });
+  const r = await fetch(`${e.audioUrl}?device=${deviceId()}`, { credentials: "same-origin", headers: { "x-mc-request": "1" } });
   if (!r.ok) return;
   const buffer = await ctx.decodeAudioData(await r.arrayBuffer());
   const source = ctx.createBufferSource();

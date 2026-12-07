@@ -41,6 +41,7 @@ import { createResilience } from "./resilience-router.ts";
 import { createVoiceRouter, type VoiceHandler } from "./voice-router.ts";
 import { createVoiceStore, createVerifier } from "./voice-store.ts";
 import { createVoiceService } from "../voice/service.ts";
+import { createLease } from "../voice/lease.ts";
 import { createHttpEngine, type VoiceEngine } from "../voice/engine.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
@@ -154,7 +155,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         try { engine = createHttpEngine({ ttsUrl: config.voiceTtsUrl, sttUrl: config.voiceSttUrl }); } catch { engine = null; }
       }
       const voiceStore = createVoiceStore(db, config.now ?? Date.now);
-      voice = createVoiceRouter(createVoiceService({ engine, load: voiceStore.load, clock: config.now, verify: createVerifier(db) }), voiceStore);
+      voice = createVoiceRouter(createVoiceService({ engine, load: voiceStore.load, clock: config.now, verify: createVerifier(db) }), voiceStore, createLease({ clock: config.now }));
     }
     release = createRelease(db, config, { clock: config.now });
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.

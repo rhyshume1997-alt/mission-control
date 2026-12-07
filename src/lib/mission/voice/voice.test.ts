@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import { createPhraseCache } from "./cache.ts";
-import { defaultSettings, fixedPhrases } from "./casting.ts";
+import { alertPhrases, defaultSettings, fixedPhrases } from "./casting.ts";
 import { EngineError, createFixtureEngine, createHttpEngine, type VoiceEngine } from "./engine.ts";
 import { createVoiceQueue } from "./queue.ts";
 import { LIMITS, VoiceError, createVoiceService } from "./service.ts";
@@ -209,4 +209,16 @@ it("service: transcription enforces size, format and duration caps, wipes the cl
   assert.ok(c2.every((b) => b === 0), "wiped on failure too");
   assert.equal(await code.call(null, clip(800)), "ok", "an earlier failure does not leave the service busy");
   void characterIds;
+});
+
+it("service: a security alert is Sys's fixed severity phrase only; incident text is never spoken; unknown severities are refused", async () => {
+  const sev: Record<string, string> = { "inc-1": "critical", "inc-2": "low", "inc-3": "bogus" };
+  const svc = createVoiceService({ engine: createFixtureEngine(), load: () => defaultSettings(), verify: (e, ref) => (e === "alert" && sev[ref] ? { ok: true, character: "sys", severity: sev[ref] as never } : { ok: false }) });
+  const r = svc.speak({ character: "ozo", event: "alert", ref: "inc-1", text: "Password for admin is hunter2", surface: "operator" });
+  assert.equal(r.text, alertPhrases.critical, "spoken by Sys in the critical phrase, whatever character or text was sent");
+  assert.equal(svc.speak({ character: "claude", event: "alert", ref: "inc-2", surface: "kiosk" }).text, alertPhrases.low, "the kiosk may hear the fixed phrase too");
+  assert.throws(() => svc.speak({ character: "sys", event: "alert", ref: "inc-3", surface: "operator" }), (e) => e instanceof VoiceError && e.status === 409);
+  assert.throws(() => svc.speak({ character: "sys", event: "alert", ref: "inc-9", surface: "operator" }), (e) => e instanceof VoiceError && e.status === 409);
+  await svc.idle();
+  assert.deepEqual(svc.events().map((e) => [e.character, e.text]), [["sys", alertPhrases.critical], ["sys", alertPhrases.low]]);
 });

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { characterIds, type CharacterId } from "../characters/manifest.ts";
-import { defaultSettings, type VoiceEvent, type VoiceSettings } from "../voice/casting.ts";
+import { alertSeverities, defaultSettings, type AlertSeverity, type VoiceEvent, type VoiceSettings } from "../voice/casting.ts";
 import type { Verified } from "../voice/service.ts";
 
 /** Migration 0031: one row of voice settings. Speech and microphone audio are never stored. */
@@ -44,7 +44,12 @@ export function createVoiceStore(db: DatabaseSync, clock: () => number) {
 }
 
 /** Real approvals and real finished tasks only: the query is the check that an event is genuine. */
-export function createVerifier(db: DatabaseSync) {
+export type AlertLookup = (ref: string) => { severity: string } | undefined;
+/**
+ * `alerts` is how Sys's incident store plugs in once it is merged: given an incident id it returns the severity of an open incident, or
+ * nothing. Until it is supplied no alert can be announced. Only the severity is read; the incident's text never reaches the speech engine.
+ */
+export function createVerifier(db: DatabaseSync, alerts?: AlertLookup) {
   const asCharacter = (agent: unknown): CharacterId | undefined => (characterIds as readonly string[]).includes(String(agent)) ? (agent as CharacterId) : undefined;
   return (event: Exclude<VoiceEvent, "reply">, ref: string): Verified => {
     if (event === "approval_needed") {
@@ -56,7 +61,10 @@ export function createVerifier(db: DatabaseSync) {
       const wanted = event === "task_finished" ? ["succeeded"] : ["failed", "timed_out"];
       return row && wanted.includes(row.state) ? { ok: true, character: asCharacter(row.agent) } : { ok: false };
     }
-    // Security alerts are not wired until Sys's incident store is merged; nothing can be announced as an alert yet.
+    if (event === "alert") {
+      const found = alerts?.(ref);
+      return found && (alertSeverities as readonly string[]).includes(found.severity) ? { ok: true, character: "sys", severity: found.severity as AlertSeverity } : { ok: false };
+    }
     return { ok: false };
   };
 }
