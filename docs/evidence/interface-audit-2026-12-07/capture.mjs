@@ -68,7 +68,9 @@ for (const vp of viewports) {
       const j = raw ? JSON.parse(raw) : { state: {}, version: 3 };
       j.state = { ...(j.state || {}), theme: "light", dataMode: mode };
       localStorage.setItem("mc-prefs", JSON.stringify(j));
-    } catch {}
+    } catch {
+      // Storage unavailable: the page falls back to its defaults.
+    }
   }, dataMode);
   const page = await context.newPage();
   await page.goto(`${BASE}/settings`, { waitUntil: "networkidle" });

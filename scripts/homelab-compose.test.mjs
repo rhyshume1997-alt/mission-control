@@ -34,7 +34,7 @@ test("Uptime Kuma: least privilege and bounded resources", () => {
 });
 
 test("Uptime Kuma: the data volume has a fixed name unless install.sh moves it onto a restored copy", () => {
-  assert.match(body, /volumes:\n  kuma-data:\n    name: \$\{UPTIME_KUMA_DATA_VOLUME:-uptime-kuma_kuma-data\}\n/);
+  assert.match(body, /volumes:\n {2}kuma-data:\n {4}name: \$\{UPTIME_KUMA_DATA_VOLUME:-uptime-kuma_kuma-data\}\n/);
 });
 
 test("Uptime Kuma: renders as Docker Compose sees it", { skip: hasCompose ? false : "docker compose is not installed" }, () => {
