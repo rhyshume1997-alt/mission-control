@@ -62,3 +62,38 @@ it("keeps owner routes behind the session and refuses changes from a preview ses
     await preview.close();
   }
 });
+
+it("a refused (429) request names the worker's cancelled jobs, under an allowance of its own that nothing else uses (RC3 review N1)", async () => {
+  const own = await startTestServer([fakeJob()]);
+  try {
+    const call = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`${own.url}/api/v1/workers/${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const enrolment = await (await call("enrolment", {})).json() as { token: string };
+    const { workerId, secret } = await (await call("enrol", { token: enrolment.token, name: "Desktop" })).json() as { workerId: string; secret: string };
+    const auth = { authorization: `Bearer ${workerId}.${secret}` };
+    const claim = await (await call("claim", { capabilities: ["start_check"], resources: resources(), admissible: [{ executor: "ollama", model: "qwen2.5-coder:14b" }] }, auth)).json() as { job: { leaseId: string; leaseToken: string; taskId: string } };
+    const lease = { leaseId: claim.job.leaseId, leaseToken: claim.job.leaseToken };
+    assert.equal((await call("jobs/start", lease, auth)).status, 200);
+    // FIXTURE load: the heartbeat and general allowances are used up.
+    for (const kind of ["heartbeat", "general"] as const) while (own.store.allow(workerId, kind)) { /* use it up */ }
+    const beat = () => call("heartbeat", { resources: resources(), executors: [], running: [lease] }, auth);
+    let res = await beat();
+    assert.equal(res.status, 429);
+    assert.deepEqual(await res.json(), { error: "rate_limited", cancel: [] }, "nothing cancelled yet");
+
+    own.fq.cancel(claim.job.taskId);
+    res = await beat();
+    assert.equal(res.status, 429);
+    assert.deepEqual(await res.json(), { error: "rate_limited", cancel: [lease.leaseId] }, "the refused heartbeat still carries the cancel");
+    res = await call("jobs/log", { ...lease, seq: 0, lines: ["chatty"] }, auth);
+    assert.equal(res.status, 429);
+    assert.deepEqual((await res.json() as { cancel: string[] }).cancel, [lease.leaseId], "so does a refused log batch");
+
+    // The cancel notices have their own limit, so they cannot be used to flood the host either.
+    while (own.store.allow(workerId, "cancel")) { /* use it up */ }
+    res = await beat();
+    assert.deepEqual(await res.json(), { error: "rate_limited", cancel: [] });
+  } finally {
+    await own.close();
+  }
+});
