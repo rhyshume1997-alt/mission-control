@@ -1,0 +1,15 @@
+# The DNS settings install.sh --apply-seed writes into AdGuard's own config, after you have made the admin account.
+# Review this file before running it. Only the two keys below are accepted; anything else makes install.sh refuse.
+# The test device's address is not here: you give it to install.sh (HOMELAB_ADGUARD_TEST_DEVICE), and it becomes the
+# only client AdGuard answers (plus the container's own loopback, for the self-test).
+#
+# Upstream resolvers, encrypted: DNS over HTTPS (https://) or DNS over TLS (tls://) or QUIC (quic://). Plain addresses
+# are refused here. Quad9 (filters known-malicious domains, checks DNSSEC) first, Cloudflare second.
+upstream_dns:
+  - https://dns.quad9.net/dns-query
+  - tls://one.one.one.one
+# Bootstrap: plain DNS, used ONLY to find the addresses of the two names above. It leaks which resolver you use and
+# nothing else. These are the resolvers' own well-known addresses.
+bootstrap_dns:
+  - 9.9.9.9
+  - 1.1.1.1

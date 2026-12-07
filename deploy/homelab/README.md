@@ -7,7 +7,7 @@ the architecture review of 6 December 2026:
 2. **Jellyfin**: personal media. Prepared and reviewed, not yet installed. [jellyfin/](jellyfin/README.md)
 3. **n8n**: the first real Digital Growth Studio automation. Prepared and tested with stand-in commands, not yet
    installed. [n8n/](n8n/README.md)
-4. **AdGuard Home, isolated test**: one explicitly configured device only (the tablet first). Not prepared yet.
+4. **AdGuard Home, isolated test**: one explicitly configured device only, over Tailscale (DNS published on the Lenovo's Tailscale address alone). Prepared and tested with stand-in commands, not yet installed. [adguard/](adguard/README.md)
 5. **AdGuard for the household**: router DNS or DHCP changes only with separate approval and a tested way back.
 
 Rules every service here follows:
@@ -18,7 +18,7 @@ Rules every service here follows:
 - No Docker socket, no added capabilities, no privileged mode, bounded memory, CPU, processes and logs.
 - Its own named volume for data. Stopping a service keeps its data; nothing here deletes data.
 - Its own application login as well as the tailnet.
-- Tests in `scripts/homelab-compose.test.mjs`, `scripts/homelab-jellyfin.test.mjs` and `scripts/homelab-n8n.test.mjs`
+- Tests in `scripts/homelab-compose.test.mjs`, `scripts/homelab-jellyfin.test.mjs` and `scripts/homelab-n8n.test.mjs` and `scripts/homelab-adguard.test.mjs`
   check these rules on every run.
 
-Tailnet ports for Tailscale Serve: Mission Control 443, Uptime Kuma 3443, Jellyfin 8920, n8n 5443.
+Tailnet ports for Tailscale Serve: Mission Control 443, Uptime Kuma 3443, Jellyfin 8920, n8n 5443, AdGuard Home admin page 4443 (its DNS is on port 53 of the Tailscale address, not Serve).
