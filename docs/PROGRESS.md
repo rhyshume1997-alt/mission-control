@@ -155,3 +155,22 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Ollama unique storage, measured from the manifests: qwen4 36.98 GB (shares nothing); qwen2.5-coder:14b 8.99 GB; 14b-ops reuses the same weights (about 0 extra); qwen3.5 4B 3.32 GB; qwen3.5 2B 1.95 GB. No deletion without the owner's approval.
 - `docs/HOME-CHECKLIST.md` written (284c452): the owner's sign-ins, approvals and device steps in one place.
 - Ozo v1 follow-ups committed on `claude/ozo-v1` (3a92c1a); its tests are running. The Qwen benchmark and the desktop companion are still running.
+
+## 7 Dec 2026, 21:55: Ozo follow-ups, Qwen benchmark, next steps
+
+- Ozo v1 follow-ups on `claude/ozo-v1` (3a92c1a, 6297232):
+  - Read-only relay jobs with no repository run as one step, with no second tool needed.
+  - Ozo-led hops go one at a time, approved with a plain "yes" bound to the proposal's id and digest, at most 3 per owner message.
+  - Viewers are refused.
+  - The hops migration was renumbered to 0036 (0035 is the workforce audit's).
+  - test:mission: 827 of 831 pass; the 4 failures (340, 352, 353, 411) match RC3's known Windows ones.
+  - Browser check of the suggestion card: NOT RUN yet. It is part of the live demo now running.
+- Qwen benchmark (45 prompts, 4,096 context, thinking off):
+
+  | Model | Provider selection | Follow-up routing | Overall | Median latency | Extra GPU memory |
+  |---|---|---|---|---|---|
+  | qwen3.5 4B | 100% | 83% | 78% | 473 ms | about 3.7 GB |
+  | qwen3.5 2B | 75% | 67% | 64% | 317 ms | about 2.5 GB |
+
+  Neither reached 90% on every required category, and part of the shortfall was the test's own schema. A re-run with a tighter schema is in progress. Explicit commands and project names will be parsed without a model.
+- Started: a live demo with real providers (Claude reply, Ozo hop, Codex on "yes") and persistent project conversations (`claude/ozo-projects`).
