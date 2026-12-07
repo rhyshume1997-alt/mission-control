@@ -1,0 +1,77 @@
+<!--
+  Mission Control: minimal Sysmon configuration for Sys. REVIEWED DRAFT, NOT INSTALLED.
+  The owner installs it by hand, with administrator rights, following docs/SYSMON.md. Nothing in Mission Control
+  installs, updates or removes Sysmon.
+
+  What it records (and nothing else):
+    Event 1  Process creation, only for programs run from user-writable folders.
+    Event 3  Network connection, only from programs in user-writable folders.
+    Event 6  Driver load, every driver (they are rare, and an unsigned one matters).
+  Deliberately off: file creation and deletion, registry, DNS queries, named pipes, WMI, process access,
+  image loads, raw disk access, clipboard (no CaptureClipboard element) and file-delete archiving (no ArchiveDirectory).
+
+  Privacy: Sysmon always writes the full command line, user and hashes into event 1 on the desktop's own log. That
+  cannot be switched off per field. Mission Control's collector reads only the Image field of events 1 and 3 and the
+  Signed field of event 6, replaces C:\Users\<name>\ with %USERPROFILE%\, and sends counts plus at most 8 paths.
+  The log stays on the desktop and is readable only by administrators and the Event Log Readers group.
+
+  Schema 4.90 is Sysmon 15. Check the version you download: `sysmon64 -s` prints the schema it expects.
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>true</CheckRevocation>
+  <DnsLookup>false</DnsLookup>
+  <EventFiltering>
+    <RuleGroup name="Process creation from user-writable folders" groupRelation="or">
+      <ProcessCreate onmatch="include">
+        <Image condition="contains">\AppData\</Image>
+        <Image condition="contains">\Downloads\</Image>
+        <Image condition="contains">\Desktop\</Image>
+        <Image condition="contains">\Documents\</Image>
+        <Image condition="begin with">C:\Users\Public\</Image>
+        <Image condition="begin with">C:\Windows\Temp\</Image>
+        <Image condition="begin with">C:\ProgramData\</Image>
+        <Image condition="begin with">C:\PerfLogs\</Image>
+        <Image condition="begin with">C:\$Recycle.Bin\</Image>
+      </ProcessCreate>
+    </RuleGroup>
+    <RuleGroup name="Network connections from user-writable folders" groupRelation="or">
+      <NetworkConnect onmatch="include">
+        <Image condition="contains">\AppData\</Image>
+        <Image condition="contains">\Downloads\</Image>
+        <Image condition="contains">\Desktop\</Image>
+        <Image condition="contains">\Documents\</Image>
+        <Image condition="begin with">C:\Users\Public\</Image>
+        <Image condition="begin with">C:\Windows\Temp\</Image>
+        <Image condition="begin with">C:\ProgramData\</Image>
+        <Image condition="begin with">C:\PerfLogs\</Image>
+        <Image condition="begin with">C:\$Recycle.Bin\</Image>
+      </NetworkConnect>
+    </RuleGroup>
+    <RuleGroup name="Every driver load" groupRelation="or">
+      <DriverLoad onmatch="exclude" />
+    </RuleGroup>
+    <!-- Everything else: an empty include records nothing. -->
+    <RuleGroup name="Off" groupRelation="or">
+      <ProcessTerminate onmatch="include" />
+      <FileCreateTime onmatch="include" />
+      <ImageLoad onmatch="include" />
+      <CreateRemoteThread onmatch="include" />
+      <RawAccessRead onmatch="include" />
+      <ProcessAccess onmatch="include" />
+      <FileCreate onmatch="include" />
+      <RegistryEvent onmatch="include" />
+      <FileCreateStreamHash onmatch="include" />
+      <PipeEvent onmatch="include" />
+      <WmiEvent onmatch="include" />
+      <DnsQuery onmatch="include" />
+      <FileDelete onmatch="include" />
+      <ClipboardChange onmatch="include" />
+      <ProcessTampering onmatch="include" />
+      <FileDeleteDetected onmatch="include" />
+      <FileBlockExecutable onmatch="include" />
+      <FileBlockShredding onmatch="include" />
+      <FileExecutableDetected onmatch="include" />
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>
