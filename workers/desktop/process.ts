@@ -51,10 +51,15 @@ function orphansOf(rootPid: number, spawnedAt: number, then: (pids: number[]) =>
  * Kills the tool and everything it started, also after the tool itself has exited while something it started (holding
  * its output open, for example) still runs: on POSIX the process group outlives its leader; on Windows the survivors are
  * found by their parent ID (see `orphansOf`) when the spawn time is known.
+ *
+ * Once the tool itself has exited, its process ID could in principle be given to an unrelated process, so the group is
+ * signalled only while `outputOpen` says something the tool started still holds its output: a group with a live member
+ * keeps its ID, which is not reused until the group is empty. With the output closed there is nothing left to kill.
  */
-export function killTree(child: ChildProcess, spawnedAt?: number): void {
+export function killTree(child: Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">, spawnedAt?: number, outputOpen = true): void {
   if (child.pid === undefined) return;
   const exited = child.exitCode !== null || child.signalCode !== null;
+  if (exited && !outputOpen) return;
   if (process.platform === "win32") {
     const taskkill = join(systemRoot(), "System32", "taskkill.exe");
     const end = (pid: number) => spawnSync(taskkill, ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
@@ -96,11 +101,13 @@ export function runProcess(options: RunOptions): Promise<RunResult> {
     let stdout = "";
     let stderr = "";
     let killed: RunResult["killed"] = null;
+    // Set once every stream of the tool's output has closed: nothing it started still holds them.
+    let outputClosed = false;
     const partial = { stdout: "", stderr: "" };
     const stop = (why: NonNullable<RunResult["killed"]>) => {
       if (killed) return;
       killed = why;
-      killTree(child, spawnedAt);
+      killTree(child, spawnedAt, !outputClosed);
     };
     const feed = (stream: "stdout" | "stderr", chunk: Buffer) => {
       const text = chunk.toString("utf8");
@@ -128,6 +135,7 @@ export function runProcess(options: RunOptions): Promise<RunResult> {
       reject(error);
     });
     child.on("close", (code) => {
+      outputClosed = true;
       clearTimeout(timer);
       options.signal?.removeEventListener("abort", onAbort);
       for (const stream of ["stdout", "stderr"] as const) if (partial[stream]) options.onLine?.(partial[stream], stream);

@@ -35,6 +35,11 @@ export type ReviewChain = {
  * revision answering the reviewer's findings. `revisions` is the chain's count once the step exists. The approval check
  * for a part of an approved plan rebuilds it the same way and compares it with the step's own input.
  */
+/** The name a later step of a chain is given (before ": <root title>"); `revisions` as the chain records it for that step. */
+export function chainStepTitle(kind: "review" | "revision", revisions: number): string {
+  return kind === "review" ? `Review ${revisions ? `revision ${revisions}` : "work"}` : `Revision ${revisions}`;
+}
+
 export function chainStepInput(kind: "review" | "revision", c: { brief: string; lastAuthorOutput: string; revisions: number; maxRevisions: number; lastVerdict: Verdict | null }): string | null {
   if (kind === "review") return reviewPrompt({ brief: c.brief, work: c.lastAuthorOutput, round: c.revisions + 1 });
   const step = nextStep(c.lastVerdict, c.revisions - 1, c.maxRevisions);
@@ -88,7 +93,7 @@ export function createReviewStore(db: DatabaseSync, clock: () => number = Date.n
           update(chain.id, { state: "awaiting_owner", state_note: "Ready for the owner's review.", last_author_output: work }, { taskId, step: "author_done", detail: `Work ${digest}. Waiting for the owner.` });
           return;
         }
-        const next = spawn(base, { title: `Review ${chain.revisions ? `revision ${chain.revisions}` : "work"}`, input: chainStepInput("review", { brief, lastAuthorOutput: work, revisions: chain.revisions, maxRevisions: chain.maxRevisions, lastVerdict: null })!, route: chain.reviewerRoute, kind: "review" });
+        const next = spawn(base, { title: chainStepTitle("review", chain.revisions), input: chainStepInput("review", { brief, lastAuthorOutput: work, revisions: chain.revisions, maxRevisions: chain.maxRevisions, lastVerdict: null })!, route: chain.reviewerRoute, kind: "review" });
         update(chain.id, { phase: "review", current_task_id: next, last_author_output: work }, { taskId, step: "author_done", detail: `Work ${digest}. Sent to ${chain.reviewerRoute.providerId} for review as ${next}.` });
         return;
       }
@@ -99,7 +104,7 @@ export function createReviewStore(db: DatabaseSync, clock: () => number = Date.n
       if (step.next === "accept") { update(chain.id, { state: "accepted", state_note: step.why, last_verdict: verdictJson }, { taskId, step: "accepted", detail: `${step.why} ${on}` }); return; }
       if (step.next === "owner") { update(chain.id, { state: "awaiting_owner", state_note: step.why, last_verdict: verdictJson }, { taskId, step: "to_owner", detail: `${step.why} ${on}` }); return; }
       const round = chain.revisions + 1;
-      const next = spawn(base, { title: `Revision ${round}`, input: chainStepInput("revision", { brief, lastAuthorOutput: String(raw.last_author_output), revisions: round, maxRevisions: chain.maxRevisions, lastVerdict: verdict })!, route: chain.authorRoute, kind: "revision" });
+      const next = spawn(base, { title: chainStepTitle("revision", round), input: chainStepInput("revision", { brief, lastAuthorOutput: String(raw.last_author_output), revisions: round, maxRevisions: chain.maxRevisions, lastVerdict: verdict })!, route: chain.authorRoute, kind: "revision" });
       update(chain.id, { phase: "author", current_task_id: next, revisions: round, last_verdict: verdictJson }, { taskId, step: "revise", detail: `${step.why} On work ${workDigest(String(raw.last_author_output ?? ""))}. Revision task ${next}.` });
     },
 

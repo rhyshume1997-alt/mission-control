@@ -13,7 +13,7 @@ import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
 import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
-import { NotLaunched, runProcess } from "./process.ts";
+import { killTree, NotLaunched, runProcess } from "./process.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -649,4 +649,22 @@ it("a stop kills what the tool started even after the tool itself has exited (RC
   const r = await run;
   assert.equal(r.killed, "aborted");
   await until("the orphan to be killed", () => !alive(), 20_000);
+});
+
+it("after the tool has exited, its process group is signalled only while something it started still holds its output (RC3 review of 322c8fc)", () => {
+  // FIXTURE child: an exited tool whose process ID is a number no live process here uses. `process.kill` is recorded,
+  // not called, so nothing on this machine is signalled.
+  const exited = { pid: 2_000_000_001, exitCode: 0, signalCode: null, kill: () => true };
+  const calls: number[] = [];
+  const real = process.kill;
+  process.kill = ((pid: number) => { calls.push(pid); return true; }) as typeof process.kill;
+  try {
+    killTree(exited, undefined, false);
+    assert.deepEqual(calls, [], "output closed: the ID may belong to someone else now, so nothing is signalled");
+    killTree(exited, undefined, true);
+    // On Linux the group is signalled; on Windows survivors are found by parent ID instead (needs the spawn time).
+    assert.deepEqual(calls, process.platform === "win32" ? [] : [-2_000_000_001]);
+  } finally {
+    process.kill = real;
+  }
 });

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { writeAudit, type SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
-import { ExecutionRefused, type ExecutionPort, type Executions } from "./workspace-executions.ts";
+import { ExecutionRefused, routeFor, type ExecutionPort, type Executions } from "./workspace-executions.ts";
 import { approvalDigest, planDigest, planLimits, planToolLabel, planTools, proposePlan, readySteps, type PlanProfile, type PlanStep, type PlanTool } from "../workspace/plan.ts";
 
 /**
@@ -84,7 +84,9 @@ export function createPlans(db: DatabaseSync, store: WorkspaceStore, executions:
     const briefs = briefsFor(s);
     if (!targets.agentId || !briefs) return null;
     const project = (s.repo ? targets.repos.find((r) => r.id === s.repo)?.project : null) ?? "general";
-    return { agentId: targets.agentId, project, digest: approvalDigest({ agentId: targets.agentId, project, repo: s.repo, baseBranch: null, profile: s.profile, author: s.author, authorModel: null, reviewer: s.reviewer, reviewerModel: null, briefs }) };
+    // The same models and base branch `start` sends, so the digest binds what the tools will really be given.
+    const route = routeFor(targets, s.author, s.reviewer);
+    return { agentId: targets.agentId, project, digest: approvalDigest({ agentId: targets.agentId, project, repo: s.repo, baseBranch: route.baseBranch, profile: s.profile, author: s.author, authorModel: route.authorModel, reviewer: s.reviewer, reviewerModel: route.reviewerModel, briefs }) };
   };
   const insertProposal = (id: string, owner: string, chatId: string, objective: string, state: "proposed" | "discarded", maxParallel: number, digest: string, notes: string[], steps: PlanStep[], t: number) => {
     db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, null, null, ?, ?)")
