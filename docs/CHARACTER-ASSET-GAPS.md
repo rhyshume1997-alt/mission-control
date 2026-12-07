@@ -7,7 +7,7 @@ section 7) can show characters genuinely walking rather than stills moving acros
 
 | Character | Still (256 × 256, transparent) | Real frame animation | Single key poses |
 |---|---|---|---|
-| Ozo | Yes | Idle, 9 frames | 9 (celebrate, frustrated, handoff, happy, neutral, run, sleep, think, work). "Walk" reuses the run still |
+| Ozo | Yes | Idle, 9 frames. **Isometric, draft 1, provisional (7 December 2026)**: walk south-east and north-east (8 each), sit down and seated typing north-east (4 each), from `docs/art/ozo/`; awaiting the owner's look | 9 (celebrate, frustrated, handoff, happy, neutral, run, sleep, think, work). "Walk" reuses the run still |
 | Claude | Yes | Idle, 9 frames (alternate test, drifts from the approved art) | 9 (celebrate, frustrated, handoff, happy, neutral, sleep, think, walk, work) |
 | ChatGPT | Yes | Idle, 9 frames (alternate test) | None |
 | Gemini | Yes | Idle, 9 frames (alternate test) | None |
@@ -69,3 +69,9 @@ Total: 73 south-east frames and 35 north-east frames (108 frames in 19 strips). 
 (both directions, 16 frames), seated typing (north-east, 6) and sit down (north-east, 4): 26 frames. The manifest will
 need a direction key per state (for example `states.walk.directions.se`) before the north-east sheets can be used; that
 is a small schema change with its own test.
+
+**Update, 7 December 2026:** the direction key exists (`states.<state>.directions.se|ne`, validated, tested), with a
+pipeline that turns a sheet into strips (docs/ASSET-PIPELINE.md). Ozo's first draft sheet covers the minimum set (walk
+both ways, sit down and seated typing north-east) and is in the isometric office and the Character lab, provisional.
+Still missing for Ozo: idle and every other row of the table above, and a still standing on the pack's ground point
+(his current still is about 9 px higher and off-centre, so he shifts slightly when he stops walking).

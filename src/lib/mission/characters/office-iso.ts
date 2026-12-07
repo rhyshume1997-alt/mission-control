@@ -153,9 +153,9 @@ export function isoHeading(a: { x: number; y: number }, b: { x: number; y: numbe
 }
 
 /**
- * How to draw a heading with the artwork that exists. Every character has only one drawn view (front-on, facing the
- * viewer's right), so a heading to the left is that view mirrored horizontally, and a heading away from the viewer
- * still shows the front view. `view` says which drawing would be ideal, so a future back view can slot in.
+ * How to draw a heading: a heading to the left is the right-facing drawing mirrored horizontally. `view` says which
+ * drawing is ideal (front for south, back for north); directional strips in the manifest supply it where they exist
+ * (`resolveIsoVisual` in manifest.ts), and characters with one drawn view show their front.
  */
 export function facingFor(heading: IsoHeading): { flip: boolean; view: "front" | "back" } {
   return { flip: heading === "nw" || heading === "sw", view: heading === "ne" || heading === "nw" ? "back" : "front" };

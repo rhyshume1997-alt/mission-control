@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
-import { characterIds, resolveVisual, stateIds, type CharacterId, type CharacterState, type VisualOptions } from "@/lib/mission/characters/manifest";
+import { characterIds, directionSummary, resolveVisual, stateIds, type CharacterId, type CharacterState, type VisualOptions } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import { CharacterSprite } from "./sprite";
 import { useCharacterManifest, useReducedMotion } from "./use-manifest";
 import { clockSubscribers } from "./clock";
 import { OfficeSimPreview } from "./office-sim-preview";
+import { IsoFramesPreview } from "./iso-frames-preview";
 import { SysPreview } from "./sys-preview";
 
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
@@ -112,6 +113,7 @@ export function CharacterLabPage() {
                 <CharacterSprite manifest={manifest} id={id} state={state} size={size} facing={facing} pace={cast[id].pace * speed} options={options} replay={replay} label={`${c.name}, simulated ${state}`} />
                 <h2 className="mt-2 font-medium">{c.name} <span className="text-xs opacity-70">{c.role}</span></h2>
                 <p className="text-xs opacity-80">{qualityText[visual.quality]}</p>
+                <p className="text-xs opacity-80" data-testid={`lab-iso-${id}`}>{directionSummary(manifest, id, state)}</p>
                 <p className="mt-1 text-xs opacity-70">{c.designStatus}</p>
                 <p className="mt-1 text-xs opacity-70">{cast[id].temperament}</p>
               </article>
@@ -119,6 +121,8 @@ export function CharacterLabPage() {
           })}
         </div>
       )}
+
+      {manifest && <IsoFramesPreview manifest={manifest} reducedMotion={reducedMotion} />}
 
       {manifest && <OfficeSimPreview manifest={manifest} />}
 

@@ -117,3 +117,18 @@ export function facingPiece(pose: IsoPose, id: CharacterStatus["id"]): Character
   if (pose === "talking") return "collab";
   return null;
 }
+
+/**
+ * Sitting down and standing up, for a character with sit-down frames. `changedAt` is when the character last became
+ * seated or stopped being seated (in clock milliseconds; -Infinity for "as the page opened", so nobody is shown sitting
+ * down just because the office was opened). Sitting down plays the frames forwards once; standing up plays them in
+ * reverse, but only while the character stays put: if it sets off walking, the walk shows at once. `sitMs` is the
+ * sit-down strip's total length, or null when there are no such frames (then there is no transition at all).
+ */
+export type SeatPhase = { phase: "sitting-down" | "standing-up"; elapsed: number } | { phase: "seated" | "standing" };
+export function seatPhase(seated: boolean, changedAt: number, now: number, sitMs: number | null, moving: boolean): SeatPhase {
+  const elapsed = now - changedAt;
+  const inTransition = sitMs !== null && elapsed >= 0 && elapsed < sitMs;
+  if (seated) return inTransition ? { phase: "sitting-down", elapsed } : { phase: "seated" };
+  return inTransition && !moving ? { phase: "standing-up", elapsed } : { phase: "standing" };
+}

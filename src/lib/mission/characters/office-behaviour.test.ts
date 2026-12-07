@@ -7,7 +7,7 @@ import { officeState, type CharacterStatus, type OfficeSnapshot, type OfficeTask
 import { positionFor } from "./office-layout.ts";
 import { callHome, createWorld, seeded, step, type World } from "./office-sim.ts";
 import {
-  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, readingStamps, sofaPoses, sysCanCheck,
+  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, readingStamps, seatPhase, sofaPoses, sysCanCheck,
 } from "./office-behaviour.ts";
 
 const NOW = Date.UTC(2026, 11, 7, 12);
@@ -181,4 +181,16 @@ it("a settled character faces what its pose is about, and only resting poses sit
   assert.equal(facingPiece("talking", "gemini"), "collab");
   for (const pose of ["idle", "strolling", "walking", "resting", "sleeping", "absent"] as const) assert.equal(facingPiece(pose, "ozo"), null, pose);
   assert.deepEqual([...sofaPoses].sort(), ["absent", "resting", "sleeping"]);
+});
+
+it("sitting down plays once when a character becomes seated, standing up plays in reverse only while it stays put", () => {
+  // No sit-down frames: no transition at all.
+  assert.deepEqual(seatPhase(true, 1000, 1100, null, false), { phase: "seated" });
+  // Opening the office on someone already seated does not replay sitting down.
+  assert.deepEqual(seatPhase(true, -Infinity, 5000, 550, false), { phase: "seated" });
+  assert.deepEqual(seatPhase(true, 1000, 1200, 550, false), { phase: "sitting-down", elapsed: 200 });
+  assert.deepEqual(seatPhase(true, 1000, 1600, 550, false), { phase: "seated" });
+  assert.deepEqual(seatPhase(false, 1000, 1100, 550, false), { phase: "standing-up", elapsed: 100 });
+  assert.deepEqual(seatPhase(false, 1000, 1100, 550, true), { phase: "standing" }, "walking away cuts straight to the walk");
+  assert.deepEqual(seatPhase(false, 1000, 2000, 550, false), { phase: "standing" });
 });

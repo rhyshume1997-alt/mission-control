@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { Container, Graphics, Sprite, Text, Texture, TextureSource } from "pixi.js";
-import { CHARACTER_BASE, frameAt, resolveVisual, type CharacterId, type CharacterManifest } from "@/lib/mission/characters/manifest";
+import { CHARACTER_BASE, frameAt, resolveIsoVisual, type CharacterId, type CharacterManifest, type CharacterState, type Heading } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
@@ -10,7 +10,7 @@ import {
   type Drawable, type FloorBox, type FloorPoint, type Projection, type Tag,
 } from "@/lib/mission/characters/office-iso";
 import {
-  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, sofaPoses, sysCanCheck,
+  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, seatPhase, sofaPoses, sysCanCheck,
   type DeskScreen, type IsoPose, type ReadingStamps, type ScreenCheck,
 } from "@/lib/mission/characters/office-behaviour";
 import { presenceText } from "./office-profile";
@@ -35,10 +35,11 @@ import "./office-iso.css";
  * racks, shelves, boards, sofa, table, approvals kiosk, plants) is drawn procedurally as simple isometric boxes in the
  * office's existing palette, as a stand-in. Finished art replaces it later; see public/office/README.md.
  *
- * Characters are the existing pictures, drawn as sprites standing on the floor with a soft shadow. Each has only one
- * drawn view (front-on, facing right), so facing left is that picture mirrored horizontally, and walking away from the
- * viewer still shows the front. Sys uses his provisional walk frames while moving; everyone else moves as a still,
- * never with a faked step.
+ * Characters are drawn as sprites standing on the floor with a soft shadow. Where a character has directional strips
+ * (Ozo's provisional draft: walk south-east and north-east, sit down and seated typing north-east), the heading picks
+ * the strip and west-facing headings mirror it (`resolveIsoVisual`). Everyone else has one drawn view (front-on, facing
+ * right), mirrored for left; Sys walks with his own provisional frames; the rest move as a still, never with a faked
+ * step. Ozo sits and types only while a real task of his runs.
  */
 
 type Props = {
@@ -332,7 +333,12 @@ function image(src: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-type Actor = { shadow: Graphics; sprite: Sprite; tag: Container; tagText: Text; tagBg: Graphics; tagValue: string; tagW: number; tagH: number; flip: boolean; last: { x: number; y: number } | null; pose: IsoPose | null };
+type Actor = {
+  shadow: Graphics; sprite: Sprite; tag: Container; tagText: Text; tagBg: Graphics; tagValue: string; tagW: number; tagH: number;
+  flip: boolean; heading: Heading; last: { x: number; y: number } | null; pose: IsoPose | null;
+  /** Whether it is seated at its desk, and when that last changed (clock ms), for sitting down and standing up. */
+  seated: boolean; seatChangedAt: number;
+};
 const ANCHOR_Y = 0.953;
 const seatedPoses = new Set<IsoPose>(["seated", "seated-typing"]);
 /** Seated: the share of the picture kept (head to hips), and the chair's seat height in tiles. */
@@ -512,7 +518,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         shadows.addChild(shadow);
         scene.addChild(sprite);
         labels.addChild(tag);
-        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", tagW: 0, tagH: 0, flip: false, last: null, pose: null };
+        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", tagW: 0, tagH: 0, flip: false, heading: "se", last: null, pose: null, seated: false, seatChangedAt: -Infinity };
         actors.set(id, actor);
         return actor;
       };
@@ -547,7 +553,6 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           const pose = isoPose(agent, status, { typingFrames: typing[agent.id] ?? false, checking: agent.id === "sys" && sysChecking });
           screenModes[agent.id] = deskScreen(status, agent.id === "sys" && sysChecking);
           const v = visualFor(agent, status);
-          const visual = resolveVisual(manifest, agent.id, v.state, { reducedMotion, preferStrip: true });
           // Settled on a sofa seat (resting, asleep or not connected): drawn sitting on the cushions, not standing in
           // the sofa. Everyone else is drawn exactly where the simulation has them.
           const onSofa = atHome(agent) && sofaPoses.has(pose) ? sofaSeat(roomToFloor(agent), lounge.box) : null;
@@ -561,16 +566,37 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             const piece = target ? built.find((p) => p.id === target) : undefined;
             if (piece) heading = headingToBox(f, piece.box);
           }
-          if (heading) actor.flip = facingFor(heading).flip;
+          if (heading) { actor.flip = facingFor(heading).flip; actor.heading = heading; }
           actor.last = { x: agent.x, y: agent.y };
           const c = manifest.characters[agent.id]!;
-          // Seated (no sitting frames exist yet): the picture's legs are hidden and its hips rest on the seat.
-          const seated = seatedPoses.has(pose) || !!onSofa;
+          // What to draw: the state's frames for this heading where they exist (`resolveIsoVisual`: a directional strip,
+          // mirrored for west-facing headings), otherwise the still or nearest key pose, as in the flat office.
+          // At the desk: sitting down plays once as the character sits, then the typing frames while (and only while) a
+          // real task runs; standing up plays sitting down in reverse.
+          const opts = { reducedMotion, preferStrip: true };
+          const atDesk = seatedPoses.has(pose);
+          if (atDesk !== actor.seated) { actor.seated = atDesk; actor.seatChangedAt = now; }
+          const sit = resolveIsoVisual(manifest, agent.id, "sit", actor.heading, opts);
+          const sitStrip = sit.visual.kind === "strip" ? sit.visual.animation : null;
+          const sitMs = sitStrip ? sitStrip.durationMs.reduce((n, d) => n + d, 0) : null;
+          const phase = seatPhase(atDesk, actor.seatChangedAt, now, sitMs, pose === "walking" || pose === "strolling");
+          const state: CharacterState = atDesk ? (pose === "seated-typing" ? "type" : v.state) : v.state;
+          const chosen = resolveIsoVisual(manifest, agent.id, state, actor.heading, opts);
+          if (sitStrip && (phase.phase === "sitting-down" || phase.phase === "standing-up")) { chosen.visual = sit.visual; chosen.flip = sit.flip; }
+          const visual = chosen.visual;
+          actor.flip = chosen.flip;
+          // Seated with real frames: the frames show him seated, feet on the floor, so he is drawn whole at floor level
+          // with the chair under him. Seated without frames: the still's legs are hidden and its hips rest on the seat.
+          const realSeatFrames = visual.kind === "strip" && (atDesk || phase.phase === "standing-up") && (visual.animation === sitStrip || chosen.direction !== null);
+          const seated = (atDesk && !realSeatFrames) || !!onSofa;
           const crop = seated ? SEATED_CROP : 1;
           let t: Texture | null;
           if (visual.kind === "strip") {
             const anim = visual.animation;
-            t = texture(anim.sheet, frameAt(anim, now / Math.max(0.25, cast[agent.id].pace)), anim.frames, crop);
+            const f = phase.phase === "sitting-down" && anim === sitStrip ? frameAt(anim, phase.elapsed)
+              : phase.phase === "standing-up" && anim === sitStrip ? anim.frames - 1 - frameAt(anim, phase.elapsed)
+              : frameAt(anim, now / Math.max(0.25, cast[agent.id].pace));
+            t = texture(anim.sheet, f, anim.frames, crop);
           } else t = texture(visual.src, 0, 1, crop);
           const sprite = actor.sprite;
           if (t && sprite.texture !== t) { sprite.texture = t; dirty = true; }

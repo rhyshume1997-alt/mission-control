@@ -15,6 +15,7 @@ const scenarios = {
   disconnected: "Everyone disconnected (asleep, nobody moves)",
   approval: "Claude waiting for a simulated approval, the rest available",
   mixed: "Mixed: Claude on a simulated task, ChatGPT awaiting approval, Grok not connected, simulated readings for Sys",
+  ozoTask: "Ozo on a simulated task (his provisional frames), the rest available",
 } as const;
 type Scenario = keyof typeof scenarios;
 
@@ -26,6 +27,7 @@ function simulated(scenario: Scenario): CharacterStatus[] {
   return characterIds.map((id) => {
     const s = base(id);
     if (scenario === "disconnected") return { ...s, presence: "disconnected", state: "sleep", reason: "Simulated: disconnected.", place: "rest" };
+    if (scenario === "ozoTask" && id === "ozo") return { ...s, presence: "live", state: "type", reason: "Simulated task.", taskId: "simulated" };
     if ((scenario === "oneLive" || scenario === "mixed") && id === "claude") return { ...s, presence: "live", state: "type", reason: "Simulated task.", taskId: "simulated" };
     if ((scenario === "approval" && id === "claude") || (scenario === "mixed" && id === "chatgpt")) return { ...s, presence: "live", state: "wait", reason: "Simulated: waiting for approval.", place: "approvals", taskId: "simulated" };
     if (scenario === "mixed" && id === "grok") return { ...s, presence: "not_connected", reason: "Simulated: not connected.", place: "rest" };

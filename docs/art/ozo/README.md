@@ -39,3 +39,20 @@ Known limits, for the owner to judge:
 - There is no south-east sit or typing view, so if Ozo ever sat facing the viewer the office would use the north-east
   frames. At his console he faces north-west (the north-east frames mirrored), which is the drawn view.
 - No idle, turn or stand-up frames: standing up plays the sit-down frames in reverse.
+
+## Evidence (fixture data only, provisional frames)
+
+Captured 7 December 2026 with headless Chrome 158.0.8127.108 through Playwright against the dev server (`vite dev`
+with `VITE_AUTH_ENABLED=false` and an empty temporary data directory), in the Character lab. **Simulated situations
+only, no real records.**
+
+- `docs/evidence/ozo-frames-draft-1-check.png`: the pipeline's check sheet (half size): every frame, then mirrored on
+  the office floor colour, ground line in red.
+- `docs/evidence/ozo-frames-draft-1-preview.png`: animated PNG (half size) playing each strip as drawn, then mirrored.
+- `docs/evidence/ozo-lab-iso-frames-2026-12-07.png`: the lab's "Isometric frames" panel, all four views.
+- `docs/evidence/office-iso-ozo-typing-1920-2026-12-07.png` and `office-iso-ozo-typing-closeup-2026-12-07.png`: the
+  isometric office at 1920 × 1080, lab situation "Ozo on a simulated task": Ozo seated at his console, typing frames
+  mirrored to face it (north-west), name tag "Working".
+- `docs/evidence/office-iso-ozo-walking-sw-2026-12-07.png` and `office-iso-ozo-walking-nw-2026-12-07.png`: Ozo on an
+  idle stroll ("everyone available", 8× time), mid-step, walking south-west (south-east frames mirrored) and
+  north-west (north-east frames mirrored).
