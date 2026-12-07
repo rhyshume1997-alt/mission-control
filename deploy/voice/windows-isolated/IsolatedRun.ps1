@@ -62,6 +62,14 @@ public static class MCIso {
     string s; ConvertSidToStringSid(sid, out s); return s;
   }
 
+  [DllImport("userenv.dll", CharSet = CharSet.Unicode)] static extern int DeleteAppContainerProfile(string name);
+  public static int DeleteProfile(string name) { return DeleteAppContainerProfile(name); }
+  public static string SidOf(string name) {
+    IntPtr sid; int hr = DeriveAppContainerSidFromAppContainerName(name, out sid);
+    if (hr != 0) return null;
+    string s; ConvertSidToStringSid(sid, out s); return s;
+  }
+
   public class Handle { public IntPtr Proc, Job; public int Pid; }
 
   // handle-list attribute 0x20002, security capabilities 0x20009
@@ -200,4 +208,15 @@ function Invoke-Isolated {
     }
   } finally { [MCIso]::Close($h) }
   return $result
+}
+
+function Invoke-IsolatedCleanup {
+  # Removes this profile's grants from the folder and everything under it, then deletes the AppContainer profile. Needs no administrator rights.
+  param([Parameter(Mandatory)][string]$Root, [string]$Name = 'mc-voice-iso')
+  $Root = (Resolve-Path -LiteralPath $Root).Path.TrimEnd('')
+  $sid = [MCIso]::SidOf($Name)
+  $removed = $false
+  if ($sid) { & icacls $Root /remove ('*{0}' -f $sid) /T /C | Out-Null; $removed = $true }
+  $hr = [MCIso]::DeleteProfile($Name)
+  return [pscustomobject]@{ Profile = $Name; Sid = $sid; GrantsRemovedFrom = $(if ($removed) { $Root } else { $null }); DeleteProfileResult = ('0x{0:X8}' -f $hr) }
 }

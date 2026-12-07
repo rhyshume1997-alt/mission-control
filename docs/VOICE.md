@@ -111,6 +111,12 @@ Signature version 1.463.646.0, updated 7 December 2026 00:04. **Caveat:** Micros
   to deceive listeners about who is speaking, or to clone a voice without the speaker's consent. Tell listeners when speech is synthetic where that matters to them." We use catalogue voices as published, clone nothing, and the UI says
   the voices are synthetic. Not legal advice. If the owner wants a voice dropped for lack of per-voice text, say which and it is one line.
 
+**Launcher hardening after the lead's argument review (three fixes, plus cleanup).** The folder is fixed in `run-ptts.ps1` (there is no `-Root` parameter, so `icacls` can only ever touch that folder). `-Text` must start with a letter or digit
+(`^[\p{L}\p{N}][\p{L}\p{N} .,!?'-]{0,299}$`) and is passed after `--` (the CLI is `clap`-based, `ptts/src/bin/ptts/main.rs`), so it can never be read as a flag. `run-ptts.ps1` reads `IsolatedRun.ps1` and `manifest.psd1` once as bytes, checks them against SHA-256
+values embedded in it, and runs them from those same bytes (tested: an appended comment in either file is refused). New `-Mode cleanup` removes the AppContainer profile's grants on the folder (`icacls /remove /T`) and deletes the profile (`DeleteAppContainerProfile`);
+tested only against a scratch folder and a separate test profile (6 of 6 isolation tests pass, including cleanup), not run against the real folder. Script hashes after the fix: `run-ptts.ps1` 6cfef6a1f2d39cd7e843847b4d7426f39035d9b30e617a075c27440635208dfd,
+`IsolatedRun.ps1` d74aa93d1ea72b5b63d310dbda26963919e962d86320d4ffe3f8cabf679a23fe, `manifest.psd1` 65cbe57d3926decaf2464079872419540525f3d4ce807f7b722a7bcc6af2db06 (`.gitattributes` pins LF so a checkout hashes the same).
+
 **Source build: not practical now.** No Rust toolchain is installed here (`cargo` and `rustc` absent), and a Windows build needs rustup plus the MSVC build tools (several GB) and a fresh dependency download. The release binary is built by the project's own
 CI from a signed commit, so the isolated run uses it. A source build from tag `v0.8.1` remains a later option for the Lenovo.
 
