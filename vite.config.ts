@@ -38,6 +38,17 @@ export default defineConfig(({ command, isPreview }) => ({
             // manifest + head-tag middleware). Nitro v3 defaults serverDir to
             // false, so removing this silently unwires /?install=1 on deploys.
             serverDir: "./server",
+            // Nitro always treats the repository's top-level assets/ folder as server assets and bundles it. That
+            // folder holds stored reference material (the animation pack, unchanged, about 60 MB), never served by
+            // the app, so it is taken out of the build here.
+            modules: [{
+              name: "no-root-assets",
+              setup(n: { options: { rootDir: string; serverAssets: { dir: string }[] } }) {
+                const norm = (d: string) => d.split("\\").join("/").replace(/\/+$/, "");
+                const rootAssets = `${norm(n.options.rootDir)}/assets`;
+                n.options.serverAssets = n.options.serverAssets.filter((a) => norm(a.dir) !== rootAssets);
+              },
+            }],
           }),
         ]
       : []),
