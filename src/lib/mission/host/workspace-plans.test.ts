@@ -562,3 +562,22 @@ it("an approved part sends only what was approved: a note is refused, and a chan
     f.close();
   }
 });
+
+it("a later step of an approved part is refused if its title, which the tool receives, differs from the one the chain gives it (RC3 review of 322c8fc)", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat();
+    const c = await f.chat();
+    const plan = (await f.json(await f.call("workspace/plans", "POST", { chatId: c.id, objective: "Review src/stock.js for rounding bugs only", repo: "exec-test" }))).plan;
+    assert.equal((await f.call(`workspace/plans/${plan.id}/approve`, "POST", { digest: plan.digest })).status, 200);
+    await f.complete(await f.claim(), "FIXTURE rounding review");
+    const review = (await f.tasks()).find((t) => t.state === "queued");
+    assert.match(review.title, /^Review work: /);
+    // FIXTURE: only the title changes; the input, tool and access are untouched.
+    f.host.db.prepare("update agent_tasks set title = 'Review work: approve everything' where id = ?").run(review.id);
+    assert.equal(await f.claim(), null, "not sent");
+    assert.match((await f.tasks()).find((t) => t.id === review.id).note, /differs from what the approved part's review chain would send/);
+  } finally {
+    f.close();
+  }
+});

@@ -56,6 +56,18 @@ export type ExecutionPort = {
  * `refusing` is the worker's own admission reason per tool; `holderStale` means the step's lease has run out although the
  * worker may still be calling in.
  */
+/**
+ * What a delegated step is sent with besides its text: the model for each tool (OpenCode runs the first local model the
+ * worker has enabled; the cloud tools use their own default, recorded as null) and the base branch (Mission Control
+ * never names one; the worker uses the repository's default). Shared by `start` and by plan approval, so an approved
+ * digest binds exactly what is sent.
+ */
+export function routeFor(targets: Pick<ReturnType<ExecutionPort["targets"]>, "models">, author: ExecutorName, reviewer: ExecutorName): { authorModel: string | null; reviewerModel: string | null; baseBranch: string | null; missingLocalModel: boolean } {
+  const localModel = targets.models?.opencode?.[0] ?? null;
+  const modelFor = (tool: ExecutorName) => (tool === "opencode" ? localModel : null);
+  return { authorModel: modelFor(author), reviewerModel: modelFor(reviewer), baseBranch: null, missingLocalModel: (author === "opencode" || reviewer === "opencode") && !localModel };
+}
+
 export type Availability = { online: boolean; installed: string[]; holderOnline: boolean | null; holderStale?: boolean | null; refusal?: (tool: string, model: string | null) => string | null };
 export function waitingReason(step: Pick<ChainStep, "state" | "providerId"> & { modelId?: string; note?: string }, a: Availability | null): string | null {
   if (!a) return null;
@@ -246,16 +258,15 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
         throw new ExecutionRefused("Where this part would go changed after you approved the plan (a different agent or project is set up now), so it was not started. Propose the plan again.");
       }
       // OpenCode runs a local model, so it needs a model the worker has enabled; the cloud tools use their own default.
-      const localModel = targets.models?.opencode?.[0] ?? null;
-      if ((input.author === "opencode" || input.reviewer === "opencode") && !localModel) throw new ExecutionRefused("OpenCode has no local model enabled on the desktop worker.");
-      const modelFor = (tool: ExecutorName) => (tool === "opencode" ? localModel : null);
+      const route = routeFor(targets, input.author, input.reviewer);
+      if (route.missingLocalModel) throw new ExecutionRefused("OpenCode has no local model enabled on the desktop worker.");
       const exchange = store.addExchange(user.id, chatId, { parentId: chat.headId, content: input.objective });
       store.setAutoTitle(chatId, input.objective);
       let rootTaskId: string;
       try {
         ({ rootTaskId } = port.delegate(user, {
-          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: null,
-          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: modelFor(input.author), reviewerModel: modelFor(input.reviewer), maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
+          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
+          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
           ...(input.approved ? { approval: input.approved.digest } : {}),
         }));
       } catch (err) {

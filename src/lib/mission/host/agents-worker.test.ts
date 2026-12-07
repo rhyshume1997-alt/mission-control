@@ -473,3 +473,38 @@ it("repeated refusals before launch cannot drain a budget (RC3 review N2)", asyn
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+it("a result that cannot be recorded fails the task instead of leaving it running with its lease completed (RC3 review of 322c8fc)", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "agents-worker-"));
+  const clock = { t: T0 };
+  const host = boot(dataDir, clock);
+  try {
+    const c = await client(host);
+    await c.call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await c.call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await c.call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const { token } = await c.json(await c.call("workers/enrolment", "POST", {}));
+    const enrolled = await c.json(await c.raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
+    const w = c.worker(`Bearer ${enrolled.workerId}.${enrolled.secret}`);
+    const created = await c.json(await c.call("agents/tasks", "POST", {
+      agentId: "builder", title: "Contact section", input: "Add a contact section.", budgetId: "agent-builder", budget: { tokens: 2000 },
+      route: { providerId: "worker-claude_code", modelId: "default" }, params: { project: "rdh-site", repo: "rdh-site" },
+      review: { reviewer: { providerId: "worker-codex", modelId: "default" } },
+    }));
+    const job = (await c.json(await w("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
+    assert.equal(job.taskId, created.id);
+    // FIXTURE: the agent is paused while the author works, so the review step cannot be created when the result arrives.
+    host.db.prepare("update agents set status = 'paused' where id = 'builder'").run();
+    const done = await w("jobs/complete", { leaseId: job.leaseId, leaseToken: job.leaseToken, output: "FIXTURE work", usage: { inputTokens: null, outputTokens: null, source: "subscription" }, artefacts: [] });
+    assert.equal(done.status, 200);
+    const t = await c.task(created.id);
+    assert.equal(t.state, "failed", "not left running with no lease");
+    assert.match(t.note, /could not be recorded \(agent_not_active\)/);
+    const lease = host.db.prepare("select state from worker_leases where task_id = ?").get(created.id) as { state: string };
+    assert.equal(lease.state, "completed");
+    assert.equal((await c.json(await c.call("agents/state"))).runs.filter((r: any) => r.taskId === created.id).length, 0, "no half-recorded run");
+  } finally {
+    host.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
