@@ -392,7 +392,7 @@ it("the parallel setting never lets a budget be over-committed: the second step 
   assert.match(store.task(b.id)?.note ?? "", /Budget exhausted or not approved: tokens/);
 });
 
-it("migrations 0025 and 0026 only add tables: a database from before them keeps every row and every agent stays one step at a time", async () => {
+it("migrations 0025 to 0027 only add tables and an index: a database from before them keeps every row and every agent stays one step at a time", async () => {
   const { MIGRATIONS } = await import("./db.ts");
   const db = new DatabaseSync(":memory:");
   db.exec("pragma foreign_keys = ON");
@@ -407,10 +407,90 @@ it("migrations 0025 and 0026 only add tables: a database from before them keeps 
   const t = before.createTask(owner, spec());
   const tables = () => db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((r) => String(r.name));
   const was = tables();
-  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql"]);
+  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql"]);
   assert.deepEqual(tables().filter((n) => !was.includes(n)).sort(), ["agent_parallel", "ws_plan_steps", "ws_plans"]);
   const after = createAgentsStore(db, () => 1_000_000);
   assert.equal(after.task(t.id)?.state, "queued", "existing tasks are untouched");
   assert.equal(after.budgets().find((b) => b.id === "main")?.limit, 5000);
   assert.equal(after.workerSteps("bd-one"), 1, "no agent gains parallel steps from the upgrade");
+});
+
+const fixtureRun = (tokens: number) => ({ providerId: "worker-codex", modelId: "default", locality: "fixture" as const, tokens, apiUsdMicro: null, electricityUsdMicro: null, hardwareUsdMicro: null, energyWhMilli: null, localSeconds: null, costBasis: "FIXTURE", output: "FIXTURE" });
+
+it("a second step at once needs room for both reservations with a margin; without it the step waits, queued, and starts once the first settles", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 1000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  const a = store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 400 } }));
+  time.now += 1;
+  const b = store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 400 } }));
+  assert.ok("task" in store.claim(allow));
+  // 400 + 400 fits the 1,000 limit, but not with the 50% margin (1,200): subscription tools cannot be stopped mid-run.
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" });
+  assert.equal(store.task(b.id)?.state, "queued", "deferred, not blocked");
+  assert.match(store.task(b.id)?.note ?? "", /^Waiting: another step holds tokens on this budget/);
+  time.now += 1;
+  store.complete(a.id, fixtureRun(300));
+  assert.ok("task" in store.claim(allow), "alone, it fits");
+  assert.equal(store.task(b.id)?.state, "running");
+
+  // Two smaller steps fit together with the margin.
+  const { store: s2, time: t2 } = fresh();
+  open(s2);
+  s2.setBudget(owner, "main", "tokens", 1000);
+  s2.setWorkerSteps(owner, "bd-one", 2);
+  s2.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 300 } }));
+  t2.now += 1;
+  s2.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 300 } }));
+  assert.ok("task" in s2.claim(allow));
+  assert.ok("task" in s2.claim(allow), "300 + 300 with the margin is 900, inside the limit");
+});
+
+it("after a step overruns its reservation, nothing new starts on that budget until the steps running then have settled", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  store.setWorkerSteps(owner, "bd-one", 2);
+  const worker = { providerId: "worker-codex", modelId: "default" };
+  const mk = () => { time.now += 1; return store.createTask(owner, spec({ route: worker, params: { project: "general" }, budget: { tokens: 1000 } })); };
+  const a = mk();
+  const b = mk();
+  const c = mk();
+  assert.ok("task" in store.claim(allow));
+  assert.ok("task" in store.claim(allow));
+  time.now += 1;
+  store.complete(a.id, fixtureRun(5000)); // FIXTURE overrun: 5,000 used against 1,000 reserved
+  assert.ok(store.events(a.id).some((e) => e.kind === "budget_overrun"));
+  assert.deepEqual(store.claim(allow), { refused: "nothing_runnable" }, "held while the other step is still running");
+  assert.equal(store.task(c.id)?.state, "queued");
+  assert.match(store.task(c.id)?.note ?? "", /used more than it reserved/);
+  time.now += 1;
+  store.complete(b.id, fixtureRun(800));
+  assert.ok("task" in store.claim(allow), "once everything running at the overrun has settled, admissions resume");
+  assert.equal(store.task(c.id)?.state, "running");
+});
+
+it("the global stop ends agent plans in its own transaction: running plans are cancelled, waiting parts skipped, proposals discarded", () => {
+  const { store, db, time } = fresh();
+  db.exec("insert into users (id, email, password_hash, role, created_at) values ('u1', 'owner@example.test', 'x', 'operator', 1)");
+  db.exec("insert into ws_chats (id, owner, title, created_at, updated_at) values ('c1', 'u1', 'FIXTURE', 1, 1)");
+  const plan = (id: string, state: string) => {
+    db.prepare("insert into ws_plans (id, owner, chat_id, objective, state, max_parallel, digest, notes, approved_by, approved_at, created_at, updated_at) values (?, 'u1', 'c1', 'FIXTURE', ?, 1, '0123456789abcdef', '[]', null, null, 1, 1)").run(id, state);
+    for (const [idx, s] of [[0, state === "running" ? "running" : "waiting"], [1, "waiting"]] as const) db.prepare("insert into ws_plan_steps (plan_id, idx, objective, author, reviewer, profile, repo, after, reasons, state, execution_id, outcome) values (?, ?, 'FIXTURE', 'codex', 'claude_code', 'read_only', null, '[]', '[]', ?, null, '')").run(id, idx, s);
+  };
+  plan("p-run", "running");
+  plan("p-new", "proposed");
+  plan("p-old", "finished");
+  time.now += 1;
+  store.setStop(owner, true, "FIXTURE drill");
+  const state = (id: string) => String(db.prepare("select state from ws_plans where id = ?").get(id)?.state);
+  const steps = (id: string) => db.prepare("select state, outcome from ws_plan_steps where plan_id = ? order by idx").all(id).map((r) => `${r.state}/${r.outcome}`);
+  assert.equal(state("p-run"), "cancelled");
+  assert.deepEqual(steps("p-run"), ["stopped/global_stop", "skipped/global_stop"]);
+  assert.equal(state("p-new"), "discarded", "a plan approved after the stop would be one the owner saw before it");
+  assert.equal(state("p-old"), "finished", "finished plans are left alone");
+  store.setStop(owner, false, "FIXTURE release");
+  assert.equal(state("p-run"), "cancelled", "a release restarts nothing");
 });

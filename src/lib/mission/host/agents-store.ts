@@ -8,7 +8,7 @@ import { canTransition, dependencyViolations, retryDecision, type TaskState } fr
 import { modeIds, type ModeId } from "../agents/modes.ts";
 import { providerSchema } from "../agents/providers.ts";
 
-export const agentLimits = { agents: 64, queuedTasks: 500, tasks: 5000, events: 20_000, runs: 5000, outputChars: 20_000, titleChars: 120, inputChars: 40_000, runningTotal: 2, runningPerAgent: 1, approvalTtlMs: 15 * 60_000, leaseMs: 60_000 };
+export const agentLimits = { agents: 64, queuedTasks: 500, tasks: 5000, events: 20_000, runs: 5000, outputChars: 20_000, titleChars: 120, inputChars: 40_000, runningTotal: 2, runningPerAgent: 1, approvalTtlMs: 15 * 60_000, leaseMs: 60_000, parallelTokenMargin: 0.5 };
 export const gateNames = ["register", "schedule", "execute"] as const;
 export type AgentGates = Record<(typeof gateNames)[number], boolean>;
 export const dimensions = ["tokens", "api_usd_micro", "runtime_seconds"] as const;
@@ -69,9 +69,12 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Persistence and transactional rules for agents, the task queue, budgets, approvals, stop, recovery and audit. */
 export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.now) {
   let depth = 0;
-  /** Re-entrant: a nested call joins the outer transaction, so a caller can make several store changes atomic. */
+  /**
+   * Re-entrant: a nested call joins the outer transaction, so a caller can make several store changes atomic. A
+   * transaction another module opened on this connection is joined too (plan dispatch creates a chain inside its own).
+   */
   function tx<T>(body: () => T): T {
-    if (depth > 0) return body();
+    if (depth > 0 || db.isTransaction) return body();
     db.exec("begin immediate");
     depth += 1;
     try {
@@ -161,6 +164,43 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     } else event(t.id, "retries_exhausted", decision.reason);
   }
 
+  /**
+   * The global stop ends every agent plan in the same transaction that cancels the tasks, so no part of a plan approved
+   * before the stop can start after a release, whether or not the plan scheduler ran in between. A plan still waiting
+   * for approval is discarded as well, so nothing from before the stop can be approved after it. The plan tables belong
+   * to the workspace (migration 0026); a host without them has no plans to end.
+   */
+  function endPlans(): void {
+    if (!db.prepare("select 1 from sqlite_master where type='table' and name='ws_plans'").get()) return;
+    const now = clock();
+    const open = "select id from ws_plans where state in ('running','proposed')";
+    db.prepare(`update ws_plan_steps set state='skipped', outcome='global_stop' where state='waiting' and plan_id in (${open})`).run();
+    db.prepare(`update ws_plan_steps set state='stopped', outcome='global_stop' where state='running' and plan_id in (${open})`).run();
+    db.prepare("update ws_plans set state = case state when 'running' then 'cancelled' else 'discarded' end, updated_at=? where state in ('running','proposed')").run(now);
+  }
+
+  /**
+   * Subscription tools cannot be capped while they run: a step's tokens are reserved before it starts and settled from
+   * its own report afterwards, so one step can overrun its reservation. Two things keep parallel steps conservative:
+   * a step joining another that already holds tokens on the same budget is admitted only if what is left covers both
+   * reservations with a margin, and after an overrun nothing new is admitted on that budget until every step that was
+   * running at the time has settled. Both defer the step (it stays queued); neither blocks it.
+   */
+  function parallelTokenRoom(budgetId: string, amount: number): string | null {
+    const row = db.prepare("select limit_amount, reserved, spent from agent_budgets where id=? and dimension='tokens'").get(budgetId);
+    if (!row) return null;
+    const held = db.prepare("select r.amount, r.task_id from agent_reservations r join agent_tasks t on t.id=r.task_id where r.state='held' and r.budget_id=? and r.dimension='tokens' and t.state='running'").all(budgetId);
+    if (!held.length) return null;
+    // A step the plain reservation cannot fit is left to the hard limit below, which blocks it as before.
+    if (Number(row.reserved) + Number(row.spent) + amount > Number(row.limit_amount)) return null;
+    const since = Number(db.prepare("select min(t.started_at) as s from agent_reservations r join agent_tasks t on t.id=r.task_id where r.state='held' and r.budget_id=? and t.state='running'").get(budgetId)?.s ?? 0);
+    const overrun = db.prepare("select 1 from agent_events e join agent_tasks t on t.id=e.task_id where e.kind='budget_overrun' and t.budget_id=? and e.at>=?").get(budgetId, since);
+    if (overrun) return "a step on this budget used more than it reserved; nothing more starts on it until the steps running then have settled";
+    const need = Math.ceil((Number(row.reserved) + amount) * (1 + agentLimits.parallelTokenMargin));
+    if (Number(row.spent) + need > Number(row.limit_amount)) return `another step holds tokens on this budget, and what is left does not cover both reservations with a ${Math.round(agentLimits.parallelTokenMargin * 100)}% margin`;
+    return null;
+  }
+
   /** The owner's setting for how many delegated desktop-worker steps one agent may run at once. No row means one. */
   const workerSteps = (agentId: string) => {
     const n = Number(db.prepare("select worker_steps from agent_parallel where agent_id=?").get(agentId)?.worker_steps ?? 1);
@@ -199,6 +239,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
             setState(t, "cancelled", "Cancelled by global stop.", { finished: clock() });
             cancelled += 1;
           }
+          endPlans();
         }
         return { engaged, cancelled };
       });
@@ -328,6 +369,12 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           if (!verdict.ok) { setState(t, "blocked", `Dispatch refused: ${verdict.reason}`); continue; }
           // The check may have moved the task to its fallback route, so reserve against the row as it is now.
           const current = requireTask(t.id);
+          const tight = (current.budgetRequest.tokens ?? 0) > 0 ? parallelTokenRoom(current.budgetId, current.budgetRequest.tokens ?? 0) : null;
+          if (tight) {
+            if (t.note !== `Waiting: ${tight}.`) db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(`Waiting: ${tight}.`.slice(0, 600), t.id);
+            continue;
+          }
+          if (t.note.startsWith("Waiting: ")) db.prepare("update agent_tasks set state_note='' where id=? and state='queued'").run(t.id);
           let short: string | null = null;
           const reserve = (budgetId: string, dim: Dimension, amount: number) => {
             const res = db.prepare("update agent_budgets set reserved=reserved+?, updated_at=? where id=? and dimension=? and reserved+spent+?<=limit_amount").run(amount, now, budgetId, dim, amount);
