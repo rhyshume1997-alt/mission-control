@@ -27,6 +27,9 @@ export type WorkerDeps = {
 
 const LEASE_MARGIN_MS = 5_000;
 
+/** Mission Control said no at the last check before launch (cancelled, stopped, paused or the lease ran out). Nothing ran. */
+class StartRefused extends Error {}
+
 /** Splits, trims and redacts lines, then sends them in batches. Stops for good once the lease is lost. */
 function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (why: StopReason) => void) {
   const lease = { leaseId: job.leaseId, leaseToken: job.leaseToken };
@@ -190,6 +193,21 @@ export function createWorker(deps: WorkerDeps) {
       // an empty folder and could not see the code (found 6 December 2026).
       const needsRepo = job.executor === "claude_code" || job.executor === "codex" || job.executor === "gemini" || job.executor === "grok" || job.executor === "opencode";
       const cwd = (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
+      // The last check before launch: a claim can be in transit while the owner cancels or stops, or the lease can run out
+      // while the checkout is prepared. Nothing is launched unless Mission Control confirms, and the lease time counts
+      // from that confirmation.
+      const entry = running.get(job.leaseId);
+      if (ac.signal.aborted) throw new ExecError("stopped", false);
+      if (entry && Date.now() > entry.localDeadline) throw new StartRefused("lease_lost");
+      const askedAt = Date.now();
+      try {
+        await deps.client.start(lease);
+      } catch (error) {
+        if (error instanceof ServerError && (error.leaseLost || error.unauthorised)) throw new StartRefused(error.code);
+        throw new ExecError(`could not confirm the start with Mission Control (${error instanceof Error ? error.message : String(error)})`, true);
+      }
+      if (entry) entry.localDeadline = askedAt + workerLimits.leaseMs - LEASE_MARGIN_MS;
+      if (ac.signal.aborted) throw new ExecError("stopped", false);
       logger.push(`Started ${job.executor}${job.model ? ` (${job.model})` : ""}, attempt ${job.attempt}`);
       const result = await executor.run({
         job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line), refused,
@@ -212,6 +230,12 @@ export function createWorker(deps: WorkerDeps) {
       await publish(() => deps.client.complete({ ...lease, output: result.output, usage: result.usage, artefacts }));
       say(`Completed ${job.taskId}`);
     } catch (error) {
+      if (error instanceof StartRefused) {
+        // Mission Control has already settled the task (cancelled, stopped, paused or expired); there is nothing to publish.
+        logger.close();
+        say(`Not started ${job.taskId}: Mission Control refused the start (${error.message.replace("_", " ")})`);
+        return;
+      }
       const why = ac.signal.aborted ? (ac.signal.reason as StopReason) : null;
       if (why === "lease_lost" || logger.lost) {
         logger.close();
@@ -231,9 +255,10 @@ export function createWorker(deps: WorkerDeps) {
     }
   }
 
-  function start(job: Job) {
+  /** `askedAt` is when the claim was sent: the lease was granted after it, so counting from it never overstates the time left. */
+  function start(job: Job, askedAt: number) {
     const ac = new AbortController();
-    const entry = { job, ac, localDeadline: Date.now() + workerLimits.leaseMs - LEASE_MARGIN_MS } as RunningJob;
+    const entry = { job, ac, localDeadline: askedAt + workerLimits.leaseMs - LEASE_MARGIN_MS } as RunningJob;
     running.set(job.leaseId, entry);
     say(`Claimed ${job.taskId} attempt ${job.attempt} for ${job.executor}`);
     entry.done = execute(job, ac).finally(() => { running.delete(job.leaseId); wake?.(); });
@@ -251,8 +276,9 @@ export function createWorker(deps: WorkerDeps) {
       lastResources = resources;
       const pairs = admissiblePairs(resources);
       if (!pairs.length) return heartbeatMs;
+      const askedAt = Date.now();
       const reply = await deps.client.claim({ resources, admissible: pairs });
-      if (reply.job) { start(reply.job); return 1000; }
+      if (reply.job) { start(reply.job, askedAt); return 1000; }
       return Math.max(1000, reply.retryAfterMs);
     },
     /** Runs until the signal aborts or the credential is refused. Idle between claims; never a busy loop. */

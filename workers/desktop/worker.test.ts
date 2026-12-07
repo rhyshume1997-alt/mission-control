@@ -83,14 +83,18 @@ async function stubOllama(mode: { slow: boolean }) {
   return { endpoint: `http://127.0.0.1:${port}`, closed, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
-async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"] } = {}) {
+type TestServer = Awaited<ReturnType<typeof startTestServer>>;
+async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"]; afterClaim?: (taskId: string, server: TestServer, skew: { ms: number }) => void } = {}) {
   const skew = options.skew ?? { ms: 0 };
   const server = await startTestServer(jobs, { clock: () => Date.now() + skew.ms });
   const { token } = server.store.createEnrolment("owner@example.test");
   const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
   const dataDir = mkdtempSync(join(root, "data-"));
   const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: options.repos ?? {}, executors });
-  const client = createClient(server.url, enrolled);
+  const base = createClient(server.url, enrolled);
+  // Lets a test act between the claim reply and the worker's next step, as if the reply had been in transit.
+  const afterClaim = options.afterClaim;
+  const client = afterClaim ? { ...base, claim: async (body: Parameters<typeof base.claim>[0]) => { const r = await base.claim(body); if (r.job) afterClaim(r.job.taskId, server, skew); return r; } } : base;
   const said: string[] = [];
   const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
   const ac = new AbortController();
@@ -411,4 +415,51 @@ it("research jobs may read the web but never edit, write or run commands", () =>
   assert.equal(roSettings.permissions.allow, undefined);
   assert.ok(roSettings.permissions.deny.includes("read_url(*)"), "read-only has no web");
   assert.doesNotThrow(() => assertNoBypass(args));
+});
+
+// The start check: whatever happens while a claim reply is in transit, nothing is launched without Mission Control's go-ahead.
+const startClaude = { claude_code: { enabled: true, command: process.execPath, prefixArgs: [claudeStub], maxTurns: 12 } };
+const ownerJob = () => fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Look only", messages: [] });
+
+it("launches nothing for a job cancelled while its claim was in transit", async () => {
+  let once = false;
+  const s = await setup([ownerJob()], startClaude, { afterClaim: (taskId, server) => { if (!once) { once = true; server.fq.cancel(taskId); } } });
+  try {
+    await until("the refused start", () => s.said.some((l) => l.startsWith("Not started t-demo1")));
+    await until("the job to end", () => s.worker.running().length === 0);
+    assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /refused the start \(cancelled\)/);
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
+    assert.ok(!s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Started")));
+  } finally {
+    await s.stop();
+  }
+});
+
+it("launches nothing when the global stop comes on while a claim is in transit; the task goes back to the queue", async () => {
+  const s = await setup([ownerJob()], startClaude, { afterClaim: (_taskId, server) => server.fq.setPaused(true) });
+  try {
+    await until("the refused start", () => s.said.some((l) => l.startsWith("Not started t-demo1")));
+    assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /\(paused\)/);
+    assert.equal(existsSync(join(s.jobDir("t-demo1"), "sandbox", "received-1.json")), false, "the tool was never launched");
+    const t = s.server.fq.task("t-demo1")!;
+    assert.deepEqual([t.state, t.attempt], ["queued", 2]);
+  } finally {
+    await s.stop();
+  }
+});
+
+it("launches nothing on a lease that ran out before the start check, and runs the next attempt normally", async () => {
+  let once = false;
+  // The host's clock jumps past the 90 s lease (but not the job's deadline) between the claim reply and the start check.
+  const s = await setup([ownerJob()], startClaude, { afterClaim: (_taskId, _server, skew) => { if (!once) { once = true; skew.ms += 95_000; } } });
+  try {
+    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done", 20_000);
+    assert.match(s.said.find((l) => l.startsWith("Not started t-demo1"))!, /\(lease lost\)/);
+    assert.ok(!s.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Started")), "attempt 1 never launched the tool");
+    assert.ok(s.server.store.logs("t-demo1", 2).some((l) => l.line.startsWith("Started claude_code")));
+    assert.equal(s.server.requests.filter((r) => r === "POST /api/v1/workers/jobs/start").length, 2);
+  } finally {
+    await s.stop();
+  }
 });

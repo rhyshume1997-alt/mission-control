@@ -128,6 +128,12 @@ export const claimResponse = z.strictObject({ job: jobSchema.nullable(), retryAf
 export const logAppend = z.strictObject({ ...leaseAuth, seq: z.number().int().min(0).max(1_000_000), lines: z.array(z.string().max(workerLimits.logLineChars)).min(1).max(workerLimits.logLinesPerBatch) });
 export const writeResponse = z.strictObject({ ok: z.literal(true), cancel: z.boolean() });
 export const checkpointRequest = z.strictObject({ ...leaseAuth, payload: checkpointPayload });
+/**
+ * The worker's last check with Mission Control immediately before it launches a tool. Refused (409) when the task was
+ * cancelled, the global stop or a pause is on, or the lease has run out; the worker then launches nothing.
+ */
+export const startRequest = z.strictObject({ ...leaseAuth });
+export const startResponse = z.strictObject({ ok: z.literal(true), expiresAt: z.number().int().min(0) });
 
 export const artefactSchema = z.strictObject({
   path: z.string().max(200).refine((p) => safeArtefactPath(p) !== null, "unsafe artefact path"),

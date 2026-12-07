@@ -6,7 +6,7 @@ import { hashToken, newToken } from "./crypto.ts";
 import {
   jobSchema, subscriptionExecutors, workerLimits,
   type Artefact, type ExecutorId, type Job, type Usage,
-  type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend,
+  type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend, type startRequest,
 } from "../workers/protocol.ts";
 
 /**
@@ -237,6 +237,25 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       }
       return { job: parsed.data, retryAfterMs: 0 };
+    },
+
+    /**
+     * Worker: the last check before a tool is launched. A claim reply can be in transit while the owner cancels the task,
+     * engages the global stop or the lease runs out; the worker launches nothing unless this succeeds. On success the
+     * lease is renewed from now, so the job's time starts from Mission Control's answer, not from when the claim arrived.
+     */
+    start(worker: WorkerRow, body: z.infer<typeof startRequest>): { ok: true; expiresAt: number } {
+      const lease = fenced(worker, body);
+      if (queue.cancelled(lease.task_id, lease.attempt)) {
+        endLease(lease, "revoked", "cancelled before the tool was launched");
+        throw new WorkerError(409, "cancelled");
+      }
+      if (queue.paused?.()) {
+        endLease(lease, "revoked", "paused before the tool was launched");
+        queue.fail(lease.task_id, lease.attempt, "Mission Control paused new work before the tool was launched", true);
+        throw new WorkerError(409, "paused");
+      }
+      return { ok: true, expiresAt: renew(lease) };
     },
 
     /** Idempotent by (task, attempt, seq, line). A retried batch is accepted without being stored twice. */

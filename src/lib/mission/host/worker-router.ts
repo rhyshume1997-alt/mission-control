@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SessionUser } from "./auth.ts";
 import { WorkerError, type WorkerStore } from "./worker-store.ts";
 import {
-  checkpointRequest, claimRequest, completeRequest, enrolRequest, failRequest, heartbeatRequest, logAppend, workerIdSchema, workerLimits,
+  checkpointRequest, claimRequest, completeRequest, enrolRequest, failRequest, heartbeatRequest, logAppend, startRequest, workerIdSchema, workerLimits,
 } from "../workers/protocol.ts";
 
 /**
@@ -20,7 +20,7 @@ export type WorkerRouteContext = {
 
 export const workerPathPrefix = "/api/v1/workers/";
 /** Paths that authenticate with a worker credential instead of a session. The main router exempts exactly these from CSRF. */
-export const workerAuthPaths = ["enrol", "heartbeat", "claim", "jobs/log", "jobs/checkpoint", "jobs/complete", "jobs/fail"].map((p) => `${workerPathPrefix}${p}`);
+export const workerAuthPaths = ["enrol", "heartbeat", "claim", "jobs/start", "jobs/log", "jobs/checkpoint", "jobs/complete", "jobs/fail"].map((p) => `${workerPathPrefix}${p}`);
 
 /** Reads at most `limit` bytes; anything larger is refused without buffering the rest. */
 export async function readBounded(request: Request, limit: number): Promise<unknown> {
@@ -65,6 +65,7 @@ export function createWorkerRouter(store: WorkerStore) {
     if (!store.allow(worker.id)) return new Response(JSON.stringify({ error: "rate_limited" }), { status: 429, headers: { "content-type": "application/json", "retry-after": "30" } });
     if (route === "heartbeat") return json(store.heartbeat(worker, await body(request, heartbeatRequest)));
     if (route === "claim") return json(store.claim(worker, await body(request, claimRequest)));
+    if (route === "jobs/start") return json(store.start(worker, await body(request, startRequest)));
     if (route === "jobs/log") return json(store.appendLog(worker, await body(request, logAppend)));
     if (route === "jobs/checkpoint") return json(store.checkpoint(worker, await body(request, checkpointRequest)));
     if (route === "jobs/complete") return json(store.complete(worker, await body(request, completeRequest)));

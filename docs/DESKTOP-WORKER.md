@@ -14,8 +14,9 @@ The desktop worker lets Mission Control run agent jobs on the desktop PC. Missio
 
    Mission Control renews those leases, names any to cancel or that are lost, and can ask the worker to stop claiming (global stop).
 2. When this desktop has room, the worker works out which (executor, model) pairs it could start right now. It uses the same admission rules as the rest of Mission Control (see below) and sends the list with a claim. Mission Control hands back at most one approved job that matches. If nothing is admissible the worker sleeps until the next heartbeat. It never busy-loops.
-3. Each claimed job carries a lease that lasts 90 seconds and is renewed by heartbeats. The lease is also capped at the job's time limit plus one minute. Every log batch, checkpoint and result must present the lease.
-4. Mission Control refuses a lease that has expired, been revoked or been superseded by a later attempt (fencing). As soon as the worker sees a refusal it kills the job and publishes nothing more for it. A lost lease goes back to the queue as retryable. A job that runs past its time limit fails.
+3. Immediately before it launches a tool, the worker asks Mission Control whether the job may still start (`jobs/start`). The answer is no if the owner cancelled it, the global stop or a pause is on, or the lease has run out, and then nothing is launched. This closes the gap where a claim reply was in transit while the owner stopped the work. The worker counts its lease from when it sent the claim, then from when it asked to start, never from when a reply arrived.
+4. Each claimed job carries a lease that lasts 90 seconds and is renewed by heartbeats. The lease is also capped at the job's time limit plus one minute. Every log batch, checkpoint and result must present the lease.
+5. Mission Control refuses a lease that has expired, been revoked or been superseded by a later attempt (fencing). As soon as the worker sees a refusal it kills the job and publishes nothing more for it. A lost lease goes back to the queue as retryable. A job that runs past its time limit fails.
 
 ## Security
 
@@ -144,6 +145,7 @@ Unregister-ScheduledTask -TaskName 'Mission Control Worker' -Confirm:$false
 | `POST /api/v1/workers/enrol` | `{token, name}` returns `{workerId, secret}` |
 | `POST /api/v1/workers/heartbeat` | `{resources, executors, running}` returns `{cancel, lost, renewed, pauseClaims}` |
 | `POST /api/v1/workers/claim` | `{resources, admissible}` returns `{job, retryAfterMs}` |
+| `POST /api/v1/workers/jobs/start` | `{leaseId, leaseToken}` returns `{ok, expiresAt}`, or 409 `cancelled`, `paused` or `lease_lost` |
 | `POST /api/v1/workers/jobs/log` | `{leaseId, leaseToken, seq, lines}` |
 | `POST /api/v1/workers/jobs/checkpoint` | `{leaseId, leaseToken, payload}` (4 KB at most) |
 | `POST /api/v1/workers/jobs/complete` | `{leaseId, leaseToken, output, usage, artefacts}` |

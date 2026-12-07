@@ -170,3 +170,31 @@ it("rate-limits each worker", () => {
   s.tick(60_001);
   assert.equal(s.store.allow(s.workerId), true);
 });
+
+it("the start check refuses a job cancelled, paused or expired while its claim was in transit, and renews the lease from its own answer", () => {
+  const ok = setup();
+  const job = claimOne(ok);
+  ok.tick(30_000);
+  const started = ok.store.start(ok.worker, { leaseId: job.leaseId, leaseToken: job.leaseToken });
+  assert.equal(started.expiresAt, ok.now() + 90_000, "the lease counts from the start answer, not from the claim");
+  lost(() => ok.store.start(ok.worker, { leaseId: job.leaseId, leaseToken: "x".repeat(43) }));
+
+  const cancelled = setup();
+  const c = claimOne(cancelled);
+  cancelled.fq.cancel(c.taskId);
+  assert.throws(() => cancelled.store.start(cancelled.worker, { leaseId: c.leaseId, leaseToken: c.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "cancelled");
+  assert.equal((cancelled.db.prepare("select state from worker_leases where lease_id = ?").get(c.leaseId) as { state: string }).state, "revoked");
+
+  const paused = setup();
+  const p = claimOne(paused);
+  paused.fq.setPaused(true); // the global stop or a closed gate
+  assert.throws(() => paused.store.start(paused.worker, { leaseId: p.leaseId, leaseToken: p.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "paused");
+  assert.equal(paused.fq.task(p.taskId)?.state, "queued", "returned to the queue, never launched");
+  assert.match(paused.fq.task(p.taskId)?.failures[0]?.reason ?? "", /paused new work before the tool was launched/);
+
+  const late = setup();
+  const l = claimOne(late);
+  late.tick(90_000);
+  assert.throws(() => late.store.start(late.worker, { leaseId: l.leaseId, leaseToken: l.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "lease_lost");
+  assert.equal(late.fq.task(l.taskId)?.attempt, 2, "the expired attempt goes back to the queue");
+});

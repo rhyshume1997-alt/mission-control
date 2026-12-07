@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import {
-  claimResponse, enrolResponse, heartbeatResponse, writeResponse,
-  type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend,
+  claimResponse, enrolResponse, heartbeatResponse, startResponse, writeResponse,
+  type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend, type startRequest,
 } from "../../src/lib/mission/workers/protocol.ts";
 import { checkServerUrl } from "./config.ts";
 
@@ -42,6 +42,8 @@ export function createClient(server: string, credentials: { workerId: string; se
     enrol: (token: string, name: string) => call("enrol", { token, name }, enrolResponse),
     heartbeat: (body: z.infer<typeof heartbeatRequest>) => call("heartbeat", body, heartbeatResponse),
     claim: (body: z.infer<typeof claimRequest>) => call("claim", body, claimResponse),
+    /** Confirms, immediately before a tool is launched, that the job may still start. A refusal is a ServerError with status 409. */
+    start: (body: z.infer<typeof startRequest>) => call("jobs/start", body, startResponse),
     log: (body: z.infer<typeof logAppend>) => call("jobs/log", body, writeResponse),
     checkpoint: (body: z.infer<typeof checkpointRequest>) => call("jobs/checkpoint", body, writeResponse),
     complete: (body: z.infer<typeof completeRequest>) => call("jobs/complete", body, writeResponse),
