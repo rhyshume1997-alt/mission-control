@@ -43,7 +43,7 @@ function reread(db: DatabaseSync, before: Map<string, { columns: string[]; rows:
 }
 
 async function populate(dataDir: string, clock: { t: number }) {
-  let host: MissionHost = createMissionHost({
+  const host: MissionHost = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000,
     now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
   });

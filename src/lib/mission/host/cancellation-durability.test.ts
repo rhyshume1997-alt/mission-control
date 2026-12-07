@@ -167,7 +167,7 @@ it("a result that arrives after a cancel or a stop never turns the task into don
     assert.equal((await f.start(job)).status, 200);
     assert.equal((await f.call(`workspace/executions/${e.id}/cancel`, "POST", {})).status, 200);
     const spent = (await f.tokens()).spent;
-    let res = await f.complete(job);
+    const res = await f.complete(job);
     assert.equal(res.status, 409);
     assert.equal((await f.json(res)).error, "cancelled");
     let s = await f.state();
