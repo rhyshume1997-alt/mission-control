@@ -160,3 +160,56 @@ export function isoHeading(a: { x: number; y: number }, b: { x: number; y: numbe
 export function facingFor(heading: IsoHeading): { flip: boolean; view: "front" | "back" } {
   return { flip: heading === "nw" || heading === "sw", view: heading === "ne" || heading === "nw" ? "back" : "front" };
 }
+
+/** Heading from a floor point towards the centre of a floor rectangle (a desk, the approvals station, the table). */
+export function headingToBox(f: FloorPoint, b: FloorBox): IsoHeading | null {
+  return isoHeading(floorToRoom(f), floorToRoom({ u: (b.u0 + b.u1) / 2, v: (b.v0 + b.v1) / 2 }));
+}
+
+/**
+ * The sofa's shape in tiles, shared by its drawing and by where people sit on it: seat height, the depth of the backrest
+ * (at the back, low `v`) and the width of each arm.
+ */
+export const SOFA = { seat: 0.32, back: 0.22, arm: 0.22 } as const;
+const inside = (f: FloorPoint, b: FloorBox) => f.u > b.u0 && f.u < b.u1 && f.v > b.v0 && f.v < b.v1;
+
+/**
+ * Where a character settled on a sofa seat is drawn. The layout's sofa seats lie inside the sofa's floor rectangle (the
+ * flat office draws people over the sofa's picture), so drawn as they are, in 2.5D, a standing figure would be inside
+ * the backrest. Instead the figure sits: on the middle of the cushions, clear of the arms, at seat height. Returns null
+ * for a point that is not on the sofa (the rug, the floor). Only the drawing moves; the simulation is unchanged.
+ */
+export function sofaSeat(f: FloorPoint, sofa: FloorBox): { floor: FloorPoint; height: number } | null {
+  if (!inside(f, sofa)) return null;
+  const margin = SOFA.arm + ACTOR_RADIUS + 0.1;
+  const u = Math.min(sofa.u1 - margin, Math.max(sofa.u0 + margin, f.u));
+  return { floor: { u, v: (sofa.v0 + SOFA.back + sofa.v1) / 2 }, height: SOFA.seat };
+}
+
+/** A name tag on screen: centred on `x`, its bottom edge at `y`, `w` × `h` pixels. */
+export type Tag = { id: string; x: number; y: number; w: number; h: number };
+/**
+ * Moves name tags up just enough that none overlaps another, or any of the `fixed` rectangles (the writing on desk
+ * screens), so two characters standing close together never have unreadable, stacked labels and no tag covers a
+ * screen's words. Tags lower on screen (nearer the viewer) keep their place; ones further back move up. Returns each
+ * tag's new bottom edge. Deterministic, so the same positions always give the same result.
+ */
+export function separateTags(tags: Tag[], gap = 2, fixed: Omit<Tag, "id">[] = []): Record<string, number> {
+  const order = [...tags].sort((a, b) => b.y - a.y || (a.id < b.id ? -1 : 1));
+  const placed: Omit<Tag, "id">[] = [...fixed];
+  const out: Record<string, number> = {};
+  for (const t of order) {
+    let y = t.y;
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const p of placed) {
+        const overlapX = Math.abs(p.x - t.x) < (p.w + t.w) / 2 + gap;
+        const overlapY = y - t.h < p.y + gap && p.y - p.h < y + gap;
+        if (overlapX && overlapY) { y = p.y - p.h - gap; moved = true; }
+      }
+    }
+    out[t.id] = y;
+    placed.push({ ...t, y });
+  }
+  return out;
+}

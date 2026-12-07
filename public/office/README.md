@@ -33,6 +33,9 @@ easel, sofa, table, approvals kiosk and plants. `art.json` does not apply to it 
 - The projection is 2:1 isometric: one floor tile is twice as wide as it is high on screen.
 - Characters are the existing pictures. Only one view of each exists, so a character facing left is its picture
   mirrored, and one walking away from the viewer still shows its front. Seated characters are their picture with the
-  legs hidden at seat height; there are no sitting or typing frames yet.
+  legs hidden at seat height; there are no sitting or typing frames yet. Someone resting, asleep or not connected on a
+  sofa seat is drawn the same way, sitting on the cushions (`sofaSeat`), never standing inside the sofa.
+- The approvals station is a counter across its whole footprint, with its terminal at the end where the queue starts,
+  so the first in line stands at it. Finished artwork should keep the terminal at that end.
 - Live effects come only from real records: lit and labelled desk screens (working on a recorded task, available,
   disconnected, not connected), rack lights while inference really runs, the approvals badge count.

@@ -103,3 +103,17 @@ export function isoPose(agent: { activity: Activity; wandering: boolean }, statu
     case "idle": return o.checking && status?.id === "sys" ? "checking-screens" : agent.wandering ? "strolling" : "idle";
   }
 }
+
+/** Poses drawn seated on the sofa when a character has settled on one of its seats (resting, asleep, not connected). */
+export const sofaPoses: ReadonlySet<IsoPose> = new Set<IsoPose>(["resting", "sleeping", "absent"]);
+
+/**
+ * What a settled character faces: its own desk while seated or looking at its screens, the approvals station while
+ * waiting there, the table while at it. Null leaves the facing as it was (for example the way it last walked).
+ */
+export function facingPiece(pose: IsoPose, id: CharacterStatus["id"]): CharacterStatus["id"] | "approvals" | "collab" | null {
+  if (pose === "seated" || pose === "seated-typing" || pose === "checking-screens") return id;
+  if (pose === "approvals") return "approvals";
+  if (pose === "talking") return "collab";
+  return null;
+}

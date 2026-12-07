@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { pieces } from "./office-layout.ts";
-import { GRID, centreOf, furnitureGrid, pieceCells } from "./office-sim.ts";
+import { characterIds, type CharacterId } from "./manifest.ts";
+import type { CharacterStatus } from "./office-state.ts";
+import { pieces, positionFor, seats, type Point } from "./office-layout.ts";
+import { GRID, centreOf, createWorld, furnitureGrid, pieceCells, seeded, step } from "./office-sim.ts";
+import { facingPiece, isoPose, sofaPoses } from "./office-behaviour.ts";
 import {
-  FLOOR, actorBox, cellToScreen, depthOrder, drawnBefore, facingFor, floorToRoom, isoHeading, pieceBox, projection, roomToFloor, screenToCell,
-  type Drawable,
+  ACTOR_RADIUS, FLOOR, SOFA, actorBox, cellToScreen, depthOrder, drawnBefore, facingFor, floorToRoom, headingToBox, isoHeading, pieceBox, projection,
+  roomToFloor, screenToCell, separateTags, sofaSeat, type Drawable, type FloorBox,
 } from "./office-iso.ts";
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) <= eps;
@@ -109,4 +112,131 @@ it("headings follow screen direction, and left-facing headings mirror the one dr
   assert.deepEqual(facingFor("sw"), { flip: true, view: "front" });
   assert.deepEqual(facingFor("ne"), { flip: false, view: "back" });
   assert.deepEqual(facingFor("nw"), { flip: true, view: "back" });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Where settled characters are drawn (fixes for the first fixture screenshot, 7 December 2026).
+// ---------------------------------------------------------------------------------------------------------------------
+const status = (id: CharacterId, over: Partial<CharacterStatus> = {}): CharacterStatus => ({
+  id, presence: "available", state: "idle", reason: "test", place: "station", taskId: null, partner: null, oneShot: null, counts: { running: 0, waiting: 0, queued: 0 }, ...over,
+});
+const boxOf = (id: string) => pieceBox(pieces.find((p) => p.id === id)!);
+const overlap = (a: FloorBox, b: FloorBox) => a.u0 < b.u1 && b.u0 < a.u1 && a.v0 < b.v1 && b.v0 < a.v1;
+/** Gap in tiles between a floor point and a floor rectangle (0 inside it). */
+const gapTo = (f: { u: number; v: number }, b: FloorBox) => Math.hypot(Math.max(0, b.u0 - f.u, f.u - b.u1), Math.max(0, b.v0 - f.v, f.v - b.v1));
+/** The "mixed" situation of the Character lab: Claude on a task, ChatGPT awaiting approval, Grok not connected. */
+const mixed = () => characterIds.map((id) =>
+  id === "claude" ? status(id, { presence: "live", state: "type", taskId: "simulated" })
+  : id === "chatgpt" ? status(id, { presence: "live", state: "wait", place: "approvals", taskId: "simulated" })
+  : id === "grok" ? status(id, { presence: "not_connected", place: "rest" })
+  : status(id));
+
+it("every place a character settles is drawn clear of all furniture, or seated on the sofa's cushions", () => {
+  const lounge = boxOf("lounge");
+  const points: [string, Point][] = [
+    ...characterIds.map((id): [string, Point] => [`${id} at its station`, positionFor(status(id), [])]),
+    ...Object.entries(seats).flatMap(([place, list]) => list.map((p, i): [string, Point] => [`${place} seat ${i}`, p])),
+  ];
+  let onSofa = 0;
+  for (const [name, p] of points) {
+    const f = roomToFloor(p);
+    const seat = sofaSeat(f, lounge);
+    if (seat) {
+      onSofa++;
+      // Seated on the cushion: inside the sofa, in front of its backrest, clear of its arms, at seat height.
+      assert.equal(seat.height, SOFA.seat);
+      assert.ok(seat.floor.v - ACTOR_RADIUS >= lounge.v0 + SOFA.back - 1e-9 && seat.floor.v < lounge.v1, `${name}: not on the cushion`);
+      assert.ok(seat.floor.u - ACTOR_RADIUS > lounge.u0 + SOFA.arm && seat.floor.u + ACTOR_RADIUS < lounge.u1 - SOFA.arm, `${name}: in an arm`);
+      for (const other of pieces) if (other.id !== "lounge") assert.ok(!overlap(actorBox(seat.floor), pieceBox(other)), `${name} overlaps ${other.id}`);
+      continue;
+    }
+    for (const piece of pieces) assert.ok(!overlap(actorBox(f), pieceBox(piece)), `${name} (${p.x}, ${p.y}) stands inside ${piece.id}`);
+  }
+  assert.equal(onSofa, seats.rest.filter((p) => p.z !== undefined).length, "every sofa seat, and only those, seats someone on the sofa");
+});
+
+it("the chair at each workstation stands clear of every other piece of furniture", () => {
+  for (const id of characterIds) {
+    const f = roomToFloor(positionFor(status(id), []));
+    const chair = { u0: f.u - 0.22, u1: f.u + 0.22, v0: f.v - 0.22, v1: f.v + 0.22 };
+    for (const piece of pieces) if (piece.owner !== id) assert.ok(!overlap(chair, pieceBox(piece)), `${id}'s chair overlaps ${piece.id}`);
+  }
+});
+
+it("Grok, not connected and resting, is drawn sitting on the sofa rather than standing inside it", () => {
+  const statuses = mixed();
+  const world = createWorld(statuses, seeded(1));
+  const rng = seeded(1);
+  for (let t = 0; t < 5; t += 0.1) step(world, statuses, 0.1, rng);
+  const grok = world.agents.find((a) => a.id === "grok")!;
+  const pose = isoPose(grok, statuses.find((s) => s.id === "grok"), { typingFrames: false, checking: false });
+  assert.equal(pose, "absent");
+  assert.ok(sofaPoses.has(pose));
+  const lounge = boxOf("lounge");
+  const raw = roomToFloor(grok);
+  assert.ok(raw.v < lounge.v0 + SOFA.back, "the layout's seat lies in the sofa's backrest, which is why it is not drawn there");
+  const seat = sofaSeat(raw, lounge);
+  assert.ok(seat, "drawn seated on the sofa");
+  // Drawn over the sofa, not behind it, because the seated figure is inside the sofa's rectangle.
+  assert.ok(drawnBefore({ id: "lounge", kind: "piece", box: lounge }, { id: "grok", kind: "actor", box: actorBox(seat!.floor) }));
+});
+
+it("a character awaiting approval walks to the approvals station and settles beside it, facing it", () => {
+  const before = characterIds.map((id) => status(id));
+  const after = mixed();
+  const world = createWorld(before, seeded(2));
+  const rng = seeded(2);
+  for (let t = 0; t < 1; t += 0.1) step(world, before, 0.1, rng);
+  let settled = false;
+  for (let t = 0; t < 60 && !settled; t += 0.1) {
+    step(world, after, 0.1, rng);
+    const a = world.agents.find((x) => x.id === "chatgpt")!;
+    settled = a.activity === "waiting";
+  }
+  assert.ok(settled, "ChatGPT reached the approvals station");
+  const chatgpt = world.agents.find((a) => a.id === "chatgpt")!;
+  assert.deepEqual({ x: chatgpt.x, y: chatgpt.y }, positionFor(after.find((s) => s.id === "chatgpt")!, after));
+  const pose = isoPose(chatgpt, after.find((s) => s.id === "chatgpt"), { typingFrames: false, checking: false });
+  assert.equal(pose, "approvals");
+  const station = boxOf("approvals");
+  const f = roomToFloor(chatgpt);
+  assert.ok(gapTo(f, station) <= 0.6, `first in line is ${gapTo(f, station).toFixed(2)} tiles from the station`);
+  assert.equal(facingPiece(pose, "chatgpt"), "approvals");
+  assert.equal(facingFor(headingToBox(f, station)!).flip, false, "faces the station (to the viewer's right)");
+});
+
+it("the approvals queue stays near the station: everyone in line is within two tiles of it", () => {
+  const station = boxOf("approvals");
+  for (const [i, p] of seats.approvals.entries()) assert.ok(gapTo(roomToFloor(p), station) <= 2, `place ${i} in line is ${gapTo(roomToFloor(p), station).toFixed(2)} tiles away`);
+});
+
+it("heading towards a box points at its centre, mirroring when the box is to the left on screen", () => {
+  const desk = { u0: 2, u1: 4, v0: 1, v1: 2 };
+  assert.equal(headingToBox({ u: 5, v: 1.5 }, desk), "nw");
+  assert.equal(headingToBox({ u: 1, v: 1.5 }, desk), "se");
+  assert.equal(headingToBox({ u: 3, v: 1.5 }, desk), null);
+});
+
+it("name tags that would overlap are moved up until none do; nearer tags keep their place", () => {
+  const tags = [
+    { id: "near", x: 100, y: 300, w: 120, h: 20 },
+    { id: "behind", x: 130, y: 295, w: 120, h: 20 },
+    { id: "further", x: 110, y: 290, w: 100, h: 20 },
+    { id: "apart", x: 600, y: 295, w: 100, h: 20 },
+  ];
+  const ys = separateTags(tags);
+  assert.equal(ys.near, 300);
+  assert.equal(ys.apart, 295, "a tag with nothing near it does not move");
+  const placed = tags.map((t) => ({ ...t, y: ys[t.id]! }));
+  for (const a of placed) for (const b of placed) {
+    if (a === b) continue;
+    const xs = Math.abs(a.x - b.x) < (a.w + b.w) / 2, yy = a.y - a.h < b.y && b.y - b.h < a.y;
+    assert.ok(!(xs && yy), `${a.id} and ${b.id} overlap`);
+  }
+  assert.ok(ys.behind! < 300 - 20 && ys.further! < ys.behind!, "moved up in order");
+  assert.deepEqual(separateTags(tags), ys, "deterministic");
+  // A fixed rectangle (a desk screen's writing) is never covered either.
+  const screen = { x: 600, y: 280, w: 60, h: 30 };
+  const moved = separateTags([{ id: "apart", x: 600, y: 295, w: 100, h: 20 }], 2, [screen]);
+  assert.ok(moved.apart! <= screen.y - screen.h - 2, "moved above the screen's writing");
 });

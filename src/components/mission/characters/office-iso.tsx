@@ -5,9 +5,12 @@ import { cast } from "@/lib/mission/characters/cast";
 import type { CharacterStatus, OfficeSnapshot } from "@/lib/mission/characters/office-state";
 import { pieces, positionFor, type PieceId } from "@/lib/mission/characters/office-layout";
 import { callHome, visualFor, type Agent, type World } from "@/lib/mission/characters/office-sim";
-import { actorBox, depthOrder, facingFor, isoHeading, pieceBox, projection, roomToFloor, type Drawable, type FloorBox, type FloorPoint, type Projection } from "@/lib/mission/characters/office-iso";
 import {
-  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, sysCanCheck,
+  SOFA, actorBox, depthOrder, facingFor, headingToBox, isoHeading, pieceBox, projection, roomToFloor, separateTags, sofaSeat,
+  type Drawable, type FloorBox, type FloorPoint, type Projection, type Tag,
+} from "@/lib/mission/characters/office-iso";
+import {
+  SCREEN_CHECK_SECONDS, advanceCheck, deskScreen, facingPiece, hasTypingFrames, isChecking, isoPose, noScreenCheck, noteReadings, poseLabel, sofaPoses, sysCanCheck,
   type DeskScreen, type IsoPose, type ReadingStamps, type ScreenCheck,
 } from "@/lib/mission/characters/office-behaviour";
 import { presenceText } from "./office-profile";
@@ -170,13 +173,14 @@ function drawPiece(d: Draw, id: PieceId, b: FloorBox, ownerOnHighU: boolean, led
   switch (id) {
     case "lounge": {
       floorShadow(d, b, 0.15);
-      box(d, { ...b, v0: b.v0 + 0.22 }, 0, 0.32, pal.sofa, { top: pal["sofa-light"] });
-      box(d, { ...b, v1: b.v0 + 0.22 }, 0, 0.82, pal["sofa-dark"], { top: pal.sofa });
-      box(d, { ...b, u1: b.u0 + 0.22 }, 0, 0.5, pal["sofa-dark"], { top: pal.sofa });
-      box(d, { ...b, u0: b.u1 - 0.22 }, 0, 0.5, pal["sofa-dark"], { top: pal.sofa });
+      // The seat height, backrest depth and arm width are shared with `sofaSeat`, which seats resting characters on it.
+      box(d, { ...b, v0: b.v0 + SOFA.back }, 0, SOFA.seat, pal.sofa, { top: pal["sofa-light"] });
+      box(d, { ...b, v1: b.v0 + SOFA.back }, 0, 0.82, pal["sofa-dark"], { top: pal.sofa });
+      box(d, { ...b, u1: b.u0 + SOFA.arm }, 0, 0.5, pal["sofa-dark"], { top: pal.sofa });
+      box(d, { ...b, u0: b.u1 - SOFA.arm }, 0, 0.5, pal["sofa-dark"], { top: pal.sofa });
       for (let i = 0; i < 3; i++) {
         const u = b.u0 + 0.3 + ((b.u1 - b.u0 - 0.6) * (i + 0.5)) / 3;
-        box(d, { u0: u - 0.2, u1: u + 0.2, v0: b.v0 + 0.22, v1: b.v0 + 0.3 }, 0.32, 0.62, [pal["terracotta-soft"], pal.lavender, pal.sage][i]!);
+        box(d, { u0: u - 0.2, u1: u + 0.2, v0: b.v0 + SOFA.back, v1: b.v0 + SOFA.back + 0.08 }, SOFA.seat, 0.62, [pal["terracotta-soft"], pal.lavender, pal.sage][i]!);
       }
       return [];
     }
@@ -190,11 +194,14 @@ function drawPiece(d: Draw, id: PieceId, b: FloorBox, ownerOnHighU: boolean, led
       return [];
     }
     case "approvals": {
+      // A counter across the station's whole floor rectangle, with its terminal at the end where the queue starts
+      // (low u, beside the first place in line), so whoever waits there is visibly at the station.
       floorShadow(d, b, 0.12);
-      const k = { u0: mid - 0.32, u1: mid + 0.32, v0: b.v0 + 0.05, v1: b.v1 - 0.05 };
+      const k = { u0: b.u0 + 0.06, u1: b.u1 - 0.06, v0: b.v0 + 0.08, v1: b.v1 - 0.04 };
       box(d, k, 0, 0.95, pal.sage, { top: pal["sage-dark"] });
-      box(d, { ...k, u0: k.u0 - 0.05, u1: k.u1 + 0.05 }, 0.95, 1.02, pal.forest);
-      const face = monitor(d, mid, (k.v0 + k.v1) / 2, 0.5, 1.02, 0.38);
+      box(d, { ...k, u0: k.u0 - 0.04, u1: k.u1 + 0.04, v1: k.v1 + 0.03 }, 0.95, 1.02, pal.forest);
+      box(d, { u0: k.u1 - 0.7, u1: k.u1 - 0.2, v0: k.v0 + 0.1, v1: k.v0 + 0.4 }, 1.02, 1.08, pal.paper, { edge: false }); // a tray of papers
+      const face = monitor(d, k.u0 + 0.45, (k.v0 + k.v1) / 2, 0.55, 1.02, 0.4);
       return [{ owner: null, face, label: false }];
     }
     case "qwen": {
@@ -239,9 +246,13 @@ function drawPiece(d: Draw, id: PieceId, b: FloorBox, ownerOnHighU: boolean, led
   desk(d, deskBox, ownerOnHighU);
   const screens = id === "claude" ? 2 : id === "grok" || id === "sys" ? 3 : 1;
   const sw = id === "sys" || id === "grok" ? 0.5 : 0.72;
+  // The owner stands beside the desk's near end, in front of it on screen, so the screen nearest that end is often
+  // hidden behind them. The state is written on a screen further along (the middle of three, the second of two), and a
+  // single screen stands in the middle of the desk.
   for (let i = 0; i < screens; i++) {
-    const face = monitor(d, near(0.45 + i * (sw + 0.06)), back + 0.04, sw, 0.78, id === "sys" || id === "grok" ? 0.4 : 0.48);
-    out.push({ owner, face, label: i === 0 });
+    const at = screens === 1 ? (deskBox.u0 + deskBox.u1) / 2 : near(0.45 + i * (sw + 0.06));
+    const face = monitor(d, at, back + 0.04, sw, 0.78, id === "sys" || id === "grok" ? 0.4 : 0.48);
+    out.push({ owner, face, label: i === Math.floor(screens / 2) });
   }
   const far = ownerOnHighU ? deskBox.u0 + 0.4 : deskBox.u1 - 0.4;
   if (id === "claude") box(d, { u0: far - 0.22, u1: far + 0.22, v0: back, v1: back + 0.2 }, 0.78, 0.92, pal.terracotta);
@@ -321,7 +332,7 @@ function image(src: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-type Actor = { shadow: Graphics; sprite: Sprite; tag: Container; tagText: Text; tagBg: Graphics; tagValue: string; flip: boolean; last: { x: number; y: number } | null; pose: IsoPose | null };
+type Actor = { shadow: Graphics; sprite: Sprite; tag: Container; tagText: Text; tagBg: Graphics; tagValue: string; tagW: number; tagH: number; flip: boolean; last: { x: number; y: number } | null; pose: IsoPose | null };
 const ANCHOR_Y = 0.953;
 const seatedPoses = new Set<IsoPose>(["seated", "seated-typing"]);
 /** Seated: the share of the picture kept (head to hips), and the chair's seat height in tiles. */
@@ -432,6 +443,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
       // Live overlays on the furniture: screens, desk glow, rack lights, approvals badge.
       const ledG = new PIXI.Graphics();
       const screenTexts = new Map<Screen, Text>();
+      const screenRects: Omit<Tag, "id">[] = [];
       for (const s of screens) {
         if (!s.label || !s.owner) continue;
         const t = new PIXI.Text({ text: "", style: { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "600", fontSize: Math.max(7, P.tile * 0.085), fill: 0xffffff } });
@@ -440,6 +452,10 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         t.position.set((a0.x + a2.x) / 2, (a0.y + a2.y) / 2);
         t.skew.set(0, Math.atan2(1, 2));
         screenTexts.set(s, t);
+        // Where the screen's writing is, so name tags keep clear of it.
+        const corners = s.face.map(([u, v, z]) => P.toScreen({ u, v }, z));
+        const xs = corners.map((c) => c.x), ys = corners.map((c) => c.y);
+        screenRects.push({ x: (Math.min(...xs) + Math.max(...xs)) / 2, y: Math.max(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
       }
       // Each screen's overlay belongs to its piece's container, so it is depth sorted with the desk.
       const pieceOf = (s: Screen) => built.find((p) => p.owner === s.owner) ?? built.find((p) => p.id === "approvals")!;
@@ -449,12 +465,14 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
       const qwen = built.find((p) => p.id === "qwen")!;
       qwen.container.addChild(ledG);
       const approvals = built.find((p) => p.id === "approvals")!;
+      const lounge = built.find((p) => p.id === "lounge")!;
       const badge = new PIXI.Container();
       const badgeG = new PIXI.Graphics();
       const badgeT = new PIXI.Text({ text: "", style: { fontFamily: "IBM Plex Sans, system-ui, sans-serif", fontWeight: "700", fontSize: Math.max(9, P.tile * 0.14), fill: 0xffffff } });
       badgeT.anchor.set(0.5);
       badge.addChild(badgeG, badgeT);
-      const badgeAt = P.toScreen({ u: (approvals.box.u0 + approvals.box.u1) / 2, v: (approvals.box.v0 + approvals.box.v1) / 2 }, 1.75);
+      // On the top corner of the station's terminal (see drawPiece), not floating above it over whoever stands behind.
+      const badgeAt = P.toScreen({ u: approvals.box.u0 + 0.06 + 0.45 + 0.24, v: (approvals.box.v0 + approvals.box.v1) / 2 + 0.06 }, 1.46);
       badge.position.set(badgeAt.x, badgeAt.y);
       labels.addChild(badge);
 
@@ -494,7 +512,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         shadows.addChild(shadow);
         scene.addChild(sprite);
         labels.addChild(tag);
-        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", flip: false, last: null, pose: null };
+        actor = { shadow, sprite, tag, tagText, tagBg, tagValue: "", tagW: 0, tagH: 0, flip: false, last: null, pose: null };
         actors.set(id, actor);
         return actor;
       };
@@ -519,6 +537,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
         const sysChecking = isChecking(check.current, sysAtDesk, sNow);
 
         const items: Drawable[] = built.map((p) => ({ id: p.id, kind: "piece", box: p.box }));
+        const tags: (Tag & { actor: Actor })[] = [];
         for (const e of extras) items.push({ id: e.id, kind: "piece", box: e.box });
         const screenModes: Partial<Record<CharacterId, DeskScreen>> = {};
 
@@ -529,19 +548,24 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
           screenModes[agent.id] = deskScreen(status, agent.id === "sys" && sysChecking);
           const v = visualFor(agent, status);
           const visual = resolveVisual(manifest, agent.id, v.state, { reducedMotion, preferStrip: true });
-          const f = roomToFloor(agent);
+          // Settled on a sofa seat (resting, asleep or not connected): drawn sitting on the cushions, not standing in
+          // the sofa. Everyone else is drawn exactly where the simulation has them.
+          const onSofa = atHome(agent) && sofaPoses.has(pose) ? sofaSeat(roomToFloor(agent), lounge.box) : null;
+          const f = onSofa ? onSofa.floor : roomToFloor(agent);
           const feet = P.toScreen(f);
-          // Facing: the direction of travel on screen; seated or checking, towards the desk's screens.
+          // Facing: the direction of travel on screen; once settled, towards what the pose is about (the desk's
+          // screens, the approvals station, the table).
           let heading = actor.last ? isoHeading(actor.last, agent) : null;
-          if (!heading && (seatedPoses.has(pose) || pose === "checking-screens")) {
-            const own = built.find((p) => p.owner === agent.id);
-            if (own) heading = isoHeading(agent, { x: ((own.box.u0 + own.box.u1) / 2 / 16) * 100, y: 30 + own.box.v0 * 10 });
+          if (!heading) {
+            const target = facingPiece(pose, agent.id);
+            const piece = target ? built.find((p) => p.id === target) : undefined;
+            if (piece) heading = headingToBox(f, piece.box);
           }
           if (heading) actor.flip = facingFor(heading).flip;
           actor.last = { x: agent.x, y: agent.y };
           const c = manifest.characters[agent.id]!;
-          // Seated (no sitting frames exist yet): the picture's legs are hidden and its hips rest on the chair's seat.
-          const seated = seatedPoses.has(pose);
+          // Seated (no sitting frames exist yet): the picture's legs are hidden and its hips rest on the seat.
+          const seated = seatedPoses.has(pose) || !!onSofa;
           const crop = seated ? SEATED_CROP : 1;
           let t: Texture | null;
           if (visual.kind === "strip") {
@@ -559,7 +583,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             const sx = actor.flip ? -k : k;
             if (sprite.scale.x !== sx || sprite.scale.y !== k) { sprite.scale.set(sx, k); dirty = true; }
           }
-          const seatDrop = seated ? -SEAT_HEIGHT * P.lift : 0;
+          const seatDrop = seated ? -(onSofa ? onSofa.height : SEAT_HEIGHT) * P.lift : 0;
           const px = Math.round(feet.x * 2) / 2, py = Math.round((feet.y + seatDrop) * 2) / 2;
           if (sprite.x !== px || sprite.y !== py) { sprite.position.set(px, py); dirty = true; }
           const alpha = v.dimmed ? 0.45 : pose === "sleeping" ? 0.85 : 1;
@@ -577,16 +601,24 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
             const tw = actor.tagText.width + 14, th = actor.tagText.height + 5;
             actor.tagBg.clear().roundRect(-tw / 2, -th, tw, th, th / 2).fill({ color: 0x1d2321, alpha: 0.72 }).circle(-tw / 2 + 7, -th / 2, 2.6).fill({ color: status ? presenceDot[status.presence] : muted });
             actor.tagText.position.set(4, -2);
+            actor.tagW = tw;
+            actor.tagH = th;
             dirty = true;
           }
-          const tagY = Math.round(py - h * (seated ? SEATED_CROP - 0.1 : 0.86));
-          if (actor.tag.x !== px || actor.tag.y !== tagY) { actor.tag.position.set(px, tagY); dirty = true; }
+          tags.push({ id: agent.id, x: px, y: Math.round(py - h * (seated ? SEATED_CROP - 0.1 : 0.86)), w: actor.tagW, h: actor.tagH, actor });
           if (actor.pose !== pose) {
             actor.pose = pose;
             const btn = buttons.current.get(agent.id);
             if (btn) { btn.dataset.pose = pose; btn.title = `${c.name}: ${poseLabel[pose]}`; }
           }
           items.push({ id: `actor-${agent.id}`, kind: "actor", box: actorBox(f) });
+        }
+
+        // Name tags: moved up where two would overlap, or where one would cover a screen's writing.
+        const tagYs = separateTags(tags, 2, screenRects);
+        for (const t of tags) {
+          const y = tagYs[t.id]!;
+          if (t.actor.tag.x !== t.x || t.actor.tag.y !== y) { t.actor.tag.position.set(t.x, y); dirty = true; }
         }
 
         // Depth order: furniture, chairs and characters sorted together; only reapplied when it changes.

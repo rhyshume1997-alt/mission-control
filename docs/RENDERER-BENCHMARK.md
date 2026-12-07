@@ -146,3 +146,34 @@ on 6 December (an older build, above) was 57.0 fps, p95 18.1 ms, 8.9% CPU and 42
   ChatGPT at the approvals station for a simulated approval (badge 1), Grok not connected on the sofa (dimmed), Sys
   looking at his screens after a simulated monitoring reading, the rest available. All furniture is placeholder art.
 - `docs/evidence/office-iso-tablet-1280-2026-12-07.png`: the same at 1280 × 800, fixture data only.
+
+These first two screenshots show three placement faults, fixed the same day:
+
+- **Grok drawn standing inside the sofa.** A character that is not connected (or disconnected, or resting) is placed on
+  one of the lounge's sofa seats. Those seat points lie inside the sofa's floor rectangle, in its backrest, because the
+  flat office draws people over the sofa's picture. The isometric renderer drew a standing figure there. It now draws a
+  settled character on a sofa seat sitting on the cushions, clear of the arms, at seat height (`sofaSeat` in
+  `office-iso.ts`); the simulation is unchanged.
+- **ChatGPT "awaiting approval" in the middle of the floor.** The first place in the approvals queue was about 1.5
+  tiles from the drawn kiosk (a narrow box in the middle of a wide floor rectangle). The queue now starts beside the
+  station (`seats.approvals` in `office-layout.ts`, which also brings the flat office's queue closer), the station is
+  drawn as a counter across its whole rectangle with the terminal at the queue's end, and whoever waits there faces it.
+- **Grok's own station was on the corner of Sys's desk.** Found by the new tests rather than the screenshot: Grok's
+  standing spot (and chair) overlapped Sys's security desk. Grok's watch station is now slightly narrower and further
+  left (`hangar` and `pieceWidth.grok`).
+
+Labels were also checked. The writing on a desk's screens was on the screen nearest its owner, so the owner standing
+beside the desk hid it ("Av…" on Gemini's desk), and name tags could cover screen writing or each other (Sys's tag over
+his screens). The state is now written on a screen further along the desk, and name tags move up just enough to clear
+each other and any screen's writing (`separateTags`). Tests in `office-iso.test.ts` cover every station point and
+every seat, the chairs, Grok's sofa seat, the walk to the approvals station and the tag spacing.
+
+After the fixes, captured with `node scripts/office-bench.mjs --renderer iso --scenario mixed --time 1 --seconds 1
+--warmup 4 --shot <file>` (`BENCH_CHANNEL=chrome`, headless Chrome 158.0.8127.108, WebGL on ANGLE Direct3D 11) against
+the dev server (`vite dev` with `VITE_AUTH_ENABLED=false`, an empty temporary data directory):
+
+- `docs/evidence/office-iso-desktop-1920-2026-12-07-placement.png` (1920 × 1080) and
+  `docs/evidence/office-iso-tablet-1280-2026-12-07-placement.png` (1280 × 800). **Fixture data only, no real records**:
+  the Character lab's "Mixed" simulated situation, as above. Grok sits on the sofa, dimmed; ChatGPT stands at the
+  approvals counter facing it, with the badge showing 1; Sys is looking at his screens after a simulated reading. All
+  furniture is placeholder art.
