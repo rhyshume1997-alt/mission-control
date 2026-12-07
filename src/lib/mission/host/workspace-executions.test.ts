@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { consolidate, progressText, sessionsFrom, tidyPath, waitingReason, workerRefusal, type ChainView } from "./workspace-executions.ts";
+import { consolidate, progressText, routeFor, sessionsFrom, tidyPath, waitingReason, workerRefusal, type ChainView } from "./workspace-executions.ts";
 
 test("paths inside a job folder are shown relative to it", () => {
   assert.equal(tidyPath(String.raw`tool: Read C:\Users\x\mc-worker\data\jobs\exec-test\t-d4fa7f28-47d\worktree\src\stock.js`), "tool: Read worktree/src/stock.js");
@@ -77,4 +77,13 @@ test("a refusal comes from the worker's own admission rule on its last report, f
   const tight = worker(20 * GiB, [], 6 * GiB);
   assert.equal(workerRefusal([tight], now)("ollama", "qwen2.5-coder:7b"), null);
   assert.ok(workerRefusal([tight], now)("ollama", "qwen2.5-coder:32b"), "the large model is refused on the same report");
+});
+
+test("one route for what a step is sent with, used by both start and plan approval (RC3 review of 322c8fc)", () => {
+  // FIXTURE model names. OpenCode is sent the worker's first enabled local model; the cloud tools are sent none.
+  const targets = { models: { opencode: ["FIXTURE-local-coder", "FIXTURE-second"] } };
+  assert.deepEqual(routeFor(targets, "opencode", "codex"), { authorModel: "FIXTURE-local-coder", reviewerModel: null, baseBranch: null, missingLocalModel: false });
+  assert.deepEqual(routeFor(targets, "claude_code", "opencode"), { authorModel: null, reviewerModel: "FIXTURE-local-coder", baseBranch: null, missingLocalModel: false });
+  assert.deepEqual(routeFor({}, "claude_code", "codex"), { authorModel: null, reviewerModel: null, baseBranch: null, missingLocalModel: false });
+  assert.equal(routeFor({}, "opencode", "codex").missingLocalModel, true, "OpenCode with no local model enabled is refused");
 });
