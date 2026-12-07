@@ -16,9 +16,12 @@ It takes a website enquiry (name, email, business, website, message, budget band
    or general enquiry) by keyword rules; urgency (high, medium, low) by keyword rules; a 0-100 **fit score** from
    listed points (budget, has a website, gave a business name, business-style email address, message length, a named
    service, urgency). Every lead carries `fitReasons`, so you can see why. Obvious spam wording or two or more links
-   gives `spam`, which is kept out of the leads.
-4. **De-duplicates** on the email address, or on the same website host plus the same name.
+   gives `spam`, which is kept out of the leads. Malformed budgets such as `-5000` count as `unspecified`.
+4. **De-duplicates** on the email address, or on the same website host plus the same name (an alternate address that matched
+   this way is remembered too).
 5. **Stores** each new lead in the workflow's own stored data (inside n8n's data volume) and returns one result per enquiry.
+   At 5000 stored leads, further new enquiries get the status `not_stored_cap_reached` and are neither stored nor remembered,
+   so sending them again later is not wrongly called a duplicate.
 
 The rules live in one file, [`enquiry-logic.cjs`](enquiry-logic.cjs). `build-workflow.mjs` copies it unchanged into the
 "Process enquiries" Code node of [`enquiry-intake.workflow.json`](enquiry-intake.workflow.json), and the tests check the
@@ -70,20 +73,46 @@ duplicate on a second run). That last test is a stand-in: it is **not** n8n's Co
 - No external services, credentials, or HTTP requests out of n8n. The website address is tidied as text, never visited.
 - No AI or LLM: every decision is a rule you can read, and each score lists its reasons.
 - No real people, clients, prices or data: the dataset is fictional.
-- No authentication on the webhook. It is reachable only on the tailnet (the installer's design); anyone on the tailnet can post to it.
+- No authentication on the webhook by default (see "Securing the webhook" below).
 - No file written to the host: n8n has no host folder mounted. Leads are kept in the workflow's stored data (see below).
 - It is not a CRM. There is no way yet to view or export the stored leads other than from an execution's output.
+
+## Securing the webhook
+
+The webhook has no sign-in. Whoever can reach port 5443 on the tailnet can post a lead without an n8n account, and could
+pre-submit someone's address so their real enquiry is later called a duplicate. Keep the tailnet access rules for 5443 to
+your own devices (the installer's README step 7). For a stronger check, switch on the optional shared token:
+
+1. In n8n, open the "Process enquiries" Code node and set `const REQUIRED_TOKEN = '';` to a long random value you generate
+   (for example from your password manager). Never put it in the repository or a chat.
+2. Send it as a header: `curl -H 'x-dgs-intake-token: <the value>' ...`. A call without it, or with a wrong one, gets
+   `{"status":"unauthorised"}` and nothing is stored. "Execute workflow" runs carry no headers and are not checked.
+3. The value sits in the workflow itself, so anyone who can open the workflow in n8n can read it, and it is in workflow
+   exports and backups. n8n's own Webhook **Authentication > Header Auth** is the alternative, but it needs a saved
+   credential, which is a separate approval; it was not used so that the demo needs none.
+
+## Concurrent calls
+
+Workflow stored data is read at the start of a run and written back at the end; n8n does not make that transactional. Two
+webhook calls at the same moment can both miss each other's new leads, so the same enquiry sent twice at once can be
+stored twice, or one call's leads can be lost. n8n 3.4.5 has no per-workflow "one at a time" switch that I could confirm
+(the workflow setting `executionOrder` only orders nodes within a run). The way to serialise is the instance-wide
+`N8N_CONCURRENCY_PRODUCTION_LIMIT=1` in `compose.yml`: a reviewed installer change, not made here, and it would hold up
+every workflow. For a demo this is accepted; a real intake should use a store with proper transactions.
 
 ## Known limits and things not verified
 
 - **Not run in n8n.** The Code nodes use `$input.all()` and `$getWorkflowStaticData('global')`; whether 3.4.5's Code node
-  (task runner) behaves as assumed is unverified, as is the webhook node's `lastNode` response.
+  (task runner) behaves as assumed is unverified. The webhook is set to `lastNode` with `responseData: allEntries` (checked against
+  n8n's source by a reviewer, not seen running) so a batch POST returns every result, not only the first.
 - **Stored data** holds up to 5000 leads plus their duplicate keys, in the n8n database. It is meant for the demo.
   Reading it back is not built. A better store (n8n's Data table node, which needs a table created by hand in the UI, or a
   small file in the data volume via the Read/Write Files node, whose allowed folder must be checked first because the
   installer sets `N8N_USER_FOLDER=/home/node`) should be chosen after seeing what 3.4.5 offers.
 - Fit scoring weights and keywords are a first guess, not tuned on real enquiries. Budgets are assumed to be in pounds.
 - A webhook call handles at most 100 enquiries; extra ones are ignored and `truncated` is set.
+- Lead ids are 16 hex digits from a simple non-cryptographic hash; a clash is detected and the id lengthened, never overwritten.
+- Website paths keep their case; only the scheme and host are lower-cased.
 
 ## Connecting it to real enquiries later (needs the owner's approval first)
 

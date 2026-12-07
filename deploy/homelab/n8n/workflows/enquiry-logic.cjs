@@ -33,18 +33,26 @@ function clean(value, max) {
 
 function normaliseEmail(value) {
   const email = clean(value, 254).toLowerCase();
-  return /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email) ? email : '';
+  const parts = email.split('@');
+  if (parts.length !== 2 || parts[0].length > 64) return '';
+  if (!/^[a-z0-9_%+-]+(\.[a-z0-9_%+-]+)*$/.test(parts[0])) return '';
+  const labels = parts[1].split('.');
+  if (labels.length < 2) return '';
+  for (let i = 0; i < labels.length; i += 1) {
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(labels[i])) return '';
+  }
+  return email;
 }
 
-// Returns { website (secure address with host and path, or empty), host, unreadable }. Query strings and
+// Returns { website (secure address with host and path, or empty), host, unreadable }. Only the scheme and host are lower-cased; a path can be case-sensitive. Query strings and
 // fragments are dropped. The address is only ever tidied as text; nothing here fetches it.
 function normaliseWebsite(value) {
-  const raw = clean(value, 300).toLowerCase();
+  const raw = clean(value, 300);
   if (!raw) return { website: '', host: '', unreadable: false };
-  let rest = raw.replace(/^https?:\/\//, '').replace(/^www\./, '');
+  let rest = raw.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
   rest = rest.split(/[?#]/)[0];
   const slash = rest.indexOf('/');
-  const host = slash === -1 ? rest : rest.slice(0, slash);
+  const host = (slash === -1 ? rest : rest.slice(0, slash)).toLowerCase();
   const path = slash === -1 ? '' : rest.slice(slash).replace(/\/+$/, '');
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return { website: '', host: '', unreadable: true };
   return { website: 'https://' + host + path, host: host, unreadable: false };
@@ -56,6 +64,7 @@ function normaliseBudget(value) {
   if (!text) return { band: 'unspecified', unreadable: false };
   if (BUDGET_BANDS.indexOf(text) !== -1) return { band: text, unreadable: false };
   if (/notsure|noidea|unsure|dontknow|don'tknow|flexible|tbc|openminded/.test(text)) return { band: 'not-sure', unreadable: false };
+  if (/(^|[^0-9])-[0-9]/.test(text)) return { band: 'unspecified', unreadable: true };
   const numbers = [];
   const pattern = /(\d+(?:\.\d+)?)(k?)/g;
   let match;
@@ -122,21 +131,32 @@ function fitBand(score) {
   return 'weak';
 }
 
-// Small deterministic id from the dedupe key (djb2). Not secure, not meant to be: it only names a lead.
+// Deterministic 64-bit-ish id from the dedupe key (two 32-bit hashes). Not secure, not meant to be: it only names a lead.
+// processEnquiries checks it against the ids already in use and lengthens it if two keys ever collide.
 function leadIdFor(key) {
-  let hash = 5381;
-  for (let i = 0; i < key.length; i += 1) hash = ((hash * 33) ^ key.charCodeAt(i)) >>> 0;
-  return 'lead-' + ('00000000' + hash.toString(16)).slice(-8);
+  let h1 = 5381;
+  let h2 = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    const code = key.charCodeAt(i);
+    h1 = ((h1 * 33) ^ code) >>> 0;
+    h2 = Math.imul(h2 ^ code, 16777619) >>> 0;
+  }
+  return 'lead-' + ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
 }
 
 // rawList: array of objects with name, email, business, website, message, budget (and an optional "ref").
 // known: map of dedupe key -> leadId already stored (it is not changed; new keys come back in newKnown).
+// slots: how many more leads may be stored (default: no limit). A lead beyond that gets the status
+// 'not_stored_cap_reached' and none of its keys enter newKnown, so storing and de-duplicating stay in step.
 // Returns { results, newKnown, summary }.
-function processEnquiries(rawList, known) {
+function processEnquiries(rawList, known, slots) {
+  let slotsLeft = typeof slots === 'number' ? slots : Infinity;
+  const usedIds = {};
+  Object.keys(known || {}).forEach(function (key) { usedIds[known[key]] = true; });
   const seen = Object.assign({}, known || {});
   const newKnown = {};
   const results = [];
-  const summary = { received: 0, new: 0, duplicate: 0, rejected: 0, spam: 0 };
+  const summary = { received: 0, new: 0, duplicate: 0, rejected: 0, spam: 0, not_stored_cap_reached: 0 };
   const list = Array.isArray(rawList) ? rawList : [];
   for (let index = 0; index < list.length; index += 1) {
     const raw = list[index] && typeof list[index] === 'object' ? list[index] : {};
@@ -177,15 +197,26 @@ function processEnquiries(rawList, known) {
     if (seen[emailKey]) { matchedOn = 'email'; duplicateOf = seen[emailKey]; }
     else if (siteKey && seen[siteKey]) { matchedOn = 'website-and-name'; duplicateOf = seen[siteKey]; }
     if (duplicateOf) {
+      // Remember an alternate address that matched through website and name, so it is found by email next time.
+      if (matchedOn !== 'email') { seen[emailKey] = duplicateOf; newKnown[emailKey] = duplicateOf; }
       summary.duplicate += 1;
       results.push({ status: 'duplicate', ref: ref, email: email, duplicateOf: duplicateOf, matchedOn: matchedOn });
       continue;
     }
 
+    if (slotsLeft < 1) {
+      summary.not_stored_cap_reached += 1;
+      results.push({ status: 'not_stored_cap_reached', ref: ref, email: email });
+      continue;
+    }
+    slotsLeft -= 1;
+    let leadId = leadIdFor(emailKey);
+    for (let attempt = 2; usedIds[leadId]; attempt += 1) leadId = leadIdFor(emailKey) + '-' + attempt;
+    usedIds[leadId] = true;
     const service = classifyService(message);
     const lead = {
       status: 'new',
-      leadId: leadIdFor(emailKey),
+      leadId: leadId,
       ref: ref,
       name: name,
       email: email,
