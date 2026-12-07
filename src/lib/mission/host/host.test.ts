@@ -409,12 +409,15 @@ describe("deployment safeguards", () => {
     assert.ok(emptySysIncidentRoots >= 19, String(emptySysIncidentRoots));
     // Sys's 0029 definitions are about 4 KB of schema text, one more sqlite_schema page with RC3's (measured: 4,083 bytes,
     // 16 schema pages in all). A fixed cost of the schema, so it is counted here and the churn bound stays as it was.
+    // Viewer devices (0031): the table and its primary-key autoindex, empty here.
+    const emptyViewerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name = 'viewer_devices' or name like 'sqlite\\_autoindex\\_viewer\\_devices%' escape '\\') and rootpage>0").get()?.n);
+    assert.equal(emptyViewerRoots, 2);
     const schemaSpill = 4;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
       { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - emptyWorkerRoots - emptyWorkspaceRoots - emptySysRoots - emptySysIncidentRoots - schemaSpill;
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - emptyWorkerRoots - emptyWorkspaceRoots - emptySysRoots - emptySysIncidentRoots - emptyViewerRoots - schemaSpill;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);

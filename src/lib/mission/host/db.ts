@@ -6,6 +6,7 @@ import { workerMigration } from "./worker-migration.ts";
 import { rc3Migration } from "./rc3-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
+import { viewerDeviceMigration } from "./viewer-devices.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
 import { sysMigration } from "./sys-store.ts";
 import { agentParallelMigration, planDispatchMigration, planMigration } from "./plans-migration.ts";
@@ -548,6 +549,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   // Sys incidents, baselines, inventory and briefings (0029). 0028 is taken on another branch; 0034 is Qwen Ops.
   sysMigration,
   rc3Migration,
+  // Viewer devices (0031): read-only display tokens for the desktop companion. 0032 is retired and 0034 is Qwen Ops.
+  viewerDeviceMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

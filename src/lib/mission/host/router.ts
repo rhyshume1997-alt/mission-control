@@ -51,12 +51,15 @@ import { configuredOllama } from "./ozo-provider.ts";
 import { createWorkspace } from "./workspace-router.ts";
 import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
+import { createViewerDevices } from "./viewer-devices.ts";
+import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
+import { companionFeed } from "../characters/companion-view.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; viewerDevices: ReturnType<typeof createViewerDevices> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -244,7 +247,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       clock: config.now,
       records: () => ({ incidents: sysStore!.incidents({ limit: 60 }), briefing: sysStore!.briefing(), at: sysStore!.state().at }),
     }),
-  }) };
+  }), viewerDevices: createViewerDevices(db, { clock: config.now }) };
   return {
     get db() {
       return ctx.db;
@@ -411,19 +414,23 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const session = userFromRequest(ctx, request);
       if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      return json({
-        at: (ctx.config.now ?? Date.now)(),
-        ozo: ctx.ozo.snapshot(),
-        workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
-        ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
-        monitoring: latestMonitoring(ctx.db, (ctx.config.now ?? Date.now)()),
-        windowsSecurity: latestWindowsSecurity(ctx.db, (ctx.config.now ?? Date.now)()),
-        // Stable, no free text: whether a genuine open Sys incident exists and how severe. The office keys on this.
-        sys: ctx.sysStore.office(),
-        // Counts for the tablet kiosk: numbers only.
-        kiosk: kioskCounts(ctx.db, (ctx.config.now ?? Date.now)()),
-      });
+      return json(officeSnapshot(ctx));
     }
+    if (path === "/api/v1/office/companion") {
+      // A viewer device's only route: read-only. Only a viewer-device bearer credential is accepted here; a session
+      // cookie is not, and nothing opens CORS.
+      if (method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const auth = ctx.viewerDevices.authenticate(request.headers.get("authorization"));
+      if (!auth.ok) {
+        const headers = new Headers();
+        if (auth.status === 429) headers.set("retry-after", "60");
+        return json({ error: auth.status === 429 ? "rate_limited" : "unauthorised" }, auth.status, headers);
+      }
+      if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+      const snapshot = officeSnapshot(ctx);
+      return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals));
+    }
+    if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path.startsWith("/api/v1/sys/")) {
       return await ctx.sys({
         request, path, json, read: () => readJson(request, 16 * 1024),
@@ -980,6 +987,63 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
   if (!created.ok) return json({ error: created.error }, 400);
   writeAudit(ctx.db, user.email, "Viewer created", body.email.trim().toLowerCase());
   return json({ id: created.id, role: "viewer" });
+}
+
+/** The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs. */
+function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
+  const now = (ctx.config.now ?? Date.now)();
+  return {
+    at: now,
+    ozo: ctx.ozo.snapshot(),
+    workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
+    ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
+    monitoring: latestMonitoring(ctx.db, now),
+    windowsSecurity: latestWindowsSecurity(ctx.db, now),
+    // Stable, no free text: whether a genuine open Sys incident exists and how severe. The office keys on this.
+    sys: ctx.sysStore.office(),
+    // Counts for the tablet kiosk: numbers only.
+    kiosk: kioskCounts(ctx.db, now),
+  } as unknown as OfficeSnapshot & Record<string, unknown>;
+}
+
+/**
+ * The guard in front of every method on the device-credential management routes, reads included: a signed-in operator
+ * that is not a preview session, the request header, and proof the request comes from this origin. A foreign Origin is
+ * refused; with no Origin, the browser's Sec-Fetch-Site must say same-origin or none. A client that sends neither header
+ * is refused here, unlike the general operator write check (csrfOk), which accepts a missing Origin. That wider gap in
+ * csrfOk is left as it is; it is noted in docs/SECURITY.md.
+ */
+function deviceAdmin(ctx: Ctx, request: Request): SessionUser | Response {
+  const user = userFromRequest(ctx, request);
+  if (user?.role !== "operator") return json({ error: "not_found" }, 404);
+  if (user.preview) return json({ error: "preview" }, 403);
+  if (request.headers.get(REQUEST_HEADER) !== "1") return json({ error: "csrf" }, 403);
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    if (origin !== (ctx.config.publicOrigin ?? new URL(request.url).origin)) return json({ error: "csrf" }, 403);
+  } else {
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== "same-origin" && site !== "none") return json({ error: "csrf" }, 403);
+  }
+  return user;
+}
+
+/** Operator only, behind deviceAdmin: list, create and revoke viewer devices. Not tied to a module, so a device can always be revoked. */
+async function viewerDevices(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+  const user = deviceAdmin(ctx, request);
+  if (isResponse(user)) return user;
+  if (path === "/api/v1/viewer-devices" && method === "GET") return json({ devices: ctx.viewerDevices.list() });
+  if (method !== "POST") return json({ error: "not_found" }, 404);
+  const body = (await readJson(request, 2048)) as { name?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (path === "/api/v1/viewer-devices") {
+    const created = ctx.viewerDevices.create(typeof body.name === "string" ? body.name : "", user.email);
+    if ("error" in created) return json({ error: created.error }, created.error === "capacity" ? 409 : 400);
+    return json(created, 201);
+  }
+  const revoke = /^\/api\/v1\/viewer-devices\/(vd-[0-9a-f]{16})\/revoke$/.exec(path);
+  if (revoke) return ctx.viewerDevices.revoke(revoke[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  return json({ error: "not_found" }, 404);
 }
 
 /** The office shows agent tasks and AI workspace activity together. Both are real records; neither is invented. */
