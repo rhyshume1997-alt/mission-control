@@ -407,7 +407,7 @@ describe("deployment safeguards", () => {
     // Digital Growth Studio (0032) adds 7 tables, their indexes and their autoindexes, empty here.
     const emptyGrowthRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'growth\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_growth\\_%' escape '\\') and rootpage>0").get()?.n);
     assert.ok(emptyGrowthRoots >= 12, String(emptyGrowthRoots));
-    const schemaSpill = 3;
+    const schemaSpill = 4;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
