@@ -6,6 +6,7 @@ import { workerMigration } from "./worker-migration.ts";
 import { rc3Migration } from "./rc3-migration.ts";
 import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
+import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
@@ -554,6 +555,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   ozoHopsMigration,
   // Ozo project conversations (0037).
   ozoProjectsMigration,
+  // Ozo progress updates and the morning briefing (0038).
+  ozoUpdatesMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

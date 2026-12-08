@@ -43,8 +43,9 @@ const eventInput = z.strictObject({
     "approval.decided",
     "fixture.measurement",
     "sys.incident",
+    "ozo.update",
   ]),
-  source: z.enum(["operator", "fixture", "sys"]),
+  source: z.enum(["operator", "fixture", "sys", "ozo"]),
   severity: severitySchema,
   observedAt: z.number().int().nonnegative(),
   correlationId: identifier,
@@ -69,10 +70,12 @@ const payloads = {
   }),
   // Sys's incidents (high and critical only). The incident id is the subject; the message is Sys's own sentence.
   "sys.incident": z.strictObject({ subject: identifier, message: z.string().min(1).max(240) }),
+  // Ozo's progress updates and morning briefing notice: a short factual line built from a recorded job, proposal or briefing.
+  "ozo.update": z.strictObject({ subject: identifier, message: z.string().min(1).max(240) }),
 };
 
 const notificationInput = z.strictObject({
-  source: z.enum(["operator", "fixture", "sys"]),
+  source: z.enum(["operator", "fixture", "sys", "ozo"]),
   subject: identifier,
   severity: severitySchema,
   title: z.string().min(1).max(100),
@@ -205,7 +208,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
     const payload = JSON.stringify(payloads[event.type].parse(event.payload));
     if (Buffer.byteLength(payload) > limits.payloadBytes)
       throw new PlatformError(413, "payload_too_large");
-    if ((event.source === "fixture") !== (event.type === "fixture.measurement") || (event.source === "sys") !== (event.type === "sys.incident")) {
+    if ((event.source === "fixture") !== (event.type === "fixture.measurement") || (event.source === "sys") !== (event.type === "sys.incident") || (event.source === "ozo") !== (event.type === "ozo.update")) {
       throw new PlatformError(400, "invalid_source");
     }
     const existing = db
@@ -382,7 +385,8 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
       return db
         .prepare(
           `select n.id, n.source, n.severity, n.title, n.message, n.device_id, n.integration_id, n.project_id,
-        n.simulated, n.updated_at, n.occurrences, coalesce(s.state,'unread') as state
+        n.simulated, n.updated_at, n.occurrences, coalesce(s.state,'unread') as state,
+        (select o.link from ozo_notices o where o.subject = n.subject and n.source = 'ozo') as link
         from platform_notifications n left join platform_inbox_state s on s.notification_id = n.id and s.user_id = ?
         where n.workspace = ? and n.updated_at >= ? and n.simulated <= ?
         and (n.source <> 'sys' or ? = 'operator')
