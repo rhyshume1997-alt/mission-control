@@ -255,3 +255,12 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Modes: Normal allows the model; Creative, Gaming and Low resource keep it off. It also stays off automatically while Resolve, Remotion or Whisper runs. Nothing loads until first use.
 - Final check on 5f1a291: typecheck exit 0; test:mission 935 of 939 pass. The 4 failures are the known Windows ones.
 - Live load of the 4B: NOT RUN. Resolve and Remotion are running and free RAM is 2.8 GB, which is the intended pause.
+
+## 8 Dec 2026, 02:15: ChatGPT through Ozo (waiting for the owner's sign-in)
+
+- `claude/ozo-chatgpt` 6d343b4 and 51aeee7, pushed.
+- A `chatgpt` relay tool runs the OpenCode desktop CLI 2.4.5 with a deny-by-default per-job config (openai provider only, no edits, no shell, no sharing), read-only or research, and no repository. The npm 1.19.6 CLI is refused.
+- It counts as available only when an `openai/` model is listed and `auth list` shows a ChatGPT or OAuth sign-in. An API key is refused, so there is no billed usage.
+- Real status checked: v2.4.5; no openai models; "No authenticated integrations". So Ozo says "ChatGPT needs signing in", and the other tools are unaffected.
+- test:mission: 948 of 952 pass; the 4 failures are the known Windows ones.
+- A real ChatGPT job, and the wording of a signed-in `auth list`: NOT RUN until the owner signs in. Added to the home checklist.

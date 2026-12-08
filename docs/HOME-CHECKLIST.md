@@ -13,7 +13,7 @@ This is the one list of things only you can do. Everything else carries on witho
 
 | What | Where | What to do |
 |---|---|---|
-| ChatGPT text, for Ozo | OpenCode desktop app (Desktop shortcut "OpenCode") | Open the providers or connect screen, choose **OpenAI**, then **Sign in with ChatGPT**, and finish in the browser. Usage counts against your ChatGPT plan, with no extra charge. Your 8 existing OpenCode sessions are kept; signing in doesn't touch them. |
+| ChatGPT text, for Ozo | OpenCode desktop app (Desktop shortcut "OpenCode") | Open the providers or connect screen, choose **OpenAI**, then **Sign in with ChatGPT**, and finish in the browser. Usage counts against your ChatGPT plan, with no extra charge. Your 8 existing OpenCode sessions are kept; signing in doesn't touch them. Then tell Claude "ChatGPT signed in": Claude checks the sign-in shows as your ChatGPT plan (not a paid key) and runs one small test job through Ozo. |
 | Gemini | Nothing to do | The Antigravity CLI 1.5.25 is already installed and signed in (tested 7 Dec: it replied "READY"). |
 | Claude, Codex, Grok | Nothing to do | Already signed in and working. |
 
