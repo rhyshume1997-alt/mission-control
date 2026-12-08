@@ -209,3 +209,15 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Migration 0038. test:mission: 846 of 850 pass; the 4 failures are the known Windows ones. Typecheck clean.
 - The browser check of the briefing panel: NOT RUN. It happens when the branches are merged.
 - Updates need the Notifications module switched on, which is now on the home checklist.
+
+## 8 Dec 2026, 00:15: desktop companion
+
+- `claude/companion-live` 57c6407 (server feed: viewer token, migration 0031, the running task's title, project, newest line and last output as capped text, Sys alert counts) and `claude/desktop-companion` 982d234 (the C# companion), both pushed.
+- Ozo is always present and clickable, with an "Open Ozo" button. Other characters appear only while a real job is reported and leave about 30 s after it ends. Clicking one shows its project, task, status and latest output.
+- Measured: 21.6 MB RAM, 0.18% of one core.
+- Tests:
+  - companion test.ps1: 88 tests, 0 failed;
+  - typecheck: pass;
+  - test:mission: 830 of 834 pass. Three of the four failures match the known Windows ones; the fourth ("WAL snapshots") fails on the unchanged base too.
+- A live Claude job appearing on the desktop: NOT RUN. The worker's admission rule refused it because free RAM stayed at 0.5 to 1.3 GB.
+- Why memory is low: DaVinci Resolve is open (about 10 GB private) for the owner's video editing session, plus Windows Terminal (7.6 GB private) and Google Drive (4.2 GB private). The admission rule is working as intended: Mission Control waits for the owner's creative work. Live demos are rescheduled for when Resolve is closed.
