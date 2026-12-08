@@ -43,7 +43,10 @@ it("the creative workspace is a setting of the worker, with checks on where it p
   assert.match(checkCreativeConfig(creativeCfg({ path: join(library, "sub") }), join(root, "data")) ?? "", /overlap a read-only media folder/, "the project cannot sit inside the media library");
   assert.match(checkCreativeConfig(creativeCfg({ path: root }), join(tmpdir(), "mc-creative-other-data")) ?? "", /overlap a read-only media folder/, "nor contain it");
   assert.throws(() => configSchema.shape.creativeWorkspace.unwrap().parse({ path: project, extra: 1 }));
-  assert.match(checkCreativeConfig(creativeCfg({ path: process.platform === "win32" ? "C:\\" : "/" }), join(root, "data")) ?? "", /drive or root/);
+  // The schema already refuses "/" (shorter than 3 characters), so the root check is tested on an unparsed copy; Windows' "C:\" gets through the schema.
+  const rootPath = process.platform === "win32" ? "C:\\" : "/";
+  if (rootPath.length < 3) assert.throws(() => creativeCfg({ path: rootPath }), "the schema refuses a root this short");
+  assert.match(checkCreativeConfig({ ...creativeCfg(), path: rootPath }, join(root, "data")) ?? "", /drive or root/);
 });
 
 it("only the one configured folder can be a creative job's working folder; a job names no path", () => {
