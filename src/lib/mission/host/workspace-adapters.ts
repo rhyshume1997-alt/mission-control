@@ -186,6 +186,25 @@ export function loopbackOllama(base: string, fetcher: typeof fetch = fetch): Ozo
       const json = (await res.json()) as { models?: { name: string; digest: string; remote_host?: unknown; remote_model?: unknown }[] };
       return (json.models ?? []).filter((m) => !remote(m)).map((m) => ({ name: m.name, digest: m.digest }));
     },
+    async unload(model, signal) {
+      const res = await fetcher(new URL("/api/chat", url), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({ model, messages: [], stream: false, keep_alive: 0 }) });
+      if (!res.ok) throw new Error("ollama_unload");
+      await res.arrayBuffer();
+    },
+    async complete(model, messages, o, signal) {
+      const shown = await fetcher(new URL("/api/show", url), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+      if (!shown.ok) throw new Error("ollama_show");
+      if (remote((await shown.json()) as { remote_host?: unknown; remote_model?: unknown })) throw new Error("ollama_remote_model");
+      const res = await fetcher(new URL("/api/chat", url), { method: "POST", signal, redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        model, messages, stream: false, think: o.think, keep_alive: o.keepAlive, truncate: false, shift: false,
+        ...(o.format ? { format: o.format } : {}),
+        options: { num_ctx: o.numCtx, num_predict: o.numPredict, temperature: o.temperature },
+      }) });
+      if (!res.ok) throw new Error("ollama_chat");
+      const json = (await res.json()) as { message?: { content?: unknown }; error?: unknown };
+      if (json.error || typeof json.message?.content !== "string") throw new Error("ollama_chat");
+      return json.message.content;
+    },
     async chat(model, messages, hooks) {
       const shown = await fetcher(new URL("/api/show", url), { method: "POST", signal: hooks.signal, redirect: "error", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
       if (!shown.ok) throw new Error("ollama_show");

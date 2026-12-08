@@ -56,6 +56,7 @@ import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
+import { createHeavyDetector, createOzoLocal, type OzoLocal } from "./ozo-local.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
@@ -88,6 +89,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let sysStore: ReturnType<typeof createSysStore>;
   // The desktop's local model runtime, if any. Ask Sys uses it and nothing else.
   let localModels: OzoProvider | undefined;
+  let ozoLocalHandle: OzoLocal | undefined;
   let sysTimer: ReturnType<typeof setInterval> | null = null;
   let updates: OzoUpdates;
   let updatesTimer: ReturnType<typeof setInterval> | null = null;
@@ -173,7 +175,19 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     const localRuntime = ozoOptions.provider ?? (reachable && config.workspaceOllama ? loopbackOllama(config.workspaceOllama) : undefined);
     localModels = localRuntime;
     const secretsDir = config.integrationSecretDir ?? join(config.dataDir, "integration-secrets");
+    // Ozo's small local brain. The mode is the agents' operating mode; nothing is loaded or polled until it is used.
+    const ozoLocal = reachable && localRuntime?.complete
+      ? createOzoLocal({
+          provider: () => localRuntime, mode: () => agents.controlMode(),
+          heavyApp: config.ozoHeavyApp ?? createHeavyDetector({ extra: (process.env.MC_OZO_HEAVY_APPS ?? "").split(",") }),
+          pressure: () => { try { return pressureReason(hardwareView().memory, config.now?.() ?? Date.now()); } catch { return null; } },
+          lease: { acquire: (id) => { if (inference.busy()) return false; inference.acquireOzo(id); return true; }, release: (id) => inference.release(id) },
+          clock: config.now, audit: (action, detail) => writeAudit(db, "ozo", action, detail),
+        })
+      : undefined;
+    ozoLocalHandle = ozoLocal;
     workspace = createWorkspace(db, {
+      ozoLocal,
       secretsDir,
       prices: () => anthropicPrices,
       clock: config.now,
@@ -275,7 +289,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); ozoLocalHandle?.close(); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 

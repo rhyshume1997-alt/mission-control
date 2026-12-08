@@ -8,6 +8,8 @@ import { HandoffInfo, type HandoffView } from "./handoff-info";
 import { ManualCard, type ManualView } from "./manual-card";
 import { parseManual } from "@/lib/mission/workspace/manual";
 import { HopCard, type HopView } from "./hop-card";
+import { OzoModeChip, OzoRouteCard } from "./ozo-route-card";
+import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace/ozo-route";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
@@ -423,6 +425,22 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       void load();
     }
   };
+  /** Unnamed text that reads like a hand-off: Ozo's routing (rules first, the small local model last) returns a proposal, a question or a pause. */
+  const [ozoRoute, setOzoRoute] = useState<{ content: string; route: Exclude<Route, { kind: "deterministic" }>; plain: () => void } | null>(null);
+  const askOzo = async (content: string, plain: () => void) => {
+    setError(null);
+    setOzoRoute(null);
+    try {
+      const route = await ws<Route>("POST", "relay/route", { chatId, text: content });
+      if (route.kind === "deterministic") plain(); else setOzoRoute({ content, route, plain });
+    } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not route that."); }
+  };
+  const approveOzo = (a: Action) => {
+    setOzoRoute(null);
+    if (a.type === "forward_last") void forwardLast(a.to, a.note);
+    else if (a.type === "send") void relaySend(`Hand this to ${{ claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok" }[a.to]}: ${a.text}`);
+    else void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`);
+  };
   const manualCreate = async (text: string) => {
     setError(null);
     try { await ws("POST", "manual", { chatId, text }); await loadHandoffs(); stick.current = true; } catch (e) { setError(e instanceof ApiError ? e.message : "That was not prepared."); }
@@ -537,6 +555,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       {hop && <HopCard hop={hop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
+      {ozoRoute && <OzoRouteCard route={ozoRoute.route} onApprove={approveOzo} onPlain={() => { const p = ozoRoute.plain; setOzoRoute(null); p(); }} onClose={() => setOzoRoute(null)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
@@ -544,7 +563,16 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           initialArtefact={attach}
           delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o), onPropose: (text, repo) => void propose(text, repo) } : undefined}
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
-          onSend={(content, o) => (hop && isPlainYes(content) ? void sayYes(content) : parseManual(content) ? void manualCreate(content) : execs && parseForward(content) ? void forwardLast(parseForward(content)!.to, parseForward(content)!.note) : execs && parseNamedTool(content) ? void relaySend(content) : void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) }))} />
+          onSend={(content, o) => {
+            const plain = () => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) });
+            if (hop && isPlainYes(content)) void sayYes(content);
+            else if (parseManual(content)) void manualCreate(content);
+            else if (execs && parseForward(content)) void forwardLast(parseForward(content)!.to, parseForward(content)!.note);
+            else if (execs && parseNamedTool(content)) void relaySend(content);
+            else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
+            else plain();
+          }} />
+        <OzoModeChip />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
     </div>

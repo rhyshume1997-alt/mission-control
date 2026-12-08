@@ -8,6 +8,8 @@ import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as exe
 import { createPlans, PlanNotFound } from "./workspace-plans.ts";
 import { planTools } from "../workspace/plan.ts";
 import { createRelay } from "./workspace-relay.ts";
+import { createOzoRouting } from "./workspace-ozo.ts";
+import type { OzoLocal } from "./ozo-local.ts";
 import { createProjects } from "./workspace-projects.ts";
 import { createManual, ManualRefused } from "./workspace-manual.ts";
 import { relayTools } from "../workspace/relay.ts";
@@ -87,7 +89,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
 }
 
 export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal };
 
 /**
  * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
@@ -143,6 +145,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const projectsMod = createProjects(db, store, clock);
   const manual = createManual(db, store, clock);
   const relay = executions ? createRelay(db, executions, plans, clock, projectsMod) : null;
+  const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -534,6 +537,19 @@ ${esc(body)}
             const target = picked.kind === "named" && picked.projectId !== open.projectId ? projectsMod.ozoChat(owner, picked.projectId).id : input.chatId;
             const result = relay.send(user, target, input);
             return ctx.json({ ...result, chatId: target, moved: target !== input.chatId, project: picked.kind === "named" ? picked.name : null }, 201);
+          }
+          // Ozo's small local brain: what an unnamed message means (rules first, the model last), plain-words status, two-line summaries, progress lines.
+          if (ozoRouting && rid === "route" && method === "POST") {
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(3).max(8000) }).parse(await body());
+            return ctx.json(await ozoRouting.route(user, input.chatId, input.text));
+          }
+          if (ozoRouting && rid === "local" && method === "GET") return ctx.json(await ozoRouting.status());
+          if (ozoRouting && rid === "local-cancel" && method === "POST") { ozoRouting.cancel(user); return ctx.json({ ok: true }); }
+          if (ozoRouting && rid === "summary" && method === "GET") return ctx.json(await ozoRouting.summary(user, id.parse(ctx.url.searchParams.get("executionId"))));
+          if (ozoRouting && rid === "progress" && method === "GET") {
+            const e = executions!.detail(owner, id.parse(ctx.url.searchParams.get("executionId"))).execution;
+            if (!(relayTools as readonly string[]).includes(e.author)) return ctx.json({ error: "not_found" }, 404);
+            return ctx.json(await ozoRouting.progress(user, { tool: e.author as (typeof relayTools)[number], project: store.chat(owner, e.chatId).projectId ? store.project(owner, store.chat(owner, e.chatId).projectId!).name : null, state: e.state === "running" ? "running" : e.state === "delivered" ? "finished" : "not_finished" }));
           }
           if (rid === "follow-up" && method === "POST") {
             const input = z.strictObject({ executionId: id, message: z.string().trim().min(3).max(2000), preview: z.boolean().default(false) }).parse(await body());

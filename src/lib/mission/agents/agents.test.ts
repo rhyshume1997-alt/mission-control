@@ -128,7 +128,7 @@ it("local models are discovered from runtime snapshots without hardcoded names",
 
 // --- Operating modes -----------------------------------------------------------------------------------
 it("operating modes admit work by permitted workload, concurrency, window and VRAM reserve, and can only advise", () => {
-  assert.deepEqual([...modeIds], ["gaming", "editing", "ai_development", "overnight_automation", "balanced", "maintenance"]);
+  assert.deepEqual([...modeIds], ["gaming", "editing", "ai_development", "overnight_automation", "balanced", "maintenance", "low_resource"]);
   const state = { vramTotal: 16 * gib, vramUsed: 2 * gib, runningLocal: 0, hour: 14 };
   for (const mode of modeIds) for (const w of workloads) assert.deepEqual(admit(mode, w, state).actions, [], `${mode} ${w}`);
   for (const w of workloads) assert.equal(admit("gaming", w, state).allowed, false, "gaming admits nothing");
