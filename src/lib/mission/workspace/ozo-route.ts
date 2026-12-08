@@ -140,7 +140,9 @@ export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
     return { kind: "propose", by: "keywords", project: null, summary: describe({ type: "forward_last", to, note: "" }), action: { type: "forward_last", to, note: "" } };
   }
   const t = text.trim();
-  const action: Action = provider === "chatgpt" ? { type: "manual", target: "chatgpt_image", text: t } : { type: "send", to: providerTool[provider]!, text: t };
+  // The image prompt reads "Make an image of ...", so the owner's own request verb is dropped from what follows it.
+  const picture = t.replace(/^(?:please\s+)?(?:can you\s+)?(?:make|create|generate|draw|design|produce)\s+(?:me\s+)?(?:an?\s+)?/i, "");
+  const action: Action = provider === "chatgpt" ? { type: "manual", target: "chatgpt_image", text: picture || t } : { type: "send", to: providerTool[provider]!, text: t };
   return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
 }
 

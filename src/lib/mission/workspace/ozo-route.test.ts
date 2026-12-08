@@ -32,7 +32,7 @@ test("keyword rules decide image, research, review and second-opinion hand-offs"
   const n = ruleRoute("review this pull request for bugs", true);
   assert.deepEqual(n && n.kind === "propose" && n.action, { type: "send", to: "codex", text: "review this pull request for bugs" });
   const img = ruleRoute("generate three thumbnail images for the reel", false);
-  assert.deepEqual(img && img.kind === "propose" && img.action, { type: "manual", target: "chatgpt_image", text: "generate three thumbnail images for the reel" });
+  assert.deepEqual(img && img.kind === "propose" && img.action, { type: "manual", target: "chatgpt_image", text: "three thumbnail images for the reel" });
 });
 
 test("a keyword forward with no earlier reply asks rather than guessing", () => {
