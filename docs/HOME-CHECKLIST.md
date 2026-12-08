@@ -35,7 +35,8 @@ This is the one list of things only you can do. Everything else carries on witho
 ## 4. At the PC
 
 1. **Desktop companion:** when it's ready, run it once. Windows may ask whether to allow it. Then link it to Mission Control with the read-only code that Settings shows.
-2. **Home server installs:** follow `docs/HOMELAB-SUDO-CARD.md`, one service at a time (Umami, SearXNG, Stirling PDF, n8n, then AdGuard last on one test device). Allow about 20 to 30 minutes each.
+2. **First creative test (about 15 minutes, when you're not editing):** open DaVinci Resolve with a new, empty project. Then tell Claude "creative test". Claude makes a disposable copy of RDH Video Studio with two test clips, and asks Ozo to put them on a timeline. You approve the card. Nothing touches your real projects or footage.
+3. **Home server installs:** follow `docs/HOMELAB-SUDO-CARD.md`, one service at a time (Umami, SearXNG, Stirling PDF, n8n, then AdGuard last on one test device). Allow about 20 to 30 minutes each.
 
 ## 5. Settings in Mission Control (2 minutes, after the next release is live)
 

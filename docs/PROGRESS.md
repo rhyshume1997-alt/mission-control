@@ -264,3 +264,20 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Real status checked: v2.4.5; no openai models; "No authenticated integrations". So Ozo says "ChatGPT needs signing in", and the other tools are unaffected.
 - test:mission: 948 of 952 pass; the 4 failures are the known Windows ones.
 - A real ChatGPT job, and the wording of a signed-in `auth list`: NOT RUN until the owner signs in. Added to the home checklist.
+
+## 8 Dec 2026, 03:35: creative hand-offs
+
+- `claude/ozo-creative` fa1d568 and 8de8ad1, pushed.
+- A message naming Claude, or "RDH Video Studio", with a creative keyword (Resolve, timeline, Remotion, reel, render, captions and so on) becomes a creative card. It always needs the owner's tap: "Approve (no renders)" or "Approve and let it start a render". Typing yes does nothing.
+- The job runs Claude Code with develop access inside the one allowlisted creative workspace from the worker config, so that project's CLAUDE.md and Resolve MCP apply.
+- Enforced by the worker:
+  - writes only to a new dated `ozo-…` subfolder;
+  - media folders read-only;
+  - start_render only when the owner allowed it, and stop_render and delete_render_job always denied;
+  - no web;
+  - the local model paused while a creative job runs;
+  - queued while a Remotion render runs.
+- Only asked of Claude in the brief: never publish, and report anything that needs a Resolve click. Anything the Resolve MCP does inside Resolve's own project can't be undone by Mission Control, so the first test uses a disposable Resolve project.
+- Resolve's own renders can't be detected, only that Resolve is open; the card says so. Migration 0042.
+- test:mission: 963 of 967 pass; the 4 failures are the known Windows ones.
+- A live creative test: NOT RUN. The owner was editing in Resolve. Added to the home checklist.
