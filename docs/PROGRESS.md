@@ -221,3 +221,12 @@ Still open from before: stop test on a running mission; persistence after a rest
   - test:mission: 830 of 834 pass. Three of the four failures match the known Windows ones; the fourth ("WAL snapshots") fails on the unchanged base too.
 - A live Claude job appearing on the desktop: NOT RUN. The worker's admission rule refused it because free RAM stayed at 0.5 to 1.3 GB.
 - Why memory is low: DaVinci Resolve is open (about 10 GB private) for the owner's video editing session, plus Windows Terminal (7.6 GB private) and Google Drive (4.2 GB private). The admission rule is working as intended: Mission Control waits for the owner's creative work. Live demos are rescheduled for when Resolve is closed.
+
+## 8 Dec 2026, 01:00: Ozo integration branch
+
+- `claude/ozo-integrated` 734b745 merges `claude/ozo-projects` (c505567), `claude/ozo-briefing` (5672bec) and `claude/companion-live` (57c6407) on top of `claude/ozo-v1`. Migrations 0031, 0036, 0037 and 0038 are all kept, in order.
+- Typecheck: exit 0. test:mission: 884 of 888 pass. The 4 failures are exactly the known Windows ones (credential file, fresh installation, sign-off, deployment safeguards including WAL snapshots).
+- Started:
+  - real session resumption (`claude/ozo-resume`);
+  - Qwen 3.5 4B wired into Ozo with modes (`claude/ozo-qwen`);
+  - a browser check of the integrated UI.
