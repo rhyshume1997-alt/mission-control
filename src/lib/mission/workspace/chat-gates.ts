@@ -49,3 +49,23 @@ export function chatGptProblem(plan: { author: string; reviewer: string; repo: s
   if (plan.reviewer === "codex") return "Codex is the same provider family as ChatGPT, so choose another tool to review ChatGPT's work.";
   return null;
 }
+
+/** The job behind the latest tool reply in the conversation as shown, or null when the thread has no tool reply. */
+export function latestToolExecution(thread: readonly { id: string; adapter: string | null }[], executions: readonly { id: string; replyId: string | null }[]): string | null {
+  for (let i = thread.length - 1; i >= 0; i--) {
+    const m = thread[i]!;
+    if (m.adapter !== "execution") continue;
+    const e = executions.find((x) => x.replyId === m.id);
+    if (e) return e.id;
+  }
+  return null;
+}
+
+/**
+ * Ozo's hop suggestion is shown only for the latest tool reply in the chat. A suggestion about an earlier reply, or about
+ * a reply on another branch of the conversation, is not shown, and so cannot be approved with a plain yes either.
+ */
+export function visibleHop<T extends { sourceExecution: string }>(hop: T | null, thread: readonly { id: string; adapter: string | null }[], executions: readonly { id: string; replyId: string | null }[]): T | null {
+  if (!hop) return null;
+  return hop.sourceExecution === latestToolExecution(thread, executions) ? hop : null;
+}

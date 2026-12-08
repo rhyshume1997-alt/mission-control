@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
 import { usePlatformSession } from "@/lib/mission/platform/client";
-import { authorOptions, canUseChat, chatGptProblem, reviewerOptions, toolLabel } from "@/lib/mission/workspace/chat-gates";
+import { authorOptions, canUseChat, chatGptProblem, reviewerOptions, toolLabel, visibleHop } from "@/lib/mission/workspace/chat-gates";
 
 type ModelsState = { models: ModelOption[]; status: Record<string, { state: string; detail: string }>; preferences: Settings["models"] } | null;
 
@@ -362,6 +362,8 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
   }, [load]);
 
   const thread = useMemo(() => threadTo(messages, chat?.headId ?? null), [messages, chat?.headId]);
+  // Ozo's suggestion belongs to the latest tool reply in the thread as shown; for any other reply there is no card and no plain yes.
+  const shownHop = visibleHop(hop, thread, execs?.executions ?? []);
   const busy = thread.some((m) => m.status === "pending" || m.status === "streaming");
   const running = execs?.executions.find((e) => e.state === "running") ?? null;
   const runningPlan = plans.find((p) => p.state === "running") ?? null;
@@ -415,20 +417,20 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
   // The owner named a tool ("hand this to Codex: ..."): their own words go straight to it. Ozo only carries them.
   const afterHop = async () => { setHop(null); setHopNote(null); stick.current = true; await Promise.all([load(), loadExecs()]); void refreshChats(); };
   const decideHop = async (action: "approve" | "decline" | "change", to?: string) => {
-    if (!hop) return;
+    if (!shownHop) return;
     setError(null);
     try {
-      if (action === "approve") { await ws("POST", "relay/hop-approve", { hopId: hop.id, digest: hop.digest }); await afterHop(); }
-      else if (action === "decline") { await ws("POST", "relay/hop-decline", { hopId: hop.id }); setHop(null); }
-      else setHop((await ws<{ hop: HopView }>("POST", "relay/hop-change", { hopId: hop.id, to })).hop);
+      if (action === "approve") { await ws("POST", "relay/hop-approve", { hopId: shownHop.id, digest: shownHop.digest }); await afterHop(); }
+      else if (action === "decline") { await ws("POST", "relay/hop-decline", { hopId: shownHop.id }); setHop(null); }
+      else setHop((await ws<{ hop: HopView }>("POST", "relay/hop-change", { hopId: shownHop.id, to })).hop);
     } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
   };
   // A plain "yes" typed while a proposal is showing approves that proposal only, as shown (its id and digest go with it).
   const sayYes = async (text: string) => {
-    if (!hop) return;
+    if (!shownHop) return;
     setError(null);
     try {
-      const r = await ws<{ approved: boolean; reason: string | null }>("POST", "relay/hop-yes", { chatId, text, proposalId: hop.id, digest: hop.digest });
+      const r = await ws<{ approved: boolean; reason: string | null }>("POST", "relay/hop-yes", { chatId, text, proposalId: shownHop.id, digest: shownHop.digest });
       if (r.approved) await afterHop(); else setError(r.reason ?? "Your yes was not used.");
     } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
   };
@@ -589,7 +591,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       )}
       {manuals.length > 0 && <ol className="mt-4 flex flex-col gap-3" aria-label="Manual hand-overs">{manuals.map((m) => <ManualCard key={m.id} item={m} installed={execs?.targets.installed ?? []} onChanged={() => { void load(); void loadHandoffs(); }} onStarted={() => { void Promise.all([load(), loadExecs()]); }} />)}</ol>}
       {creative && (creative.state === "proposed" || creative.state === "queued") && <CreativeCard item={creative} onDecide={(a) => void decideCreative(a)} />}
-      {hop && <HopCard hop={hop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
+      {shownHop && <HopCard hop={shownHop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
       {ozoRoute && <OzoRouteCard route={ozoRoute.route} onApprove={approveOzo} onPlain={() => { const p = ozoRoute.plain; setOzoRoute(null); p(); }} onClose={() => setOzoRoute(null)} />}
@@ -602,7 +604,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
           onSend={(content, o) => {
             const plain = () => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) });
-            if (hop && isPlainYes(content)) void sayYes(content);
+            if (shownHop && isPlainYes(content)) void sayYes(content);
             else if (parseManual(content)) void manualCreate(content);
             else if (execs && parseForward(content)) void forwardLast(parseForward(content)!.to, parseForward(content)!.note);
             else if (execs && detectCreative(content, { creativeProject: true })) void relaySend(content, undefined, !parseNamedTool(content), plain);

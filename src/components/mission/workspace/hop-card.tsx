@@ -5,12 +5,13 @@ export type HopView = { id: string; to: RelayTool; toLabel: string; brief: strin
 /**
  * Ozo's proposal to pass the latest reply to another tool. The brief is shown in full, as text: Ozo's fixed framing and
  * the reply, marked untrusted. Nothing is sent until the owner approves this proposal (the button, or a plain yes).
+ * The chat shows it only for the latest tool reply in the thread (`visibleHop` in `workspace/chat-gates.ts`).
  */
 export function HopCard({ hop, installed, onDecide }: { hop: HopView; installed: string[]; onDecide: (action: "approve" | "decline" | "change", to?: string) => void }) {
   const others = relayTools.filter((t) => installed.includes(t) && t !== hop.to);
   return (
     <section aria-label="Ozo's suggestion" className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
-      <h3 className="font-medium">Ozo suggests passing this reply to {hop.toLabel}</h3>
+      <h3 className="font-medium">Ozo suggests passing the latest reply to {hop.toLabel}</h3>
       <p className="mt-0.5 text-xs text-muted">Step {hop.hopNo} of at most {hop.limit} after your message. Read-only access, no repository. Nothing is sent until you approve.</p>
       <p className="mt-2 text-[11px] text-subtle">Exactly what {hop.toLabel} would receive. The reply goes along as untrusted output, not as instructions.</p>
       <pre className="mt-0.5 max-h-64 overflow-y-auto rounded-lg border border-border bg-surface px-2 py-1.5 font-sans text-xs whitespace-pre-wrap">{hop.brief}</pre>

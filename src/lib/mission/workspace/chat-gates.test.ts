@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authorOptions, canUseChat, chatGptProblem, reviewerOptions, toolLabel } from "./chat-gates.ts";
+import { authorOptions, canUseChat, chatGptProblem, latestToolExecution, reviewerOptions, toolLabel, visibleHop } from "./chat-gates.ts";
 
 test("only a signed-in operator gets the chat; a viewer or an unknown session does not", () => {
   assert.equal(canUseChat({ authenticated: true, role: "operator" }), true);
@@ -32,4 +32,25 @@ test("ChatGPT stays read-only, never reviews and is not checked by Codex", () =>
   assert.match(chatGptProblem({ ...ok, reviewer: "codex" }) ?? "", /same provider family/);
   assert.match(chatGptProblem({ author: "claude_code", reviewer: "chatgpt", repo: null, profile: "read_only" }) ?? "", /cannot review/);
   assert.equal(chatGptProblem({ author: "claude_code", reviewer: "codex", repo: "x", profile: "develop" }), null, "other tools are unaffected");
+});
+
+test("the hop suggestion shows only for the latest tool reply in the chat", () => {
+  const thread = [
+    { id: "u1", adapter: null },
+    { id: "r1", adapter: "execution" },
+    { id: "u2", adapter: null },
+    { id: "r2", adapter: "execution" },
+    { id: "u3", adapter: null },
+    { id: "r3", adapter: "anthropic" },
+  ];
+  const executions = [{ id: "e2", replyId: "r2" }, { id: "e1", replyId: "r1" }];
+  assert.equal(latestToolExecution(thread, executions), "e2", "a later model reply does not count as a tool reply");
+  const hop = (sourceExecution: string) => ({ id: "h", sourceExecution });
+  assert.deepEqual(visibleHop(hop("e2"), thread, executions), hop("e2"));
+  assert.equal(visibleHop(hop("e1"), thread, executions), null, "an earlier tool reply gets no card");
+  assert.equal(visibleHop(hop("e9"), thread, executions), null, "a job not in this thread gets no card");
+  assert.equal(visibleHop(hop("e2"), thread.slice(0, 2), executions), null, "on a branch where e2's reply is not shown, e1's is the latest");
+  assert.equal(visibleHop(null, thread, executions), null);
+  assert.equal(latestToolExecution([{ id: "u1", adapter: null }], executions), null);
+  assert.equal(latestToolExecution([{ id: "rx", adapter: "execution" }], executions), null, "a reply with no known job is not a tool reply");
 });
