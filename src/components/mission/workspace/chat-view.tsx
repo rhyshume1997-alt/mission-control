@@ -15,6 +15,8 @@ import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
+import { usePlatformSession } from "@/lib/mission/platform/client";
+import { canUseChat } from "@/lib/mission/workspace/chat-gates";
 
 type ModelsState = { models: ModelOption[]; status: Record<string, { state: string; detail: string }>; preferences: Settings["models"] } | null;
 
@@ -255,7 +257,20 @@ function select(id: string, label: string, value: string, onChange: (v: string) 
 }
 
 /** One conversation. Replies keep being written on the server if this page is closed; reopening picks them up again. */
-export function ChatView({ chatId, attach }: { chatId: string; attach?: string }) {
+/** What a viewer login sees instead of a chat: the workspace is the owner's, and its calls would only be refused. */
+function NotForViewers() {
+  const session = usePlatformSession();
+  if (!session.authenticated) return null;
+  return <p className="mx-auto mt-16 max-w-xl text-center text-sm text-muted" role="status">Chat is available to the owner's login only. This login can view, not send.</p>;
+}
+
+/** A chat, for the owner only. Nothing is fetched until the session is known to be the owner's. */
+export function ChatView(props: { chatId: string; attach?: string }) {
+  const session = usePlatformSession();
+  return canUseChat(session) ? <OwnerChatView {...props} /> : <NotForViewers />;
+}
+
+function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -778,7 +793,12 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
 }
 
 /** The start page: greeting, the message box front and centre, and a project picker. Sending creates the chat. */
-export function NewChat({ projectId: initialProject }: { projectId?: string | null }) {
+export function NewChat(props: { projectId?: string | null }) {
+  const session = usePlatformSession();
+  return canUseChat(session) ? <OwnerNewChat {...props} /> : <NotForViewers />;
+}
+
+function OwnerNewChat({ projectId: initialProject }: { projectId?: string | null }) {
   const navigate = useNavigate();
   const models = useModels();
   const { projects } = useChatList();
