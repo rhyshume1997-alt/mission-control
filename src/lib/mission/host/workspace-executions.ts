@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
 import { admit } from "../workers/admission.ts";
+import { creativeBrief } from "../workspace/creative.ts";
 import { executorIds, gpuExecutors, resourcesSchema, type ExecutorId } from "../workers/protocol.ts";
 
 /**
@@ -22,7 +23,7 @@ export type ChainView = { review: { id: string; state: string; phase: string; re
 
 /** What the host supplies. Every call goes through the agents host's own gates, budgets and global stop. */
 export type ExecutionPort = {
-  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; session?: { key: string; resumeId: string | null } }): { rootTaskId: string; reviewId: string };
+  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; session?: { key: string; resumeId: string | null }; creative?: { renders: boolean } }): { rootTaskId: string; reviewId: string };
   chain(rootTaskId: string): ChainView | null;
   cancel(user: SessionUser, rootTaskId: string): void;
   /** The owner's note for the chain's next agent step. Throws when no agent step can follow. */
@@ -112,12 +113,12 @@ export function workerRefusal(workers: { online: boolean; revokedAt: number | nu
 
 export { executionMigration } from "./workspace-execution-migration.ts";
 
-export type ExecutionRow = { id: string; owner: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; /** "none": a read-only job with no repository that no second tool checks. */ reviewer: ExecutorName | "none"; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number };
+export type ExecutionRow = { id: string; owner: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; /** "none": a read-only job with no repository that no second tool checks. */ reviewer: ExecutorName | "none"; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number; /** Creative work in the owner's video project (migration 0042). */ creative: boolean };
 type Row = Record<string, unknown>;
 const rowFrom = (r: Row): ExecutionRow => ({
   id: String(r.id), owner: String(r.owner), chatId: String(r.chat_id), replyId: (r.reply_id as string) ?? null, rootTaskId: String(r.root_task_id), objective: String(r.objective),
   project: String(r.project), repo: (r.repo as string) ?? null, profile: String(r.profile) as ExecutionRow["profile"], author: String(r.author) as ExecutorName, reviewer: String(r.reviewer) as ExecutorName | "none",
-  state: String(r.state) as ExecutionRow["state"], createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
+  state: String(r.state) as ExecutionRow["state"], createdAt: Number(r.created_at), updatedAt: Number(r.updated_at), creative: Number(r.creative ?? 0) === 1,
 });
 
 /** Session ids as the worker logged them when each tool started ("Claude Code session … started"). */
@@ -154,7 +155,7 @@ const finished = new Set(["accepted", "awaiting_owner", "owner_accepted", "owner
 const toolOf = (providerId: string): ExecutorName | null => { const id = providerId.replace(/^worker-/, ""); return (executors as readonly string[]).includes(id) ? (id as ExecutorName) : null; };
 
 /** The combined findings written back into the conversation. Agent output is quoted as received; it is data, not instructions. */
-export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "repo" | "id">, view: ChainView, sessions: (taskId: string) => { tool: ExecutorName; id: string }[], stopped = false): string {
+export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "repo" | "id"> & { creative?: boolean }, view: ChainView, sessions: (taskId: string) => { tool: ExecutorName; id: string }[], stopped = false): string {
   // The first step is always the work itself; later steps are named by the review chain ("Review work: …", "Revision 1: …").
   const roleOf = (s: ChainStep) => (s === view.steps[0] ? "work" : /^Revision \d+:/.test(s.title) ? "revision" : /^Review (work|revision \d+):/.test(s.title) ? "independent review" : "step");
   const nameOf = (s: ChainStep) => { const tool = toolOf(s.providerId); return tool ? executorLabel[tool] : s.providerId; };
@@ -174,7 +175,7 @@ export function consolidate(e: Pick<ExecutionRow, "objective" | "profile" | "rep
   const tools = [...new Set(view.steps.map(nameOf))].join(" and ");
   // Outcome and the latest review come first: they are what the owner (and a later chat's retrieval) needs most.
   const parts: string[] = [
-    `**Delegated work** by ${tools} (${e.profile === "read_only" ? "read-only" : e.profile === "research" ? "research: web and files, no changes" : "development in an isolated branch"}${e.repo ? `, repository \`${e.repo}\`` : ""}) · ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}`,
+    `**Delegated work** by ${tools} (${e.creative ? "creative work in your video project folder, on copies in a dated subfolder" : e.profile === "read_only" ? "read-only" : e.profile === "research" ? "research: web and files, no changes" : "development in an isolated branch"}${e.repo ? `, repository \`${e.repo}\`` : ""}) · ${view.steps.length} step${view.steps.length === 1 ? "" : "s"}`,
     "", "### Outcome", `${outcome}${view.review.note && view.review.state !== "accepted" && !unchecked ? ` ${view.review.note}` : ""}`, "",
   ];
   if (latestReview) parts.push(`### Latest independent review: ${nameOf(latestReview)}`, meta(latestReview), "", latestReview.output!.trim(), "");
@@ -252,7 +253,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
      * they approved. The part is refused if either now resolves differently, and the digest goes with the chain so every
      * later step is checked against it when a worker claims it.
      */
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string }; /** Set only by the relay, from its own lookup: the project's stable folder and the earlier session to continue. Not reachable from a request. */ session?: { key: string; resumeId: string | null } }, presetId?: string): ExecutionRow {
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string }; /** Set only by the relay, from its own lookup: the project's stable folder and the earlier session to continue. Not reachable from a request. */ session?: { key: string; resumeId: string | null }; /** Set only by the creative hand-off (`workspace-creative.ts`), after the owner's approval tap. Claude Code, develop access, no repository: it runs in the worker's own creative workspace. */ creative?: { renders: boolean } }, presetId?: string): ExecutionRow {
       // No reviewer is allowed only for read-only work with no repository and no plan approval. Decided here from the access
       // asked for, never from anything the caller says about review; the routes cannot pass null at all except through the relay.
       if (input.reviewer === null && (input.profile !== "read_only" || input.repo || input.approved)) throw new ExecutionRefused("Only read-only work with no repository can run without a second tool checking it.");
@@ -264,11 +265,12 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       if (chat.localOnly) throw new ExecutionRefused("This conversation is private to your computer, and the coding agents send work to their providers. Start a normal chat to hand work over.");
       const targets = port.targets();
       if (!targets.agentId) throw new ExecutionRefused("No agent is set up to receive delegated work.");
+      if (input.creative && (input.author !== "claude_code" || input.profile !== "develop" || input.repo || input.approved || input.session)) throw new ExecutionRefused("Creative work runs only on Claude Code, with development access, no repository and no plan.");
       const repo = input.repo ? targets.repos.find((r) => r.id === input.repo) : null;
       if (input.repo && !repo) throw new ExecutionRefused("That repository is not approved for delegated work.");
       if (input.profile === "develop" && !targets.develop) throw new ExecutionRefused("Development access is switched off on this server until it has been shown working. Use read-only or research.");
-      if (input.profile === "develop" && !repo) throw new ExecutionRefused("Development needs an approved repository, so it can run in its own branch.");
-      const project = repo?.project ?? "general";
+      if (input.profile === "develop" && !repo && !input.creative) throw new ExecutionRefused("Development needs an approved repository, so it can run in its own branch.");
+      const project = repo?.project ?? (input.creative ? "creative" : "general");
       if (input.approved && (input.approved.agentId !== targets.agentId || input.approved.project !== project)) {
         throw new ExecutionRefused("Where this part would go changed after you approved the plan (a different agent or project is set up now), so it was not started. Propose the plan again.");
       }
@@ -280,10 +282,11 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       let rootTaskId: string;
       try {
         ({ rootTaskId } = port.delegate(user, {
-          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.context && !input.approved ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
+          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.creative ? creativeBrief(input.objective) : input.context && !input.approved ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
           profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
           ...(input.approved ? { approval: input.approved.digest } : {}),
           ...(input.session && !input.approved ? { session: input.session } : {}),
+          ...(input.creative ? { creative: input.creative } : {}),
         }));
       } catch (err) {
         // The request is already in the chat: say plainly that it was not handed over, rather than leaving it waiting forever.
@@ -293,8 +296,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       store.route(exchange.reply.id, "execution", input.reviewer ? `${input.author}+${input.reviewer}` : input.author, input.reviewer ? `Delegated to ${executorLabel[input.author]} on the desktop worker, reviewed independently by ${executorLabel[input.reviewer]}.` : `Delegated to ${executorLabel[input.author]} on the desktop worker. No second tool checks this reply.`, []);
       const id = presetId ?? randomUUID();
       const t = clock();
-      db.prepare("insert into ws_executions (id, owner, chat_id, reply_id, root_task_id, objective, project, repo, profile, author, reviewer, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-        .run(id, user.id, chatId, exchange.reply.id, rootTaskId, input.objective, project, repo?.id ?? null, input.profile, input.author, input.reviewer ?? "none", t, t);
+      db.prepare("insert into ws_executions (id, owner, chat_id, reply_id, root_task_id, objective, project, repo, profile, author, reviewer, state, created_at, updated_at, creative) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+        .run(id, user.id, chatId, exchange.reply.id, rootTaskId, input.objective, project, repo?.id ?? null, input.profile, input.author, input.reviewer ?? "none", t, t, input.creative ? 1 : 0);
       store.progress(exchange.reply.id, "Queued for the desktop worker…");
       store.event({ chatId, kind: "execution_started", detail: { execution: id, rootTaskId, author: input.author, reviewer: input.reviewer, profile: input.profile } });
       return get(user.id, id);

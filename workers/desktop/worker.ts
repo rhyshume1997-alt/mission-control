@@ -8,7 +8,8 @@ import { ExecError, type Executor } from "./executors.ts";
 import { appendSecurityEvent, securityEvent } from "./security-events.ts";
 import type { Probe } from "./resources.ts";
 import { NotLaunched } from "./process.ts";
-import { WorkspaceError, jobDirs, prepareWorktree, stableSessionDir } from "./workspace.ts";
+import { WorkspaceError, creativeFilesNote, creativeRun, jobDirs, prepareWorktree, stableSessionDir } from "./workspace.ts";
+import { creativeWorkNote } from "../../src/lib/mission/workspace/creative.ts";
 
 type StopReason = "cancelled" | "lease_lost" | "shutdown";
 type RunningJob = { job: Job; ac: AbortController; localDeadline: number; done: Promise<void> };
@@ -216,7 +217,10 @@ export function createWorker(deps: WorkerDeps) {
       // A relay job in an Ozo project (read-only or research, no repository) works in a stable folder for its project and tool,
       // so the tool's own session store can find an earlier session there. Other jobs keep their own per-task folder.
       const stable = stableSessionDir(deps.dataDir, job);
-      const cwd = stable?.dir ?? (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
+      // Creative work (from Ozo) runs in the one folder this worker's own configuration names, or is refused. The job names no path.
+      const creative = job.workspace.creative ? creativeRun(deps.config, job) : null;
+      if (creative) logger.push(`Creative work: ${creative.subfolder} in the creative workspace; renders ${creative.renders ? "allowed by the owner" : "not allowed"}`);
+      const cwd = creative?.project ?? stable?.dir ?? (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
       const entry = running.get(job.leaseId);
       // The last check before launch, made by the executor immediately before it spawns (after the checkout and anything
       // else it prepares). A claim can be in transit while the owner cancels or stops, or the lease can run out meanwhile.
@@ -270,7 +274,9 @@ export function createWorker(deps: WorkerDeps) {
         })();
       };
       const result = await executor.run({
-        job, dirs, cwd, env, ...(stable ? { sessionFolderExisted: stable.existed } : {}), signal: ac.signal, log: (line) => logger.push(line), refused, authorise, launched,
+        // The worker adds the name of this run's subfolder after the brief (the brief itself is what the owner approved).
+        job: creative ? { ...job, prompt: `${job.prompt}${creativeWorkNote(creative.subfolder, creative.work, creative.renders)}` } : job,
+        dirs, cwd, env, ...(creative ? { creative } : {}), ...(stable ? { sessionFolderExisted: stable.existed } : {}), signal: ac.signal, log: (line) => logger.push(line), refused, authorise, launched,
         checkpoint: async (payload) => {
           if (logger.lost || ac.signal.aborted || !authorised) return;
           try {
@@ -282,6 +288,8 @@ export function createWorker(deps: WorkerDeps) {
         },
       });
       if (ac.signal.aborted) throw new ExecError("stopped", false);
+      // For creative work, say where the files are. Paths only: nothing is copied or uploaded.
+      if (creative) result.output = `${creativeFilesNote(creative)}${result.output}`.slice(0, job.limits.maxOutputChars + 20_000);
       const { artefacts, skipped } = await collectArtefacts(dirs.out);
       for (const s of skipped) logger.push(`Not reported as an artefact: ${s}`);
       logger.push(`Finished: ${result.output.length} characters, ${artefacts.length} artefact(s)`);
@@ -345,7 +353,7 @@ export function createWorker(deps: WorkerDeps) {
       const pairs = admissiblePairs(resources);
       if (!pairs.length) return heartbeatMs;
       const askedAt = Date.now();
-      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check", "resume_sessions"] });
+      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check", "resume_sessions", "creative_workspace"] });
       if (reply.job) { start(reply.job, askedAt); return 1000; }
       return Math.max(1000, reply.retryAfterMs);
     },

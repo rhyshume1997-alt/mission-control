@@ -56,7 +56,7 @@ import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
-import { createHeavyDetector, createOzoLocal, type OzoLocal } from "./ozo-local.ts";
+import { createHeavyDetector, createOzoLocal, createRenderDetector, type OzoLocal } from "./ozo-local.ts";
 import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
@@ -66,6 +66,10 @@ type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
+  /** Start queued creative hand-offs now (the host does this on a timer). Returns how many started. */
+  creativeDrain: () => Promise<number>;
+  /** A short label while a creative job is running, or null. The local model's gate reads it. */
+  creativeActive: () => string | null;
   close: () => void;
 };
 
@@ -93,6 +97,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let sysTimer: ReturnType<typeof setInterval> | null = null;
   let updates: OzoUpdates;
   let updatesTimer: ReturnType<typeof setInterval> | null = null;
+  let creativeActive: () => string | null = () => null;
   // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
   const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
   try {
@@ -176,10 +181,13 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     localModels = localRuntime;
     const secretsDir = config.integrationSecretDir ?? join(config.dataDir, "integration-secrets");
     // Ozo's small local brain. The mode is the agents' operating mode; nothing is loaded or polled until it is used.
+    // While a creative job (Claude Code in the owner's video project) is running, the local model stays off, whatever else is seen.
+    const baseHeavy = config.ozoHeavyApp ?? createHeavyDetector({ extra: (process.env.MC_OZO_HEAVY_APPS ?? "").split(",") });
+    const heavyOrCreative = async () => (await baseHeavy()) ?? creativeActive();
     const ozoLocal = reachable && localRuntime?.complete
       ? createOzoLocal({
           provider: () => localRuntime, mode: () => agents.controlMode(),
-          heavyApp: config.ozoHeavyApp ?? createHeavyDetector({ extra: (process.env.MC_OZO_HEAVY_APPS ?? "").split(",") }),
+          heavyApp: heavyOrCreative,
           pressure: () => { try { return pressureReason(hardwareView().memory, config.now?.() ?? Date.now()); } catch { return null; } },
           lease: { acquire: (id) => { if (inference.busy()) return false; inference.acquireOzo(id); return true; }, release: (id) => inference.release(id) },
           clock: config.now, audit: (action, detail) => writeAudit(db, "ozo", action, detail),
@@ -188,6 +196,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     ozoLocalHandle = ozoLocal;
     workspace = createWorkspace(db, {
       ozoLocal,
+      creative: { projects: config.creativeProjects ?? ["RDH Coaching"], renderBusy: config.creativeRenderBusy ?? createRenderDetector() },
       secretsDir,
       prices: () => anthropicPrices,
       clock: config.now,
@@ -267,7 +276,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         return { status: v.status, reason: v.reason, total: v.monitors.length, notOnline: down.map((m) => ({ name: m.name, state: m.state })), allOnline: v.status === "current" && !down.length && !v.truncated, at: v.lastReportAt };
       },
     });
-    updatesTimer = setInterval(() => updates.tick(), 15_000);
+    updatesTimer = setInterval(() => { updates.tick(); void workspace.creativeDrain().catch(() => undefined); }, 15_000);
+    creativeActive = () => workspace.creativeActive();
     updatesTimer.unref?.();
   } catch (error) {
     if (sysTimer) clearInterval(sysTimer);
@@ -290,6 +300,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     config,
     inference,
     handle: (request) => dispatch(ctx, request),
+    creativeDrain: () => ctx.workspace.creativeDrain(),
+    creativeActive: () => ctx.workspace.creativeActive(),
     close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); ozoLocalHandle?.close(); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }

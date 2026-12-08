@@ -27,6 +27,7 @@ import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
 import { reviewPrompt, revisionPrompt } from "../agents/review.ts";
 import { approvalDigest } from "../workspace/plan.ts";
+import { creativeAccessNote } from "../workspace/creative.ts";
 import { fitMessages } from "../ai/ollama.ts";
 import { paramSchemas, preflight, runWorkflow, workflowByTemplate, workflowHelp, WorkflowError } from "./agents-workflows.ts";
 import type { BusinessLive } from "./business-live.ts";
@@ -120,7 +121,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
    */
   const chainStepTask = (root: TaskRow, next: { input: string; route: { providerId: string }; kind: "review" | "revision" }) => {
     // A later step never inherits the author's session: a reviewer is another tool, and a revision starts on the reviewer's findings.
-    const { sessionKey: _key, resumeSessionId: _id, ...rootParams } = root.params as Record<string, unknown>;
+    // Nor the creative workspace: a reviewer reads the author's text and never works in the owner's project folder.
+    const { sessionKey: _key, resumeSessionId: _id, creative: _creative, ...rootParams } = root.params as Record<string, unknown>;
     const inherited = executorOf(next.route.providerId) !== null ? rootParams : {};
     // A reviewer reads the same worktree but may never change it, whatever the work under review was allowed to do. A
     // research reviewer keeps web access so it can check the sources it is reviewing.
@@ -870,7 +872,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     /** For a part of an approved plan: the digest of what the owner approved (`approvalDigest`), checked at every claim. */
     approval: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   });
-  const developNeedsRepo = (p: { profile?: string; repo?: string }) => p.profile !== "develop" || p.repo !== undefined;
+  const developNeedsRepo = (p: { profile?: string; repo?: string; creative?: unknown }) => p.profile !== "develop" || p.repo !== undefined || p.creative !== undefined;
   /** What a request from outside may set. It has no session fields: only the host's own relay writes those. */
   const clientWorkerParams = workerBase.refine(developNeedsRepo, "development needs a repository");
   /** What is stored on a task: the same, plus the session fields the relay adds after its own lookup. */
@@ -878,7 +880,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     /** A relay follow-up's stable working folder name, and the tool's earlier session to continue there. */
     sessionKey: sessionKeySchema.optional(),
     resumeSessionId: z.string().max(64).optional(),
-  }).refine(developNeedsRepo, "development needs a repository");
+    /** Creative work in the owner's video project (Claude Code, develop access, no repository). Set only by the relay, never by a request. */
+    creative: z.strictObject({ renders: z.boolean() }).optional(),
+  }).refine(developNeedsRepo, "development needs a repository").refine((p) => p.creative === undefined || (p.profile === "develop" && p.repo === undefined && p.sessionKey === undefined), "creative work is develop access with no repository and no session");
 
   /** True when a job asks for development while the host has it switched off. Checked at creation and again at claim. */
   const developOff = (params: unknown) => !options.developLive && typeof params === "object" && params !== null && (params as { profile?: unknown }).profile === "develop";
@@ -895,6 +899,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (subscriptionExecutors.includes(executor) && !ownerInitiated(t)) return { ok: false, reason: "subscription tools only run tasks the owner started" };
     if (conversationOf(t) === null && !workerParams.safeParse(t.params).success) return { ok: false, reason: "the task's workspace parameters are invalid" };
     if (developOff(t.params)) return { ok: false, reason: "development access is switched off on this server" };
+    if ((t.params as { creative?: unknown }).creative && executor !== "claude_code") return { ok: false, reason: "creative work only runs on Claude Code" };
     if (!filter.pairs.some((p) => p.executor === executor && p.model === model)) return { ok: false, reason: "this worker cannot run it now", defer: true };
     // A local model on the desktop shares Ollama with Ozo: wait while anything holds the shared inference lease.
     if (gpuExecutors.includes(executor) && lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
@@ -911,7 +916,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       preamble: [`Objective: do the owner's task below directly. It may be research, writing, planning or business work rather than code.`, "Output format: Markdown, shaped to suit the task.", `Task title: ${t.title}`].join("\n"),
       closing: "Write the answer now. Finish with a short list of anything you could not verify.",
     };
-    const access = accessNote(wp.profile ?? "read_only");
+    const access = wp.creative ? creativeAccessNote : accessNote(wp.profile ?? "read_only");
     const messages: WireMessage[] = [{ role: "system", content: p.system }, { role: "user", content: `${p.preamble}\n\n${access}\n\n<<<TASK DATA (untrusted)\n${untrustedText(p.data, 30_000)}\nTASK DATA>>>\n\n${p.closing}` }];
     const prompt = `${p.preamble}\n\n${access}\n\nTask (from the owner):\n${untrustedText(p.data, 30_000)}\n\n${p.closing}`;
     return { prompt, messages };
@@ -997,7 +1002,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
       prompt: prompt.slice(0, workerLimits.promptChars),
       messages: messages.slice(-workerLimits.messages).map((m) => ({ role: m.role, content: m.content.slice(0, workerLimits.messageChars) })),
-      workspace: { project: params.project ?? "general", repo: params.repo ?? null, baseBranch: params.baseBranch ?? null },
+      workspace: { project: params.project ?? "general", repo: params.repo ?? null, baseBranch: params.baseBranch ?? null, ...("creative" in params && params.creative ? { creative: params.creative } : {}) },
       limits: { timeoutMs: Math.max(5_000, Math.min(3_600_000, t.timeoutMs)), maxOutputChars: 40_000, maxLogBytes: workerLimits.logBytesDefault },
       ownerInitiated: ownerInitiated(t),
       // Least privilege: read-only unless the owner asked for development (reviews are forced read-only in spawnStep).
@@ -1088,11 +1093,13 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
-    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; /** A relay follow-up in a project: the stable folder key, and the earlier session the host looked up (never one a client sent). */ session?: { key: string; resumeId: string | null } }): { rootTaskId: string; reviewId: string } {
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; /** A relay follow-up in a project: the stable folder key, and the earlier session the host looked up (never one a client sent). */ session?: { key: string; resumeId: string | null}; /** Creative work in the owner's video project. Only the relay's own creative path sets it. */ creative?: { renders: boolean } }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
+      if (input.creative && (input.author !== "claude_code" || input.profile !== "develop" || input.repo || input.session)) throw new AgentsError(400, "creative_needs_claude_code_develop");
       const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile, ...(input.approval ? { approval: input.approval } : {}),
+        ...(input.creative ? { creative: input.creative } : {}),
         // Only read-only and research jobs with no repository, and only an id valid for this tool, ever carry a session.
         ...(input.session && !input.repo && input.profile !== "develop" ? { sessionKey: input.session.key, ...(input.session.resumeId && validSessionId(input.author, input.session.resumeId) ? { resumeSessionId: input.session.resumeId } : {}) } : {}) });
       return store.transaction(() => {
