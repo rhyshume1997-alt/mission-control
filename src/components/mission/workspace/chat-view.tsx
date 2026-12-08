@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
 import { usePlatformSession } from "@/lib/mission/platform/client";
-import { canUseChat } from "@/lib/mission/workspace/chat-gates";
+import { authorOptions, canUseChat, chatGptProblem, reviewerOptions, toolLabel } from "@/lib/mission/workspace/chat-gates";
 
 type ModelsState = { models: ModelOption[]; status: Record<string, { state: string; detail: string }>; preferences: Settings["models"] } | null;
 
@@ -57,13 +57,6 @@ export type SendOptions = { choice: Choice; webSearch: boolean; recall: boolean;
 /** Where delegated work can go, as the server reports it. */
 export type DelegateTargets = { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[] };
 export type DelegateOptions = { author: string; reviewer: string; repo: string | null; profile: "read_only" | "research" | "develop" };
-const agentTools: { id: string; label: string }[] = [
-  { id: "claude_code", label: "Claude Code" },
-  { id: "codex", label: "Codex" },
-  { id: "gemini", label: "Gemini (Antigravity)" },
-  { id: "opencode", label: "OpenCode (local Qwen)" },
-  { id: "grok", label: "Grok Build" },
-];
 type ArtefactPick = { id: string; title: string; version: number };
 
 /** The message box. Enter sends, Shift+Enter adds a line. Text files can be attached; their text goes into the message. */
@@ -99,6 +92,7 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
   const delegating = agents && canDelegate && !handingOff;
   const planProblem = !delegating ? null
     : plan.author === plan.reviewer ? "Choose a different tool to review the work."
+    : chatGptProblem(plan) ? chatGptProblem(plan)
     : !installed.includes(plan.author) || !installed.includes(plan.reviewer) ? "That tool is not installed on an online desktop worker."
     : plan.profile === "develop" && !plan.repo ? "Making changes needs a repository; the work then happens on its own branch."
     : null;
@@ -228,8 +222,8 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
       </div>
       {delegating && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-3 py-2.5 text-xs text-muted">
-          {select("ws-agent-author", "Work by", plan.author, (v) => setPlan((p) => ({ ...p, author: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
-          {select("ws-agent-reviewer", "reviewed by", plan.reviewer, (v) => setPlan((p) => ({ ...p, reviewer: v })), agentTools.map((t) => ({ value: t.id, label: t.label, disabled: !installed.includes(t.id) })))}
+          {select("ws-agent-author", "Work by", plan.author, (v) => setPlan((p) => ({ ...p, author: v })), authorOptions(installed))}
+          {select("ws-agent-reviewer", "reviewed by", plan.reviewer, (v) => setPlan((p) => ({ ...p, reviewer: v })), reviewerOptions(installed))}
           {select("ws-agent-repo", "in", plan.repo ?? "", (v) => setPlan((p) => ({ ...p, repo: v || null, profile: v || p.profile !== "develop" ? p.profile : "read_only" })), [{ value: "", label: "No repository" }, ...delegate!.targets.repos.map((r) => ({ value: r.id, label: r.id }))])}
           {select("ws-agent-profile", "access", plan.profile, (v) => setPlan((p) => ({ ...p, profile: v as DelegateOptions["profile"] })), [{ value: "read_only", label: "Read only" }, { value: "research", label: "Research: web, no file changes" }, { value: "develop", label: delegate!.targets.develop ? "Change files on a new branch" : "Change files (switched off on this server)", disabled: !plan.repo || !delegate!.targets.develop }])}
           {delegate!.onPropose && (
@@ -250,7 +244,7 @@ function select(id: string, label: string, value: string, onChange: (v: string) 
     <span className="inline-flex items-center gap-1.5">
       <label htmlFor={id}>{label}</label>
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="h-7 rounded-full border border-border bg-surface px-2 text-xs text-fg">
-        {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}{o.disabled && o.value !== "develop" ? " (not installed)" : ""}</option>)}
+        {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}{o.disabled && o.value !== "develop" && o.value !== "chatgpt" ? " (not installed)" : ""}</option>)}
       </select>
     </span>
   );
@@ -562,7 +556,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
               <MessageItem m={m} all={messages} editing={editing === m.id} onEdit={() => setEditing(m.id)} onCancelEdit={() => setEditing(null)}
                 onSubmitEdit={(text) => { setEditing(null); void send({ content: text, parentId: m.parentId, choice: chat.choice }); }}
                 onRegenerate={() => void send({ regenerateOf: m.id, choice: chat.choice })} onSwitch={(id) => void switchTo(id)} onPaste={(t) => void paste(t)} />
-              {ran && ran.state !== "running" && <HandoffInfo handoff={handoffs.find((h) => h.executionId === ran.id)} executionId={ran.id} label={agentTools.find((a) => a.id === ran.author)?.label ?? ran.author} />}
+              {ran && ran.state !== "running" && <HandoffInfo handoff={handoffs.find((h) => h.executionId === ran.id)} executionId={ran.id} label={toolLabel(ran.author)} />}
               {ran && ran.state !== "running" && <ReplyRelay exec={ran} installed={execs?.targets.installed ?? []} onError={setError} onStarted={() => { stick.current = true; void Promise.all([load(), loadExecs()]); void refreshChats(); }} />}
             </Fragment>
           );
@@ -736,7 +730,7 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
 
   const writing = m.status === "pending" || m.status === "streaming";
   // A delegated reply's "model" is the author and reviewer, such as claude_code+codex.
-  const label = m.adapter === "execution" ? (m.model ?? "").split("+").map((t) => agentTools.find((a) => a.id === t)?.label ?? t).join(" + ") : m.model ?? "";
+  const label = m.adapter === "execution" ? (m.model ?? "").split("+").map(toolLabel).join(" + ") : m.model ?? "";
   return (
     <li className="flex gap-3">
       <img src={portrait(m.character)} alt="" className="mt-0.5 size-8 shrink-0 rounded-full border border-border bg-surface-2 object-cover object-top" />
