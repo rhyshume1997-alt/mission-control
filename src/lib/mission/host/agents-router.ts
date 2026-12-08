@@ -1182,6 +1182,14 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         inferenceBusy: lease?.busy() ?? false,
       };
     },
+    /** The project each unfinished task was given (its `params.project`), for the desktop companion's click panel. */
+    projectsOfOpenTasks(): Map<string, string> {
+      const out = new Map<string, string>();
+      for (const t of store.tasks().slice(0, 200)) {
+        if (["running", "awaiting_approval", "queued", "blocked"].includes(t.state) && typeof t.params.project === "string") out.set(t.id, t.params.project);
+      }
+      return out;
+    },
     /** A read-only digest of agent activity for Ozo, from the host's own records. */
     activity(): string {
       const now = clock();

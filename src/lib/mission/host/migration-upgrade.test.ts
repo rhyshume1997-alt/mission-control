@@ -17,7 +17,7 @@ const T0 = Date.UTC(2026, 11, 7, 18);
 const GIB = 1024 ** 3;
 const tools = ["claude_code", "codex", "gemini", "grok"];
 const password = "isolated-upgrade-test-pw";
-const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql"];
+const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql"];
 
 /** Every row of every table, in rowid order, with exactly the columns the table has now. */
 function snapshot(db: DatabaseSync, skip: string[] = []): Map<string, { columns: string[]; rows: unknown[] }> {
@@ -105,6 +105,8 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     conn.exec("pragma foreign_keys = OFF");
     for (const { name } of conn.prepare("select name from sqlite_schema where type = 'table' and name like 'sys\\_%' escape '\\'").all() as { name: string }[]) conn.exec(`drop table "${name}"`);
     conn.exec("drop index if exists worker_logs_at; delete from schema_migrations where name = '0029_sys_incidents.sql'; pragma foreign_keys = ON");
+    // Viewer devices (0031) were not either.
+    conn.exec("drop table viewer_devices; delete from schema_migrations where name = '0031_viewer_devices.sql'");
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a
     // part of another legacy plan pointing at it as well.
     const linked = conn.prepare("select execution_id from ws_plan_steps where execution_id is not null limit 1").get() as { execution_id: string };
