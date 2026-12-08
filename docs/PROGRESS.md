@@ -281,3 +281,10 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Resolve's own renders can't be detected, only that Resolve is open; the card says so. Migration 0042.
 - test:mission: 963 of 967 pass; the 4 failures are the known Windows ones.
 - A live creative test: NOT RUN. The owner was editing in Resolve. Added to the home checklist.
+
+## 8 Dec 2026, 06:35: final merge pushed; final check NOT RUN
+
+- `claude/ozo-integrated` 1a2f2cc (pushed) adds `claude/ozo-chatgpt` and `claude/ozo-creative` on top of 5f1a291. Both merged without conflicts.
+- Each branch passed on its own: typecheck clean; test:mission 948 of 952 (ChatGPT) and 963 of 967 (creative), with only the 4 known Windows failures.
+- Typecheck and test:mission on the merged head 1a2f2cc: NOT RUN. Available RAM was 0.9 GB (Resolve open), and heavy.sh refused both to protect the owner's work. Run them first in the next session.
+- Live provider demo: NOT RUN overnight. Resolve stayed open and free RAM never exceeded about 1 GB, and the worker's admission rule correctly held the jobs.
