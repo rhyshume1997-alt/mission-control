@@ -21,7 +21,7 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
-import { accessNote, executorIds, jobProfiles, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
+import { accessNote, executorIds, jobProfiles, sessionKeySchema, validSessionId, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -119,7 +119,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
    * which rebuilds a step of an approved plan part this way and compares it with the step as stored.
    */
   const chainStepTask = (root: TaskRow, next: { input: string; route: { providerId: string }; kind: "review" | "revision" }) => {
-    const inherited = executorOf(next.route.providerId) !== null ? root.params : {};
+    // A later step never inherits the author's session: a reviewer is another tool, and a revision starts on the reviewer's findings.
+    const { sessionKey: _key, resumeSessionId: _id, ...rootParams } = root.params as Record<string, unknown>;
+    const inherited = executorOf(next.route.providerId) !== null ? rootParams : {};
     // A reviewer reads the same worktree but may never change it, whatever the work under review was allowed to do. A
     // research reviewer keeps web access so it can check the sources it is reviewing.
     const reviewProfile = (inherited as { profile?: string }).profile === "research" ? "research" : "read_only";
@@ -708,7 +710,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         const route = (body.route ?? {}) as { providerId?: string };
         const flow = agent && typeof params === "object" && usesWorkflow(agent.templateId, String(route.providerId ?? ""), params) ? workflowByTemplate[agent.templateId] : undefined;
         if (flow) { if (!paramSchemas[flow].safeParse(params).success) return json({ error: "invalid_params", help: workflowHelp[flow] }, 400); }
-        else if (executorOf(String(route.providerId ?? "")) !== null) { if (!workerParams.safeParse(params).success) return json({ error: "invalid_params", help: "project, repo and baseBranch only" }, 400); if (developOff(params)) return json({ error: "develop_disabled" }, 403); }
+        else if (executorOf(String(route.providerId ?? "")) !== null) { if (!clientWorkerParams.safeParse(params).success) return json({ error: "invalid_params", help: "project, repo and baseBranch only" }, 400); if (developOff(params)) return json({ error: "develop_disabled" }, 403); }
         else if (typeof params !== "object" || params === null || Object.keys(params).length > 0) return json({ error: "invalid_params" }, 400);
         // Coding work by a subscription tool must name an independent reviewer (another provider, or the owner).
         const { review: rawReview, ...taskBody } = body as Record<string, unknown>;
@@ -859,7 +861,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const workerModel = (modelId: string) => (modelId === "default" ? null : modelId);
   /** Only tasks an operator created by hand. Scheduled work is never owner-initiated. */
   const ownerInitiated = (t: TaskRow) => t.createdBy !== "" && t.createdBy !== "scheduler";
-  const workerParams = z.strictObject({
+  const workerBase = z.strictObject({
     project: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(),
     repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).optional(),
     baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,80}$/).refine((b) => !b.includes("..") && !b.startsWith("/") && !b.startsWith("-")).optional(),
@@ -867,7 +869,16 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     profile: z.enum(jobProfiles).optional(),
     /** For a part of an approved plan: the digest of what the owner approved (`approvalDigest`), checked at every claim. */
     approval: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-  }).refine((p) => p.profile !== "develop" || p.repo !== undefined, "development needs a repository");
+  });
+  const developNeedsRepo = (p: { profile?: string; repo?: string }) => p.profile !== "develop" || p.repo !== undefined;
+  /** What a request from outside may set. It has no session fields: only the host's own relay writes those. */
+  const clientWorkerParams = workerBase.refine(developNeedsRepo, "development needs a repository");
+  /** What is stored on a task: the same, plus the session fields the relay adds after its own lookup. */
+  const workerParams = workerBase.extend({
+    /** A relay follow-up's stable working folder name, and the tool's earlier session to continue there. */
+    sessionKey: sessionKeySchema.optional(),
+    resumeSessionId: z.string().max(64).optional(),
+  }).refine(developNeedsRepo, "development needs a repository");
 
   /** True when a job asks for development while the host has it switched off. Checked at creation and again at claim. */
   const developOff = (params: unknown) => !options.developLive && typeof params === "object" && params !== null && (params as { profile?: unknown }).profile === "develop";
@@ -991,6 +1002,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       ownerInitiated: ownerInitiated(t),
       // Least privilege: read-only unless the owner asked for development (reviews are forced read-only in spawnStep).
       profile: params.profile ?? "read_only",
+      ...("sessionKey" in params && params.sessionKey ? { sessionKey: params.sessionKey } : {}),
+      ...("resumeSessionId" in params && params.resumeSessionId && validSessionId(executor, params.resumeSessionId) ? { resumeSessionId: params.resumeSessionId } : {}),
     };
   }
 
@@ -1075,11 +1088,13 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * Delegation from a workspace conversation: a desktop-worker task with an independent reviewer from another provider,
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
-    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string }): { rootTaskId: string; reviewId: string } {
+    delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; /** A relay follow-up in a project: the stable folder key, and the earlier session the host looked up (never one a client sent). */ session?: { key: string; resumeId: string | null } }): { rootTaskId: string; reviewId: string } {
       if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
-      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile, ...(input.approval ? { approval: input.approval } : {}) });
+      const params = workerParams.parse({ project: input.project, ...(input.repo ? { repo: input.repo } : {}), ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}), profile: input.profile, ...(input.approval ? { approval: input.approval } : {}),
+        // Only read-only and research jobs with no repository, and only an id valid for this tool, ever carry a session.
+        ...(input.session && !input.repo && input.profile !== "develop" ? { sessionKey: input.session.key, ...(input.session.resumeId && validSessionId(input.author, input.session.resumeId) ? { resumeSessionId: input.session.resumeId } : {}) } : {}) });
       return store.transaction(() => {
         // Sized by the task (tool, access, repository, brief, measured history), not one fixed figure for every step.
         const sized = sizeStep(`worker-${input.author}`, "author", params, input.objective.length);

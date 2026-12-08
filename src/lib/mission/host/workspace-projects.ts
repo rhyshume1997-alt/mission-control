@@ -1,13 +1,17 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { WorkspaceStore, ChatRow } from "./workspace-store.ts";
-import { ownerProjects, projectContext, resolveProject, type RecentItem, type Resolved } from "../workspace/projects.ts";
+import { ownerProjects, projectContext, resolveProject, type RecentItem, type ResumeRefusal, type Resolved } from "../workspace/projects.ts";
+import { resumableExecutors, sessionAccessRank, validSessionId } from "../workers/protocol.ts";
+
+/** A stored session older than this is not continued. */
+export const resumeMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 
 type Row = Record<string, unknown>;
-export type Handoff = { executionId: string; chatId: string; projectId: string | null; tool: string; kind: string; context: string; contextNote: string; sessionNote: string; priorSession: string | null; createdAt: number };
+export type Handoff = { executionId: string; chatId: string; projectId: string | null; tool: string; kind: string; context: string; contextNote: string; sessionNote: string; priorSession: string | null; /** The session a follow-up asked the tool to continue, and when it finished. Null when none was asked for. */ resumeSession: string | null; resumeAt: number | null; /** The project folder key the job ran in, set only when it ran in the stable folder. */ sessionFolder: string | null; createdAt: number };
 const handoffFrom = (r: Row): Handoff => ({
   executionId: String(r.execution_id), chatId: String(r.chat_id), projectId: (r.project_id as string) ?? null, tool: String(r.tool), kind: String(r.kind), context: String(r.context),
-  contextNote: String(r.context_note), sessionNote: String(r.session_note), priorSession: (r.prior_session as string) ?? null, createdAt: Number(r.created_at),
+  contextNote: String(r.context_note), sessionNote: String(r.session_note), priorSession: (r.prior_session as string) ?? null, resumeSession: (r.resume_session as string) ?? null, resumeAt: r.resume_at == null ? null : Number(r.resume_at), sessionFolder: (r.session_folder as string) ?? null, createdAt: Number(r.created_at),
 });
 
 /**
@@ -58,9 +62,35 @@ export function createProjects(db: DatabaseSync, store: WorkspaceStore, clock: (
       const note = chat.memory ? "Only this project's instructions, its preferences you approved for cloud tools, and a short recent summary. Nothing from other projects." : "This chat has memory switched off, so no preferences went with it.";
       return { projectId: project.id, text, note };
     },
-    record(owner: string, h: Omit<Handoff, "createdAt"> & { createdAt?: number }) {
-      db.prepare("insert or replace into ws_handoffs (execution_id, owner, chat_id, project_id, tool, kind, context, context_note, session_note, prior_session, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(h.executionId, owner, h.chatId, h.projectId, h.tool, h.kind, h.context, h.contextNote, h.sessionNote, h.priorSession, h.createdAt ?? clock());
+    record(owner: string, h: Omit<Handoff, "createdAt" | "resumeSession" | "resumeAt" | "sessionFolder"> & { resumeSession?: string | null; resumeAt?: number | null; sessionFolder?: string | null; createdAt?: number }) {
+      db.prepare("insert or replace into ws_handoffs (execution_id, owner, chat_id, project_id, tool, kind, context, context_note, session_note, prior_session, resume_session, resume_at, session_folder, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(h.executionId, owner, h.chatId, h.projectId, h.tool, h.kind, h.context, h.contextNote, h.sessionNote, h.priorSession, h.resumeSession ?? null, h.resumeAt ?? null, h.sessionFolder ?? null, h.createdAt ?? clock());
+    },
+    /**
+     * Whether a follow-up to this tool in this project may continue its earlier session, decided here and nowhere else. The
+     * id comes only from this table (what the worker reported), never from a request. All of these must hold: a session is
+     * stored for this project and tool; the job it came from finished normally, ran with no repository and was read-only or
+     * research; it finished less than 7 days ago; its id is valid for the tool; and the new job asks for the same access or
+     * less. Anything else is a new session, with the reason.
+     */
+    resumable(owner: string, projectId: string, tool: string, now: { profile: string; repo: string | null }): { ok: true; sessionId: string; at: number } | { ok: false; reason: ResumeRefusal } {
+      const stored = db.prepare("select session_id, execution_id from ws_project_sessions where owner = ? and project_id = ? and tool = ?").get(owner, projectId, tool) as Row | undefined;
+      if (!stored) return { ok: false, reason: "none_stored" };
+      const e = db.prepare("select state, author, repo, profile, updated_at from ws_executions where id = ? and owner = ?").get(String(stored.execution_id), owner) as Row | undefined;
+      if (!e || String(e.state) !== "delivered" || String(e.author) !== tool) return { ok: false, reason: "not_finished" };
+      // The session is only findable in the folder it ran in, so the job must have run in this project's stable folder.
+      const ran = db.prepare("select session_folder from ws_handoffs where execution_id = ? and owner = ?").get(String(stored.execution_id), owner) as Row | undefined;
+      if (!ran || ran.session_folder !== projectId) return { ok: false, reason: "other_folder" };
+      const sessionId = String(stored.session_id);
+      if (!validSessionId(tool, sessionId)) return { ok: false, reason: (resumableExecutors as readonly string[]).includes(tool) ? "bad_id" : "not_resumable" };
+      if (e.repo != null || now.repo !== null) return { ok: false, reason: "has_repository" };
+      const was = sessionAccessRank[String(e.profile)];
+      const asks = sessionAccessRank[now.profile];
+      if (was === undefined || asks === undefined) return { ok: false, reason: "has_repository" };
+      if (asks > was) return { ok: false, reason: "wider_access" };
+      const at = Number(e.updated_at);
+      if (clock() - at > resumeMaxAgeMs || at > clock() + 60_000) return { ok: false, reason: "too_old" };
+      return { ok: true, sessionId, at };
     },
     handoffs(owner: string, chatId: string): Handoff[] {
       return (db.prepare("select * from ws_handoffs where owner = ? and chat_id = ? order by created_at desc, rowid desc limit 200").all(owner, chatId) as Row[]).map(handoffFrom);

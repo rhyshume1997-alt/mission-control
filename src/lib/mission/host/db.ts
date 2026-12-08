@@ -7,6 +7,7 @@ import { rc3Migration } from "./rc3-migration.ts";
 import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
 import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
+import { ozoResumeMigration } from "./ozo-resume-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { viewerDeviceMigration } from "./viewer-devices.ts";
@@ -560,6 +561,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   ozoProjectsMigration,
   // Ozo progress updates and the morning briefing (0038).
   ozoUpdatesMigration,
+  // Continuing a tool's real session on a follow-up (0039).
+  ozoResumeMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

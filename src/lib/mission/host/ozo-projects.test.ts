@@ -143,10 +143,9 @@ it("a hand-off carries only this project's instructions and cloud-approved prefe
     const original = await f.json(await f.call(`workspace/relay/original?executionId=${first.id}`));
     assert.equal(original.label, "Codex");
     assert.match(original.reply, /lowStock returns items under five/);
-    // A follow-up is a new session with a summary, and says so.
+    // A follow-up asks Codex to continue its real session, but only a worker report can say it was continued (see ozo-resume.test.ts).
     const preview = await f.json(await f.call("workspace/relay/follow-up", "POST", { executionId: first.id, message: "and what about zero stock?", preview: true }));
-    assert.match(preview.sessionNote, /^New session, with a summary\./);
-    assert.match(preview.sessionNote, /019e0000-aaaa-bbbb-cccc-000000000001/);
+    assert.match(preview.sessionNote, /^Asked Codex to continue its session/);
     assert.match(preview.context, /warm, plain English/);
     assert.equal((await f.call("workspace/relay/follow-up", "POST", { executionId: first.id, message: "and what about zero stock?" })).status, 201);
     const second = await play(f, "FIXTURE Codex: zero stock is also low.");
@@ -154,7 +153,8 @@ it("a hand-off carries only this project's instructions and cloud-approved prefe
     assert.match(second.prompt, /PROJECT CONTEXT: Tolra/);
     assert.doesNotMatch(second.prompt, /Resuming|--resume/);
     const after = await f.json(await f.call(`workspace/relay/handoffs?chatId=${chat.id}`));
-    assert.match(after.handoffs[0].sessionNote, /^New session, with a summary\./);
+    assert.match(after.handoffs[0].sessionNote, /^New session, with a summary \(the worker did not report a continued session\)/, "this worker logged nothing about continuing, so nothing is claimed");
+    assert.doesNotMatch(after.handoffs[0].sessionNote, /^Continued/);
   } finally { f.close(); }
 });
 

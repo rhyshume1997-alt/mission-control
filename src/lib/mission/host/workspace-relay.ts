@@ -4,7 +4,7 @@ import { writeAudit, type SessionUser } from "./auth.ts";
 import { ExecutionRefused, type ExecutionRow, type Executions } from "./workspace-executions.ts";
 import type { Plans } from "./workspace-plans.ts";
 import type { Projects } from "./workspace-projects.ts";
-import { newSessionNote, type RecentItem } from "../workspace/projects.ts";
+import { newSessionNote, resumeNote, resumeRefusals, type RecentItem } from "../workspace/projects.ts";
 import { followUpBrief, forwardBrief, hopFraming, hopLimit, isPlainYes, parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
 
 /**
@@ -55,7 +55,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
    * and what the chat will say about the session. Null context for a chat with no project. `withContext` is false for a
    * hop, whose text the owner approved exactly and to which nothing is added.
    */
-  const handoffFor = (owner: string, chatId: string, tool: RelayTool, kind: string, withContext: boolean, exclude?: string) => {
+  const handoffFor = (owner: string, chatId: string, tool: RelayTool, kind: string, withContext: boolean, exclude?: string, access: { profile: Profile; repo: string | null } = { profile: "read_only", repo: null }) => {
     if (!projects) return null;
     const recent: RecentItem[] = [];
     if (withContext) {
@@ -67,10 +67,18 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     }
     const ctx = withContext ? projects.context(owner, chatId, recent) : null;
     const projectId = ctx?.projectId ?? null;
+    // Sessions the worker reported for earlier jobs are kept first, so a follow-up sees the latest one.
+    if (projectId && kind === "follow-up") capture(owner, chatId);
     const prior = projectId ? projects.sessionFor(projectId, tool)?.sessionId ?? null : null;
     const summarised = !!ctx?.text || kind === "follow-up";
+    // Only a follow-up to the same tool may continue its session. The host decides, from what it stored; a request cannot name one.
+    const stable = !!projectId && !access.repo && access.profile !== "develop";
+    const resume = projectId && kind === "follow-up" && stable ? projects.resumable(owner, projectId, tool, access) : null;
+    const asked = resume?.ok ? resume : null;
     const contextNote = !withContext ? "Nothing was added to a suggested step, so it was sent exactly as you approved it." : ctx ? ctx.note : "This chat has no project, so no project context went with it.";
-    return { projectId, text: ctx?.text ?? null, contextNote, sessionNote: newSessionNote(relayLabel[tool], prior, summarised), prior };
+    const refusal = resume && !resume.ok ? resumeRefusals[resume.reason] : kind === "follow-up" && projectId && !stable ? resumeRefusals.has_repository : "";
+    const sessionNote = asked ? resumeNote(relayLabel[tool], asked.at, null, false) : newSessionNote(relayLabel[tool], prior, summarised, refusal);
+    return { projectId, text: ctx?.text ?? null, contextNote, sessionNote, prior, resume: asked, session: stable ? { key: projectId!, resumeId: asked?.sessionId ?? null } : null };
   };
   const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string } = {}) => {
     if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
@@ -78,11 +86,31 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     // Decided here from the access, never from the request: read-only with no repository runs as one step with no second tool;
     // anything else keeps an independent reviewer (and `Executions.start` refuses a missing reviewer for it as well).
     const reviewer = a.profile === "read_only" && !a.repo ? null : reviewerFor(a.author, a.reviewer);
-    const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude);
-    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: hand?.text ?? null });
-    if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: hand.text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior });
+    const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude, { profile: a.profile, repo: a.repo });
+    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: hand?.text ?? null, ...(hand?.session ? { session: hand.session } : {}) });
+    if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: hand.text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: hand.session?.key ?? null });
     writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
     return execution;
+  };
+
+  /**
+   * Keep the real session ids the desktop worker reported, per project and tool: for each tool, the latest delivered job in
+   * this chat, and only from a step that succeeded. They are what a follow-up may continue (see `Projects.resumable`).
+   */
+  const capture = (owner: string, chatId: string) => {
+    if (!projects) return;
+    const row = db.prepare("select project_id from ws_chats where id = ? and owner = ?").get(chatId, owner) as Row | undefined;
+    const projectId = (row?.project_id as string) ?? null;
+    if (!projectId) return;
+    const seen = new Set<string>();
+    for (const e of executions.list(owner, chatId)) {
+      if (e.state !== "delivered" || !isTool(e.author) || seen.has(e.author)) continue;
+      seen.add(e.author);
+      if (projects.sessionFor(projectId, e.author)?.executionId === e.id) continue;
+      const steps = executions.detail(owner, e.id).steps;
+      const found = steps.filter((s) => s.tool === e.author && s.state === "succeeded").flatMap((s) => s.sessions).find((x) => x.tool === e.author);
+      if (found) projects.noteSession(owner, projectId, e.author, found.id, e.id);
+    }
   };
 
   // ---- Ozo-led hand-offs, one hop at a time ----
@@ -232,7 +260,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     followUpContext(user: SessionUser, executionId: string) {
       guard(user);
       const { e } = source(user.id, executionId);
-      const h = handoffFor(user.id, e.chatId, e.author as RelayTool, "follow-up", true, e.id);
+      const h = handoffFor(user.id, e.chatId, e.author as RelayTool, "follow-up", true, e.id, { profile: e.profile, repo: e.repo });
       return h && { context: h.text, contextNote: h.contextNote, sessionNote: h.sessionNote };
     },
     forwardContext(user: SessionUser, executionId: string, to: RelayTool) {
@@ -253,18 +281,24 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
      */
     captureSessions(user: SessionUser, chatId: string) {
       guard(user);
-      if (!projects) return;
-      const row = db.prepare("select project_id from ws_chats where id = ? and owner = ?").get(chatId, user.id) as Row | undefined;
-      const projectId = (row?.project_id as string) ?? null;
-      if (!projectId) return;
-      const seen = new Set<string>();
-      for (const e of executions.list(user.id, chatId)) {
-        if (e.state !== "delivered" || !isTool(e.author) || seen.has(e.author)) continue;
-        seen.add(e.author);
-        if (projects.sessionFor(projectId, e.author)?.executionId === e.id) continue;
-        const found = executions.detail(user.id, e.id).steps.flatMap((s) => (s.tool === e.author ? s.sessions : [])).find((x) => x.tool === e.author);
-        if (found) projects.noteSession(user.id, projectId, e.author, found.id, e.id);
-      }
+      capture(user.id, chatId);
+    },
+    /**
+     * What went with each hand-off in a chat, with the session note settled by what the worker reported. A follow-up that
+     * asked a tool to continue its session says "Continued" only if the worker logged that it did; otherwise it says "New
+     * session, with a summary" and why. Nothing is claimed from the request alone.
+     */
+    handoffsView(user: SessionUser, chatId: string) {
+      guard(user);
+      capture(user.id, chatId);
+      return projects ? projects.handoffs(user.id, chatId).map((h) => {
+        if (!h.resumeSession || h.resumeAt === null) return { ...h, resumed: false as boolean | null };
+        const e = executions.list(user.id, chatId).find((x) => x.id === h.executionId);
+        const report = executions.detail(user.id, h.executionId).steps.find((s) => s.tool === h.tool)?.resume ?? null;
+        const finished = e ? e.state !== "running" : true;
+        const note = resumeNote(relayLabel[h.tool as RelayTool] ?? h.tool, h.resumeAt, report, finished);
+        return { ...h, sessionNote: note, resumed: report?.resumed === true ? true : finished ? false : null };
+      }) : [];
     },
     /** A returned manual item (Muse text) sent on to a tool, the same way as any reply: read-only, no repository, one job, marked untrusted. */
     forwardManual(user: SessionUser, chatId: string, input: { label: string; reply: string; to: RelayTool; note: string; preview: boolean }) {

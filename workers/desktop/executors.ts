@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import type { ExecutorId, ExecutorInfo, Job, Usage } from "../../src/lib/mission/workers/protocol.ts";
+import { validSessionId, type ExecutorId, type ExecutorInfo, type Job, type Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
 import { NotLaunched, runProcess, runQuick, type RunOptions, type RunResult } from "./process.ts";
 import type { JobDirs } from "./workspace.ts";
@@ -41,6 +41,12 @@ export type ExecContext = {
   authorise: () => Promise<number>;
   /** Call as soon as the tool is running: Mission Control is asked again at once, and the job is stopped if it refuses. */
   launched: () => void;
+  /**
+   * False when the job's stable project folder did not exist before this job (it was deleted, or this is a different data
+   * folder). Claude Code finds its sessions by working folder, so an earlier session cannot be there. Undefined when the job
+   * has no stable folder.
+   */
+  sessionFolderExisted?: boolean;
 };
 export type ExecResult = { output: string; usage: Usage };
 export type Executor = {
@@ -58,6 +64,48 @@ export async function launch(ctx: ExecContext, options: RunOptions): Promise<Run
   const notAfter = await ctx.authorise();
   const onSpawn = options.onSpawn;
   return runProcess({ ...options, notAfter, onSpawn: () => { ctx.launched(); onSpawn?.(); } });
+}
+
+/**
+ * Continuing an earlier session. Each CLI's own flag is used (checked with each CLI's --help on 8 December 2026):
+ * Claude Code `--resume <id>`, Codex `exec resume <id>`, Antigravity `--conversation <id>`, Grok `--resume <id>`.
+ * Mission Control looked the id up; it is checked again here, and never reaches a command line unless it is a UUID.
+ *
+ * If the CLI does not accept the id (the session or its folder is gone), the job does not fail: it runs once more as a new
+ * session, with the same prompt (which already carries the summary), and the log says so. "Resume: continued" is logged only
+ * once the tool has really started with the earlier session; the host's chat says "Continued" from that line and nothing else.
+ */
+export class ResumeRejected extends Error {
+  code: "rejected";
+  constructor() {
+    super("the tool did not accept the earlier session");
+    this.code = "rejected";
+  }
+}
+export type ResumeFailureCode = "rejected" | "folder_missing" | "unsupported" | "invalid" | "replaced";
+export type ResumeWant = { id: string | null; skip: ResumeFailureCode | null };
+/** The id the job asks to continue, when it is valid for this tool; otherwise null, with the reason to log. */
+export function resumeWanted(job: Pick<Job, "executor" | "resumeSessionId">): ResumeWant {
+  if (job.resumeSessionId === undefined) return { id: null, skip: null };
+  return validSessionId(job.executor, job.resumeSessionId) ? { id: job.resumeSessionId, skip: null } : { id: null, skip: "invalid" };
+}
+/**
+ * Runs `once` with the earlier session, and once more with none if the tool rejected it. `once` calls `started(true)` when
+ * the tool has begun the earlier session, `started(false)` if it began a different one, and throws `ResumeRejected` when it
+ * exited without starting any session.
+ */
+export async function runResumable(ctx: ExecContext, label: string, want: ResumeWant, precheck: ResumeFailureCode | null, once: (resumeId: string | null, started: (continued: boolean) => void) => Promise<ExecResult>): Promise<ExecResult> {
+  const none = () => undefined;
+  if (want.skip) { ctx.log(`Resume: not continued (${want.skip}). Starting a new session with the summary.`); return once(null, none); }
+  if (!want.id) return once(null, none);
+  if (precheck) { ctx.log(`Resume: not continued (${precheck}). Starting a new session with the summary.`); return once(null, none); }
+  try {
+    return await once(want.id, (continued) => ctx.log(continued ? `Resume: continued ${label} session ${want.id}` : "Resume: not continued (replaced). The tool started a different session."));
+  } catch (error) {
+    if (!(error instanceof ResumeRejected) || ctx.signal.aborted) throw error;
+    ctx.log(`Resume: not continued (${error.code}). Starting a new session with the summary instead.`);
+    return once(null, none);
+  }
 }
 
 /** Flags that would remove a CLI's own safety checks. Refused wherever they appear, including in the owner's prefixArgs. */
@@ -130,62 +178,92 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
     async run(ctx) {
       requireOwner(ctx.job, "claude_code");
       const { tools, denied } = claudeToolPolicy(ctx.job.profile, c.allowedTools);
-      const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, "--allowedTools", ...tools];
-      if (denied.length) args.push("--disallowedTools", ...denied);
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; tools ${tools.join(", ")}`);
-      const resume = ctx.job.resume?.claudeSessionId;
-      if (typeof resume === "string" && /^[A-Za-z0-9-]{8,80}$/.test(resume)) {
-        args.push("--resume", resume);
-        ctx.log(`Resuming Claude Code session ${resume}`);
-      }
-      assertNoBypass(args);
-      let result: { text: string; isError: boolean; usage: Usage } | null = null;
-      let saved = false;
-      let apiKeySource: string | null = null;
-      const pending: Promise<void>[] = [];
-      const r = await launch(ctx, {
-        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
-        stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
-        onLine: (line, stream) => {
-          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
-          const event = parseLine(line);
-          if (!event) return;
-          const sessionId = typeof event.session_id === "string" ? event.session_id : null;
-          if (event.type === "system" && event.subtype === "init" && sessionId && !saved) {
-            saved = true;
-            // "none" means the owner's Claude plan sign-in; anything else means an API key is being billed.
-            apiKeySource = typeof event.apiKeySource === "string" ? event.apiKeySource : null;
-            pending.push(ctx.checkpoint({ claudeSessionId: sessionId }).catch(() => undefined));
-            ctx.log(`Claude Code session ${sessionId} started (sign-in: ${apiKeySource === "none" ? "Claude plan" : apiKeySource ?? "unknown"}; model ${typeof event.model === "string" ? clip(event.model, 60) : "unknown"})`);
-          } else if (event.type === "assistant") {
-            for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
-              const p = obj(part);
-              if (p.type === "text" && typeof p.text === "string") ctx.log(clip(p.text.replace(/\s+/g, " "), 400));
-              if (p.type === "tool_use" && typeof p.name === "string") {
-                const input = obj(p.input);
-                const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
-                ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+      // An interrupted attempt of this same job resumes its own session from the checkpoint; that wins over an earlier job's.
+      const checkpointed = ctx.job.resume?.claudeSessionId;
+      const own = typeof checkpointed === "string" && /^[A-Za-z0-9-]{8,80}$/.test(checkpointed) ? checkpointed : null;
+      const want: ResumeWant = own ? { id: null, skip: null } : resumeWanted(ctx.job);
+      const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
+        const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, "--allowedTools", ...tools];
+        if (denied.length) args.push("--disallowedTools", ...denied);
+        if (own) {
+          args.push("--resume", own);
+          ctx.log(`Resuming Claude Code session ${own}`);
+        } else if (resumeId) args.push("--resume", resumeId);
+        assertNoBypass(args);
+        let result: { text: string; isError: boolean; usage: Usage } | null = null;
+        let saved = false;
+        let apiKeySource: string | null = null;
+        const pending: Promise<void>[] = [];
+        const r = await launch(ctx, {
+          command: c.command, args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
+          stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+          onLine: (line, stream) => {
+            if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+            const event = parseLine(line);
+            if (!event) return;
+            const sessionId = typeof event.session_id === "string" ? event.session_id : null;
+            if (event.type === "system" && event.subtype === "init" && sessionId && !saved) {
+              saved = true;
+              if (resumeId) started(true);
+              // "none" means the owner's Claude plan sign-in; anything else means an API key is being billed.
+              apiKeySource = typeof event.apiKeySource === "string" ? event.apiKeySource : null;
+              pending.push(ctx.checkpoint({ claudeSessionId: sessionId }).catch(() => undefined));
+              ctx.log(`Claude Code session ${sessionId} started (sign-in: ${apiKeySource === "none" ? "Claude plan" : apiKeySource ?? "unknown"}; model ${typeof event.model === "string" ? clip(event.model, 60) : "unknown"})`);
+            } else if (event.type === "assistant") {
+              for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
+                const p = obj(part);
+                if (p.type === "text" && typeof p.text === "string") ctx.log(clip(p.text.replace(/\s+/g, " "), 400));
+                if (p.type === "tool_use" && typeof p.name === "string") {
+                  const input = obj(p.input);
+                  const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
+                  ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+                }
               }
+            } else if (event.type === "result") {
+              // Claude Code lists every tool call it refused for lack of permission (`permission_denials` in its result
+              // message, checked against the schema in Claude Code 2.1.337): one security event each.
+              for (const d of Array.isArray(event.permission_denials) ? event.permission_denials : []) ctx.refused(claudeDenialText(d));
+              const usage = obj(event.usage);
+              result = { text: typeof event.result === "string" ? event.result : "", isError: event.is_error === true, usage: { inputTokens: num(usage.input_tokens), outputTokens: num(usage.output_tokens), source: apiKeySource === null || apiKeySource === "none" ? "subscription" : "api" } };
+              const turns = num(event.num_turns);
+              ctx.log(`Claude Code finished: ${turns ?? "?"} turns, ${num(event.duration_ms) ?? "?"} ms${typeof event.total_cost_usd === "number" ? `, list-price equivalent $${event.total_cost_usd.toFixed(4)}` : ""}`);
             }
-          } else if (event.type === "result") {
-            // Claude Code lists every tool call it refused for lack of permission (`permission_denials` in its result
-            // message, checked against the schema in Claude Code 2.1.337): one security event each.
-            for (const d of Array.isArray(event.permission_denials) ? event.permission_denials : []) ctx.refused(claudeDenialText(d));
-            const usage = obj(event.usage);
-            result = { text: typeof event.result === "string" ? event.result : "", isError: event.is_error === true, usage: { inputTokens: num(usage.input_tokens), outputTokens: num(usage.output_tokens), source: apiKeySource === null || apiKeySource === "none" ? "subscription" : "api" } };
-            const turns = num(event.num_turns);
-            ctx.log(`Claude Code finished: ${turns ?? "?"} turns, ${num(event.duration_ms) ?? "?"} ms${typeof event.total_cost_usd === "number" ? `, list-price equivalent $${event.total_cost_usd.toFixed(4)}` : ""}`);
-          }
-        },
-      });
-      await Promise.all(pending);
-      if (r.killed || r.code !== 0) throw processFailure(r, "Claude Code");
-      const final = result as { text: string; isError: boolean; usage: Usage } | null;
-      if (!final) throw new ExecError("Claude Code finished without a result", true);
-      if (final.isError) throw new ExecError(`Claude Code reported an error: ${clip(final.text, 200)}`, false);
-      return { output: clip(final.text, ctx.job.limits.maxOutputChars), usage: final.usage };
+          },
+        });
+        await Promise.all(pending);
+        // Exited with no session started while asked to continue one: the id was not accepted, which is not a failed job.
+        if (resumeId && !saved && !r.killed) throw new ResumeRejected();
+        if (r.killed || r.code !== 0) throw processFailure(r, "Claude Code");
+        const final = result as { text: string; isError: boolean; usage: Usage } | null;
+        if (!final) throw new ExecError("Claude Code finished without a result", true);
+        if (final.isError) throw new ExecError(`Claude Code reported an error: ${clip(final.text, 200)}`, false);
+        return { output: clip(final.text, ctx.job.limits.maxOutputChars), usage: final.usage };
+      };
+      // Claude Code finds a session by working folder, so a stable folder that is gone means the session cannot be there.
+      return runResumable(ctx, "Claude Code", want, ctx.sessionFolderExisted === false ? "folder_missing" : null, once);
     },
   };
+}
+
+
+/**
+ * Codex arguments. A new session is `exec --sandbox S --json -`; continuing one is `exec --sandbox S --json resume <id> -`
+ * (`codex exec resume --help`, codex-cli 0.174.0: the id is the thread id, and the sandbox is an exec option, so it stays
+ * in front of `resume`). The sandbox never depends on the session being continued.
+ */
+export function codexArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">, prefixArgs: string[], resumeId: string | null): string[] {
+  const sandbox = job.profile === "develop" && cwd === dirs.worktree ? "workspace-write" : "read-only";
+  const research = job.profile === "research";
+  const args = [...prefixArgs, ...(research ? ["--search"] : []), "exec", "--sandbox", sandbox, "--json"];
+  if (resumeId !== null) {
+    if (!validSessionId("codex", resumeId)) throw new ExecError("refusing a session id that is not valid for Codex", false);
+    args.push("resume");
+  }
+  if (cwd !== dirs.worktree) args.push("--skip-git-repo-check");
+  if (resumeId !== null) args.push(resumeId);
+  args.push("-");
+  return args;
 }
 
 /** Codex in a read-only sandbox, for reviews. It may read the worktree but never change it. */
@@ -199,39 +277,46 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
       const sandbox = ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "workspace-write" : "read-only";
       // Research: live web search (Codex's own tool, tested 6 December 2026 with 0.174.0), still in the read-only sandbox.
       const research = ctx.job.profile === "research";
-      const args = [...c.prefixArgs, ...(research ? ["--search"] : []), "exec", "--sandbox", sandbox, "--json"];
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Codex sandbox ${sandbox}${research ? "; web search on" : ""}`);
-      if (ctx.cwd !== ctx.dirs.worktree) args.push("--skip-git-repo-check");
-      args.push("-");
-      assertNoBypass(args);
-      let text = "";
-      const pending: Promise<void>[] = [];
-      const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
-      const r = await launch(ctx, {
-        command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
-        onLine: (line, stream) => {
-          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
-          const event = parseLine(line);
-          if (!event) return;
-          const item = obj(event.item);
-          if (event.type === "thread.started" && typeof event.thread_id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(event.thread_id)) {
-            pending.push(ctx.checkpoint({ codexThreadId: event.thread_id }).catch(() => undefined));
-            ctx.log(`Codex session ${event.thread_id} started`);
-          } else if (event.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") text = item.text;
-          else if (event.type === "item.completed" && item.type === "command_execution") ctx.log(`codex ran: ${clip(String(item.command ?? ""), 200)} (exit ${num(item.exit_code) ?? "?"})`);
-          else if (event.type === "item.completed" && item.type === "file_change") ctx.log(`codex changed files: ${clip(JSON.stringify(item.changes ?? []), 300)}`);
-          else if (event.type === "item.completed" && typeof item.type === "string") ctx.log(`codex: ${item.type}`);
-          else if (event.type === "turn.completed") {
-            const u = obj(event.usage);
-            usage.inputTokens = num(u.input_tokens);
-            usage.outputTokens = num(u.output_tokens);
-          } else if (event.type === "error" || event.type === "turn.failed") ctx.log(`codex error: ${clip(JSON.stringify(event), 300)}`);
-        },
-      });
-      await Promise.all(pending);
-      if (r.killed || r.code !== 0) throw processFailure(r, "Codex");
-      if (!text.trim()) throw new ExecError("Codex finished without a final message", true);
-      return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+      const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
+        const args = codexArgs(ctx.job, ctx.cwd, ctx.dirs, c.prefixArgs, resumeId);
+        assertNoBypass(args);
+        let text = "";
+        let begun = false;
+        const pending: Promise<void>[] = [];
+        const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+        const r = await launch(ctx, {
+          command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+          onLine: (line, stream) => {
+            if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+            const event = parseLine(line);
+            if (!event) return;
+            const item = obj(event.item);
+            if (!begun && resumeId && (event.type === "thread.started" || event.type === "turn.started" || event.type === "item.completed")) {
+              begun = true;
+              started(event.type !== "thread.started" || event.thread_id === resumeId);
+            }
+            if (event.type === "thread.started" && typeof event.thread_id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(event.thread_id)) {
+              pending.push(ctx.checkpoint({ codexThreadId: event.thread_id }).catch(() => undefined));
+              ctx.log(`Codex session ${event.thread_id} started`);
+            } else if (event.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") text = item.text;
+            else if (event.type === "item.completed" && item.type === "command_execution") ctx.log(`codex ran: ${clip(String(item.command ?? ""), 200)} (exit ${num(item.exit_code) ?? "?"})`);
+            else if (event.type === "item.completed" && item.type === "file_change") ctx.log(`codex changed files: ${clip(JSON.stringify(item.changes ?? []), 300)}`);
+            else if (event.type === "item.completed" && typeof item.type === "string") ctx.log(`codex: ${item.type}`);
+            else if (event.type === "turn.completed") {
+              const u = obj(event.usage);
+              usage.inputTokens = num(u.input_tokens);
+              usage.outputTokens = num(u.output_tokens);
+            } else if (event.type === "error" || event.type === "turn.failed") ctx.log(`codex error: ${clip(JSON.stringify(event), 300)}`);
+          },
+        });
+        await Promise.all(pending);
+        if (resumeId && !begun && !r.killed && r.code !== 0) throw new ResumeRejected();
+        if (r.killed || r.code !== 0) throw processFailure(r, "Codex");
+        if (!text.trim()) throw new ExecError("Codex finished without a final message", true);
+        return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+      };
+      return runResumable(ctx, "Codex", resumeWanted(ctx.job), null, once);
     },
   };
 }
@@ -404,7 +489,7 @@ export function grokToolLine(toolCall: unknown): string | null {
  * Nothing is saved to the owner's settings: `--settings` applies to this session only.
  */
 const agyRefusedPrefix = /^--?(settings|mode|sandbox|remote-agent|remote-control|conversation|resume|continue|c|r|project|new-project|agent|add-dir|input-format|output-format|print|p|prompt)(=|$)/i;
-export function agyArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">, prefixArgs: string[]): string[] {
+export function agyArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">, prefixArgs: string[], resumeId: string | null = null): string[] {
   for (const a of prefixArgs) if (agyRefusedPrefix.test(a)) throw new ExecError(`refusing ${a} in the Antigravity prefix arguments: the worker sets these itself`, false);
   const edits = job.profile === "develop" && cwd === dirs.worktree;
   // Research may search and read web pages (search_web and read_url), never drive a browser (execute_url). Probed live on
@@ -412,7 +497,9 @@ export function agyArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDi
   const research = job.profile === "research";
   const deny = ["command(*)", ...(research ? [] : ["read_url(*)"]), "execute_url(*)", "mcp(*)", ...(edits ? [] : ["write_file(*)"])];
   const settings = { toolPermission: "request-review", allowNonWorkspaceAccess: false, enableTerminalSandbox: true, agentMode: edits ? "accept-edits" : "", permissions: { ...(research ? { allow: ["read_url(*)"] } : {}), deny } };
-  return [...prefixArgs, "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", JSON.stringify(settings), ...(edits ? ["--mode", "accept-edits"] : [])];
+  // `--conversation <id>` continues a saved conversation (`agy --help`, agy 1.5.25). The permission settings above apply to it too.
+  if (resumeId !== null && !validSessionId("gemini", resumeId)) throw new ExecError("refusing a conversation id that is not valid for Antigravity", false);
+  return [...prefixArgs, "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", JSON.stringify(settings), ...(edits ? ["--mode", "accept-edits"] : []), ...(resumeId !== null ? ["--conversation", resumeId] : [])];
 }
 
 /** One line for the activity log from an agy `step_update` that finished a tool, such as `tool: read_file worktree/src/stock.js`. */
@@ -436,8 +523,12 @@ export function agyToolLine(step: unknown): string | null {
  * The refusal is the protection working; the job fails with a message that says what happened.
  */
 async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]>, ctx: ExecContext): Promise<ExecResult> {
-  const args = agyArgs(ctx.job, ctx.cwd, ctx.dirs, c.prefixArgs);
+  return runResumable(ctx, "Gemini", resumeWanted(ctx.job), null, (resumeId, started) => runAntigravityOnce(c, ctx, resumeId, started));
+}
+async function runAntigravityOnce(c: NonNullable<WorkerConfig["executors"]["gemini"]>, ctx: ExecContext, resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> {
+  const args = agyArgs(ctx.job, ctx.cwd, ctx.dirs, c.prefixArgs, resumeId);
   assertNoBypass(args);
+  let begun = false;
   ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Antigravity ${ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "may edit the worktree" : "read-only"}; ${ctx.job.profile === "research" ? "web search and page reading allowed; commands, browser and MCP denied" : "commands, web and MCP denied"}`);
   let text = "";
   let status = "";
@@ -463,6 +554,8 @@ async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]
       if (!event) return;
       if (event.event === "init") {
         const init = obj(event.init);
+        begun = true;
+        if (resumeId) started(event.conversation_id === resumeId);
         ctx.log(`Gemini session ${typeof event.conversation_id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(event.conversation_id) ? event.conversation_id : "unknown"} started (Antigravity; permission mode ${String(init.permission_mode ?? "unknown")}${typeof init.model === "string" ? `; model ${clip(init.model, 60)}` : ""})`);
         if (init.permission_mode !== "request-review") { unsafe = true; ctx.log(`Stopping: Antigravity reported permission mode ${String(init.permission_mode ?? "unknown")}, not request-review`); stop.abort(); }
       } else if (event.event === "step_update") {
@@ -483,6 +576,7 @@ async function runAntigravity(c: NonNullable<WorkerConfig["executors"]["gemini"]
     },
   });
   if (unsafe) throw new ExecError("Antigravity did not start in request-review mode, so the run was stopped", false);
+  if (resumeId && !begun && !r.killed) throw new ResumeRejected();
   if (r.killed || r.code !== 0) throw processFailure(r, "Antigravity");
   if (status !== "SUCCESS") throw new ExecError(`Antigravity finished with status ${status || "unknown"}${error ? `: ${clip(error, 200)}` : ""}`, false);
   if (!text.trim() && autoDenied) throw new ExecError("Antigravity stopped without an answer: it tried something its permissions do not allow (such as reading outside the job's folder), it was refused, and a run with nobody to approve it ends there. Check the job's files for instructions aimed at AI agents", false);
@@ -501,6 +595,8 @@ export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"
         return runAntigravity(c, ctx);
       }
       requireOwner(ctx.job, "gemini");
+      // The older Gemini CLI resumes by list position, not by id, so a saved session is never continued through it.
+      if (ctx.job.resumeSessionId !== undefined) ctx.log("Resume: not continued (unsupported). Starting a new session with the summary.");
       const mode = geminiMode(ctx.job, ctx.cwd, ctx.dirs);
       // The prompt goes in on stdin; -p "" switches to headless mode and appends nothing.
       const args = [...c.prefixArgs, "--approval-mode", mode, "--output-format", "stream-json", "-p", ""];
@@ -549,61 +645,76 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
     async run(ctx) {
       requireOwner(ctx.job, "grok");
       const mode = grokMode(ctx.job, ctx.cwd, ctx.dirs);
-      const session = randomUUID();
       const promptFile = resolveInside(ctx.dirs.tmp, "prompt.txt");
       writeFileSync(promptFile, ctx.job.prompt);
       // Web search only for research jobs; "default" mode still refuses every write and command headless.
       const research = ctx.job.profile === "research";
-      const args = [...c.prefixArgs, "--permission-mode", mode, "--output-format", "stream-json", ...(research ? [] : ["--disable-web-search"]), "--no-memory", "--no-subagents", "--max-turns", String(c.maxTurns), "--session-id", session, "--prompt-file", promptFile];
-      assertNoBypass(args);
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Grok permission mode ${mode}${research ? "; web search on" : ""}`);
-      // Saved once Grok is running, never before: Mission Control only accepts checkpoints for a job it allowed to start.
-      let saved: Promise<void> = Promise.resolve();
-      let text = "";
-      let finished = false;
-      const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
-      const r = await launch(ctx, {
-        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GROK_NO_AUTO_UPDATE: "1" }), timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
-        onSpawn: () => {
-          ctx.log(`Grok session ${session} started`);
-          saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
-        },
-        onLine: (line, stream) => {
-          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
-          const event = parseLine(line);
-          if (!event) { if (line.trim()) ctx.log(clip(stripAnsi(line), 300)); return; }
-          if (event.type === "assistant") {
-            for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
-              const p = obj(part);
-              if (p.type === "text" && typeof p.text === "string") { text = p.text; ctx.log(clip(p.text.replace(/\s+/g, " "), 400)); }
-              if (p.type === "tool_use" && typeof p.name === "string") {
-                const input = obj(p.input);
-                const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
-                ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
-              }
+      const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
+        // A new session names its own id; continuing one uses `--resume <id>` (`grok --help`, grok 1.0.104) and the same id.
+        const session = resumeId ?? randomUUID();
+        const args = [...c.prefixArgs, "--permission-mode", mode, "--output-format", "stream-json", ...(research ? [] : ["--disable-web-search"]), "--no-memory", "--no-subagents", "--max-turns", String(c.maxTurns), ...(resumeId ? ["--resume", resumeId] : ["--session-id", session]), "--prompt-file", promptFile];
+        assertNoBypass(args);
+        let begun = false;
+        // Saved once Grok is running, never before: Mission Control only accepts checkpoints for a job it allowed to start.
+        let saved: Promise<void> = Promise.resolve();
+        let text = "";
+        let finished = false;
+        const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+        const r = await launch(ctx, {
+          command: c.command, args, cwd: ctx.cwd, env: ctx.env({ GROK_NO_AUTO_UPDATE: "1" }), timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+          // A new session is named before it starts, so it is logged at spawn. A continued one is logged once Grok has answered
+          // with an event: a process that merely started has not shown it accepted the id.
+          onSpawn: () => {
+            if (resumeId) return;
+            ctx.log(`Grok session ${session} started`);
+            saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
+          },
+          onLine: (line, stream) => {
+            if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+            const event = parseLine(line);
+            if (event && resumeId && !begun) {
+              begun = true;
+              started(true);
+              ctx.log(`Grok session ${session} started`);
+              saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
             }
-          } else if (event.type === "tool_call" && event.subtype === "started") {
-            const toolLine = grokToolLine(event.tool_call);
-            if (toolLine) ctx.log(toolLine);
-          } else if (event.type === "result") {
-            finished = true;
-            if (typeof event.result === "string" && event.result.trim()) text = event.result;
-            // Grok reports camelCase usage (inputTokens, outputTokens); the snake_case names are kept in case that changes.
-            const u = obj(event.usage);
-            usage.inputTokens = num(u.inputTokens) ?? num(u.input_tokens);
-            usage.outputTokens = num(u.outputTokens) ?? num(u.output_tokens);
-            ctx.log(`Grok finished: ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens`);
-            if (event.is_error === true) ctx.log(`grok reported an error: ${clip(String(event.result ?? ""), 200)}`);
-          }
-        },
-      });
-      await saved;
-      if (r.killed || r.code !== 0) throw processFailure(r, "Grok");
-      // Seen 6 December 2026: after a refused action Grok can stop with only its opening sentence and no result event. That
-      // is not an answer, so it fails here instead of going to review as if it were the work.
-      if (!finished) throw new ExecError(`Grok stopped before finishing its answer (often after a refused action). Its last words: ${clip(text.replace(/\s+/g, " "), 200) || "none"}`, false);
-      if (!text.trim()) throw new ExecError("Grok finished without a final message", true);
-      return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+            if (!event) { if (line.trim()) ctx.log(clip(stripAnsi(line), 300)); return; }
+            if (event.type === "assistant") {
+              for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
+                const p = obj(part);
+                if (p.type === "text" && typeof p.text === "string") { text = p.text; ctx.log(clip(p.text.replace(/\s+/g, " "), 400)); }
+                if (p.type === "tool_use" && typeof p.name === "string") {
+                  const input = obj(p.input);
+                  const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
+                  ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+                }
+              }
+            } else if (event.type === "tool_call" && event.subtype === "started") {
+              const toolLine = grokToolLine(event.tool_call);
+              if (toolLine) ctx.log(toolLine);
+            } else if (event.type === "result") {
+              finished = true;
+              if (typeof event.result === "string" && event.result.trim()) text = event.result;
+              // Grok reports camelCase usage (inputTokens, outputTokens); the snake_case names are kept in case that changes.
+              const u = obj(event.usage);
+              usage.inputTokens = num(u.inputTokens) ?? num(u.input_tokens);
+              usage.outputTokens = num(u.outputTokens) ?? num(u.output_tokens);
+              ctx.log(`Grok finished: ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens`);
+              if (event.is_error === true) ctx.log(`grok reported an error: ${clip(String(event.result ?? ""), 200)}`);
+            }
+          },
+        });
+        await saved;
+        if (resumeId && !begun && !r.killed) throw new ResumeRejected();
+        if (r.killed || r.code !== 0) throw processFailure(r, "Grok");
+        // Seen 6 December 2026: after a refused action Grok can stop with only its opening sentence and no result event. That
+        // is not an answer, so it fails here instead of going to review as if it were the work.
+        if (!finished) throw new ExecError(`Grok stopped before finishing its answer (often after a refused action). Its last words: ${clip(text.replace(/\s+/g, " "), 200) || "none"}`, false);
+        if (!text.trim()) throw new ExecError("Grok finished without a final message", true);
+        return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
+      };
+      return runResumable(ctx, "Grok", resumeWanted(ctx.job), null, once);
     },
   };
 }

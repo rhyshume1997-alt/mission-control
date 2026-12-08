@@ -568,8 +568,7 @@ ${esc(body)}
           // What went with each hand-off in a chat (the project context and the session note), and the real session ids kept per tool.
           if (rid === "handoffs" && method === "GET") {
             const chat = store.chat(owner, id.parse(ctx.url.searchParams.get("chatId")));
-            relay.captureSessions(user, chat.id);
-            return ctx.json({ handoffs: projectsMod.handoffs(owner, chat.id), sessions: chat.projectId ? projectsMod.sessions(owner, chat.projectId) : [] });
+            return ctx.json({ handoffs: relay.handoffsView(user, chat.id), sessions: chat.projectId ? projectsMod.sessions(owner, chat.projectId) : [] });
           }
           if (rid === "original" && method === "GET") return ctx.json(relay.original(user, id.parse(ctx.url.searchParams.get("executionId"))));
           if (rid === "forward-last" && method === "POST") {

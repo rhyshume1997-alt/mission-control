@@ -65,10 +65,45 @@ export function projectContext(i: { name: string; instructions: string; preferen
 }
 
 /**
- * What the chat says about the session. The desktop worker starts every job as a new tool session, so a later hand-off is
- * never described as a continued one. A session id from an earlier job is mentioned only as a record.
+ * What the chat says about the session. A new session is always described as one, with the reason. "Continued" is said only
+ * from what the desktop worker reported, never from what was asked for (see `resumeNote`).
  */
-export const newSessionNote = (tool: string, prior: string | null, summarised: boolean) =>
+export const newSessionNote = (tool: string, prior: string | null, summarised: boolean, reason = "") =>
   summarised
-    ? `New session, with a summary. ${tool} starts fresh on the desktop worker, so what it needs from this project goes with the message.${prior ? ` Its earlier session (${prior}) is kept on record and is not continued.` : ""}`
+    ? `New session, with a summary${reason ? ` (${reason})` : ""}. ${tool} starts fresh on the desktop worker, so what it needs from this project goes with the message.${prior ? ` Its earlier session (${prior}) is kept on record and is not continued.` : ""}`
     : `New session. ${tool} had no earlier session in this project to continue.`;
+
+/** Why a stored session was not asked for, in the owner's words. */
+export const resumeRefusals = {
+  none_stored: "there was no earlier session in this project",
+  not_finished: "the earlier session did not finish normally",
+  too_old: "the earlier session is more than 7 days old",
+  wider_access: "this message asks for wider access than that session had",
+  has_repository: "this work is on a repository, so it runs in its own folder",
+  bad_id: "the saved session id was not valid",
+  other_folder: "that session ran before sessions were kept in a stable folder",
+  not_resumable: "this tool cannot continue a session",
+} as const;
+export type ResumeRefusal = keyof typeof resumeRefusals;
+
+/** What the worker said about continuing, in the words the owner reads. */
+export const resumeFailures = {
+  rejected: "the tool no longer had that session",
+  folder_missing: "the working folder for that session was gone",
+  unsupported: "this tool setup cannot continue a session",
+  invalid: "the saved session id was not valid",
+} as const;
+export type ResumeFailure = keyof typeof resumeFailures;
+
+const when = (at: number) => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+
+/**
+ * The note after a follow-up that asked a tool to continue its session. `report` is what the worker logged: null when it
+ * reported nothing. Only a worker report of "continued" says so; everything else is a new session with a summary.
+ */
+export function resumeNote(tool: string, at: number, report: { resumed: true } | { resumed: false; code: string } | null, finished: boolean): string {
+  if (report?.resumed) return `Continued ${tool}'s session from ${when(at)}.`;
+  if (!report && !finished) return `Asked ${tool} to continue its session from ${when(at)}. If it cannot, a new session starts with a summary and this note will say so.`;
+  const reason = report && !report.resumed ? resumeFailures[report.code as ResumeFailure] ?? "it could not be continued" : "the worker did not report a continued session";
+  return newSessionNote(tool, null, true, reason);
+}

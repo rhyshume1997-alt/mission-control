@@ -22,7 +22,7 @@ export type ChainView = { review: { id: string; state: string; phase: string; re
 
 /** What the host supplies. Every call goes through the agents host's own gates, budgets and global stop. */
 export type ExecutionPort = {
-  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string }): { rootTaskId: string; reviewId: string };
+  delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; session?: { key: string; resumeId: string | null } }): { rootTaskId: string; reviewId: string };
   chain(rootTaskId: string): ChainView | null;
   cancel(user: SessionUser, rootTaskId: string): void;
   /** The owner's note for the chain's next agent step. Throws when no agent step can follow. */
@@ -129,6 +129,20 @@ export function sessionsFrom(lines: string[]): { tool: ExecutorName; id: string 
     if (m && !out.some((s) => s.id === m[2])) out.push({ tool: tool[m[1]!]!, id: m[2]! });
   }
   return out;
+}
+
+/**
+ * What the worker said about continuing an earlier session ("Resume: continued Claude Code session …", or "Resume: not
+ * continued (rejected)"). Null when it said nothing, which is what an older worker or a job that asked for no resume logs.
+ */
+export function resumeFrom(lines: string[]): { resumed: true; id: string } | { resumed: false; code: string } | null {
+  for (const line of lines) {
+    const yes = /^Resume: continued (?:Claude Code|Codex|Gemini|Grok) session ([0-9a-f-]{36})$/i.exec(line);
+    if (yes) return { resumed: true, id: yes[1]! };
+    const no = /^Resume: not continued \(([a-z_]{3,20})\)/.exec(line);
+    if (no) return { resumed: false, code: no[1]! };
+  }
+  return null;
 }
 
 /** Shows paths inside a job's own folder relative to it (worktree/src/stock.js), so the activity reads cleanly. */
@@ -238,7 +252,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
      * they approved. The part is refused if either now resolves differently, and the digest goes with the chain so every
      * later step is checked against it when a worker claims it.
      */
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string } }, presetId?: string): ExecutionRow {
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string }; /** Set only by the relay, from its own lookup: the project's stable folder and the earlier session to continue. Not reachable from a request. */ session?: { key: string; resumeId: string | null } }, presetId?: string): ExecutionRow {
       // No reviewer is allowed only for read-only work with no repository and no plan approval. Decided here from the access
       // asked for, never from anything the caller says about review; the routes cannot pass null at all except through the relay.
       if (input.reviewer === null && (input.profile !== "read_only" || input.repo || input.approved)) throw new ExecutionRefused("Only read-only work with no repository can run without a second tool checking it.");
@@ -269,6 +283,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
           agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.context && !input.approved ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
           profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
           ...(input.approved ? { approval: input.approved.digest } : {}),
+          ...(input.session && !input.approved ? { session: input.session } : {}),
         }));
       } catch (err) {
         // The request is already in the chat: say plainly that it was not handed over, rather than leaving it waiting forever.
@@ -300,7 +315,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       const waiting = e.state === "running" ? waitingFor() : () => null;
       const steps = (view?.steps ?? []).map((s) => {
         const lines = port.logs(s.taskId).map((l) => ({ ...l, line: tidyPath(l.line) }));
-        return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), activity: lines.slice(-400), waiting: waiting(s) };
+        return { ...s, tool: toolOf(s.providerId), sessions: sessionsFrom(lines.map((l) => l.line)), resume: resumeFrom(lines.map((l) => l.line)), activity: lines.slice(-400), waiting: waiting(s) };
       });
       return { execution: e, review: view?.review ?? null, steps };
     },

@@ -8,7 +8,7 @@ import { ExecError, type Executor } from "./executors.ts";
 import { appendSecurityEvent, securityEvent } from "./security-events.ts";
 import type { Probe } from "./resources.ts";
 import { NotLaunched } from "./process.ts";
-import { WorkspaceError, jobDirs, prepareWorktree } from "./workspace.ts";
+import { WorkspaceError, jobDirs, prepareWorktree, stableSessionDir } from "./workspace.ts";
 
 type StopReason = "cancelled" | "lease_lost" | "shutdown";
 type RunningJob = { job: Job; ac: AbortController; localDeadline: number; done: Promise<void> };
@@ -213,7 +213,10 @@ export function createWorker(deps: WorkerDeps) {
       // The coding CLIs work in a checkout of the repository. Gemini and Grok were missing here at first, so they started in
       // an empty folder and could not see the code (found 6 December 2026).
       const needsRepo = job.executor === "claude_code" || job.executor === "codex" || job.executor === "gemini" || job.executor === "grok" || job.executor === "opencode";
-      const cwd = (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
+      // A relay job in an Ozo project (read-only or research, no repository) works in a stable folder for its project and tool,
+      // so the tool's own session store can find an earlier session there. Other jobs keep their own per-task folder.
+      const stable = stableSessionDir(deps.dataDir, job);
+      const cwd = stable?.dir ?? (needsRepo ? await prepareWorktree(deps.config, job, dirs, env()) : null) ?? dirs.sandbox;
       const entry = running.get(job.leaseId);
       // The last check before launch, made by the executor immediately before it spawns (after the checkout and anything
       // else it prepares). A claim can be in transit while the owner cancels or stops, or the lease can run out meanwhile.
@@ -267,7 +270,7 @@ export function createWorker(deps: WorkerDeps) {
         })();
       };
       const result = await executor.run({
-        job, dirs, cwd, env, signal: ac.signal, log: (line) => logger.push(line), refused, authorise, launched,
+        job, dirs, cwd, env, ...(stable ? { sessionFolderExisted: stable.existed } : {}), signal: ac.signal, log: (line) => logger.push(line), refused, authorise, launched,
         checkpoint: async (payload) => {
           if (logger.lost || ac.signal.aborted || !authorised) return;
           try {
@@ -342,7 +345,7 @@ export function createWorker(deps: WorkerDeps) {
       const pairs = admissiblePairs(resources);
       if (!pairs.length) return heartbeatMs;
       const askedAt = Date.now();
-      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check"] });
+      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check", "resume_sessions"] });
       if (reply.job) { start(reply.job, askedAt); return 1000; }
       return Math.max(1000, reply.retryAfterMs);
     },

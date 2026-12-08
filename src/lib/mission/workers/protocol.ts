@@ -20,6 +20,19 @@ export const workerModes = ["Dev", "Everyday", "Gaming"] as const;
 export const jobProfiles = ["read_only", "research", "develop"] as const;
 export type JobProfile = (typeof jobProfiles)[number];
 
+/** Executors whose CLI can pick up an earlier session by id (checked against each CLI's --help on 8 December 2026). */
+export const resumableExecutors: readonly ExecutorId[] = ["claude_code", "codex", "gemini", "grok"];
+/** The session id of every resumable tool is a UUID. Anything else (a path, a flag, shell characters) is refused. */
+const sessionUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const validSessionId = (executor: string, id: unknown): id is string => typeof id === "string" && resumableExecutors.includes(executor as ExecutorId) && sessionUuid.test(id);
+/** Names the stable per-project working folder a relay session lives in. The host's own project id, never a path. */
+export const sessionKeySchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/);
+/**
+ * The only access levels a session may be continued across: read-only and research jobs with no repository. A job may
+ * continue a session only when its own level is the same or narrower than the original's.
+ */
+export const sessionAccessRank: Record<string, number> = { read_only: 1, research: 2 };
+
 /**
  * What a job may do, told to the agent up front. Without it an agent asked to save a file tries, is refused (nobody can
  * approve a headless run), and some tools then end the turn with no answer (Grok Build did, 6 December 2026). The worker
@@ -94,7 +107,7 @@ export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), mo
  * Protocol features a worker supports. Mission Control hands jobs only to workers that declare `start_check`: they ask
  * `jobs/start` immediately before launching a tool and again as soon as it runs. Older workers get no jobs until upgraded.
  */
-export const workerCapabilities = ["start_check"] as const;
+export const workerCapabilities = ["start_check", "resume_sessions"] as const;
 export type WorkerCapability = (typeof workerCapabilities)[number];
 export const claimRequest = z.strictObject({
   resources: resourcesSchema,
@@ -132,6 +145,17 @@ export const jobSchema = z.strictObject({
   profile: z.enum(jobProfiles).optional(),
   /** The last checkpoint of an earlier attempt, so interrupted work can continue (for example a Claude Code session id). */
   resume: checkpointPayload.nullable(),
+  /**
+   * A relay follow-up in an Ozo project. `sessionKey` names the project's stable working folder for this tool, so the tool's
+   * own session store can find an earlier session. `resumeSessionId` is the tool's real earlier session, looked up by Mission
+   * Control and never taken from a request. Only read-only and research jobs with no repository carry either.
+   */
+  sessionKey: sessionKeySchema.optional(),
+  resumeSessionId: z.string().max(64).optional(),
+}).superRefine((job, ctx) => {
+  if (job.resumeSessionId !== undefined && !validSessionId(job.executor, job.resumeSessionId)) ctx.addIssue({ code: "custom", path: ["resumeSessionId"], message: "invalid session id for this tool" });
+  if (job.resumeSessionId !== undefined && !job.sessionKey) ctx.addIssue({ code: "custom", path: ["sessionKey"], message: "a resumed session needs its folder key" });
+  if ((job.sessionKey || job.resumeSessionId) && (job.workspace.repo !== null || job.profile === "develop")) ctx.addIssue({ code: "custom", path: ["sessionKey"], message: "only read-only and research jobs with no repository continue a session" });
 });
 export type Job = z.infer<typeof jobSchema>;
 export const claimResponse = z.strictObject({ job: jobSchema.nullable(), retryAfterMs: z.number().int().min(0).max(600_000) });

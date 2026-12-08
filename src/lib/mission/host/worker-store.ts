@@ -303,7 +303,9 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       const deadline = now + taken.limits.timeoutMs + DEADLINE_GRACE_MS;
       const leaseExpiresAt = Math.min(now + workerLimits.leaseMs, deadline);
       const checkpoint = db.prepare("select payload from worker_checkpoints where task_id = ?").get(taken.taskId) as { payload: string } | undefined;
-      const parsed = jobSchema.safeParse({ ...taken, leaseId, leaseToken, leaseExpiresAt, resume: (parseJson(checkpoint?.payload ?? null) as Record<string, unknown> | null) ?? null });
+      // A worker that does not say it can continue sessions is given the job without the session fields, so it runs as a new session.
+      const { sessionKey: _key, resumeSessionId: _id, ...withoutResume } = taken;
+      const parsed = jobSchema.safeParse({ ...(body.capabilities?.includes("resume_sessions") ? taken : withoutResume), leaseId, leaseToken, leaseExpiresAt, resume: (parseJson(checkpoint?.payload ?? null) as Record<string, unknown> | null) ?? null });
       if (!parsed.success) {
         queue.fail(taken.taskId, taken.attempt, "the job could not be sent to a worker", false, true);
         return { job: null, retryAfterMs: 0 };
