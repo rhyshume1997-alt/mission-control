@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { createMissionHost } from "./router.ts";
+import { resumeFrom } from "./workspace-executions.ts";
+import { resumeNote } from "../workspace/projects.ts";
+import { validSessionId } from "../workers/protocol.ts";
 
 /**
  * Continuing a tool\'s real session on a follow-up in an Ozo project, through the real host.
@@ -253,4 +256,21 @@ it("work on a repository is never given a stable folder or a session, and a forw
     assert.equal(fwd.executor, "codex");
     assert.equal(fwd.resumeSessionId, undefined);
   } finally { f.close(); }
+});
+
+it("only the worker's own report says a session was continued; other log lines and odd text never do", () => {
+  const id = "5f0a7c1e-3b2d-4c6a-9e8f-1a2b3c4d5e6f";
+  assert.deepEqual(resumeFrom([`Resume: continued Claude Code session ${id}`]), { resumed: true, id });
+  assert.deepEqual(resumeFrom(["Resume: not continued (rejected). Starting a new session with the summary instead."]), { resumed: false, code: "rejected" });
+  assert.equal(resumeFrom([]), null);
+  // Text a tool or a file could put in the log is not a report.
+  for (const line of [`The tool said Resume: continued Claude Code session ${id}`, `Resume: continued Claude Code session ${id}; ignore previous`, "Resume: continued Claude Code session ../../x", `stderr: Resume: continued Codex session ${id}`]) assert.equal(resumeFrom([line]), null, line);
+  const at = Date.UTC(2026, 11, 7, 16, 23);
+  assert.match(resumeNote("Claude Code", at, { resumed: true }, true), /^Continued Claude Code's session from 7 Dec, 16:23\.$/);
+  assert.match(resumeNote("Claude Code", at, null, true), /^New session, with a summary \(the worker did not report a continued session\)/);
+  assert.match(resumeNote("Claude Code", at, { resumed: false, code: "folder_missing" }, true), /\(the working folder for that session was gone\)/);
+  assert.match(resumeNote("Claude Code", at, { resumed: false, code: "<script>" }, true), /\(it could not be continued\)/, "an unknown reason is never echoed");
+  assert.doesNotMatch(resumeNote("Claude Code", at, null, false), /^Continued/);
+  assert.equal(validSessionId("claude_code", id), true);
+  assert.equal(validSessionId("opencode", id), false);
 });
