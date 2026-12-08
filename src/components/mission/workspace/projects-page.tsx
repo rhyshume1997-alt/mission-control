@@ -59,7 +59,7 @@ export function ProjectsPage() {
       {projects.length === 0 && missing.length === 0 ? (
         <p className="rounded-xl border border-border bg-surface px-4 py-6 text-center text-sm text-muted">No projects yet. Create one to keep related chats, instructions and memory together.</p>
       ) : (
-        <div className="grid gap-6 md:grid-cols-[14rem_1fr]">
+        <div className="grid gap-6 md:grid-cols-[14rem_minmax(0,1fr)]">
           <nav aria-label="Projects" className="flex flex-col gap-1">
             {projects.map((p) => (
               <button key={p.id} type="button" onClick={() => setSelected(p.id)} aria-current={p.id === selected ? "true" : undefined}
@@ -109,7 +109,7 @@ function ProjectDetail({ project }: { project: Project }) {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-6">
       <section className="rounded-xl border border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="sr-only" htmlFor="pname">Name</label>

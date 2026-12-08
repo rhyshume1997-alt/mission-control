@@ -230,7 +230,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       guard(user);
       const named = parseNamedTool(input.text);
       if (named) {
-        if (named.objective.length < 10) throw new ExecutionRefused(`Say what you want ${relayLabel[named.tool]} to do, after its name.`);
+        if (named.objective.trim().length < 2) throw new ExecutionRefused(`Say what you want ${relayLabel[named.tool]} to do, after its name.`);
         return { kind: "started" as const, execution: start(user, chatId, { author: named.tool, objective: named.objective, repo: input.repo, profile: input.profile }, "sent") };
       }
       if (!plans) throw new ExecutionRefused("Delegated work is switched off on this host.");

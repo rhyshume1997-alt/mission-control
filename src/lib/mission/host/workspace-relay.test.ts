@@ -444,3 +444,17 @@ it("a viewer cannot propose, change, approve or say yes to a hop", async () => {
     f.close();
   }
 });
+
+it("a short request after the tool's name, such as 'hello', is accepted; an empty one is refused", async () => {
+  const f = await setup(2_000_000);
+  try {
+    await f.beat(["claude_code"]);
+    const c = await f.chat();
+    const ok = await f.call("workspace/relay/send", "POST", { chatId: c.id, text: "Give this to Claude: hello", ...bare });
+    assert.equal(ok.status, 201, await ok.clone().text());
+    const empty = await f.call("workspace/relay/send", "POST", { chatId: c.id, text: "Give this to Claude: ", ...bare });
+    assert.notEqual(empty.status, 201);
+  } finally {
+    f.close();
+  }
+});

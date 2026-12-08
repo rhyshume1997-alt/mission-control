@@ -335,3 +335,8 @@ it("\"forward that to Codex\" sends the latest tool reply on, with no model, and
     assert.match(job.prompt, /zebrafish cache is a Map/);
   } finally { f.close(); }
 });
+
+it("search excerpts are plain words, not markdown", async () => {
+  const { plainExcerptText } = await import("./workspace-projects.ts");
+  assert.equal(plainExcerptText("**Delegated work** by Claude Code\n\n### Outcome\n- `lowStock` is [fine](http://x)"), "Delegated work by Claude Code Outcome lowStock is fine");
+});

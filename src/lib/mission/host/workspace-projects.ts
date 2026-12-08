@@ -124,11 +124,12 @@ export function createProjects(db: DatabaseSync, store: WorkspaceStore, clock: (
       const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
       const out: ReturnType<ReturnType<typeof createProjects>["replies"]> = [];
       for (const r of rows) {
-        const body = String(r.content);
+        const body = plainExcerptText(String(r.content));
         const hay = `${String(r.objective)} ${body} ${String(r.author)}`.toLowerCase();
         if (terms.length && !terms.every((t) => hay.includes(t))) continue;
-        const at = terms.length ? Math.max(0, hay.indexOf(terms[0]!) - 60) : 0;
-        out.push({ executionId: String(r.id), chatId: String(r.chat_id), replyId: String(r.reply_id), tool: String(r.author), asked: String(r.objective).slice(0, 200), at: Number(r.created_at), excerpt: body.replace(/\s+/g, " ").slice(at, at + 220) });
+        const hit = terms.length ? body.toLowerCase().indexOf(terms[0]!) : -1;
+        const at = hit > 0 ? Math.max(0, hit - 60) : 0;
+        out.push({ executionId: String(r.id), chatId: String(r.chat_id), replyId: String(r.reply_id), tool: String(r.author), asked: String(r.objective).slice(0, 200), at: Number(r.created_at), excerpt: body.slice(at, at + 220) });
         if (out.length >= limit) break;
       }
       return out;
@@ -136,3 +137,14 @@ export function createProjects(db: DatabaseSync, store: WorkspaceStore, clock: (
   };
 }
 export type Projects = ReturnType<typeof createProjects>;
+
+/** A search excerpt in plain words: markdown markers, links and code fences removed, whitespace collapsed. */
+export function plainExcerptText(md: string): string {
+  return md
+    .replace(/```[^\n]*\n?/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+\.)\s+/gm, "")
+    .replace(/(\*\*|__|\*|_|`)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
