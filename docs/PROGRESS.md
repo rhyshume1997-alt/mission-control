@@ -288,3 +288,14 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Each branch passed on its own: typecheck clean; test:mission 948 of 952 (ChatGPT) and 963 of 967 (creative), with only the 4 known Windows failures.
 - Typecheck and test:mission on the merged head 1a2f2cc: NOT RUN. Available RAM was 0.9 GB (Resolve open), and heavy.sh refused both to protect the owner's work. Run them first in the next session.
 - Live provider demo: NOT RUN overnight. Resolve stayed open and free RAM never exceeded about 1 GB, and the worker's admission rule correctly held the jobs.
+
+## 8 Dec 2026, 07:05: overnight wrap-up
+
+- All ten worktrees are clean and pushed: ozo-v1, ozo-projects, ozo-briefing, companion-live, desktop-companion, ozo-integrated (1a2f2cc), ozo-resume, ozo-qwen, ozo-chatgpt and ozo-creative.
+- No background agents are running. `ollama ps` is empty and there is no heavy.lock.
+- Left running (they stop at power-off): the production worker, OpenCode, and a Mission Control dev server on port 5181 from 6 Dec that I couldn't confirm as mine.
+- First steps next session:
+  1. Restart the production worker.
+  2. Typecheck and test:mission on 1a2f2cc.
+  3. Live demo once Resolve is closed: Claude reply, Ozo hop to Codex on "yes", a follow-up that continues the real session, then Gemini.
+  4. Owner checklist items as they come.
