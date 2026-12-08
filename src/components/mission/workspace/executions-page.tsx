@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { ApiError, portrait, ws } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
 
-type Tool = "claude_code" | "codex" | "gemini" | "grok" | "opencode";
+type Tool = "claude_code" | "codex" | "gemini" | "grok" | "chatgpt" | "opencode";
 type ExecutionRow = {
   id: string; chatId: string; replyId: string | null; rootTaskId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop";
   author: Tool; reviewer: Tool | "none"; state: "running" | "delivered" | "stopped"; createdAt: number; updatedAt: number;
@@ -19,8 +19,8 @@ type Step = {
 };
 type Detail = { execution: ExecutionRow; review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] } | null; steps: Step[] };
 
-export const toolLabel: Record<Tool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", opencode: "OpenCode (local Qwen)" };
-export const toolCharacter: Record<Tool, string> = { claude_code: "claude", codex: "chatgpt", gemini: "gemini", grok: "grok", opencode: "qwen" };
+export const toolLabel: Record<Tool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", chatgpt: "ChatGPT", opencode: "OpenCode (local Qwen)" };
+export const toolCharacter: Record<Tool, string> = { claude_code: "claude", codex: "chatgpt", gemini: "gemini", grok: "grok", chatgpt: "chatgpt", opencode: "qwen" };
 const stateLabel: Record<string, string> = { queued: "Waiting for the desktop", running: "Working", succeeded: "Done", done: "Done", failed: "Failed", cancelled: "Stopped", timed_out: "Timed out", delivered: "Delivered to the chat", stopped: "Stopped" };
 const tone = (s: string) => (s === "succeeded" || s === "done" || s === "delivered" ? "text-ok" : s === "failed" || s === "timed_out" ? "text-bad" : s === "running" ? "text-accent" : "text-muted");
 const reviewLabel: Record<string, string> = { in_progress: "In progress", accepted: "Accepted by the reviewer", awaiting_owner: "Needs your decision", owner_accepted: "You accepted it", owner_rejected: "You rejected it" };

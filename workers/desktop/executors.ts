@@ -719,6 +719,129 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
   };
 }
 
+// ---- ChatGPT, through the OpenCode desktop app's command line and the owner's "Sign in with ChatGPT" ----
+
+/** OpenCode 2.4 or newer. The npm package (1.19.6) is older, cannot read the desktop app's database and is refused. */
+export function chatGptVersionOk(text: string | null): boolean {
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(text ?? "");
+  if (!m) return false;
+  const [major, minor] = [Number(m[1]), Number(m[2])];
+  return major > 2 || (major === 2 && minor >= 4);
+}
+/** The `openai/...` ids from `opencode models`. Only the openai provider counts; opencode and ollama models are never used here. */
+export function parseOpenAiModels(listing: string): string[] {
+  const out: string[] = [];
+  for (const line of listing.split(/\r?\n/)) {
+    const m = /^openai\/([A-Za-z0-9][A-Za-z0-9._:-]{0,100})$/.exec(line.trim());
+    if (m && !out.includes(m[1]!)) out.push(m[1]!);
+  }
+  return out.slice(0, 32);
+}
+/**
+ * How OpenAI is connected, from the names in `opencode auth list` (no secrets are printed there and none are read here).
+ * Only a ChatGPT sign-in counts. An API key bills the owner's API account, so it is refused, and so is anything not
+ * recognisably the ChatGPT sign-in.
+ */
+export function openAiConnection(authList: string): "chatgpt_sign_in" | "api_key" | "unclear" | "none" {
+  const lines = stripAnsi(authList).split(/\r?\n/).filter((l) => /openai/i.test(l));
+  if (!lines.length) return "none";
+  if (lines.some((l) => /\b(api|key|api_key|apikey)\b/i.test(l) && !/oauth/i.test(l))) return "api_key";
+  return lines.some((l) => /oauth|chatgpt|subscription/i.test(l)) ? "chatgpt_sign_in" : "unclear";
+}
+/** The OpenCode configuration for one ChatGPT job: only the openai provider, read-only, no shell, no sharing, web only for research. */
+export function chatGptConfig(model: string, research: boolean): Record<string, unknown> {
+  return {
+    $schema: "https://opencode.ai/config.json",
+    model: `openai/${model}`,
+    enabled_providers: ["openai"],
+    permission: { edit: "deny", bash: "deny", webfetch: research ? "allow" : "deny" },
+    share: "disabled",
+    autoupdate: false,
+    mcp: {},
+  };
+}
+export function chatGptArgs(prefixArgs: string[], model: string, prompt: string): string[] {
+  // --standalone: a private server that reads this job's config. --archived keeps job sessions out of the owner's session list.
+  // No --session or --continue: a ChatGPT job is always a new session (its earlier exchange travels in the prompt).
+  return [...prefixArgs, "run", "--standalone", "--archived", "--format", "json", "--model", `openai/${model}`, prompt];
+}
+export type ChatGptStatus = { ok: true; version: string; models: string[] } | { ok: false; version: string | null; reason: string; installed: boolean };
+/** Is ChatGPT usable now? The CLI must be 2.4 or newer, an openai model must be listed, and OpenAI must be the ChatGPT sign-in. */
+export async function chatGptStatus(c: { command: string; prefixArgs: string[] }, env: Record<string, string>, cwd: string): Promise<ChatGptStatus> {
+  const first = await runQuick(c.command, [...c.prefixArgs, "--version"], cwd, env, 8_000);
+  const version = first ? clip(first.split(/\r?\n/)[0] ?? "", 80) : null;
+  if (!version) return { ok: false, version: null, installed: false, reason: "the OpenCode desktop app's command line could not be run" };
+  if (!chatGptVersionOk(version)) return { ok: false, version, installed: false, reason: `this OpenCode (${version}) is too old; the desktop app's 2.4 command line is needed` };
+  const listing = await runQuick(c.command, [...c.prefixArgs, "models"], cwd, env, 15_000);
+  const models = parseOpenAiModels(listing ?? "");
+  if (!models.length) return { ok: false, version, installed: false, reason: "needs sign-in (OpenAI is not connected in OpenCode yet)" };
+  const connection = openAiConnection((await runQuick(c.command, [...c.prefixArgs, "auth", "list"], cwd, env, 15_000)) ?? "");
+  if (connection === "api_key") return { ok: false, version, installed: false, reason: "OpenAI is connected with an API key, which is billed; only Sign in with ChatGPT is accepted" };
+  if (connection !== "chatgpt_sign_in") return { ok: false, version, installed: false, reason: connection === "none" ? "needs sign-in (OpenAI is not connected in OpenCode yet)" : "could not confirm that OpenAI is the ChatGPT sign-in, so it is not used" };
+  return { ok: true, version, models };
+}
+
+/** ChatGPT, read-only, in the job's sandbox folder with a deny-by-default configuration, on the owner's ChatGPT subscription only. */
+export function chatGptExecutor(c: NonNullable<WorkerConfig["executors"]["chatgpt"]>): Executor {
+  return {
+    id: "chatgpt",
+    async info(env, cwd) {
+      // Never slows the others: each check has its own short limit, and the whole thing gives up after 20 seconds.
+      const gaveUp = new Promise<ChatGptStatus>((resolve) => setTimeout(() => resolve({ ok: false, version: null, installed: false, reason: "OpenCode did not answer in time" }), 20_000).unref());
+      try {
+        const s = await Promise.race([chatGptStatus(c, env, cwd), gaveUp]);
+        return s.ok ? { id: "chatgpt", version: s.version, verified: true, models: s.models } : { id: "chatgpt", version: s.version, verified: false, reason: s.reason, models: [] };
+      } catch {
+        return { id: "chatgpt", version: null, verified: false, reason: "OpenCode could not be checked", models: [] };
+      }
+    },
+    async run(ctx) {
+      requireOwner(ctx.job, "chatgpt");
+      if (ctx.job.profile === "develop" || ctx.job.workspace.repo !== null) throw new ExecError("ChatGPT is read-only for now", false);
+      if (ctx.job.prompt.length > 30_000) throw new ExecError("the prompt is too long to pass to OpenCode", false);
+      // Checked again now, at the moment of use: signed in, 2.4 or newer, and the ChatGPT sign-in rather than an API key.
+      const status = await chatGptStatus(c, ctx.env({ OPENCODE_DISABLE_AUTOUPDATE: "1" }), ctx.cwd);
+      if (!status.ok) throw new ExecError(`ChatGPT is not usable: ${status.reason}`, false);
+      const wanted = ctx.job.model ?? c.model ?? null;
+      const model = wanted && status.models.includes(wanted) ? wanted : status.models[0]!;
+      if (wanted && model !== wanted) ctx.log(`Model ${wanted} is not listed for the ChatGPT sign-in; using ${model}`);
+      const research = ctx.job.profile === "research";
+      const configPath = resolveInside(ctx.dirs.sandbox, "opencode.json");
+      writeFileSync(configPath, JSON.stringify(chatGptConfig(model, research), null, 2));
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; ChatGPT (${model}) through OpenCode ${status.version}, ChatGPT sign-in only, read-only, shell ${research ? "denied, web allowed" : "and web denied"}; new session`);
+      const args = chatGptArgs(c.prefixArgs, model, ctx.job.prompt);
+      assertNoBypass(args.slice(0, -1));
+      let text = "";
+      const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
+      const r = await launch(ctx, {
+        command: c.command, args, cwd: ctx.cwd, env: ctx.env({ OPENCODE_CONFIG: configPath, OPENCODE_DISABLE_AUTOUPDATE: "1" }),
+        timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
+        onLine: (line, stream) => {
+          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          const event = parseLine(line);
+          if (!event) return;
+          const part = obj(event.part);
+          if (part.type === "text" && typeof part.text === "string") { text += (text ? "\n" : "") + part.text; ctx.log(clip(part.text.replace(/\s+/g, " "), 400)); }
+          else if (part.type === "tool" && typeof part.tool === "string") {
+            const state = obj(part.state);
+            const input = obj(state.input);
+            const target = [input.filePath, input.path, input.pattern].find((v) => typeof v === "string") as string | undefined;
+            ctx.log(`tool: ${part.tool}${target ? ` ${clip(target, 160)}` : ""}${state.status === "error" ? ` (refused or failed: ${clip(String(state.error ?? ""), 160)})` : ""}`);
+          } else if (part.type === "step-finish") {
+            const tokens = obj(part.tokens);
+            usage.inputTokens = (usage.inputTokens ?? 0) + (num(tokens.input) ?? 0);
+            usage.outputTokens = (usage.outputTokens ?? 0) + (num(tokens.output) ?? 0) + (num(tokens.reasoning) ?? 0);
+          }
+        },
+      });
+      if (r.killed || r.code !== 0) throw processFailure(r, "ChatGPT");
+      if (!text.trim()) throw new ExecError("ChatGPT finished without output", true);
+      ctx.log(`ChatGPT finished: ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens (ChatGPT subscription)`);
+      return { output: clip(text.trim(), ctx.job.limits.maxOutputChars), usage };
+    },
+  };
+}
+
 export function buildExecutors(config: WorkerConfig): Executor[] {
   const e = config.executors;
   const out: Executor[] = [];
@@ -729,5 +852,6 @@ export function buildExecutors(config: WorkerConfig): Executor[] {
   if (e.codex?.enabled) out.push(codexExecutor(e.codex));
   if (e.gemini?.enabled) out.push(geminiExecutor(e.gemini));
   if (e.grok?.enabled) out.push(grokExecutor(e.grok));
+  if (e.chatgpt?.enabled) out.push(chatGptExecutor(e.chatgpt));
   return out;
 }

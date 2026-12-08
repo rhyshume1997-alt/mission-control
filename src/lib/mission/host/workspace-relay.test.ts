@@ -458,3 +458,38 @@ it("a short request after the tool's name, such as 'hello', is accepted; an empt
     f.close();
   }
 });
+
+it("ChatGPT before sign-in says how to sign in and sends nothing, while the other tools carry on; after sign-in it runs read-only with no reviewer", async () => {
+  const f = await setup(2_000_000);
+  try {
+    const needsSignIn = { id: "chatgpt", version: "opencode v2.4.5", verified: false, reason: "needs sign-in (OpenAI is not connected in OpenCode yet)", models: [] };
+    const others = tools.map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: [] }));
+    assert.equal((await f.worker("heartbeat", { resources: resources(f.clock.t), executors: [...others, needsSignIn], running: [] })).status, 200);
+    const c = await f.chat();
+    const ask = (text: string, extra: object = {}) => f.call("workspace/relay/send", "POST", { chatId: c.id, text, repo: null, profile: "read_only", ...extra });
+    for (const text of ["Give this to ChatGPT: FIXTURE summarise the notes", "ask ChatGPT FIXTURE what lowStock does"]) {
+      const res = await ask(text);
+      assert.equal(res.status, 409, text);
+      assert.match(JSON.stringify(await res.json()), /ChatGPT needs signing in: open the OpenCode desktop app, choose OpenAI, then Sign in with ChatGPT/);
+    }
+    assert.equal((await f.tasks()).length, 0, "nothing was sent");
+    // Another tool is not affected.
+    const codex = await f.json(await ask("ask Codex FIXTURE what lowStock does"));
+    assert.equal(codex.execution.author, "codex");
+    assert.equal((await f.tasks()).length, 1);
+    // Signed in: the worker reports it usable.
+    const usable = { ...needsSignIn, verified: true, reason: undefined, models: ["fixture-model"] };
+    await f.worker("heartbeat", { resources: resources(f.clock.t), executors: [...others, usable], running: [] });
+    const c2 = await f.chat();
+    const started = await f.json(await f.call("workspace/relay/send", "POST", { chatId: c2.id, text: "give it to ChatGPT: FIXTURE summarise the notes", repo: null, profile: "read_only" }));
+    assert.equal(started.kind, "started");
+    assert.equal(started.execution.author, "chatgpt");
+    assert.equal(started.execution.reviewer, "none", "a read-only reply needs no second tool");
+    // Read-only for now: a repository or development is refused.
+    const c3 = await f.chat();
+    assert.ok((await f.call("workspace/relay/send", "POST", { chatId: c3.id, text: "ask ChatGPT FIXTURE fix it", repo: "exec-test", profile: "read_only" })).status >= 400);
+    assert.ok((await f.call("workspace/relay/send", "POST", { chatId: c3.id, text: "ask ChatGPT FIXTURE fix it", repo: "exec-test", profile: "develop" })).status >= 400);
+  } finally {
+    f.close();
+  }
+});

@@ -22,7 +22,7 @@ const unknownModel = { ramBytes: 8 * GiB, vramBytes: 12 * GiB };
  * Claude Code 2.1.337 peaked at 262 MB and Codex 0.174.0 (Node wrapper plus its child) at 249 MB on a short session.
  * The figures below are about three times that, for longer sessions that read more files.
  */
-const cliFootprint: Record<ExecutorId, number> = { ollama: 0, opencode: 1 * GiB, claude_code: 0.75 * GiB, codex: 0.75 * GiB, gemini: 0.75 * GiB, grok: 0.75 * GiB };
+const cliFootprint: Record<ExecutorId, number> = { ollama: 0, opencode: 1 * GiB, claude_code: 0.75 * GiB, codex: 0.75 * GiB, gemini: 0.75 * GiB, grok: 0.75 * GiB, chatgpt: 1 * GiB };
 
 export function executorNeeds(executor: ExecutorId, model: string | null): { ramBytes: number; vramBytes: number } {
   if (!gpuExecutors.includes(executor)) return { ramBytes: cliFootprint[executor], vramBytes: 0 };

@@ -20,6 +20,7 @@ import { followUpBrief, forwardBrief, hopFraming, hopLimit, isPlainYes, parseNam
  * - When no tool is named, Ozo only proposes (the existing one-part plan). Nothing runs until the owner approves it.
  */
 type Profile = "read_only" | "research" | "develop";
+export const chatGptSignIn = "ChatGPT needs signing in: open the OpenCode desktop app, choose OpenAI, then Sign in with ChatGPT.";
 const isTool = (t: string): t is RelayTool => (relayTools as readonly string[]).includes(t);
 
 const NL = String.fromCharCode(10);
@@ -33,13 +34,19 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
   };
   /** A different installed tool to review the work: the existing chain always has an independent reviewer. */
   const reviewerFor = (author: RelayTool, preferred?: string): RelayTool => {
-    const installed = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== author);
-    const pick = (preferred && installed.find((t) => t === preferred)) || installed.find((t) => t === "codex") || installed.find((t) => t === "claude_code") || installed[0];
+    const installed = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== author && t !== "chatgpt");
+    // ChatGPT never reviews, and Codex is the same provider family as ChatGPT, so it is not asked to check ChatGPT's work.
+    const pick = (preferred && installed.find((t) => t === preferred)) || (author === "chatgpt" ? undefined : installed.find((t) => t === "codex")) || installed.find((t) => t === "claude_code") || installed[0];
     if (!pick) throw new ExecutionRefused(`${relayLabel[author]} needs a second tool to check its work, and none is available on an online desktop worker now.`);
     return pick;
   };
   const mustBeInstalled = (tool: RelayTool) => {
-    if (!executions.targets().installed.includes(tool)) throw new ExecutionRefused(`${relayLabel[tool]} is not available on an online desktop worker now.`);
+    const t = executions.targets();
+    if (t.installed.includes(tool)) return;
+    // ChatGPT is set up on the worker but waits for the owner's own sign-in: say exactly how, and send nothing.
+    const why = t.unavailable?.[tool];
+    if (tool === "chatgpt" && why && /^needs sign-in/.test(why)) throw new ExecutionRefused(chatGptSignIn);
+    throw new ExecutionRefused(`${relayLabel[tool]} is not available on an online desktop worker now${why ? `: ${why}` : ""}.`);
   };
   const source = (owner: string, executionId: string) => {
     const detail = executions.detail(owner, executionId);
@@ -82,6 +89,8 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
   };
   const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string } = {}) => {
     if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
+    // ChatGPT through OpenCode is read-only for now: no repository, no edits.
+    if (a.author === "chatgpt" && (a.profile === "develop" || a.repo)) throw new ExecutionRefused("ChatGPT is read-only for now: it can read and answer, but it cannot work in a repository or edit files.");
     mustBeInstalled(a.author);
     // Decided here from the access, never from the request: read-only with no repository runs as one step with no second tool;
     // anything else keeps an independent reviewer (and `Executions.start` refuses a missing reviewer for it as well).

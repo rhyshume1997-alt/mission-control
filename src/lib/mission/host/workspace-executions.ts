@@ -13,9 +13,9 @@ import { executorIds, gpuExecutors, resourcesSchema, type ExecutorId } from "../
  * no shell, an allow-listed tool set and a per-job permission profile. This module only links a chat to that chain,
  * shows its live state, and writes the result back into the chat (where it is indexed, so later chats can find it).
  */
-export const executors = ["claude_code", "codex", "gemini", "grok", "opencode"] as const;
+export const executors = ["claude_code", "codex", "gemini", "grok", "chatgpt", "opencode"] as const;
 export type ExecutorName = (typeof executors)[number];
-export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", opencode: "OpenCode (local Qwen)" };
+export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", chatgpt: "ChatGPT", opencode: "OpenCode (local Qwen)" };
 
 export type ChainStep = { taskId: string; title: string; providerId: string; modelId?: string; state: string; note: string; createdAt: number; startedAt: number | null; finishedAt: number | null; output: string | null; tokens: number | null; costBasis: string | null; reservedTokens?: number | null; reservationBasis?: string | null };
 export type ChainView = { review: { id: string; state: string; phase: string; revisions: number; note: string; verdict: unknown; history: { at: number; taskId: string; step: string; detail: string }[] }; steps: ChainStep[] };
@@ -34,7 +34,7 @@ export type ExecutionPort = {
    * The agent that receives delegated work, the approved repositories, which tools an online desktop worker has installed
    * and could run, whether any worker is online, and how many delegated steps the agent may run at once.
    */
-  targets(): { agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>>; online?: boolean; parallel?: number; refusal?: (tool: string, model: string | null) => string | null };
+  targets(): { /** Why a tool an online worker has set up cannot run now, as that worker reported it (for example ChatGPT before the owner signs in). */ unavailable?: Record<string, string>; agentId: string | null; repos: { id: string; project: string }[]; develop?: boolean; installed: string[]; models?: Partial<Record<string, string[]>>; online?: boolean; parallel?: number; refusal?: (tool: string, model: string | null) => string | null };
   /**
    * The worker holding a running step's lease: whether it is still calling in, and whether the lease itself has run out
    * (a worker can keep calling in while no longer reporting this job). Null when no worker holds it.

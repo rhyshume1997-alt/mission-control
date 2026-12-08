@@ -47,7 +47,7 @@ export const reservationLimits = {
  * the production runs recorded in docs/AI-WORKSPACE.md (a Codex review reads about 115,000 tokens; Grok answered a
  * read-only repository question in about 21,000; OpenCode with local Qwen reviewed in about 2,500).
  */
-export const defaultBase: Record<ExecutorId, number> = { claude_code: 50_000, codex: 110_000, gemini: 50_000, grok: 40_000, opencode: 10_000, ollama: 6_000 };
+export const defaultBase: Record<ExecutorId, number> = { claude_code: 50_000, codex: 110_000, gemini: 50_000, grok: 40_000, chatgpt: 40_000, opencode: 10_000, ollama: 6_000 };
 /** Research searches and reads web pages; development reads, edits and runs checks. Both cost more than reading. */
 export const profileFactor: Record<JobProfile, number> = { read_only: 1, research: 1.8, develop: 1.5 };
 /** A revision rereads the brief, its previous work and the findings, so it costs a little more than the first draft. */
@@ -57,7 +57,7 @@ export const noRepoFactor = 0.8;
 /** The prompt is counted at three characters a token (as elsewhere), and reread on about four turns of an agent's loop. */
 export const promptRereads = 4;
 
-const toolName: Record<ExecutorId, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", opencode: "OpenCode", ollama: "Ollama" };
+const toolName: Record<ExecutorId, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT", opencode: "OpenCode", ollama: "Ollama" };
 const profileName: Record<JobProfile, string> = { read_only: "read-only", research: "research", develop: "develop" };
 const n = (x: number) => x.toLocaleString("en-GB");
 

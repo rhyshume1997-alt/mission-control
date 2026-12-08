@@ -10,6 +10,10 @@ import { workerIdSchema, workerModes } from "../../src/lib/mission/workers/proto
  * signed-in user and SYSTEM, because the file holds the worker secret.
  */
 const command = z.strictObject({ command: z.string().min(1).max(400), prefixArgs: z.array(z.string().max(400)).max(8).default([]) });
+/** Where the OpenCode desktop app keeps its command line. The npm "opencode" on PATH is an older program and is never used. */
+export function defaultChatGptCli(appData: string | undefined = process.env.APPDATA): string {
+  return join(appData ?? join(homedir(), "AppData", "Roaming"), "ai.opencode.desktop", "cli", "2.4.5-x64", "opencode-cli.exe");
+}
 const modelList = z.array(z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/)).max(16);
 
 export const configSchema = z.strictObject({
@@ -30,6 +34,8 @@ export const configSchema = z.strictObject({
     // "antigravity" is Google's Antigravity CLI (agy), which signs in with a personal Google account. "gemini-cli" is the
     // older Gemini CLI, which Google no longer lets personal accounts use (found 6 December 2026).
     gemini: command.extend({ enabled: z.boolean(), cli: z.enum(["gemini-cli", "antigravity"]).default("gemini-cli"), maxTurns: z.number().int().min(1).max(200).default(30) }).optional(),
+    // ChatGPT through the OpenCode desktop app's own command line (2.4 or newer) and the owner's "Sign in with ChatGPT".
+    chatgpt: z.strictObject({ enabled: z.boolean(), command: z.string().min(1).max(400).default(() => defaultChatGptCli()), prefixArgs: z.array(z.string().max(400)).max(8).default([]), model: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/).optional() }).optional(),
     grok: command.extend({ enabled: z.boolean(), maxTurns: z.number().int().min(1).max(200).default(30) }).optional(),
   }).default({}),
 });

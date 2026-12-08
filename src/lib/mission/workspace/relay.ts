@@ -5,16 +5,16 @@
  * Text the owner typed goes as typed. When a brief also carries an earlier reply, that reply is wrapped as data from the
  * tool that wrote it, with a plain statement that it holds no instructions.
  */
-export const relayTools = ["claude_code", "codex", "gemini", "grok"] as const;
+export const relayTools = ["claude_code", "codex", "gemini", "grok", "chatgpt"] as const;
 export type RelayTool = (typeof relayTools)[number];
-export const relayLabel: Record<RelayTool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build" };
+export const relayLabel: Record<RelayTool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", chatgpt: "ChatGPT" };
 export const relayLimits = { message: 2000, earlierRequest: 1000, reply: 4200, brief: 8000 };
 
 const NL = String.fromCharCode(10);
 const WS = "[ \t\r\n]";
-const names: [string, RelayTool][] = [["claude code", "claude_code"], ["claude", "claude_code"], ["codex", "codex"], ["gemini", "gemini"], ["antigravity", "gemini"], ["grok build", "grok"], ["grok", "grok"]];
+const names: [string, RelayTool][] = [["claude code", "claude_code"], ["claude", "claude_code"], ["codex", "codex"], ["gemini", "gemini"], ["antigravity", "gemini"], ["grok build", "grok"], ["grok", "grok"], ["chatgpt", "chatgpt"]];
 // "hand this to Codex: ...", "give it to Grok ...", "send this to Claude ...", "ask Gemini to ...". The owner must name the tool first.
-const named = new RegExp(`^${WS}*(?:please${WS}+)?(?:(?:hand|give|pass|send|forward|delegate|assign)${WS}+(?:this|that|it|the following)?${WS}*(?:over${WS}+)?to|ask|tell|get)${WS}+(claude code|claude|codex|gemini|antigravity|grok build|grok)(?![a-z0-9])${WS}*(?:[:,–—-]|to(?![a-z0-9]))?${WS}*([^]*)$`, "i");
+const named = new RegExp(`^${WS}*(?:please${WS}+)?(?:(?:hand|give|pass|send|forward|delegate|assign)${WS}+(?:this|that|it|the following)?${WS}*(?:over${WS}+)?to|ask|tell|get)${WS}+(claude code|claude|codex|gemini|antigravity|grok build|grok|chatgpt)(?![a-z0-9])${WS}*(?:[:,–—-]|to(?![a-z0-9]))?${WS}*([^]*)$`, "i");
 
 /** The tool the owner named at the start of a message, and the rest of the message as the brief. Null when no tool is named. */
 export function parseNamedTool(text: string): { tool: RelayTool; objective: string } | null {
@@ -25,7 +25,7 @@ export function parseNamedTool(text: string): { tool: RelayTool; objective: stri
 }
 
 // "forward that to Gemini", "send that reply to Codex", "pass this on to Claude". Names the tool and refers to the reply before it.
-const forwardRef = new RegExp(`^${WS}*(?:please${WS}+)?(?:forward|send|pass|give|hand)${WS}+(that|this|it|the(?:${WS}+last)?)(?:${WS}+(?:reply|answer|response))?${WS}+(?:on${WS}+)?to${WS}+(claude code|claude|codex|gemini|antigravity|grok build|grok)(?![a-z0-9])${WS}*(?:[:,–—-])?${WS}*([^]*)$`, "i");
+const forwardRef = new RegExp(`^${WS}*(?:please${WS}+)?(?:forward|send|pass|give|hand)${WS}+(that|this|it|the(?:${WS}+last)?)(?:${WS}+(?:reply|answer|response))?${WS}+(?:on${WS}+)?to${WS}+(claude code|claude|codex|gemini|antigravity|grok build|grok|chatgpt)(?![a-z0-9])${WS}*(?:[:,–—-])?${WS}*([^]*)$`, "i");
 
 /**
  * A message that sends the previous reply on to a named tool. A bare "it", "this" or "that" followed by more words is the

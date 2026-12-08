@@ -438,7 +438,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
   const approveOzo = (a: Action) => {
     setOzoRoute(null);
     if (a.type === "forward_last") void forwardLast(a.to, a.note);
-    else if (a.type === "send") void relaySend(`Hand this to ${{ claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok" }[a.to]}: ${a.text}`);
+    else if (a.type === "send") void relaySend(`Hand this to ${{ claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT" }[a.to]}: ${a.text}`);
     else void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`);
   };
   const manualCreate = async (text: string) => {

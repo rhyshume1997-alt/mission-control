@@ -9,10 +9,10 @@ import { z } from "zod";
  * present that lease, and a lease that has expired, been revoked or been superseded is refused (fencing).
  */
 
-export const executorIds = ["ollama", "opencode", "claude_code", "codex", "gemini", "grok"] as const;
+export const executorIds = ["ollama", "opencode", "claude_code", "codex", "gemini", "grok", "chatgpt"] as const;
 export type ExecutorId = (typeof executorIds)[number];
 /** Executors that use the owner's own subscription sign-in. They only run jobs the owner started. */
-export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "codex", "gemini", "grok"];
+export const subscriptionExecutors: readonly ExecutorId[] = ["claude_code", "codex", "gemini", "grok", "chatgpt"];
 /** Executors that need the desktop GPU for a local model. */
 export const gpuExecutors: readonly ExecutorId[] = ["ollama", "opencode"];
 export const workerModes = ["Dev", "Everyday", "Gaming"] as const;
@@ -78,6 +78,8 @@ export const executorInfo = z.strictObject({
   /** The version the executable reported when the worker started, or null when it could not be run. */
   version: z.string().max(80).nullable(),
   verified: z.boolean(),
+  /** Why a tool that is set up is not usable right now, in plain words (for example "needs sign-in"). Absent when it is usable. */
+  reason: z.string().max(120).optional(),
   models: z.array(modelName).max(32),
 });
 export type ExecutorInfo = z.infer<typeof executorInfo>;

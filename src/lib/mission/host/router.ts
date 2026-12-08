@@ -206,6 +206,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
           installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
           // Models each verified executor offers on an online worker (OpenCode needs one: it runs a local model).
           models: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? []).filter((x) => x.verified && x.models.length).map((x) => [x.id, x.models]))),
+          unavailable: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; reason?: string }[] | null) ?? []).filter((x) => !x.verified && x.reason).map((x) => [x.id, x.reason!]))),
           online: (workerStore?.list() ?? []).some((w) => w.revokedAt === null && w.online),
           // The owner's per-agent setting: how many delegated steps may run at once (1 unless raised to 2).
           parallel: config.execAgent ? agents.workerSteps(config.execAgent) : 1,

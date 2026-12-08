@@ -16,7 +16,7 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
 });
 
 test("explicit commands are deterministic: the model is never needed for them", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does", "forward that to Gemini", "Get Muse to write the Friday email", "Make an image of a red barn"]) {
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does", "forward that to Gemini", "Get Muse to write the Friday email", "Make an image of a red barn", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does", "forward that to ChatGPT"]) {
     assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
   }
 });

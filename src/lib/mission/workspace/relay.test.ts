@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { followUpBrief, forwardBrief, isPlainYes, parseForward, parseNamedTool, relayLimits } from "./relay.ts";
+import { followUpBrief, forwardBrief, isPlainYes, parseForward, parseNamedTool, relayLabel, relayLimits } from "./relay.ts";
 
 test("a tool is named only when the owner says so at the start", () => {
   assert.deepEqual(parseNamedTool("hand this to Codex: review src/stock.js"), { tool: "codex", objective: "review src/stock.js" });
@@ -48,4 +48,13 @@ test("sending the previous reply on is recognised in plain words, without a mode
   assert.equal(parseForward("forward that to Codexample"), null);
   assert.equal(parseForward("I would forward that to Gemini"), null, "only at the start");
   assert.equal(parseForward("hand this to Codex: review src/stock.js"), null);
+});
+
+test("ChatGPT is a relay tool: named, forwarded to, and labelled like the others", () => {
+  assert.deepEqual(parseNamedTool("Give this to ChatGPT: summarise the notes"), { tool: "chatgpt", objective: "summarise the notes" });
+  assert.deepEqual(parseNamedTool("ask ChatGPT what lowStock does"), { tool: "chatgpt", objective: "what lowStock does" });
+  assert.deepEqual(parseForward("forward that to ChatGPT"), { to: "chatgpt", note: "" });
+  assert.deepEqual(parseForward("send that reply to ChatGPT: and shorten it"), { to: "chatgpt", note: "and shorten it" });
+  assert.equal(parseNamedTool("ask chatgptx what"), null, "a longer word is not the tool's name");
+  assert.equal(relayLabel.chatgpt, "ChatGPT");
 });
