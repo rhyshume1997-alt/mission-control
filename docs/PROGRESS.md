@@ -244,3 +244,14 @@ Still open from before: stop test on a running mission; persistence after a rest
 - Migration 0039.
 - test:mission: 900 of 904 pass. The 4 failures are the known Windows ones; WAL snapshots fails the same way on the 734b745 base.
 - Real CLI resume behaviour: NOT RUN (fake executables only). It's in the live demo list.
+
+## 8 Dec 2026, 01:15: Qwen wired in; integration branch final check
+
+- `claude/ozo-qwen` (f664ea2, 4bd6b48) merged into `claude/ozo-integrated`, now 5f1a291 (pushed). It also contains `claude/ozo-resume` and the browser-check fixes (8286255): no sideways overflow on the projects page, plain-text search excerpts, and short requests accepted.
+- How Ozo uses Qwen:
+  - deterministic parsers first, then the 4B (bench2 schema, 4,096 context, 30 s keep-alive) only for vague requests;
+  - uncertain means it asks the owner; out of its depth means it proposes Claude;
+  - keyword rules for image, research and review.
+- Modes: Normal allows the model; Creative, Gaming and Low resource keep it off. It also stays off automatically while Resolve, Remotion or Whisper runs. Nothing loads until first use.
+- Final check on 5f1a291: typecheck exit 0; test:mission 935 of 939 pass. The 4 failures are the known Windows ones.
+- Live load of the 4B: NOT RUN. Resolve and Remotion are running and free RAM is 2.8 GB, which is the intended pause.
