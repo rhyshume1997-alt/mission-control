@@ -1197,6 +1197,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         inferenceBusy: lease?.busy() ?? false,
       };
     },
+    /** The owner's operating mode, for Ozo's small local model. */
+    controlMode: (): ModeId => store.controlState().mode,
     /** The project each unfinished task was given (its `params.project`), for the desktop companion's click panel. */
     projectsOfOpenTasks(): Map<string, string> {
       const out = new Map<string, string>();

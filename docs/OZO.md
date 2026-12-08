@@ -88,3 +88,34 @@ Each state change is posted once. A job you stop yourself, and jobs that finishe
 A source that is not connected is shown as unavailable, never filled in, and "nothing recorded" is never described as all clear. Viewers can read the briefing and the inbox items, but cannot change the time or make anything.
 
 For the release: migration 0038 adds `ozo_notices`, `ozo_briefings` and `ozo_briefing_settings`. The host's timer runs a pass every 15 seconds; it only reads existing records and writes these three tables and the inbox.
+
+## Local model and modes
+
+Ozo has a small local brain: Qwen 3.5 4B (`qwen3.5:4b-q4_K_M`) on the desktop's own Ollama. It is for the small jobs only, and it is never needed for anything else. No paid API is used as a fallback, ever. Claude, Codex, Gemini and Grok are reached only through the relay you approve.
+
+**What goes where, in this order**
+
+1. **Explicit commands, no model.** A named tool, "forward that to Gemini", a project name, "get Muse to ...": the existing plain pattern matching handles them and the model never sees them.
+2. **Keyword rules, no model.** Image, research, review and second-opinion hand-offs are chosen by keywords ("reviewer", "pictures", "sources", "second opinion"). The benchmark showed the model never sets a "needs another tool" flag, so it is not asked to.
+3. **The 4B, only for the rest:** an unnamed follow-up ("give the findings to the one that does the coding"), pulling a task and its priority out of a sentence, deciding when a request is unclear, two-line reply summaries and one-line progress updates. Messages that read like a plain question never reach it (they go to the ordinary chat).
+
+Whatever it says is shown to you, never done. A confident answer is a proposal with Approve. An unsure one ("ask") is a question. If it cannot make sense of a request, or the request is too long for its 4,096 token window, Ozo proposes handing your own words to Claude Code, which is an ordinary relay proposal you approve. It never guesses a tool or a project. "Send it as an ordinary message" is always there.
+
+**Modes.** The switch under the composer is the existing operating mode (the same one on the Agents page), shown as Normal, Creative, Gaming or Low resource:
+
+| Mode | Local model |
+|---|---|
+| Normal (Balanced, AI development) | Allowed. Loads only when needed. |
+| Creative (Editing), or any heavy app running | Does not load. Ozo uses the rules and asks you. |
+| Gaming | Same as Creative. |
+| Low resource (new) | Same, and no background model passes. |
+
+The other existing modes (Overnight automation, Maintenance) do not permit interactive work, so the model stays unloaded there too. A heavy app means DaVinci Resolve, a Remotion render or Whisper running, found from the process list (image names and the command lines of node, python and ffmpeg). Add more with `MC_OZO_HEAVY_APPS` (comma-separated image names). Low free memory (the same reading that unloads Ozo's chat model) also pauses it.
+
+When it is paused, Ozo says so in one plain line, for example: "Local model paused in Creative mode: say which tool to use (for example "ask Codex to ..."), or switch to Normal mode." The same goes for a running heavy app, low memory, Ollama not running and the model not being installed. Forwarding, tracking, history and the morning briefing never use the model and work the same with nothing loaded.
+
+**Cost when idle: none.** The model loads for a request with `num_ctx` 4096, thinking off, temperature 0 and `keep_alive` 30s, so Ollama unloads it 30 seconds after the last use. Mission Control holds no timer until the model has been used, and the timer ends when it unloads. If a heavy app or a mode change appears while it is loaded, it is unloaded (`keep_alive` 0) as soon as the current request finishes. A running request is only ever stopped by your cancel. The shared inference lease is taken for each request, so an agent run and Ozo never generate together. `qwen4:latest` and `qwen2.5-coder:14b` are never loaded or touched.
+
+Needs the loopback Ollama (`MC_WS_OLLAMA_LOOPBACK`, on the same computer). Over the private relay to the desktop the 4B is not used, and Ozo says the local model is not running.
+
+No migration. Adds the `low_resource` mode to the existing mode list and the routes `workspace/relay/route`, `local`, `local-cancel`, `summary` and `progress`.

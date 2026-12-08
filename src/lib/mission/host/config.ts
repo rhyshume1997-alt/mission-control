@@ -27,6 +27,8 @@ export type HostConfig = {
   integrationSecretDir?: string;
   /** A loopback Ollama for the AI workspace when Mission Control runs on the same machine (http://127.0.0.1:11434). */
   workspaceOllama?: string;
+  /** Test seam: the heavy-app check for Ozo's small local model. Production lists running processes. */
+  ozoHeavyApp?: () => Promise<string | null> | string | null;
   /**
    * Delegated work from chats: the agent that receives it (MC_EXEC_AGENT) and the repositories it may name
    * (MC_EXEC_REPOS, "id:project,id:project"). The desktop worker still decides the paths; these are ids only.

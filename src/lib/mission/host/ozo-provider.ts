@@ -24,7 +24,13 @@ export type OzoProvider = {
   ) => Promise<void>;
   /** Ask the runtime to unload a model now (an empty chat with keep_alive 0). Used when the desktop is under resource pressure. */
   unload?: (model: string, signal: AbortSignal) => Promise<void>;
+  /**
+   * One short, non-streamed answer with explicit load options (context window, keep-alive, JSON schema). Used by Ozo's small
+   * local brain only. Providers that cannot honour the options omit it, and the caller then treats the local model as unavailable.
+   */
+  complete?: (model: string, messages: ChatMessage[], options: CompleteOptions, signal: AbortSignal) => Promise<string>;
 };
+export type CompleteOptions = { numCtx: number; numPredict: number; temperature: number; keepAlive: string | 0; format?: object; think: false };
 
 export const modelName = z
   .string()
