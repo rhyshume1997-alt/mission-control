@@ -51,6 +51,16 @@ Each project has one Ozo conversation. Open **Projects**, pick one and choose "O
 
 Only the owner can open, seed, send or bring results back. Viewers cannot, as before.
 
+## ChatGPT (through OpenCode)
+
+"Give this to ChatGPT: ...", "ask ChatGPT ..." and "forward that to ChatGPT" work like the other tools, with no model deciding anything. They run on your own ChatGPT subscription through the OpenCode desktop app's command line (2.4.5, under `%APPDATA%\ai.opencode.desktop\cli`). The older npm `opencode` (1.19.6) is refused: the worker checks the version, and 2.4 or newer is required.
+
+- **Signing in is yours to do.** Open the OpenCode desktop app, choose OpenAI, then Sign in with ChatGPT. Until then Ozo says "ChatGPT needs signing in: open the OpenCode desktop app, choose OpenAI, then Sign in with ChatGPT", sends nothing, and every other tool carries on as before. The worker checks again about every 40 heartbeats, so ChatGPT appears by itself after you sign in.
+- **How the worker knows.** It runs only `opencode-cli --version`, `opencode-cli models` and `opencode-cli auth list`, which print names and no secrets. ChatGPT counts as installed only when the version is 2.4 or newer, an `openai/...` model is listed, and OpenAI shows as a ChatGPT sign-in. The worker never reads OpenCode's credential files.
+- **Read-only for now.** One job is one new session in the job's sandbox folder, with a per-job config that denies edits, shell and sharing, allows only the `openai` provider, and allows web fetch only for a research job. A repository or a development job is refused with a plain message. A read-only job has no second reviewer, as for the other relay tools; Codex is never asked to check ChatGPT's work, because both are OpenAI.
+- **No billed fallback, ever.** How this was decided: the worker passes OpenCode no environment variable that could carry a key (`OPENAI_API_KEY` and the like are stripped from every job), it names the model itself as `openai/<model>`, and it refuses to run unless `auth list` shows OpenAI as an OAuth, ChatGPT or subscription sign-in. A line that shows an API key, or anything it cannot recognise as the ChatGPT sign-in, means "not used", with the reason on the status line. That wording check has not been seen against a real signed-in listing (see NOT RUN in `docs/DESKTOP-WORKER.md`); if OpenCode words it differently, ChatGPT stays off rather than risk billing.
+- **Continuing.** OpenCode 2.4.5 has `--session <id>` and `--continue`, but its session ids are not UUIDs and a real ChatGPT session could not be tried before you signed in, so ChatGPT is not in the resumable list. A follow-up says "New session, with a summary" and carries the earlier exchange in the brief, as the Projects section describes.
+
 ## Rules
 
 - Only the owner can send, reply, forward, approve or stop. Viewers and the read-only kiosk cannot. At the moment the whole workspace is hidden from viewers, so they cannot see results either.

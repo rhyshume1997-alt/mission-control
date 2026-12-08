@@ -75,6 +75,7 @@ There is no force option.
 | `codex` | `codex exec --sandbox read-only --json -` (or `workspace-write` for a "develop" job in its own worktree) | It can read the worktree but not change it, unless the job is allowed to develop. |
 | `gemini` | With `"cli": "antigravity"`: `agy --print= --input-format stream-json --output-format stream-json --disable-slash-commands --sandbox --settings <session-only JSON>` | **Run live 6 December 2026** with agy 1.5.25, signed in with the owner's Google account. The prompt goes in on standard input. Session-only deny rules refuse shell commands, web, browser and MCP for every job, and file writes unless a develop job runs in its own worktree (`--mode accept-edits`). The run is stopped if agy reports any permission mode but `request-review`. `--mode plan` is not used: it does nothing once slash commands are off. agy updates itself in the background; there is no documented switch to stop that. The older Gemini CLI (`"cli": "gemini-cli"`) is kept, but Google no longer lets it sign in with a personal account. |
 | `grok` | `grok --permission-mode default` (or `acceptEdits` to develop) `--output-format stream-json --disable-web-search` (left off for research) `--no-memory --no-subagents --prompt-file …` | **Run live 6 December 2026.** "default" refuses every write headless but still answers; "plan" replies with a plan instead. Works in the job's checkout. |
+| `chatgpt` | `opencode-cli run --standalone --archived --format json --model openai/<model> <prompt>` in the job's sandbox folder, with `OPENCODE_CONFIG` pointing at a per-job file: `enabled_providers: ["openai"]`, `edit` and `bash` denied, `webfetch` allowed only for research, no sharing, no MCP, no auto-update | The owner's "Sign in with ChatGPT" through OpenCode 2.4 or newer (default command `%APPDATA%\ai.opencode.desktop\cli\2.4.5-x64\opencode-cli.exe`; the npm 1.19.6 is refused by its `--version`). Reported usable only when `--version` is 2.4+, `models` lists an `openai/...` model, and `auth list` shows OpenAI as an OAuth or ChatGPT sign-in; otherwise the heartbeat's `reason` says why (for example "needs sign-in") and Ozo tells the owner how to sign in. An API-key connection is refused (billing). Read-only, owner-started jobs only, no repository, always a new session; no `--auto`, `--session`, `--continue` or `--fork`. Its checks have short limits, so they never delay the other tools. **Checked 8 December 2026:** `--version` is `opencode v2.4.5` and `models` lists no `openai/` model, so it reports "needs sign-in". **NOT RUN:** a real ChatGPT job, and the `auth list` wording for a signed-in ChatGPT account (the owner has not signed in); the config's `enabled_providers` key is accepted by `debug config` but its effect is not confirmed. |
 
 A read-only job gives Claude Code only Read, Glob and Grep, and denies Edit, Write, Bash and web tools.
 
@@ -210,11 +211,12 @@ confirmed within one heartbeat interval, the tool is stopped.
 Command:
 
 ```
-node --test src/lib/mission/workers/workers.test.ts src/lib/mission/host/worker-store.test.ts src/lib/mission/host/worker-router.test.ts workers/desktop/desktop.test.ts workers/desktop/worker.test.ts
+node --test src/lib/mission/workers/workers.test.ts src/lib/mission/host/worker-store.test.ts src/lib/mission/host/worker-router.test.ts workers/desktop/desktop.test.ts workers/desktop/worker.test.ts workers/desktop/chatgpt.test.ts
 ```
 
 The tests use stub programs written to temporary folders, a stub Ollama on loopback and the real worker routes over loopback HTTP with a fake task queue. They cover:
 
+- ChatGPT through OpenCode (`workers/desktop/chatgpt.test.ts`, with a fake OpenCode executable): arguments, the deny-by-default config, "needs sign-in" from a fake model listing, refusing 1.19.6, refusing an API key, read-only only;
 - enrolment expiry and single use;
 - secret hashing and revocation;
 - fencing against a wrong token, another worker, an expired lease and a superseded lease;
