@@ -78,6 +78,8 @@ There is no force option.
 
 A read-only job gives Claude Code only Read, Glob and Grep, and denies Edit, Write, Bash and web tools.
 
+**Continuing a session (Ozo follow-ups).** A job may carry `sessionKey` (a project id) and `resumeSessionId`, both set by Mission Control from its own records and only for read-only or research jobs with no repository. The worker then works in `sessions/<tool>/<key>` under its data folder, validates the id again (a UUID, nothing else) and uses the tool's own flag: Claude Code `--resume <id>`, Codex `exec resume <id>`, Antigravity `--conversation <id>`, Grok `--resume <id>` (all from each CLI's `--help`, 8 December 2026; the older Gemini CLI resumes by position, so it is not used). The permission and sandbox arguments are the same as for a new session. If the folder or session is gone, or the tool exits without starting a session, the worker runs the job once more as a new session and logs `Resume: not continued (<reason>)`; it logs `Resume: continued <tool> session <id>` only once the tool has started the earlier session. A worker declares the `resume_sessions` capability when it asks for work; one that does not is sent no session fields.
+
 **Research jobs** may search and read the web, and nothing else: no edits, no commands, no browser control. Each tool
 enforces this with its own settings, not only the prompt:
 

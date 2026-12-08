@@ -7,11 +7,12 @@ import { join } from "node:path";
 import { after, it } from "node:test";
 import type { QueueJob } from "../../src/lib/mission/host/worker-store.ts";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
-import type { Resources } from "../../src/lib/mission/workers/protocol.ts";
+import { validSessionId, type Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, ExecError, grokMode, grokToolLine } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
+import { stableSessionDir } from "./workspace.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { killTree, NotLaunched, runProcess } from "./process.ts";
 import { createWorker } from "./worker.ts";
@@ -86,12 +87,12 @@ async function stubOllama(mode: { slow: boolean }) {
 
 type TestServer = Awaited<ReturnType<typeof startTestServer>>;
 type HoldStart = (call: number, server: TestServer, skew: { ms: number }, said: string[]) => Promise<void>;
-async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"]; afterClaim?: (taskId: string, server: TestServer, skew: { ms: number }) => void; holdStart?: HoldStart } = {}) {
+async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], options: { skew?: { ms: number }; repos?: WorkerConfig["repos"]; afterClaim?: (taskId: string, server: TestServer, skew: { ms: number }) => void; holdStart?: HoldStart; dataDir?: string } = {}) {
   const skew = options.skew ?? { ms: 0 };
   const server = await startTestServer(jobs, { clock: () => Date.now() + skew.ms });
   const { token } = server.store.createEnrolment("owner@example.test");
   const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
-  const dataDir = mkdtempSync(join(root, "data-"));
+  const dataDir = options.dataDir ?? mkdtempSync(join(root, "data-"));
   const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: options.repos ?? {}, executors });
   const base = createClient(server.url, enrolled);
   // Lets a test act between the claim reply and the worker's next step, as if the reply had been in transit.
@@ -667,4 +668,256 @@ it("after the tool has exited, its process group is signalled only while somethi
   } finally {
     process.kill = real;
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Continuing an earlier session (Ozo relay follow-ups). Stub CLIs below keep "sessions" the way the real ones do: Claude
+// Code's belong to the working folder, the others are global. A stub rejects an id it does not know, as the real CLIs do.
+// ---------------------------------------------------------------------------------------------------------------------
+const resumeStub = join(root, "resume-stub.js");
+const resumeStore = join(root, "resume-store");
+const resumeCalls = join(root, "resume-calls.jsonl");
+writeFileSync(resumeStub, `
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const crypto = require("node:crypto");
+  const kind = process.argv[2];
+  const args = process.argv.slice(3);
+  if (args.includes("--version")) { console.log("1.0.0 (stub)"); process.exit(0); }
+  const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
+  const asked = kind === "claude" || kind === "grok" ? after("--resume") : kind === "agy" ? after("--conversation") : args.includes("resume") ? (args.slice(args.indexOf("resume") + 1).find((a) => /^[0-9a-f]{8}-/.test(a)) || null) : null;
+  const dir = kind === "claude" ? path.join(process.cwd(), ".stub-sessions") : path.join(${JSON.stringify(resumeStore)}, kind);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(${JSON.stringify(resumeCalls)}, JSON.stringify({ kind, args, cwd: process.cwd() }) + "\\n");
+  let stdin = "";
+  const go = () => {
+    if (asked && !fs.existsSync(path.join(dir, asked))) { console.error("error: no saved session found with ID " + asked); process.exit(1); }
+    // "REPLACE" makes the tool begin a different conversation than the one asked for.
+    const id = asked && !stdin.includes("REPLACE") ? asked : (after("--session-id") || crypto.randomUUID());
+    fs.writeFileSync(path.join(dir, id), "x");
+    const text = (asked ? "resumed:" : "new:") + id;
+    if (kind === "claude") {
+      console.log(JSON.stringify({ type: "system", subtype: "init", session_id: id }));
+      console.log(JSON.stringify({ type: "result", is_error: false, result: text, usage: { input_tokens: 1, output_tokens: 1 } }));
+    } else if (kind === "codex") {
+      console.log(JSON.stringify({ type: "thread.started", thread_id: id }));
+      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }));
+      console.log(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }));
+    } else if (kind === "agy") {
+      console.log(JSON.stringify({ event: "init", conversation_id: id, init: { permission_mode: "request-review" } }));
+      console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: text, usage: { input_tokens: 1, output_tokens: 1 } } }));
+    } else if (kind === "gemini-old") {
+      console.log(JSON.stringify({ type: "init", session_id: id }));
+      console.log(JSON.stringify({ type: "message", role: "assistant", content: text }));
+      console.log(JSON.stringify({ type: "result", status: "success", stats: {} }));
+    } else {
+      console.log(JSON.stringify({ type: "system", subtype: "init" }));
+      console.log(JSON.stringify({ type: "result", result: text, usage: { inputTokens: 1, outputTokens: 1 } }));
+    }
+  };
+  if (kind === "grok") go();
+  else { process.stdin.on("data", (c) => (stdin += c)); process.stdin.on("end", go); }
+`);
+const stubbed = (kind: string, extra: object = {}) => ({ enabled: true, command: process.execPath, prefixArgs: [resumeStub, kind], ...extra });
+const allStubs = (): WorkerConfig["executors"] => ({ claude_code: stubbed("claude", { maxTurns: 5 }), codex: stubbed("codex"), gemini: stubbed("agy", { cli: "antigravity", maxTurns: 5 }), grok: stubbed("grok", { maxTurns: 5 }) } as WorkerConfig["executors"]);
+const callsFor = (key: string) => (existsSync(resumeCalls) ? readFileSync(resumeCalls, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; args: string[]; cwd: string }) : []).filter((c) => c.cwd.includes(key));
+let jobNo = 0;
+/** One worker run per job, on the same data folder, so what one job leaves (a stable folder, a session) is there for the next. */
+type Home = { dataDir: string; executors: WorkerConfig["executors"] };
+const home = (executors: WorkerConfig["executors"] = allStubs()): Home => ({ dataDir: mkdtempSync(join(root, "home-")), executors });
+const relayJob = async (h: Home, executor: "claude_code" | "codex" | "gemini" | "grok", key: string, resumeSessionId?: string, prompt = "Answer from the earlier conversation") => {
+  const taskId = `t-res${++jobNo}`;
+  const job = { ...fakeJob({ taskId, executor, model: null, ownerInitiated: true, prompt, messages: [] }), profile: "read_only" as const, sessionKey: key, ...(resumeSessionId ? { resumeSessionId } : {}) };
+  const s = await setup([job], h.executors, { dataDir: h.dataDir });
+  try {
+    await until(`${taskId} to end`, () => ["done", "failed"].includes(s.server.fq.task(taskId)?.state ?? ""), 20_000);
+    const t = s.server.fq.task(taskId)!;
+    return { taskId, task: t, output: t.result?.output ?? "", log: s.server.store.logs(taskId, 1).map((l) => l.line) };
+  } finally { await s.stop(); }
+};
+const uuid = (n: number) => `0a1b2c3d-4e5f-4a6b-8c7d-${String(n).padStart(12, "0")}`;
+const sessionOf = (output: string) => output.split(":")[1]!;
+
+it("resume arguments are built from each CLI's own flag, and only for a valid id", () => {
+  const dirs = { worktree: "/jobs/x/worktree" };
+  const id = uuid(1);
+  // Codex: `exec resume <id>`, with the sandbox given before `resume` and never widened.
+  assert.deepEqual(codexArgs({ profile: "read_only" }, "/sessions/codex/k", dirs, [], id), ["exec", "--sandbox", "read-only", "--json", "resume", "--skip-git-repo-check", id, "-"]);
+  assert.deepEqual(codexArgs({ profile: "read_only" }, "/sessions/codex/k", dirs, [], null), ["exec", "--sandbox", "read-only", "--json", "--skip-git-repo-check", "-"]);
+  assert.ok(codexArgs({ profile: "research" }, "/sessions/codex/k", dirs, [], id).includes("--search"));
+  // Antigravity: `--conversation <id>`, with every deny rule and the request-review mode kept.
+  const agy = agyArgs({ profile: "read_only" }, "/sessions/gemini/k", dirs, [], id);
+  assert.deepEqual(agy.slice(-2), ["--conversation", id]);
+  assert.ok(agyArgs({ profile: "read_only" }, "/sessions/gemini/k", dirs, [], null).every((a) => a !== "--conversation"));
+  assert.equal((JSON.parse(agy[agy.indexOf("--settings") + 1]!) as { toolPermission: string }).toolPermission, "request-review");
+  // A bad id reaches no command line, whatever it looks like.
+  for (const bad of ["../../x", "abc; rm -rf /", "--dangerously-skip-permissions", "", "5f0a7c1e-3b2d-4c6a-9e8f-1a2b3c4d5e6", `${id} --x`, "$(id)"]) {
+    assert.throws(() => codexArgs({ profile: "read_only" }, "/s", dirs, [], bad), ExecError, bad);
+    assert.throws(() => agyArgs({ profile: "read_only" }, "/s", dirs, [], bad), ExecError, bad);
+    assert.deepEqual(resumeWanted({ executor: "claude_code", resumeSessionId: bad }), { id: null, skip: "invalid" }, bad);
+    assert.equal(validSessionId("grok", bad), false, bad);
+  }
+  assert.deepEqual(resumeWanted({ executor: "claude_code", resumeSessionId: id }), { id, skip: null });
+  assert.deepEqual(resumeWanted({ executor: "claude_code" }), { id: null, skip: null });
+  assert.equal(validSessionId("ollama", id), false, "a local model has no session to continue");
+  // The owner's own prefix arguments still cannot name a conversation.
+  assert.throws(() => agyArgs({ profile: "read_only" }, "/s", dirs, ["--conversation", id]), ExecError);
+});
+
+it("the stable folder for a relay job is inside the worker's data folder, per project and tool, and only for read-only work with no repository", () => {
+  const data = mkdtempSync(join(root, "stable-"));
+  const base = { executor: "claude_code" as const, sessionKey: "abcdefgh-1234", workspace: { project: "general", repo: null, baseBranch: null }, profile: "read_only" as const };
+  const made = stableSessionDir(data, base)!;
+  assert.equal(made.dir, join(data, "sessions", "claude_code", "abcdefgh-1234"));
+  assert.equal(made.existed, false);
+  assert.equal(stableSessionDir(data, base)!.existed, true);
+  assert.notEqual(stableSessionDir(data, { ...base, executor: "codex" })!.dir, made.dir, "per tool");
+  assert.equal(stableSessionDir(data, { ...base, sessionKey: undefined }), null);
+  assert.equal(stableSessionDir(data, { ...base, profile: "develop" }), null);
+  assert.equal(stableSessionDir(data, { ...base, workspace: { ...base.workspace, repo: "site" } }), null);
+  assert.equal(stableSessionDir(data, { ...base, executor: "ollama" }), null);
+  for (const key of ["..", "../../escape", "a/b/cdefgh", "abc\\defghi", "short"]) assert.equal(stableSessionDir(data, { ...base, sessionKey: key }), null, key);
+  assert.ok(!existsSync(join(data, "escape")));
+});
+
+it("Claude Code: a follow-up continues its real session in the project's stable folder, and the log says so", async () => {
+  const h = home();
+  {
+    const key = "proj-claude-1";
+    const first = await relayJob(h, "claude_code", key);
+    assert.equal(first.task.state, "done");
+    assert.match(first.output, /^new:/);
+    assert.ok(!first.log.some((l) => l.startsWith("Resume:")), "nothing asked for, nothing said");
+    const id = sessionOf(first.output);
+    assert.ok(existsSync(join(h.dataDir, "sessions", "claude_code", key, ".stub-sessions", id)), "the session lives in the project's stable folder");
+    const second = await relayJob(h, "claude_code", key, id);
+    assert.equal(second.task.state, "done");
+    assert.equal(second.output, `resumed:${id}`);
+    assert.ok(second.log.includes(`Resume: continued Claude Code session ${id}`), second.log.join("\n"));
+    const call = callsFor(key).at(-1)!;
+    assert.deepEqual(call.args.slice(call.args.indexOf("--resume"), call.args.indexOf("--resume") + 2), ["--resume", id]);
+    assert.ok(call.args.includes("--allowedTools") && call.args.includes("--disallowedTools"), "the read-only tool policy applies to a continued session too");
+    assert.ok(!call.args.some((a) => /dangerously|bypass/i.test(a)));
+  }
+});
+
+it("Claude Code: a session the CLI no longer has does not fail the job; it runs once as a new session and says why", async () => {
+  const h = home();
+  {
+    const key = "proj-claude-2";
+    await relayJob(h, "claude_code", key); // the project's folder exists; only the session is missing
+    const gone = uuid(2);
+    const run = await relayJob(h, "claude_code", key, gone);
+    assert.equal(run.task.state, "done", run.log.join("\n"));
+    assert.match(run.output, /^new:/, "answered as a new session");
+    assert.ok(run.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)), run.log.join("\n"));
+    assert.ok(!run.log.some((l) => l.startsWith("Resume: continued")), "never claims a continuation that did not happen");
+    const calls = callsFor(key);
+    assert.equal(calls.length, 3, "the first job, then one try with the id and one retry without");
+    assert.ok(calls[1]!.args.includes("--resume"));
+    assert.ok(!calls[2]!.args.includes("--resume"));
+    assert.equal(run.task.failures.length, 0);
+  }
+});
+
+it("Claude Code: when the project's folder is gone, it does not try the id and says the folder was gone", async () => {
+  const h = home();
+  {
+    const key = "proj-claude-3";
+    const first = await relayJob(h, "claude_code", key);
+    const id = sessionOf(first.output);
+    rmSync(join(h.dataDir, "sessions", "claude_code", key), { recursive: true, force: true });
+    const run = await relayJob(h, "claude_code", key, id);
+    assert.equal(run.task.state, "done");
+    assert.match(run.output, /^new:/);
+    assert.ok(run.log.some((l) => /^Resume: not continued \(folder_missing\)/.test(l)), run.log.join("\n"));
+    assert.ok(callsFor(key).slice(-1).every((c) => !c.args.includes("--resume")), "the CLI was not given an id it could not have");
+  }
+});
+
+it("Codex: `exec resume <id>` continues the thread, and a thread it does not have falls back to a new one", async () => {
+  const h = home();
+  {
+    const key = "proj-codex-1";
+    const first = await relayJob(h, "codex", key);
+    const id = sessionOf(first.output);
+    const second = await relayJob(h, "codex", key, id);
+    assert.equal(second.output, `resumed:${id}`);
+    assert.ok(second.log.includes(`Resume: continued Codex session ${id}`), second.log.join("\n"));
+    const call = callsFor(key).at(-1)!;
+    assert.deepEqual(call.args.slice(call.args.indexOf("resume")), ["resume", "--skip-git-repo-check", id, "-"]);
+    assert.ok(call.args.indexOf("--sandbox") < call.args.indexOf("resume") && call.args[call.args.indexOf("--sandbox") + 1] === "read-only");
+    const lost = await relayJob(h, "codex", key, uuid(3));
+    assert.equal(lost.task.state, "done");
+    assert.match(lost.output, /^new:/);
+    assert.ok(lost.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)));
+    assert.ok(!lost.log.some((l) => l.startsWith("Resume: continued")));
+  }
+});
+
+it("Antigravity: `--conversation <id>` continues it; falls back when it is gone; a different conversation is never called a continuation", async () => {
+  const h = home();
+  {
+    const key = "proj-agy-1";
+    const first = await relayJob(h, "gemini", key);
+    const id = sessionOf(first.output);
+    const second = await relayJob(h, "gemini", key, id);
+    assert.equal(second.output, `resumed:${id}`);
+    assert.ok(second.log.includes(`Resume: continued Gemini session ${id}`), second.log.join("\n"));
+    const call = callsFor(key).at(-1)!;
+    assert.deepEqual(call.args.slice(call.args.indexOf("--conversation")), ["--conversation", id]);
+    assert.ok(call.args.includes("--sandbox") && call.args.includes("--settings"));
+    const lost = await relayJob(h, "gemini", key, uuid(4));
+    assert.equal(lost.task.state, "done");
+    assert.ok(lost.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)));
+    // A tool that quietly started another conversation is not described as continuing the earlier one.
+    const replaced = await relayJob(h, "gemini", key, id, "REPLACE this conversation");
+    assert.equal(replaced.task.state, "done");
+    assert.ok(replaced.log.some((l) => /^Resume: not continued \(replaced\)/.test(l)), replaced.log.join(String.fromCharCode(10)));
+    assert.ok(!replaced.log.some((l) => l.startsWith("Resume: continued")));
+  }
+});
+
+it("Grok: `--resume <id>` continues it, without naming a new session id, and falls back when it is gone", async () => {
+  const h = home();
+  {
+    const key = "proj-grok-1";
+    const first = await relayJob(h, "grok", key);
+    const id = sessionOf(first.output);
+    assert.ok(callsFor(key)[0]!.args.includes("--session-id"), "a new session names its own id");
+    const second = await relayJob(h, "grok", key, id);
+    assert.equal(second.output, `resumed:${id}`);
+    assert.ok(second.log.includes(`Resume: continued Grok session ${id}`), second.log.join("\n"));
+    const call = callsFor(key).at(-1)!;
+    assert.deepEqual(call.args.slice(call.args.indexOf("--resume"), call.args.indexOf("--resume") + 2), ["--resume", id]);
+    assert.ok(!call.args.includes("--session-id"));
+    assert.equal(second.log.filter((l) => /^Grok session .* started$/.test(l)).length, 1);
+    const lost = await relayJob(h, "grok", key, uuid(5));
+    assert.equal(lost.task.state, "done");
+    assert.match(lost.output, /^new:/);
+    assert.ok(lost.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)));
+    assert.equal(lost.log.filter((l) => /^Grok session .* started$/.test(l)).length, 1, "only the real new session is logged, never the rejected id");
+  }
+});
+
+it("the older Gemini CLI cannot continue a session, and says so rather than pretending", async () => {
+  const h = home({ gemini: stubbed("gemini-old", { cli: "gemini-cli", maxTurns: 5 }) } as WorkerConfig["executors"]);
+  {
+    const run = await relayJob(h, "gemini", "proj-old-1", uuid(6));
+    assert.equal(run.task.state, "done", run.log.join(String.fromCharCode(10)));
+    assert.match(run.output, /^new:/);
+    assert.ok(run.log.some((l) => /^Resume: not continued \(unsupported\)/.test(l)));
+    assert.ok(!run.log.some((l) => l.startsWith("Resume: continued")));
+  }
+});
+
+it("a job whose session id is not valid for its tool is refused by Mission Control and never reaches a tool", async () => {
+  const taskId = `t-res${++jobNo}`;
+  const bad = { ...fakeJob({ taskId, executor: "claude_code", model: null, ownerInitiated: true, prompt: "x", messages: [] }), profile: "read_only" as const, sessionKey: "proj-bad-1", resumeSessionId: "../../etc/passwd" };
+  const s = await setup([bad], allStubs());
+  try {
+    await until("refusal", () => s.server.fq.task(taskId)?.state === "failed");
+    assert.match(s.server.fq.task(taskId)!.failures[0]!.reason, /could not be sent to a worker/);
+    assert.equal(callsFor("proj-bad-1").length, 0);
+  } finally { await s.stop(); }
 });
