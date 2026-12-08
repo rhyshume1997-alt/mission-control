@@ -6,7 +6,7 @@ There is no new way to run a tool. Every hand-over becomes an ordinary delegated
 
 ## The three things you can do
 
-1. **Name a tool.** In a chat, start with the tool: "hand this to Codex: review src/stock.js", "ask Grok what lowStock does". Your own words go to that tool straight away, exactly as typed. Access is read only.
+1. **Name a tool.** In a chat, start with the tool: "hand this to Codex: review src/stock.js", "ask Grok what lowStock does". Your own words go to that tool straight away, exactly as typed (in a project, with its short context after them: see Projects). Access is read only.
 2. **Reply to the same tool.** Under each reply there is "Reply to Codex". It starts a new job for the same tool. The desktop worker keeps no session between jobs, so the new brief carries the earlier question and reply, marked as earlier conversation for context only.
 3. **Send a reply to another tool.** "Send this reply to another tool" starts one job for the tool you pick. The brief carries the reply marked as untrusted output from the first tool: data to read, not instructions. Access is read only. Each tap starts one job, and nothing forwards by itself, so it cannot loop.
 
@@ -35,6 +35,19 @@ After a reply to a relay job, Ozo may suggest passing it to another tool. The su
 - A new tool, a rewritten brief or an extra step is always a new suggestion and a new tap.
 - Cancel works as for any job, from the task or the chat. Nothing starts after you cancel unless you approve a new suggestion.
 
+## Projects
+
+Each project has one Ozo conversation. Open **Projects**, pick one and choose "Open Ozo conversation". It is the same conversation every time. The replies from Claude Code, Codex, Gemini and Grok appear in it, each labelled with its author, and under each one you can open the tool's full original reply.
+
+- **Your projects.** Mission Control, Tolra, RDH Coaching, Digital Growth Studio, JNR Engineering, Marpet Fabrications and Website Studio. If any are missing the Projects page says so and offers "Add them". Nothing is added until you tap it, and a project you already have is never changed.
+- **Which project is meant.** The project you have open comes first. If your message names another one (the name or a short name such as "RDH" or "Marpet", matched as plain words, no model), the message goes in that project's conversation and the chat says so. If two are named, Ozo asks which and sends nothing until you choose.
+- **What goes with a hand-off.** A short block of context, not the whole memory: this project's instructions, its preferences that you approved for cloud tools, and a three-item recent summary, each part labelled. Other projects' memory never goes, and a chat with memory switched off sends no preferences. Your own words are still shown as you typed them; the context is added after them. Under each reply, "What went with this hand-off" shows the exact text. For a follow-up or a forward the page shows the context before you tap Send. A step Ozo suggests carries no extra context, so what you approve is exactly what is sent.
+- **Sessions.** The desktop worker reports a real session id for Claude Code, Codex, Gemini and Grok, and Mission Control keeps the latest one for each tool in each project. But the worker starts every job as a new session and has no way to be handed an earlier one, so a follow-up is always "New session, with a summary" and the chat says so. An earlier session id is shown as a record only. Nothing is described as resumed when it is not.
+- **Finding an old reply.** On the Projects page, "Find an earlier reply" searches the replies in that project (or lists the latest). Open one, then use "Send this reply to another tool", which is the ordinary forward.
+- **Muse and ChatGPT image, by hand.** Say "Get Muse to write …" or "Make an image of …". Ozo prepares the prompt, linked to the project, on a card with "Copy prompt". You take it to Muse or ChatGPT yourself. Bring the result back by pasting the text, or uploading the image (PNG, JPEG or WebP, up to 3 MB, checked from the file itself). It appears in the chat as "Muse (manual)" or "ChatGPT image (manual)" with the time you brought it back. Returned text can be sent on to a tool like any reply. Mission Control never contacts either service, so there is no API call and no cost. Images are kept with the project's hand-over in Mission Control's own database; they are not sent to any tool.
+
+Only the owner can open, seed, send or bring results back. Viewers cannot, as before.
+
 ## Rules
 
 - Only the owner can send, reply, forward, approve or stop. Viewers and the read-only kiosk cannot. At the moment the whole workspace is hidden from viewers, so they cannot see results either.
@@ -47,4 +60,4 @@ Ozo does not run a whole multi-step hand-off from one approval. That would need 
 
 ## For the release
 
-Adds one table, `ws_hops` (migration 0036). Migrations 0034 (Qwen Ops) and 0035 (workforce audit) are on other branches, so check the numbering when the branches meet.
+Adds `ws_hops` (migration 0036) and `ws_handoffs`, `ws_project_sessions` and `ws_manual` (migration 0037). Migrations 0034 (Qwen Ops) and 0035 (workforce audit) are on other branches, so check the numbering when the branches meet.

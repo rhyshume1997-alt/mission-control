@@ -238,7 +238,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
      * they approved. The part is refused if either now resolves differently, and the digest goes with the chain so every
      * later step is checked against it when a worker claims it.
      */
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; approved?: { agentId: string; project: string; digest: string } }, presetId?: string): ExecutionRow {
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string } }, presetId?: string): ExecutionRow {
       // No reviewer is allowed only for read-only work with no repository and no plan approval. Decided here from the access
       // asked for, never from anything the caller says about review; the routes cannot pass null at all except through the relay.
       if (input.reviewer === null && (input.profile !== "read_only" || input.repo || input.approved)) throw new ExecutionRefused("Only read-only work with no repository can run without a second tool checking it.");
@@ -266,7 +266,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       let rootTaskId: string;
       try {
         ({ rootTaskId } = port.delegate(user, {
-          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
+          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.context && !input.approved ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
           profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
           ...(input.approved ? { approval: input.approved.digest } : {}),
         }));

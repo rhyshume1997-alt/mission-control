@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { followUpBrief, forwardBrief, isPlainYes, parseNamedTool, relayLimits } from "./relay.ts";
+import { followUpBrief, forwardBrief, isPlainYes, parseForward, parseNamedTool, relayLimits } from "./relay.ts";
 
 test("a tool is named only when the owner says so at the start", () => {
   assert.deepEqual(parseNamedTool("hand this to Codex: review src/stock.js"), { tool: "codex", objective: "review src/stock.js" });
@@ -33,4 +33,19 @@ test("a forwarded reply is marked untrusted, and cannot close its own marker", (
 test("only a plain yes counts as a yes", () => {
   for (const ok of ["yes", "Yes!", " go ", "Send it.", "yes please", "go ahead"]) assert.equal(isPlainYes(ok), true, ok);
   for (const no of ["yes, and delete the repo", "yesterday", "no", "send it to Grok instead", "go and fix src/stock.js", ""]) assert.equal(isPlainYes(no), false, no);
+});
+
+test("\"forward\" is a verb that names a tool", () => {
+  assert.deepEqual(parseNamedTool("forward this to Codex: check src/stock.js"), { tool: "codex", objective: "check src/stock.js" });
+});
+
+test("sending the previous reply on is recognised in plain words, without a model", () => {
+  for (const [text, to] of [["Forward that to Gemini", "gemini"], ["send that to Codex", "codex"], ["pass that reply to Claude", "claude_code"], ["forward it to Grok", "grok"], ["please pass this reply on to Antigravity", "gemini"], ["send the last reply to Claude Code", "claude_code"]] as const) {
+    assert.deepEqual(parseForward(text), { to, note: "" }, text);
+  }
+  assert.deepEqual(parseForward("forward that reply to Codex: check the tone"), { to: "codex", note: "check the tone" });
+  assert.equal(parseForward("give it to Claude Code - fix the radix"), null, "a task for the tool, not a forward");
+  assert.equal(parseForward("forward that to Codexample"), null);
+  assert.equal(parseForward("I would forward that to Gemini"), null, "only at the start");
+  assert.equal(parseForward("hand this to Codex: review src/stock.js"), null);
 });

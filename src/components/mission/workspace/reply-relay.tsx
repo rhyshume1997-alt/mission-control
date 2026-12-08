@@ -22,6 +22,7 @@ export function ReplyRelay({ exec, installed, onStarted, onError }: { exec: { id
   const [text, setText] = useState("");
   const [to, setTo] = useState<RelayTool | "">("");
   const [brief, setBrief] = useState<string | null>(null);
+  const [extra, setExtra] = useState<{ context: string | null; contextNote: string; sessionNote: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const author = (relayTools as readonly string[]).includes(exec.author) ? (exec.author as RelayTool) : null;
   if (!author) return null;
@@ -33,9 +34,9 @@ export function ReplyRelay({ exec, installed, onStarted, onError }: { exec: { id
     setBusy(true);
     onError(null);
     try {
-      const r = await ws<{ brief?: string }>("POST", path, body(preview));
-      if (preview) setBrief(r.brief ?? "");
-      else { setMode(null); setText(""); setTo(""); setBrief(null); onStarted(); }
+      const r = await ws<{ brief?: string; context?: string | null; contextNote?: string; sessionNote?: string }>("POST", path, body(preview));
+      if (preview) { setBrief(r.brief ?? ""); setExtra(r.contextNote ? { context: r.context ?? null, contextNote: r.contextNote, sessionNote: r.sessionNote ?? "" } : null); }
+      else { setMode(null); setText(""); setTo(""); setBrief(null); setExtra(null); onStarted(); }
     } catch (e) {
       onError(e instanceof ApiError ? e.message : "That did not work.");
     } finally { setBusy(false); }
@@ -68,6 +69,12 @@ export function ReplyRelay({ exec, installed, onStarted, onError }: { exec: { id
           ) : (
             <>
               <Shown label={mode === "follow" ? "Exactly what is sent. The earlier exchange goes along as context only." : "Exactly what is sent. The reply goes along as untrusted output from the first tool, not as instructions."} text={brief} />
+              {extra && (
+                <>
+                  <Shown label={`Sent with it, from this project. ${extra.contextNote}`} text={extra.context ?? "No project context goes with this."} />
+                  {extra.sessionNote && <p className="text-subtle">{extra.sessionNote}</p>}
+                </>
+              )}
               <div className="flex gap-3">
                 <button type="button" disabled={busy} onClick={() => void run(false)} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-accent-fg disabled:opacity-40">Send</button>
                 <button type="button" onClick={() => setBrief(null)} className="text-muted underline">Change it</button>

@@ -2,8 +2,11 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, BookMarked, ClipboardPaste, ExternalLink, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, Hand, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { briefFrom, handoffProviders } from "@/lib/mission/workspace/handoff";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { isPlainYes, parseNamedTool } from "@/lib/mission/workspace/relay";
+import { isPlainYes, parseForward, parseNamedTool } from "@/lib/mission/workspace/relay";
 import { ReplyRelay } from "./reply-relay";
+import { HandoffInfo, type HandoffView } from "./handoff-info";
+import { ManualCard, type ManualView } from "./manual-card";
+import { parseManual } from "@/lib/mission/workspace/manual";
 import { HopCard, type HopView } from "./hop-card";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
@@ -265,6 +268,15 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
     try { setExecs(await ws("GET", `executions?chatId=${encodeURIComponent(chatId)}`)); } catch { setExecs(null); }
   }, [chatId]);
   useEffect(() => { void loadExecs(); }, [loadExecs]);
+  // What went with each hand-off, and the manual hand-overs (Muse, ChatGPT image) in this chat.
+  const [handoffs, setHandoffs] = useState<HandoffView[]>([]);
+  const [manuals, setManuals] = useState<ManualView[]>([]);
+  const loadHandoffs = useCallback(async () => {
+    try { setHandoffs((await ws<{ handoffs: HandoffView[] }>("GET", `relay/handoffs?chatId=${encodeURIComponent(chatId)}`)).handoffs); } catch { setHandoffs([]); }
+    try { setManuals((await ws<{ items: ManualView[] }>("GET", `manual?chatId=${encodeURIComponent(chatId)}`)).items); } catch { setManuals([]); }
+  }, [chatId]);
+  useEffect(() => { void loadHandoffs(); }, [loadHandoffs, execs]);
+  const [askProject, setAskProject] = useState<{ text: string; candidates: { id: string; name: string }[] } | null>(null);
   // Ozo-led hand-offs: after a relay reply Ozo may propose passing it on. Nothing is sent until the owner approves that proposal.
   const [hop, setHop] = useState<HopView | null>(null);
   const [hopNote, setHopNote] = useState<string | null>(null);
@@ -384,17 +396,36 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       if (r.approved) await afterHop(); else setError(r.reason ?? "Your yes was not used.");
     } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
   };
-  const relaySend = async (text: string) => {
+  /** "Forward that to Gemini": the latest tool reply in this chat goes to the named tool through the ordinary forward. */
+  const forwardLast = async (to: string, note: string) => {
     setError(null);
     stick.current = true;
     try {
-      await ws("POST", "relay/send", { chatId, text, repo: null, profile: "read_only" });
+      await ws("POST", "relay/forward-last", { chatId, to, note });
+      await Promise.all([load(), loadExecs()]);
+      void refreshChats();
+    } catch (e) { setError(e instanceof ApiError ? e.message : "That was not forwarded."); }
+  };
+  const relaySend = async (text: string, projectId?: string) => {
+    setError(null);
+    stick.current = true;
+    try {
+      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(projectId ? { projectId } : {}) });
+      // Two projects named in one message: ask which, rather than guess.
+      if (r.kind === "ask") { setAskProject({ text, candidates: r.candidates ?? [] }); return; }
+      setAskProject(null);
+      // A project named in the message sends it in that project's Ozo conversation.
+      if (r.moved && r.chatId) { void navigate({ to: "/c/$chatId", params: { chatId: r.chatId } }); void refreshChats(); return; }
       await Promise.all([load(), loadExecs()]);
       void refreshChats();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "The work was not handed over.");
       void load();
     }
+  };
+  const manualCreate = async (text: string) => {
+    setError(null);
+    try { await ws("POST", "manual", { chatId, text }); await loadHandoffs(); stick.current = true; } catch (e) { setError(e instanceof ApiError ? e.message : "That was not prepared."); }
   };
   const handOff = async (objective: string) => {
     setError(null);
@@ -471,6 +502,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
               <MessageItem m={m} all={messages} editing={editing === m.id} onEdit={() => setEditing(m.id)} onCancelEdit={() => setEditing(null)}
                 onSubmitEdit={(text) => { setEditing(null); void send({ content: text, parentId: m.parentId, choice: chat.choice }); }}
                 onRegenerate={() => void send({ regenerateOf: m.id, choice: chat.choice })} onSwitch={(id) => void switchTo(id)} onPaste={(t) => void paste(t)} />
+              {ran && ran.state !== "running" && <HandoffInfo handoff={handoffs.find((h) => h.executionId === ran.id)} executionId={ran.id} label={agentTools.find((a) => a.id === ran.author)?.label ?? ran.author} />}
               {ran && ran.state !== "running" && <ReplyRelay exec={ran} installed={execs?.targets.installed ?? []} onError={setError} onStarted={() => { stick.current = true; void Promise.all([load(), loadExecs()]); void refreshChats(); }} />}
             </Fragment>
           );
@@ -492,6 +524,16 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           <Link to="/executions/$executionId" params={{ executionId: running.id }} className="ml-auto text-accent underline">Watch them live</Link>
         </p>
       )}
+      {askProject && (
+        <section aria-label="Which project" className="mt-4 rounded-xl border border-border bg-surface-2 px-4 py-3 text-sm">
+          <p>That names more than one project. Which one is it for?</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {askProject.candidates.map((c) => <button key={c.id} type="button" onClick={() => void relaySend(askProject.text, c.id)} className="h-8 rounded-lg border border-border bg-surface px-3 text-xs hover:bg-surface-2">{c.name}</button>)}
+            <button type="button" onClick={() => setAskProject(null)} className="text-xs text-muted underline">Cancel</button>
+          </div>
+        </section>
+      )}
+      {manuals.length > 0 && <ol className="mt-4 flex flex-col gap-3" aria-label="Manual hand-overs">{manuals.map((m) => <ManualCard key={m.id} item={m} installed={execs?.targets.installed ?? []} onChanged={() => { void load(); void loadHandoffs(); }} onStarted={() => { void Promise.all([load(), loadExecs()]); }} />)}</ol>}
       {hop && <HopCard hop={hop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
@@ -502,7 +544,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
           initialArtefact={attach}
           delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o), onPropose: (text, repo) => void propose(text, repo) } : undefined}
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
-          onSend={(content, o) => (hop && isPlainYes(content) ? void sayYes(content) : execs && parseNamedTool(content) ? void relaySend(content) : void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) }))} />
+          onSend={(content, o) => (hop && isPlainYes(content) ? void sayYes(content) : parseManual(content) ? void manualCreate(content) : execs && parseForward(content) ? void forwardLast(parseForward(content)!.to, parseForward(content)!.note) : execs && parseNamedTool(content) ? void relaySend(content) : void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) }))} />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
     </div>
@@ -722,10 +764,25 @@ export function NewChat({ projectId: initialProject }: { projectId?: string | nu
   };
 
   const start = async (content: string, o: SendOptions) => {
-    setSending(true);
     setError(null);
+    // "forward that to Gemini" needs an earlier reply, and a new chat has none.
+    if (targets && parseForward(content)) { setError("Which reply do you mean? A new chat has no reply to pass on yet. Open the reply you want and choose \"Send this reply to another tool\"."); return; }
+    setSending(true);
     try {
       const { chat } = await ws<{ chat: Chat }>("POST", "chats", { projectId, choice: o.choice, localOnly });
+      // A first message that names a tool ("Give this to Claude: ...") goes to the relay, never to a model.
+      if (targets && parseNamedTool(content)) {
+        const r = await ws<{ kind: string; candidates?: { name: string }[]; chatId?: string }>("POST", "relay/send", { chatId: chat.id, text: content, repo: null, profile: "read_only" });
+        if (r.kind === "ask") {
+          await ws("DELETE", `chats/${chat.id}`).catch(() => undefined);
+          setError(`That names more than one project (${(r.candidates ?? []).map((c) => c.name).join(", ")}). Name just one.`);
+          setSending(false);
+          return;
+        }
+        void refreshChats();
+        await navigate({ to: "/c/$chatId", params: { chatId: r.chatId ?? chat.id } });
+        return;
+      }
       await ws("POST", `chats/${chat.id}/messages`, { content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep });
       void refreshChats();
       await navigate({ to: "/c/$chatId", params: { chatId: chat.id } });

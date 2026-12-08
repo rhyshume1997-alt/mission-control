@@ -8,6 +8,8 @@ import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as exe
 import { createPlans, PlanNotFound } from "./workspace-plans.ts";
 import { planTools } from "../workspace/plan.ts";
 import { createRelay } from "./workspace-relay.ts";
+import { createProjects } from "./workspace-projects.ts";
+import { createManual, ManualRefused } from "./workspace-manual.ts";
 import { relayTools } from "../workspace/relay.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { createImportStore } from "./workspace-imports.ts";
@@ -80,6 +82,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
   if (adapter === "ollama") return /llama/i.test(model ?? "") ? "meta" : "qwen";
   // Manual handoffs: Muse is Meta's agent.
   if (adapter === "handoff" && /^Muse/.test(model ?? "")) return "meta";
+  if (adapter === "manual") return /^Muse/.test(model ?? "") ? "meta" : "chatgpt";
   return "ozo";
 }
 
@@ -137,7 +140,9 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const imports = createImportStore(db, clock);
   const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
   const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
-  const relay = executions ? createRelay(db, executions, plans, clock) : null;
+  const projectsMod = createProjects(db, store, clock);
+  const manual = createManual(db, store, clock);
+  const relay = executions ? createRelay(db, executions, plans, clock, projectsMod) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -520,12 +525,19 @@ ${esc(body)}
           const tool = z.enum(relayTools);
           const profile = z.enum(["read_only", "research", "develop"]);
           if (rid === "send" && method === "POST") {
-            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only") }).parse(await body());
-            return ctx.json(relay.send(user, input.chatId, input), 201);
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional() }).parse(await body());
+            // Which project is meant: the open one first; a project the owner names in the message replaces it (a plain name match, no model);
+            // two named at once means ask. A project the owner picked after being asked is used as it is.
+            const open = store.chat(owner, input.chatId);
+            const picked = input.projectId ? { kind: "named" as const, projectId: input.projectId, name: store.project(owner, input.projectId).name } : projectsMod.resolve(owner, open.projectId, input.text);
+            if (picked.kind === "ask") return ctx.json({ kind: "ask", candidates: picked.candidates });
+            const target = picked.kind === "named" && picked.projectId !== open.projectId ? projectsMod.ozoChat(owner, picked.projectId).id : input.chatId;
+            const result = relay.send(user, target, input);
+            return ctx.json({ ...result, chatId: target, moved: target !== input.chatId, project: picked.kind === "named" ? picked.name : null }, 201);
           }
           if (rid === "follow-up" && method === "POST") {
             const input = z.strictObject({ executionId: id, message: z.string().trim().min(3).max(2000), preview: z.boolean().default(false) }).parse(await body());
-            if (input.preview) return ctx.json({ brief: relay.followUpPreview(user, input.executionId, input.message) });
+            if (input.preview) return ctx.json({ brief: relay.followUpPreview(user, input.executionId, input.message), ...(relay.followUpContext(user, input.executionId) ?? {}) });
             return ctx.json({ execution: relay.followUp(user, input.executionId, input) }, 201);
           }
           // Ozo-led hand-offs, one hop at a time: Ozo proposes, the owner approves that exact proposal, each approval starts one job.
@@ -553,9 +565,20 @@ ${esc(body)}
             const input = z.strictObject({ chatId: id, text: z.string().trim().min(1).max(40), proposalId: id, digest: z.string().regex(/^[a-f0-9]{16}$/) }).parse(await body());
             return ctx.json(relay.hops.yes(user, input.chatId, input));
           }
+          // What went with each hand-off in a chat (the project context and the session note), and the real session ids kept per tool.
+          if (rid === "handoffs" && method === "GET") {
+            const chat = store.chat(owner, id.parse(ctx.url.searchParams.get("chatId")));
+            relay.captureSessions(user, chat.id);
+            return ctx.json({ handoffs: projectsMod.handoffs(owner, chat.id), sessions: chat.projectId ? projectsMod.sessions(owner, chat.projectId) : [] });
+          }
+          if (rid === "original" && method === "GET") return ctx.json(relay.original(user, id.parse(ctx.url.searchParams.get("executionId"))));
+          if (rid === "forward-last" && method === "POST") {
+            const input = z.strictObject({ chatId: id, to: tool, note: z.string().trim().max(2000).default("") }).parse(await body());
+            return ctx.json({ execution: relay.forwardLast(user, input.chatId, input) }, 201);
+          }
           if (rid === "forward" && method === "POST") {
             const input = z.strictObject({ executionId: id, to: tool, note: z.string().trim().max(2000).default(""), profile: profile.optional(), preview: z.boolean().default(false) }).parse(await body());
-            if (input.preview) return ctx.json({ brief: relay.forwardPreview(user, input.executionId, input.note) });
+            if (input.preview) return ctx.json({ brief: relay.forwardPreview(user, input.executionId, input.note), ...(relay.forwardContext(user, input.executionId, input.to) ?? {}) });
             return ctx.json({ execution: relay.forward(user, input.executionId, input) }, 201);
           }
         }
@@ -615,8 +638,34 @@ ${esc(body)}
             return new Response(artefact.content, { status: 200, headers: { "content-type": `${artefact.kind === "json" ? "application/json" : artefact.kind === "csv" ? "text/csv" : "text/plain"}; charset=utf-8`, "content-disposition": `attachment; filename="${name}"`, "x-content-type-options": "nosniff", "cache-control": "no-store" } });
           }
         }
+        if (area === "manual") {
+          // Manual hand-overs to Muse and ChatGPT image: Ozo prepares a prompt, the owner carries it across and brings the result back.
+          if (!rid && method === "GET") return ctx.json({ items: manual.list(owner, id.parse(ctx.url.searchParams.get("chatId"))) });
+          if (!rid && method === "POST") { const input = z.strictObject({ chatId: id, text: z.string().trim().min(5).max(8000) }).parse(await body()); return ctx.json({ item: manual.create(user, input.chatId, input.text) }, 201); }
+          if (rid && action === "text" && method === "POST") { const input = z.strictObject({ text: z.string().max(40_000) }).parse(await body()); return ctx.json({ item: manual.returnText(user, rid, input.text) }); }
+          if (rid && action === "image" && method === "POST") {
+            const input = z.strictObject({ name: z.string().min(1).max(200), data: z.string().max(4_400_000) }).parse(await body());
+            return ctx.json({ item: manual.returnImage(user, rid, { name: input.name, data: new Uint8Array(Buffer.from(input.data, "base64")) }) });
+          }
+          if (rid && action === "image" && method === "GET") {
+            const img = manual.image(owner, rid);
+            return new Response(new Blob([img.data as BlobPart]), { status: 200, headers: { "content-type": img.type, "x-content-type-options": "nosniff", "cache-control": "private, no-store", "content-security-policy": "default-src 'none'; sandbox" } });
+          }
+          if (rid && action === "forward" && method === "POST") {
+            if (!relay) return ctx.json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
+            const input = z.strictObject({ to: z.enum(relayTools), note: z.string().trim().max(2000).default(""), preview: z.boolean().default(false) }).parse(await body());
+            const item = manual.get(owner, rid);
+            if (item.state !== "returned" || !item.resultText) throw new ManualRefused("Only a returned text reply can be sent on. An image cannot be read by a tool from here.");
+            const r = relay.forwardManual(user, item.chatId, { label: item.label, reply: item.resultText, to: input.to, note: input.note, preview: input.preview });
+            return ctx.json(r, input.preview ? 200 : 201);
+          }
+        }
         if (area === "projects") {
-          if (!rid && method === "GET") return ctx.json({ projects: store.projects(owner) });
+          if (!rid && method === "GET") return ctx.json({ projects: store.projects(owner), missing: projectsMod.missing(owner) });
+          // The owner's usual projects, added only when missing and only on this owner action. Nothing existing is changed.
+          if (rid === "seed" && method === "POST") { const r = projectsMod.seed(owner); if (r.added.length) writeAudit(db, user.email, "Projects added", r.added.join(", ")); return ctx.json(r, 201); }
+          if (rid && action === "ozo" && method === "POST") return ctx.json({ chat: projectsMod.ozoChat(owner, rid) });
+          if (rid && action === "replies" && method === "GET") return ctx.json({ replies: projectsMod.replies(owner, rid, (ctx.url.searchParams.get("q") ?? "").slice(0, 200)) });
           if (!rid && method === "POST") return ctx.json({ project: store.saveProject(owner, projectSchema.parse(await body())) }, 201);
           if (rid && method === "GET") return ctx.json({ project: store.project(owner, rid), chats: store.chats(owner, { projectId: rid }), memories: store.memories(owner, { projectId: rid }).filter((m) => m.scope === "project") });
           if (rid && method === "PUT") return ctx.json({ project: store.saveProject(owner, { ...projectSchema.parse(await body()), id: rid }) });
@@ -706,6 +755,7 @@ ${esc(body)}
         if (error instanceof SessionGone) return ctx.json({ error: "unauthorized" }, 401);
         if (error instanceof NotFound || error instanceof MissionNotFound || error instanceof ExecutionNotFound || error instanceof PlanNotFound) return ctx.json({ error: "not_found" }, 404);
         if (error instanceof ExecutionRefused) return ctx.json({ error: "refused", message: error.message }, 409);
+        if (error instanceof ManualRefused) return ctx.json({ error: "refused", message: error.message }, 409);
         if (error instanceof Error && error.constructor.name === "AgentsError") return ctx.json({ error: "refused", message: `The agents host refused it: ${error.message}` }, 409);
         if (error instanceof NoModel) return ctx.json({ error: "no_model", message: "No model is connected, so a mission cannot start. Open Connections." }, 409);
         if (error instanceof StaleVersion) return ctx.json({ error: "stale_version", message: "A newer version exists. Open the latest version and edit that." }, 409);
