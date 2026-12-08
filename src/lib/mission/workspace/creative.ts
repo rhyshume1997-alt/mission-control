@@ -6,8 +6,8 @@ import { parseNamedTool } from "./relay.ts";
  * with these functions, the page shows the same text before the owner taps approve, and the desktop worker checks that the
  * fixed rules are still in the prompt before it starts.
  *
- * Detection is keyword rules, no model. The words alone are not enough: the message must also be in a creative project or
- * name the video studio itself, and it must not name a different tool.
+ * Detection is keyword rules, no model. The words alone are not enough: the message must also name the video studio itself, or
+ * be in a creative project and name Claude, and it must not name a different tool.
  */
 export const creativeStudioName = "RDH Video Studio";
 
@@ -15,13 +15,14 @@ export const creativeStudioName = "RDH Video Studio";
 export const creativeKeywords = ["resolve", "davinci", "timeline", "remotion", "reel", "reels", "render", "renders", "rendering", "rendered", "caption", "captions", "carousel", "carousels", "script", "scripts", "edit", "edits", "editing"] as const;
 const keywordRe = new RegExp(`(?<![a-z0-9])(${creativeKeywords.join("|")})(?![a-z0-9])`, "gi");
 // "in RDH Video Studio", "in the RDH video studio project": the owner named the folder themselves.
+const claudeRe = /(?<![a-z0-9])claude(?![a-z0-9])/i;
 const explicitRe = /(?<![a-z0-9])rdh[\s-]+video[\s-]+studio(?![a-z0-9])/i;
 
 export type CreativeMatch = { words: string[]; explicit: boolean; inCreativeProject: boolean };
 
 /**
- * Is this message a creative hand-off? Needs a creative keyword AND (a creative project is open OR the message says "RDH Video
- * Studio"). A message that names another tool at the start ("ask Codex to ...") is not: only Claude Code has the creative setup.
+ * Is this message a creative hand-off? Needs a creative keyword AND (the message says "RDH Video Studio", OR a creative project
+ * is open and the message names Claude). A message that names another tool at the start ("ask Codex to ...") is not: only Claude Code has the creative setup.
  * `creativeProject` is whether the conversation's project is one the owner listed as creative.
  */
 export function detectCreative(text: string, o: { creativeProject: boolean }): CreativeMatch | null {
@@ -30,7 +31,9 @@ export function detectCreative(text: string, o: { creativeProject: boolean }): C
   const words = [...new Set([...text.matchAll(keywordRe)].map((m) => m[1]!.toLowerCase()))];
   if (!words.length) return null;
   const explicit = explicitRe.test(text);
-  if (!o.creativeProject && !explicit) return null;
+  // Either the studio is named, or a creative project is open and Claude is named: words like "script" or "edit" in an ordinary
+  // message in a creative project do not start a hand-off by themselves.
+  if (!explicit && !(o.creativeProject && claudeRe.test(text))) return null;
   return { words, explicit, inCreativeProject: o.creativeProject };
 }
 

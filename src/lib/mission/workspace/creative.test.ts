@@ -18,12 +18,19 @@ it("the words alone are not enough: outside a creative project the message must 
   assert.equal(detectCreative("in the RDH Coaching site, edit the footer", elsewhere), null, "the studio's name is what counts, not the word edit");
 });
 
+it("in a creative project, ordinary messages with a creative word do not start a hand-off unless Claude is named", () => {
+  assert.equal(detectCreative("Write me a reel script about protein", inProject), null);
+  assert.equal(detectCreative("edit this caption to be shorter", inProject), null);
+  assert.ok(detectCreative("Claude, write me a reel script about protein", inProject));
+  assert.ok(detectCreative("Write me a reel script about protein in RDH Video Studio", inProject));
+});
+
 it("a creative project needs a creative word too, and whole words only", () => {
   assert.equal(detectCreative("Have Claude check the invoice totals", inProject), null);
   assert.equal(detectCreative("Have Claude tidy the editor settings", inProject), null, "editor is not edit");
   assert.equal(detectCreative("a scripted login flow", inProject), null);
-  assert.ok(detectCreative("Please EDIT the intro", inProject));
-  for (const w of creativeKeywords) assert.ok(detectCreative(`do the ${w} now`, inProject), w);
+  assert.ok(detectCreative("Claude: please EDIT the intro", inProject));
+  for (const w of creativeKeywords) assert.ok(detectCreative(`Claude, do the ${w} now`, inProject), w);
 });
 
 it("a message that names a different tool is not creative: only Claude Code has the video setup", () => {
