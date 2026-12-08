@@ -3,7 +3,8 @@ import { writeFileSync } from "node:fs";
 import { validSessionId, type ExecutorId, type ExecutorInfo, type Job, type Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
 import { NotLaunched, runProcess, runQuick, type RunOptions, type RunResult } from "./process.ts";
-import type { JobDirs } from "./workspace.ts";
+import { resolveRenderStart, resolveRenderOther } from "../../src/lib/mission/workspace/creative.ts";
+import type { CreativeRun, JobDirs } from "./workspace.ts";
 
 /**
  * The four ways this desktop can run a job. Command-line executors run the official CLI the owner installed and signed in
@@ -47,6 +48,8 @@ export type ExecContext = {
    * has no stable folder.
    */
   sessionFolderExisted?: boolean;
+  /** Set for creative work: the owner's project folder is the working folder, and only the dated subfolder may be written. */
+  creative?: CreativeRun;
 };
 export type ExecResult = { output: string; usage: Usage };
 export type Executor = {
@@ -134,6 +137,38 @@ export function claudeToolPolicy(profile: Job["profile"], configured: string[] |
   if (profile === "research") return { tools: researchClaudeTools, denied: researchDenied };
   return { tools: readOnlyClaudeTools, denied: readOnlyDenied };
 }
+/**
+ * A Claude Code path rule for a folder: `//` then the absolute path with forward slashes and a lower-case drive letter, then
+ * `/**` (Claude Code's own path-rule form for an absolute location, from its permissions documentation). Whether Claude Code
+ * matches it as intended on this computer is checked by the live demo in docs/OZO.md; a rule that does not match grants
+ * nothing and denies nothing, and every write outside the working folder is refused by Claude Code's own default anyway.
+ */
+export const claudePathRule = (dir: string): string => {
+  const posix = dir.replace(/\\/g, "/").replace(/^([A-Za-z]):/, (_m, d: string) => `/${d.toLowerCase()}`).replace(/\/+$/, "");
+  return `/${posix}/**`;
+};
+
+/**
+ * Claude Code's tools for creative work in the owner's video project. Reading is free; writing is allowed only inside the
+ * job's own dated subfolder (a path-scoped Edit and Write), and denied outright in every read-only media folder. The video
+ * tools server is allowed as a whole, except the tools that stop or delete render jobs, and the one that starts a render unless
+ * the owner allowed renders for this job. No shell, no web. Extra tools from the worker's own configuration are added, but a
+ * shell tool only when the owner allowed renders.
+ */
+export function claudeCreativePolicy(run: Pick<CreativeRun, "work" | "readOnlyDirs" | "mcpServer" | "extraTools" | "renders">): { tools: string[]; denied: string[]; dropped: string[] } {
+  const here = claudePathRule(run.work);
+  const dropped = run.renders ? [] : run.extraTools.filter((t) => /^Bash/.test(t));
+  const extra = run.extraTools.filter((t) => !dropped.includes(t));
+  const tools = ["Read", "Glob", "Grep", `Edit(${here})`, `Write(${here})`, `MultiEdit(${here})`, `mcp__${run.mcpServer}`, ...extra];
+  const denied = [
+    "WebFetch", "WebSearch", "Task",
+    ...(run.renders ? [] : resolveRenderStart.map((t) => `mcp__${run.mcpServer}__${t}`)),
+    ...resolveRenderOther.map((t) => `mcp__${run.mcpServer}__${t}`),
+    ...run.readOnlyDirs.flatMap((d) => ["Edit", "Write", "MultiEdit", "NotebookEdit"].map((t) => `${t}(${claudePathRule(d)})`)),
+    ...(run.renders ? [] : ["Bash"]),
+  ];
+  return { tools, denied, dropped };
+}
 export const defaultClaudeTools = ["Read", "Edit", "Write", "Glob", "Grep", "Bash(npm test:*)", "Bash(npm run lint:*)", "Bash(git status:*)", "Bash(git diff:*)"];
 
 const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g");
@@ -177,14 +212,17 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
     info: (env, cwd) => cliInfo("claude_code", c, env, cwd, []),
     async run(ctx) {
       requireOwner(ctx.job, "claude_code");
-      const { tools, denied } = claudeToolPolicy(ctx.job.profile, c.allowedTools);
-      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; tools ${tools.join(", ")}`);
+      const creative = ctx.creative ? claudeCreativePolicy(ctx.creative) : null;
+      const { tools, denied } = creative ?? claudeToolPolicy(ctx.job.profile, c.allowedTools);
+      ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}${creative ? " (creative work)" : ""}; tools ${tools.join(", ")}`);
+      if (creative?.dropped.length) ctx.log(`Creative work: not given ${creative.dropped.join(", ")} because renders were not allowed for this job`);
+      if (ctx.creative) ctx.log(`Creative work: working folder is the creative project; writes only in ${ctx.creative.subfolder}; read-only media folders: ${ctx.creative.readOnlyDirs.length}`);
       // An interrupted attempt of this same job resumes its own session from the checkpoint; that wins over an earlier job's.
       const checkpointed = ctx.job.resume?.claudeSessionId;
       const own = typeof checkpointed === "string" && /^[A-Za-z0-9-]{8,80}$/.test(checkpointed) ? checkpointed : null;
       const want: ResumeWant = own ? { id: null, skip: null } : resumeWanted(ctx.job);
       const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
-        const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, "--allowedTools", ...tools];
+        const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, ...(ctx.creative?.readOnlyDirs ?? []), "--allowedTools", ...tools];
         if (denied.length) args.push("--disallowedTools", ...denied);
         if (own) {
           args.push("--resume", own);

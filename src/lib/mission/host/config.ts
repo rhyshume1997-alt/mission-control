@@ -29,6 +29,10 @@ export type HostConfig = {
   workspaceOllama?: string;
   /** Test seam: the heavy-app check for Ozo's small local model. Production lists running processes. */
   ozoHeavyApp?: () => Promise<string | null> | string | null;
+  /** Names of the Ozo projects whose chats count as creative (MC_OZO_CREATIVE_PROJECTS, comma separated). Default: RDH Coaching. */
+  creativeProjects?: string[];
+  /** Test seam: the render check for creative hand-offs. Production looks for a Remotion render in the process list. */
+  creativeRenderBusy?: () => Promise<string | null> | string | null;
   /**
    * Delegated work from chats: the agent that receives it (MC_EXEC_AGENT) and the repositories it may name
    * (MC_EXEC_REPOS, "id:project,id:project"). The desktop worker still decides the paths; these are ids only.
@@ -89,6 +93,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     workspaceOllama: env.MC_WS_OLLAMA_LOOPBACK?.trim() || undefined,
     execAgent: /^[a-z0-9][a-z0-9-]{2,39}$/.test(env.MC_EXEC_AGENT?.trim() ?? "") ? env.MC_EXEC_AGENT!.trim() : undefined,
     execRepos: (env.MC_EXEC_REPOS ?? "").split(",").map((p) => p.trim().split(":")).filter((p) => p.length === 2 && /^[a-z][a-z0-9-]{1,31}$/.test(p[0]!) && /^[a-z][a-z0-9-]{1,31}$/.test(p[1]!)).map(([id, project]) => ({ id: id!, project: project! })),
+    creativeProjects: (env.MC_OZO_CREATIVE_PROJECTS ?? "RDH Coaching").split(",").map((p) => p.trim()).filter(Boolean),
     execDevelop: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_EXEC_DEVELOP === "1",
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",

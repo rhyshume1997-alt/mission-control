@@ -178,3 +178,34 @@ export function createHeavyDetector(o: { list?: () => Promise<ProcessRow[]>; ext
     return value;
   };
 }
+
+// ---- Renders ----
+/**
+ * A render in a process list: a Remotion render, still or benchmark, or an ffmpeg run started from Remotion. DaVinci Resolve is
+ * deliberately NOT here: it shows as one process whether it is idle or rendering, and Mission Control does not drive Resolve to
+ * ask. So "Resolve is open" is known (it keeps the local model off) and "Resolve is rendering" is not.
+ */
+const renderCmd = /@remotion[\\/]renderer|\bremotion(?:[-.]cli)?(?:\.cmd|\.js)?["' ]+(?:render|still|benchmark|lambda)\b/i;
+export function renderingIn(rows: ProcessRow[]): string | null {
+  for (const r of rows) {
+    if (!r.command) continue;
+    if (/^(node|npx|bun|python|python3)(\.exe)?$/i.test(r.name) && renderCmd.test(r.command)) return "a Remotion render";
+    if (/^ffmpeg(\.exe)?$/i.test(r.name) && /remotion/i.test(r.command)) return "a Remotion render";
+  }
+  return null;
+}
+
+/** A cached render check: at most one process listing every `ttlMs`. A failed listing is "no render seen", which the card says plainly it cannot rule out. */
+export function createRenderDetector(o: { list?: () => Promise<ProcessRow[]>; ttlMs?: number; clock?: () => number } = {}): () => Promise<string | null> {
+  const list = o.list ?? listProcesses;
+  const ttl = o.ttlMs ?? 5_000;
+  const now = o.clock ?? Date.now;
+  let cached: { at: number; value: string | null } | null = null;
+  return async () => {
+    if (cached && now() - cached.at < ttl) return cached.value;
+    let value: string | null = null;
+    try { value = renderingIn(await list()); } catch { value = null; }
+    cached = { at: now(), value };
+    return value;
+  };
+}

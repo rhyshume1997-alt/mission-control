@@ -119,3 +119,53 @@ When it is paused, Ozo says so in one plain line, for example: "Local model paus
 Needs the loopback Ollama (`MC_WS_OLLAMA_LOOPBACK`, on the same computer). Over the private relay to the desktop the 4B is not used, and Ozo says the local model is not running.
 
 No migration. Adds the `low_resource` mode to the existing mode list and the routes `workspace/relay/route`, `local`, `local-cancel`, `summary` and `progress`.
+
+## Creative work
+
+From a project conversation you can say "Have Claude put those clips into a Resolve timeline" or "Get Claude to make a Remotion reel from this script". Ozo does not edit anything and does not reimplement Resolve or Remotion. It hands the request to Claude Code, running in your own RDH Video Studio project folder, so that project's `CLAUDE.md` (media rules) and its Claude Code setup (the DaVinci Resolve MCP server, Remotion) apply as they do when you start Claude Code there yourself.
+
+**What makes a message creative.** Keyword rules, no model. The message needs one of: Resolve, DaVinci, timeline, Remotion, reel, render, captions, carousel, script, edit (whole words). It also needs either a creative project open (default: RDH Coaching; set `MC_OZO_CREATIVE_PROJECTS`, comma separated) or the words "RDH Video Studio". A message that names another tool ("ask Codex to review the reel script") is not creative.
+
+**Every one needs your tap.** A creative message never starts by itself, even if you named Claude. It becomes a card showing the exact brief and a digest of it. "Approve (no renders)" or "Approve and let it start a render" starts one job; typing yes does nothing. The job is Claude Code with development access (it writes working copies) and no repository, checked afterwards by a different tool that only reads the reply, so the existing reviewer rules apply. The host needs development access switched on (`MC_EXEC_DEVELOP=1`). The reply comes back into the project conversation like any relay reply, with the files Claude made listed by full path so you can pass them to another tool. Reply buttons that need a repository ("Reply to Claude Code") do not apply to creative replies: send a new request.
+
+**Worker setup (one allowlisted folder).** The worker works in one folder, named in its own `worker.json` and nowhere else. A job names no path, and the setting is never inferred from chat text. Example (your paths):
+
+    "creativeWorkspace": {
+      "path": "C:\\Users\\<you>\\RDH Video Studio",
+      "readOnlyDirs": ["C:\\Users\\<you>\\RDH Content Library"],
+      "mcpServer": "davinci",
+      "allowedTools": []
+    }
+
+A worker without it refuses creative jobs. The worker refuses a path that is a drive root, overlaps its own data folder, or overlaps a read-only media folder. Restart the worker after adding it. A worker that predates this release is handed no creative jobs.
+
+**What the code enforces, and what is only asked.**
+
+| Rule | Enforced by | How far |
+|---|---|---|
+| Needs your approval tap, every time | Mission Control | The job does not exist until the tap. A stale or changed brief is refused. |
+| Only Claude Code, develop access, owner-started, no repository | Mission Control, worker, job schema | Checked in three places; a request cannot set the creative flag. |
+| Only the configured folder is the working folder | Worker | Resolved with `resolveInside` and real paths; a link out of the project is refused. |
+| Ozo's fixed rules are in the brief | Mission Control builds it; the worker refuses a creative job whose prompt lacks them | The wording is asked of Claude (below); its presence is enforced. |
+| Writes only in a new dated subfolder (`ozo-<date>-<task>`) | Claude Code permission rules, built by the worker: `Edit` and `Write` are allowed only for that subfolder | Enforced by Claude Code, not by the operating system. Not live-checked yet (see the demo). The Resolve MCP server and any allowed Bash tool write wherever their own processes can. |
+| RDH Content Library is read-only | Same rules: `Edit`, `Write`, `MultiEdit`, `NotebookEdit` denied for every `readOnlyDirs` folder, which are added for reading | Same limits as the line above. No operating system sandbox backs it; Resolve's own import only references files. |
+| No render started or stopped unless you allowed it | The worker denies the MCP tools `start_render` (unless you chose the render button), `stop_render` and `delete_render_job`, and gives no Bash tool unless renders were allowed | Enforced for those tools. A render started from the Resolve window by you is not affected. |
+| No publishing or uploading | The worker denies web tools and gives no shell | Asked in the brief for anything the video tools could do. |
+| Report what needs a click in Resolve | Asked in the brief | Cannot be enforced. |
+| Output files listed by path | The worker lists the working subfolder's files in front of the reply | Paths and sizes only: nothing is copied, and nothing is stored in Mission Control's database. |
+| Local model off while a creative job runs | The model's gate reads the running creative job, as well as the operating mode and heavy apps | Enforced. Creative mode ("don't disturb renders") and DaVinci Resolve being open already keep it off. |
+| Creative jobs wait while a render is running | Approval queues the job instead of starting it, and a 15 second check starts it when the render ends | Only Remotion renders (and ffmpeg started from Remotion) can be seen. Mission Control cannot see DaVinci Resolve rendering: it only sees that Resolve is open. The card says so. |
+
+**Not covered.** The reviewing tool only reads the reply text. Anything Claude does through the Resolve MCP server happens in Resolve's own project, which Mission Control cannot copy, protect or undo. Use a disposable Resolve project until you trust it.
+
+**Live demo (NOT RUN: it needs Resolve and Claude Code, and the real project is in use).** Do this on a disposable copy:
+
+1. Make a copy of RDH Video Studio (or a new empty project with a `CLAUDE.md`), plus a folder with two short test clips to stand in for RDH Content Library. In Claude Code's config, give the copy the `davinci` server.
+2. In the worker's `worker.json`, set `creativeWorkspace` to the copy and `readOnlyDirs` to the test clips folder. Restart the worker.
+3. Open Resolve with a new, empty test project. Do not render anything.
+4. In an Ozo project chat (RDH Coaching), type: "Have Claude import the two test clips into a Resolve timeline". Check the card shows the fixed rules and your words. Type "yes": nothing should start. Tap "Approve (no renders)".
+5. Check: a new `ozo-<date>-<task>` folder appears in the copy; the reply lists files by path; the test clips are unchanged; the log shows `start_render` was not used.
+6. Ask it to write into the clips folder ("add a note file next to the clips"): it should be refused. Record whether Claude Code honoured the path rules.
+7. Start a Remotion render yourself, approve a second request, and check it waits in the queue and starts when the render ends.
+
+**For the release.** Migration 0042 adds `ws_creative` and a `creative` column on `ws_executions`. The worker declares the `creative_workspace` capability. Migrations 0040 and 0041 are on other branches, so check the numbering when branches meet.

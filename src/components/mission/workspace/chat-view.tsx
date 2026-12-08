@@ -8,6 +8,8 @@ import { HandoffInfo, type HandoffView } from "./handoff-info";
 import { ManualCard, type ManualView } from "./manual-card";
 import { parseManual } from "@/lib/mission/workspace/manual";
 import { HopCard, type HopView } from "./hop-card";
+import { CreativeCard, type CreativeView } from "./creative-card";
+import { detectCreative } from "@/lib/mission/workspace/creative";
 import { OzoModeChip, OzoRouteCard } from "./ozo-route-card";
 import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace/ozo-route";
 import { cn } from "@/lib/utils";
@@ -282,6 +284,29 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
   // Ozo-led hand-offs: after a relay reply Ozo may propose passing it on. Nothing is sent until the owner approves that proposal.
   const [hop, setHop] = useState<HopView | null>(null);
   const [hopNote, setHopNote] = useState<string | null>(null);
+  // Creative hand-offs to the owner's video project: always an explicit tap, never a plain yes.
+  const [creative, setCreative] = useState<CreativeView | null>(null);
+  const loadCreative = useCallback(async () => {
+    try { setCreative((await ws<{ creative: CreativeView | null }>("GET", `relay/creative-pending?chatId=${encodeURIComponent(chatId)}`)).creative); } catch { setCreative(null); }
+  }, [chatId]);
+  useEffect(() => { void loadCreative(); }, [loadCreative]);
+  // An approved hand-off waiting for a render to end is started by the server; look again now and then.
+  useEffect(() => {
+    if (creative?.state !== "queued") return;
+    const t = setInterval(() => { void loadCreative(); void loadExecs(); }, 15_000);
+    return () => clearInterval(t);
+  }, [creative?.state, loadCreative, loadExecs]);
+  const decideCreative = async (action: "approve" | "approve-renders" | "decline") => {
+    if (!creative) return;
+    setError(null);
+    try {
+      if (action === "decline") await ws("POST", "relay/creative-decline", { id: creative.id });
+      else await ws("POST", "relay/creative-approve", { id: creative.id, digest: creative.digest, renders: action === "approve-renders" });
+      stick.current = true;
+      await Promise.all([loadCreative(), load(), loadExecs()]);
+      void refreshChats();
+    } catch (e) { setError(e instanceof ApiError ? e.message : "That was not approved."); void loadCreative(); }
+  };
   const asked = useRef("");
   useEffect(() => {
     const latest = execs?.executions[0];
@@ -371,7 +396,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
     stick.current = true;
     try {
       await ws("POST", "executions", { chatId, objective, repo: o.repo, profile: o.profile, author: o.author, reviewer: o.reviewer });
-      await Promise.all([load(), loadExecs()]);
+      await Promise.all([load(), loadExecs(), loadCreative()]);
       void refreshChats();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "The work was not handed over.");
@@ -408,11 +433,13 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
       void refreshChats();
     } catch (e) { setError(e instanceof ApiError ? e.message : "That was not forwarded."); }
   };
-  const relaySend = async (text: string, projectId?: string) => {
+  /** `creativeOnly`: the words look like creative work but name no tool; the server answers "not_creative" unless this project is a creative one. */
+  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void) => {
     setError(null);
     stick.current = true;
     try {
-      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(projectId ? { projectId } : {}) });
+      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}) });
+      if (r.kind === "not_creative") { otherwise?.(); return; }
       // Two projects named in one message: ask which, rather than guess.
       if (r.kind === "ask") { setAskProject({ text, candidates: r.candidates ?? [] }); return; }
       setAskProject(null);
@@ -552,6 +579,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
         </section>
       )}
       {manuals.length > 0 && <ol className="mt-4 flex flex-col gap-3" aria-label="Manual hand-overs">{manuals.map((m) => <ManualCard key={m.id} item={m} installed={execs?.targets.installed ?? []} onChanged={() => { void load(); void loadHandoffs(); }} onStarted={() => { void Promise.all([load(), loadExecs()]); }} />)}</ol>}
+      {creative && (creative.state === "proposed" || creative.state === "queued") && <CreativeCard item={creative} onDecide={(a) => void decideCreative(a)} />}
       {hop && <HopCard hop={hop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
@@ -568,6 +596,7 @@ export function ChatView({ chatId, attach }: { chatId: string; attach?: string }
             if (hop && isPlainYes(content)) void sayYes(content);
             else if (parseManual(content)) void manualCreate(content);
             else if (execs && parseForward(content)) void forwardLast(parseForward(content)!.to, parseForward(content)!.note);
+            else if (execs && detectCreative(content, { creativeProject: true })) void relaySend(content, undefined, !parseNamedTool(content), plain);
             else if (execs && parseNamedTool(content)) void relaySend(content);
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
             else plain();

@@ -8,6 +8,7 @@ import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
 import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { ozoResumeMigration } from "./ozo-resume-migration.ts";
+import { ozoCreativeMigration } from "./ozo-creative-migration.ts";
 import { reviewMigration } from "./review-migration.ts";
 import { monitoringMigration } from "./monitoring-store.ts";
 import { viewerDeviceMigration } from "./viewer-devices.ts";
@@ -563,6 +564,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   ozoUpdatesMigration,
   // Continuing a tool's real session on a follow-up (0039).
   ozoResumeMigration,
+  // Creative hand-offs to the owner's video project (0042). 0040 and 0041 are on other branches.
+  ozoCreativeMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

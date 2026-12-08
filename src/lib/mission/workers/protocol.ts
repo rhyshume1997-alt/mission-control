@@ -107,7 +107,7 @@ export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), mo
  * Protocol features a worker supports. Mission Control hands jobs only to workers that declare `start_check`: they ask
  * `jobs/start` immediately before launching a tool and again as soon as it runs. Older workers get no jobs until upgraded.
  */
-export const workerCapabilities = ["start_check", "resume_sessions"] as const;
+export const workerCapabilities = ["start_check", "resume_sessions", "creative_workspace"] as const;
 export type WorkerCapability = (typeof workerCapabilities)[number];
 export const claimRequest = z.strictObject({
   resources: resourcesSchema,
@@ -135,6 +135,11 @@ export const jobSchema = z.strictObject({
     /** An owner-approved repository id from the worker's own configuration, never a path. */
     repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable(),
     baseBranch: z.string().regex(/^[A-Za-z0-9._/-]{1,80}$/).refine((b) => !b.includes("..") && !b.startsWith("/") && !b.startsWith("-"), "invalid branch").nullable(),
+    /**
+     * Creative work in the owner's own video project. It names no path: the worker uses the one folder its own configuration
+     * calls the creative workspace, or refuses. `renders` is whether the owner allowed Claude Code to start a render.
+     */
+    creative: z.strictObject({ renders: z.boolean() }).optional(),
   }),
   limits: z.strictObject({ timeoutMs: z.number().int().min(5_000).max(3_600_000), maxOutputChars: z.number().int().min(100).max(workerLimits.outputChars), maxLogBytes: z.number().int().min(1024).max(16 * 1024 * 1024) }),
   ownerInitiated: z.boolean(),
@@ -153,6 +158,7 @@ export const jobSchema = z.strictObject({
   sessionKey: sessionKeySchema.optional(),
   resumeSessionId: z.string().max(64).optional(),
 }).superRefine((job, ctx) => {
+  if (job.workspace.creative && (job.executor !== "claude_code" || job.profile !== "develop" || job.workspace.repo !== null || !job.ownerInitiated || job.sessionKey || job.resumeSessionId)) ctx.addIssue({ code: "custom", path: ["workspace", "creative"], message: "creative work is Claude Code, develop access, owner-started, no repository and no session" });
   if (job.resumeSessionId !== undefined && !validSessionId(job.executor, job.resumeSessionId)) ctx.addIssue({ code: "custom", path: ["resumeSessionId"], message: "invalid session id for this tool" });
   if (job.resumeSessionId !== undefined && !job.sessionKey) ctx.addIssue({ code: "custom", path: ["sessionKey"], message: "a resumed session needs its folder key" });
   if ((job.sessionKey || job.resumeSessionId) && (job.workspace.repo !== null || job.profile === "develop")) ctx.addIssue({ code: "custom", path: ["sessionKey"], message: "only read-only and research jobs with no repository continue a session" });

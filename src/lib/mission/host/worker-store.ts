@@ -297,6 +297,11 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         queue.fail(taken.taskId, taken.attempt, "the queue offered a job this worker did not ask for", true, true);
         return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       }
+      // Creative work names the worker's own creative workspace, so only a worker that knows about it may be given it.
+      if (taken.workspace.creative && !body.capabilities?.includes("creative_workspace")) {
+        queue.fail(taken.taskId, taken.attempt, "this worker needs updating before it can run creative work", true, true);
+        return { job: null, retryAfterMs: workerLimits.heartbeatMs };
+      }
       const now = clock();
       const leaseId = `ls-${randomBytes(10).toString("hex")}`;
       const leaseToken = newToken();

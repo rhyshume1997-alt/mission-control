@@ -8,6 +8,7 @@ import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as exe
 import { createPlans, PlanNotFound } from "./workspace-plans.ts";
 import { planTools } from "../workspace/plan.ts";
 import { createRelay } from "./workspace-relay.ts";
+import { createCreative } from "./workspace-creative.ts";
 import { createOzoRouting } from "./workspace-ozo.ts";
 import type { OzoLocal } from "./ozo-local.ts";
 import { createProjects } from "./workspace-projects.ts";
@@ -89,7 +90,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
 }
 
 export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal; /** Creative hand-offs to the owner's video project: which projects count as creative, and the render check. */ creative?: { projects: string[]; renderBusy: () => Promise<string | null> | string | null } };
 
 /**
  * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
@@ -145,6 +146,12 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const projectsMod = createProjects(db, store, clock);
   const manual = createManual(db, store, clock);
   const relay = executions ? createRelay(db, executions, plans, clock, projectsMod) : null;
+  // Creative hand-offs (work in the owner's video project): detected by keyword rules, started only after the owner's approval tap.
+  const creative = executions ? createCreative(db, executions, clock, {
+    projectName: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } },
+    creativeProjects: options.creative?.projects ?? [],
+    renderBusy: options.creative?.renderBusy ?? (() => null),
+  }) : null;
   const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
@@ -397,6 +404,10 @@ ${esc(body)}
       return { tasks, runs, reviews };
     },
     activity(): { replyId: string; owner: string }[] { return [...live.entries()].map(([replyId, l]) => ({ replyId, owner: l.owner })); },
+    /** A creative job is running (the local model's gate reads this), or null. */
+    creativeActive: (): string | null => creative?.active() ?? null,
+    /** Start queued creative hand-offs when no render is seen. Called on a timer by the host. */
+    creativeDrain: (): Promise<number> => creative?.drain() ?? Promise.resolve(0),
     close() { for (const l of live.values()) l.abort.abort(); missions.close(); executions?.close(); plans?.close(); },
     /** Test hook: move executions on now instead of on the timer. */
     syncExecutions() { if (plans) plans.sync(); else executions?.sync(); },
@@ -528,13 +539,20 @@ ${esc(body)}
           const tool = z.enum(relayTools);
           const profile = z.enum(["read_only", "research", "develop"]);
           if (rid === "send" && method === "POST") {
-            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional() }).parse(await body());
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional(), creativeOnly: z.boolean().default(false) }).parse(await body());
             // Which project is meant: the open one first; a project the owner names in the message replaces it (a plain name match, no model);
             // two named at once means ask. A project the owner picked after being asked is used as it is.
             const open = store.chat(owner, input.chatId);
             const picked = input.projectId ? { kind: "named" as const, projectId: input.projectId, name: store.project(owner, input.projectId).name } : projectsMod.resolve(owner, open.projectId, input.text);
             if (picked.kind === "ask") return ctx.json({ kind: "ask", candidates: picked.candidates });
             const target = picked.kind === "named" && picked.projectId !== open.projectId ? projectsMod.ozoChat(owner, picked.projectId).id : input.chatId;
+            // Creative work in the owner's video project never starts from a message: it becomes a proposal the owner must approve with a tap.
+            if (creative && user.role === "operator" && !user.preview && creative.detect(owner, target, input.text)) {
+              const proposal = await creative.propose(user, target, input.text);
+              return ctx.json({ kind: "creative", creative: proposal, chatId: target, moved: target !== input.chatId, project: picked.kind === "named" ? picked.name : null }, 201);
+            }
+            // The page sent words that only look creative (no tool named): this project is not a creative one, so nothing is handed over.
+            if (input.creativeOnly) return ctx.json({ kind: "not_creative" });
             const result = relay.send(user, target, input);
             return ctx.json({ ...result, chatId: target, moved: target !== input.chatId, project: picked.kind === "named" ? picked.name : null }, 201);
           }
@@ -550,6 +568,17 @@ ${esc(body)}
             const e = executions!.detail(owner, id.parse(ctx.url.searchParams.get("executionId"))).execution;
             if (!(relayTools as readonly string[]).includes(e.author)) return ctx.json({ error: "not_found" }, 404);
             return ctx.json(await ozoRouting.progress(user, { tool: e.author as (typeof relayTools)[number], project: store.chat(owner, e.chatId).projectId ? store.project(owner, store.chat(owner, e.chatId).projectId!).name : null, state: e.state === "running" ? "running" : e.state === "delivered" ? "finished" : "not_finished" }));
+          }
+          // Creative hand-offs: the owner's explicit approval tap. A plain "yes" never approves one.
+          if (creative && rid === "creative-pending" && method === "GET") return ctx.json({ creative: await creative.pending(user, id.parse(ctx.url.searchParams.get("chatId"))) });
+          if (creative && rid === "creative-approve" && method === "POST") {
+            const input = z.strictObject({ id, digest: z.string().regex(/^[a-f0-9]{16}$/), renders: z.boolean().default(false) }).parse(await body());
+            const r = await creative.approve(user, input.id, { digest: input.digest, renders: input.renders });
+            return ctx.json(r, r.state === "started" ? 201 : 202);
+          }
+          if (creative && rid === "creative-decline" && method === "POST") {
+            const input = z.strictObject({ id }).parse(await body());
+            return ctx.json({ creative: creative.decline(user, input.id) });
           }
           if (rid === "follow-up" && method === "POST") {
             const input = z.strictObject({ executionId: id, message: z.string().trim().min(3).max(2000), preview: z.boolean().default(false) }).parse(await body());

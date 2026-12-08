@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, parse, resolve, sep } from "node:path";
 import { z } from "zod";
 import { workerIdSchema, workerModes } from "../../src/lib/mission/workers/protocol.ts";
 
@@ -22,6 +22,19 @@ export const configSchema = z.strictObject({
   dataDir: z.string().min(3).max(260).nullable(),
   /** Owner-approved repositories by id. Jobs name an id, never a path. */
   repos: z.record(z.string().regex(/^[a-z][a-z0-9-]{1,31}$/), z.strictObject({ path: z.string().min(3).max(260), projects: z.array(z.string().regex(/^[a-z][a-z0-9-]{1,31}$/)).max(20) })).default({}),
+  /**
+   * The one folder creative hand-offs from Ozo may work in: the owner's own video project, which already has its CLAUDE.md and
+   * its video tools configured for Claude Code. A job never names a path; it only says it is creative work, and the worker uses
+   * this folder or refuses. Absent means this worker refuses creative work. `readOnlyDirs` are the media folders Claude Code
+   * may read and never edit. `mcpServer` is the name of the video tools server in Claude Code's own configuration.
+   */
+  creativeWorkspace: z.strictObject({
+    path: z.string().min(3).max(260),
+    readOnlyDirs: z.array(z.string().min(3).max(260)).max(8).default([]),
+    mcpServer: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).default("davinci"),
+    /** Further Claude Code tools for creative jobs (for example a Remotion command). Bash tools are given only when the owner allows renders for that job. */
+    allowedTools: z.array(z.string().regex(/^[A-Za-z]+(\([^()\r\n]{1,80}\))?$/)).max(20).default([]),
+  }).optional(),
   executors: z.strictObject({
     ollama: z.strictObject({ enabled: z.boolean(), endpoint: z.string().url().default("http://127.0.0.1:11434"), models: modelList }).optional(),
     opencode: command.extend({ enabled: z.boolean(), models: modelList, allowEdits: z.boolean().default(false) }).optional(),
@@ -70,6 +83,8 @@ export function loadConfig(dir = defaultConfigDir()): WorkerConfig {
   const config = configSchema.parse(JSON.parse(readFileSync(file, "utf8")));
   const urlProblem = checkServerUrl(config.server);
   if (urlProblem) throw new Error(urlProblem);
+  const creativeProblem = checkCreativeConfig(config.creativeWorkspace, config.dataDir ?? dir);
+  if (creativeProblem) throw new Error(creativeProblem);
   if (config.executors.ollama && !checkLoopbackEndpoint(config.executors.ollama.endpoint)) throw new Error("the Ollama endpoint must be on this machine (127.0.0.1)");
   return config;
 }
@@ -108,4 +123,29 @@ export function resolveInside(root: string, ...parts: string[]): string {
   const full = resolve(base, ...parts);
   if (full !== base && !full.startsWith(base.endsWith(sep) ? base : base + sep)) throw new Error("path escapes the worker folder");
   return full;
+}
+
+const same = (a: string, b: string) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+/** Is `child` the same as, or inside, `parent`? Plain path arithmetic after resolving both; no filesystem access. */
+export function isInsideOrSame(parent: string, child: string): boolean {
+  const p = resolve(parent);
+  const c = resolve(child);
+  if (same(p, c)) return true;
+  const base = p.endsWith(sep) ? p : p + sep;
+  return process.platform === "win32" ? c.toLowerCase().startsWith(base.toLowerCase()) : c.startsWith(base);
+}
+
+/**
+ * A problem with the creative workspace setting, or null. The folder must be an absolute path that is not a drive or file
+ * system root, must not hold or sit inside the worker's own data folder, and must not overlap a read-only media folder (the
+ * project is where Claude Code writes, the media library is where it only reads).
+ */
+export function checkCreativeConfig(c: WorkerConfig["creativeWorkspace"], dataDir: string): string | null {
+  if (!c) return null;
+  const folders = [c.path, ...c.readOnlyDirs];
+  if (folders.some((f) => !isAbsolute(f))) return "the creative workspace and its read-only folders must be absolute paths";
+  if (folders.some((f) => same(parse(resolve(f)).root, resolve(f)))) return "the creative workspace and its read-only folders must not be a drive or root folder";
+  if (isInsideOrSame(c.path, dataDir) || isInsideOrSame(dataDir, c.path)) return "the creative workspace must not overlap the worker's own data folder";
+  for (const ro of c.readOnlyDirs) if (isInsideOrSame(ro, c.path) || isInsideOrSame(c.path, ro)) return "the creative workspace must not overlap a read-only media folder";
+  return null;
 }
