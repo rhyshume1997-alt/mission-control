@@ -230,3 +230,17 @@ Still open from before: stop test on a running mission; persistence after a rest
   - real session resumption (`claude/ozo-resume`);
   - Qwen 3.5 4B wired into Ozo with modes (`claude/ozo-qwen`);
   - a browser check of the integrated UI.
+
+## 8 Dec 2026, 02:00: real session resumption
+
+- `claude/ozo-resume` e889be8 (514cc11, c11f16a, e889be8), pushed, on top of `claude/ozo-integrated`.
+- A follow-up to the same tool in the same project continues that tool's real session, using each CLI's own resume flag:
+  - Claude Code `--resume`;
+  - Codex `exec resume`;
+  - agy `--conversation`;
+  - Grok `--resume`.
+- The session id is looked up only on the server, from a normally finished job under 7 days old with the same or narrower access. The client can never supply one. Each tool gets a stable working folder per project.
+- If resuming fails, the job retries once as a new session with a summary, and the chat says which happened, based on the worker's own report.
+- Migration 0039.
+- test:mission: 900 of 904 pass. The 4 failures are the known Windows ones; WAL snapshots fails the same way on the 734b745 base.
+- Real CLI resume behaviour: NOT RUN (fake executables only). It's in the live demo list.
