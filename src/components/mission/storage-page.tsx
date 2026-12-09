@@ -23,9 +23,11 @@ export function StoragePage() {
     <div>
       <PageIntro
         kicker="Storage"
-        title="Capacity you recorded"
-        lede="Disk figures are specifications or manual notes. Nothing is scanning a drive, and no backup job runs from here."
+        title="Backups and maintenance"
+        lede="The maintenance report and Mission Control's own backups come first (operator only). Below them are the disk sizes and backups you recorded by hand; nothing scans a drive."
       />
+      <ResilienceCentre />
+      <h2 className="mb-3 mt-8 text-lg font-medium">What you recorded</h2>
       <TruthBanner mode={mode} />
       <div className="grid gap-3 lg:grid-cols-2">
         {devices.map((device) => (
@@ -107,7 +109,6 @@ export function StoragePage() {
           </ul>
         </Panel>
       </div>
-      <ResilienceCentre />
     </div>
   );
 }

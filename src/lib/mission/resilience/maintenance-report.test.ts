@@ -31,7 +31,7 @@ test("the verdict is the worst section, and the summary names the sections that 
     rotation: [{ kind: "operator_password", label: "Operator password", status: "overdue", lastRotatedAt: T0, daysSince: 200 }],
   }));
   assert.equal(r.verdict, "action");
-  assert.equal(r.summary, "Needs action: backups, passwords and keys.");
+  assert.equal(r.summary, "See backups, passwords and keys.");
   assert.deepEqual(r.sections.find((s) => s.id === "backups")!.lines, ["No backup has been taken."]);
   assert.match(r.sections.find((s) => s.id === "rotation")!.lines[0]!, /overdue \(200 days/);
 });
@@ -60,7 +60,7 @@ test("an unreadable disk is worth a look, not fine", () => {
 test("Markdown carries the verdict, every section and a UTC time", () => {
   const md = reportMarkdown(maintenanceReport(clean({ dependencies: { total: 2, findings: [{ name: "left-pad", spec: "^1.0.0", issue: "Not pinned." }] } })));
   assert.match(md, /^# Mission Control maintenance report\n\nGenerated 2026-12-10 03:00 UTC\./);
-  assert.match(md, /\*\*Worth a look\.\*\* Worth a look: dependencies\./);
+  assert.match(md, /\*\*Worth a look\.\*\* See dependencies\./);
   assert.match(md, /## Dependencies: Worth a look\n\n- left-pad \(\^1\.0\.0\): Not pinned\./);
   assert.equal((md.match(/^## /gm) ?? []).length, 6);
 });

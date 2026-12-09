@@ -70,7 +70,7 @@ export function healthConditions(f: HealthFacts): HealthCondition[] {
         out.push({
           subject: subjectOf("lenovo-disk", disk.mount === "/" ? "root" : disk.mount),
           severity: used >= DISK_CRITICAL ? "critical" : "warning",
-          title: `The Lenovo's disk ${disk.mount} is ${Math.round(used * 100)}% full`,
+          title: `${disk.mount === "/" ? "The Lenovo's main disk" : `The Lenovo's disk at ${disk.mount}`} is ${Math.round(used * 100)}% full`,
           message: `${gb(disk.totalBytes - disk.usedBytes)} left of ${gb(disk.totalBytes)}. Services on the Lenovo can stop when it fills.`,
         });
       }

@@ -115,7 +115,7 @@ approval.
 | AdGuard Home, tested on one device first | Planned | Prepare only. The internet must keep working if the Lenovo is down. |
 | Tailscale exit node | Planned | Prepare only. |
 | NAS preparation | Planned | |
-| Health indicators for every service | Planned | |
+| Health indicators for every service | Implemented | Kiosk Services: Uptime Kuma first, then the Lenovo's running containers (worst container per service); "Not running" when none. Branch `claude/reliability`. See [RELIABILITY.md](RELIABILITY.md). |
 
 ## 8. Digital Growth Studio
 
@@ -143,10 +143,10 @@ without the owner pressing to talk.
 | Local encrypted backup | Tested | |
 | Restore into a separate folder | Tested (desktop) | Not yet run on the Lenovo. |
 | Encrypted off-box backups | Blocked (passphrase) | Needs the owner's passphrase and a destination. |
-| Health monitoring, log rotation, disk limits | Planned | |
-| Dependency and provider checks; maintenance report | Planned | |
+| Health monitoring, log rotation, disk limits | Implemented | Health watch every minute: Mission Control's disk and storage budget, the Lenovo's disks (90% and 97%), a silent Lenovo, unhealthy or restarting containers. Container logs were already capped at 10 MB x 3 in every Compose file. Branch `claude/reliability`. |
+| Dependency and provider checks; maintenance report | Implemented (partly) | Maintenance report on the Backups page, saved as Markdown. Dependencies: pinning checked here, vulnerabilities in CI. Providers are still checked by hand (Connections, Test connections). |
 | Update and rollback procedure | Implemented (docs) | The deploy script pins the expected commit. |
-| Notifications without flooding | Planned | |
+| Notifications without flooding | Implemented | Health notices: one row per problem, posted on start, when worse and daily; resolved after 15 clear minutes; at most six an hour; a returning problem is shown again. Sys already had its own hourly cap. |
 | Portability (move to new hardware) | Planned | |
 
 ## Earlier foundation (done)

@@ -30,7 +30,8 @@ test("the Lenovo's disks: warning from 90%, critical from 97%, one subject per m
     { mount: "/odd", usedBytes: null, totalBytes: 100 * GB },
   ] }) }));
   assert.deepEqual(c.map((x) => [x.subject, x.severity]), [["health.lenovo-disk.root", "warning"], ["health.lenovo-disk.mnt_media", "critical"]]);
-  assert.match(c[0]!.title, /91% full/);
+  assert.equal(c[0]!.title, "The Lenovo's main disk is 91% full");
+  assert.equal(c[1]!.title, "The Lenovo's disk at /mnt/media is 98% full");
 });
 
 test("a silent Lenovo is a problem only after 15 minutes, and only if it ever reported", () => {

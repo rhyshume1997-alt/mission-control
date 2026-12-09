@@ -55,7 +55,8 @@ export function createResilience(db: DatabaseSync, config: HostConfig, options: 
         return json({
           now, moduleEnabled: ctx.moduleEnabled(), storage, backups,
           plan, config: configFindings, dependencies: deps,
-          report: maintenanceReport({ now, storage, backups: { count: backups.length, findings: plan.findings }, config: configFindings, dependencies: deps, rotation, health }),
+          // The database's size includes its write-ahead log, where recent writes sit until a checkpoint.
+          report: maintenanceReport({ now, storage: { ...storage, dbBytes: storage.dbBytes + (statSync(join(config.dataDir, "mission.sqlite-wal"), { throwIfNoEntry: false })?.size ?? 0) }, backups: { count: backups.length, findings: plan.findings }, config: configFindings, dependencies: deps, rotation, health }),
           incidents: store.incidents(), securityEvents: store.securityEvents(),
           rotation: { procedures, status: rotation }, wake: { gateOpen: store.wakeGate() },
           network: "Nothing here changes a firewall, router, Tailscale, operating system or storage setting.",

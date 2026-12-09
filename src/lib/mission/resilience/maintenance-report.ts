@@ -40,7 +40,7 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
     status: diskStatus,
     lines: [
       s.freeBytes !== null && s.totalBytes ? `${gib(s.freeBytes)} free of ${gib(s.totalBytes)} on the data disk (${Math.round((s.freeBytes / s.totalBytes) * 100)}%).` : "Free space on the data disk could not be read.",
-      `The database is ${mib(s.dbBytes)}.`,
+      `The database takes ${mib(s.dbBytes)}, including its write-ahead log.`,
     ],
   });
 
@@ -99,7 +99,7 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
 
   const verdict = worst(sections.map((x) => x.status));
   const flagged = sections.filter((x) => x.status !== "ok").map((x) => x.title.toLowerCase());
-  const summary = verdict === "ok" ? "Nothing needs doing." : `${verdict === "action" ? "Needs action" : "Worth a look"}: ${flagged.join(", ")}.`;
+  const summary = verdict === "ok" ? "Nothing needs doing." : `See ${flagged.join(", ")}.`;
   return { generatedAt: input.now, verdict, summary, sections };
 }
 
