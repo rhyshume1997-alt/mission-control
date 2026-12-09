@@ -75,7 +75,7 @@ export function OzoBriefing({ heading = "Morning briefing" }: { heading?: string
         {canChange && (
           <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
             <label className="flex items-center gap-1">Time <input type="time" required value={time} onChange={(e) => setTime(e.target.value)} className="rounded-lg border border-border bg-surface-2 px-2 py-1" /></label>
-            <label className="flex items-center gap-1"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> On</label>
+            <label className="flex items-center gap-1 pointer-coarse:min-w-11"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> On</label>
             <Button type="submit" variant="secondary">Save time</Button>
             {note && <span role="status">{note}</span>}
           </form>

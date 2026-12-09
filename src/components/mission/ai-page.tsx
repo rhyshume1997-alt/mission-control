@@ -20,7 +20,7 @@ export function AiPage() {
       <PageIntro
         kicker="Local AI"
         title="Models on the workstation"
-        lede="The RTX 5080 is the planned inference device. This dashboard does not call it. When the desktop is off, the panel is meant to keep running on the Lenovo — that host is not provisioned, so this session cannot reach a GPU."
+        lede="Local models run on the RTX 5080 in the desktop, through Ollama. Mission Control reads that runtime only after you open the local AI gates, and it cannot reach the GPU while the desktop is off."
       />
       <TruthBanner mode={mode} />
       <LocalAiIntelligence />

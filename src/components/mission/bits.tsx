@@ -40,8 +40,8 @@ export function TruthBanner({ mode }: { mode: "demo" | "actual" }) {
       {mode === "demo" ? (
         <>
           <span className="font-medium text-fg">Demonstration profile. </span>
-          No collector is connected. Figures marked simulated are illustrations, not readings from
-          your machines. The Lenovo server stays not provisioned even in this view.
+          Figures marked simulated are illustrations, not readings from your machines. Switch to
+          Actual to see only real readings.
         </>
       ) : (
         <>

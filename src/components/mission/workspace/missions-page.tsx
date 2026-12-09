@@ -51,7 +51,7 @@ export function MissionsPage({ missionId }: { missionId?: string }) {
   };
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[20rem_1fr]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[20rem_1fr] [&>*]:min-w-0">
       <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-2xl font-medium tracking-tight">Missions</h1>
@@ -109,7 +109,7 @@ function MissionDetail({ id, onChanged }: { id: string; onChanged: () => void })
       <header className="rounded-xl border border-border bg-surface p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-lg font-medium">{m.title}</h2>
+            <h2 className="text-lg font-medium break-words">{m.title}</h2>
             <p className={cn("text-sm", stateTone(m.state))}>{stateLabel[m.state]}{m.error ? `: ${m.error}` : ""}</p>
           </div>
           <div className="flex gap-2">
@@ -117,7 +117,7 @@ function MissionDetail({ id, onChanged }: { id: string; onChanged: () => void })
             {(m.state === "failed" || m.state === "cancelled") && <button type="button" onClick={() => void act("retry")} className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm hover:bg-surface-2"><RotateCcw className="size-4" />Retry</button>}
           </div>
         </div>
-        <p className="mt-2 text-sm text-muted">{m.objective}</p>
+        <p className="mt-2 text-sm break-words text-muted">{m.objective}</p>
         <p className="mt-2 text-xs text-subtle tabular-nums">Spent {m.spentMicro ? usd(m.spentMicro) : "$0.00"} of a {usd(m.budgetMicro)} mission budget · up to {m.maxRounds} drafting round{m.maxRounds === 1 ? "" : "s"} · deadline {new Date(m.deadlineAt).toLocaleTimeString()}</p>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
           {(["researcher", "writer", "reviewer"] as const).map((r) => (

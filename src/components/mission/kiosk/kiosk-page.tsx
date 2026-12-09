@@ -184,9 +184,9 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
           <span className="text-xl tabular-nums" aria-label="Time">{clock}</span>
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <div role="tablist" aria-label="Kiosk panels" className="flex flex-1 flex-wrap gap-2">
+          <div role="tablist" aria-label="Kiosk panels" className="grid flex-1 grid-cols-3 gap-2 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
             {settings.panels.map((id) => (
-              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panel === id ? panelIds(id).panel : undefined} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-24 flex-1 rounded-xl text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
+              <button key={id} id={panelIds(id).tab} type="button" role="tab" aria-selected={panel === id} aria-controls={panel === id ? panelIds(id).panel : undefined} tabIndex={panel === id ? 0 : -1} onKeyDown={(e) => onTabKey(e, id)} className={`h-12 min-w-0 truncate rounded-xl px-2 text-base ${panel === id ? "bg-accent-fill text-accent-fg" : "border border-border text-muted"}`} onClick={() => setRotation((r) => choose(r, id, Date.now(), settings))}>{PANEL_LABELS[id]}</button>
             ))}
           </div>
           <button type="button" className="inline-flex h-12 items-center gap-2 rounded-xl border border-border px-4 text-base" onClick={() => setShowSettings(true)}><Settings className="size-5" /> Settings</button>

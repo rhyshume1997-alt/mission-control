@@ -41,8 +41,9 @@ export function OnboardingPage() {
       <div className="mt-4 text-sm text-muted">
         {step === 0 ? (
           <p>
-            Phase 1 is a command centre you can use now: layout, records, and a labelled demonstration.
-            It does not talk to your workstation, the Lenovo, GitHub, Vercel, n8n, or any model.
+            Mission Control is your private command centre: chat with AI tools, run missions and agent jobs
+            you approve, watch your machines through collectors, and keep each business separate. Every live
+            connection starts off, and demonstration data is always labelled.
           </p>
         ) : null}
         {step === 1 ? (
@@ -97,11 +98,11 @@ export function OnboardingPage() {
         ) : null}
         {step === 4 ? (
           <ul className="grid gap-2">
-            <li>Secrets are not collected.</li>
-            <li>Wake-on-LAN, n8n runs, and deploys stay refused.</li>
+            <li>Keys you add on Connections stay on the server, in files only the service can read. They are never shown again.</li>
+            <li>Mission Control does not deploy, send messages or start n8n workflows, and it has no Wake on LAN sender.</li>
             <li>Every live capability starts off. Settings shows System readiness, the capability register and the commissioning steps for each one.</li>
-            <li>Monitoring defaults to read-only.</li>
-            <li>The dashboard is designed to keep running after the gaming PC is off, on the Lenovo. That install has not happened.</li>
+            <li>Machine monitoring is read only.</li>
+            <li>It is designed to run on the Lenovo, so it keeps going when the desktop is off.</li>
           </ul>
         ) : null}
       </div>

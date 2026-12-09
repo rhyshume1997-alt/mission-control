@@ -66,8 +66,8 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 |---|---|---|
 | One page frame: every title at the same position | Implemented | Branch `claude/layout-consistency` (`fc94ce0`), measured at 1920 and 1280 px. Not merged. |
 | `/projects` placeholder replaced by the Projects page | Implemented | Same branch. |
-| Every page at desktop, tablet and phone widths; sage green and cream | Planned | |
-| No placeholders anywhere | Planned | Audit after the layout branch is reviewed. |
+| Every page at desktop, tablet and phone widths; sage green and cream | Implemented | [INTERFACE-AUDIT.md](INTERFACE-AUDIT.md). Branch `claude/interface-responsive` (`cdd85e5`, in release candidates 2 and 3): 44 px touch targets on touch screens, narrow tablet sidebar, no page wider than the screen at 768, 375 or 1280 px. Second pass on `claude/interface-finish`: dark theme, kiosk tabs on the tablet, sidebar no longer jumps on load, chat, mission and artefact pages checked with fixture records. Emulated in Chromium; real tablet and iPhone not checked. |
+| No placeholders anywhere | Implemented | Branch `claude/interface-finish`: the "Phase 1" wording, the always-refused Automations and Wake on LAN buttons, the disabled secret field on Integrations and the old phase list on Help are replaced with the current facts and links to where each thing lives. Office artwork marked provisional stays (artwork work). |
 
 ## 4. Living office
 

@@ -47,13 +47,13 @@ Screenshots are in [evidence/interface-audit-2026-12-07/](evidence/interface-aud
 | 9 | Tablet and phone, Office | Roster chips 34 px, Full screen 36 px; on the phone "Full screen" wrapped onto two lines. | `phone-office`, `tablet-office` | Touch-screen minimum; the button no longer wraps. Furniture and characters are excluded from the minimum so the drawing keeps its scale. | Fixed |
 | 10 | Every size | Sliders and checkboxes in the browser's blue, not the theme. | `tablet-settings` | Native controls use the theme accent (forest; sage in the dark theme). | Fixed |
 | 11 | Backups | The page called the CPU alert "a placeholder preference" for storage. | `before-metrics.json` | Reworded: there is no disk alert threshold; disk alerts need a disk reading first; the Settings alert is for CPU only. | Fixed |
-| 12 | Automations | The page stands in for an n8n link that does not exist: "will come from n8n later", "This build hard-codes the integration as offline, so the button cannot succeed", and a "Run sample workflow" button that is always refused. | page text | Needs a decision: hide the page until n8n is connected, or build the link. Not changed here. | Open |
-| 13 | Activity, Setup, Help, Integrations | "Phase 1" framing left from the first build: "the truthful state of phase 1", "Phase 1 is a command centre you can use now", "Phase 1 — now", "Authorisation is not available until a later phase". The page description in the HTML head also says "Phase 1". | page text | Needs wording against the current release; not changed here because it describes scope. | Open |
+| 12 | Automations | The page stands in for an n8n link that does not exist: "will come from n8n later", "This build hard-codes the integration as offline, so the button cannot succeed", and a "Run sample workflow" button that is always refused. | page text | Second pass: the checkbox and button are gone. The page says n8n is read, never run, and links to Businesses, where n8n is connected read only. | Fixed |
+| 13 | Activity, Setup, Help, Integrations | "Phase 1" framing left from the first build: "the truthful state of phase 1", "Phase 1 is a command centre you can use now", "Phase 1 — now", "Authorisation is not available until a later phase". The page description in the HTML head also says "Phase 1". | page text | Second pass: reworded against the current release (see below). | Fixed |
 | 14 | Office | Furniture is marked "provisional artwork"; most characters have no walk frames. | page text | Artwork work, tracked in CHARACTER-ASSET-GAPS.md. | Open (artwork) |
 | 15 | Office, every size | Idle characters gather in the lounge and their name tags overlap. | `after-tablet-office` | Simulation placement, not layout; belongs to the living-office branch. | Open |
 | 16 | Phone, every page | The floating "Finish setup" button sits over the bottom of the content until you scroll; the page has room to scroll clear of it. Disappears once setup is finished. | `phone-*` | None. | Noted |
 | 17 | Tablet | With the narrow sidebar the chat list is not shown in it; chats are reached through Search, or by opening the sidebar (remembered). | `after-tablet-home` | Trade-off of fix 1. | Noted |
-| 18 | Tablet | The server draws the full sidebar and the browser narrows it once the page starts, so on each full page load the sidebar visibly shrinks. This already happened for anyone who had collapsed it; fix 1 makes it the tablet default. | reviewer | Could be avoided with a CSS default for the "no choice yet" state; left for a follow-up. | Open |
+| 18 | Tablet | The server draws the full sidebar and the browser narrows it once the page starts, so on each full page load the sidebar visibly shrinks. This already happened for anyone who had collapsed it; fix 1 makes it the tablet default. | reviewer | Second pass: the boot script that sets the theme before paint also sets the sidebar width from the same rule, and CSS holds it until the shell reads the stored choice. | Fixed |
 
 ### The touch-screen minimum
 
@@ -70,13 +70,37 @@ sees is fix 10, the theme colour on sliders and checkboxes. The rule uses
 No page is wider than the screen. Three things scroll sideways inside their own strip, by design: the office room on
 the phone (drawn at 760 px so it stays readable), the business tabs on Businesses, and the office roster chips.
 
+## Second pass, 9 December 2026
+
+Branch `claude/interface-finish`, on top of `claude/ozo-integrated` (`ca7cdf0`). Same method and sizes, run in both
+themes, plus the record pages with labelled fixture records. Screenshots and results:
+[evidence/interface-finish-2026-12-09/](evidence/interface-finish-2026-12-09/).
+
+| # | Where | Issue | Fix | Status |
+|---|---|---|---|---|
+| 19 | Kiosk, tablet | The six panel tabs wrapped as five and one, with "Hardware" alone on a stretched second row. | Three columns under 1024 px, one row above. | Fixed |
+| 20 | Missions, Artefacts and Execution, tablet and phone | A long unbroken title or link in the list made the whole page wider than the screen (731 px on a 375 px phone). | The list column can shrink; titles are cut short in the list and wrap in full on the detail. | Fixed |
+| 21 | Chat replies, phone | A table in a reply was squeezed to one letter per line. | Table cells keep at least 5rem; the table scrolls sideways in its own strip. | Fixed |
+| 22 | Ozo briefing, tablet and phone | The "On" checkbox label was 39 px wide. | At least 44 px wide on touch screens. | Fixed |
+| 23 | Integrations | The static "Phase N" list, a disabled secret field and a disabled "Authorise live connection" button. | Links to where each kind of connection is set up (Connections, Businesses, Devices, Network, Security, Settings) and a read-only list from the live capability register (operator only). | Fixed |
+| 24 | Activity, Setup, Help, Overview, Devices, Local AI, Tablet, the demonstration banner and the page description | Text written before the Lenovo was installed: "Ubuntu is not installed", "Lenovo is not provisioned", "No management API is exposed", "API keys are still refused", a seven-phase roadmap. | Reworded to the current facts. The Tablet alerts now say which machine has no collector reporting instead of a fixed sentence. Help points to `docs/ROADMAP.md` and the install guides instead of copying them. | Fixed |
+| 25 | Network, Agents | An always-refused "Wake workstation" button; six static "Phase N" agent cards, one saying Claude Code had no way in. | Removed; the text says there is no Wake on LAN sender and points to the Desktop worker panel. | Fixed |
+| 26 | Kiosk, phone | Six furniture hotspots under 44 px. | None: the kiosk is the tablet's screen, not a phone page. | Noted |
+| 27 | Chat, phone | The composer takes about half the screen, so little of a long reply shows at once. | None: a design choice, not a defect. | Noted |
+
+The default device records still describe the Lenovo as "Not provisioned". They are the owner's own editable
+records, stored in the profile, so this pass does not change them.
+
+Dark theme: no page wider than the screen and no new small controls at either touch size; contrast was checked by eye
+on the screenshots only.
+
 ## Not covered
 
 - **Real devices**: NOT RUN. Sizes and touch were emulated in Chromium. Check on the Galaxy Tab A9 and the iPhone,
   including Safari (`:has()` needs iOS 15.4 or later; older Safari keeps the smaller checkbox labels).
-- **Pages that need a record**: `/c/…`, `/missions/…`, `/executions/…`, `/artefacts/…` — NOT RUN. The local data had
-  no chats, missions or artefacts and no model was connected to create one. They use the same shell and controls.
-- **Dark theme**: not audited; this audit is the sage green and cream theme.
+- **Pages that need a record**: chat, mission and artefact pages checked in the second pass with fixture records.
+  `/executions/…` still NOT RUN: an execution needs a real agent task behind it.
+- **Dark theme**: measured in the second pass; contrast checked by eye only.
 - **Tablet in landscape** (about 1340 px wide): not measured separately; it gets the desktop layout with touch sizes.
 
 ## Tests
@@ -86,3 +110,13 @@ the phone (drawn at 760 px so it stays readable), the business tabs on Businesse
 | Typecheck | `node node_modules/typescript/bin/tsc --noEmit -p .` | Passed |
 | Mission suite | `npm run test:mission` | 514 of 518 passed. The 4 failures are the known Windows-only file-mode tests (`business-live-host`, `commissioning-host` twice, `host` backup restore); none touches a changed file. |
 | Build | `node scripts/with-app-env.mjs node node_modules/vite/bin/vite.js build` | Built |
+
+Second pass (9 December 2026, on `ca7cdf0` plus this branch):
+
+| Check | Command | Result |
+|---|---|---|
+| Typecheck | `node node_modules/typescript/bin/tsc --noEmit -p .` | Passed |
+| Build | `node scripts/with-app-env.mjs node node_modules/vite/bin/vite.js build` | Built |
+| Every page, both themes | `capture.mjs` over 32 pages at 768, 375 and 1280 px | No page wider than the screen (192 of 192). No control under 44 px at the touch sizes except the six kiosk hotspots on the phone. |
+| Mission suite | `npm run test:mission` | 974 of 984 passed. The 4 known Windows file-mode failures, plus `ozo-mtls` (5) and the creative end-to-end test (1), which fail the same way on the untouched base commit `ca7cdf0` in this environment. None touches a changed file. |
+

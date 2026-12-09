@@ -13,7 +13,7 @@ export function ArtefactsPage({ artefactId }: { artefactId?: string }) {
   const [list, setList] = useState<Meta[] | null>(null);
   useEffect(() => { void ws<{ artefacts: Meta[] }>("GET", "artefacts").then((r) => setList(r.artefacts)).catch(() => setList([])); }, [artefactId]);
   return (
-    <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[18rem_1fr] [&>*]:min-w-0">
       <div>
         <h1 className="text-2xl font-medium tracking-tight">Artefacts</h1>
         <p className="mb-4 text-sm text-muted">Documents from missions and chats. Use one in a new chat, or switch on Recall and refer to it.</p>

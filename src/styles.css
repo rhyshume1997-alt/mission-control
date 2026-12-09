@@ -282,7 +282,19 @@
 .ws-table { overflow-x: auto; }
 .ws-table table { border-collapse: collapse; font-size: 0.875rem; min-width: 100%; }
 .ws-table th, .ws-table td { border: 1px solid var(--mc-border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+/* Replies wrap anywhere, which would let a narrow screen crush a column to one letter; the table scrolls instead. */
+.ws-table th, .ws-table td { min-width: 5rem; }
 .ws-table th { background: var(--mc-surface-2); font-weight: 600; }
 .ws-caret { display: inline-block; width: 0.5rem; height: 1rem; margin-left: 0.15rem; vertical-align: text-bottom; background: var(--mc-accent); animation: ws-blink 1s steps(2, start) infinite; }
 @keyframes ws-blink { to { visibility: hidden; } }
 @media (prefers-reduced-motion: reduce) { .ws-caret { animation: none; } }
+
+/* Before the shell reads the stored sidebar choice, size the sidebar from the boot script's guess (see __root.tsx), so
+   a touch tablet does not paint the wide sidebar and then jump narrow. Unlayered, so it beats the w-60 utility. */
+aside[data-mc-sidebar]:not([data-ready]) {
+  transition: none;
+}
+html[data-sidebar="narrow"] aside[data-mc-sidebar]:not([data-ready]) {
+  width: 4rem;
+  overflow: hidden;
+}

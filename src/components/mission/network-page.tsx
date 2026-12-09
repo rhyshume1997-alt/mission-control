@@ -4,17 +4,14 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageIntro, Panel, SourceMark } from "@/components/mission/bits";
-import { PHASE1_INTEGRATION_LIVE, commandAllowed } from "@/lib/mission/model";
 import { useMission } from "@/lib/mission/store";
 
 export function NetworkPage() {
   const remoteNote = useMission((state) => state.remoteNote);
   const setRemoteNote = useMission((state) => state.setRemoteNote);
-  const adminUnlocked = useMission((state) => state.adminUnlocked);
   const pushAudit = useMission((state) => state.pushAudit);
   const [online, setOnline] = useState<boolean | null>(null);
   const [history, setHistory] = useState<{ at: string; online: boolean }[]>([]);
-  const [wol, setWol] = useState("No packet will be sent.");
   const [note, setNote] = useState(remoteNote);
 
   useEffect(() => {
@@ -78,30 +75,11 @@ export function NetworkPage() {
             ))}
           </ul>
         </Panel>
-        <Panel title="Wake-on-LAN" extra={<SourceMark origin="none" freshness="none" />}>
+        <Panel title="Wake on LAN" extra={<SourceMark origin="none" freshness="none" />}>
           <p className="text-sm text-muted">
-            Hardware support is unknown. The control stays refused even if you unlock admin
-            preferences.
+            Mission Control has no Wake on LAN sender, so it cannot wake a machine. Wake it by hand, or with
+            your router&apos;s own tool.
           </p>
-          <Button
-            className="mt-3"
-            variant="secondary"
-            onClick={() => {
-              const allowed = commandAllowed({
-                adminUnlocked,
-                integrationLive: PHASE1_INTEGRATION_LIVE,
-                explicitlyConfirmed: true,
-              });
-              const message = allowed
-                ? "Unexpectedly allowed."
-                : "Refused. No magic packet was sent.";
-              setWol(message);
-              pushAudit("Wake-on-LAN refused", message);
-            }}
-          >
-            Wake workstation
-          </Button>
-          <p className="mt-3 text-sm">{wol}</p>
         </Panel>
         <Panel
           title="Remote desktop reminder"

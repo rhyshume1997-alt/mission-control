@@ -44,7 +44,7 @@ export function ExecutionsPage({ executionId, task }: { executionId?: string; ta
     return () => window.clearInterval(t);
   }, []);
   return (
-    <div className="grid gap-6 lg:grid-cols-[20rem_1fr]">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[20rem_1fr] [&>*]:min-w-0">
       <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-2xl font-medium tracking-tight">Execution</h1>
@@ -117,7 +117,7 @@ function ExecutionDetail({ id, onChanged }: { id: string; onChanged: () => void 
       <header className="rounded-xl border border-border bg-surface p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-lg font-medium">{e.objective}</h2>
+            <h2 className="text-lg font-medium break-words">{e.objective}</h2>
             <p className={cn("text-sm", tone(e.state))}>{stateLabel[e.state]}{d.review ? ` · ${reviewLabel[d.review.state] ?? d.review.state}` : ""}</p>
           </div>
           <div className="flex gap-2">

@@ -2,10 +2,10 @@ import { PageIntro, Panel, SourceMark, formatWhen } from "@/components/mission/b
 import { useMission } from "@/lib/mission/store";
 
 const notices = [
-  "Windows collector is not installed, so the workstation has no telemetry.",
-  "Ubuntu is not installed on the Lenovo, so the always-on host does not exist yet.",
-  "No management API is exposed, so rate limits and CSRF protections are not in play.",
-  "Administrative commands stay refused.",
+  "Machine readings appear only after a collector on that machine is registered. Without one, a page says there is no reading.",
+  "The server keeps its own record of sign-ins, approvals and setting changes: Security events, on the Backups page.",
+  "Wake on LAN has no sender, so that control is always refused.",
+  "Anything that changes a machine, a network or an account needs a gate, a host setting and your approval.",
 ];
 
 export function ActivityPage() {
@@ -17,7 +17,7 @@ export function ActivityPage() {
       <PageIntro
         kicker="Activity"
         title="Notices and local log"
-        lede="The notices are the truthful state of phase 1. The log records what you did in this browser. It is not a secure audit trail."
+        lede="The notices are standing facts about what Mission Control can and cannot do. The log records what you did in this browser only. It is not a secure audit trail."
       />
       <div className="grid gap-3 lg:grid-cols-2">
         <Panel title="Notices" extra={<SourceMark origin="record" freshness="current" />}>

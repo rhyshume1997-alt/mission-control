@@ -89,6 +89,9 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   const [clock, setClock] = useState("");
   const [syncDetail, setSyncDetail] = useState("Checking the server");
   const [collapsed, setCollapsed] = useState(false);
+  // Until the stored choice is read, the boot script in __root.tsx sizes the sidebar from the same rule (styles.css),
+  // so a touch tablet does not render wide and then jump narrow.
+  const [sidebarReady, setSidebarReady] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   useEffect(() => {
@@ -100,6 +103,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
       setCollapsed(stored === null ? window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches : stored === "1");
       setMoreOpen(localStorage.getItem(FOLD_KEY) === "1");
     } catch { /* private mode: defaults */ }
+    setSidebarReady(true);
   }, []);
   const toggleMore = () => setMoreOpen((was) => {
     try { localStorage.setItem(FOLD_KEY, was ? "0" : "1"); } catch { /* not saved */ }
@@ -219,6 +223,8 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
         {(
           <aside
             aria-label="Main navigation"
+            data-mc-sidebar=""
+            data-ready={sidebarReady ? "" : undefined}
             className={cn(
               "sticky top-14 hidden h-[calc(100dvh-3.5rem)] shrink-0 flex-col border-r border-border bg-nav px-2 py-4 transition-[width] duration-200 md:flex",
               collapsed ? "w-16" : "w-60",
