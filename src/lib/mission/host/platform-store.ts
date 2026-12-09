@@ -44,8 +44,9 @@ const eventInput = z.strictObject({
     "fixture.measurement",
     "sys.incident",
     "ozo.update",
+    "health.alert",
   ]),
-  source: z.enum(["operator", "fixture", "sys", "ozo"]),
+  source: z.enum(["operator", "fixture", "sys", "ozo", "health"]),
   severity: severitySchema,
   observedAt: z.number().int().nonnegative(),
   correlationId: identifier,
@@ -72,10 +73,12 @@ const payloads = {
   "sys.incident": z.strictObject({ subject: identifier, message: z.string().min(1).max(240) }),
   // Ozo's progress updates and morning briefing notice: a short factual line built from a recorded job, proposal or briefing.
   "ozo.update": z.strictObject({ subject: identifier, message: z.string().min(1).max(240) }),
+  // The health watch: low disk, a silent Lenovo, an unhealthy container. Posted at most a few times an hour.
+  "health.alert": z.strictObject({ subject: identifier, message: z.string().min(1).max(240) }),
 };
 
 const notificationInput = z.strictObject({
-  source: z.enum(["operator", "fixture", "sys", "ozo"]),
+  source: z.enum(["operator", "fixture", "sys", "ozo", "health"]),
   subject: identifier,
   severity: severitySchema,
   title: z.string().min(1).max(100),
@@ -208,7 +211,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
     const payload = JSON.stringify(payloads[event.type].parse(event.payload));
     if (Buffer.byteLength(payload) > limits.payloadBytes)
       throw new PlatformError(413, "payload_too_large");
-    if ((event.source === "fixture") !== (event.type === "fixture.measurement") || (event.source === "sys") !== (event.type === "sys.incident") || (event.source === "ozo") !== (event.type === "ozo.update")) {
+    if ((event.source === "fixture") !== (event.type === "fixture.measurement") || (event.source === "sys") !== (event.type === "sys.incident") || (event.source === "ozo") !== (event.type === "ozo.update") || (event.source === "health") !== (event.type === "health.alert")) {
       throw new PlatformError(400, "invalid_source");
     }
     const existing = db

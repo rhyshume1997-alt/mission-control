@@ -44,6 +44,7 @@ import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
+import { createHealthWatch, readHealthFacts } from "./health-host.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
@@ -97,6 +98,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let sysTimer: ReturnType<typeof setInterval> | null = null;
   let updates: OzoUpdates;
   let updatesTimer: ReturnType<typeof setInterval> | null = null;
+  let healthTimer: ReturnType<typeof setInterval> | null = null;
   let creativeActive: () => string | null = () => null;
   // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
   const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
@@ -279,7 +281,20 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     updatesTimer = setInterval(() => { updates.tick(); void workspace.creativeDrain().catch(() => undefined); }, 15_000);
     creativeActive = () => workspace.creativeActive();
     updatesTimer.unref?.();
+    // Health watch: low disk, a silent Lenovo, unhealthy containers, posted to the inbox without flooding it. Preview
+    // and simulated hosts hold fixtures, so they never post.
+    if (!config.previewSession && config.platformSimulation !== true) {
+      const health = createHealthWatch({
+        clock: config.now,
+        facts: (now) => readHealthFacts(db, config.dataDir, () => platform.storageStatus(), now),
+        notify: (n) => platform.notifyHealth(n),
+        inbox: () => platform.healthInbox(),
+      });
+      healthTimer = setInterval(() => { try { health.tick(); } catch (error) { console.error(`[health] check failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
+      healthTimer.unref?.();
+    }
   } catch (error) {
+    if (healthTimer) clearInterval(healthTimer);
     if (sysTimer) clearInterval(sysTimer);
     if (updatesTimer) clearInterval(updatesTimer);
     db.close();
@@ -302,7 +317,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     handle: (request) => dispatch(ctx, request),
     creativeDrain: () => ctx.workspace.creativeDrain(),
     creativeActive: () => ctx.workspace.creativeActive(),
-    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); ozoLocalHandle?.close(); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); if (healthTimer) clearInterval(healthTimer); ozoLocalHandle?.close(); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 

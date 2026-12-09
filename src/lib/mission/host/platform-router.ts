@@ -101,6 +101,26 @@ export function createPlatform(db: DatabaseSync, dataDir: string, simulation: bo
       );
       return result !== null;
     },
+    /**
+     * The health watch's posts. The watch decides when to post (see health-watch.ts); each post is its own event and
+     * updates the one inbox row for its subject. Returns false when the inbox is switched off.
+     */
+    notifyHealth(input: { subject: string; severity: "info" | "warning" | "critical"; title: string; message: string; observedAt: number }): boolean {
+      if (!moduleState(db, "notifications", undefined).enabled) return false;
+      const key = `${input.observedAt.toString(36)}-${input.subject}`.slice(0, 80);
+      const result = store.publishNotification(
+        { workspace, type: "health.alert", source: "health", severity: input.severity, observedAt: Math.min(input.observedAt, Date.now()), correlationId: input.subject, dedupKey: key, payload: { subject: input.subject, message: input.message.slice(0, 240) } },
+        { source: "health", subject: input.subject, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+      );
+      return result !== null;
+    },
+    storageStatus(): "ok" | "warning" | "blocked" {
+      return store.resources().storageStatus as "ok" | "warning" | "blocked";
+    },
+    /** The health watch's earlier posts, newest state per subject, so a restart picks up where it left off. */
+    healthInbox(): { subject: string; severity: string; title: string; updated_at: number }[] {
+      return db.prepare("select subject, severity, title, updated_at from platform_notifications where workspace = ? and source = 'health'").all(workspace) as { subject: string; severity: string; title: string; updated_at: number }[];
+    },
     enabled(id: ModuleId) {
       return moduleState(db, id, undefined).enabled;
     },
