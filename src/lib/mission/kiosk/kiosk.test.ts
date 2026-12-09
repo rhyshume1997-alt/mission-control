@@ -224,13 +224,30 @@ test("container status text maps to a state; anything not up is stopped", () => 
 
 test("a service Kuma does not watch takes its state from the Lenovo's containers, worst container first", () => {
   const v = view([mon("Mission Control", "online")]);
-  const t = serviceTiles(v, "live", box([{ name: "umami", status: "Up 2 hours" }, { name: "umami-db", status: "Up 2 hours (unhealthy)" }, { name: "searxng", status: "Up 1 hour (healthy)" }]));
+  const t = serviceTiles(v, "live", box([{ name: "umami-app", status: "Up 2 hours" }, { name: "umami-db", status: "Up 2 hours (unhealthy)" }, { name: "searxng", status: "Up 1 hour (healthy)" }]));
   assert.equal(tile(t, "umami").state, "Unhealthy");
   assert.equal(tile(t, "umami").tone, "bad");
   assert.match(tile(t, "umami").detail, /umami-db: unhealthy/);
   assert.equal(tile(t, "searxng").state, "Healthy");
   assert.equal(tile(t, "stirling-pdf").state, "Not running");
   assert.equal(tile(t, "stirling-pdf").tone, "muted");
+});
+
+test("only a service's own app container counts: a healthy database or a look-alike name does not", () => {
+  const v = view([mon("Mission Control", "online")]);
+  const t = serviceTiles(v, "live", box([
+    { name: "umami-db", status: "Up 2 hours (healthy)" },
+    { name: "old-jellyfin-backup", status: "Up 2 hours" },
+    { name: "my-n8n-test", status: "Up 2 hours" },
+    { name: "jellyfin-jellyfin-1x", status: "Up 2 hours" },
+  ]));
+  assert.equal(tile(t, "umami").state, "Not running");
+  assert.equal(tile(t, "jellyfin").state, "Not running");
+  assert.equal(tile(t, "n8n").state, "Not running");
+  const noDb = serviceTiles(v, "live", box([{ name: "umami-app", status: "Up 2 hours (healthy)" }, { name: "jellyfin-jellyfin-1", status: "Up 1 hour" }, { name: "uptime-kuma-uptime-kuma-1", status: "Up 1 hour" }]));
+  assert.equal(tile(noDb, "umami").state, "Incomplete");
+  assert.match(tile(noDb, "umami").detail, /umami-db: not running/);
+  assert.equal(tile(noDb, "jellyfin").state, "Running");
 });
 
 test("Kuma's status page wins over the container list", () => {
@@ -248,7 +265,7 @@ test("the container list is ignored when the Lenovo's collector is not online or
 
 test("n8n links once its container is running, not when it is missing", () => {
   const v = view([mon("Mission Control", "online")]);
-  const up = serviceTiles(v, "live", box([{ name: "n8n", status: "Up 1 hour" }]));
+  const up = serviceTiles(v, "live", box([{ name: "n8n-n8n-1", status: "Up 1 hour" }]));
   assert.equal(tile(up, "n8n").state, "Running");
   assert.equal(tile(up, "n8n").href, "https://homelab.tail2152e0.ts.net:5443");
   const gone = serviceTiles(v, "live", box([]));

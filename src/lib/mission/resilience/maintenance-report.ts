@@ -5,7 +5,7 @@
 import type { Finding } from "./backup-plan.ts";
 import type { ConfigFinding } from "./config-check.ts";
 import type { DependencyFinding } from "./dependencies.ts";
-import type { HealthCondition } from "./health-watch.ts";
+import type { HealthCondition, Unchecked } from "./health-watch.ts";
 import type { RotationStatus } from "./rotation.ts";
 
 export type ReportStatus = "ok" | "attention" | "action";
@@ -19,8 +19,8 @@ export type ReportInput = {
   config: ConfigFinding[];
   dependencies: { total: number; findings: DependencyFinding[] };
   rotation: RotationStatus[];
-  /** The health watch's problems right now, or null when they could not be read. */
-  health: HealthCondition[] | null;
+  /** The health watch's problems right now and the checks it could not make, or null when it could not run. */
+  health: { conditions: HealthCondition[]; unchecked: Unchecked[] } | null;
 };
 
 const rank: Record<ReportStatus, number> = { ok: 0, attention: 1, action: 2 };
@@ -65,9 +65,12 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
     ],
   });
 
+  // Procedures marked "(future)" cover credentials that do not exist yet, so they are listed but never counted.
+  const future = (r: RotationStatus) => /\(future\)/.test(r.label);
   const overdue = input.rotation.filter((r) => r.status === "overdue");
   const due = input.rotation.filter((r) => r.status === "due");
   const never = input.rotation.filter((r) => r.status === "never_recorded");
+  const counted = [...overdue, ...due, ...never].filter((r) => !future(r));
   const rotationLines = [
     ...overdue.map((r) => `${r.label}: overdue (${r.daysSince} days since the last recorded change).`),
     ...due.map((r) => `${r.label}: due (${r.daysSince} days).`),
@@ -76,7 +79,7 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
   sections.push({
     id: "rotation",
     title: "Passwords and keys",
-    status: overdue.length ? "attention" : "ok",
+    status: counted.length ? "attention" : "ok",
     lines: rotationLines.length ? rotationLines : ["Every recorded change is within its interval."],
   });
 
@@ -90,11 +93,19 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
       : [`All ${deps.total} dependencies are pinned to exact versions. Vulnerability checks run in the repository's CI audit.`],
   });
 
+  const h = input.health;
+  const notChecked = h ? [...new Set(h.unchecked.map((u) => u.reason))] : [];
   sections.push({
     id: "health",
     title: "Live health",
-    status: input.health === null ? "attention" : worst(input.health.map((c) => (c.severity === "critical" ? "action" : "attention"))),
-    lines: input.health === null ? ["The health readings could not be read."] : input.health.length ? input.health.map((c) => `${c.title}. ${c.message}`) : ["No disk, collector or container problems right now."],
+    status: h === null ? "attention" : worst([...h.conditions.map((c): ReportStatus => (c.severity === "critical" ? "action" : "attention")), ...(notChecked.length ? (["attention"] as const) : [])]),
+    lines: h === null
+      ? ["The health checks could not run."]
+      : [
+          ...h.conditions.map((c) => `${c.title}. ${c.message}`),
+          ...notChecked.map((r) => `Not checked: ${r}`),
+          ...(h.conditions.length || notChecked.length ? [] : ["Every check ran and found no disk, collector or container problem."]),
+        ],
   });
 
   const verdict = worst(sections.map((x) => x.status));

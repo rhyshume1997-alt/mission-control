@@ -39,15 +39,20 @@ const monitoringDown = "Monitoring is not current, so this is not known.";
 /** The Lenovo's running containers, as its collector last listed them (`docker ps` shows running containers only). */
 export type ContainerReading = { link: "online" | "disconnected" | "never"; docker: { name: string; status: string; health: string | null }[] | null };
 
-/** Container names for each service. Several containers can belong to one service (an app and its database). */
-export const CONTAINER_PATTERNS: Record<Exclude<ServiceTile["id"], "mission-control">, RegExp> = {
-  "uptime-kuma": /uptime-?kuma|(^|[-_])kuma([-_]|$)/i,
-  jellyfin: /jellyfin/i,
-  n8n: /n8n/i,
-  adguard: /adguard/i,
-  umami: /umami/i,
-  searxng: /searx/i,
-  "stirling-pdf": /stirling/i,
+/**
+ * Which containers make up each service, by exact name as the homelab Compose files create them: `<project>-<service>-N`
+ * where no container name is set, or the fixed container_name. The app container decides whether the service runs;
+ * a listed dependency (Umami's database) can only make it look worse, never better.
+ */
+const compose = (project: string, service = project) => new RegExp(`^${project}-${service}-\\d+$`);
+export const SERVICE_CONTAINERS: Record<Exclude<ServiceTile["id"], "mission-control">, { app: RegExp[]; deps: { name: string; pattern: RegExp }[] }> = {
+  "uptime-kuma": { app: [compose("uptime-kuma"), /^uptime-kuma$/], deps: [] },
+  jellyfin: { app: [compose("jellyfin"), /^jellyfin$/], deps: [] },
+  n8n: { app: [compose("n8n"), /^n8n$/], deps: [] },
+  adguard: { app: [compose("adguard"), /^adguard(home)?$/], deps: [] },
+  umami: { app: [/^umami-app$/, compose("umami"), /^umami$/], deps: [{ name: "umami-db", pattern: /^umami-db$/ }] },
+  searxng: { app: [/^searxng$/, compose("searxng")], deps: [] },
+  "stirling-pdf": { app: [/^stirling-pdf$/, compose("stirling-pdf")], deps: [] },
 };
 
 type Reading = Pick<ServiceTile, "state" | "tone" | "detail">;
@@ -68,16 +73,19 @@ export function containerStatus(status: string, health: string | null): { state:
 }
 
 /**
- * A service's state from the Lenovo's container list: the worst of its containers. Null when the list is not usable
- * (the collector is not online, or Docker was not read), so the caller falls back to what it already knew.
+ * A service's state from the Lenovo's container list: the worst of its app and dependency containers. Null when the
+ * list is not usable (the collector is not online, or Docker was not read), so the caller falls back to what it knew.
  */
-export function fromContainers(reading: ContainerReading | null | undefined, pattern: RegExp): Reading | null {
+export function fromContainers(reading: ContainerReading | null | undefined, spec: (typeof SERVICE_CONTAINERS)[keyof typeof SERVICE_CONTAINERS]): Reading | null {
   if (!reading || reading.link !== "online" || reading.docker === null) return null;
-  const mine = reading.docker.filter((c) => pattern.test(c.name));
-  if (mine.length === 0) return { state: "Not running", tone: "muted", detail: "No running container for it on the Lenovo. It may not be installed." };
-  const states = mine.map((c) => ({ ...containerStatus(c.status, c.health), name: c.name }));
+  const apps = reading.docker.filter((c) => spec.app.some((p) => p.test(c.name)));
+  if (apps.length === 0) return { state: "Not running", tone: "muted", detail: "No running app container for it on the Lenovo. It may not be installed." };
+  const deps = spec.deps.map((d) => ({ d, c: reading.docker!.find((c) => d.pattern.test(c.name)) }));
+  const states = [...apps, ...deps.flatMap((x) => (x.c ? [x.c] : []))].map((c) => ({ ...containerStatus(c.status, c.health), name: c.name }));
+  const missing = deps.filter((x) => !x.c).map((x) => x.d.name);
   const worst = states.reduce((a, b) => (rank[b.tone] > rank[a.tone] ? b : a));
-  const names = states.map((c) => `${c.name}: ${c.state.toLowerCase()}`).join(", ");
+  const names = [...states.map((c) => `${c.name}: ${c.state.toLowerCase()}`), ...missing.map((n) => `${n}: not running`)].join(", ");
+  if (missing.length && rank[worst.tone] < rank.warn) return { state: "Incomplete", tone: "warn", detail: `From the Lenovo's container list (${names}).` };
   return { state: worst.state, tone: worst.tone, detail: `From the Lenovo's container list (${names}).` };
 }
 
@@ -85,7 +93,7 @@ export function serviceTiles(view: SysMonitoringView | null | undefined, phase: 
   const current = view?.status === "current";
   // Uptime Kuma's status page comes first: it checks the service from outside. The container list fills in services
   // Kuma does not watch, and says when nothing is running at all.
-  const box = (id: keyof typeof CONTAINER_PATTERNS) => fromContainers(containers, CONTAINER_PATTERNS[id]);
+  const box = (id: keyof typeof SERVICE_CONTAINERS) => fromContainers(containers, SERVICE_CONTAINERS[id]);
 
   const mc: Pick<ServiceTile, "state" | "tone" | "detail"> =
     phase === "live" ? { state: "Online", tone: "ok", detail: "This screen is talking to it." }

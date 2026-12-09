@@ -12,7 +12,7 @@ const clean = (patch: Partial<ReportInput> = {}): ReportInput => ({
   config: [{ severity: "ok", id: "clean", text: "The effective configuration has no findings." }],
   dependencies: { total: 40, findings: [] },
   rotation: [{ kind: "operator_password", label: "Operator password", status: "ok", lastRotatedAt: T0, daysSince: 3 }],
-  health: [],
+  health: { conditions: [], unchecked: [] },
   ...patch,
 });
 
@@ -44,11 +44,30 @@ test("a live capability switched on is listed but does not count against the ver
 });
 
 test("health problems, and unreadable health, are reported", () => {
-  const sick = maintenanceReport(clean({ health: [{ subject: "health.data-disk", severity: "critical", title: "Mission Control's disk is filling up", message: "1.0 GB free." }] }));
+  const sick = maintenanceReport(clean({ health: { conditions: [{ subject: "health.data-disk", severity: "critical", title: "Mission Control's disk is filling up", message: "1.0 GB free." }], unchecked: [] } }));
   assert.equal(sick.verdict, "action");
   assert.deepEqual(sick.sections.find((s) => s.id === "health")!.lines, ["Mission Control's disk is filling up. 1.0 GB free."]);
   const unknown = maintenanceReport(clean({ health: null }));
   assert.equal(unknown.sections.find((s) => s.id === "health")!.status, "attention");
+});
+
+test("a check that could not run is listed as not checked, never as fine", () => {
+  const reason = "No Lenovo collector is enrolled, so its disks, containers and heartbeat are not checked.";
+  const r = maintenanceReport(clean({ health: { conditions: [], unchecked: [{ scope: "health.lenovo-silent", reason }, { scope: "health.lenovo-disk.", reason }] } }));
+  const health = r.sections.find((s) => s.id === "health")!;
+  assert.equal(health.status, "attention");
+  assert.deepEqual(health.lines, [`Not checked: ${reason}`]);
+  assert.notEqual(r.summary, "Nothing needs doing.");
+  assert.match(maintenanceReport(clean()).sections.find((s) => s.id === "health")!.lines[0]!, /^Every check ran/);
+});
+
+test("passwords and keys that are due or never recorded need a look; future ones do not count", () => {
+  const due = maintenanceReport(clean({ rotation: [{ kind: "operator_password", label: "Operator password", status: "due", lastRotatedAt: T0, daysSince: 80 }] }));
+  assert.equal(due.sections.find((s) => s.id === "rotation")!.status, "attention");
+  const never = maintenanceReport(clean({ rotation: [{ kind: "collector_token", label: "Collector token", status: "never_recorded", lastRotatedAt: null, daysSince: null }] }));
+  assert.equal(never.sections.find((s) => s.id === "rotation")!.status, "attention");
+  const future = maintenanceReport(clean({ rotation: [{ kind: "x", label: "Provider key (future)", status: "never_recorded", lastRotatedAt: null, daysSince: null }] as ReportInput["rotation"] }));
+  assert.equal(future.sections.find((s) => s.id === "rotation")!.status, "ok");
 });
 
 test("an unreadable disk is worth a look, not fine", () => {

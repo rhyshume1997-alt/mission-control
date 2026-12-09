@@ -205,8 +205,9 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
     return storage(dataDir).totalBytes >= limits.stopBytes;
   }
 
-  // Called inside the caller's transaction. Stable keys are scoped to source and event type.
-  function append(input: EventInput, optional = false) {
+  // Called inside the caller's transaction. Stable keys are scoped to source and event type. An essential event (the
+  // health watch's, at most six an hour) is kept even past the budget, so "storage is full" can still be said.
+  function append(input: EventInput, optional = false, essential = false) {
     const event = eventInput.parse(input);
     const payload = JSON.stringify(payloads[event.type].parse(event.payload));
     if (Buffer.byteLength(payload) > limits.payloadBytes)
@@ -220,7 +221,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
       )
       .get(workspace, event.source, event.type, event.dedupKey);
     if (existing) return { id: String(existing.id), duplicate: true };
-    if (count(db, "platform_events") >= limits.events || diskFull()) {
+    if (!essential && (count(db, "platform_events") >= limits.events || diskFull())) {
       if (optional) return null;
       throw new PlatformError(507, "event_budget");
     }
@@ -340,20 +341,21 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
      * Post or update the one inbox row for a subject. With reopen, everyone's read, acknowledged or dismissed state for
      * that row is cleared, so a problem that comes back is seen again rather than staying dismissed.
      */
-    publishNotification(input: EventInput, notice: NotificationInput, options: { reopen?: boolean } = {}) {
+    publishNotification(input: EventInput, notice: NotificationInput, options: { reopen?: boolean; essential?: boolean } = {}) {
       maintain();
       const item = notificationInput.parse(notice);
       if (input.source !== item.source || input.severity !== item.severity)
         throw new PlatformError(400, "invalid_notification");
       return transaction(db, () => {
-        const event = append(input);
+        const essential = options.essential === true && item.source === "health";
+        const event = append(input, false, essential);
         if (!event || event.duplicate) return event;
         const existing = db
           .prepare(
             "select id from platform_notifications where workspace = ? and source = ? and subject = ?",
           )
           .get(workspace, item.source, item.subject);
-        if (!existing && count(db, "platform_notifications") >= limits.notifications)
+        if (!existing && !essential && count(db, "platform_notifications") >= limits.notifications)
           throw new PlatformError(507, "notification_budget");
         db.prepare(
           `insert into platform_notifications
@@ -386,7 +388,10 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
         return event;
       });
     },
-    /** Sys's notifications (security incidents) are for the operator only, whatever a viewer's Notifications access. */
+    /**
+     * Sys's notifications (security incidents) and the health watch's (which name mounts and containers) are for the
+     * operator only, whatever a viewer's Notifications access.
+     */
     listNotifications(
       user: SessionUser,
       simulated: boolean,
@@ -402,7 +407,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
         (select o.link from ozo_notices o where o.subject = n.subject and n.source = 'ozo') as link
         from platform_notifications n left join platform_inbox_state s on s.notification_id = n.id and s.user_id = ?
         where n.workspace = ? and n.updated_at >= ? and n.simulated <= ?
-        and (n.source <> 'sys' or ? = 'operator')
+        and (n.source not in ('sys', 'health') or ? = 'operator')
         and (case when ? = 'active' then coalesce(s.state,'unread') <> 'dismissed' else coalesce(s.state,'unread') = ? end)
         and (? = '' or n.severity = ?) and (? = '' or ? in (n.device_id,n.integration_id,n.project_id))
         order by n.updated_at desc, n.id desc limit ? offset ?`,
@@ -434,7 +439,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
           `select coalesce(s.state,'unread') as state
         from platform_notifications n left join platform_inbox_state s on s.notification_id = n.id and s.user_id = ?
         where n.id = ? and n.workspace = ? and n.simulated <= ? and n.updated_at >= ?
-        and (n.source <> 'sys' or ? = 'operator')`,
+        and (n.source not in ('sys', 'health') or ? = 'operator')`,
         )
         .get(user.id, id, workspace, Number(simulated), clock() - limits.historyDays * day, user.role);
       if (!row) throw new PlatformError(404, "not_found");

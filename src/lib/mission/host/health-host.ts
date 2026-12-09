@@ -1,26 +1,60 @@
 import { statfsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { decide, healthConditions, tracksFromInbox, type HealthFacts, type Post, type Track } from "../resilience/health-watch.ts";
+import { decide, healthCheck, tracksFromInbox, type HealthFacts, type Post, type Track } from "../resilience/health-watch.ts";
 import { resilienceLimits } from "./resilience-store.ts";
-import { linkState } from "./telemetry.ts";
 
 type Notify = (input: { subject: string; severity: Post["severity"]; title: string; message: string; observedAt: number; reopen: boolean }) => boolean;
+type Lenovo = NonNullable<HealthFacts["lenovo"]>;
+
+const MAX_BYTES = 2 ** 53 - 1;
+const bytes = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_BYTES ? v : null);
+const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() !== "" ? v.slice(0, max) : null);
 
 /**
- * Reads the facts the health watch needs. Each part is optional: anything that cannot be read is left out, never
- * turned into a problem.
+ * The collector's sample is JSON it wrote; it was checked when it arrived, but it is checked again here before any
+ * figure is used. A disk without a sane size, or a container without a name and status, is left out. Null means the
+ * sample did not carry the list at all (so that check could not be made).
  */
+export function sampleLists(payload: unknown): { storage: Lenovo["storage"]; docker: Lenovo["docker"] } {
+  const p = payload && typeof payload === "object" ? (payload as { storage?: unknown; docker?: unknown }) : {};
+  let storage: Lenovo["storage"] = null;
+  if (Array.isArray(p.storage)) {
+    storage = [];
+    for (const d of p.storage.slice(0, 32)) {
+      if (!d || typeof d !== "object") continue;
+      const r = d as Record<string, unknown>;
+      const mount = text(r.mount, 120);
+      const used = bytes(r.usedBytes);
+      const total = bytes(r.totalBytes);
+      if (mount && used !== null && total !== null && total > 0 && used <= total) storage.push({ mount, usedBytes: used, totalBytes: total });
+    }
+  }
+  let docker: Lenovo["docker"] = null;
+  if (Array.isArray(p.docker)) {
+    docker = [];
+    for (const c of p.docker.slice(0, 64)) {
+      if (!c || typeof c !== "object") continue;
+      const r = c as Record<string, unknown>;
+      const name = text(r.name, 80);
+      const status = text(r.status, 80);
+      if (name && status) docker.push({ name, status, health: text(r.health, 40) });
+    }
+  }
+  return { storage, docker };
+}
+
+/** Reads the facts the health watch needs. Anything that cannot be read is reported as not read, never as a problem. */
 export function readHealthFacts(db: DatabaseSync, dataDir: string, storageBudget: () => HealthFacts["storageBudget"], now: number): HealthFacts {
   let dataDisk: HealthFacts["dataDisk"] = null;
   try {
     const s = statfsSync(dataDir);
     const total = Number(s.blocks) * Number(s.bsize);
     const free = Number(s.bavail) * Number(s.bsize);
-    if (total > 0) {
+    if (Number.isFinite(total) && Number.isFinite(free) && total > 0 && free >= 0) {
       const ratio = free / total;
       dataDisk = { level: ratio < resilienceLimits.freeCritical ? "critical" : ratio < resilienceLimits.freeWarn ? "warning" : "ok", freeBytes: free, totalBytes: total };
     }
-  } catch { /* unknown: left out */ }
+  } catch { /* not read */ }
 
   let budget: HealthFacts["storageBudget"] = null;
   try { budget = storageBudget(); } catch { budget = null; }
@@ -30,42 +64,70 @@ export function readHealthFacts(db: DatabaseSync, dataDir: string, storageBudget
     .prepare("select id, interval_sec, last_heartbeat_at from collectors where inventory_id = 'lenovo' and revoked_at is null order by created_at desc limit 1")
     .get() as { id: string; interval_sec: number; last_heartbeat_at: number | null } | undefined;
   if (row) {
-    const online = linkState(row.last_heartbeat_at, now, Math.max(15_000, row.interval_sec * 3 * 1000)) === "online";
-    let storage: NonNullable<HealthFacts["lenovo"]>["storage"] = null;
-    let docker: NonNullable<HealthFacts["lenovo"]>["docker"] = null;
-    const sample = db.prepare("select payload from telemetry where collector_id = ? order by received_at desc limit 1").get(row.id) as { payload: string } | undefined;
+    const sample = db.prepare("select payload, received_at from telemetry where collector_id = ? order by received_at desc limit 1").get(row.id) as { payload: string; received_at: number } | undefined;
+    let lists: { storage: Lenovo["storage"]; docker: Lenovo["docker"] } = { storage: null, docker: null };
     if (sample) {
-      try {
-        const p = JSON.parse(sample.payload) as { storage?: unknown; docker?: unknown };
-        if (Array.isArray(p.storage)) storage = p.storage.filter((d): d is { mount: string; usedBytes: number | null; totalBytes: number | null } => !!d && typeof (d as { mount?: unknown }).mount === "string");
-        if (Array.isArray(p.docker)) docker = p.docker.filter((c): c is { name: string; status: string; health: string | null } => !!c && typeof (c as { name?: unknown }).name === "string" && typeof (c as { status?: unknown }).status === "string");
-      } catch { /* an unreadable sample is left out */ }
+      try { lists = sampleLists(JSON.parse(sample.payload)); } catch { /* an unreadable sample carries nothing */ }
     }
-    lenovo = { lastHeartbeatAt: row.last_heartbeat_at, online, storage, docker };
+    const interval = Number.isFinite(row.interval_sec) && row.interval_sec > 0 ? row.interval_sec : 30;
+    lenovo = { lastHeartbeatAt: row.last_heartbeat_at, intervalSec: interval, sampleAt: sample?.received_at ?? null, ...lists };
   }
   return { now, dataDisk, storageBudget: budget, lenovo };
 }
 
-/** The watch itself: call tick() on a timer. It posts through notify() and keeps its own memory between ticks. */
-export function createHealthWatch(options: { facts: (now: number) => HealthFacts; notify: Notify; inbox: () => Parameters<typeof tracksFromInbox>[0]; clock?: () => number }) {
+/**
+ * The watch itself: call tick() on a timer. It posts through notify(). Its memory of what it posted comes from its own
+ * inbox rows, and the hourly count from its own events, so a restart neither repeats a post nor resets the cap.
+ */
+export function createHealthWatch(options: {
+  facts: (now: number) => HealthFacts;
+  notify: Notify;
+  inbox: () => Parameters<typeof tracksFromInbox>[0];
+  /** When the watch posted during the last hour (from the event log), read once at start. */
+  postedSince: (since: number) => number[];
+  clock?: () => number;
+  log?: (message: string) => void;
+}) {
   const clock = options.clock ?? Date.now;
+  const log = options.log ?? ((m: string) => console.error(m));
   let tracks: Map<string, Track> | null = null;
-  const postedAt: number[] = [];
+  let postedAt: number[] = [];
+  const lastLogged = new Map<string, number>();
+  const warn = (key: string, now: number, message: string) => {
+    // At most one line per kind of failure every 30 minutes.
+    if (now - (lastLogged.get(key) ?? -Infinity) < 30 * 60_000) return;
+    lastLogged.set(key, now);
+    log(`[health] ${message}`);
+  };
   return {
     tick(): Post[] {
       const now = clock();
       if (tracks === null) {
-        try { tracks = tracksFromInbox(options.inbox()); } catch { tracks = new Map(); }
+        // Until the earlier posts can be read, post nothing: otherwise every lasting problem would look new.
+        try {
+          const restored = tracksFromInbox(options.inbox());
+          postedAt = options.postedSince(now - 3_600_000).filter((t) => now - t < 3_600_000).sort((a, b) => a - b);
+          tracks = restored;
+        } catch (error) {
+          warn("init", now, `earlier posts could not be read (${error instanceof Error ? error.constructor.name : "unknown"}); will try again`);
+          return [];
+        }
       }
       while (postedAt.length && now - postedAt[0]! >= 3_600_000) postedAt.shift();
-      const result = decide(tracks, healthConditions(options.facts(now)), now, postedAt.length);
+      const { conditions, unchecked } = healthCheck(options.facts(now));
+      const result = decide(tracks, conditions, unchecked, now, postedAt.length);
       const sent: Post[] = [];
       for (const post of result.posts) {
         let ok = false;
-        // A new, worse or still-present problem is shown again even if its row was dismissed; "resolved" is not.
-        try { ok = options.notify({ subject: post.subject, severity: post.severity, title: post.title, message: post.message, observedAt: now, reopen: post.kind !== "resolved" }); } catch { ok = false; }
+        try {
+          // A new, worse or still-present problem is shown again even if its row was dismissed; "resolved" is not.
+          ok = options.notify({ subject: post.subject, severity: post.severity, title: post.title, message: post.message, observedAt: now, reopen: post.kind !== "resolved" });
+          if (!ok) warn("off", now, "the notifications inbox is switched off; health notices wait until it is on");
+        } catch (error) {
+          warn(`throw:${error instanceof Error ? error.message : "unknown"}`, now, `a notice could not be posted (${error instanceof Error ? error.message : "unknown error"})`);
+        }
         if (!ok) {
-          // Not posted (the inbox is off or full): forget this decision so the next tick tries again.
+          // Not posted: forget this decision so the next check tries again.
           const before = tracks.get(post.subject);
           if (before) result.tracks.set(post.subject, before);
           else result.tracks.delete(post.subject);

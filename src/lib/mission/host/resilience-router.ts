@@ -5,7 +5,7 @@ import { ZodError, z } from "zod";
 import type { HostConfig } from "./config.ts";
 import { ResilienceError, createResilienceStore } from "./resilience-store.ts";
 import { maintenanceReport } from "../resilience/maintenance-report.ts";
-import type { HealthCondition } from "../resilience/health-watch.ts";
+import type { HealthCondition, Unchecked } from "../resilience/health-watch.ts";
 import { type SessionUser } from "./auth.ts";
 import { planBackups } from "../resilience/backup-plan.ts";
 import { validateConfig } from "../resilience/config-check.ts";
@@ -19,7 +19,7 @@ type Context = {
 };
 const id = /^bk-[a-f0-9]{12}$/;
 
-export function createResilience(db: DatabaseSync, config: HostConfig, options: { clock?: () => number; env?: NodeJS.ProcessEnv; health?: () => HealthCondition[] | null } = {}) {
+export function createResilience(db: DatabaseSync, config: HostConfig, options: { clock?: () => number; env?: NodeJS.ProcessEnv; health?: () => { conditions: HealthCondition[]; unchecked: Unchecked[] } | null } = {}) {
   const clock = options.clock ?? Date.now;
   const env = options.env ?? process.env;
   const store = createResilienceStore(db, config.dataDir, clock);
@@ -50,7 +50,7 @@ export function createResilience(db: DatabaseSync, config: HostConfig, options: 
         const configFindings = validateConfig(configFacts());
         const deps = dependencies();
         const rotation = rotationStatus(store.rotations(), now);
-        let health: HealthCondition[] | null = null;
+        let health: { conditions: HealthCondition[]; unchecked: Unchecked[] } | null = null;
         try { health = options.health ? options.health() : null; } catch { health = null; }
         return json({
           now, moduleEnabled: ctx.moduleEnabled(), storage, backups,

@@ -111,9 +111,13 @@ export function createPlatform(db: DatabaseSync, dataDir: string, simulation: bo
       const result = store.publishNotification(
         { workspace, type: "health.alert", source: "health", severity: input.severity, observedAt: Math.min(input.observedAt, Date.now()), correlationId: input.subject, dedupKey: key, payload: { subject: input.subject, message: input.message.slice(0, 240) } },
         { source: "health", subject: input.subject, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
-        { reopen: input.reopen === true },
+        { reopen: input.reopen === true, essential: true },
       );
       return result !== null;
+    },
+    /** When the health watch posted since a time, from the event log (each post is one event). */
+    healthPostsSince(since: number): number[] {
+      return (db.prepare("select received_at from platform_events where workspace = ? and source = 'health' and received_at >= ?").all(workspace, since) as { received_at: number }[]).map((r) => Number(r.received_at));
     },
     storageStatus(): "ok" | "warning" | "blocked" {
       return store.resources().storageStatus as "ok" | "warning" | "blocked";

@@ -1,7 +1,8 @@
 # Reliability: health watch, service states and the maintenance report
 
-Branch `claude/reliability`, December 2026. Nothing here changes a machine, a container or a setting. Each part only
-reads what Mission Control already records and writes to its own notifications inbox.
+Branch `claude/reliability`, December 2026. Nothing here changes a machine, a container or a setting. The server
+asks the operating system for free space on its own data disk (one `statfs` call a minute, which reads no files);
+everything else comes from what Mission Control already records. It writes only to its own notifications inbox.
 
 ## Health watch
 
@@ -12,25 +13,36 @@ Every minute the server reads:
 | Free space on the disk that holds Mission Control's data | Under 15% free, under 5% free | Warning, critical |
 | Mission Control's storage budget (database, WAL, pre-restore copy) | Past 256 MB, past 1 GB | Warning, critical |
 | Each disk in the Lenovo collector's latest sample | 90% used, 97% used | Warning, critical |
-| The Lenovo collector's heartbeat | No report for 15 minutes (only if it ever reported) | Warning |
+| The Lenovo collector's heartbeat | No report for 15 minutes, or three missed reports if longer (only if it ever reported) | Warning |
 | Containers in the Lenovo collector's latest sample | Unhealthy, or restarting | Warning |
 
-A reading that cannot be read is left out. It is never turned into a problem, and while the Lenovo is silent its old
-disk reading is not used.
+Each check gives one of three answers: a problem, a reading that shows no problem, or no reading. No reading is never
+turned into a problem, and it never counts as recovery either: a problem stays open until real readings show it has
+gone. Disk and container figures count only from a sample younger than the heartbeat limit, so an old sample is not
+evidence either way. Every figure in a sample is checked again before use (finite, not negative, used no more than
+the total; names and statuses must be text), and anything that fails is left out.
 
-Problems go to the Notifications inbox with the source "health", one row per problem. To keep the inbox readable:
+Problems go to the Notifications inbox with the source "health", one row per problem. A row's subject comes from the
+disk's mount point or the container's name plus a short fixed hash of it, so two names never share a row. To keep the
+inbox readable:
 
-- a problem is posted when it starts, when it gets worse, and once a day while it lasts;
-- "Resolved" is posted only after the problem has been clear for 15 minutes, so a problem that comes and goes is not
-  posted again and again;
-- at most six posts an hour, critical first; the rest wait for a later minute;
-- a problem that comes back after it was dismissed is shown again (its row returns to unread). "Resolved" never
-  reopens a row;
-- after a restart the watch rebuilds what it posted from its own inbox rows, so nothing is posted twice.
+- a problem is posted when it starts, when it gets worse, and once a day while it lasts. One that eases and worsens
+  again is posted again only if it is worse than ever posted, or an hour has passed;
+- "Resolved" is posted only after 15 minutes of unbroken clear readings (no gap of more than five minutes between
+  them), so a problem that comes and goes is not posted again and again;
+- at most six posts in any hour, critical first. The count comes from the event log, so a restart does not reset it.
+  Anything over the cap is not queued: it is looked at afresh on the next check;
+- a problem that comes back after it was dismissed is shown again (only its own row returns to unread). "Resolved"
+  never reopens a row;
+- after a restart the watch rebuilds what it posted from its own inbox rows, so a problem that lasts is not posted
+  again. Until those rows can be read it posts nothing, and tries again a minute later.
+
+Health notices name mount points and containers, so they are for the operator only: viewers never see them, whatever
+their Notifications access. Nothing outside the watch can post with the "health" source.
 
 Preview and simulated servers never post. If the Notifications module is off, nothing is posted and the watch tries
-again once it is on. There are no push notifications, so quiet hours are not needed: the inbox is only read when
-you open it.
+again once it is on. A failure to post is written to the server log, at most once every 30 minutes for each kind of
+failure. There are no push notifications, so quiet hours are not needed: the inbox is only read when you open it.
 
 Code: `src/lib/mission/resilience/health-watch.ts` (rules and posting policy, no I/O) and
 `src/lib/mission/host/health-host.ts` (reads the facts, runs the timer).
@@ -39,9 +51,11 @@ Code: `src/lib/mission/resilience/health-watch.ts` (rules and posting policy, no
 
 The kiosk's Services panel takes each service's state from Uptime Kuma's status page first, because Kuma checks the
 service from outside. A service Kuma does not watch now takes its state from the Lenovo collector's list of running
-containers: Healthy, Running, Starting, Paused, Unhealthy, Restarting or Stopped, the worst of its containers (for
-example Umami and its database). "Not running" means Docker listed no running container for it, which can also mean
-it is not installed. The list is used only while the Lenovo's collector is online and Docker was read.
+containers, matched by the exact names the homelab Compose files create (for example `jellyfin-jellyfin-1`,
+`umami-app`, `searxng`). The service's app container decides whether it runs: Healthy, Running, Starting, Paused,
+Unhealthy or Restarting. A listed dependency (Umami's database) can only make it look worse; if the database is missing
+the tile says Incomplete. "Not running" means Docker listed no running app container for it, which can also mean it is
+not installed. The list is used only while the Lenovo's collector is online and Docker was read.
 
 ## Logs and disk limits
 
@@ -52,9 +66,11 @@ collector runs under systemd, so the journal's own limits apply.
 ## Maintenance report
 
 At the top of the Backups page (operator only). It gathers what the page's checks already found, plus the health
-watch's current problems, into one verdict (OK, worth a look, needs action) with a short list for each area: disk
+watch's current problems and the checks it could not make, into one verdict (OK, worth a look, needs action) with a short list for each area: disk
 and database, backups, configuration, passwords and keys, dependencies and live health. "Save as Markdown" downloads
 it. A live capability that is switched on is listed but does not count against the verdict, because it is a choice.
+A health check that could not be made is listed as "Not checked" and counts as worth a look, never as fine. Passwords
+and keys that are due or were never recorded count too; procedures marked "(future)" are listed but not counted.
 
 Not covered yet: checking AI providers on a schedule (use Test connections on the Connections page), and checking
 packages for newer versions (vulnerabilities are checked by the repository's CI audit).
