@@ -786,6 +786,27 @@ export function openAiConnection(authList: string): "chatgpt_sign_in" | "api_key
   if (lines.some((l) => /\b(api|key|api_key|apikey)\b/i.test(l) && !/oauth/i.test(l))) return "api_key";
   return lines.some((l) => /oauth|chatgpt|subscription/i.test(l)) ? "chatgpt_sign_in" : "unclear";
 }
+/**
+ * The same answer from `opencode auth list --format json` (OpenCode 2.4), which names each connection's method. Only the
+ * integration's id and name and each connection's method are looked at; no other field is read. Not JSON: the plain reading.
+ */
+export function openAiConnectionFrom(output: string): "chatgpt_sign_in" | "api_key" | "unclear" | "none" {
+  let parsed: unknown;
+  try { parsed = JSON.parse(output); } catch { return openAiConnection(output); }
+  if (!Array.isArray(parsed)) return "unclear";
+  const methods: string[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const { id, name, connections } = item as { id?: unknown; name?: unknown; connections?: unknown };
+    if (![id, name].some((v) => typeof v === "string" && /^openai$/i.test(v.trim()))) continue;
+    if (!Array.isArray(connections)) { methods.push(""); continue; }
+    for (const c of connections) methods.push(c && typeof c === "object" && typeof (c as { method?: unknown }).method === "string" ? (c as { method: string }).method.trim().toLowerCase() : "");
+  }
+  if (!methods.length) return "none";
+  // An API key anywhere is refused: it bills the owner's API account.
+  if (methods.some((m) => /api|key/.test(m))) return "api_key";
+  return methods.every((m) => m === "oauth") ? "chatgpt_sign_in" : "unclear";
+}
 /** The OpenCode configuration for one ChatGPT job: only the openai provider, read-only, no shell, no sharing, web only for research. */
 export function chatGptConfig(model: string, research: boolean): Record<string, unknown> {
   return {
@@ -813,7 +834,8 @@ export async function chatGptStatus(c: { command: string; prefixArgs: string[] }
   const listing = await runQuick(c.command, [...c.prefixArgs, "models"], cwd, env, 15_000);
   const models = parseOpenAiModels(listing ?? "");
   if (!models.length) return { ok: false, version, installed: false, reason: "needs sign-in (OpenAI is not connected in OpenCode yet)" };
-  const connection = openAiConnection((await runQuick(c.command, [...c.prefixArgs, "auth", "list"], cwd, env, 15_000)) ?? "");
+  // The JSON listing names the method ("oauth" is Sign in with ChatGPT); the plain listing does not. Secrets are not in either.
+  const connection = openAiConnectionFrom((await runQuick(c.command, [...c.prefixArgs, "auth", "list", "--format", "json"], cwd, env, 15_000)) ?? "");
   if (connection === "api_key") return { ok: false, version, installed: false, reason: "OpenAI is connected with an API key, which is billed; only Sign in with ChatGPT is accepted" };
   if (connection !== "chatgpt_sign_in") return { ok: false, version, installed: false, reason: connection === "none" ? "needs sign-in (OpenAI is not connected in OpenCode yet)" : "could not confirm that OpenAI is the ChatGPT sign-in, so it is not used" };
   return { ok: true, version, models };

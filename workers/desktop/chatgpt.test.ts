@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, it } from "node:test";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
 import { configSchema, defaultChatGptCli } from "./config.ts";
-import { assertNoBypass, chatGptArgs, chatGptConfig, chatGptExecutor, chatGptStatus, chatGptVersionOk, openAiConnection, parseOpenAiModels, type ExecContext } from "./executors.ts";
+import { assertNoBypass, chatGptArgs, chatGptConfig, chatGptExecutor, chatGptStatus, chatGptVersionOk, openAiConnection, openAiConnectionFrom, parseOpenAiModels, type ExecContext } from "./executors.ts";
 
 /**
  * ChatGPT through the OpenCode desktop app's command line, played by a fake executable. No real OpenCode runs and no
@@ -72,6 +72,23 @@ it("reads versions, the openai model listing and the OpenAI connection from the 
   assert.equal(openAiConnection("OpenAI api"), "api_key");
   assert.equal(openAiConnection("OpenAI oauth\nOpenAI api key"), "api_key", "an API key anywhere is refused");
   assert.equal(openAiConnection("OpenAI something"), "unclear");
+});
+
+it("reads the sign-in method from OpenCode 2.4's JSON listing: oauth is accepted, an API key or anything unclear is not", () => {
+  const listing = (...methods: string[]) => JSON.stringify([
+    { id: "opencode", name: "OpenCode", connections: [{ type: "credential", id: "x", label: "FIXTURE", method: "api" }] },
+    { id: "openai", name: "OpenAI", connections: methods.map((method) => ({ type: "credential", id: "y", label: "FIXTURE", method })) },
+  ]);
+  assert.equal(openAiConnectionFrom(listing("oauth")), "chatgpt_sign_in", "another provider's API key does not matter");
+  assert.equal(openAiConnectionFrom(listing("api")), "api_key");
+  assert.equal(openAiConnectionFrom(listing("oauth", "api")), "api_key", "an API key anywhere is refused");
+  assert.equal(openAiConnectionFrom(listing("something")), "unclear");
+  assert.equal(openAiConnectionFrom(listing()), "none", "an OpenAI entry with no connection is not signed in");
+  assert.equal(openAiConnectionFrom("[]"), "none");
+  assert.equal(openAiConnectionFrom(JSON.stringify({ openai: "oauth" })), "unclear");
+  // Plain text, as an older listing or the fake CLI prints it, falls back to the plain reading.
+  assert.equal(openAiConnectionFrom("OpenAI oauth"), "chatgpt_sign_in");
+  assert.equal(openAiConnectionFrom("No authenticated integrations"), "none");
 });
 
 it("the default command is the desktop app's 2.4.5 command line, and the config accepts ChatGPT with it", () => {
