@@ -24,7 +24,7 @@ export function StoragePage() {
       <PageIntro
         kicker="Storage"
         title="Backups and maintenance"
-        lede="The maintenance report and Mission Control's own backups come first (operator only). Below them are the disk sizes and backups you recorded by hand; nothing scans a drive."
+        lede="The maintenance report and Mission Control's own backups come first (operator only). Below them are the disk sizes and backups you recorded by hand, which this page does not check against the drives."
       />
       <ResilienceCentre />
       <h2 className="mb-3 mt-8 text-lg font-medium">What you recorded</h2>

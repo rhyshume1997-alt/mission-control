@@ -18,20 +18,31 @@ Every minute the server reads:
 
 Each check gives one of three answers: a problem, a reading that shows no problem, or no reading. No reading is never
 turned into a problem, and it never counts as recovery either: a problem stays open until real readings show it has
-gone. Disk and container figures count only from a sample younger than the heartbeat limit, so an old sample is not
-evidence either way. Every figure in a sample is checked again before use (finite, not negative, used no more than
-the total; names and statuses must be text), and anything that fails is left out.
+gone. In particular:
+
+- every figure in a sample is checked again before use (finite, not negative, used no more than the total; names and
+  statuses must be text). A disk or container whose figures fail is "not checked", never "fine";
+- a disk or container that drops out of the list leaves its problem open (Docker lists running containers only, so
+  a container that stopped cannot be told apart from one that was removed);
+- disk and container figures count only from a sample taken within the heartbeat limit, timed by when the collector
+  took it, not when it arrived. A sample stamped more than five minutes in the future is not used;
+- each reading counts once: checking the same stored sample again every minute does not move recovery on.
 
 Problems go to the Notifications inbox with the source "health", one row per problem. A row's subject comes from the
-disk's mount point or the container's name plus a short fixed hash of it, so two names never share a row. To keep the
+disk's mount point or the container's name plus a 32-bit hash of the whole name, so two names are very unlikely to
+share a row (it is not a guarantee). To keep the
 inbox readable:
 
-- a problem is posted when it starts, when it gets worse, and once a day while it lasts. One that eases and worsens
-  again is posted again only if it is worse than ever posted, or an hour has passed;
-- "Resolved" is posted only after 15 minutes of unbroken clear readings (no gap of more than five minutes between
-  them), so a problem that comes and goes is not posted again and again;
+- a problem is posted when it starts, when it gets worse, and once a day while it lasts. One that eases and rises
+  back to the level already posted is posted again once an hour has passed since the last post;
+- "Resolved" is posted only after 15 minutes of unbroken clear readings (no gap between them longer than five
+  minutes for Mission Control's own readings, or the heartbeat limit for the Lenovo's), so a problem that comes and
+  goes is not posted again and again;
 - at most six posts in any hour, critical first. The count comes from the event log, so a restart does not reset it.
-  Anything over the cap is not queued: it is looked at afresh on the next check;
+  Anything over the cap is not queued: it is looked at afresh on the next check, and an escalation held back this
+  way is still posted once there is room;
+- if a post fails, only the record of what was posted is rolled back; what was seen (a new severity, a broken clear
+  spell) is kept;
 - a problem that comes back after it was dismissed is shown again (only its own row returns to unread). "Resolved"
   never reopens a row;
 - after a restart the watch rebuilds what it posted from its own inbox rows, so a problem that lasts is not posted
@@ -40,9 +51,12 @@ inbox readable:
 Health notices name mount points and containers, so they are for the operator only: viewers never see them, whatever
 their Notifications access. Nothing outside the watch can post with the "health" source.
 
+Health posts may use a reserve of 200 rows past the event and notification budgets, so "storage is full" can still be
+posted. The reserve is bounded, and the hourly clean-up of events older than 30 days frees it again.
+
 Preview and simulated servers never post. If the Notifications module is off, nothing is posted and the watch tries
-again once it is on. A failure to post is written to the server log, at most once every 30 minutes for each kind of
-failure. There are no push notifications, so quiet hours are not needed: the inbox is only read when you open it.
+again once it is on. Failures (earlier posts unreadable, readings not taken, inbox off, a post refused) are written to
+the server log, at most once every 30 minutes for each of those four kinds. There are no push notifications, so quiet hours are not needed: the inbox is only read when you open it.
 
 Code: `src/lib/mission/resilience/health-watch.ts` (rules and posting policy, no I/O) and
 `src/lib/mission/host/health-host.ts` (reads the facts, runs the timer).
@@ -53,8 +67,8 @@ The kiosk's Services panel takes each service's state from Uptime Kuma's status 
 service from outside. A service Kuma does not watch now takes its state from the Lenovo collector's list of running
 containers, matched by the exact names the homelab Compose files create (for example `jellyfin-jellyfin-1`,
 `umami-app`, `searxng`). The service's app container decides whether it runs: Healthy, Running, Starting, Paused,
-Unhealthy or Restarting. A listed dependency (Umami's database) can only make it look worse; if the database is missing
-the tile says Incomplete. "Not running" means Docker listed no running app container for it, which can also mean it is
+Unhealthy or Restarting. A listed dependency (Umami's database) can only make it look worse. If the database is missing
+and the app looks fine, the tile says Incomplete; if the app already looks worse than that, the worse state is shown. "Not running" means Docker listed no running app container for it, which can also mean it is
 not installed. The list is used only while the Lenovo's collector is online and Docker was read.
 
 ## Logs and disk limits
@@ -74,3 +88,6 @@ and keys that are due or were never recorded count too; procedures marked "(futu
 
 Not covered yet: checking AI providers on a schedule (use Test connections on the Connections page), and checking
 packages for newer versions (vulnerabilities are checked by the repository's CI audit).
+
+The subject format changed during review (hashed names). No earlier version of the health watch was ever deployed, so
+no stored rows use the old format.

@@ -1,12 +1,12 @@
 // FIXTURES, NOT LIVE DATA: every reading below is written by hand.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLEAR_AFTER_MS, CONTINUITY_MS, HOURLY_CAP, REESCALATE_AFTER_MS, REMIND_AFTER_MS, SILENT_AFTER_MS, SUBJECTS, containerSubject, decide, diskSubject, healthCheck, healthConditions, tracksFromInbox, type HealthCondition, type HealthFacts, type Track, type Unchecked } from "./health-watch.ts";
+import { CLEAR_AFTER_MS, CONTINUITY_MS, HOURLY_CAP, REESCALATE_AFTER_MS, REMIND_AFTER_MS, SILENT_AFTER_MS, SUBJECTS, containerSubject, decide, diskSubject, healthCheck, healthConditions, tracksFromInbox, withPublication, type HealthCondition, type HealthFacts, type Observation, type Track, type Unchecked } from "./health-watch.ts";
 
 const T0 = Date.UTC(2026, 11, 10, 2, 0, 0);
 const GB = 1_000_000_000;
 const facts = (patch: Partial<HealthFacts> = {}): HealthFacts => ({ now: T0, dataDisk: { level: "ok", freeBytes: 50 * GB, totalBytes: 100 * GB }, storageBudget: "ok", lenovo: null, ...patch });
-const lenovo = (patch: Partial<NonNullable<HealthFacts["lenovo"]>> = {}): HealthFacts["lenovo"] => ({ lastHeartbeatAt: T0 - 30_000, intervalSec: 30, sampleAt: T0 - 30_000, storage: [], docker: [], ...patch });
+const lenovo = (patch: Partial<NonNullable<HealthFacts["lenovo"]>> = {}): HealthFacts["lenovo"] => ({ lastHeartbeatAt: T0 - 30_000, intervalSec: 30, sampleAt: T0 - 30_000, storage: [], docker: [], rejected: { disks: [], containers: [] }, ...patch });
 const scopes = (u: Unchecked[]) => u.map((x) => x.scope);
 
 test("a healthy reading raises nothing; a reading that could not be taken is reported as not checked", () => {
@@ -74,9 +74,34 @@ test("containers: unhealthy and restarting count; running, starting and stopped 
   assert.deepEqual(c.map((x) => x.title), ["Container jellyfin-jellyfin-1 is unhealthy", "Container n8n-n8n-1 keeps restarting"]);
 });
 
+test("rejected entries and missing list items are not observed, so they cannot look clear", () => {
+  const c = healthCheck(facts({ lenovo: lenovo({
+    storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }],
+    docker: [{ name: "searxng", status: "Up 1 hour", health: null }],
+    rejected: { disks: ["/mnt/media", null], containers: ["jellyfin-jellyfin-1"] },
+  }) }));
+  assert.ok(c.observed.has(diskSubject("/")) === false, "a rejected disk without a mount makes every disk not observed");
+  assert.ok(!c.observed.has(diskSubject("/mnt/media")));
+  assert.ok(c.observed.has(containerSubject("searxng")));
+  assert.ok(!c.observed.has(containerSubject("jellyfin-jellyfin-1")));
+  assert.ok(c.unchecked.some((u) => u.scope === containerSubject("jellyfin-jellyfin-1")));
+  const one = healthCheck(facts({ lenovo: lenovo({ storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], rejected: { disks: ["/mnt/media"], containers: [] } }) }));
+  assert.ok(one.observed.has(diskSubject("/")) && !one.observed.has(diskSubject("/mnt/media")));
+});
+
+test("Lenovo readings are stamped with when the sample was taken", () => {
+  const c = healthCheck(facts({ lenovo: lenovo({ sampleAt: T0 - 90_000, storage: [{ mount: "/", usedBytes: 1, totalBytes: 2 }] }) }));
+  assert.equal(c.observed.get(diskSubject("/"))!.at, T0 - 90_000);
+  assert.equal(c.observed.get(SUBJECTS.dataDisk)!.at, T0);
+});
+
 // ---- the posting policy ----
 const cond = (subject: string, severity: "warning" | "critical" = "warning"): HealthCondition => ({ subject, severity, title: `Problem ${subject}`, message: "Fixture." });
-const run = (tracks: ReadonlyMap<string, Track>, c: HealthCondition[], at: number, unchecked: Unchecked[] = [], posted = 0) => decide(tracks, c, unchecked, at, posted);
+/** One check. By default every subject the watch knows is read afresh at `at`. */
+function run(tracks: ReadonlyMap<string, Track>, c: HealthCondition[], at: number, opts: { observed?: Map<string, Observation>; posted?: number } = {}) {
+  const observed = opts.observed ?? new Map([...tracks.keys(), ...c.map((x) => x.subject)].map((k) => [k, { at, maxGap: CONTINUITY_MS }]));
+  return decide(tracks, { conditions: c, observed }, at, opts.posted ?? 0);
+}
 /** Clear checks every minute from `from` for `minutes` minutes; returns the posts and the last tracks. */
 function clearFor(tracks: ReadonlyMap<string, Track>, from: number, minutes: number) {
   let t = tracks;
@@ -92,20 +117,41 @@ function clearFor(tracks: ReadonlyMap<string, Track>, from: number, minutes: num
 test("a new problem is posted once; while it lasts it is not posted again until a day has passed", () => {
   let r = run(new Map(), [cond("a")], T0);
   assert.deepEqual(r.posts.map((p) => [p.subject, p.kind]), [["a", "new"]]);
-  for (const later of [T0 + 60_000, T0 + 3_600_000, T0 + REMIND_AFTER_MS - 1]) assert.deepEqual(run(r.tracks, [cond("a")], later).posts, []);
+  for (const later of [T0 + 60_000, T0 + 3_600_000, T0 + REMIND_AFTER_MS - 1]) {
+    r = run(r.tracks, [cond("a")], later);
+    assert.deepEqual(r.posts, []);
+  }
   r = run(r.tracks, [cond("a")], T0 + REMIND_AFTER_MS);
   assert.equal(r.posts[0]!.kind, "reminder");
   assert.match(r.posts[0]!.title, /^Still: /);
 });
 
-test("worse is posted at once; easing is not; worsening again is posted only after an hour or if worse than ever posted", () => {
+test("worse is posted at once; easing is not; rising back is posted only after an hour (consecutive checks)", () => {
   let r = run(new Map(), [cond("a", "warning")], T0);
   r = run(r.tracks, [cond("a", "critical")], T0 + 60_000);
   assert.deepEqual(r.posts.map((p) => p.kind), ["worse"]);
   r = run(r.tracks, [cond("a", "warning")], T0 + 120_000);
   assert.deepEqual(r.posts, []);
-  assert.deepEqual(run(r.tracks, [cond("a", "critical")], T0 + 180_000).posts, [], "within the hour: no second escalation");
-  assert.deepEqual(run(r.tracks, [cond("a", "critical")], T0 + 60_000 + REESCALATE_AFTER_MS).posts.map((p) => p.kind), ["worse"]);
+  r = run(r.tracks, [cond("a", "critical")], T0 + 180_000);
+  assert.deepEqual(r.posts, [], "within the hour: no second escalation");
+  let t = T0 + 180_000;
+  const kinds: string[] = [];
+  while (t < T0 + 60_000 + REESCALATE_AFTER_MS + 120_000) {
+    t += 60_000;
+    r = run(r.tracks, [cond("a", "critical")], t);
+    kinds.push(...r.posts.map((p) => p.kind));
+  }
+  assert.deepEqual(kinds, ["worse"], "posted once, an hour after the last post");
+});
+
+test("an escalation held back by the hourly cap is posted on the next check with room", () => {
+  let r = run(new Map(), [cond("a", "warning")], T0);
+  r = run(r.tracks, [cond("a", "critical")], T0 + 60_000, { posted: HOURLY_CAP });
+  assert.deepEqual(r.posts, []);
+  r = run(r.tracks, [cond("a", "critical")], T0 + 120_000, { posted: HOURLY_CAP });
+  assert.deepEqual(r.posts, []);
+  r = run(r.tracks, [cond("a", "critical")], T0 + 180_000);
+  assert.deepEqual(r.posts.map((p) => [p.kind, p.severity]), [["worse", "critical"]]);
 });
 
 test("resolved needs 15 minutes of unbroken clear readings, so a flapping problem is not posted again", () => {
@@ -122,28 +168,56 @@ test("resolved needs 15 minutes of unbroken clear readings, so a flapping proble
   assert.equal(run(clear.tracks, [cond("a")], t + 2 * CLEAR_AFTER_MS + 120_000).posts[0]!.kind, "new");
 });
 
-test("a reading that could not be taken is not a clear reading", () => {
+test("a subject that is not read is not clear: a problem stays open while its readings are missing", () => {
   let r = run(new Map(), [cond(diskSubject("/"))], T0);
-  const unchecked: Unchecked[] = [{ scope: SUBJECTS.disk, reason: "No recent sample." }];
-  // The Lenovo goes quiet for an hour: its disk problem stays open.
   for (let m = 1; m <= 60; m++) {
-    r = run(r.tracks, [], T0 + m * 60_000, unchecked);
+    r = run(r.tracks, [], T0 + m * 60_000, { observed: new Map() });
     assert.deepEqual(r.posts, []);
   }
   assert.equal(r.tracks.get(diskSubject("/"))!.active, true);
-  // It comes back still full: nothing new is posted.
-  assert.deepEqual(run(r.tracks, [cond(diskSubject("/"))], T0 + 61 * 60_000).posts, []);
+  assert.deepEqual(run(r.tracks, [cond(diskSubject("/"))], T0 + 61 * 60_000).posts, [], "back and still full: nothing new");
+});
+
+test("the same stored sample read again does not move the clear spell on", () => {
+  let r = run(new Map(), [cond("d")], T0);
+  const sample = new Map([["d", { at: T0 + 60_000, maxGap: 15 * 60_000 }]]);
+  for (let m = 1; m <= 40; m++) {
+    r = run(r.tracks, [], T0 + m * 60_000, { observed: sample });
+    assert.deepEqual(r.posts, []);
+  }
+  assert.equal(r.tracks.get("d")!.clearSince, T0 + 60_000);
+  // Fresh samples every ten minutes (a slow collector, allowed gap 30 minutes): resolved once they span 15 minutes.
+  const kinds: string[] = [];
+  for (const at of [T0 + 11 * 60_000, T0 + 21 * 60_000]) {
+    r = run(r.tracks, [], T0 + 41 * 60_000 + at - T0, { observed: new Map([["d", { at, maxGap: 30 * 60_000 }]]) });
+    kinds.push(...r.posts.map((p) => p.kind));
+  }
+  assert.deepEqual(kinds, ["resolved"]);
 });
 
 test("a gap between clear readings restarts the clear spell", () => {
   let r = run(new Map(), [cond("a")], T0);
   r = run(r.tracks, [], T0 + 60_000);
-  // No check for 20 minutes (the process was suspended), then a clear reading: the spell starts again.
   r = run(r.tracks, [], T0 + 21 * 60_000);
   assert.deepEqual(r.posts, []);
   assert.equal(r.tracks.get("a")!.clearSince, T0 + 21 * 60_000);
   assert.ok(CONTINUITY_MS < 20 * 60_000);
   assert.deepEqual(clearFor(r.tracks, T0 + 22 * 60_000, 14).posts.map((p) => p.kind), ["resolved"]);
+});
+
+test("a failed post undoes only what was posted: an interrupted clear spell stays interrupted", () => {
+  const start = run(new Map(), [cond("a", "warning")], T0);
+  const r = clearFor(start.tracks, T0 + 60_000, 13);
+  const before = r.tracks.get("a")!;
+  assert.notEqual(before.clearSince, null);
+  const worse = run(r.tracks, [cond("a", "critical")], T0 + 15 * 60_000);
+  assert.deepEqual(worse.posts.map((p) => p.kind), ["worse"]);
+  const rolled = withPublication(worse.tracks.get("a")!, before)!;
+  assert.equal(rolled.clearSince, null, "the clear spell is not restored");
+  assert.equal(rolled.severity, "critical", "what was seen is kept");
+  assert.equal(rolled.postedSeverity, "warning", "what was posted is rolled back");
+  assert.equal(run(new Map([["a", rolled]]), [], T0 + 16 * 60_000).posts.length, 0, "one clear reading does not resolve it");
+  assert.equal(withPublication(worse.tracks.get("a")!, undefined), null);
 });
 
 test("no more than the hourly cap is posted; critical first; the rest are looked at again next check", () => {
@@ -153,7 +227,7 @@ test("no more than the hourly cap is posted; critical first; the rest are looked
   assert.equal(r.posts.length, HOURLY_CAP);
   assert.equal(r.posts[0]!.subject, "crit");
   assert.equal(r.tracks.size, HOURLY_CAP, "unposted problems are not remembered as posted");
-  assert.deepEqual(run(r.tracks, many, T0 + 60_000, [], HOURLY_CAP).posts, []);
+  assert.deepEqual(run(r.tracks, many, T0 + 60_000, { posted: HOURLY_CAP }).posts, []);
   assert.equal(run(r.tracks, many, T0 + 3_600_000).posts.length, many.length - HOURLY_CAP);
 });
 

@@ -157,6 +157,11 @@ describe("health watch on a real database", () => {
     lenovoSample(now, full);
     assert.equal(watch(() => now).tick().length, 1);
     assert.equal((await rows()).length, 1);
+    // The reserve is bounded: past it, health posts are refused too.
+    host.db.exec(`with recursive n(i) as (select 1 union all select i + 1 from n where i < ${limits.essentialReserve})
+      insert into platform_events (id, workspace, type, source, severity, observed_at, received_at, correlation_id, dedup_key, payload_version, payload)
+      select 'more-' || i, 'home', 'fixture.measurement', 'fixture', 'info', 1, ${Date.now()}, 'fill', 'more-' || i, 1, '{}' from n`);
+    assert.throws(() => platform.notifyHealth({ subject: "health.fixture", severity: "critical", title: "Fixture", message: "Fixture.", observedAt: now }), /event_budget/);
   });
 
   it("posts nothing until its earlier posts can be read, then carries on", () => {
@@ -183,6 +188,32 @@ describe("health watch on a real database", () => {
     assert.equal(w.tick().length, 1);
   });
 
+  it("a disk whose figures turn bad, or a container that disappears, does not count as recovered", async () => {
+    let now = Date.now();
+    const w = watch(() => now);
+    lenovoSample(now, { storage: [{ mount: "/", usedBytes: 98 * GB, totalBytes: 100 * GB }], docker: [{ name: "jellyfin-jellyfin-1", status: "Up 1 hour (unhealthy)", health: null }] });
+    assert.equal(w.tick().length, 2);
+    for (let m = 1; m <= 40; m++) {
+      now += 60_000;
+      lenovoSample(now, { storage: [{ mount: "/", usedBytes: null, totalBytes: 100 * GB }], docker: [] });
+      assert.deepEqual(w.tick(), [], `minute ${m}`);
+    }
+    assert.equal((await rows()).length, 2);
+    assert.ok((await rows()).every((r) => r.severity !== "info"));
+  });
+
+  it("a sample stamped in the future is not used, and a delayed one counts from when it was taken", () => {
+    const now = Date.now();
+    lenovoSample(now, full);
+    host.db.prepare("update telemetry set collected_at = ? where collector_id = 'c-lenovo'").run(now + 3_600_000);
+    const ahead = readHealthFacts(host.db, dir, () => "ok", now).lenovo!;
+    assert.equal(ahead.sampleAt, null);
+    assert.equal(ahead.storage, null);
+    host.db.prepare("update telemetry set collected_at = ? where collector_id = 'c-lenovo'").run(now - 2 * 3_600_000);
+    assert.equal(readHealthFacts(host.db, dir, () => "ok", now).lenovo!.sampleAt, now - 2 * 3_600_000);
+    assert.deepEqual(watch(() => now).tick(), [], "a two-hour-old sample is not evidence");
+  });
+
   it("a silent Lenovo is reported, and its old disk reading is not", () => {
     const now = Date.now();
     lenovoSample(now - 2 * 3_600_000, { storage: [{ mount: "/", usedBytes: 99 * GB, totalBytes: 100 * GB }], docker: [] });
@@ -207,7 +238,9 @@ describe("sample figures are checked before use", () => {
     });
     assert.deepEqual(lists.storage, [{ mount: "/", usedBytes: 10, totalBytes: 100 }]);
     assert.deepEqual(lists.docker, [{ name: "a", status: "Up 1 hour", health: null }]);
-    assert.deepEqual(sampleLists({ storage: "nope" }), { storage: null, docker: null });
-    assert.deepEqual(sampleLists(null), { storage: null, docker: null });
+    assert.deepEqual(lists.rejected, { disks: ["/nan", "/neg", "/str", "/zero", "/over", null, null], containers: ["b", null, null] });
+    const none = { storage: null, docker: null, rejected: { disks: [], containers: [] } };
+    assert.deepEqual(sampleLists({ storage: "nope" }), none);
+    assert.deepEqual(sampleLists(null), none);
   });
 });

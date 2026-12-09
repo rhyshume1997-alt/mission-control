@@ -1,46 +1,50 @@
 import { statfsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { decide, healthCheck, tracksFromInbox, type HealthFacts, type Post, type Track } from "../resilience/health-watch.ts";
+import { decide, healthCheck, tracksFromInbox, withPublication, type HealthFacts, type Post, type Track } from "../resilience/health-watch.ts";
 import { resilienceLimits } from "./resilience-store.ts";
 
 type Notify = (input: { subject: string; severity: Post["severity"]; title: string; message: string; observedAt: number; reopen: boolean }) => boolean;
 type Lenovo = NonNullable<HealthFacts["lenovo"]>;
 
 const MAX_BYTES = 2 ** 53 - 1;
+/** How far ahead of the server's clock a collector's clock may run before its samples are not trusted. */
+const CLOCK_SKEW_MS = 5 * 60_000;
 const bytes = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_BYTES ? v : null);
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() !== "" ? v.slice(0, max) : null);
 
 /**
  * The collector's sample is JSON it wrote; it was checked when it arrived, but it is checked again here before any
- * figure is used. A disk without a sane size, or a container without a name and status, is left out. Null means the
- * sample did not carry the list at all (so that check could not be made).
+ * figure is used. A disk without a sane size, or a container without a name and status, is left out and listed as
+ * rejected (by mount or name when those were readable), so its check counts as not made. Null means the sample did
+ * not carry the list at all.
  */
-export function sampleLists(payload: unknown): { storage: Lenovo["storage"]; docker: Lenovo["docker"] } {
+export function sampleLists(payload: unknown): { storage: Lenovo["storage"]; docker: Lenovo["docker"]; rejected: Lenovo["rejected"] } {
+  const rejected: Lenovo["rejected"] = { disks: [], containers: [] };
   const p = payload && typeof payload === "object" ? (payload as { storage?: unknown; docker?: unknown }) : {};
   let storage: Lenovo["storage"] = null;
   if (Array.isArray(p.storage)) {
     storage = [];
     for (const d of p.storage.slice(0, 32)) {
-      if (!d || typeof d !== "object") continue;
-      const r = d as Record<string, unknown>;
+      const r = d && typeof d === "object" ? (d as Record<string, unknown>) : {};
       const mount = text(r.mount, 120);
       const used = bytes(r.usedBytes);
       const total = bytes(r.totalBytes);
       if (mount && used !== null && total !== null && total > 0 && used <= total) storage.push({ mount, usedBytes: used, totalBytes: total });
+      else rejected.disks.push(mount);
     }
   }
   let docker: Lenovo["docker"] = null;
   if (Array.isArray(p.docker)) {
     docker = [];
     for (const c of p.docker.slice(0, 64)) {
-      if (!c || typeof c !== "object") continue;
-      const r = c as Record<string, unknown>;
-      const name = text(r.name, 80);
+      const r = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
+      const name = text(r.name, 200);
       const status = text(r.status, 80);
       if (name && status) docker.push({ name, status, health: text(r.health, 40) });
+      else rejected.containers.push(name);
     }
   }
-  return { storage, docker };
+  return { storage, docker, rejected };
 }
 
 /** Reads the facts the health watch needs. Anything that cannot be read is reported as not read, never as a problem. */
@@ -64,13 +68,15 @@ export function readHealthFacts(db: DatabaseSync, dataDir: string, storageBudget
     .prepare("select id, interval_sec, last_heartbeat_at from collectors where inventory_id = 'lenovo' and revoked_at is null order by created_at desc limit 1")
     .get() as { id: string; interval_sec: number; last_heartbeat_at: number | null } | undefined;
   if (row) {
-    const sample = db.prepare("select payload, received_at from telemetry where collector_id = ? order by received_at desc limit 1").get(row.id) as { payload: string; received_at: number } | undefined;
-    let lists: { storage: Lenovo["storage"]; docker: Lenovo["docker"] } = { storage: null, docker: null };
-    if (sample) {
+    const sample = db.prepare("select payload, received_at, collected_at from telemetry where collector_id = ? order by received_at desc limit 1").get(row.id) as { payload: string; received_at: number; collected_at: number } | undefined;
+    let lists: Pick<Lenovo, "storage" | "docker" | "rejected"> = { storage: null, docker: null, rejected: { disks: [], containers: [] } };
+    // A sample counts from when it was taken, not when it arrived; one stamped in the future is not used at all.
+    const takenAt = sample && Number.isFinite(sample.collected_at) && sample.collected_at <= Math.min(sample.received_at, now) + CLOCK_SKEW_MS ? Math.min(sample.collected_at, sample.received_at) : null;
+    if (sample && takenAt !== null) {
       try { lists = sampleLists(JSON.parse(sample.payload)); } catch { /* an unreadable sample carries nothing */ }
     }
     const interval = Number.isFinite(row.interval_sec) && row.interval_sec > 0 ? row.interval_sec : 30;
-    lenovo = { lastHeartbeatAt: row.last_heartbeat_at, intervalSec: interval, sampleAt: sample?.received_at ?? null, ...lists };
+    lenovo = { lastHeartbeatAt: row.last_heartbeat_at, intervalSec: interval, sampleAt: takenAt, ...lists };
   }
   return { now, dataDisk, storageBudget: budget, lenovo };
 }
@@ -92,8 +98,8 @@ export function createHealthWatch(options: {
   const log = options.log ?? ((m: string) => console.error(m));
   let tracks: Map<string, Track> | null = null;
   let postedAt: number[] = [];
-  const lastLogged = new Map<string, number>();
-  const warn = (key: string, now: number, message: string) => {
+  const lastLogged = new Map<"init" | "facts" | "off" | "post", number>();
+  const warn = (key: "init" | "facts" | "off" | "post", now: number, message: string) => {
     // At most one line per kind of failure every 30 minutes.
     if (now - (lastLogged.get(key) ?? -Infinity) < 30 * 60_000) return;
     lastLogged.set(key, now);
@@ -114,8 +120,14 @@ export function createHealthWatch(options: {
         }
       }
       while (postedAt.length && now - postedAt[0]! >= 3_600_000) postedAt.shift();
-      const { conditions, unchecked } = healthCheck(options.facts(now));
-      const result = decide(tracks, conditions, unchecked, now, postedAt.length);
+      let check: ReturnType<typeof healthCheck>;
+      try {
+        check = healthCheck(options.facts(now));
+      } catch (error) {
+        warn("facts", now, `the readings could not be taken (${error instanceof Error ? error.constructor.name : "unknown"})`);
+        return [];
+      }
+      const result = decide(tracks, check, now, postedAt.length);
       const sent: Post[] = [];
       for (const post of result.posts) {
         let ok = false;
@@ -124,12 +136,12 @@ export function createHealthWatch(options: {
           ok = options.notify({ subject: post.subject, severity: post.severity, title: post.title, message: post.message, observedAt: now, reopen: post.kind !== "resolved" });
           if (!ok) warn("off", now, "the notifications inbox is switched off; health notices wait until it is on");
         } catch (error) {
-          warn(`throw:${error instanceof Error ? error.message : "unknown"}`, now, `a notice could not be posted (${error instanceof Error ? error.message : "unknown error"})`);
+          warn("post", now, `a notice could not be posted (${error instanceof Error ? error.message.slice(0, 80) : "unknown error"})`);
         }
         if (!ok) {
-          // Not posted: forget this decision so the next check tries again.
-          const before = tracks.get(post.subject);
-          if (before) result.tracks.set(post.subject, before);
+          // Not posted: undo only what says it was posted, so the next check tries again. What was seen stays.
+          const rolled = withPublication(result.tracks.get(post.subject)!, tracks.get(post.subject));
+          if (rolled) result.tracks.set(post.subject, rolled);
           else result.tracks.delete(post.subject);
           continue;
         }

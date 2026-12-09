@@ -20,6 +20,8 @@ export const limits = {
   payloadBytes: 1_024,
   warningBytes: 256_000_000,
   stopBytes: 1_000_000_000,
+  /** Rows the health watch may use past the event and notification budgets. */
+  essentialReserve: 200,
 } as const;
 
 export class PlatformError extends Error {
@@ -206,7 +208,8 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
   }
 
   // Called inside the caller's transaction. Stable keys are scoped to source and event type. An essential event (the
-  // health watch's, at most six an hour) is kept even past the budget, so "storage is full" can still be said.
+  // health watch's, at most six an hour) may use a small reserve past the budget, so "storage is full" can still be
+  // said; the hourly maintenance still deletes old events, which frees the reserve again.
   function append(input: EventInput, optional = false, essential = false) {
     const event = eventInput.parse(input);
     const payload = JSON.stringify(payloads[event.type].parse(event.payload));
@@ -221,7 +224,8 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
       )
       .get(workspace, event.source, event.type, event.dedupKey);
     if (existing) return { id: String(existing.id), duplicate: true };
-    if (!essential && (count(db, "platform_events") >= limits.events || diskFull())) {
+    const events = count(db, "platform_events");
+    if (essential ? events >= limits.events + limits.essentialReserve : events >= limits.events || diskFull()) {
       if (optional) return null;
       throw new PlatformError(507, "event_budget");
     }
@@ -355,7 +359,7 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
             "select id from platform_notifications where workspace = ? and source = ? and subject = ?",
           )
           .get(workspace, item.source, item.subject);
-        if (!existing && !essential && count(db, "platform_notifications") >= limits.notifications)
+        if (!existing && count(db, "platform_notifications") >= limits.notifications + (essential ? limits.essentialReserve : 0))
           throw new PlatformError(507, "notification_budget");
         db.prepare(
           `insert into platform_notifications
