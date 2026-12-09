@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const [, , pwPath] = process.argv;
 const { chromium } = await import(pathToFileURL(pwPath).href);
-const BASE = "http://127.0.0.1:5312";
+const BASE = process.env.MC_AUDIT_BASE ?? "http://127.0.0.1:5312";
 const password = readFileSync(process.env.MC_AUDIT_PASSWORD_FILE ?? "./mcdata/operator-pass.txt", "utf8").trim();
 const browser = await chromium.launch({ executablePath: process.env.MC_AUDIT_CHROMIUM });
 const cases = [
@@ -11,6 +11,8 @@ const cases = [
   { name: "tablet, touch, stored wide", vp: { width: 768, height: 1024 }, touch: true, stored: "0" },
   { name: "desktop 1280, mouse, no stored choice", vp: { width: 1280, height: 800 }, touch: false, stored: null },
   { name: "desktop 900, mouse, stored narrow", vp: { width: 900, height: 800 }, touch: false, stored: "1" },
+  { name: "tablet, touch, storage blocked", vp: { width: 768, height: 1024 }, touch: true, stored: "BLOCK" },
+  { name: "tablet, touch, junk stored value", vp: { width: 768, height: 1024 }, touch: true, stored: "yes" },
 ];
 let cookies = null;
 for (const c of cases) {
@@ -24,7 +26,8 @@ for (const c of cases) {
     cookies = await context.cookies();
   }
   await context.addInitScript((stored) => {
-    if (sessionStorage.getItem("seeded") !== "1") {
+    if (stored === "BLOCK") { Storage.prototype.getItem = () => { throw new Error("blocked"); }; }
+    else if (sessionStorage.getItem("seeded") !== "1") {
       sessionStorage.setItem("seeded", "1");
       if (stored === null) localStorage.removeItem("mc-sidebar-collapsed"); else localStorage.setItem("mc-sidebar-collapsed", stored);
     }

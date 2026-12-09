@@ -83,10 +83,29 @@ themes, plus the record pages with labelled fixture records. Screenshots and res
 | 21 | Chat replies, phone | A table in a reply was squeezed to one letter per line. | Table cells keep at least 5rem; the table scrolls sideways in its own strip. | Fixed |
 | 22 | Ozo briefing, tablet and phone | The "On" checkbox label was 39 px wide. | At least 44 px wide on touch screens. | Fixed |
 | 23 | Integrations | The static "Phase N" list, a disabled secret field and a disabled "Authorise live connection" button. | Links to where each kind of connection is set up (Connections, Businesses, Devices, Network, Security, Settings) and a read-only list from the live capability register (operator only). | Fixed |
-| 24 | Activity, Setup, Help, Overview, Devices, Local AI, Tablet, the demonstration banner and the page description | Text written before the Lenovo was installed: "Ubuntu is not installed", "Lenovo is not provisioned", "No management API is exposed", "API keys are still refused", a seven-phase roadmap. | Reworded to the current facts. The Tablet alerts now say which machine has no collector reporting instead of a fixed sentence. Help points to `docs/ROADMAP.md` and the install guides instead of copying them. | Fixed |
+| 24 | Activity, Setup, Help, Overview, Devices, Local AI, Tablet, the demonstration banner and the page description | Text written before the Lenovo was installed: "Ubuntu is not installed", "Lenovo is not provisioned", "No management API is exposed", "API keys are still refused", a seven-phase roadmap. | Reworded to the current facts. The Tablet alerts now name each machine with no collector reading instead of a fixed sentence. Help points to `docs/ROADMAP.md` and the install guides instead of copying them. | Fixed |
 | 25 | Network, Agents | An always-refused "Wake workstation" button; six static "Phase N" agent cards, one saying Claude Code had no way in. | Removed; the text says there is no Wake on LAN sender and points to the Desktop worker panel. | Fixed |
 | 26 | Kiosk, phone | Six furniture hotspots under 44 px. | None: the kiosk is the tablet's screen, not a phone page. | Noted |
 | 27 | Chat, phone | The composer takes about half the screen, so little of a long reply shows at once. | None: a design choice, not a defect. | Noted |
+
+### Review
+
+Reviewed by ChatGPT (a separate chat, 9 December 2026) against the full diff: no blockers, five "should fix", three
+nits. All eight were checked against the code and acted on:
+
+- The sidebar default now comes from the screen even when storage is blocked, and only a stored "1" or "0" counts as
+  a choice, in both the boot script and the shell. Rechecked with blocked storage and a junk value.
+- Integrations clears the register when the session changes, aborts the request on leaving, checks the response's
+  shape before showing it, announces loading and failure, and offers "Try again".
+- Automations says plainly that it shows no live workflow data and that a connected n8n's summary is on Businesses.
+- Wording narrowed where a guarantee was broader than the code: "nothing that changes a machine, a network or an
+  account is on by default"; "no deploy, email or n8n-run feature of its own; agent jobs you start run with the access
+  you give them"; outside services are contacted "for work you start, or through a connection you switched on". "Keys
+  are never shown again" stays: the server returns only the time a key was saved.
+- The Wake on LAN notice no longer mentions a removed control.
+- Kiosk tabs wrap instead of truncating (checked at 200% text).
+- A missing collector reading is described as "no reading" rather than "no collector", since it can also mean the
+  data has not loaded.
 
 The default device records still describe the Lenovo as "Not provisioned". They are the owner's own editable
 records, stored in the profile, so this pass does not change them.

@@ -222,8 +222,8 @@ export function TabletPage() {
             <article className="rounded-3xl border border-border bg-surface p-4 sm:col-span-2">
               <h2 className="text-lg font-medium">Alerts</h2>
               <ul className="mt-3 grid gap-2 text-sm text-muted">
-                {!workstation ? <li>The workstation has no collector reporting.</li> : null}
-                {!lenovo ? <li>The Lenovo has no collector reporting.</li> : null}
+                {!workstation ? <li>No reading from the workstation&apos;s collector.</li> : null}
+                {!lenovo ? <li>No reading from the Lenovo&apos;s collector.</li> : null}
                 <li>Commands remain locked.</li>
                 {link === "offline" ? <li>The server is unreachable. This panel is showing its last local copy.</li> : null}
                 {workstation?.link === "disconnected" ? <li>The workstation collector looks disconnected. Its last sample is stale.</li> : null}

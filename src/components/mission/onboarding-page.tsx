@@ -99,7 +99,7 @@ export function OnboardingPage() {
         {step === 4 ? (
           <ul className="grid gap-2">
             <li>Keys you add on Connections stay on the server, in files only the service can read. They are never shown again.</li>
-            <li>Mission Control does not deploy, send messages or start n8n workflows, and it has no Wake on LAN sender.</li>
+            <li>Mission Control has no deploy, email or n8n-run feature of its own, and no Wake on LAN sender. Agent jobs you start run with the access you give them.</li>
             <li>Every live capability starts off. Settings shows System readiness, the capability register and the commissioning steps for each one.</li>
             <li>Machine monitoring is read only.</li>
             <li>It is designed to run on the Lenovo, so it keeps going when the desktop is off.</li>

@@ -115,7 +115,7 @@ export function DocsPage() {
             <p>Inputs that become links must be http or https and must not carry a username or password. Device names and notes are length-limited.</p>
             <p>A collector token can post readings and nothing else, so it cannot wake or change a machine. Destructive actions need a typed confirmation and stay default-deny.</p>
             <p>The local log can be edited by anyone who can open devtools. Treat it as a notebook.</p>
-            <p>Dependency review belongs in the repository toolchain before a collector is allowed to run. Mission Control contacts an outside service only through a connection you switched on.</p>
+            <p>Dependency review belongs in the repository toolchain before a collector is allowed to run. Mission Control contacts outside services only for work you start, such as a chat or a mission, or through a connection you switched on.</p>
           </article>
         </TabsContent>
       </Tabs>

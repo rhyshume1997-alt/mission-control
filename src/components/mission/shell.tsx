@@ -95,14 +95,16 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   const [moreOpen, setMoreOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   useEffect(() => {
+    // A touch tablet in portrait (under 1024 px) starts with the narrow sidebar so pages, and the office, get the
+    // width. A narrow desktop window keeps the full sidebar. Once the sidebar is opened or closed on a device, that
+    // choice wins. The boot script in __root.tsx applies the same rule before paint; keep the two in step.
+    let narrow = window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches;
     try {
-      // A touch tablet in portrait (under 1024 px) starts with the narrow sidebar so pages, and the office, get the
-      // width. A narrow desktop window keeps the full sidebar. Once the sidebar is opened or closed on a device, that
-      // choice wins.
       const stored = localStorage.getItem(SIDEBAR_KEY);
-      setCollapsed(stored === null ? window.matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches : stored === "1");
+      if (stored === "1" || stored === "0") narrow = stored === "1";
       setMoreOpen(localStorage.getItem(FOLD_KEY) === "1");
-    } catch { /* private mode: defaults */ }
+    } catch { /* storage blocked: the default stands */ }
+    setCollapsed(narrow);
     setSidebarReady(true);
   }, []);
   const toggleMore = () => setMoreOpen((was) => {

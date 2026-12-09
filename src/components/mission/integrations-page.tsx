@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { PageIntro, Panel } from "@/components/mission/bits";
+import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
 
 /** Where each kind of connection is set up. Nothing here connects to anything; it points to the page that does. */
@@ -15,24 +16,34 @@ const places = [
 
 type Cap = { id: string; area: string; name: string; state: string; enable: string };
 type Register = { count: Record<string, number>; capabilities: Cap[] };
+/** The register comes from the server as JSON; check its shape before rendering it. */
+function asRegister(body: unknown): Register | null {
+  if (!body || typeof body !== "object") return null;
+  const { count, capabilities } = body as Partial<Register>;
+  if (!count || typeof count !== "object" || !Array.isArray(capabilities)) return null;
+  const ok = capabilities.every((c) => c && typeof c.id === "string" && typeof c.name === "string" && typeof c.state === "string" && typeof c.area === "string");
+  return ok ? { count, capabilities } : null;
+}
 const tone: Record<string, string> = { unavailable: "text-subtle", simulated: "text-warn", implemented: "text-info", configured: "text-ok", commissioned: "text-ok" };
 
 export function IntegrationsPage() {
   const session = usePlatformSession();
   const operator = session.role === "operator";
   const [register, setRegister] = useState<Register | null | "failed">(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    setRegister(null);
     if (!operator) return;
-    let live = true;
-    fetch("/api/v1/release/state", { credentials: "same-origin", headers: { "x-mc-request": "1" } })
-      .then((r) => (r.ok ? (r.json() as Promise<Register>) : Promise.reject(new Error(String(r.status)))))
-      .then((body) => live && setRegister(body))
-      .catch(() => live && setRegister("failed"));
-    return () => {
-      live = false;
-    };
-  }, [operator]);
+    const abort = new AbortController();
+    fetch("/api/v1/release/state", { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: abort.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((body) => setRegister(asRegister(body) ?? "failed"))
+      .catch(() => {
+        if (!abort.signal.aborted) setRegister("failed");
+      });
+    return () => abort.abort();
+  }, [operator, session.email, attempt]);
 
   return (
     <div>
@@ -58,9 +69,12 @@ export function IntegrationsPage() {
           {!operator ? (
             <p className="text-sm text-muted">Only the operator can see the live capability register.</p>
           ) : register === null ? (
-            <p className="text-sm text-muted">Reading the register…</p>
+            <p role="status" className="text-sm text-muted">Reading the register…</p>
           ) : register === "failed" ? (
-            <p className="text-sm text-muted">The register could not be read. Settings shows it in full.</p>
+            <div role="status" className="flex flex-wrap items-center gap-3">
+              <p className="text-sm text-muted">The register could not be read.</p>
+              <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+            </div>
           ) : (
             <>
               <p className="text-sm text-muted">

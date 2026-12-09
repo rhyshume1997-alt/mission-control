@@ -12,7 +12,7 @@ export function AutomationsPage() {
       <PageIntro
         kicker="Automation"
         title="n8n is read, never run"
-        lede="Workflow names, runs and failures come from n8n only after you connect it, read only, for a business workspace. Mission Control never starts or changes a workflow."
+        lede="Mission Control never starts or changes an n8n workflow, and this page shows no live workflow data. Once you connect n8n, read only, for a business workspace, its summary appears on the Businesses page."
       />
       <TruthBanner mode={mode} />
       <div className="grid gap-3 lg:grid-cols-2">

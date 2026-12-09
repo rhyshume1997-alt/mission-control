@@ -16,6 +16,10 @@ Local server only (127.0.0.1, a scratch data folder, a test operator). The produ
 | Tablet 768 px, touch, stored wide | 240 px | none |
 | Desktop 1280 px, mouse, no stored choice | 240 px | none |
 | Desktop 900 px, mouse, stored narrow | 64 px | none |
+| Tablet 768 px, touch, storage blocked | 64 px from the first frame | none |
+| Tablet 768 px, touch, junk stored value | 64 px from the first frame | none |
 
 Environment variables for the scripts: `MC_AUDIT_BASE` (server address), `MC_AUDIT_PASSWORD_FILE`,
 `MC_AUDIT_CHROMIUM` (browser executable), `MC_AUDIT_THEME` (`light` or `dark`).
+
+Kiosk tabs at 768 px with the root text size at 200%: no label clipped; the tabs grow from 48 to 98 px tall and wrap.

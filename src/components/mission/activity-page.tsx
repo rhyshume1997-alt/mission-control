@@ -4,8 +4,8 @@ import { useMission } from "@/lib/mission/store";
 const notices = [
   "Machine readings appear only after a collector on that machine is registered. Without one, a page says there is no reading.",
   "The server keeps its own record of sign-ins, approvals and setting changes: Security events, on the Backups page.",
-  "Wake on LAN has no sender, so that control is always refused.",
-  "Anything that changes a machine, a network or an account needs a gate, a host setting and your approval.",
+  "Mission Control cannot wake a machine: it has no Wake on LAN sender.",
+  "Nothing that changes a machine, a network or an account is on by default. Settings shows what you have switched on.",
 ];
 
 export function ActivityPage() {
