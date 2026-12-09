@@ -45,6 +45,7 @@ import { createInferenceLease, type InferenceLease } from "./inference-lease.ts"
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
 import { createHealthWatch, readHealthFacts } from "./health-host.ts";
+import { healthConditions } from "../resilience/health-watch.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
 import { pressureReason } from "../ozo/pressure.ts";
@@ -175,7 +176,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     workers = createWorkerRouter(workerStore, { refused: () => refusals.note("worker_credential_refused") });
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
-    resilience = createResilience(db, config, { clock: config.now });
+    // The maintenance report includes the health watch's current problems, read fresh on each request.
+    resilience = createResilience(db, config, { clock: config.now, health: () => healthConditions(readHealthFacts(db, config.dataDir, () => platform.storageStatus(), (config.now ?? Date.now)())) });
     release = createRelease(db, config, { clock: config.now });
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
     const reachable = config.platformSimulation !== true && !config.previewSession;

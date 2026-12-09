@@ -32,6 +32,11 @@ it("a fresh host reports no backups as critical, a clean configuration, closed w
     assert.match(s.network, /Nothing here changes a firewall/);
     assert.ok(s.dependencies.total > 10);
     assert.ok(s.config.length >= 1);
+    // The maintenance report: no backup is "needs action", and the health watch was read (nothing enrolled, so no problems).
+    assert.equal(s.report.verdict, "action");
+    assert.deepEqual(s.report.sections.map((x: any) => x.id), ["disk", "backups", "config", "rotation", "dependencies", "health"]);
+    assert.equal(s.report.sections.find((x: any) => x.id === "backups").status, "action");
+    assert.deepEqual(s.report.sections.find((x: any) => x.id === "health").lines, ["No disk, collector or container problems right now."]);
   } finally { f.close(); }
 });
 
