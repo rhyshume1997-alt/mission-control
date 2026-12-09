@@ -105,12 +105,13 @@ export function createPlatform(db: DatabaseSync, dataDir: string, simulation: bo
      * The health watch's posts. The watch decides when to post (see health-watch.ts); each post is its own event and
      * updates the one inbox row for its subject. Returns false when the inbox is switched off.
      */
-    notifyHealth(input: { subject: string; severity: "info" | "warning" | "critical"; title: string; message: string; observedAt: number }): boolean {
+    notifyHealth(input: { subject: string; severity: "info" | "warning" | "critical"; title: string; message: string; observedAt: number; reopen?: boolean }): boolean {
       if (!moduleState(db, "notifications", undefined).enabled) return false;
       const key = `${input.observedAt.toString(36)}-${input.subject}`.slice(0, 80);
       const result = store.publishNotification(
         { workspace, type: "health.alert", source: "health", severity: input.severity, observedAt: Math.min(input.observedAt, Date.now()), correlationId: input.subject, dedupKey: key, payload: { subject: input.subject, message: input.message.slice(0, 240) } },
         { source: "health", subject: input.subject, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+        { reopen: input.reopen === true },
       );
       return result !== null;
     },

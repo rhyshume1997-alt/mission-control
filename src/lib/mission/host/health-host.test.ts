@@ -86,6 +86,33 @@ describe("health watch on a real database", () => {
     assert.deepEqual(restarted.tick(), []);
   });
 
+  it("a problem that comes back after it was dismissed and resolved is shown again; resolved does not reopen it", async () => {
+    let now = Date.now();
+    const platform = createPlatform(host.db, dir, false);
+    const watch = createHealthWatch({ clock: () => now, facts: (at) => readHealthFacts(host.db, dir, () => "ok", at), notify: (n) => platform.notifyHealth(n), inbox: () => platform.healthInbox() });
+    const full = { storage: [{ mount: "/", usedBytes: 95 * GB, totalBytes: 100 * GB }], docker: [] };
+    const fine = { storage: [{ mount: "/", usedBytes: 50 * GB, totalBytes: 100 * GB }], docker: [] };
+    const row = async () => ((await (await request("platform/notifications?state=active")).json()) as { rows: { id: string; source: string; state: string; title: string }[] }).rows.find((r) => r.source === "health");
+    const dismissed = async () => ((await (await request("platform/notifications?state=dismissed")).json()) as { rows: { source: string }[] }).rows.filter((r) => r.source === "health").length;
+
+    lenovoSample(now, full);
+    assert.equal(watch.tick().length, 1);
+    const first = (await row())!;
+    assert.equal((await request(`platform/notifications/${first.id}`, "PUT", { state: "dismissed" })).status, 200);
+    assert.equal(await row(), undefined);
+
+    now += 60_000; lenovoSample(now, fine); watch.tick();
+    now += CLEAR_AFTER_MS; lenovoSample(now, fine);
+    assert.deepEqual(watch.tick().map((p) => p.kind), ["resolved"]);
+    assert.equal(await dismissed(), 1, "resolved leaves a dismissed row dismissed");
+
+    now += 60_000; lenovoSample(now, full);
+    assert.deepEqual(watch.tick().map((p) => p.kind), ["new"]);
+    const back = (await row())!;
+    assert.equal(back.id, first.id, "still one row for the problem");
+    assert.equal(back.state, "unread");
+  });
+
   it("a silent Lenovo is reported, and its old disk reading is not", () => {
     const now = Date.now();
     lenovoSample(now - 2 * 3_600_000, { storage: [{ mount: "/", usedBytes: 99 * GB, totalBytes: 100 * GB }], docker: [] });

@@ -4,7 +4,7 @@ import { decide, healthConditions, tracksFromInbox, type HealthFacts, type Post,
 import { resilienceLimits } from "./resilience-store.ts";
 import { linkState } from "./telemetry.ts";
 
-type Notify = (input: { subject: string; severity: Post["severity"]; title: string; message: string; observedAt: number }) => boolean;
+type Notify = (input: { subject: string; severity: Post["severity"]; title: string; message: string; observedAt: number; reopen: boolean }) => boolean;
 
 /**
  * Reads the facts the health watch needs. Each part is optional: anything that cannot be read is left out, never
@@ -62,7 +62,8 @@ export function createHealthWatch(options: { facts: (now: number) => HealthFacts
       const sent: Post[] = [];
       for (const post of result.posts) {
         let ok = false;
-        try { ok = options.notify({ ...post, observedAt: now }); } catch { ok = false; }
+        // A new, worse or still-present problem is shown again even if its row was dismissed; "resolved" is not.
+        try { ok = options.notify({ subject: post.subject, severity: post.severity, title: post.title, message: post.message, observedAt: now, reopen: post.kind !== "resolved" }); } catch { ok = false; }
         if (!ok) {
           // Not posted (the inbox is off or full): forget this decision so the next tick tries again.
           const before = tracks.get(post.subject);

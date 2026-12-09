@@ -336,7 +336,11 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
         return moduleState(db, id, user.role);
       });
     },
-    publishNotification(input: EventInput, notice: NotificationInput) {
+    /**
+     * Post or update the one inbox row for a subject. With reopen, everyone's read, acknowledged or dismissed state for
+     * that row is cleared, so a problem that comes back is seen again rather than staying dismissed.
+     */
+    publishNotification(input: EventInput, notice: NotificationInput, options: { reopen?: boolean } = {}) {
       maintain();
       const item = notificationInput.parse(notice);
       if (input.source !== item.source || input.severity !== item.severity)
@@ -373,6 +377,12 @@ export function createPlatformStore(db: DatabaseSync, dataDir: string, clock = D
           Number(item.source === "fixture"),
           clock(),
         );
+        if (options.reopen) {
+          db.prepare(
+            `delete from platform_inbox_state where notification_id =
+              (select id from platform_notifications where workspace = ? and source = ? and subject = ?)`,
+          ).run(workspace, item.source, item.subject);
+        }
         return event;
       });
     },
