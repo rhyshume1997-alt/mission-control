@@ -147,7 +147,7 @@ without the owner pressing to talk.
 | Dependency and provider checks; maintenance report | Implemented (partly) | Maintenance report on the Backups page, saved as Markdown. Dependencies: pinning checked here, vulnerabilities in CI. Providers are still checked by hand (Connections, Test connections). |
 | Update and rollback procedure | Implemented (docs) | The deploy script pins the expected commit. |
 | Notifications without flooding | Implemented | Health notices: one row per problem, posted on start, when worse and daily; resolved after 15 clear minutes; at most six an hour; a returning problem is shown again. Sys already had its own hourly cap. |
-| Portability (move to new hardware) | Planned | |
+| Portability (move to new hardware) | Implemented (docs) | [MOVING.md](MOVING.md): a checklist built on the existing backup, restore and install scripts. Not rehearsed. |
 
 ## Earlier foundation (done)
 
