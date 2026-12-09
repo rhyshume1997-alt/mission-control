@@ -158,7 +158,8 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (at.done >= hopLimit) throw new ExecutionRefused(`That was the ${hopLimit}rd step from your message. Write a new message to go further.`);
     const from = e.author as RelayTool;
     const others = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== from);
-    const next = to ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
+    // The owner's choice: ChatGPT checks replies once it is signed in. Until then Codex, then Claude Code.
+    const next = to ?? others.find((t) => t === "chatgpt") ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
     if (!next || !others.includes(next)) throw new ExecutionRefused("No other tool is available on an online desktop worker now to pass this to.");
     const brief = forwardBrief({ from, reply, note: hopFraming });
     const hopNo = at.done + 1;
