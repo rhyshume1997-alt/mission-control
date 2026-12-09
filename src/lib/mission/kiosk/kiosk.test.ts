@@ -7,7 +7,7 @@ import type { OfficeSnapshot } from "../characters/office-state.ts";
 import { BACKOFF_MAX_MS, POLL_MS, STALE_AFTER_MS, backoffDelay, connectionStatus, isFresh } from "./backoff.ts";
 import { dimState, inDimHours, wakeUntil } from "./dimming.ts";
 import { choose, nextPanel, startRotation, tick, touched, type RotationConfig } from "./rotation.ts";
-import { monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles } from "./services.ts";
+import { containerStatus, monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles } from "./services.ts";
 import { defaultKioskSettings, loadKioskSettings, sanitiseKioskSettings, saveKioskSettings, KIOSK_STORAGE_KEY } from "./settings.ts";
 import { activityRows, approvalSummary, completedSummary, conversationSummary, desktopSummary, lenovoSummary, missionSummary, securitySummary, type KioskSnapshot } from "./panels.ts";
 import { wakeLockSupport, wakeText } from "./wake-lock.ts";
@@ -198,13 +198,62 @@ test("Jellyfin is paused / not monitored when absent from a current status page,
   assert.equal(tile(serviceTiles(null, "live"), "jellyfin").state, "Unknown");
 });
 
-test("n8n is Not installed unless Kuma really lists it, and then it links", () => {
+test("n8n is not known without Kuma or a container list, and links only when it is really there", () => {
   const none = serviceTiles(view([mon("Jellyfin", "online")]), "live");
-  assert.equal(tile(none, "n8n").state, "Not installed");
+  assert.equal(tile(none, "n8n").state, "Not known");
   assert.equal(tile(none, "n8n").href, null);
   const some = serviceTiles(view([mon("n8n", "online")]), "live");
   assert.equal(tile(some, "n8n").state, "Online");
   assert.equal(tile(some, "n8n").href, "https://homelab.tail2152e0.ts.net:5443");
+});
+
+// ---- the Lenovo's container list ----
+const box = (docker: { name: string; status: string; health?: string | null }[] | null, link: "online" | "disconnected" | "never" = "online") =>
+  ({ link, docker: docker === null ? null : docker.map((c) => ({ health: null, ...c })) });
+
+test("container status text maps to a state; anything not up is stopped", () => {
+  assert.deepEqual(containerStatus("Up 3 hours (healthy)", null), { state: "Healthy", tone: "ok" });
+  assert.deepEqual(containerStatus("Up 2 minutes", null), { state: "Running", tone: "ok" });
+  assert.deepEqual(containerStatus("Up 10 seconds (health: starting)", null), { state: "Starting", tone: "warn" });
+  assert.deepEqual(containerStatus("Up 1 hour (unhealthy)", null), { state: "Unhealthy", tone: "bad" });
+  assert.deepEqual(containerStatus("Up 4 days (Paused)", null), { state: "Paused", tone: "muted" });
+  assert.deepEqual(containerStatus("Restarting (1) 5 seconds ago", null), { state: "Restarting", tone: "bad" });
+  assert.deepEqual(containerStatus("Exited (137) 2 hours ago", null), { state: "Stopped", tone: "bad" });
+  assert.deepEqual(containerStatus("Up 5 hours", "unhealthy"), { state: "Unhealthy", tone: "bad" });
+});
+
+test("a service Kuma does not watch takes its state from the Lenovo's containers, worst container first", () => {
+  const v = view([mon("Mission Control", "online")]);
+  const t = serviceTiles(v, "live", box([{ name: "umami", status: "Up 2 hours" }, { name: "umami-db", status: "Up 2 hours (unhealthy)" }, { name: "searxng", status: "Up 1 hour (healthy)" }]));
+  assert.equal(tile(t, "umami").state, "Unhealthy");
+  assert.equal(tile(t, "umami").tone, "bad");
+  assert.match(tile(t, "umami").detail, /umami-db: unhealthy/);
+  assert.equal(tile(t, "searxng").state, "Healthy");
+  assert.equal(tile(t, "stirling-pdf").state, "Not running");
+  assert.equal(tile(t, "stirling-pdf").tone, "muted");
+});
+
+test("Kuma's status page wins over the container list", () => {
+  const t = serviceTiles(view([mon("Jellyfin", "offline")]), "live", box([{ name: "jellyfin", status: "Up 3 hours" }]));
+  assert.equal(tile(t, "jellyfin").state, "Offline");
+});
+
+test("the container list is ignored when the Lenovo's collector is not online or Docker was not read", () => {
+  const v = view([mon("Mission Control", "online")]);
+  for (const reading of [box([{ name: "umami", status: "Up 2 hours" }], "disconnected"), box([{ name: "umami", status: "Up 2 hours" }], "never"), box(null)]) {
+    assert.equal(tile(serviceTiles(v, "live", reading), "umami").state, "Not on the status page");
+  }
+  assert.equal(tile(serviceTiles(null, "live", box([{ name: "umami", status: "Up 2 hours" }], "disconnected")), "umami").state, "Unknown");
+});
+
+test("n8n links once its container is running, not when it is missing", () => {
+  const v = view([mon("Mission Control", "online")]);
+  const up = serviceTiles(v, "live", box([{ name: "n8n", status: "Up 1 hour" }]));
+  assert.equal(tile(up, "n8n").state, "Running");
+  assert.equal(tile(up, "n8n").href, "https://homelab.tail2152e0.ts.net:5443");
+  const gone = serviceTiles(v, "live", box([]));
+  assert.equal(tile(gone, "n8n").state, "Not running");
+  assert.equal(tile(gone, "n8n").href, null);
 });
 
 test("tile links use the agreed addresses; Mission Control follows the connection phase", () => {

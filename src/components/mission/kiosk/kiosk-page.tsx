@@ -10,6 +10,7 @@ import { connectionStatus } from "@/lib/mission/kiosk/backoff";
 import { feedIsCurrent } from "@/lib/mission/kiosk/feed";
 import { dimState, wakeUntil } from "@/lib/mission/kiosk/dimming";
 import { choose, startRotation, tick, touched, type RotationState } from "@/lib/mission/kiosk/rotation";
+import { useCollector } from "@/components/mission/readings";
 import { monitoringHeadline, monitoringUnreachable, pendingApprovals, serviceTiles, type ServiceTone } from "@/lib/mission/kiosk/services";
 import { PANEL_LABELS, defaultKioskSettings, loadKioskSettings, saveKioskSettings, sanitiseKioskSettings, type KioskSettings, type PanelId } from "@/lib/mission/kiosk/settings";
 import type { SysMonitoringView } from "@/lib/mission/sys/monitoring";
@@ -134,7 +135,9 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
   const view: SysMonitoringView | null | undefined = current ? snapshot?.monitoring : monitoringUnreachable();
   // The service addresses are shown only after this page has been signed in at least once and is not signed out now.
   const servicesVisible = feed.lastOkAt !== null && !feed.authLost;
-  const tiles = serviceTiles(view, conn.phase);
+  const lenovo = useCollector("lenovo");
+  const containers = current && lenovo ? { link: lenovo.link, docker: lenovo.payload?.docker ?? null } : null;
+  const tiles = serviceTiles(view, conn.phase, containers);
   const headline = monitoringHeadline(view);
   const approvals = pendingApprovals(snapshot);
   const panel: PanelId = settings.panels.includes(rotation.panel) ? rotation.panel : settings.panels[0]!;

@@ -36,8 +36,56 @@ const fromMonitor = (m: Monitor): Pick<ServiceTile, "state" | "tone" | "detail">
 
 const monitoringDown = "Monitoring is not current, so this is not known.";
 
-export function serviceTiles(view: SysMonitoringView | null | undefined, phase: ConnectionPhase): ServiceTile[] {
+/** The Lenovo's running containers, as its collector last listed them (`docker ps` shows running containers only). */
+export type ContainerReading = { link: "online" | "disconnected" | "never"; docker: { name: string; status: string; health: string | null }[] | null };
+
+/** Container names for each service. Several containers can belong to one service (an app and its database). */
+export const CONTAINER_PATTERNS: Record<Exclude<ServiceTile["id"], "mission-control">, RegExp> = {
+  "uptime-kuma": /uptime-?kuma|(^|[-_])kuma([-_]|$)/i,
+  jellyfin: /jellyfin/i,
+  n8n: /n8n/i,
+  adguard: /adguard/i,
+  umami: /umami/i,
+  searxng: /searx/i,
+  "stirling-pdf": /stirling/i,
+};
+
+type Reading = Pick<ServiceTile, "state" | "tone" | "detail">;
+const rank: Record<ServiceTone, number> = { bad: 3, warn: 2, muted: 1, ok: 0 };
+
+/** One container's state from the status text docker prints, e.g. "Up 3 hours (healthy)" or "Restarting (1) 5 seconds ago". */
+export function containerStatus(status: string, health: string | null): { state: string; tone: ServiceTone } {
+  const text = `${status} ${health ?? ""}`.toLowerCase();
+  if (/^up\b/.test(status.trim().toLowerCase())) {
+    if (text.includes("unhealthy")) return { state: "Unhealthy", tone: "bad" };
+    if (text.includes("health: starting") || text.includes("starting")) return { state: "Starting", tone: "warn" };
+    if (text.includes("paused")) return { state: "Paused", tone: "muted" };
+    if (text.includes("healthy")) return { state: "Healthy", tone: "ok" };
+    return { state: "Running", tone: "ok" };
+  }
+  if (text.startsWith("restarting")) return { state: "Restarting", tone: "bad" };
+  return { state: "Stopped", tone: "bad" };
+}
+
+/**
+ * A service's state from the Lenovo's container list: the worst of its containers. Null when the list is not usable
+ * (the collector is not online, or Docker was not read), so the caller falls back to what it already knew.
+ */
+export function fromContainers(reading: ContainerReading | null | undefined, pattern: RegExp): Reading | null {
+  if (!reading || reading.link !== "online" || reading.docker === null) return null;
+  const mine = reading.docker.filter((c) => pattern.test(c.name));
+  if (mine.length === 0) return { state: "Not running", tone: "muted", detail: "No running container for it on the Lenovo. It may not be installed." };
+  const states = mine.map((c) => ({ ...containerStatus(c.status, c.health), name: c.name }));
+  const worst = states.reduce((a, b) => (rank[b.tone] > rank[a.tone] ? b : a));
+  const names = states.map((c) => `${c.name}: ${c.state.toLowerCase()}`).join(", ");
+  return { state: worst.state, tone: worst.tone, detail: `From the Lenovo's container list (${names}).` };
+}
+
+export function serviceTiles(view: SysMonitoringView | null | undefined, phase: ConnectionPhase, containers?: ContainerReading | null): ServiceTile[] {
   const current = view?.status === "current";
+  // Uptime Kuma's status page comes first: it checks the service from outside. The container list fills in services
+  // Kuma does not watch, and says when nothing is running at all.
+  const box = (id: keyof typeof CONTAINER_PATTERNS) => fromContainers(containers, CONTAINER_PATTERNS[id]);
 
   const mc: Pick<ServiceTile, "state" | "tone" | "detail"> =
     phase === "live" ? { state: "Online", tone: "ok", detail: "This screen is talking to it." }
@@ -49,24 +97,28 @@ export function serviceTiles(view: SysMonitoringView | null | undefined, phase: 
   const kumaMonitor = findMonitor(view, /kuma/i);
   if (kumaMonitor) kuma = fromMonitor(kumaMonitor);
   else if (current) kuma = { state: "Online", tone: "ok", detail: "The Lenovo's collector read its status page just now." };
+  else if (box("uptime-kuma")) kuma = box("uptime-kuma")!;
   else if (!view || view.status === "not_connected") kuma = { state: "Not connected", tone: "muted", detail: "No monitoring source is connected yet." };
   else kuma = { state: "Unavailable", tone: "warn", detail: view.reason };
 
   let jellyfin: Pick<ServiceTile, "state" | "tone" | "detail">;
   const jellyfinMonitor = findMonitor(view, /jellyfin/i);
   if (jellyfinMonitor) jellyfin = fromMonitor(jellyfinMonitor);
+  else if (box("jellyfin")) jellyfin = box("jellyfin")!;
   else if (current) jellyfin = { state: "Paused / not monitored", tone: "muted", detail: "It is not on the Uptime Kuma status page." };
   else jellyfin = { state: "Unknown", tone: "warn", detail: monitoringDown };
 
   let n8n: Pick<ServiceTile, "state" | "tone" | "detail">;
   const n8nMonitor = findMonitor(view, /n8n/i);
+  const n8nBox = box("n8n");
   if (n8nMonitor) n8n = fromMonitor(n8nMonitor);
-  else n8n = { state: "Not installed", tone: "muted", detail: "Not installed yet." };
+  else if (n8nBox) n8n = n8nBox;
+  else n8n = { state: "Not known", tone: "muted", detail: "Not on the status page, and no container list from the Lenovo." };
 
   // Other homelab services: a real state only if Kuma lists them. They have no address here, so no link is invented.
   const others = ([["adguard", "AdGuard Home", /adguard/i], ["umami", "Umami", /umami/i], ["searxng", "SearXNG", /searx/i], ["stirling-pdf", "Stirling PDF", /stirling/i]] as const).map(([id, name, pattern]): ServiceTile => {
     const m = findMonitor(view, pattern);
-    const state = m ? fromMonitor(m) : current ? { state: "Not on the status page", tone: "muted" as const, detail: "Not monitored by Uptime Kuma, so its state is not known." } : { state: "Unknown", tone: "warn" as const, detail: monitoringDown };
+    const state = m ? fromMonitor(m) : box(id) ?? (current ? { state: "Not on the status page", tone: "muted" as const, detail: "Not monitored by Uptime Kuma, so its state is not known." } : { state: "Unknown", tone: "warn" as const, detail: monitoringDown });
     return { id, name, href: null, address: "", ...state };
   });
 
@@ -74,7 +126,7 @@ export function serviceTiles(view: SysMonitoringView | null | undefined, phase: 
     { id: "mission-control", name: "Mission Control", href: "/", address: "This server", ...mc },
     { id: "uptime-kuma", name: "Uptime Kuma", href: SERVICE_URLS.kuma, address: ":3443", ...kuma },
     { id: "jellyfin", name: "Jellyfin", href: SERVICE_URLS.jellyfin, address: ":8920", ...jellyfin },
-    { id: "n8n", name: "n8n", href: n8nMonitor ? SERVICE_URLS.n8n : null, address: ":5443", ...n8n },
+    { id: "n8n", name: "n8n", href: n8nMonitor || (n8nBox && n8nBox.tone !== "muted") ? SERVICE_URLS.n8n : null, address: ":5443", ...n8n },
     ...others,
   ];
 }
