@@ -173,7 +173,7 @@ test("backup writes under umask 077, inside the container too, and as root refus
   const dest = join(s.root, "logged");
   s.sh("volume-backup.sh", [dest], { MC_DATA_VOLUME: "n8n_n8n-data", FAKE_RUN_LOG: log });
   const run = JSON.parse(readFileSync(log, "utf8").trim().split("\n")[0]);
-  assert.deepEqual(run.slice(-5), ["sh", "-c", 'umask 077 && exec tar czf "$1" -C /data .', "sh", run.at(-1)]);
+  assert.deepEqual(run.slice(-5), ["sh", "-c", 'umask 077 && exec tar czf "$1" --exclude=./companion-host.key --exclude=./companion-revoked -C /data .', "sh", run.at(-1)]);
   assert.match(run.at(-1), /^\/backup\/mission-data-n8n_n8n-data-\d{8}T\d{6}Z\.tgz\.partial$/);
   assert.match(readFileSync(join(repo, "deploy/volume-backup.sh"), "utf8"), /\nset -euo pipefail\numask 077\n/);
 
