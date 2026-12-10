@@ -518,3 +518,171 @@ it("the global stop ends agent plans in its own transaction: running plans are c
   store.setStop(owner, false, "FIXTURE release");
   assert.equal(state("p-run"), "cancelled", "a release restarts nothing");
 });
+
+it("only a task waiting for approval can be decided: queued and running refuse a decision, record nothing and change nothing", () => {
+  const { store, db } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const id = store.requestApproval(t.id, "send_message");
+  const audits = () => Number((db.prepare("select count(*) as n from audit_log where action like 'Agent approval %'").get() as { n: number }).n);
+  for (const moved of ["queued", "running"]) {
+    db.prepare("update agent_tasks set state=? where id=?").run(moved, t.id);
+    const before = audits();
+    for (const grant of [false, true]) assert.equal(code(() => store.decide(owner, id, grant)), "task_not_active", `${moved}, grant ${grant}`);
+    assert.equal(store.task(t.id)?.state, moved, "the task is untouched");
+    assert.equal((db.prepare("select state from agent_approvals where id=?").get(id) as { state: string }).state, "pending", "the approval is untouched");
+    assert.equal(audits(), before, "nothing audited");
+    assert.equal(store.approvals().find((a) => a.id === id)?.taskState, moved, "the feed says why it cannot be decided");
+  }
+  // Back to waiting: two decisions racing, the first wins and the second is refused without effect.
+  db.prepare("update agent_tasks set state='awaiting_approval' where id=?").run(t.id);
+  store.decide(owner, id, false);
+  assert.equal(store.task(t.id)?.state, "cancelled");
+  assert.equal(code(() => store.decide(owner, id, true)), "already_decided");
+  assert.equal(store.task(t.id)?.state, "cancelled", "a later grant does not revive it");
+});
+
+it("a grant keeps the task waiting while another live approval is pending; each is decidable until the task is released", () => {
+  const { store } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const one = store.requestApproval(t.id, "send_message");
+  const two = store.requestApproval(t.id, "publish");
+  store.decide(owner, one, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "the second is still needed");
+  assert.match(store.task(t.id)?.note ?? "", /1 more still needed/);
+  assert.equal(store.approvals().find((a) => a.id === two)?.taskState, "awaiting_approval", "still decidable");
+  store.decide(owner, two, true);
+  assert.equal(store.task(t.id)?.state, "queued");
+});
+
+it("an approval cannot be requested for a running task, and a lapsed one shows as expired", () => {
+  const { store, db, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  db.prepare("update agent_tasks set state='running' where id=?").run(t.id);
+  assert.equal(code(() => store.requestApproval(t.id, "send_message")), "task_not_active");
+  db.prepare("update agent_tasks set state='queued' where id=?").run(t.id);
+  const id = store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs + 1;
+  assert.equal(store.approvals().find((a) => a.id === id)?.state, "expired", "the feed stops offering it");
+});
+
+it("two grants for the same action are used one at a time", () => {
+  const { store } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const one = store.requestApproval(t.id, "send_message");
+  const two = store.requestApproval(t.id, "send_message");
+  store.decide(owner, one, true);
+  store.decide(owner, two, true);
+  assert.equal(store.task(t.id)?.state, "queued");
+  assert.equal(store.consumeApproval(t.id, "send_message"), true);
+  assert.equal(store.consumeApproval(t.id, "send_message"), true);
+  assert.equal(store.consumeApproval(t.id, "send_message"), false);
+});
+
+it("a task left waiting on an approval that expired unanswered is stopped by the sweep, not left waiting forever", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const later = store.requestApproval(t.id, "publish");
+  time.now += agentLimits.approvalTtlMs / 2 + 1;
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "publish can still be decided");
+  store.decide(owner, later, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "send_message was never granted");
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "cancelled");
+  assert.match(store.task(t.id)?.note ?? "", /send_message expired unanswered/);
+  const lone = store.createTask(owner, spec());
+  store.requestApproval(lone.id, "spend");
+  time.now += agentLimits.approvalTtlMs + 1;
+  store.expire();
+  assert.equal(store.task(lone.id)?.state, "cancelled", "a single unanswered request stops the task too");
+});
+
+it("only an in-date grant replaces an unanswered request; the sweep releases or stops the task accordingly", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  // Same action twice: one granted, the other expires unanswered while the grant is in date -> released.
+  const a = store.createTask(owner, spec());
+  const a1 = store.requestApproval(a.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  store.requestApproval(a.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 4;
+  store.decide(owner, a1, true);
+  assert.equal(store.task(a.id)?.state, "awaiting_approval");
+  time.now += agentLimits.approvalTtlMs / 4 + 1; // a1's request window ends; the second request is still live
+  store.expire();
+  assert.equal(store.task(a.id)?.state, "awaiting_approval");
+  time.now += agentLimits.approvalTtlMs; // everything has lapsed, including a1's grant
+  store.expire();
+  assert.equal(store.task(a.id)?.state, "cancelled", "an out-of-date grant no longer counts");
+  // An expired grant must not satisfy a later release.
+  const b = store.createTask(owner, spec());
+  const b1 = store.requestApproval(b.id, "send_message");
+  store.decide(owner, b1, true);
+  assert.equal(store.task(b.id)?.state, "queued");
+  // (re-wait for a new action on the same attempt)
+  const b2 = store.requestApproval(b.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const b3 = store.requestApproval(b.id, "publish");
+  time.now += agentLimits.approvalTtlMs / 2 + 1; // b1's grant and b2 lapsed; b3 still live
+  store.decide(owner, b3, true);
+  assert.equal(store.task(b.id)?.state, "awaiting_approval", "the lapsed grant does not replace b2");
+  void b2;
+});
+
+it("the sweep releases a waiting task once every action has an in-date grant and nothing else is open", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const later = store.requestApproval(t.id, "send_message");
+  store.decide(owner, later, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "the earlier request is still live");
+  time.now += agentLimits.approvalTtlMs / 2 + 1; // the earlier one lapses unanswered; the later grant is in date
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "queued");
+});
+
+it("a grant that went out of date before release does not count: the task is not released on it", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const first = store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const second = store.requestApproval(t.id, "publish");
+  store.decide(owner, first, true);
+  time.now += agentLimits.approvalTtlMs / 2 + 1; // the send_message grant is out of date; publish is still live
+  store.decide(owner, second, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "send_message needs approving again");
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "cancelled");
+  assert.match(store.task(t.id)?.note ?? "", /send_message/);
+});
+
+it("settling waiting approvals works on its own, without the ticker", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const one = store.requestApproval(t.id, "send_message");
+  store.requestApproval(t.id, "publish");
+  store.decide(owner, one, true);
+  time.now += agentLimits.approvalTtlMs + 1;
+  store.settleWaiting();
+  assert.equal(store.task(t.id)?.state, "cancelled");
+});

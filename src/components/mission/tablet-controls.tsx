@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
-import { agentsApi, type AgentsState } from "./agent-api";
+import { agentsApi, undecidable, type AgentsState } from "./agent-api";
 
 /** Large-target controls for the tablet: global stop, operating mode and approvals. Operator sessions only. */
 export function TabletControls() {
@@ -46,7 +46,9 @@ export function TabletControls() {
           <ul className="mt-2 grid gap-2">{pending.map((a) => (
             <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span>{a.action.replaceAll("_", " ")} · {a.taskId}</span>
-              <span className="flex gap-2"><button type="button" disabled={busy} className={btn} onClick={() => void act("Approved for one use.", () => agentsApi(`approvals/${a.id}/decide`, "POST", { grant: true }))}>Approve once</button><button type="button" disabled={busy} className={btn} onClick={() => void act("Denied.", () => agentsApi(`approvals/${a.id}/decide`, "POST", { grant: false }))}>Deny</button></span>
+              {undecidable(a) ? <span className="text-muted">{undecidable(a)}</span> : (
+                <span className="flex gap-2"><button type="button" disabled={busy} className={btn} onClick={() => void act("Approved for one use.", () => agentsApi(`approvals/${a.id}/decide`, "POST", { grant: true }))}>Approve once</button><button type="button" disabled={busy} className={btn} onClick={() => void act("Denied.", () => agentsApi(`approvals/${a.id}/decide`, "POST", { grant: false }))}>Deny</button></span>
+              )}
             </li>
           ))}</ul>
         )}

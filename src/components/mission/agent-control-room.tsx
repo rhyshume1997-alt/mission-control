@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
-import { agentsApi, errorText, when, type AgentsState, type Recommendation } from "./agent-api";
+import { agentsApi, errorText, undecidable, when, type AgentsState, type Recommendation } from "./agent-api";
 import { ProviderPanel, TemplatePanel, HandoverPanel, UsagePanel, EvaluationPanel } from "./agent-panels";
 
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
@@ -283,7 +283,9 @@ function ControlRoom({ state, act, busy }: { state: AgentsState; act: Act; busy:
             {state.approvals.filter((a) => a.state === "pending").map((a) => (
               <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>{a.action.replaceAll("_", " ")} for {a.taskId} (expires {when(a.expiresAt)})</span>
-                <span className="flex gap-2"><Button disabled={busy} onClick={() => void act("Approval granted for one use.", `approvals/${a.id}/decide`, "POST", { grant: true })}>Approve once</Button><Button disabled={busy} onClick={() => void act("Approval denied.", `approvals/${a.id}/decide`, "POST", { grant: false })}>Deny</Button></span>
+                {undecidable(a) ? <span className="text-muted">{undecidable(a)}</span> : (
+                  <span className="flex gap-2"><Button disabled={busy} onClick={() => void act("Approval granted for one use.", `approvals/${a.id}/decide`, "POST", { grant: true })}>Approve once</Button><Button disabled={busy} onClick={() => void act("Approval denied.", `approvals/${a.id}/decide`, "POST", { grant: false })}>Deny</Button></span>
+                )}
               </li>
             ))}
           </ul>
