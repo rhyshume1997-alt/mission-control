@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { validSessionId, type ExecutorId, type ExecutorInfo, type Job, type Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
@@ -168,13 +168,18 @@ export function parseClaudeVersion(output: string | null | undefined): string | 
   const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})(?: \(Claude Code\))?$/.exec((output ?? "").split(/\r?\n/)[0]!.trim());
   return m ? m[1]! : null;
 }
-/** The launcher forms and versions a restricted Claude job accepts. Part of the fingerprint, so a worker with other rules is not given device work. */
+/** The launcher a Claude job is run with, and the versions it may be. Part of the fingerprint, so a worker with other rules is not given device work. */
 export const claudeLaunchPolicy = {
-  version: 2, supportedVersions: supportedRestrictedClaudeVersions,
-  acceptedForms: [
-    { command: "claude (bare name)", prefixArgs: "empty" }, { command: "claude.exe (bare name)", prefixArgs: "empty" },
-    { command: "this worker's own node executable (process.execPath)", prefixArgs: "one canonical global @anthropic-ai/claude-code bin.claude entry" },
-  ],
+  version: 3,
+  launcher: "absolute native executable",
+  identity: "exact canonical package entry",
+  package: "@anthropic-ai/claude-code",
+  supportedVersions: supportedRestrictedClaudeVersions,
+  entry: "package.json bin.claude",
+  prefixArgs: "empty",
+  shell: false,
+  versionVerification: "fresh before every launch, exit 0, output exactly '<version> (Claude Code)'",
+  symlinkEscapes: "refused",
 };
 export function claudePolicyFingerprint(launch: unknown = claudeLaunchPolicy): string {
   const profiles = (["read_only", "research"] as const).map((p) => { const policy = claudeToolPolicy(p, undefined); return [p, policy.tools, policy.denied, claudeIsolationArgs(p, policy.tools)]; });
@@ -188,52 +193,66 @@ export const isolationWidening = new Set(["--add-dir", "--mcp-config", "--settin
  * (or are a bypass), in both `--flag value` and `--flag=value` forms. A job with any of them is not launched.
  */
 /**
- * What a restricted (read-only or research) Claude Code launch accepts, and nothing else:
- * - `claude` or `claude.exe` as a bare name (no folder in it, so it is found on the worker's own PATH) with no prefix
- *   arguments; or
- * - this worker's own Node executable (`process.execPath`, not any file called node.exe) with exactly one argument: the
- *   absolute path of the globally installed Claude Code CLI entry. Its real location (symlinks and junctions resolved) must lie
- *   inside <npm root -g>/@anthropic-ai/claude-code, that folder's package.json must be named @anthropic-ai/claude-code, and
- *   its bin.claude must be exactly this file.
- * Nothing here runs anything. `claudeLauncher` returns the canonical command and arguments to launch with (so nothing is
- * resolved twice) and the version the package records; `validateRestrictedClaudeLaunch` also requires that version to be the
- * one the CLI reports.
+ * The one launcher a Claude Code job is run with: an absolute configured path whose real location is exactly the native
+ * executable the globally installed @anthropic-ai/claude-code package names in its package.json `bin.claude`, with no prefix
+ * arguments and no shell. The package is found through `npm root -g`; its real folder must stay inside that root, its
+ * package.json must be named @anthropic-ai/claude-code at a supported version, and `bin.claude` must be a non-empty relative
+ * path whose real location is a file inside the package. Never accepted: claude or claude.exe found through PATH, .cmd or
+ * .ps1 shims, node and a script, a file that merely has the right name, or anything reached through a link that leaves the
+ * package. Nothing here runs anything; the canonical path it returns is used for the version probe and the launch.
  */
-type Launcher = { ok: true; command: string; prefixArgs: string[]; packageVersion: string | null } | { ok: false; refused: string[] };
-const sameFile = (a: string, b: string): boolean => {
-  try { const x = realpathSync.native(a), y = realpathSync.native(b); return process.platform === "win32" ? x.toLowerCase() === y.toLowerCase() : x === y; } catch { return false; }
+export type Launcher = { ok: true; command: string; prefixArgs: []; packageVersion: string } | { ok: false; refused: string[] };
+const same = (a: string, b: string): boolean => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
+const inside = (parent: string, child: string): boolean => {
+  const rel = relative(parent, child);
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) && !same(parent, child);
 };
 export function claudeLauncher(command: string, prefixArgs: string[], npmGlobalRoot: string | null): Launcher {
-  const refuse = (...why: string[]): Launcher => ({ ok: false, refused: why.length ? why : prefixArgs.length ? prefixArgs : ["(command)"] });
-  const bare = command.toLowerCase();
-  if (bare === "claude" || bare === "claude.exe") return prefixArgs.length === 0 ? { ok: true, command, prefixArgs: [], packageVersion: null } : refuse();
-  if (!isAbsolute(command) || !sameFile(command, process.execPath)) return refuse(`command ${clip(command, 60)}`);
-  if (prefixArgs.length !== 1) return refuse();
-  const entry = prefixArgs[0]!;
-  if (entry.startsWith("-") || !isAbsolute(entry) || !npmGlobalRoot || !isAbsolute(npmGlobalRoot)) return refuse();
+  const refuse = (why: string): Launcher => ({ ok: false, refused: [why] });
+  if (prefixArgs.length) return refuse(prefixArgs.join(" "));
+  if (!isAbsolute(command)) return refuse("command is not an absolute path");
+  if (!npmGlobalRoot || !isAbsolute(npmGlobalRoot)) return refuse("the npm global folder is not known");
   try {
-    const pkgDir = realpathSync.native(join(npmGlobalRoot, "@anthropic-ai", "claude-code"));
-    const script = realpathSync.native(entry);
-    const rel = relative(pkgDir, script);
-    if (!rel || rel.startsWith("..") || isAbsolute(rel) || rel.split(sep)[0] === "..") return refuse();
+    const root = realpathSync.native(npmGlobalRoot);
+    const pkgDir = realpathSync.native(join(root, "@anthropic-ai", "claude-code"));
+    if (!inside(root, pkgDir)) return refuse("the package folder leaves the npm global folder");
     const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")) as { name?: unknown; version?: unknown; bin?: unknown };
+    if (pkg.name !== "@anthropic-ai/claude-code") return refuse("the package is not @anthropic-ai/claude-code");
+    if (typeof pkg.version !== "string" || !(supportedRestrictedClaudeVersions as readonly string[]).includes(pkg.version)) return refuse("the package version is not supported");
     const bin = pkg.bin && typeof pkg.bin === "object" ? (pkg.bin as Record<string, unknown>).claude : undefined;
-    if (pkg.name !== "@anthropic-ai/claude-code" || typeof bin !== "string" || typeof pkg.version !== "string") return refuse();
-    if (realpathSync.native(join(pkgDir, bin)) !== script) return refuse();
-    return { ok: true, command: process.execPath, prefixArgs: [script], packageVersion: pkg.version };
-  } catch { return refuse(); }
+    if (typeof bin !== "string" || bin.trim() === "" || isAbsolute(bin)) return refuse("bin.claude is not a relative path");
+    const exe = realpathSync.native(join(pkgDir, bin));
+    if (!inside(pkgDir, exe) || !statSync(exe).isFile()) return refuse("bin.claude is not a file inside the package");
+    if (!same(realpathSync.native(command), exe)) return refuse("the command is not the package's own executable");
+    return { ok: true, command: exe, prefixArgs: [], packageVersion: pkg.version };
+  } catch { return refuse("the Claude Code package could not be verified"); }
 }
-export function validateRestrictedClaudeLaunch(command: string, prefixArgs: string[], npmGlobalRoot: string | null, claudeVersion: string | null): { ok: true; command: string; prefixArgs: string[] } | { ok: false; refused: string[] } {
+/** The launcher check plus the version the CLI reported (a supported one, equal to the package's). */
+export function validateRestrictedClaudeLaunch(command: string, prefixArgs: string[], npmGlobalRoot: string | null, claudeVersion: string | null): { ok: true; command: string; prefixArgs: [] } | { ok: false; refused: string[] } {
   const l = claudeLauncher(command, prefixArgs, npmGlobalRoot);
   if (!l.ok) return l;
-  if (l.packageVersion !== null && (!claudeVersion || l.packageVersion !== claudeVersion)) return { ok: false, refused: prefixArgs.length ? prefixArgs : ["(version)"] };
-  if (!claudeVersion) return { ok: false, refused: ["(version)"] };
-  return { ok: true, command: l.command, prefixArgs: l.prefixArgs };
+  if (!claudeVersion || l.packageVersion !== claudeVersion) return { ok: false, refused: ["(version)"] };
+  return { ok: true, command: l.command, prefixArgs: [] };
 }
 export function restrictedPrefixRefusals(command: string, prefixArgs: string[], npmGlobalRoot: string | null, claudeVersion: string | null): string[] {
   const v = validateRestrictedClaudeLaunch(command, prefixArgs, npmGlobalRoot, claudeVersion);
   return v.ok ? [] : v.refused;
 }
+/**
+ * Asks the validated executable for its version, fresh: it must exit 0 and print exactly "<version> (Claude Code)" (one
+ * trailing line break allowed) for a supported version. Returns that version, or null for anything else.
+ * `via` lets a test run a stand-in program for the already validated path; the worker never passes it.
+ */
+export async function probeClaudeVersion(exe: string, cwd: string, env: Record<string, string>, via?: SpawnVia): Promise<string | null> {
+  try {
+    const t = via ? via(exe) : { command: exe, args: [] as string[] };
+    const r = await runProcess({ command: t.command, args: [...t.args, "--version"], cwd, env, timeoutMs: 15_000, maxStdoutChars: 4_000 });
+    if (r.code !== 0 || r.killed) return null;
+    const m = /^(\d{1,3}\.\d{1,3}\.\d{1,3}) \(Claude Code\)(?:\r?\n)?$/.exec(r.stdout);
+    return m && (supportedRestrictedClaudeVersions as readonly string[]).includes(m[1]!) ? m[1]! : null;
+  } catch { return null; }
+}
+export type SpawnVia = (exe: string) => { command: string; args: string[] };
 let npmRootCache: { root: string | null } | null = null;
 /** `npm root -g`, asked once at startup and kept (null when npm cannot be run). A fixed command, nothing from configuration. */
 export function npmGlobalRoot(): string | null {
@@ -319,14 +338,15 @@ export function claudeDenialText(denial: unknown): string {
 }
 
 /** Claude Code in print mode, streaming JSON, with an explicit tool list. Resumes an interrupted session from the checkpoint. */
-export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["claude_code"]>, npmRoot: () => string | null = npmGlobalRoot): Executor {
+export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["claude_code"]>, npmRoot: () => string | null = npmGlobalRoot, via?: SpawnVia): Executor {
   return {
     id: "claude_code",
     // Only a launcher that passes the allowlist is ever run, even to ask its version; any other is reported as not available.
-    info: async (env, cwd) => {
+    info: async (_env, cwd) => {
       const l = claudeLauncher(c.command, c.prefixArgs, npmRoot());
       if (!l.ok) return { id: "claude_code", version: null, verified: false, models: [] };
-      return cliInfo("claude_code", { command: l.command, prefixArgs: l.prefixArgs }, env, cwd, []);
+      const v = await probeClaudeVersion(l.command, cwd, _env, via);
+      return v ? { id: "claude_code", version: `${v} (Claude Code)`, verified: true, models: [] } : { id: "claude_code", version: null, verified: false, models: [] };
     },
     async run(ctx) {
       requireOwner(ctx.job, "claude_code");
@@ -340,16 +360,16 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
       const own = typeof checkpointed === "string" && /^[A-Za-z0-9-]{8,80}$/.test(checkpointed) ? checkpointed : null;
       const want: ResumeWant = own ? { id: null, skip: null } : resumeWanted(ctx.job);
       let command = c.command;
-      let prefix = c.prefixArgs;
+      let prefix: string[] = c.prefixArgs;
       const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
-        if (!creative && ctx.job.profile !== "develop") {
-          // Nothing is run to find this out: the launcher is checked against the allowlist first, then the denylist as a second check.
+        {
+          // Nothing is run to find this out. Whatever the profile, only the validated executable is ever launched.
           const l = claudeLauncher(c.command, c.prefixArgs, npmRoot());
           const conflicts = [...new Set([...(l.ok ? [] : l.refused), ...isolationConflicts(c.prefixArgs)])];
           if (l.ok && !conflicts.length) { command = l.command; prefix = l.prefixArgs; }
           if (conflicts.length) {
-            ctx.log(`Security: refusing to launch: the configured Claude Code arguments (${conflicts.join(" ")}) are not allowed for a read-only or research job. Only claude (a bare name) with no prefix, or this worker's own node running the globally installed Claude Code CLI entry, is accepted, so the job runs in its fixed isolated form`);
-            throw new ExecError("the configured Claude Code arguments are not allowed for a read-only job, so it was not started", false);
+            ctx.log(`Security: refusing to launch: the configured Claude Code launcher is not allowed (${conflicts.join(" ")}). Only the absolute path of the native executable that the global @anthropic-ai/claude-code package names in bin.claude, with no prefix arguments, is accepted.`);
+            throw new ExecError("the configured Claude Code launcher is not allowed, so it was not started", false);
           }
         }
         const args = [...prefix, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(Math.min(c.maxTurns, ctx.job.maxTurns ?? c.maxTurns)), "--add-dir", ctx.dirs.out, ...(ctx.creative?.readOnlyDirs ?? []), "--allowedTools", ...tools];
@@ -365,18 +385,19 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
         let saved = false;
         let apiKeySource: string | null = null;
         const pending: Promise<void>[] = [];
-        const restricted = !creative && ctx.job.profile !== "develop";
         const r = await launch(ctx, {
-          // Immediately before launch: the validated launcher reports its version now (nothing cached is trusted), it must be the
-          // one supported version, and a node launch's package.json must record that same version.
-          ...(restricted ? { preflight: async () => {
-            const version = parseClaudeVersion(await runQuick(command, [...prefix, "--version"], ctx.cwd, ctx.env({}), 15_000));
-            if (version === null || !(supportedRestrictedClaudeVersions as readonly string[]).includes(version) || !validateRestrictedClaudeLaunch(c.command, c.prefixArgs, npmRoot(), version).ok) {
-              ctx.log(`Security: refusing to launch: Claude Code ${version ?? "(version not readable)"} is not a version this worker holds to reading only (supported: ${supportedRestrictedClaudeVersions.join(", ")}).`);
-              throw new ExecError("this Claude Code version is not supported for a read-only job, so it was not started", false);
+          // Immediately before every launch, resumed ones included, after Mission Control agreed: the package is checked again and
+          // the validated executable reports its version now (nothing read earlier is trusted).
+          preflight: async () => {
+            const again = claudeLauncher(c.command, c.prefixArgs, npmRoot());
+            const version = again.ok && same(again.command, command) ? await probeClaudeVersion(command, ctx.cwd, ctx.env({}), via) : null;
+            if (version === null || !validateRestrictedClaudeLaunch(c.command, c.prefixArgs, npmRoot(), version).ok) {
+              ctx.log(`Security: refusing to launch: Claude Code ${version ?? "(version not verified)"} is not one this worker runs (supported: ${supportedRestrictedClaudeVersions.join(", ")}).`);
+              throw new ExecError("this Claude Code could not be verified just before it started, so it was not started", false);
             }
-          } } : {}),
-          command, args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
+          },
+          // (A test may run a stand-in for the validated path; the worker never passes `via`.)
+          command: via ? via(command).command : command, args: via ? [...via(command).args, ...args] : args, cwd: ctx.cwd, env: ctx.env({ DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" }),
           stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
           onLine: (line, stream) => {
             if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
@@ -1022,13 +1043,13 @@ export function chatGptExecutor(c: NonNullable<WorkerConfig["executors"]["chatgp
   };
 }
 
-export function buildExecutors(config: WorkerConfig, npmRoot: () => string | null = npmGlobalRoot): Executor[] {
+export function buildExecutors(config: WorkerConfig, npmRoot: () => string | null = npmGlobalRoot, via?: SpawnVia): Executor[] {
   const e = config.executors;
   const out: Executor[] = [];
   const endpoint = e.ollama?.endpoint ?? "http://127.0.0.1:11434";
   if (e.ollama?.enabled) out.push(ollamaExecutor(e.ollama));
   if (e.opencode?.enabled) out.push(openCodeExecutor(e.opencode, endpoint));
-  if (e.claude_code?.enabled) out.push(claudeCodeExecutor(e.claude_code, npmRoot));
+  if (e.claude_code?.enabled) out.push(claudeCodeExecutor(e.claude_code, npmRoot, via));
   if (e.codex?.enabled) out.push(codexExecutor(e.codex));
   if (e.gemini?.enabled) out.push(geminiExecutor(e.gemini));
   if (e.grok?.enabled) out.push(grokExecutor(e.grok));

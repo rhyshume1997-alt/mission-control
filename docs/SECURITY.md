@@ -305,26 +305,30 @@ in `docs/COMPANION-API.md`. The rules:
   last renewal, so the worst case is 90 seconds from the last renewal before the
   revoke.
 - A read-only or research Claude job is built in one fixed, reviewed form (the
-  isolation flags in `claudeIsolationArgs`). Only two launcher forms are
-  accepted: `claude` or `claude.exe` as a bare name (no folder) with no prefix arguments,
-  or this worker's own Node executable (`process.execPath`) with exactly one absolute
-  path that is the globally installed Claude Code CLI entry. A launcher that is not
-  one of these is never executed, not even to ask its version (the executor is then
-  reported as not available), and the version is read again from the validated
-  launcher just before each job, after Mission Control has agreed. For the second form the worker asks `npm root -g` once at startup; the
-  entry's real location (links and junctions resolved) must lie inside
-  `<npm root>/@anthropic-ai/claude-code`, that folder's `package.json` must be named
-  `@anthropic-ai/claude-code`, its `bin.claude` must be exactly this file, and its
-  version must be the version the CLI reports. The job is launched with those
-  validated canonical values. A wrapper, a local project script, a relative path,
-  extra arguments, an unknown executable or an install that cannot be verified
-  refuses the launch with a "Security: refusing to launch" log line naming the
-  arguments. The earlier list of widening flags (`--add-dir`, `--mcp-config`,
+  isolation flags in `claudeIsolationArgs`). Exactly one launcher is accepted: the
+  absolute configured path of the native executable that the globally installed
+  `@anthropic-ai/claude-code` package names in `bin.claude`, with no prefix arguments
+  and no shell. The worker asks `npm root -g` once at startup. The package's real
+  folder must lie inside that root; its `package.json` must be named
+  `@anthropic-ai/claude-code` at a supported version (exactly 2.1.337 today);
+  `bin.claude` must be a non-empty relative path whose real location is a file
+  inside the package; and the configured command's real location must be exactly
+  that file. Links or junctions that leave the package, `claude` found through
+  PATH, `.cmd` and `.ps1` shims, node with a script, and any other file with a
+  matching name are never run, not even to ask for a version (Claude Code is then
+  reported as not available). The validated canonical path is used for everything
+  after that. Just before every launch, resumed launches included, and after
+  Mission Control has agreed, the package is checked again and that executable is
+  asked for its version afresh: it must exit 0 and print exactly
+  `2.1.337 (Claude Code)`. Nothing read earlier authorises a launch. Any failure
+  refuses the launch with a "Security: refusing to launch" log line. The launcher
+  rules, the supported version list and the fresh-probe rule are part of the
+  isolation fingerprint. The earlier list of widening flags (`--add-dir`, `--mcp-config`,
   `--settings`, `--tools`, `--permission-mode`, the session-selection flags and the
   bypass flags) is kept as a second check. Session selection stays with the worker.
 - Accepted residual risks: the worker's `command` itself is owner-configured and
-  trusted (a wrapper script in its place could drop the flags, and nothing here can
-  see that); the hop digest (when hops are switched on) binds the tool, the brief,
+  trusted (it must be the package's own native executable, but a modified
+  install cannot be told apart from a genuine one); the hop digest (when hops are switched on) binds the tool, the brief,
   the profile and the hop number but not the agent, model, limits or executor
   policy; and the effective model a worker applies when the tool's own default is
   used is set on the desktop (the proposal says so) and is not bound.
