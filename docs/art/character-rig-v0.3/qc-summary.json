@@ -37,12 +37,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 69.95,
+     "footDrift": 70.65,
      "border": 0,
-     "magenta": 4,
+     "magenta": 3,
      "pieces": 1,
-     "largestShare": 0.9999,
-     "histogram": 0.051
+     "largestShare": 0.9997,
+     "histogram": 0.05
     },
     "run_SE": {
      "frames": 6,
@@ -70,12 +70,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 70,
+     "footDrift": 71.87,
      "border": 0,
-     "magenta": 4,
+     "magenta": 3,
      "pieces": 1,
      "largestShare": 0.9999,
-     "histogram": 0.051
+     "histogram": 0.05
     },
     "run_SW": {
      "frames": 6,
@@ -103,11 +103,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 69.33,
+     "footDrift": 70.71,
      "border": 0,
      "magenta": 2,
      "pieces": 1,
-     "largestShare": 0.9999
+     "largestShare": 0.9997
     },
     "run_NE": {
      "frames": 6,
@@ -133,11 +133,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 70.09,
+     "footDrift": 70.85,
      "border": 0,
-     "magenta": 2,
+     "magenta": 3,
      "pieces": 1,
-     "largestShare": 0.9999
+     "largestShare": 0.9997
     },
     "run_NW": {
      "frames": 6,
@@ -396,8 +396,8 @@
    "legacyIdleHistogram": 0.02,
    "worstGroundDrift": 0,
    "worstStaticFootDrift": 1.03,
-   "worstFrontHistogram": 0.067,
-   "maxMagentaEdge": 47,
+   "worstFrontHistogram": 0.081,
+   "maxMagentaEdge": 41,
    "stillMagentaEdge": 33,
    "maxPieces": 1,
    "stillPieces": 1,
@@ -409,12 +409,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 38.59,
+     "footDrift": 42.35,
      "border": 0,
-     "magenta": 47,
+     "magenta": 40,
      "pieces": 1,
-     "largestShare": 0.9998,
-     "histogram": 0.058
+     "largestShare": 0.9997,
+     "histogram": 0.081
     },
     "run_SE": {
      "frames": 6,
@@ -442,12 +442,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 39.98,
+     "footDrift": 42.91,
      "border": 0,
-     "magenta": 46,
+     "magenta": 41,
      "pieces": 1,
-     "largestShare": 0.9998,
-     "histogram": 0.058
+     "largestShare": 0.9996,
+     "histogram": 0.08
     },
     "run_SW": {
      "frames": 6,
@@ -475,9 +475,9 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 38.43,
+     "footDrift": 42.5,
      "border": 0,
-     "magenta": 12,
+     "magenta": 13,
      "pieces": 1,
      "largestShare": 0.9996
     },
@@ -505,11 +505,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 39.29,
+     "footDrift": 42.51,
      "border": 0,
-     "magenta": 14,
+     "magenta": 13,
      "pieces": 1,
-     "largestShare": 0.9996
+     "largestShare": 0.9997
     },
     "run_NW": {
      "frames": 6,
@@ -768,12 +768,12 @@
    "legacyIdleHistogram": 0.085,
    "worstGroundDrift": 0,
    "worstStaticFootDrift": 0.66,
-   "worstFrontHistogram": 0.034,
+   "worstFrontHistogram": 0.074,
    "maxMagentaEdge": 1,
    "stillMagentaEdge": 1,
    "maxPieces": 1,
    "stillPieces": 1,
-   "minLargestShare": 1,
+   "minLargestShare": 0.9999,
    "clips": 34,
    "problems": [],
    "clipDetail": {
@@ -781,12 +781,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 72.28,
+     "footDrift": 73.11,
      "border": 0,
      "magenta": 1,
      "pieces": 1,
-     "largestShare": 1,
-     "histogram": 0.028
+     "largestShare": 0.9999,
+     "histogram": 0.074
     },
     "run_SE": {
      "frames": 6,
@@ -814,12 +814,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 72.15,
+     "footDrift": 73.34,
      "border": 0,
      "magenta": 1,
      "pieces": 1,
-     "largestShare": 1,
-     "histogram": 0.028
+     "largestShare": 0.9999,
+     "histogram": 0.071
     },
     "run_SW": {
      "frames": 6,
@@ -847,11 +847,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 71.74,
+     "footDrift": 72.24,
      "border": 0,
      "magenta": 1,
      "pieces": 1,
-     "largestShare": 1
+     "largestShare": 0.9999
     },
     "run_NE": {
      "frames": 6,
@@ -877,7 +877,7 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 71.39,
+     "footDrift": 72.51,
      "border": 0,
      "magenta": 1,
      "pieces": 1,
@@ -1153,12 +1153,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 63.21,
+     "footDrift": 68.25,
      "border": 0,
-     "magenta": 94,
+     "magenta": 87,
      "pieces": 1,
      "largestShare": 1,
-     "histogram": 0.067
+     "histogram": 0.069
     },
     "run_SE": {
      "frames": 6,
@@ -1186,12 +1186,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 63.34,
+     "footDrift": 70.63,
      "border": 0,
-     "magenta": 96,
+     "magenta": 77,
      "pieces": 1,
-     "largestShare": 1,
-     "histogram": 0.067
+     "largestShare": 0.9999,
+     "histogram": 0.068
     },
     "run_SW": {
      "frames": 6,
@@ -1219,11 +1219,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 62.07,
+     "footDrift": 70.89,
      "border": 0,
-     "magenta": 68,
+     "magenta": 62,
      "pieces": 1,
-     "largestShare": 1
+     "largestShare": 0.9999
     },
     "run_NE": {
      "frames": 6,
@@ -1249,11 +1249,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 63.23,
+     "footDrift": 70.59,
      "border": 0,
-     "magenta": 72,
+     "magenta": 67,
      "pieces": 1,
-     "largestShare": 1
+     "largestShare": 0.9999
     },
     "run_NW": {
      "frames": 6,
@@ -1512,7 +1512,7 @@
    "legacyIdleHistogram": 0.016,
    "worstGroundDrift": 0,
    "worstStaticFootDrift": 0.43,
-   "worstFrontHistogram": 0.063,
+   "worstFrontHistogram": 0.064,
    "maxMagentaEdge": 58,
    "stillMagentaEdge": 42,
    "maxPieces": 1,
@@ -1525,9 +1525,9 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 70.29,
+     "footDrift": 82.76,
      "border": 0,
-     "magenta": 51,
+     "magenta": 49,
      "pieces": 1,
      "largestShare": 0.9997,
      "histogram": 0.054
@@ -1558,12 +1558,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 71.71,
+     "footDrift": 80.33,
      "border": 0,
-     "magenta": 49,
+     "magenta": 48,
      "pieces": 1,
      "largestShare": 0.9997,
-     "histogram": 0.056
+     "histogram": 0.064
     },
     "run_SW": {
      "frames": 6,
@@ -1591,9 +1591,9 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 70.01,
+     "footDrift": 80.61,
      "border": 0,
-     "magenta": 39,
+     "magenta": 35,
      "pieces": 1,
      "largestShare": 0.9997
     },
@@ -1621,9 +1621,9 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 70.41,
+     "footDrift": 82.72,
      "border": 0,
-     "magenta": 40,
+     "magenta": 37,
      "pieces": 1,
      "largestShare": 0.9997
     },
@@ -1884,7 +1884,7 @@
    "legacyIdleHistogram": null,
    "worstGroundDrift": 0,
    "worstStaticFootDrift": 1.08,
-   "worstFrontHistogram": 0.051,
+   "worstFrontHistogram": 0.057,
    "maxMagentaEdge": 0,
    "stillMagentaEdge": 0,
    "maxPieces": 1,
@@ -1897,12 +1897,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 63.92,
+     "footDrift": 65.28,
      "border": 0,
      "magenta": 0,
      "pieces": 1,
      "largestShare": 0.9995,
-     "histogram": 0.045
+     "histogram": 0.057
     },
     "run_SE": {
      "frames": 6,
@@ -1930,12 +1930,12 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 63.62,
+     "footDrift": 65.5,
      "border": 0,
      "magenta": 0,
      "pieces": 1,
      "largestShare": 0.9995,
-     "histogram": 0.049
+     "histogram": 0.045
     },
     "run_SW": {
      "frames": 6,
@@ -1963,11 +1963,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 58.92,
+     "footDrift": 58.22,
      "border": 0,
      "magenta": 0,
      "pieces": 1,
-     "largestShare": 0.9998
+     "largestShare": 1
     },
     "run_NE": {
      "frames": 6,
@@ -1993,11 +1993,11 @@
      "frames": 8,
      "groundDrift": 0,
      "groundRow": 243,
-     "footDrift": 58.23,
+     "footDrift": 58.22,
      "border": 0,
      "magenta": 0,
      "pieces": 1,
-     "largestShare": 0.9998
+     "largestShare": 0.9997
     },
     "run_NW": {
      "frames": 6,
