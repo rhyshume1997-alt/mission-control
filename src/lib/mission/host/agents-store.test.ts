@@ -542,3 +542,31 @@ it("only a task waiting for approval can be decided: queued and running refuse a
   assert.equal(code(() => store.decide(owner, id, true)), "already_decided");
   assert.equal(store.task(t.id)?.state, "cancelled", "a later grant does not revive it");
 });
+
+it("a grant keeps the task waiting while another live approval is pending; each is decidable until the task is released", () => {
+  const { store } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const one = store.requestApproval(t.id, "send_message");
+  const two = store.requestApproval(t.id, "publish");
+  store.decide(owner, one, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "the second is still needed");
+  assert.match(store.task(t.id)?.note ?? "", /1 more still needed/);
+  assert.equal(store.approvals().find((a) => a.id === two)?.taskState, "awaiting_approval", "still decidable");
+  store.decide(owner, two, true);
+  assert.equal(store.task(t.id)?.state, "queued");
+});
+
+it("an approval cannot be requested for a running task, and a lapsed one shows as expired", () => {
+  const { store, db, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  db.prepare("update agent_tasks set state='running' where id=?").run(t.id);
+  assert.equal(code(() => store.requestApproval(t.id, "send_message")), "task_not_active");
+  db.prepare("update agent_tasks set state='queued' where id=?").run(t.id);
+  const id = store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs + 1;
+  assert.equal(store.approvals().find((a) => a.id === id)?.state, "expired", "the feed stops offering it");
+});
