@@ -49,9 +49,10 @@ namespace MissionControlCompanion.Core
         public bool FreeRoam = true;
         /// <summary>
         /// What a character does once its real work has finished: "linger" stays for LingerSeconds, "disappear" goes at once,
-        /// "office" goes back to the office (it is hidden here; the office is where Mission Control shows it).
+        /// "office" goes back to the office (it is hidden here; the office is where Mission Control shows it). The default is
+        /// "disappear": the others are on the desktop only while Mission Control reports their work as active.
         /// </summary>
-        public string Finished = "linger";
+        public string Finished = "disappear";
         public int LingerSeconds = 30;
         /// <summary>
         /// Characters can be clicked and dragged without Interact mode. Only the drawn pixels take the mouse: the transparent

@@ -221,7 +221,8 @@ namespace MissionControlCompanion
         readonly SeededRandom rng = new SeededRandom((uint)Environment.TickCount);
         readonly FormsTimer anim = new FormsTimer(), slow = new FormsTimer(), relayoutTimer = new FormsTimer(), ledgeTimer = new FormsTimer(), testTimer = new FormsTimer();
         readonly Dictionary<string, Runtime> chars = new Dictionary<string, Runtime>();
-        readonly Dictionary<uint, string> processNames = new Dictionary<uint, string>();
+        /// <summary>Image names by pid, each with the process's creation time so a reused pid is never matched to an old name.</summary>
+        readonly Dictionary<uint, KeyValuePair<long, string>> processNames = new Dictionary<uint, KeyValuePair<long, string>>();
         readonly uint ownPid = (uint)Process.GetCurrentProcess().Id;
         readonly StringBuilder report = new StringBuilder();
         CompanionConfig cfg;
@@ -864,24 +865,29 @@ namespace MissionControlCompanion
 
         string ProcessName(uint pid)
         {
-            string name;
-            if (processNames.TryGetValue(pid, out name)) return name;
-            if (processNames.Count > 256) processNames.Clear();
-            name = null;
+            // The process is opened every time (cheap) so its identity is checked: a cached name is used only when the
+            // creation time still matches, since Windows reuses pids. Failures are never cached, so a process that refused
+            // once (or a pid that now belongs to Resolve) is asked again next time.
             var h = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-            if (h != IntPtr.Zero)
+            if (h == IntPtr.Zero) { processNames.Remove(pid); return null; }
+            try
             {
-                try
+                long created, exited, kernel, user;
+                if (!Native.GetProcessTimes(h, out created, out exited, out kernel, out user)) created = -1;
+                KeyValuePair<long, string> hit;
+                if (created >= 0 && processNames.TryGetValue(pid, out hit) && hit.Key == created) return hit.Value;
+                var sb = new StringBuilder(1024);
+                int size = sb.Capacity;
+                if (!Native.QueryFullProcessImageName(h, 0, sb, ref size)) { processNames.Remove(pid); return null; }
+                string name = Path.GetFileName(sb.ToString());
+                if (created >= 0)
                 {
-                    var sb = new StringBuilder(1024);
-                    int size = sb.Capacity;
-                    if (Native.QueryFullProcessImageName(h, 0, sb, ref size)) name = Path.GetFileName(sb.ToString());
+                    if (processNames.Count > 256) processNames.Clear();
+                    processNames[pid] = new KeyValuePair<long, string>(created, name);
                 }
-                finally { Native.CloseHandle(h); }
+                return name;
             }
-            // Cache failures too (elevated processes refuse even limited access), but only by pid.
-            processNames[pid] = name;
-            return name;
+            finally { Native.CloseHandle(h); }
         }
 
         void EvaluatePause()
@@ -1242,6 +1248,16 @@ namespace MissionControlCompanion
                 interactiveState = p == ApiProblem.None ? "connected (" + (client.Session.Chat ? "chat" : "") + (client.Session.Chat && client.Session.Approvals ? " and " : "") + (client.Session.Approvals ? "approvals" : "") + ")" : "refused: " + p;
                 Note("Interactive credential: " + interactiveState + ".");
                 if (p != ApiProblem.None) Log.Write("The interactive credential could not be used (" + p + ").");
+                // Mission Control answered and refused (or has no companion routes): drop the client so the menu cannot open
+                // a window that would not work. A network blip, timeout or rate limit keeps it for the next try.
+                bool transient = p == ApiProblem.Network || p == ApiProblem.Timeout || p == ApiProblem.Cancelled || p == ApiProblem.RateLimited || p == ApiProblem.Busy;
+                if (p != ApiProblem.None && !transient)
+                {
+                    if (interactiveWindow != null && !interactiveWindow.IsDisposed) interactiveWindow.Close();
+                    interactiveWindow = null;
+                    interactive = null;
+                    UpdateTray();
+                }
             }, System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
         }
 

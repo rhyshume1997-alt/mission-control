@@ -22,6 +22,26 @@ it("work: only unfinished tasks bound to a character, with the title, project, n
   assert.equal(work[1]!.output, null);
 });
 
+it("work: a task waiting for the owner shows the output it already has; queued work shows none", () => {
+  const lines = [{ at: 7000, line: "Drafted the change" }];
+  const work = companionWork({ tasks: [
+    task({ id: "t-w", state: "awaiting_approval", providerId: "worker-codex" }),
+    task({ id: "t-q", state: "queued", providerId: "worker-gemini", startedAt: null }),
+  ] }, { project: () => null, lines: () => lines });
+  const waiting = work.find((w) => w.state === "waiting_for_owner")!;
+  assert.deepEqual(waiting.update, { at: 7000, text: "Drafted the change" });
+  assert.equal(waiting.output, "Drafted the change");
+  assert.equal(waiting.waitingForOwner, true);
+  const queued = work.find((w) => w.state === "queued")!;
+  assert.equal(queued.update, null);
+  assert.equal(queued.output, null);
+});
+
+it("plain text drops the Arabic letter mark (U+061C) like the other invisible direction marks", () => {
+  assert.equal(plainText("a؜b", 10), "ab");
+  assert.equal(plainText("x؜\ny", 10, true), "x\ny");
+});
+
 it("work: with no worker line nothing is invented; text is capped and cleaned; the count per character and in total is bounded", () => {
   const one = companionWork({ tasks: [task({ title: `A${"b".repeat(500)}` })] }, { project: () => null, lines: () => [] });
   assert.equal(one[0]!.update, null);
