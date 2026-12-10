@@ -86,9 +86,10 @@ test("adguard: renders as Docker Compose sees it, and refuses to render DNS with
 test("fallback image and boot files: same pinned digest, no package installs; the unit waits for Tailscale and Docker; the grants example is narrow", () => {
   const df = read(`${dir}/image/Dockerfile`);
   const digests = df.match(/sha256:[0-9a-f]{64}/g);
-  assert.ok(digests.length >= 2 && digests.every((d) => d === text.match(/sha256:[0-9a-f]{64}/)[0]), "the derived image is built from the digest compose.yml pins");
+  assert.ok(digests.length >= 1 && digests.every((d) => d === text.match(/sha256:[0-9a-f]{64}/)[0]), "the derived image is built from the digest compose.yml pins");
   assert.doesNotMatch(uncommented(df), /apk |apt|curl|wget|setcap|ADD http/, "no package or network input");
-  assert.match(df, /COPY --from=upstream/);
+  assert.doesNotMatch(uncommented(df), /COPY/, "a COPY keeps the file capability (found by running it); the binary is rewritten instead");
+  assert.match(uncommented(df), /RUN cat \/opt\/adguardhome\/AdGuardHome > \/opt\/adguardhome\/AdGuardHome\.new && chmod 0755 \S+ && mv -f \S+ \/opt\/adguardhome\/AdGuardHome\s*$/m);
   assert.match(read(`${dir}/compose.nocap.yml`), /NOT RUN/);
   const unit = uncommented(read(`${dir}/homelab-adguard.service`));
   assert.match(unit, /After=network-online\.target docker\.service tailscaled\.service/);
