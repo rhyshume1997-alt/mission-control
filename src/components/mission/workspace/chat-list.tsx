@@ -124,18 +124,18 @@ export function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const [found, setFound] = useState<{ who: string; hits: Hit[] } | null>(null);
   const hits = found && found.who === who ? found.hits : null;
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setFound(null); setQ(""); }, [who]);
+  useEffect(() => { setFound(null); setQ(""); setBusy(false); }, [who]);
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setBusy(false); return; }
     const term = q.trim();
-    if (term.length < 2) { setFound(null); return; }
+    if (term.length < 2) { setFound(null); setBusy(false); return; }
     let live = true;
     const t = window.setTimeout(() => {
       setBusy(true);
       ws<{ results: Hit[] }>("GET", `search?q=${encodeURIComponent(term)}`)
         .then((r) => { if (live) setFound({ who, hits: r.results }); })
         .catch(() => { if (live) setFound({ who, hits: [] }); })
-        .finally(() => setBusy(false));
+        .finally(() => { if (live) setBusy(false); });
     }, 250);
     return () => { live = false; window.clearTimeout(t); };
   }, [q, open, who]);
