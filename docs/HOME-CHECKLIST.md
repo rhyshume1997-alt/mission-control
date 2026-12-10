@@ -11,10 +11,11 @@ This is the one list of things only you can do. Everything else carries on witho
 
 ### 1b. Ozo in your Mission Control chat (after RC3)
 
-Ozo is finished and reviewed. ChatGPT said SHIP on 10 Dec. It's on `claude/ozo-integrated` (80d7eae), with tests passing apart from the known Windows-only ones. It is not in your live Mission Control yet.
+Ozo is finished and reviewed. ChatGPT said SHIP on 10 Dec. It's on `claude/ozo-integrated` (1ad9330), with tests passing apart from the known Windows-only ones. It is not in your live Mission Control yet. It now includes the desktop characters: Ozo stays on your Windows desktop, and the others appear only while their tool is working. ChatGPT said SHIP for them too.
 
 1. Optional: tell Claude "preview Ozo" to try it privately on this PC first. That needs Resolve closed.
 2. Tell Claude "deploy Ozo". Claude makes the release from that branch, with the backup from step 1 as the way back. Nothing is deployed before you say so.
+3. After the deploy (about 5 minutes): tell Claude "install the desktop characters". In Mission Control's Agents page you'll create one viewer device and paste its token into the companion's "Connect" box yourself. Claude never handles the token.
 
 ## 2. Sign-ins (about 10 minutes)
 
