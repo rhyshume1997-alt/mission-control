@@ -54,3 +54,71 @@ test("inspection script: runs here, reads only, and ends with the FACTS block", 
   assert.match(r.stdout, /^mem_total_mb=\d+$/m);
   assert.match(r.stdout, /^END$/m);
 });
+
+// ---------- check-fits.sh and the resource budget ----------
+const fits = join(repo, "deploy/homelab/check-fits.sh");
+function facts(over = {}) {
+  const f = { mem_total_mb: 16000, mem_available_mb: 12000, swap_total_mb: 2048, cpus: 4, docker_disk_total_mb: 400000, docker_disk_used_mb: 100000,
+    media_disk_total_mb: 2000000, media_disk_used_mb: 500000, ...over };
+  const dir = mkdtempSync(join(tmpdir(), "fits-"));
+  const p = join(dir, "inspection.txt");
+  writeFileSync(p, `junk header\n== FACTS ==\n${Object.entries(f).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join("\n")}\nEND\n`);
+  return p;
+}
+const runFits = (file, ...svc) => spawnSync("bash", [fits, file, ...svc], { encoding: "utf8" });
+
+test("fits check: a small set on a roomy machine fits", bashOpts, () => {
+  const r = runFits(facts(), "uptime-kuma", "adguard", "n8n");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /FITS/);
+});
+
+test("fits check: refuses past 80% RAM, and says so", bashOpts, () => {
+  // 8 GB host, 3 GB in use: 3072 + 7936 (all services) is far past 80%
+  const r = runFits(facts({ mem_total_mb: 8192, mem_available_mb: 5120 }), "all");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /REFUSED: RAM would pass 80%/);
+  // the exact boundary: 80% of 10000 = 8000; used 6000 + 2000 of limits is allowed, 2001 is not
+  const boundary = runFits(facts({ mem_total_mb: 10000, mem_available_mb: 4000, cpus: 4 }), "searxng", "searxng", "searxng", "searxng"); // 4 x 512 = 2048
+  assert.equal(boundary.status, 1);
+});
+
+test("fits check: refuses past 85% disk", bashOpts, () => {
+  const r = runFits(facts({ docker_disk_total_mb: 100000, docker_disk_used_mb: 84000 }), "n8n");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /REFUSED: disk would pass 85%/);
+  assert.equal(runFits(facts({ docker_disk_total_mb: 100000, docker_disk_used_mb: 50000 }), "n8n").status, 0);
+});
+
+test("fits check: Jellyfin needs its media disk reported and under 85%", bashOpts, () => {
+  assert.equal(runFits(facts({ media_disk_total_mb: null, media_disk_used_mb: null }), "jellyfin").status, 1);
+  assert.equal(runFits(facts({ media_disk_used_mb: 1800000 }), "jellyfin").status, 1);
+  assert.equal(runFits(facts(), "jellyfin").status, 0);
+  assert.equal(runFits(facts({ cpus: 1 }), "jellyfin").status, 1, "fewer CPUs than its limit");
+});
+
+test("fits check: unknown service, missing facts and non-Linux numbers are refusals, never a pass", bashOpts, () => {
+  assert.equal(runFits(facts(), "nope").status, 2);
+  const dir = mkdtempSync(join(tmpdir(), "fits-"));
+  writeFileSync(join(dir, "empty.txt"), "nothing here\n");
+  assert.equal(runFits(join(dir, "empty.txt"), "n8n").status, 2);
+  assert.equal(runFits(facts({ mem_available_mb: 0 }), "n8n").status, 2);
+  assert.equal(runFits(join(dir, "missing.txt"), "n8n").status, 2);
+  assert.equal(spawnSync("bash", [fits], { encoding: "utf8" }).status, 2);
+});
+
+test("fits check: only reads; no write or network commands in it", () => {
+  const body = code("deploy/homelab/check-fits.sh");
+  for (const re of [/\bsudo\b/, /\brm\b/, /\bdocker\b/, /\bcurl\b/, /\bsystemctl\b/, /\btee\b/, /(^|[^>&0-9])>>?\s*[^&\s]/m]) assert.doesNotMatch(body.replace(/2?>&?\s*(\/dev\/null|\d)/g, "").replace(/>&2/g, ""), re, String(re));
+});
+
+test("resource budget: every compose limit is in the table and the table has no extras", () => {
+  const rows = new Map(read("deploy/homelab/resource-budget.tsv").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t")).map((c) => [c[0], Number(c[1])]));
+  const mb = (s) => { const m = s.match(/mem_limit:\s*(\d+)([mg])/); return Number(m[1]) * (m[2] === "g" ? 1024 : 1); };
+  const sum = (p) => [...code(p).matchAll(/mem_limit:\s*\d+[mg]/g)].map((m) => mb(m[0])).reduce((a, b) => a + b, 0);
+  const files = { "mission-control": "deploy/docker-compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml",
+    n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
+    searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml" };
+  assert.deepEqual([...rows.keys()].sort(), Object.keys(files).sort());
+  for (const [svc, f] of Object.entries(files)) assert.equal(rows.get(svc), sum(f), `${svc} budget equals its compose mem_limit`);
+});
