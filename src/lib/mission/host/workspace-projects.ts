@@ -53,13 +53,13 @@ export function createProjects(db: DatabaseSync, store: WorkspaceStore, clock: (
      * The context for a hand-off from this chat, or null when the chat has no project or has nothing to share. Only this
      * project's instructions and its own memories the owner approved for cloud tools (and only while the chat's memory is on).
      */
-    context(owner: string, chatId: string, recent: RecentItem[]): { projectId: string; text: string | null; note: string } | null {
+    context(owner: string, chatId: string, recent: RecentItem[], options: { memories?: boolean } = {}): { projectId: string; text: string | null; note: string } | null {
       const chat = store.chat(owner, chatId);
       if (!chat.projectId) return null;
       const project = store.project(owner, chat.projectId);
-      const memories = chat.memory ? store.memories(owner, { projectId: project.id, enabledOnly: true, cloudOnly: true }).filter((m) => m.scope === "project" && m.projectId === project.id) : [];
+      const memories = chat.memory && options.memories !== false ? store.memories(owner, { projectId: project.id, enabledOnly: true, cloudOnly: true }).filter((m) => m.scope === "project" && m.projectId === project.id) : [];
       const text = projectContext({ name: project.name, instructions: project.instructions, preferences: memories.map((m) => m.text), recent });
-      const note = chat.memory ? "Only this project's instructions, its preferences you approved for cloud tools, and a short recent summary. Nothing from other projects." : "This chat has memory switched off, so no preferences went with it.";
+      const note = options.memories === false ? "Only this project's instructions. A desktop device sends no saved preferences and no earlier replies from the chat." : chat.memory ? "Only this project's instructions, its preferences you approved for cloud tools, and a short recent summary. Nothing from other projects." : "This chat has memory switched off, so no preferences went with it.";
       return { projectId: project.id, text, note };
     },
     record(owner: string, h: Omit<Handoff, "createdAt" | "resumeSession" | "resumeAt" | "sessionFolder"> & { resumeSession?: string | null; resumeAt?: number | null; sessionFolder?: string | null; createdAt?: number }) {

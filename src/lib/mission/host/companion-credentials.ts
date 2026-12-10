@@ -127,18 +127,21 @@ export function companionActor(email: string, credentialId: string): string {
   return `${email.slice(0, 120 - suffix.length)}${suffix}`;
 }
 
-/** What the credential may do. Fixed: there is no way to widen it. */
+/** What the credential may do. Fixed: there is no way to widen it. "work" is added only to a credential created with it. */
 export const companionScopes = ["chat", "approvals"] as const;
+export const companionScopesFor = (credential: { canWork: boolean }): string[] => (credential.canWork ? [...companionScopes, "work"] : [...companionScopes]);
 
 export type CompanionCredential = {
   id: string; name: string; scope: "companion_interactive"; lifetimeDays: number; createdAt: number; createdBy: string;
   expiresAt: number; rotatedAt: number | null; lastUsedAt: number | null; revokedAt: number | null; state: "active" | "expired" | "revoked";
+  /** The work scope: set only when the credential is created and never changed after. */
+  canWork: boolean;
   /** Whether the operator asking created it. Only the creator may rotate it. */
   createdByYou: boolean;
 };
 type Row = {
   id: string; name: string; scope: "companion_interactive"; user_id: string; salt: string; secret_hash: string; lifetime_days: number;
-  created_at: number; created_by: string; expires_at: number; rotated_at: number | null; last_used_at: number | null; revoked_at: number | null; revoked_by: string | null;
+  created_at: number; created_by: string; expires_at: number; rotated_at: number | null; last_used_at: number | null; revoked_at: number | null; revoked_by: string | null; can_work: number;
 };
 export type CompanionAuth =
   | { ok: true; credential: CompanionCredential; user: { id: string; email: string } }
@@ -202,7 +205,7 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
   const view = (r: Row, viewer?: string): CompanionCredential => ({
     id: r.id, name: r.name, scope: r.scope, lifetimeDays: r.lifetime_days, createdAt: r.created_at, createdBy: r.created_by,
     expiresAt: r.expires_at, rotatedAt: r.rotated_at, lastUsedAt: r.last_used_at, revokedAt: r.revoked_at,
-    state: r.revoked_at !== null ? "revoked" : r.expires_at <= clock() ? "expired" : "active",
+    state: r.revoked_at !== null ? "revoked" : r.expires_at <= clock() ? "expired" : "active", canWork: Number(r.can_work) === 1,
     createdByYou: viewer !== undefined && viewer === r.user_id,
   });
   const row = (id: string) => db.prepare("select * from companion_credentials where id = ?").get(id) as Row | undefined;
@@ -212,7 +215,7 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
     hostId,
 
     /** Operator: a new credential for a named device. The token is returned here once and never again. */
-    create(input: { name: string; expiresInDays?: number }, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "invalid_name" | "invalid_expiry" | "capacity" | "unavailable" } {
+    create(input: { name: string; expiresInDays?: number; work?: boolean }, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "invalid_name" | "invalid_expiry" | "capacity" | "unavailable" } {
       if (!key || broken) return { error: "unavailable" };
       const clean = input.name.replace(/\p{Cc}/gu, "").trim().slice(0, 60);
       if (!clean) return { error: "invalid_name" };
@@ -224,9 +227,9 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
       const id = `cc-${randomBytes(8).toString("hex")}`;
       const secret = newToken();
       const salt = randomBytes(16).toString("hex");
-      db.prepare(`insert into companion_credentials (id, name, scope, user_id, salt, secret_hash, lifetime_days, created_at, created_by, expires_at)
-        values (?, ?, 'companion_interactive', ?, ?, ?, ?, ?, ?, ?)`).run(id, clean, user.id, salt, keyedHash(salt, secret), days, now, user.email.slice(0, 120), now + days * DAY);
-      audit(user.email, "Companion credential created", `${id} ${clean} (chat and approvals, ${days} days)`);
+      db.prepare(`insert into companion_credentials (id, name, scope, user_id, salt, secret_hash, lifetime_days, created_at, created_by, expires_at, can_work)
+        values (?, ?, 'companion_interactive', ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, clean, user.id, salt, keyedHash(salt, secret), days, now, user.email.slice(0, 120), now + days * DAY, input.work === true ? 1 : 0);
+      audit(user.email, "Companion credential created", `${id} ${clean} (${input.work === true ? "chat, approvals and work" : "chat and approvals"}, ${days} days)`);
       return { credential: view(row(id)!, user.id), token: issue(id, secret) };
     },
 

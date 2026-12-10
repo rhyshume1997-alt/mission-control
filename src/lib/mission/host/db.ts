@@ -16,6 +16,7 @@ import { windowsSecurityMigration } from "./windows-security-store.ts";
 import { sysMigration } from "./sys-store.ts";
 import { agentParallelMigration, planDispatchMigration, planMigration } from "./plans-migration.ts";
 import { companionCredentialMigration } from "./companion-credentials.ts";
+import { companionWorkMigration } from "./companion-work.ts";
 import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -569,6 +570,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   ozoCreativeMigration,
   // Interactive companion credentials and the host identity (0045). 0043 and 0044 are on another branch.
   companionCredentialMigration,
+  // The companion work scope: a device may propose agent work and start it only after an exact approval (0046).
+  companionWorkMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

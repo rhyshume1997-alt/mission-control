@@ -8,6 +8,7 @@ import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as exe
 import { createPlans, PlanNotFound } from "./workspace-plans.ts";
 import { planTools } from "../workspace/plan.ts";
 import { createRelay } from "./workspace-relay.ts";
+import { createCompanionWork } from "./companion-work.ts";
 import { createCreative } from "./workspace-creative.ts";
 import { createOzoRouting } from "./workspace-ozo.ts";
 import type { OzoLocal } from "./ozo-local.ts";
@@ -90,7 +91,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
 }
 
 export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal; /** Creative hand-offs to the owner's video project: which projects count as creative, and the render check. */ creative?: { projects: string[]; renderBusy: () => Promise<string | null> | string | null } };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Test hook only: which tools are cleared for companion work. */ companionClearance?: Record<string, { ok: true; basis: string } | { ok: false; why: string }>; /** Test hook only: next steps from device work (off in this version). */ companionHops?: boolean; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal; /** Creative hand-offs to the owner's video project: which projects count as creative, and the render check. */ creative?: { projects: string[]; renderBusy: () => Promise<string | null> | string | null } };
 
 /**
  * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
@@ -145,13 +146,18 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
   const projectsMod = createProjects(db, store, clock);
   const manual = createManual(db, store, clock);
-  const relay = executions ? createRelay(db, executions, plans, clock, projectsMod) : null;
+  // A next step approved on the web from work a device started belongs to that device's credential too, so revoking it stops that step.
+  let companionWorkRef: ReturnType<typeof createCompanionWork> | null = null;
+  const relay = executions ? createRelay(db, executions, plans, clock, projectsMod, (source, child) => companionWorkRef?.adopt(source, child.id, child.rootTaskId), { isWork: (id) => companionWorkRef?.isWork(id) ?? false, check: (source, to, stage) => companionWorkRef?.hopCheck(source, to, stage) ?? null }) : null;
   // Creative hand-offs (work in the owner's video project): detected by keyword rules, started only after the owner's approval tap.
   const creative = executions ? createCreative(db, executions, clock, {
     projectName: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } },
     creativeProjects: options.creative?.projects ?? [],
     renderBusy: options.creative?.renderBusy ?? (() => null),
   }) : null;
+  // The companion work scope: a thin, allow-listed bridge to the same executions and relay, for a named desktop device.
+  const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod, ...(options.companionHops ? { hops: true } : {}), ...(options.companionClearance ? { clearance: options.companionClearance } : {}) }) : null;
+  companionWorkRef = companionWork;
   const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
@@ -256,7 +262,14 @@ ${esc(body)}
     try {
       const chat = store.chat(owner, chatId);
       const all = store.messages(owner, chatId);
-      const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim());
+      // What a desktop device's work said never goes to a model on a later ordinary message: not its reply, and not the
+      // request that started it. The owner still sees both in the chat; only the history sent onward leaves them out.
+      const deviceReplyIds = new Set<string>();
+      if (executions) for (const e of executions.list(owner, chatId)) if (e.replyId && companionWorkRef?.isWork(e.id)) deviceReplyIds.add(e.replyId);
+      // The request a device reply answered is always left out too, whatever else shares that parent. No sibling is inspected.
+      const deviceRequestIds = new Set<string>();
+      for (const m of all) if (deviceReplyIds.has(m.id) && m.parentId) deviceRequestIds.add(m.parentId);
+      const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim() && !deviceReplyIds.has(m.id) && !deviceRequestIds.has(m.id));
       const latest = thread[thread.length - 1];
       if (!latest || latest.role !== "user") throw new AdapterError("bad_request", "There is no question to answer.");
       const { list } = await modelOptions(owner);
@@ -362,6 +375,7 @@ ${esc(body)}
 
   return {
     store,
+    companionWork,
     /** Read-only, for the office: replies being written now, by which adapter. No content. */
     missions,
     /**
@@ -458,7 +472,22 @@ ${esc(body)}
           if (rid && !action && method === "DELETE") {
             z.strictObject({ confirm: z.literal(true) }).parse(await body());
             for (const m of store.messages(owner, rid)) live.get(m.id)?.abort.abort();
-            store.deleteChat(owner, rid);
+            // Deleting a chat deletes its execution and plan records, which are the only handle on what is still running for the
+            // web. So running plans and chains are stopped first, in the same transaction as the deletion; if any of them cannot be
+            // stopped, nothing is deleted and the chat stays so that it can be stopped again.
+            store.chat(owner, rid);
+            const own = !db.isTransaction;
+            if (own) db.exec("begin immediate");
+            try {
+              if (plans) for (const p of plans.list(owner, rid)) if (p.state === "running") plans.cancel(user, p.id);
+              if (executions) for (const e of executions.list(owner, rid)) if (e.state === "running") executions.cancel(user, e.id);
+              store.deleteChat(owner, rid);
+              if (own) db.exec("commit");
+            } catch (error) {
+              if (own && db.isTransaction) db.exec("rollback");
+              writeAudit(db, user.email, "Chat not deleted", `${rid}: running work could not be stopped (${error instanceof Error ? error.message : "unknown"})`);
+              return ctx.json({ error: "cancel_failed", message: "Work in this conversation is still running and could not be stopped, so the conversation was kept. Try again." }, 409);
+            }
             writeAudit(db, user.email, "Chat deleted", rid);
             return ctx.json({ ok: true });
           }

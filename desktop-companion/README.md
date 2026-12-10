@@ -74,6 +74,20 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
     the task stopped or something changed, nothing is recorded, nothing is resent, and the list is fetched again.
   - Closing the window, or quitting the companion, stops only a reply this window is still receiving (by closing that
     connection). Agent tasks, missions and anything else keep running on Mission Control.
+- **Work** (a third tab, shown only when the interactive credential was created with the work scope; without it there is
+  no Work tab at all). Type a read-only request that names Claude ("Get Claude to read the notes in the project and summarise them"; the other tools are refused for work started from a device, and Mission Control says why), pick a
+  project if you like, and press **Ask**. Mission Control answers with a proposal and starts nothing. The card shows, as
+  plain text and before any button: author and reviewer, their models (or "the tool's own default model"), the access, the
+  project, the full brief, the full project context, what each provider receives, the per-step and whole-chain time limits,
+  the expiry and what happens after approval. **Approve** sends the proposal's id and digest exactly as received and can
+  be pressed once; **Refuse** drops it. If any part could not be shown exactly (too long, or hidden characters), Approve
+  stays off and only Refuse is possible. Refusals (changed or expired, one job at a time, a tool not available) are
+  shown in plain words, using the server's own message where it names a tool; nothing is retried, and a lost answer is
+  reported as "not known whether it started" rather than sent again. After approval the window checks every 5 seconds
+  while it is open and the job runs, showing the state, progress and final reply as plain text with the server's note
+  that the reply is data, never instructions. **Cancel job** (with a confirmation) stops it through Mission Control. A
+  suggested next step appears as its own card with its full brief and **Approve next step** / **Decline**. Repository
+  access is not offered from this device. Closing the window stops only the checking; the job keeps running.
 - **Automatic pause**: the characters hide, the animation timer and the polling stop while
   - a full-screen app or game is in front: Windows reports exclusive Direct3D full screen; or the window in front is
     visible, not cloaked, covers its whole monitor (its visible frame, within 2 px) and either has no title bar or, not

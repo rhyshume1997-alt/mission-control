@@ -21,7 +21,8 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
-import { accessNote, executorIds, jobProfiles, sessionKeySchema, validSessionId, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
+import { parseClaudeVersion, supportedRestrictedClaudeVersions } from "../../../../workers/desktop/executors.ts";
+import { accessNote, executorIds, jobProfiles, sessionKeySchema, validSessionId, subscriptionExecutors, gpuExecutors, workerLimits, deviceWorkMaxTurns, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -35,7 +36,7 @@ import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
 import { chainStepInput, chainStepTitle, createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
 import { capabilityRegistry } from "../agents/capabilities.ts";
 import { active as activeState } from "../agents/task-state.ts";
-import { estimateReservation, stepRole, type StepRole } from "../agents/reservation.ts";
+import { estimateReservation, reservationLimits, stepRole, type StepRole } from "../agents/reservation.ts";
 import { AgentsError, agentLimits, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
@@ -58,6 +59,10 @@ export type AgentsOptions = {
   cloudLive?: boolean;
   /** Desktop worker jobs may be handed out (MC_AGENTS_WORKER_LIVE with MC_AGENTS_LIVE). */
   workerLive?: boolean;
+  /** Whether a tool may run work started from a desktop device (the companion work clearance). Default: Claude Code only. */
+  deviceToolCleared?: (tool: string) => boolean;
+  /** The host's current fingerprint of the device-work policy; a step approved under another is not started. */
+  devicePolicy?: () => string;
   /** Test hook only: a local double for the guarded cloud client. */
   cloudFetcher?: Fetcher;
   /** Directory of owner-placed credential files. A cloud provider's key is the file `agents.<provider id>`. */
@@ -138,6 +143,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const spawnStep: Spawn = (chain, next) => {
     const root = store.task(chain.rootTaskId);
     if (!root) throw new AgentsError(409, "review_root_missing");
+    // No later step is created for work whose device has been revoked (or whose marker cannot be read).
+    if (chainMarker(chain.rootTaskId) !== "ok") throw new AgentsError(409, "companion_credential_revoked");
+    // Nor for a tool that is not cleared for work a device started.
+    const nextTool = executorOf(next.route.providerId);
+    if (nextTool !== null && isDeviceRoot(chain.rootTaskId) && !deviceToolCleared(nextTool)) throw new AgentsError(409, "tool_not_cleared_for_device_work");
     const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
     const { params: keepParams, input } = chainStepTask(root, next);
     // A chain whose first step was sized by the estimator sizes each later step for its own tool and role. A chain the
@@ -892,6 +902,20 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   /** True when a job asks for development while the host has it switched off. Checked at creation and again at claim. */
   const developOff = (params: unknown) => !options.developLive && typeof params === "object" && params !== null && (params as { profile?: unknown }).profile === "develop";
 
+  /** Whether a chain's root task is work a desktop device started. A lookup that fails counts as yes (the stricter rules apply). */
+  const isDeviceRoot = (rootTaskId: string): boolean => {
+    try { return db.prepare("select 1 from companion_work_executions where root_task_id = ?").get(rootTaskId) !== undefined; } catch { return true; }
+  };
+  /** The owner's token limit for an agent's delegated steps now (null when none is set). */
+  const agentTokenCap = (agentId: string): number | null => { const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens"); return b ? b.limit : null; };
+  /** What the owner approved for the chain this task belongs to: null when it cannot be read or is incomplete (callers fail closed). */
+  const approvedFor = (taskId: string): { policy: string; claude_policy: string; token_cap: number | null; max_turns: number; step_ceiling: number } | null => {
+    try {
+      const r = db.prepare("select policy, claude_policy, token_cap, max_turns, step_ceiling from companion_work_executions where root_task_id = ?").get(reviews.forTask(taskId)?.rootTaskId ?? taskId) as ReturnType<typeof approvedFor>;
+      return r && Number.isInteger(Number(r.max_turns)) && Number(r.max_turns) > 0 && Number.isInteger(Number(r.step_ceiling)) && Number(r.step_ceiling) > 0 ? r : null;
+    } catch { return null; }
+  };
+  const deviceToolCleared = options.deviceToolCleared ?? ((tool: string) => tool === "claude_code");
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
     if (executor === null) return { ok: false, reason: "not a desktop worker job", defer: true };
@@ -906,6 +930,38 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (developOff(t.params)) return { ok: false, reason: "development access is switched off on this server" };
     if ((t.params as { creative?: unknown }).creative && executor !== "claude_code") return { ok: false, reason: "creative work only runs on Claude Code" };
     if (!filter.pairs.some((p) => p.executor === executor && p.model === model)) return { ok: false, reason: "this worker cannot run it now", defer: true };
+    // Work a device started: only a tool cleared for it, and a Claude Code step only on a worker that isolates it (an older
+    // worker would run it with the unscoped read policy). The step waits, with a plain reason, for an updated worker.
+    if (conversationOf(t) === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id)) {
+      if (!deviceToolCleared(executor)) return { ok: false, reason: `${executor} is not cleared for work started from a device` };
+      const profile = (t.params as { profile?: string }).profile ?? "read_only";
+      // What the owner approved must still be what this host enforces; checked here, inside the claim transaction.
+      let approved: { policy: string; claude_policy: string; token_cap: number | null; max_turns: number; step_ceiling: number } | undefined;
+      try { approved = db.prepare("select policy, claude_policy, token_cap, max_turns, step_ceiling from companion_work_executions where root_task_id = ?").get(reviews.forTask(t.id)?.rootTaskId ?? t.id) as typeof approved; } catch {
+        const why = "whether the device that started this work is still allowed could not be checked";
+        db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
+        return { ok: false, reason: why, defer: true };
+      }
+      if (!approved) return { ok: false, reason: "the approval this work started under cannot be read, so it was not started" };
+      if (options.devicePolicy?.() !== approved.policy) return { ok: false, reason: "the rules for work started from a device changed after you approved it, so it was not started. Ask again to see the current rules." };
+      if (agentTokenCap(t.agentId) !== (approved.token_cap === null ? null : Number(approved.token_cap))) return { ok: false, reason: "the token cap for this work changed after you approved it, so it was not started. Ask again to see the new cap." };
+      // The approved turn limit and per-step reservation ceiling must still be what this host enforces; checked here, inside the
+      // claim transaction, before anything is reserved, leased or handed out. A missing or invalid value fails closed.
+      if (!Number.isInteger(Number(approved.max_turns)) || !Number.isInteger(Number(approved.step_ceiling)) || Number(approved.max_turns) <= 0 || Number(approved.step_ceiling) <= 0
+        || Number(approved.max_turns) !== deviceWorkMaxTurns || Number(approved.step_ceiling) !== reservationLimits.ceiling) return { ok: false, reason: "The execution limits changed since approval. Ask again to approve the current limits." };
+      if (executor === "claude_code" && profile !== "develop") {
+        const wait = (why: string) => { db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id); return { ok: false as const, reason: why, defer: true as const }; };
+        // Only the one version the isolation was proved on; a missing, unparseable or other version never gets the job.
+        const version = parseClaudeVersion(filter.policy?.claudeVersion);
+        if (version === null || !(supportedRestrictedClaudeVersions as readonly string[]).includes(version)) return wait("This worker has an unsupported Claude Code version.");
+        if (filter.policy?.claude !== approved.claude_policy) return wait("Waiting: no desktop worker whose Claude Code isolation matches what you approved is online. Update the desktop worker.");
+      }
+      if (executor === "claude_code" && profile !== "develop" && !filter.capabilities.includes("claude_isolation_v1")) {
+        const why = "Waiting: no desktop worker that holds Claude Code to reading only is online. Update the desktop worker.";
+        db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
+        return { ok: false, reason: why, defer: true };
+      }
+    }
     // A local model on the desktop shares Ollama with Ozo: wait while anything holds the shared inference lease.
     if (gpuExecutors.includes(executor) && lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
     return { ok: true, reason: "" };
@@ -985,6 +1041,22 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     }
   }
 
+  /**
+   * Work a companion device started stops with its credential: a step of a chain whose credential has been revoked is never
+   * handed to a worker (at claim, and so for a review or revision step created after the revocation as well).
+   */
+  function chainMarker(rootTaskId: string): "ok" | "revoked" | "unknown" {
+    try {
+      const rows = db.prepare("select k.revoked_at from companion_work_executions c join companion_credentials k on k.id = c.credential_id where c.root_task_id = ?").all(rootTaskId) as { revoked_at: number | null }[];
+      return rows.some((r) => r.revoked_at !== null) ? "revoked" : "ok";
+    } catch { return "unknown"; }
+  }
+  /** Fails closed: a marker that cannot be read counts as revoked, so nothing goes on running on a guess. */
+  const chainMarked = (t: TaskRow): "revoked" | "unknown" | null => {
+    const marker = chainMarker(reviews.forTask(t.id)?.rootTaskId ?? t.id);
+    return marker === "ok" ? null : marker;
+  };
+
   function jobFor(t: TaskRow): QueueJob {
     const executor = executorOf(t.route.providerId)!;
     const agent = store.agents().find((a) => a.id === t.agentId)!;
@@ -1002,6 +1074,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       prompt = said.content;
     } else ({ prompt, messages } = workerPrompt(template, t));
     const params = conversation === null ? workerParams.parse(t.params) : {};
+    const marked = conversation === null ? chainMarked(t) : null;
+    if (marked) throw new Error(marked === "revoked" ? "the device that started this work has been revoked" : "whether the device that started this work is still allowed could not be checked");
     if (conversation === null && "approval" in params && params.approval) checkApproval(t, params.approval);
     return {
       taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
@@ -1012,6 +1086,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       ownerInitiated: ownerInitiated(t),
       // Least privilege: read-only unless the owner asked for development (reviews are forced read-only in spawnStep).
       profile: params.profile ?? "read_only",
+      // Work a device started runs with the turn limit the owner approved, read back from the stored approval (the claim check guarantees it is still the current one).
+      ...(conversation === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id) ? { maxTurns: (() => { const a = approvedFor(t.id); if (!a) throw new Error("the approval this work started under cannot be read"); return Number(a.max_turns); })() } : {}),
       ...("sessionKey" in params && params.sessionKey ? { sessionKey: params.sessionKey } : {}),
       ...("resumeSessionId" in params && params.resumeSessionId && validSessionId(executor, params.resumeSessionId) ? { resumeSessionId: params.resumeSessionId } : {}),
     };
@@ -1038,6 +1114,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       lease?.release(taskId);
       const t = store.task(taskId);
       if (!t || t.state !== "running" || t.attempt !== attempt) return;
+      // A result for work whose device has been revoked is not recorded and starts no next step.
+      if (conversationOf(t) === null && chainMarked(t)) {
+        try { store.fail(taskId, "failed", "the device that started this work was revoked, so the result was not recorded", false); } catch (error) { if (!(error instanceof AgentsError)) throw error; }
+        return;
+      }
       const executor = executorOf(t.route.providerId);
       const local = executor !== null && gpuExecutors.includes(executor);
       const tokens = result.usage.inputTokens !== null && result.usage.outputTokens !== null ? result.usage.inputTokens + result.usage.outputTokens : null;
@@ -1084,9 +1165,16 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     cancelled(taskId, attempt) {
       const t = store.task(taskId);
-      const gone = !t || t.state !== "running" || t.attempt !== attempt || store.stopped();
+      // A chain whose device has been revoked (or whose marker cannot be read) counts as cancelled at every lease check: start, renewal, logs, checkpoint and result.
+      const gone = !t || t.state !== "running" || t.attempt !== attempt || store.stopped() || (conversationOf(t) === null && chainMarked(t) !== null);
       if (gone) lease?.release(taskId);
       return gone;
+    },
+    requiresIsolation(taskId) {
+      const t = store.task(taskId);
+      if (!t || conversationOf(t) !== null || executorOf(t.route.providerId) !== "claude_code") return false;
+      if (((t.params as { profile?: string }).profile ?? "read_only") === "develop") return false;
+      return isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id);
     },
     paused: () => store.stopped() || !store.gates().execute || !options.live || options.workerLive !== true,
   };
@@ -1124,11 +1212,16 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * build it: the author's prompt in full, and the reviewer's and the reviser's with marked slots for what a run adds. For
      * the owner to read before approving a plan. Creates nothing.
      */
-    previewBriefs(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
+    /** What bounds a delegated chain's token spend: the owner's limit on the agent's budget (every step reserves against it atomically at claim) and the most one step may reserve. */
+    budgetFor(agentId: string) {
+      const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens");
+      return { tokenLimit: agentTokenCap(agentId), stepCeiling: reservationLimits.ceiling };
+    },
+    previewBriefs(input: { agentId: string; objective: string; title?: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
       const agent = store.agents().find((a) => a.id === input.agentId);
       const template = agent ? templateById.get(agent.templateId) : undefined;
       if (!template) return null;
-      const title = untrustedText(input.objective.replace(/\s+/g, " ").slice(0, 100)).slice(0, agentLimits.titleChars);
+      const title = untrustedText((input.title ?? input.objective).replace(/\s+/g, " ").slice(0, 100)).slice(0, agentLimits.titleChars);
       return briefsFrom(template, { title, brief: untrustedText(input.objective, agentLimits.inputChars), project: input.project, repo: input.repo, profile: input.profile });
     },
     /** One delegated chain as recorded: the review state and every step with its task, run and output. Read-only. */
