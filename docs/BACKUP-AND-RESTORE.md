@@ -73,3 +73,35 @@ is left intact until you remove it by hand.
 | Unit tests (`src/lib/mission/resilience/restore.test.ts`) | An encrypted backup restores and reports its contents; a wrong or missing passphrase writes nothing; an existing folder is refused; a non-database is refused |
 | Live rehearsal, desktop dev server, 6 December 2026 | Encrypted backup `bk-2e8ba1969fd9` (2,154,545 bytes) made from the Resilience API with a throwaway test passphrase. Restored with the script into a new folder: integrity ok, 22 migrations, and every count matched the live database (1 user, 32 chats, 71 messages, 17 executions, 41 agent tasks). The file's SHA-256 matched the server's record. A second app instance started on the restored folder and its health check answered `ok`. An existing folder was refused |
 | Same rehearsal on the Lenovo | **Not run.** Needs `sudo` for Docker on the Lenovo and the owner's own passphrase, typed there |
+
+## Encrypted backups and key recovery
+
+`deploy/volume-backup.sh` can encrypt a backup as it is made. Set one of these (never on a command line):
+
+- `MC_BACKUP_PASSPHRASE_FILE=<path>`: a regular file, mode 600 or 400, first line is the passphrase (12 characters or more). It must not sit
+  in the backup folder (the script refuses) and should live on a different device or in your password manager's export.
+- `MC_BACKUP_PASSPHRASE=<text>`: an environment variable, for unattended runs where the file is awkward.
+- `MC_BACKUP_ENCRYPT=required` makes the script refuse to write an unencrypted backup.
+
+The result is `<name>.tgz.enc` plus its `.sha256`. How it is made: `tar` streams straight into encryption, so no unencrypted archive ever
+exists on disk (not even a `.partial` file). AES-256-CBC with a key from PBKDF2-SHA256 (600000 rounds, random salt), then an HMAC-SHA256
+tag (separate derived key) over the whole file. Restore checks that tag before it decrypts, lists or extracts anything, so a changed
+file or a wrong passphrase fails with "authentication failed" and nothing is written. Restore still only ever goes into a NEW volume
+(`deploy/volume-restore.sh <backup.tgz.enc> <new-volume-name>`), and `companion-host.key` and `companion-revoked` are still left out.
+
+Limits, stated plainly: the passphrase is the only key. Lose it and the backups cannot be read by anyone, including us. The HMAC
+stops tampering without the passphrase; someone who knows the passphrase can make a valid file. Existing backups are never deleted or
+re-encrypted by these scripts.
+
+### Key recovery procedure
+
+1. Keep two copies of the passphrase, on two different devices, neither of them the machine being backed up, and neither inside a backup folder.
+   Write down which backups were made with which passphrase (a passphrase change does not re-encrypt old files).
+2. To rotate: make a new backup with the new passphrase and keep the old passphrase until the last old backup is no longer needed.
+3. Check a backup is readable before you rely on it, with a throwaway restore:
+   `MC_BACKUP_PASSPHRASE_FILE=<file> deploy/volume-restore.sh <backup.tgz.enc> rehearsal-copy`, look at the files, then remove only that
+   `rehearsal-copy` volume by hand (`docker volume rm rehearsal-copy`).
+4. If "authentication failed": try each passphrase you have recorded; confirm the `.sha256` matches (`sha256sum -c`); try the second copy of
+   the backup. If every passphrase fails, the data in that backup is unrecoverable by design. Fall back to an older or unencrypted backup,
+   or rebuild from the project files.
+5. Rehearsed on a PC with real Docker: `bash scripts/rehearse-encrypted-backup.sh` (throwaway volumes only).

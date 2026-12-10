@@ -8,7 +8,7 @@
 #
 # An encrypted backup (.tgz.enc, made by volume-backup.sh with a passphrase) needs the same passphrase in
 # MC_BACKUP_PASSPHRASE_FILE (a mode-600 file) or MC_BACKUP_PASSPHRASE; it is never taken from the command line or printed. A wrong
-# passphrase or a damaged file is found by a read-back check BEFORE any volume is created, so nothing is written. The decrypted
+# passphrase or a tampered file fails the HMAC check BEFORE any volume is created, so nothing is written. The decrypted
 # archive is piped into the new volume and never stored on disk.
 #
 # Afterwards the service is pointed at the new volume with MC_DATA_VOLUME=<new-volume-name> (printed below), then the OLD release's
@@ -33,8 +33,10 @@ BACKUP=$(cd "$(dirname "$BACKUP")" && pwd -P)/$(basename "$BACKUP")
 (cd "$(dirname "$BACKUP")" && sha256sum --check --status "$(basename "$BACKUP").sha256") || die "checksum mismatch: the backup is damaged or altered. Nothing was changed."
 if [[ $ENC == yes ]]; then
   bc_prepare || die "the passphrase could not be used (see above). Nothing was changed."
-  bc_decrypt -in "$BACKUP" 2>/dev/null | gzip -t 2>/dev/null || die "could not decrypt the backup: the passphrase is wrong or the file is damaged. Nothing was changed."
-  listing=$(bc_decrypt -in "$BACKUP" 2>/dev/null | tar tz) || die "the decrypted backup is not a readable archive. Nothing was changed."
+  bc_not_inside "$(dirname "$BACKUP")" || die "keep the passphrase file apart from the backup folder. Nothing was changed."
+  bc_verify "$BACKUP" || die "authentication failed (tampered, damaged or wrong passphrase). Nothing was changed."
+  bc_open "$BACKUP" 2>/dev/null | gzip -t 2>/dev/null || die "the authenticated backup could not be decrypted. Nothing was changed."
+  listing=$(bc_open "$BACKUP" 2>/dev/null | tar tz) || die "the decrypted backup is not a readable archive. Nothing was changed."
 else
   gzip -t "$BACKUP" || die "the backup is not a valid gzip archive. Nothing was changed."
   listing=$(tar tzf "$BACKUP") || die "the backup is not a readable archive. Nothing was changed."
@@ -51,7 +53,7 @@ fi
 
 docker volume create "$NEW" >/dev/null
 if [[ $ENC == yes ]]; then
-  bc_decrypt -in "$BACKUP" | docker run -i --rm -v "$NEW":/data "$IMAGE" sh -c "tar xzf - -C /data && chown -R $OWNER /data" && ok=0 || ok=$?
+  bc_open "$BACKUP" | docker run -i --rm -v "$NEW":/data "$IMAGE" sh -c "tar xzf - -C /data && chown -R $OWNER /data" && ok=0 || ok=$?
 else
   docker run --rm -v "$NEW":/data -v "$(dirname "$BACKUP")":/backup:ro "$IMAGE" sh -c "tar xzf '/backup/$(basename "$BACKUP")' -C /data && chown -R $OWNER /data" && ok=0 || ok=$?
 fi

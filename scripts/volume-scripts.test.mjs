@@ -2,6 +2,7 @@
 // The real container runs are not exercised here; what is tested is the decision logic: which volume, refusals, verification, no overwrite.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -218,6 +219,8 @@ test("backup as root refuses a backup folder that is a link", { skip: process.pl
 const phrase = () => ["correct", "horse", "battery", String(process.pid)].join("-");
 const hasOpenssl = spawnSync("openssl", ["version"]).status === 0;
 const cryptOpts = { skip: hasOpenssl ? false : "openssl is not available" };
+// Rewrites the .sha256 so the checksum check passes and only the MAC can catch a change (an attacker who can edit the file can edit that too).
+function resum(enc, bytes) { writeFileSync(enc, bytes); writeFileSync(`${enc}.sha256`, `${createHash("sha256").update(bytes).digest("hex")}  ${enc.split(/[\\/]/).pop()}\n`); }
 function passFile(s, text = phrase()) { const f = join(s.root, "pass.txt"); writeFileSync(f, `${text}\n`, { mode: 0o600 }); chmodSync(f, 0o600); return f; }
 
 test("encrypted backup: .tgz.enc, no plain archive on disk, passphrase never in the output, volume untouched", cryptOpts, () => {
@@ -231,7 +234,7 @@ test("encrypted backup: .tgz.enc, no plain archive on disk, passphrase never in 
   assert.ok(enc, files.join(","));
   assert.ok(!files.some((f) => f.endsWith(".tgz") || f.endsWith(".partial")), "no unencrypted archive was left");
   const raw = readFileSync(join(dest, enc));
-  assert.equal(raw.subarray(0, 8).toString(), "Salted__");
+  assert.equal(raw.subarray(0, 8).toString(), "MCBKENC1");
   assert.ok(!raw.includes("secret-content-xyz"), "content is not readable in the file");
   assert.ok(!(r.stdout + r.stderr).includes(phrase()), "the passphrase is never printed");
   assert.equal(readFileSync(join(data, "mission.db"), "utf8"), "secret-content-xyz");
@@ -262,7 +265,7 @@ test("encrypted restore with the wrong passphrase, or none, fails and creates no
   const before = readdirSync(join(s.store, "vol")).sort().join(",");
   const wrong = s.sh("volume-restore.sh", [enc, "should-not-exist"], { MC_BACKUP_PASSPHRASE: `${phrase()}-wrong` });
   assert.notEqual(wrong.status, 0);
-  assert.match(wrong.stderr, /passphrase is wrong or the file is damaged/);
+  assert.match(wrong.stderr, /authentication failed/);
   const none = s.sh("volume-restore.sh", [enc, "should-not-exist"]);
   assert.notEqual(none.status, 0);
   assert.equal(readdirSync(join(s.store, "vol")).sort().join(","), before, "no volume was created");
@@ -275,9 +278,10 @@ test("encrypted restore refuses a tampered file before creating anything", crypt
   const env = { MC_BACKUP_PASSPHRASE: phrase() };
   assert.equal(s.sh("volume-backup.sh", [dest], env).status, 0);
   const enc = join(dest, backups(dest).find((f) => f.endsWith(".tgz.enc")));
-  const buf = readFileSync(enc); buf[buf.length - 20] ^= 0xff; writeFileSync(enc, buf);
+  const buf = readFileSync(enc); buf[buf.length - 20] ^= 0xff; resum(enc, buf);
   const r = s.sh("volume-restore.sh", [enc, "tampered-copy"], env);
   assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /authentication failed/, "a changed byte fails the MAC, not just gzip");
   assert.ok(!existsSync(join(s.store, "vol", "tampered-copy")));
 });
 
@@ -305,4 +309,52 @@ test("the scripts never take the passphrase from argv and never echo it", () => 
     assert.doesNotMatch(t, /-k\s|-K\s|-hmac/, f);
     assert.doesNotMatch(t, /echo[^\n]*\$\{?MC_BACKUP_PASSPHRASE\}?(?!_FILE)\b/, f);
   }
+});
+
+test("tampering is caught by authentication at every position: header, middle, tag", cryptOpts, () => {
+  const s = sandbox();
+  s.volume("mission-control_mission-data", { "mission.db": "y".repeat(3000) });
+  const dest = join(s.root, "bk");
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  assert.equal(s.sh("volume-backup.sh", [dest], env).status, 0);
+  const enc = join(dest, backups(dest).find((f) => f.endsWith(".tgz.enc")));
+  const orig = readFileSync(enc);
+  for (const pos of [10, Math.floor(orig.length / 2), orig.length - 1]) {
+    const b = Buffer.from(orig); b[pos] ^= 1; resum(enc, b);
+    const r = s.sh("volume-restore.sh", [enc, `tamper-${pos}`], env);
+    assert.notEqual(r.status, 0, `byte ${pos}`);
+    assert.match(r.stderr, /authentication failed/, `byte ${pos}`);
+    assert.ok(!existsSync(join(s.store, "vol", `tamper-${pos}`)));
+  }
+  resum(enc, orig.subarray(0, orig.length - 5)); // truncated
+  assert.notEqual(s.sh("volume-restore.sh", [enc, "truncated"], env).status, 0);
+  assert.ok(!existsSync(join(s.store, "vol", "truncated")));
+});
+
+test("a passphrase file inside the backup folder is refused, for backup and restore, and nothing is kept", cryptOpts, () => {
+  const s = sandbox();
+  s.volume("mission-control_mission-data", { a: "x" });
+  const dest = join(s.root, "bk"); mkdirSync(dest);
+  const inside = join(dest, "pass.txt"); writeFileSync(inside, `${phrase()}\n`, { mode: 0o600 }); chmodSync(inside, 0o600);
+  const r = s.sh("volume-backup.sh", [dest], { MC_BACKUP_PASSPHRASE_FILE: inside });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /inside the backup folder|in the backup folder/);
+  assert.deepEqual(backups(dest), ["pass.txt"], "no backup, no partial file");
+  // and a good backup cannot be restored with the key beside it
+  assert.equal(s.sh("volume-backup.sh", [dest], { MC_BACKUP_PASSPHRASE: phrase() }).status, 0);
+  const enc = join(dest, backups(dest).find((f) => f.endsWith(".tgz.enc")));
+  const back = s.sh("volume-restore.sh", [enc, "x-copy"], { MC_BACKUP_PASSPHRASE_FILE: inside });
+  assert.notEqual(back.status, 0);
+  assert.ok(!existsSync(join(s.store, "vol", "x-copy")));
+});
+
+test("a passphrase file kept elsewhere works end to end and the passphrase is not in the process arguments", cryptOpts, () => {
+  const s = sandbox();
+  s.volume("mission-control_mission-data", { "mission.db": "kept-apart" });
+  const dest = join(s.root, "bk");
+  const env = { MC_BACKUP_PASSPHRASE_FILE: passFile(s) };
+  assert.equal(s.sh("volume-backup.sh", [dest], env).status, 0);
+  const enc = join(dest, backups(dest).find((f) => f.endsWith(".tgz.enc")));
+  const rr = s.sh("volume-restore.sh", [enc, "apart-copy"], env); assert.equal(rr.status, 0, rr.stderr);
+  assert.equal(readFileSync(join(s.store, "vol", "apart-copy", "mission.db"), "utf8"), "kept-apart");
 });

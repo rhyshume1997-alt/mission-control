@@ -13,7 +13,7 @@
 # container as well).
 #
 # Encryption (optional, see deploy/backup-crypt.sh): set MC_BACKUP_PASSPHRASE_FILE (a mode-600 file) or MC_BACKUP_PASSPHRASE
-# and the backup is written as <name>.tgz.enc (AES-256-CBC, PBKDF2 600000 rounds); the unencrypted archive is never written to
+# and the backup is written as <name>.tgz.enc (AES-256-CBC + HMAC-SHA256 encrypt-then-MAC, PBKDF2 600000 rounds); the unencrypted archive is never written to
 # disk, it is piped straight into openssl. MC_BACKUP_ENCRYPT=required refuses to run without a passphrase. The passphrase is
 # never on a command line and never printed.
 #
@@ -56,9 +56,11 @@ echo "Backing up volume $VOLUME to $DEST/$name"
 TAR_SCRIPT='umask 077 && exec tar czf "$1" --exclude=./companion-host.key --exclude=./companion-revoked -C /data .'
 if [[ $ENCRYPT == yes ]]; then
   # The archive goes straight from tar into openssl: no unencrypted copy is ever written to disk.
-  docker run --rm -v "$VOLUME":/data:ro "$IMAGE" sh -c "$TAR_SCRIPT" sh - | bc_encrypt -out "$DEST/$name.partial" || { rm -f "$DEST/$name.partial"; die "tar or encryption failed; nothing was kept"; }
-  bc_decrypt -in "$DEST/$name.partial" | gzip -t || { rm -f "$DEST/$name.partial"; die "the encrypted archive failed its read-back check; nothing was kept"; }
-  entries=$(bc_decrypt -in "$DEST/$name.partial" | tar tz | grep -vc '/$' || true)
+  bc_not_inside "$DEST" || { rm -f "$DEST/$name.partial"; die "refusing: the passphrase file is in the backup folder. Nothing was kept."; }
+  docker run --rm -v "$VOLUME":/data:ro "$IMAGE" sh -c "$TAR_SCRIPT" sh - | bc_encrypt_to "$DEST/$name.partial" || { rm -f "$DEST/$name.partial"; die "tar or encryption failed; nothing was kept"; }
+  bc_verify "$DEST/$name.partial" || { rm -f "$DEST/$name.partial"; die "the encrypted archive failed its authentication check; nothing was kept"; }
+  bc_open "$DEST/$name.partial" | gzip -t || { rm -f "$DEST/$name.partial"; die "the encrypted archive failed its read-back check; nothing was kept"; }
+  entries=$(bc_open "$DEST/$name.partial" | tar tz | grep -vc '/$' || true)
 else
   docker run --rm -v "$VOLUME":/data:ro -v "$DEST":/backup "$IMAGE" sh -c "$TAR_SCRIPT" sh "/backup/$name.partial" || { rm -f "$DEST/$name.partial"; die "tar failed; nothing was kept"; }
   # Verify before publishing: gzip integrity, the archive lists, and it holds at least one file.
