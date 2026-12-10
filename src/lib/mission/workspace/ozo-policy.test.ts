@@ -158,6 +158,12 @@ test("rule A reaches the keyword rules too: a keyword never beats a different ex
   assert.equal(ok?.kind, "propose");
 });
 
+test("rule A, coding or fixing work goes to Claude only when nobody was named and the model chose nobody", () => {
+  assert.equal(run("DGS needs its pricing table rebuilt as a component", { action: "create_task", provider: "none", title: "Rebuild pricing table", project: "none" }).decision.provider, "claude");
+  assert.equal(run("Tolra needs a tidy", { provider: "none", message: "tidy" }).decision.provider, "none", "no coding words: still no executor");
+  assert.equal(run("the Tolra form is broken, ask Gemini", { provider: "none", message: "x" }).decision.provider, "gemini");
+});
+
 // ---- Rule C ----
 test("rule C, send and have-X-do are forwards; create, add and make a task are tasks", () => {
   for (const text of ["send this to Claude: tidy the Tolra footer", "have Claude tidy the Tolra footer", "get Claude to tidy the Tolra footer"]) {

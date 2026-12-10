@@ -45,6 +45,8 @@ const roles: Partial<Record<Executor, RegExp>> = {
   gemini: /\b(?:research(?:es|ed|ing)?|sources?|look(?:s|ing)? up|find out whether|competitor analysis|market analysis)\b/i,
   claude: /\b(?:the fixer|a fixer|whoever (?:does|is doing) the (?:coding|code|fixing)|the (?:coder|coding agent|one (?:that|who) (?:does|is doing) the (?:coding|code|fixing)))\b/i,
 };
+/** Coding or fixing work is Claude's by the agreed mapping. Used only when the owner named nobody and the model chose nobody. */
+const codingWork = /\b(?:fix(?:es|ed|ing)?|rebuil(?:d|ds|t|ding)|rebuilt|rewrite|refactor|implement|components?|code|broken|bug)\b/i;
 const executorNames = Object.keys(named) as Executor[];
 
 /** The executors the words ask for. A single named tool wins; otherwise the roles. Empty means the owner did not say. */
@@ -79,6 +81,13 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
   const changes: string[] = [];
   if (d.action === "ask") return { decision: d, forcedAsk: false, changes };
 
+  // A default executor, only where the owner named none and the model chose none (see Rule A).
+  const asked = executorsAsked(text);
+  if (asked.length === 0 && (d.provider === "none" || d.provider === "qwen") && codingWork.test(text)) {
+    changes.push("provider none -> claude: coding or fixing work is Claude's");
+    d = { ...d, provider: "claude" };
+  }
+
   // Rule C. A project mention never authorises a task, and a plain request to send is not a task.
   const wantsTask = taskWords.test(text);
   if (d.action === "create_task" && !wantsTask) {
@@ -94,7 +103,6 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
   }
 
   // Rule A. The executor the owner asked for overrides the model.
-  const asked = executorsAsked(text);
   if (asked.length > 1 && !asked.some((e) => toProvider(e) === d.provider)) {
     return ask(d, `That could go to ${list(asked.map((e) => (e === "claude" ? "Claude Code" : e[0]!.toUpperCase() + e.slice(1))))}. Which one do you want?`, [...changes, "two executors asked for"]);
   }
