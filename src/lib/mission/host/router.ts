@@ -944,11 +944,16 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ctx.db.prepare(
         "insert into telemetry (collector_id, received_at, collected_at, payload) values (?, ?, ?, ?)",
       ).run(collector.id, now, parseCollectedAt(body, now), payload);
+      // Keep the latest 200 by arrival, and always the newest sample by collection time (the one the health watch
+      // reads), so a burst of late samples cannot push it out and make an older reading current again.
       ctx.db.prepare(
         `delete from telemetry where collector_id = ? and id in (
            select id from telemetry where collector_id = ? order by received_at desc, id desc limit -1 offset 200
+         ) and id not in (
+           select id from telemetry where collector_id = ? and collected_at <= received_at + 300000
+           order by collected_at desc, received_at desc limit 1
          )`,
-      ).run(collector.id, collector.id);
+      ).run(collector.id, collector.id, collector.id);
     }
     ctx.db.exec("commit");
   } catch (error) {

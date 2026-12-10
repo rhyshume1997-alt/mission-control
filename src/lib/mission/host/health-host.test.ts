@@ -283,8 +283,31 @@ describe("health watch on a real database", () => {
     const newestHealthy = now;
     now += 60_000; lenovoSample(now, critical);
     host.db.prepare("update telemetry set collected_at = ? where received_at = ?").run(newestHealthy - 5 * 60_000, now);
+    // The choice itself, apart from anything the watch remembers: the newest healthy sample is read.
+    const facts = readHealthFacts(host.db, dir, () => "ok", now).lenovo!;
+    assert.equal(facts.sampleAt, newestHealthy);
+    assert.equal(facts.storage![0]!.usedBytes, 10 * GB);
     assert.deepEqual(watch(() => now).tick(), [], "the late sample does not reopen it after a restart");
     assert.equal((await rows())[0]!.severity, "info");
+  });
+
+  it("a burst of late samples through the telemetry route cannot push out the newest one", async () => {
+    const enrolled = await request("collectors", "POST", { name: "Lenovo", platform: "ubuntu", inventoryId: "lenovo", intervalSec: 30 });
+    assert.equal(enrolled.status, 200);
+    const { token, id } = (await enrolled.json()) as { token: string; id: string };
+    const send = async (collectedAt: number, usedBytes: number) => {
+      host.db.prepare("update collectors set last_heartbeat_at = null where id = ?").run(id);
+      const r = await host.handle(new Request("http://127.0.0.1/api/v1/telemetry", { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ collectedAt, hostname: "fixture", storage: [{ mount: "/", usedBytes, totalBytes: 100 * GB }] }) }));
+      assert.equal(r.status, 200);
+    };
+    const newest = Date.now();
+    await send(newest, 10 * GB);
+    for (let i = 0; i < 205; i++) await send(newest - 3_600_000 - i * 1000, 99 * GB);
+    const kept = host.db.prepare("select count(*) as n, max(collected_at) as newest from telemetry where collector_id = ?").get(id) as { n: number; newest: number };
+    assert.equal(kept.n, 201, "the latest 200 by arrival, plus the newest by collection time");
+    assert.equal(kept.newest, newest);
+    const facts = readHealthFacts(host.db, dir, () => "ok", Date.now()).lenovo!;
+    assert.equal(facts.storage?.[0]?.usedBytes, 10 * GB);
   });
 
   it("a sample stamped in the future is not used, and a delayed one counts from when it was taken", () => {
