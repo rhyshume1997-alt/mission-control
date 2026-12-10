@@ -13,6 +13,16 @@ character (ChatGPT/Codex, Gemini, Grok, Qwen, Meta, Sys):
 | `stand_SE`, `stand_SW` | 1 each | The standing pose on arrival, matching the first idle frame. |
 | `walk_NE`, `walk_NW` (office only) | 8 each | Three-quarter back view. Today these are derived from the front art and are dark silhouettes for most characters (`derived: true` in the v0.3 manifest). |
 
+**Improved on 11 December 2026 (walk v2).** The six rigged walks were redone (`walkPose` in
+`scripts/character-rig/lib/clips.mjs`, atlases regenerated): an eight-frame cycle of contact, down, passing and up for
+each leg; the swing leg lifts clear of the ground (translate up plus a knee-tuck shortening, about 10 px at passing) while
+the stance leg stays planted; the leading leg is drawn in front of the body; arms counter-swing; the torso bobs 3 px, leans
+3 degrees into the direction of travel, and torso and head are squeezed about 5% and shifted toward it, so left and right
+are different renders, not mirrors. The quality checks (`npm run rig:qc`) pass. Honest limits: the legs are single rigid
+pieces, so there is no real knee bend, no foot roll and no side-view stride; the art is still the front-facing still, so
+it reads as a lively cut-out waddle rather than a drawn walk, and it is clearly less convincing than Ozo's and Claude's
+drawn frames. The drawn art below is still what would make them match.
+
 Format: transparent PNG, 256 x 256 per frame on one atlas (or strips like pack v0.2), ground point at (128, 244), the
 same camera and scale as Ozo's and Claude's v0.2 frames, one duration per frame (110 ms is the current walk timing), the
 approved character's identity, proportions and lighting. Add them to the pack as a v0.2-style atlas and manifest entry,
