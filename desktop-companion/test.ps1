@@ -11,5 +11,5 @@ $core = @(Get-ChildItem (Join-Path $here 'src\Core\*.cs') | ForEach-Object { $_.
 $tests = @(Get-ChildItem (Join-Path $here 'tests\*.cs') | ForEach-Object { $_.FullName })
 & $csc /nologo /target:exe /platform:x64 /warn:4 /utf8output "/out:$bin\CompanionTests.exe" /r:System.Web.Extensions.dll $core $tests
 if ($LASTEXITCODE -ne 0) { throw "Test build failed (csc exit $LASTEXITCODE)." }
-& (Join-Path $bin 'CompanionTests.exe') $repo
+& (Join-Path $bin 'CompanionTests.exe') $repo @args
 exit $LASTEXITCODE
