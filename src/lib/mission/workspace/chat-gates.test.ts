@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authorOptions, canUseChat, chatGptProblem, latestToolExecution, reviewerOptions, toolLabel, visibleHop } from "./chat-gates.ts";
+import { authorOptions, canUseChat, chatGptProblem, latestToolExecution, loginIdentity, reviewerOptions, toolLabel, visibleHop } from "./chat-gates.ts";
 
 test("only a signed-in operator gets the chat; a viewer or an unknown session does not", () => {
   assert.equal(canUseChat({ authenticated: true, role: "operator" }), true);
@@ -53,4 +53,13 @@ test("the hop suggestion shows only for the latest tool reply in the chat", () =
   assert.equal(visibleHop(null, thread, executions), null);
   assert.equal(latestToolExecution([{ id: "u1", adapter: null }], executions), null);
   assert.equal(latestToolExecution([{ id: "rx", adapter: "execution" }], executions), null, "a reply with no known job is not a tool reply");
+});
+
+test("cached chat lists and search results are keyed to the login: another account, another role or signing out is a different key", () => {
+  const owner = loginIdentity({ authenticated: true, email: "owner@example.test", role: "operator" });
+  assert.equal(owner, loginIdentity({ authenticated: true, email: "owner@example.test", role: "operator" }), "the same login keeps its cache");
+  assert.notEqual(owner, loginIdentity({ authenticated: true, email: "second@example.test", role: "operator" }), "a second operator account");
+  assert.notEqual(owner, loginIdentity({ authenticated: true, email: "owner@example.test", role: "viewer" }), "the same account as a viewer");
+  assert.equal(loginIdentity({ authenticated: false }), "out");
+  assert.equal(loginIdentity({ authenticated: false, email: "owner@example.test", role: "operator" }), "out", "signed out keeps nothing");
 });

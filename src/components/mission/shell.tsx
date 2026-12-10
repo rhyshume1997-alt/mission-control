@@ -35,7 +35,7 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { useMission } from "@/lib/mission/store";
 import { getSync, startSync, subscribeSync } from "@/lib/mission/sync-client";
@@ -43,7 +43,7 @@ import { OzoMark } from "@/components/mission/ozo";
 import { moduleLabel } from "@/lib/mission/platform/modules";
 import { currentEntry, foldedGroups, navEntries, navGroups, phoneBar, type NavEntry, type NavIcon } from "@/components/mission/nav";
 import { ChatList, SearchDialog } from "@/components/mission/workspace/chat-list";
-import { forgetChatList } from "@/lib/mission/workspace/client";
+
 import { canUseChat } from "@/lib/mission/workspace/chat-gates";
 import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
@@ -155,13 +155,8 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
 
   const session = usePlatformSession();
   // Chats and chat search are the owner's only: a viewer, or a login not yet known, mounts neither and makes no workspace calls.
+  // The chat list's cache is tied to the login that fetched it (see useChatList), so nothing more is needed here.
   const chats = canUseChat(session);
-  const who = `${session.authenticated ? 1 : 0}|${"email" in session ? session.email ?? "" : ""}|${"role" in session ? session.role ?? "" : ""}`;
-  const seen = useRef<string | null>(null);
-  useEffect(() => {
-    if (seen.current !== null && seen.current !== who) forgetChatList();
-    seen.current = who;
-  }, [who]);
   const visibleNav = navEntries
     .filter((item) => !item.module || moduleVisible(item.module, session.modules))
     .map((item) => item.to === "/assistant"
@@ -239,10 +234,10 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
                 className={cn("mb-1 flex h-10 items-center gap-3 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-fg shadow-card hover:bg-surface-2", collapsed && "justify-center px-0")}>
                 <MessageSquarePlus className="size-[18px] shrink-0" />{!collapsed && "New chat"}
               </Link>
-              <button type="button" onClick={() => setSearching(true)} title="Search conversations (Ctrl+K)" aria-label={collapsed ? "Search conversations" : undefined}
+              {chats && <button type="button" onClick={() => setSearching(true)} title="Search conversations (Ctrl+K)" aria-label={collapsed ? "Search conversations" : undefined}
                 className={cn("flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-nav-active/60 hover:text-fg", collapsed && "justify-center px-0")}>
                 <Search className="size-[18px] shrink-0" />{!collapsed && <>Search<kbd className="ml-auto text-[10px] text-subtle">Ctrl K</kbd></>}
-              </button>
+              </button>}
             </div>
             <div className="mt-3 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
               <div className="flex flex-col gap-0.5">
