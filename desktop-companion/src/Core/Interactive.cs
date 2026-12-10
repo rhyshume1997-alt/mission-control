@@ -106,6 +106,8 @@ namespace MissionControlCompanion.Core
         MemoryNotAllowed, TooLarge, OzoBusy, OzoQuarantined, OzoCancelled, OzoModelUnavailable, OzoRetryUnavailable,
         OzoRequestConflict, OzoOffline, OzoStorageFull, OzoNotFound, OzoInvalidInput, HostMismatch, NotConnected, Network,
         Timeout, Cancelled, Unreadable, Redirect, OriginMismatch, RouteRefused, HttpStatus, Busy,
+        // The work routes (409 and 400 codes). The server's wording is kept only for Refused, NameATool and WorkInput.
+        AlreadyUsed, NotWaiting, WorkBusy, Refused, RepoNotAvailable, NameATool, WorkInput,
     }
 
     public static class Problems
@@ -136,6 +138,14 @@ namespace MissionControlCompanion.Core
                 case "ozo_not_found": return ApiProblem.OzoNotFound;
                 case "ozo_invalid_input": return ApiProblem.OzoInvalidInput;
                 case "ozo_chat_limit": return ApiProblem.OzoStorageFull;
+                case "already_used": return ApiProblem.AlreadyUsed;
+                case "not_waiting": return ApiProblem.NotWaiting;
+                case "busy": return ApiProblem.WorkBusy;
+                case "refused": return ApiProblem.Refused;
+                case "repo_not_available": return ApiProblem.RepoNotAvailable;
+                case "name_a_tool": return ApiProblem.NameATool;
+                case "profile_not_allowed": case "author_not_allowed": case "reviewer_not_allowed": case "reviewer_same": return ApiProblem.WorkInput;
+                case "invalid_input": return ApiProblem.Invalid;
             }
             if (status == 401) return ApiProblem.Unauthorised;
             if (status == 429) return ApiProblem.RateLimited;
@@ -184,6 +194,13 @@ namespace MissionControlCompanion.Core
                 case ApiProblem.OriginMismatch: return "The stored credential does not belong to this address.";
                 case ApiProblem.RouteRefused: return "The companion does not make that request.";
                 case ApiProblem.Busy: return "Wait for the current request to finish.";
+                case ApiProblem.AlreadyUsed: return "That was already approved once. Nothing more was started.";
+                case ApiProblem.NotWaiting: return "That is no longer waiting for you.";
+                case ApiProblem.WorkBusy: return "One job at a time: this device already has work running. Wait for it to finish or stop it first.";
+                case ApiProblem.Refused: return "Mission Control would not start it.";
+                case ApiProblem.RepoNotAvailable: return "Work on a repository is not offered from a device. Ask for research with no repository.";
+                case ApiProblem.NameATool: return "Name the tool that should do it, for example \"Ask Codex to ...\" or \"Get Claude to ...\".";
+                case ApiProblem.WorkInput: return "Mission Control would not take that request.";
                 default: return "Mission Control answered with an error.";
             }
         }
@@ -201,7 +218,7 @@ namespace MissionControlCompanion.Core
     {
         public string HostId, CredentialId, Name;
         public long ExpiresAt;
-        public bool Chat, Approvals;
+        public bool Chat, Approvals, Work;
     }
 
     public sealed class TaskSummary
@@ -327,6 +344,7 @@ namespace MissionControlCompanion.Core
                 {
                     if ("chat".Equals(o)) s.Chat = true;
                     if ("approvals".Equals(o)) s.Approvals = true;
+                    if ("work".Equals(o)) s.Work = true;
                 }
             if (s.HostId == null) throw new FormatException("no host id");
             return s;
@@ -441,6 +459,20 @@ namespace MissionControlCompanion.Core
             try { return Json.Str(Json.Obj(Json.Parse(text, 4096)), "error"); }
             catch (FormatException) { return null; }
         }
+
+        public const int MaxMessage = 300;
+
+        /// <summary>The error body's "message", cleaned to one line and capped; null if there is none.</summary>
+        public static string ErrorMessage(string text)
+        {
+            try
+            {
+                var m = Json.Str(Json.Obj(Json.Parse(text, 4096)), "message");
+                var clean = UntrustedText.Line(m, MaxMessage).Trim();
+                return clean.Length == 0 ? null : clean;
+            }
+            catch (FormatException) { return null; }
+        }
     }
 
     // ---------- transport ----------
@@ -459,6 +491,8 @@ namespace MissionControlCompanion.Core
         public Func<string, byte[]> TokenSource;
         public int DeadlineMs = 15000;
         public int MaxBytes = 4 * 1024 * 1024;
+        /// <summary>Keep the server's short error message (cleaned, capped) for the caller. Only the work routes ask for it.</summary>
+        public bool KeepMessage;
     }
 
     public sealed class ApiResult
@@ -468,6 +502,8 @@ namespace MissionControlCompanion.Core
         /// <summary>The body, for the caller to parse at once. Never logged or stored.</summary>
         public string Text;
         public int RetryAfterSeconds;
+        /// <summary>The server's error message, cleaned and capped, only when the call asked for it (ApiCall.KeepMessage). Shown, never logged or stored.</summary>
+        public string Message;
     }
 
     /// <summary>
@@ -562,11 +598,19 @@ namespace MissionControlCompanion.Core
         }
 
         /// <summary>A non-2xx answer: its status and our category for its error code. Its body is not kept.</summary>
-        static async Task<ApiResult> Failure(HttpWebResponse resp, CancellationToken ct)
+        static async Task<ApiResult> Failure(HttpWebResponse resp, CancellationToken ct, bool keepMessage)
         {
             var r = new ApiResult { Status = (int)resp.StatusCode, RetryAfterSeconds = RetryAfter(resp) };
             string code = null;
-            try { using (var s = resp.GetResponseStream()) code = CompanionParse.ErrorCode(await ReadAll(s, 4096, ct).ConfigureAwait(false)); }
+            try
+            {
+                using (var s = resp.GetResponseStream())
+                {
+                    var body = await ReadAll(s, 4096, ct).ConfigureAwait(false);
+                    code = CompanionParse.ErrorCode(body);
+                    if (keepMessage) r.Message = CompanionParse.ErrorMessage(body);
+                }
+            }
             catch (Exception) { }
             r.Problem = Problems.From(r.Status, code);
             return r;
@@ -603,7 +647,7 @@ namespace MissionControlCompanion.Core
                         using (var resp = (HttpWebResponse)await req.GetResponseAsync().ConfigureAwait(false))
                         {
                             int status = (int)resp.StatusCode;
-                            if (status < 200 || status > 299) return await Failure(resp, cts.Token).ConfigureAwait(false);
+                            if (status < 200 || status > 299) return await Failure(resp, cts.Token, c.KeepMessage).ConfigureAwait(false);
                             string text;
                             using (var s = resp.GetResponseStream()) text = await ReadAll(s, c.MaxBytes, cts.Token).ConfigureAwait(false);
                             if (cts.IsCancellationRequested || clock.ElapsedMilliseconds > c.DeadlineMs)
@@ -622,7 +666,7 @@ namespace MissionControlCompanion.Core
                         }
                     }
                     catch (Exception e) { return new ApiResult { Problem = Classify(e, cancel, cts.IsCancellationRequested && !cancel.IsCancellationRequested) }; }
-                    using (failed) return await Failure(failed, CancellationToken.None).ConfigureAwait(false);
+                    using (failed) return await Failure(failed, CancellationToken.None, c.KeepMessage).ConfigureAwait(false);
                 }
             }
         }
@@ -655,7 +699,7 @@ namespace MissionControlCompanion.Core
                         using (var resp = (HttpWebResponse)await req.GetResponseAsync().ConfigureAwait(false))
                         {
                             int status = (int)resp.StatusCode;
-                            if (status < 200 || status > 299) return await Failure(resp, idle.Token).ConfigureAwait(false);
+                            if (status < 200 || status > 299) return await Failure(resp, idle.Token, false).ConfigureAwait(false);
                             var type = resp.ContentType ?? "";
                             using (var s = resp.GetResponseStream())
                             {
@@ -710,7 +754,7 @@ namespace MissionControlCompanion.Core
                         }
                     }
                     catch (Exception e) { return new ApiResult { Problem = Classify(e, cancel, idle.IsCancellationRequested && !cancel.IsCancellationRequested) }; }
-                    using (failed) return await Failure(failed, CancellationToken.None).ConfigureAwait(false);
+                    using (failed) return await Failure(failed, CancellationToken.None, false).ConfigureAwait(false);
                 }
             }
         }
@@ -723,6 +767,8 @@ namespace MissionControlCompanion.Core
         public T Value;
         public ApiProblem Problem;
         public int Status;
+        /// <summary>The server's own short message for a refused work call (cleaned, capped), or null.</summary>
+        public string Message;
         public bool Ok { get { return Problem == ApiProblem.None; } }
     }
 
@@ -731,7 +777,7 @@ namespace MissionControlCompanion.Core
     /// read-only mode has none and so cannot call these routes. After a 401 it stops (the user must connect again); after a
     /// 429 it makes no request until the retry-after time has passed. It never retries a decision by itself.
     /// </summary>
-    public sealed class InteractiveClient
+    public sealed partial class InteractiveClient
     {
         readonly McAddress address;
         readonly string origin;
@@ -787,6 +833,7 @@ namespace MissionControlCompanion.Core
             Note(r);
             o.Status = r.Status;
             o.Problem = r.Problem;
+            o.Message = r.Message;
             if (r.Problem != ApiProblem.None) return o;
             try { o.Value = parse(r.Text); }
             catch (FormatException) { o.Problem = ApiProblem.Unreadable; }

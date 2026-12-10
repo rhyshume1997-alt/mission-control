@@ -17,7 +17,7 @@ namespace MissionControlCompanion
     /// after an explicit confirmation of exactly what is shown. Closing this window (or the companion) stops only its own
     /// streaming reply; agent tasks and missions keep running on Mission Control.
     /// </summary>
-    sealed class InteractiveWindow : Form
+    sealed partial class InteractiveWindow : Form
     {
         readonly InteractiveClient client;
         readonly string missionControlUrl;
@@ -52,11 +52,11 @@ namespace MissionControlCompanion
         {
             this.client = client;
             this.missionControlUrl = missionControlUrl;
-            Text = "Mission Control companion: Ozo and approvals";
+            Text = "Mission Control companion: Ozo, approvals and work";
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9f);
-            ClientSize = new Size(820, 560);
+            ClientSize = new Size(900, 600);
             MinimumSize = new Size(640, 420);
             TopMost = true;
             ShowInTaskbar = true;
@@ -105,6 +105,7 @@ namespace MissionControlCompanion
 
             tabs.TabPages.Add(chatPage);
             tabs.TabPages.Add(approvalPage);
+            BuildWorkPage(); // added to the tabs only if the credential has the work scope
             var outer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(8) };
             outer.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             outer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -132,6 +133,7 @@ namespace MissionControlCompanion
             {
                 // Only this window's own streaming reply is stopped (closing the connection); nothing else is cancelled.
                 approvalsTimer.Stop();
+                workTimer.Stop();
                 if (streaming != null) streaming.Cancel();
                 life.Cancel();
             };
@@ -184,6 +186,7 @@ namespace MissionControlCompanion
             if (!info.Approvals) { approvalStatus.Text = "This credential is not allowed to decide approvals."; refresh.Enabled = false; }
             if (info.Chat) LoadConversations(true);
             if (info.Approvals) { LoadApprovals(); approvalsTimer.Start(); }
+            if (WorkView.ShowTab(info)) StartWork();
         }
 
         // ---------- conversations ----------
@@ -386,7 +389,7 @@ namespace MissionControlCompanion
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { approvalsTimer.Dispose(); redraw.Dispose(); life.Dispose(); }
+            if (disposing) { approvalsTimer.Dispose(); workTimer.Dispose(); redraw.Dispose(); life.Dispose(); }
             base.Dispose(disposing);
         }
     }
