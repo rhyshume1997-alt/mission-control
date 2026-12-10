@@ -152,7 +152,7 @@ Do these yourself, in this order:
      }
    }
    ```
-   A CLI installed as an npm `.cmd` shim cannot be started without a shell. Point `command` at `node.exe` and put the CLI's JavaScript entry file in `prefixArgs`.
+   For Codex, Gemini and other CLIs installed as an npm `.cmd` shim (which cannot be started without a shell), point `command` at `node.exe` and put the CLI's JavaScript entry file in `prefixArgs`. This never applies to Claude Code: Claude Code must use its absolute native executable with empty `prefixArgs` (see "Fixed Claude launch" above), and the worker refuses any other form.
 5. **Check the setup.** Run:
    ```powershell
    node workers\desktop\main.ts status
