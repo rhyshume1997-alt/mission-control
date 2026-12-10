@@ -21,6 +21,11 @@ namespace MissionControlCompanion.Tests
             repoRoot = args.Length > 0 ? args[0] : Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ".."));
             var tests = typeof(Program).GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Where(m => m.Name.StartsWith("Test_")).OrderBy(m => m.MetadataToken).ToList();
+            // Optional filters for a slow or stuck machine: --only=<regex> or --skip=<regex> on test names (after the repo path).
+            string only = args.Skip(1).Where(a => a.StartsWith("--only=")).Select(a => a.Substring(7)).FirstOrDefault();
+            string skip = args.Skip(1).Where(a => a.StartsWith("--skip=")).Select(a => a.Substring(7)).FirstOrDefault();
+            if (only != null) tests = tests.Where(m => System.Text.RegularExpressions.Regex.IsMatch(m.Name.Substring(5), only)).ToList();
+            if (skip != null) tests = tests.Where(m => !System.Text.RegularExpressions.Regex.IsMatch(m.Name.Substring(5), skip)).ToList();
             foreach (var t in tests)
             {
                 current = t.Name.Substring(5);

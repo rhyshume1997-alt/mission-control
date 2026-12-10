@@ -646,19 +646,12 @@ namespace MissionControlCompanion
             anim.Start();
         }
 
-        bool ShowsNow(Runtime r) { return r.Placed && r.B != null && r.B.Shown && Focus.Allows(cfg.FocusMode, r.Id) && !pause.Paused && appear.Present(r.Id, clock.ElapsedMilliseconds, cfg); }
+        bool ShowsNow(Runtime r) { return r.Placed && r.B != null && r.B.Shown && Focus.Allows(cfg.FocusMode, r.Id) && WalkPolicy.MayAdvance(pause.Paused, appear.Present(r.Id, clock.ElapsedMilliseconds, cfg)); }
 
         /// <summary>The span a character may stroll in now, as the Walker's slot (absolute pixels).</summary>
         Slot RangeFor(Runtime r)
         {
-            var slot = new Slot { Id = r.Id, HomeX = r.HomeX, MinX = r.HomeX, MaxX = r.HomeX };
-            if (r.On == null) return slot;
-            double half = r.On.IsFloor ? r.SizePx / 2.0 : 0;
-            double min = r.On.X0 + half, max = r.On.X1 - half;
-            if (!cfg.FreeRoam || !r.On.IsFloor) { min = Math.Max(min, r.HomeX - 4 * r.SizePx); max = Math.Min(max, r.HomeX + 4 * r.SizePx); }
-            if (max < min) max = min = r.HomeX;
-            slot.MinX = min; slot.MaxX = max;
-            return slot;
+            return WalkPolicy.Range(r.Id, r.HomeX, r.On != null, r.On == null ? 0 : r.On.X0, r.On == null ? 0 : r.On.X1, r.On != null && r.On.IsFloor, r.SizePx, cfg.FreeRoam);
         }
 
         void Tick()
@@ -677,7 +670,7 @@ namespace MissionControlCompanion
                     r.WasShown = false;
                     continue;
                 }
-                bool canMove = !Floating && !reducedMotion && (r.Art.HasWalk || cfg.StillsMayGlide);
+                bool canMove = WalkPolicy.CanWalk(Floating, reducedMotion, r.Art.HasWalk, cfg.StillsMayGlide);
                 var slot = RangeFor(r);
                 if (!r.WasShown)
                 {
