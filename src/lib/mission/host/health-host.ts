@@ -1,12 +1,14 @@
 import { statfsSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { decide, healthCheck, tracksFromInbox, withPublication, type HealthFacts, type Post, type Track } from "../resilience/health-watch.ts";
+import { decide, healthCheck, interrupted, tracksFromInbox, withPublication, type HealthFacts, type Post, type Track } from "../resilience/health-watch.ts";
 import { resilienceLimits } from "./resilience-store.ts";
 
 type Notify = (input: { subject: string; severity: Post["severity"]; title: string; message: string; observedAt: number; reopen: boolean }) => boolean;
 type Lenovo = NonNullable<HealthFacts["lenovo"]>;
 
 const MAX_BYTES = 2 ** 53 - 1;
+const STATUS = /^(up|restarting|paused|exited|created|dead|removing)\b/i;
+const HEALTH = /^(healthy|unhealthy|starting|none)$/i;
 /** How far ahead of the server's clock a collector's clock may run before its samples are not trusted. */
 const CLOCK_SKEW_MS = 5 * 60_000;
 const bytes = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= MAX_BYTES ? v : null);
@@ -40,7 +42,9 @@ export function sampleLists(payload: unknown): { storage: Lenovo["storage"]; doc
       const r = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
       const name = text(r.name, 200);
       const status = text(r.status, 80);
-      if (name && status) docker.push({ name, status, health: text(r.health, 40) });
+      // A status must be one Docker prints; a health value, when there is one, must be one Docker knows.
+      const health = r.health === null || r.health === undefined || r.health === "" ? null : typeof r.health === "string" && HEALTH.test(r.health) ? r.health : undefined;
+      if (name && status && STATUS.test(status) && health !== undefined) docker.push({ name, status, health });
       else rejected.containers.push(name);
     }
   }
@@ -125,6 +129,7 @@ export function createHealthWatch(options: {
         check = healthCheck(options.facts(now));
       } catch (error) {
         warn("facts", now, `the readings could not be taken (${error instanceof Error ? error.constructor.name : "unknown"})`);
+        tracks = interrupted(tracks);
         return [];
       }
       const result = decide(tracks, check, now, postedAt.length);

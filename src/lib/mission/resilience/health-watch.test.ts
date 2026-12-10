@@ -1,7 +1,7 @@
 // FIXTURES, NOT LIVE DATA: every reading below is written by hand.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLEAR_AFTER_MS, CONTINUITY_MS, HOURLY_CAP, REESCALATE_AFTER_MS, REMIND_AFTER_MS, SILENT_AFTER_MS, SUBJECTS, containerSubject, decide, diskSubject, healthCheck, healthConditions, tracksFromInbox, withPublication, type HealthCondition, type HealthFacts, type Observation, type Track, type Unchecked } from "./health-watch.ts";
+import { CLEAR_AFTER_MS, CONTINUITY_MS, HOURLY_CAP, REESCALATE_AFTER_MS, REMIND_AFTER_MS, SILENT_AFTER_MS, SUBJECTS, containerSubject, decide, diskSubject, healthCheck, healthConditions, interrupted, tracksFromInbox, withPublication, type HealthCondition, type HealthFacts, type Observation, type Track, type Unchecked } from "./health-watch.ts";
 
 const T0 = Date.UTC(2026, 11, 10, 2, 0, 0);
 const GB = 1_000_000_000;
@@ -193,6 +193,38 @@ test("the same stored sample read again does not move the clear spell on", () =>
     kinds.push(...r.posts.map((p) => p.kind));
   }
   assert.deepEqual(kinds, ["resolved"]);
+});
+
+test("a resolution held back by the cap, or one that failed to post, is posted on a later check of the same sample", () => {
+  let r = run(new Map(), [cond("d")], T0);
+  const at = (m: number) => new Map([["d", { at: T0 + m * 60_000, maxGap: 5 * 60_000 }]]);
+  for (let m = 1; m <= 16; m++) r = run(r.tracks, [], T0 + m * 60_000, { observed: at(m), posted: m === 16 ? HOURLY_CAP : 0 });
+  assert.equal(r.tracks.get("d")!.active, true, "capped: not resolved yet");
+  // The collector has not sent a new sample: the same reading is checked again, and now there is room.
+  const retry = run(r.tracks, [], T0 + 17 * 60_000, { observed: at(16) });
+  assert.deepEqual(retry.posts.map((p) => p.kind), ["resolved"]);
+  // A failed post: roll back what was posted, then check the same reading again.
+  const rolled = withPublication(retry.tracks.get("d")!, r.tracks.get("d"))!;
+  assert.equal(rolled.active, true);
+  assert.deepEqual(run(new Map([["d", rolled]]), [], T0 + 18 * 60_000, { observed: at(16) }).posts.map((p) => p.kind), ["resolved"]);
+});
+
+test("a reading taken before the last known problem, arriving late, is not recovery", () => {
+  let r = run(new Map(), [cond("d", "critical")], T0, { observed: new Map([["d", { at: T0, maxGap: 30 * 60_000 }]]) });
+  // Old healthy samples taken before the problem arrive afterwards.
+  for (const [i, taken] of [T0 - 20 * 60_000, T0 - 10 * 60_000, T0 - 1].entries()) {
+    r = run(r.tracks, [], T0 + (i + 1) * 60_000, { observed: new Map([["d", { at: taken, maxGap: 30 * 60_000 }]]) });
+    assert.deepEqual(r.posts, []);
+  }
+  assert.equal(r.tracks.get("d")!.clearSince, null);
+  assert.equal(r.tracks.get("d")!.lastSeenAt, T0);
+});
+
+test("a check that could not run breaks every clear spell", () => {
+  let r = run(new Map(), [cond("a")], T0);
+  r = run(r.tracks, [], T0 + 60_000);
+  assert.notEqual(r.tracks.get("a")!.clearSince, null);
+  assert.equal(interrupted(r.tracks).get("a")!.clearSince, null);
 });
 
 test("a gap between clear readings restarts the clear spell", () => {

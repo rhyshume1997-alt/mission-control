@@ -164,6 +164,17 @@ describe("health watch on a real database", () => {
     assert.throws(() => platform.notifyHealth({ subject: "health.fixture", severity: "critical", title: "Fixture", message: "Fixture.", observedAt: now }), /event_budget/);
   });
 
+  it("the notification reserve is bounded too, and a refused post leaves no event behind", () => {
+    host.db.exec(`with recursive n(i) as (select 1 union all select i + 1 from n where i < ${limits.notifications + limits.essentialReserve})
+      insert into platform_notifications (id, workspace, source, subject, severity, title, message, simulated, updated_at)
+      select 'fill-' || i, 'home', 'fixture', 'fill-' || i, 'info', 'Fixture', 'Fixture.', 1, ${Date.now()} from n`);
+    const platform = createPlatform(host.db, dir, false);
+    const events = () => (host.db.prepare("select count(*) as n from platform_events").get() as { n: number }).n;
+    const before = events();
+    assert.throws(() => platform.notifyHealth({ subject: "health.fixture", severity: "critical", title: "Fixture", message: "Fixture.", observedAt: Date.now() }), /notification_budget/);
+    assert.equal(events(), before);
+  });
+
   it("posts nothing until its earlier posts can be read, then carries on", () => {
     const now = Date.now();
     lenovoSample(now, full);
@@ -202,6 +213,33 @@ describe("health watch on a real database", () => {
     assert.ok((await rows()).every((r) => r.severity !== "info"));
   });
 
+  it("repeated, expired and late samples do not resolve a problem; fresh ones do", async () => {
+    let now = Date.now();
+    const w = watch(() => now);
+    lenovoSample(now, full);
+    assert.equal(w.tick().length, 1);
+    const problemAt = now;
+    // One healthy sample, then heartbeats only for 40 minutes: the sample is read again and again, then expires.
+    now += 60_000; lenovoSample(now, { storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], docker: [] });
+    for (let m = 1; m <= 40; m++) {
+      now += 60_000;
+      host.db.prepare("update collectors set last_heartbeat_at = ? where id = 'c-lenovo'").run(now);
+      assert.deepEqual(w.tick(), [], `minute ${m}`);
+    }
+    // A healthy sample taken before the problem arrives late.
+    now += 60_000; lenovoSample(now, { storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], docker: [] });
+    host.db.prepare("update telemetry set collected_at = ? where received_at = ?").run(problemAt - 60_000, now);
+    assert.deepEqual(w.tick(), []);
+    // Fresh healthy samples every minute: resolved after 15 minutes of them.
+    const kinds: string[] = [];
+    for (let m = 1; m <= 17; m++) {
+      now += 60_000; lenovoSample(now, { storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], docker: [] });
+      kinds.push(...w.tick().map((p) => p.kind));
+    }
+    assert.deepEqual(kinds, ["resolved"]);
+    assert.equal((await rows())[0]!.severity, "info");
+  });
+
   it("a sample stamped in the future is not used, and a delayed one counts from when it was taken", () => {
     const now = Date.now();
     lenovoSample(now, full);
@@ -234,11 +272,11 @@ describe("sample figures are checked before use", () => {
         { mount: "", usedBytes: 1, totalBytes: 2 },
         null,
       ],
-      docker: [{ name: "a", status: "Up 1 hour", health: 5 }, { name: "b" }, { status: "Up" }, "x"],
+      docker: [{ name: "a", status: "Up 1 hour", health: null }, { name: "b" }, { status: "Up" }, "x", { name: "c", status: "Banana" }, { name: "d", status: "Up 1 hour", health: 5 }, { name: "e", status: "Up 1 hour", health: "fine" }, { name: "f", status: "Exited (0) 1 hour ago", health: "unhealthy" }],
     });
     assert.deepEqual(lists.storage, [{ mount: "/", usedBytes: 10, totalBytes: 100 }]);
-    assert.deepEqual(lists.docker, [{ name: "a", status: "Up 1 hour", health: null }]);
-    assert.deepEqual(lists.rejected, { disks: ["/nan", "/neg", "/str", "/zero", "/over", null, null], containers: ["b", null, null] });
+    assert.deepEqual(lists.docker, [{ name: "a", status: "Up 1 hour", health: null }, { name: "f", status: "Exited (0) 1 hour ago", health: "unhealthy" }]);
+    assert.deepEqual(lists.rejected, { disks: ["/nan", "/neg", "/str", "/zero", "/over", null, null], containers: ["b", null, null, "c", "d", "e"] });
     const none = { storage: null, docker: null, rejected: { disks: [], containers: [] } };
     assert.deepEqual(sampleLists({ storage: "nope" }), none);
     assert.deepEqual(sampleLists(null), none);

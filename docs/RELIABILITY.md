@@ -20,13 +20,17 @@ Each check gives one of three answers: a problem, a reading that shows no proble
 turned into a problem, and it never counts as recovery either: a problem stays open until real readings show it has
 gone. In particular:
 
-- every figure in a sample is checked again before use (finite, not negative, used no more than the total; names and
-  statuses must be text). A disk or container whose figures fail is "not checked", never "fine";
+- every figure in a sample is checked again before use (finite, not negative, used no more than the total; a
+  container's status must start with a state Docker prints, and its health, if given, must be one Docker knows). A
+  disk or container whose figures fail is "not checked", never "fine";
 - a disk or container that drops out of the list leaves its problem open (Docker lists running containers only, so
   a container that stopped cannot be told apart from one that was removed);
 - disk and container figures count only from a sample taken within the heartbeat limit, timed by when the collector
   took it, not when it arrived. A sample stamped more than five minutes in the future is not used;
-- each reading counts once: checking the same stored sample again every minute does not move recovery on.
+- each reading counts once: checking the same stored sample again every minute does not move recovery on, and a
+  reading taken before the last one counted (a delayed sample arriving late) is ignored, so recovery can never start
+  before the last known problem;
+- a check that cannot run at all breaks every clear spell, as a missing reading does.
 
 Problems go to the Notifications inbox with the source "health", one row per problem. A row's subject comes from the
 disk's mount point or the container's name plus a 32-bit hash of the whole name, so two names are very unlikely to
@@ -41,6 +45,8 @@ inbox readable:
 - at most six posts in any hour, critical first. The count comes from the event log, so a restart does not reset it.
   Anything over the cap is not queued: it is looked at afresh on the next check, and an escalation held back this
   way is still posted once there is room;
+- once recovery is established, "Resolved" stays due until it is posted, even if no new sample arrives (for example
+  when the hourly cap or a failed post held it back);
 - if a post fails, only the record of what was posted is rolled back; what was seen (a new severity, a broken clear
   spell) is kept;
 - a problem that comes back after it was dismissed is shown again (only its own row returns to unread). "Resolved"
@@ -83,7 +89,9 @@ At the top of the Backups page (operator only). It gathers what the page's check
 watch's current problems and the checks it could not make, into one verdict (OK, worth a look, needs action) with a short list for each area: disk
 and database, backups, configuration, passwords and keys, dependencies and live health. "Save as Markdown" downloads
 it. A live capability that is switched on is listed but does not count against the verdict, because it is a choice.
-A health check that could not be made is listed as "Not checked" and counts as worth a look, never as fine. Passwords
+A health check that could not be made is listed as "Not checked" and counts as worth a look, never as fine. A problem
+still open in the inbox that this check did not see again is listed as "Still open, awaiting a fresh reading", so
+the report never says all is well while the inbox says otherwise. Passwords
 and keys that are due or were never recorded count too; procedures marked "(future)" are listed but not counted.
 
 Not covered yet: checking AI providers on a schedule (use Test connections on the Connections page), and checking

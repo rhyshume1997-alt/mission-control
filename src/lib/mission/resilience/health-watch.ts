@@ -174,9 +174,11 @@ export type Track = {
   /** The problem was seen below its posted severity since the last post, so rising again is news (after an hour). */
   easedSincePost: boolean;
   lastPostAt: number;
-  /** Start of the current unbroken run of clear readings, and the time of the latest clear reading counted. */
+  /** Start of the current unbroken run of clear readings. */
   clearSince: number | null;
-  lastClearAt: number | null;
+  /** When the latest reading counted (problem or clear) was taken: an older reading arriving late is ignored, so
+   * recovery can never be dated from before the last known problem. */
+  lastSeenAt: number | null;
   title: string;
 };
 export type Post = { subject: string; severity: HealthSeverity | "info"; title: string; message: string; kind: "new" | "worse" | "reminder" | "resolved" };
@@ -202,13 +204,14 @@ export function decide(tracks: ReadonlyMap<string, Track>, check: Pick<HealthChe
   for (const c of present.values()) {
     const t = tracks.get(c.subject);
     if (!t || !t.active) {
-      const fresh: Track = { active: true, severity: c.severity, postedSeverity: c.severity, easedSincePost: false, lastPostAt: now, clearSince: null, lastClearAt: null, title: c.title };
+      const seen = Math.max(check.observed.get(c.subject)?.at ?? now, t?.lastSeenAt ?? 0);
+      const fresh: Track = { active: true, severity: c.severity, postedSeverity: c.severity, easedSincePost: false, lastPostAt: now, clearSince: null, lastSeenAt: seen, title: c.title };
       wanted.push({ post: { ...c, kind: "new" }, apply: () => next.set(c.subject, fresh) });
       continue;
     }
     // Still there: forget any clear spell, and remember what is seen now.
     const rank = sevRank[c.severity];
-    const kept: Track = { ...t, severity: c.severity, easedSincePost: t.easedSincePost || rank < sevRank[t.postedSeverity], clearSince: null, lastClearAt: null };
+    const kept: Track = { ...t, severity: c.severity, easedSincePost: t.easedSincePost || rank < sevRank[t.postedSeverity], clearSince: null, lastSeenAt: Math.max(check.observed.get(c.subject)?.at ?? now, t.lastSeenAt ?? 0) };
     next.set(c.subject, kept);
     const posted: Track = { ...kept, postedSeverity: c.severity, easedSincePost: false, lastPostAt: now, title: c.title };
     // Worse than ever posted: at once. Back up to the posted level after easing: only once an hour has passed.
@@ -220,18 +223,18 @@ export function decide(tracks: ReadonlyMap<string, Track>, check: Pick<HealthChe
   for (const [subject, t] of tracks) {
     if (!t.active || present.has(subject)) continue;
     const obs = check.observed.get(subject);
-    // Not read this time (or missing from the list): no evidence either way, and the clear spell is broken.
+    let clearing = t;
     if (!obs) {
-      next.set(subject, { ...t, clearSince: null, lastClearAt: null });
-      continue;
+      // Not read this time (or missing from the list): no evidence either way, and the clear spell is broken.
+      clearing = { ...t, clearSince: null };
+    } else if (t.lastSeenAt === null || obs.at > t.lastSeenAt) {
+      // A new clear reading. One read again, or one taken before the last reading counted, changes nothing.
+      const unbroken = t.clearSince !== null && t.lastSeenAt !== null && obs.at - t.lastSeenAt <= obs.maxGap;
+      clearing = { ...t, clearSince: unbroken ? t.clearSince : obs.at, lastSeenAt: obs.at };
     }
-    // The same reading again is not new evidence.
-    if (t.lastClearAt !== null && obs.at <= t.lastClearAt) continue;
-    const unbroken = t.clearSince !== null && t.lastClearAt !== null && obs.at - t.lastClearAt <= obs.maxGap;
-    const since = unbroken ? t.clearSince! : obs.at;
-    const clearing: Track = { ...t, clearSince: since, lastClearAt: obs.at };
     next.set(subject, clearing);
-    if (obs.at - since < CLEAR_AFTER_MS) continue;
+    // Recovery is established once the clear spell spans CLEAR_AFTER_MS; until "resolved" is posted it stays due.
+    if (!obs || clearing.clearSince === null || clearing.lastSeenAt === null || clearing.lastSeenAt - clearing.clearSince < CLEAR_AFTER_MS) continue;
     wanted.push({
       post: { subject, severity: "info", title: `Resolved: ${t.title}`.slice(0, 100), message: "Readings have shown no problem for 15 minutes.", kind: "resolved" },
       apply: () => next.set(subject, { ...clearing, active: false, easedSincePost: false, lastPostAt: now }),
@@ -249,6 +252,11 @@ export function decide(tracks: ReadonlyMap<string, Track>, check: Pick<HealthChe
   return { posts, tracks: next };
 }
 
+/** After a check that could not run at all: every clear spell is broken, as with any missing reading. */
+export function interrupted(tracks: ReadonlyMap<string, Track>): Map<string, Track> {
+  return new Map([...tracks].map(([k, t]) => [k, t.active ? { ...t, clearSince: null } : t]));
+}
+
 /** Rebuild the tracks from the inbox rows the watch posted before, so a restart does not repeat what was posted. */
 export function tracksFromInbox(rows: { subject: string; severity: string; title: string; updated_at: number }[]): Map<string, Track> {
   const tracks = new Map<string, Track>();
@@ -261,7 +269,8 @@ export function tracksFromInbox(rows: { subject: string; severity: string; title
       easedSincePost: false,
       lastPostAt: r.updated_at,
       clearSince: null,
-      lastClearAt: null,
+      // Readings from before the last post are not taken as recovery after a restart.
+      lastSeenAt: r.updated_at,
       title: r.title.replace(/^(Resolved|Still): /, ""),
     });
   }

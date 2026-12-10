@@ -19,8 +19,11 @@ export type ReportInput = {
   config: ConfigFinding[];
   dependencies: { total: number; findings: DependencyFinding[] };
   rotation: RotationStatus[];
-  /** The health watch's problems right now and the checks it could not make, or null when it could not run. */
-  health: { conditions: HealthCondition[]; unchecked: Unchecked[] } | null;
+  /**
+   * The health watch's problems right now and the checks it could not make, or null when it could not run. Held:
+   * problems still open in the inbox that this check did not see again (no fresh reading yet).
+   */
+  health: { conditions: HealthCondition[]; unchecked: Unchecked[]; held?: { subject: string; severity: string; title: string }[] } | null;
 };
 
 const rank: Record<ReportStatus, number> = { ok: 0, attention: 1, action: 2 };
@@ -95,16 +98,19 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
 
   const h = input.health;
   const notChecked = h ? [...new Set(h.unchecked.map((u) => u.reason))] : [];
+  const seen = new Set(h?.conditions.map((c) => c.subject) ?? []);
+  const held = (h?.held ?? []).filter((x) => x.severity !== "info" && !seen.has(x.subject));
   sections.push({
     id: "health",
     title: "Live health",
-    status: h === null ? "attention" : worst([...h.conditions.map((c): ReportStatus => (c.severity === "critical" ? "action" : "attention")), ...(notChecked.length ? (["attention"] as const) : [])]),
+    status: h === null ? "attention" : worst([...[...h.conditions, ...held].map((c): ReportStatus => (c.severity === "critical" ? "action" : "attention")), ...(notChecked.length ? (["attention"] as const) : [])]),
     lines: h === null
       ? ["The health checks could not run."]
       : [
           ...h.conditions.map((c) => `${c.title}. ${c.message}`),
+          ...held.map((x) => `Still open, awaiting a fresh reading: ${x.title.replace(/^Still: /, "")}.`),
           ...notChecked.map((r) => `Not checked: ${r}`),
-          ...(h.conditions.length || notChecked.length ? [] : ["Every check ran and found no disk, collector or container problem."]),
+          ...(h.conditions.length || held.length || notChecked.length ? [] : ["Every check ran and found no disk, collector or container problem."]),
         ],
   });
 
