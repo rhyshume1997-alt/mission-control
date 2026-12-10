@@ -58,7 +58,7 @@ export const workLimits = { title: 100, project: 40, update: 200, output: 600, o
 /** Plain text only: control, direction-override and zero-width characters removed, spaces collapsed, then capped. */
 export function plainText(value: unknown, max: number, keepLines = false): string {
   if (typeof value !== "string") return "";
-  let text = value.replace(/\r\n?/g, "\n").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu, "");
+  let text = value.replace(/\r\n?/g, "\n").replace(/[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/gu, "");
   text = keepLines ? text.replace(/(?!\n)\p{Cc}/gu, "").replace(/[ \t]+/g, " ").replace(/\n{2,}/g, "\n") : text.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ");
   text = text.trim();
   return text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
@@ -85,7 +85,8 @@ export function companionWork(snapshot: Pick<OfficeSnapshot, "tasks">, lookups: 
     if ((per.get(who) ?? 0) >= workLimits.perCharacter || out.length >= workLimits.total) continue;
     per.set(who, (per.get(who) ?? 0) + 1);
     const state = workStates[t.state]!;
-    const lines = state === "running" ? lookups.lines(t.id).map((l) => ({ at: l.at, line: plainText(l.line, workLimits.update) })).filter((l) => l.line) : [];
+    // A task waiting for the owner may already have worked, so its latest output is shown too. Queued work has none.
+    const lines = state === "running" || state === "waiting_for_owner" ? lookups.lines(t.id).map((l) => ({ at: l.at, line: plainText(l.line, workLimits.update) })).filter((l) => l.line) : [];
     const last = lines[lines.length - 1];
     const output = lines.slice(-workLimits.outputLines).map((l) => l.line).join("\n");
     out.push({

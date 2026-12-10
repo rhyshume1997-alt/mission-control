@@ -38,11 +38,15 @@ namespace MissionControlCompanion.Tests
             var none = FeedParser.Parse("{\"at\":1,\"approvalsPending\":0,\"statuses\":[]}");
             Eq(0, none.Work.Count, "an older host sends no work");
             True(none.Sys == null, "and no sys");
+            var alm = FeedParser.Parse("{\"at\":1,\"approvalsPending\":0,\"statuses\":[],\"work\":[{\"character\":\"claude\",\"state\":\"running\",\"title\":\"Check\\u061c stock\",\"output\":\"a\\u061cb\"}]}");
+            Eq("Check stock", alm.Work[0].Title, "the Arabic letter mark (U+061C) is removed from titles");
+            Eq("ab", alm.Work[0].Output, "and from output");
         }
 
         static void Test_Appearance_OnlyWhileActiveThenLingers()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.Finished = "linger"; // the owner chose to let finished characters stay for a while
             var a = new Appearance();
             True(a.Present("ozo", 0, cfg), "Ozo is always present");
             True(!a.Present("claude", 0, cfg), "nobody else before a report");
@@ -52,7 +56,7 @@ namespace MissionControlCompanion.Tests
             True(a.Present("sys", 1000, cfg), "Sys appears for a genuine open incident");
             var idle = FeedParser.Parse("{\"at\":2,\"approvalsPending\":0,\"statuses\":[{\"id\":\"claude\",\"presence\":\"available\",\"state\":\"idle\",\"counts\":{}}]}");
             a.Update(LiveFrom(idle), 5000);
-            True(a.Present("claude", 5000, cfg) && a.Lingering("claude", 5000, cfg), "lingers by default");
+            True(a.Present("claude", 5000, cfg) && a.Lingering("claude", 5000, cfg), "lingers when the owner chose linger");
             True(a.Present("claude", 34999, cfg), "still there just under 30 s");
             True(!a.Present("claude", 35001, cfg), "gone after about 30 s");
             True(!a.Present("sys", 35001, cfg), "Sys goes when the incident closes and the linger ends");
@@ -101,14 +105,14 @@ namespace MissionControlCompanion.Tests
         static void Test_Config_FinishedLingerAndClickable()
         {
             var d = CompanionConfig.Defaults();
-            Eq("linger", d.Finished, "default linger");
+            Eq("disappear", d.Finished, "by default a character goes as soon as its work stops");
             Eq(30, d.LingerSeconds, "about 30 s");
             True(d.AlwaysClickable, "clickable without Interact mode");
             var c = CompanionConfig.Parse("{\"finished\":\"office\",\"lingerSeconds\":1,\"alwaysClickable\":false}");
             Eq("office", c.Finished, "office");
             Eq(5, c.LingerSeconds, "clamped");
             True(!c.AlwaysClickable, "off");
-            Eq("linger", CompanionConfig.Parse("{\"finished\":\"nonsense\"}").Finished, "unknown falls back");
+            Eq("disappear", CompanionConfig.Parse("{\"finished\":\"nonsense\"}").Finished, "unknown falls back to the default");
             var again = CompanionConfig.Parse(c.Serialize());
             Eq("office", again.Finished, "round trip");
         }

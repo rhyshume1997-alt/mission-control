@@ -101,7 +101,7 @@ namespace MissionControlCompanion.Core
 
         static bool IsInvisible(char ch)
         {
-            return (ch >= '​' && ch <= '‏') || (ch >= '‪' && ch <= '‮') || (ch >= '⁠' && ch <= '⁯') || ch == '﻿' || ch == '­';
+            return (ch >= '​' && ch <= '‏') || (ch >= '‪' && ch <= '‮') || (ch >= '⁠' && ch <= '⁯') || ch == '﻿' || ch == '­' || ch == '؜';
         }
 
         public static string Quote(string s)
