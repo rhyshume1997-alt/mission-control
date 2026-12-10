@@ -115,6 +115,14 @@ namespace MissionControlCompanion.Tests
             Eq("disappear", CompanionConfig.Parse("{\"finished\":\"nonsense\"}").Finished, "unknown falls back to the default");
             var again = CompanionConfig.Parse(c.Serialize());
             Eq("office", again.Finished, "round trip");
+            // Older builds saved their default "linger" into every file; that was never the owner's choice.
+            Eq("disappear", CompanionConfig.Parse("{\"finished\":\"linger\",\"lingerSeconds\":30}").Finished, "an old file's linger becomes the new default");
+            Eq("office", CompanionConfig.Parse("{\"finished\":\"office\"}").Finished, "an old file's other choices are kept");
+            var chosen = CompanionConfig.Defaults();
+            chosen.Finished = "linger";
+            var saved = chosen.Serialize();
+            True(saved.Contains("\"settingsVersion\": " + CompanionConfig.SettingsVersion), "files are saved with the settings version");
+            Eq("linger", CompanionConfig.Parse(saved).Finished, "linger chosen with this build is kept");
         }
     }
 }
