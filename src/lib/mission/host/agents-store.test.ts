@@ -673,3 +673,16 @@ it("a grant that went out of date before release does not count: the task is not
   assert.equal(store.task(t.id)?.state, "cancelled");
   assert.match(store.task(t.id)?.note ?? "", /send_message/);
 });
+
+it("settling waiting approvals works on its own, without the ticker", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const one = store.requestApproval(t.id, "send_message");
+  store.requestApproval(t.id, "publish");
+  store.decide(owner, one, true);
+  time.now += agentLimits.approvalTtlMs + 1;
+  store.settleWaiting();
+  assert.equal(store.task(t.id)?.state, "cancelled");
+});

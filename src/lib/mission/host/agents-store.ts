@@ -242,7 +242,33 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
    */
   const perAgentCap = (t: TaskRow) => (t.route.providerId.startsWith("worker-") && !("conversation" in t.params) ? workerSteps(t.agentId) : agentLimits.runningPerAgent);
 
+  /**
+   * A task waiting for approval with nothing left open to decide is settled: released when every action asked for has an
+   * in-date grant, otherwise stopped (an approval expired unanswered and no one can approve it any more, so it would wait
+   * forever). Run by the sweep and whenever the agents state is read, so it also happens where the ticker is off.
+   */
+  const settleWaiting = () => tx(() => {
+    const now = clock();
+    for (const row of db.prepare("select * from agent_tasks where state='awaiting_approval'").all()) {
+      const t = toTask(row);
+      const rows = (db.prepare("select id, action, digest, state, expires_at from agent_approvals where task_id=?").all(t.id) as { id: string; action: string; digest: string; state: string; expires_at: number }[])
+        .filter((a) => a.digest === sha(`${t.id}|${a.action}|${t.attempt}`));
+      if (rows.some((a) => a.state === "pending" && a.expires_at >= now)) continue;
+      const lapsed = rows.filter((a) => a.state === "pending" || a.state === "expired" || (a.state === "granted" && a.expires_at < now));
+      if (lapsed.length === 0) continue;
+      if (blockingApprovals(db, t.id, "", t.attempt, now) === 0) {
+        setState(t, "queued", "Approval granted.");
+        continue;
+      }
+      for (const a of lapsed) db.prepare("update agent_approvals set state='expired' where id=? and state='pending'").run(a.id);
+      const actions = [...new Set(lapsed.map((a) => a.action))].join(", ");
+      // (an out-of-date grant keeps its "granted" record for the audit trail)
+      setState(t, "cancelled", `Approval for ${actions} expired unanswered, so the task was stopped.`.slice(0, 600), { finished: now });
+    }
+  });
+
   return {
+    settleWaiting,
     transaction: tx,
     gates,
     setGates(user: SessionUser, next: AgentGates) {
@@ -489,30 +515,10 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         }
       });
     },
-    /**
-     * Time out every running task past its deadline. A task waiting for approval with nothing left open to decide is settled:
-     * released when every action asked for has an in-date grant, otherwise stopped (an approval expired unanswered and no one
-     * can approve it any more, so it would wait forever). Safe to call repeatedly.
-     */
+    /** Time out every running task past its deadline, after settling waiting approvals. Safe to call repeatedly. */
     expire(): string[] {
       return tx(() => {
-        const now = clock();
-        for (const row of db.prepare("select * from agent_tasks where state='awaiting_approval'").all()) {
-          const t = toTask(row);
-          const rows = (db.prepare("select id, action, digest, state, expires_at from agent_approvals where task_id=?").all(t.id) as { id: string; action: string; digest: string; state: string; expires_at: number }[])
-            .filter((a) => a.digest === sha(`${t.id}|${a.action}|${t.attempt}`));
-          if (rows.some((a) => a.state === "pending" && a.expires_at >= now)) continue;
-          const lapsed = rows.filter((a) => a.state === "pending" || a.state === "expired" || (a.state === "granted" && a.expires_at < now));
-          if (lapsed.length === 0) continue;
-          if (blockingApprovals(db, t.id, "", t.attempt, now) === 0) {
-            setState(t, "queued", "Approval granted.");
-            continue;
-          }
-          for (const a of lapsed) db.prepare("update agent_approvals set state='expired' where id=? and state='pending'").run(a.id);
-          const actions = [...new Set(lapsed.map((a) => a.action))].join(", ");
-          // (an out-of-date grant keeps its "granted" record for the audit trail)
-          setState(t, "cancelled", `Approval for ${actions} expired unanswered, so the task was stopped.`.slice(0, 600), { finished: now });
-        }
+        settleWaiting();
         const out: string[] = [];
         for (const row of db.prepare("select * from agent_tasks where state='running'").all()) {
           const t = toTask(row);

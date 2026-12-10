@@ -599,7 +599,10 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const user = ctx.operator();
     if (!user) return json({ error: "not_found" }, 404);
     try {
-      if (route === "state" && request.method === "GET") return json({ ...stateView(), moduleEnabled: ctx.moduleEnabled() });
+      if (route === "state" && request.method === "GET") {
+        store.settleWaiting(); // so a task never waits forever on an approval that has lapsed, even with the ticker off
+        return json({ ...stateView(), moduleEnabled: ctx.moduleEnabled() });
+      }
       const liveMatch = /^tasks\/(t-[a-z0-9-]{1,40})\/live$/.exec(route);
       if (liveMatch && request.method === "GET") {
         const p = live.get(liveMatch[1]!);
