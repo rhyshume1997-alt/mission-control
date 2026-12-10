@@ -35,7 +35,7 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { useMission } from "@/lib/mission/store";
 import { getSync, startSync, subscribeSync } from "@/lib/mission/sync-client";
@@ -43,6 +43,8 @@ import { OzoMark } from "@/components/mission/ozo";
 import { moduleLabel } from "@/lib/mission/platform/modules";
 import { currentEntry, foldedGroups, navEntries, navGroups, phoneBar, type NavEntry, type NavIcon } from "@/components/mission/nav";
 import { ChatList, SearchDialog } from "@/components/mission/workspace/chat-list";
+import { forgetChatList } from "@/lib/mission/workspace/client";
+import { canUseChat } from "@/lib/mission/workspace/chat-gates";
 import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
 
@@ -158,6 +160,14 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   }, []);
 
   const session = usePlatformSession();
+  // Chats and chat search are the owner's only: a viewer, or a login not yet known, mounts neither and makes no workspace calls.
+  const chats = canUseChat(session);
+  const who = `${session.authenticated ? 1 : 0}|${"email" in session ? session.email ?? "" : ""}|${"role" in session ? session.role ?? "" : ""}`;
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (seen.current !== null && seen.current !== who) forgetChatList();
+    seen.current = who;
+  }, [who]);
   const visibleNav = navEntries
     .filter((item) => !item.module || moduleVisible(item.module, session.modules))
     .filter((item) => !item.operatorOnly || session.role === "operator")
@@ -249,7 +259,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
                   <NavLink key={item.to} item={item} active={isActive(item)} collapsed={collapsed} />
                 ))}
               </div>
-              {!collapsed && <div><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList /></div>}
+              {!collapsed && chats && <div><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList /></div>}
               <div className="flex flex-col gap-0.5">
                 <button type="button" onClick={toggleMore} aria-expanded={moreOpen} title="Every other page"
                   className={cn("flex h-9 items-center gap-2 rounded-lg px-3 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase hover:text-fg", collapsed && "justify-center px-0")}>
@@ -302,11 +312,11 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
           </div>
         </nav>
       )}
-      <SearchDialog open={searching} onOpenChange={setSearching} />
+      {chats && <SearchDialog open={searching} onOpenChange={setSearching} />}
       <Dialog open={more} onOpenChange={setMore} title="Go to">
         <div className="flex flex-col gap-3">
-          <button type="button" onClick={() => { setMore(false); setSearching(true); }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-surface-2"><Search className="size-[18px]" />Search conversations</button>
-          <section aria-label="Chats"><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList onNavigate={() => setMore(false)} /></section>
+          {chats && <button type="button" onClick={() => { setMore(false); setSearching(true); }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-surface-2"><Search className="size-[18px]" />Search conversations</button>}
+          {chats && <section aria-label="Chats"><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList onNavigate={() => setMore(false)} /></section>}
           {visibleGroups.map((group) => (
             <section key={group} aria-label={group}>
               <p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">{group}</p>

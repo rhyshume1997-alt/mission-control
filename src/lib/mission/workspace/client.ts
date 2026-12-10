@@ -68,13 +68,24 @@ type ListState = { chats: ChatSummary[]; projects: Project[]; loaded: boolean; e
 let listState: ListState = { chats: [], projects: [], loaded: false, error: null };
 const listeners = new Set<() => void>();
 let inflight: Promise<void> | null = null;
+// Bumped when the login changes, so an answer fetched for the previous login is thrown away rather than shown.
+let generation = 0;
 export function refreshChats(): Promise<void> {
   if (inflight) return inflight;
+  const mine = generation;
   inflight = ws<{ chats: ChatSummary[]; projects: Project[] }>("GET", "state")
-    .then((s) => { listState = { chats: s.chats, projects: s.projects, loaded: true, error: null }; })
-    .catch((e: unknown) => { listState = { ...listState, loaded: true, error: e instanceof ApiError ? e.code : "offline" }; })
+    .then((s) => { if (mine === generation) listState = { chats: s.chats, projects: s.projects, loaded: true, error: null }; })
+    .catch((e: unknown) => { if (mine === generation) listState = { ...listState, loaded: true, error: e instanceof ApiError ? e.code : "offline" }; })
     .finally(() => { inflight = null; for (const l of listeners) l(); });
   return inflight;
+}
+/** Forget the cached chat list when the login changes: nothing one login saw is shown to the next. Lists still on screen fetch again. */
+export function forgetChatList(): void {
+  generation++;
+  inflight = null;
+  listState = { chats: [], projects: [], loaded: false, error: null };
+  if (listeners.size) void refreshChats();
+  for (const l of listeners) l();
 }
 export function useChatList(): ListState {
   const [, setTick] = useState(0);

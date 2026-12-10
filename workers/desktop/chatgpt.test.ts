@@ -72,6 +72,8 @@ it("reads versions, the openai model listing and the OpenAI connection from the 
   assert.equal(openAiConnection("OpenAI api"), "api_key");
   assert.equal(openAiConnection("OpenAI oauth\nOpenAI api key"), "api_key", "an API key anywhere is refused");
   assert.equal(openAiConnection("OpenAI something"), "unclear");
+  assert.equal(openAiConnection("OpenAI API key oauth"), "api_key", "an API key marker beside oauth on one line is refused");
+  assert.equal(openAiConnection("OpenAI apikey (oauth fallback)"), "api_key");
 });
 
 it("reads the sign-in method from OpenCode 2.4's JSON listing: oauth is accepted, an API key or anything unclear is not", () => {
@@ -86,6 +88,8 @@ it("reads the sign-in method from OpenCode 2.4's JSON listing: oauth is accepted
   assert.equal(openAiConnectionFrom(listing()), "none", "an OpenAI entry with no connection is not signed in");
   assert.equal(openAiConnectionFrom("[]"), "none");
   assert.equal(openAiConnectionFrom(JSON.stringify({ openai: "oauth" })), "unclear");
+  assert.equal(openAiConnectionFrom('[{"id":"openai","connections":[{"method":"oauth"}'), "unclear", "broken JSON is refused, not read as plain text");
+  assert.equal(openAiConnectionFrom('  {"openai": "oauth" '), "unclear");
   // Plain text, as an older listing or the fake CLI prints it, falls back to the plain reading.
   assert.equal(openAiConnectionFrom("OpenAI oauth"), "chatgpt_sign_in");
   assert.equal(openAiConnectionFrom("No authenticated integrations"), "none");

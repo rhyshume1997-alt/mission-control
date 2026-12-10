@@ -946,7 +946,8 @@ export function parseOpenAiModels(listing: string): string[] {
 export function openAiConnection(authList: string): "chatgpt_sign_in" | "api_key" | "unclear" | "none" {
   const lines = stripAnsi(authList).split(/\r?\n/).filter((l) => /openai/i.test(l));
   if (!lines.length) return "none";
-  if (lines.some((l) => /\b(api|key|api_key|apikey)\b/i.test(l) && !/oauth/i.test(l))) return "api_key";
+  // An API key marker anywhere on an OpenAI line is refused, even beside "oauth": it would bill the owner's API account.
+  if (lines.some((l) => /\b(api|key|api_key|apikey)\b/i.test(l))) return "api_key";
   return lines.some((l) => /oauth|chatgpt|subscription/i.test(l)) ? "chatgpt_sign_in" : "unclear";
 }
 /**
@@ -955,7 +956,8 @@ export function openAiConnection(authList: string): "chatgpt_sign_in" | "api_key
  */
 export function openAiConnectionFrom(output: string): "chatgpt_sign_in" | "api_key" | "unclear" | "none" {
   let parsed: unknown;
-  try { parsed = JSON.parse(output); } catch { return openAiConnection(output); }
+  // Output that starts like JSON but does not parse is refused as unclear, not read as plain text.
+  try { parsed = JSON.parse(output); } catch { return /^\s*[[{]/.test(output) ? "unclear" : openAiConnection(output); }
   if (!Array.isArray(parsed)) return "unclear";
   const methods: string[] = [];
   for (const item of parsed) {
