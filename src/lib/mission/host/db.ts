@@ -2,6 +2,20 @@ import { chmodSync, closeSync, mkdtempSync, openSync, renameSync, rmSync } from 
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDataDir, type HostConfig } from "./config.ts";
+import { workerMigration } from "./worker-migration.ts";
+import { rc3Migration } from "./rc3-migration.ts";
+import { ozoHopsMigration } from "./ozo-hops-migration.ts";
+import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
+import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
+import { ozoResumeMigration } from "./ozo-resume-migration.ts";
+import { ozoCreativeMigration } from "./ozo-creative-migration.ts";
+import { reviewMigration } from "./review-migration.ts";
+import { monitoringMigration } from "./monitoring-store.ts";
+import { viewerDeviceMigration } from "./viewer-devices.ts";
+import { windowsSecurityMigration } from "./windows-security-store.ts";
+import { sysMigration } from "./sys-store.ts";
+import { agentParallelMigration, planDispatchMigration, planMigration } from "./plans-migration.ts";
+import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
   {
@@ -491,6 +505,67 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
       create index commissioning_events_kind on commissioning_events(kind, at);
     `,
   },
+  {
+    // Personal workforce (agents v1.5): profiles, groups, conversations, isolated memory and schedule idempotency. Additive.
+    name: "0015_workforce.sql",
+    sql: `
+      create table agent_groups (
+        id text primary key, payload text not null, paused integer not null default 0 check (paused in (0,1)),
+        created_at integer not null, updated_at integer not null, updated_by text not null
+      ) strict;
+      create table agent_profiles (
+        agent_id text primary key references agents(id), version integer not null check (version >= 1), payload text not null,
+        updated_at integer not null, updated_by text not null
+      ) strict;
+      create table agent_profile_versions (
+        agent_id text not null references agents(id), version integer not null, payload text not null, at integer not null, by text not null,
+        primary key (agent_id, version)
+      ) strict;
+      create table agent_messages (
+        seq integer primary key, agent_id text not null references agents(id), role text not null check (role in ('owner','agent','notice')),
+        content text not null, task_id text, run_id text, at integer not null
+      ) strict;
+      create index agent_messages_agent on agent_messages(agent_id, seq);
+      create table agent_memories (
+        id text primary key, agent_id text not null references agents(id), text text not null,
+        state text not null check (state in ('active','proposed','rejected')), source text not null check (source in ('owner','agent')),
+        run_id text, created_at integer not null, updated_at integer not null, updated_by text not null
+      ) strict;
+      create index agent_memories_agent on agent_memories(agent_id, state);
+      create table agent_schedule_slots (
+        agent_id text not null references agents(id), slot_at integer not null, task_id text not null, primary key (agent_id, slot_at)
+      ) strict;
+      alter table agent_runs add column profile_version integer;
+    `,
+  },
+  // Desktop worker (agents v1.6): enrolled workers, fenced job leases, job logs and resume checkpoints. Additive.
+  workerMigration,
+  reviewMigration,
+  workspaceMigration,
+  executionMigration,
+  executionResearchMigration,
+  importMigration,
+  memorySharingMigration,
+  monitoringMigration,
+  windowsSecurityMigration,
+  agentParallelMigration,
+  planMigration,
+  planDispatchMigration,
+  // Sys incidents, baselines, inventory and briefings (0029). 0028 is taken on another branch; 0034 is Qwen Ops.
+  sysMigration,
+  rc3Migration,
+  // Viewer devices (0031): read-only display tokens for the desktop companion. 0032 is retired and 0034 is Qwen Ops.
+  viewerDeviceMigration,
+  // Ozo-led hops (0036). 0034 is Qwen Ops and 0035 the workforce audit, both on other branches.
+  ozoHopsMigration,
+  // Ozo project conversations (0037).
+  ozoProjectsMigration,
+  // Ozo progress updates and the morning briefing (0038).
+  ozoUpdatesMigration,
+  // Continuing a tool's real session on a follow-up (0039).
+  ozoResumeMigration,
+  // Creative hand-offs to the owner's video project (0042). 0040 and 0041 are on other branches.
+  ozoCreativeMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

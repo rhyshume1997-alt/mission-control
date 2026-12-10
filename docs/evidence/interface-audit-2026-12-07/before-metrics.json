@@ -1,0 +1,1532 @@
+{
+ "tablet /": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 29,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /projects": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /missions": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 20,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /executions": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /artefacts": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /agents": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 32,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /approvals": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /office": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 29,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /memory": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 21,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /connections": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 27,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /activity": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /notifications": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /assistant": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 22,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /businesses": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 43,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /automations": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /ai": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 29,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /systems": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /devices": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /network": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /storage": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 24,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": [
+   "placeholder: \"ord Storage alerts use the CPU threshold setting only as a placeholder preference (85% is for compute, on Settings). Di\""
+  ]
+ },
+ "tablet /settings": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 24,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /integrations": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /tablet": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 0,
+  "examples": [],
+  "placeholderWords": []
+ },
+ "tablet /lab": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 31,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /docs": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "tablet /onboarding": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 0,
+  "examples": [],
+  "placeholderWords": []
+ },
+ "tablet /commissioning": {
+  "scrollWidth": 768,
+  "viewport": 768,
+  "overflow": [],
+  "targetsUnder44": 36,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 16,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "32x32 button \"Attach text files\"",
+   "32x32 button \"Use an artefact\"",
+   "100x32 select \"AutoLocal only\"",
+   "96x32 button \"Research\"",
+   "79x32 button \"Recall\"",
+   "74x32 button \"Deep\"",
+   "75x32 button \"Muse\"",
+   "83x32 button \"Agents\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /projects": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 6,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "132x40 button \"New project\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /missions": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 7,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "317x16 input \"INPUT\"",
+   "131x36 button \"Start mission\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /executions": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /artefacts": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /agents": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "291x20 summary \"Groups (0)\"",
+   "170x38 input \"coaching\"",
+   "170x38 input \"INPUT\" x4",
+   "82x38 select \"slateredorangeambergreentealblue\"",
+   "309x38 select \"GamingEditingAI developmentOvern\"",
+   "108x38 button \"Control room\"",
+   "92x38 button \"Templates\"",
+   "147x38 button \"Providers and roles\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /approvals": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /office": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 14,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "106x36 a \"Full screen\"",
+   "169x34 button \"OzoNot connected\"",
+   "189x34 button \"ClaudeNot connected\"",
+   "201x34 button \"ChatGPTNot connected\"",
+   "190x34 button \"GeminiNot connected\"",
+   "181x34 button \"QwenNot connected\"",
+   "176x34 button \"MetaNot connected\"",
+   "175x34 button \"GrokNot connected\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /memory": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 8,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "233x40 input \"Something to remember, for examp\"",
+   "102x40 button \"Remember\"",
+   "343x20 input \"INPUT\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /connections": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 14,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "156x40 button \"Test connections\"",
+   "309x40 input \"INPUT\" x5",
+   "100x40 button \"Save limits\"",
+   "309x40 input \"Paste your API key\"",
+   "111x40 button \"Save key\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /activity": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /notifications": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /assistant": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 9,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "309x34 select \"Why is my internet slow?Is the i\"",
+   "309x38 select \"Local AI question\"",
+   "309x38 select \"Hardware evidence device\"",
+   "309x20 input \"INPUT\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /businesses": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 30,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "283x16 input \"GitHub repository metadata read\"",
+   "283x16 input \"GitHub pull requests read\"",
+   "283x16 input \"GitHub checks read\"",
+   "283x16 input \"Vercel deployments read\"",
+   "283x16 input \"Vercel projects read\"",
+   "283x16 input \"n8n executions read\"",
+   "283x16 input \"n8n workflows read\"",
+   "283x16 input \"Supabase projects read\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /automations": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 6,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "309x20 input \"INPUT\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /ai": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 15,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "309x38 select \"Local AI question\"",
+   "309x38 select \"Hardware evidence device\"",
+   "309x38 input \"Search the catalogue\"",
+   "309x38 select \"Filter by capability\"",
+   "309x40 input \"INPUT\"",
+   "309x38 input \"INPUT\" x3",
+   "309x38 select \"SELECT\"",
+   "309x38 select \"probeloadunloadpulldeleteinfer\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /systems": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /devices": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /network": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 6,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "309x34 select \"Why is my internet slow?Is the i\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /storage": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 11,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "309x38 input \"INPUT\" x2",
+   "309x20 input \"INPUT\" x2",
+   "309x38 select \"lowmediumhighcritical\"",
+   "170x38 input \"INPUT\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": [
+   "placeholder: \"ord Storage alerts use the CPU threshold setting only as a placeholder preference (85% is for compute, on Settings). Di\""
+  ]
+ },
+ "phone /settings": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 11,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "48x28 button \"Light theme\"",
+   "48x28 button \"Demonstration profile\"",
+   "309x16 input \"Panel dimming\"",
+   "48x28 button \"Minimal motion\"",
+   "48x28 button \"Admin preference\"",
+   "89x22 select \"SourceSeverity\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /integrations": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /tablet": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 0,
+  "examples": [],
+  "placeholderWords": []
+ },
+ "phone /lab": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 16,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "149x38 select \"idleblinkwalkrunsleepwakethinkty\"",
+   "149x16 input \"INPUT\" x2",
+   "149x38 select \"Default (approved)Alternate test\"",
+   "149x40 input \"INPUT\" x2",
+   "149x20 input \"INPUT\"",
+   "309x38 select \"Everyone available (idle charact\"",
+   "103x38 select \"Real time4× faster8× faster16× f\"",
+   "225x38 select \"DOM sprites (the office today)Ca\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /docs": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 5,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "110x40 a \"Finish setup\""
+  ],
+  "placeholderWords": []
+ },
+ "phone /onboarding": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 0,
+  "examples": [],
+  "placeholderWords": []
+ },
+ "phone /commissioning": {
+  "scrollWidth": 375,
+  "viewport": 375,
+  "overflow": [],
+  "targetsUnder44": 15,
+  "examples": [
+   "32x32 a \"Mission Control home\"",
+   "54x36 button \"Actual\"",
+   "52x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "309x38 button \"1. Installation verification (Le\"",
+   "240x38 input \"Sign-off phrase for Installation\"",
+   "309x20 input \"Hardware collection\"",
+   "309x20 input \"Read the Ollama runtime\"",
+   "309x20 input \"Model actions and generations\"",
+   "309x20 input \"Agent tasks on the local model\"",
+   "309x20 input \"Read-only business integrations\"",
+   "309x20 input \"Network measurements\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 29,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /projects": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /missions": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 20,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /executions": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /artefacts": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /agents": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 32,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /approvals": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /office": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 27,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /memory": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 21,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /connections": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 27,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /activity": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /notifications": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /assistant": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 22,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /businesses": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 43,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /automations": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /ai": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 30,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /systems": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /devices": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /network": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 19,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /storage": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 24,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": [
+   "placeholder: \"ord Storage alerts use the CPU threshold setting only as a placeholder preference (85% is for compute, on Settings). Di\""
+  ]
+ },
+ "desktop /settings": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 24,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /integrations": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /tablet": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 0,
+  "examples": [],
+  "placeholderWords": []
+ },
+ "desktop /lab": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 29,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /docs": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 18,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ },
+ "desktop /onboarding": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 0,
+  "examples": [],
+  "placeholderWords": []
+ },
+ "desktop /commissioning": {
+  "scrollWidth": 1280,
+  "viewport": 1280,
+  "overflow": [],
+  "targetsUnder44": 38,
+  "examples": [
+   "135x32 a \"Mission Control home\"",
+   "58x36 button \"Actual\"",
+   "56x36 button \"Demo\"",
+   "36x36 button \"Use the dark theme\"",
+   "223x40 a \"New chat\"",
+   "223x40 button \"SearchCtrl K\"",
+   "223x40 a \"Projects\"",
+   "223x40 a \"Missions\"",
+   "223x40 a \"Execution\"",
+   "223x40 a \"Artefacts\"",
+   "223x40 a \"Agents and tasks\"",
+   "223x40 a \"Approvals\""
+  ],
+  "placeholderWords": []
+ }
+}

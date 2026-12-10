@@ -26,7 +26,7 @@ tar tzf "$BACKUP" | grep -Eq '(^|/)\.\.(/|$)|^/' && die "the backup contains uns
 [[ $NEW != "$CURRENT" ]] || die "the new volume must differ from the current one ($CURRENT); the upgraded data is never overwritten"
 if docker volume inspect "$NEW" >/dev/null 2>&1; then die "volume $NEW already exists. Choose a name that is not in use; nothing is overwritten."; fi
 if docker volume inspect "$CURRENT" >/dev/null 2>&1; then
-  [[ -z $(docker ps -q --filter "volume=$CURRENT") ]] || die "the service is still running on $CURRENT. Stop it first: docker compose -f deploy/docker-compose.yml stop"
+  [[ -z $(docker ps -q --filter "volume=$CURRENT") ]] || die "the service is still running on $CURRENT. Stop it first: docker compose -p mission-control stop"
   echo "Current volume $CURRENT is left untouched (it still holds the upgraded data)."
 fi
 

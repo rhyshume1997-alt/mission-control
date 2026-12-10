@@ -1,0 +1,47 @@
+{
+  "at": "2026-12-06T22:53:47.699Z",
+  "url": "http://127.0.0.1:5190",
+  "renderer": "dom",
+  "scenario": "available",
+  "timeScale": 16,
+  "seconds": 60,
+  "viewport": "1920x1080",
+  "chromium": "158.0.8127.108",
+  "fps": 56.8,
+  "frameMs": {
+    "median": 17.6,
+    "p95": 18.2,
+    "p99": 18.6,
+    "max": 22.7
+  },
+  "framesOver33ms": 0,
+  "activityFrames": {
+    "idle": 19541,
+    "walking": 1814,
+    "lingering": 2515
+  },
+  "framesWithMovementPerCharacter": {
+    "grok": 229,
+    "claude": 264,
+    "meta": 329,
+    "gemini": 305,
+    "qwen": 285,
+    "chatgpt": 280,
+    "ozo": 194
+  },
+  "heapMB": 43.5,
+  "domNodes": 907,
+  "chromeCpuPercentOfOneCore": {
+    "browser": 1.4,
+    "renderer": 11.2,
+    "GPU": 4.8,
+    "network.mojom.NetworkService": 0.2,
+    "storage.mojom.StorageService": 0,
+    "total": 17.6
+  },
+  "chromePrivateMB": 568,
+  "mainThreadPercent": 7.6,
+  "scriptPercent": 5.2,
+  "layoutPercent": 0.1,
+  "styleRecalcPercent": 0.3
+}

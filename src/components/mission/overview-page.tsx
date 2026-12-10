@@ -140,7 +140,7 @@ export function OverviewPage() {
               <PayloadFacts payload={lenovo.payload} />
             </div>
           ) : (
-            <p className="text-sm text-muted">Lenovo collector has not posted a sample. The host is not provisioned until you install one.</p>
+            <p className="text-sm text-muted">No reading from the Lenovo&apos;s collector yet.</p>
           )}
         </div>
       ) : (

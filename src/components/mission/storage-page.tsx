@@ -23,9 +23,11 @@ export function StoragePage() {
     <div>
       <PageIntro
         kicker="Storage"
-        title="Capacity you recorded"
-        lede="Disk figures are specifications or manual notes. Nothing is scanning a drive, and no backup job runs from here."
+        title="Backups and maintenance"
+        lede="The maintenance report and Mission Control's own backups come first (operator only). Below them are the disk sizes and backups you recorded by hand, which this page does not check against the drives."
       />
+      <ResilienceCentre />
+      <h2 className="mb-3 mt-8 text-lg font-medium">What you recorded</h2>
       <TruthBanner mode={mode} />
       <div className="grid gap-3 lg:grid-cols-2">
         {devices.map((device) => (
@@ -85,8 +87,8 @@ export function StoragePage() {
             </div>
           </form>
           <p className="mt-3 text-xs text-muted">
-            Storage alerts use the CPU threshold setting only as a placeholder preference ({alertCpuPct}% is
-            for compute, on Settings). Disk alerts cannot fire without a reading.
+            There is no disk alert threshold: disk alerts need a disk reading first. The {alertCpuPct}% alert on
+            Settings is for CPU only.
           </p>
           <ul className="mt-3 grid gap-2">
             {backups.length === 0 ? <li className="text-sm text-muted">No backup notes.</li> : null}
@@ -107,7 +109,6 @@ export function StoragePage() {
           </ul>
         </Panel>
       </div>
-      <ResilienceCentre />
     </div>
   );
 }

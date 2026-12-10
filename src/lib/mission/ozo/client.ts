@@ -44,6 +44,7 @@ export async function ozoRequest(
         "Storage limit reached. Review or delete history before starting another turn.",
       ozo_memory_changed: "A selected memory changed. Review and select the entries again.",
       ozo_memory_context_limit: "The selected memories exceed the context budget.",
+      ozo_agent_activity_unavailable: "Agent activity is not available on this host.",
       ozo_invalid_input: "Check the fields and message size.",
       unauthorized: "Your session has ended.",
     };
@@ -62,4 +63,9 @@ export async function ozoJson<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return (await ozoRequest(path, method, data, signal)).json() as Promise<T>;
+}
+
+/** What the Ozo card should say on first load, from the server's own status. Anything short of ready is offline. */
+export function ozoReadiness(status: { inferenceConfigured: boolean; admission: string | null; generation: string }): "idle" | "offline" {
+  return status.inferenceConfigured && !status.admission && status.generation !== "quarantined" ? "idle" : "offline";
 }

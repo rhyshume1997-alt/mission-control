@@ -77,7 +77,7 @@ The dry run must print every `MC_*_LIVE` as `"0"`, empty `MC_HARDWARE_COLLECTORS
 
 | Check | Expected |
 | --- | --- |
-| `docker compose -f deploy/docker-compose.yml ps` **[D]** | service `running (healthy)` |
+| `docker compose -p mission-control ps` **[D]** | service `running (healthy)` |
 | `curl --fail http://127.0.0.1:8080/api/v1/health` **[R]** | JSON containing `"configured":true` |
 | Open `MC_PUBLIC_ORIGIN` from another tailnet device. | The sign-in page, over HTTPS. |
 | Sign in as `operator@localhost` with the password. **[R]** | The dashboard opens. |
@@ -168,7 +168,7 @@ The data lives in one **named** Docker volume, `mission-control_mission-data` by
 3. **Stop the service and take a verified cold backup [D]:**
    ```bash
    cd /path/to/current/mission-control-<old>
-   docker compose -f deploy/docker-compose.yml stop
+   docker compose -p mission-control stop
    MC_DATA_VOLUME=<volume from step 1> ./deploy/volume-backup.sh ~/mc-rollback        # omit MC_DATA_VOLUME for the default
    ```
    The script refuses if the service still runs, if the named volume does not exist (it lists the volumes it can see), or if the volume is empty **[C]**. It writes to a partial file, checks the archive, writes `.sha256` beside it, and only then gives it its final name. Expected last lines: `Verified: N files, gzip intact.` and the backup path. Copy both files to a second device. Do not continue without them.
@@ -178,7 +178,7 @@ The data lives in one **named** Docker volume, `mission-control_mission-data` by
 ## 6. Roll back
 The previous release **will not run on an upgraded database**: it stays up but every request returns 500 and Docker reports it unhealthy, and the database is left untouched **[R]**. Roll back by restoring the verified backup into a **new** volume. The upgraded volume is never deleted or changed, so you can return to it or redo the upgrade.
 
-1. Stop the new release: `cd /path/to/mission-control-<new> && docker compose -f deploy/docker-compose.yml stop`
+1. Stop the new release: `cd /path/to/mission-control-<new> && docker compose -p mission-control stop`
 2. Restore into a new, unused volume name **[D]**:
    ```bash
    ./deploy/volume-restore.sh ~/mc-rollback/<backup>.tgz mission-control_rollback

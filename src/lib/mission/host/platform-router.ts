@@ -80,6 +80,52 @@ export function createPlatform(db: DatabaseSync, dataDir: string, simulation: bo
   return {
     manifest,
     allowed,
+    /** Sys raises a notification for a high or critical incident. Deduplicated per incident and occurrence. */
+    notifySys(input: { incidentId: string; occurrence: number; severity: "warning" | "critical"; title: string; message: string; observedAt: number }) {
+      if (!moduleState(db, "notifications", undefined).enabled) return null;
+      const key = `${input.incidentId}.${input.occurrence}`;
+      return store.publishNotification(
+        { workspace, type: "sys.incident", source: "sys", severity: input.severity, observedAt: input.observedAt, correlationId: input.incidentId, dedupKey: key, payload: { subject: input.incidentId, message: input.message } },
+        { source: "sys", subject: input.incidentId, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+      );
+    },
+    /**
+     * Ozo's progress updates and briefing notice. Deduplicated on the subject, so a state change is posted once.
+     * Returns false when the inbox is switched off (nothing was posted), so the caller can try again later.
+     */
+    notifyOzo(input: { subject: string; severity: "info" | "warning" | "critical"; title: string; message: string; observedAt: number }): boolean {
+      if (!moduleState(db, "notifications", undefined).enabled) return false;
+      const result = store.publishNotification(
+        { workspace, type: "ozo.update", source: "ozo", severity: input.severity, observedAt: Math.min(input.observedAt, Date.now()), correlationId: input.subject, dedupKey: input.subject, payload: { subject: input.subject, message: input.message.slice(0, 240) } },
+        { source: "ozo", subject: input.subject, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+      );
+      return result !== null;
+    },
+    /**
+     * The health watch's posts. The watch decides when to post (see health-watch.ts); each post is its own event and
+     * updates the one inbox row for its subject. Returns false when the inbox is switched off.
+     */
+    notifyHealth(input: { subject: string; severity: "info" | "warning" | "critical"; title: string; message: string; observedAt: number; reopen?: boolean }): boolean {
+      if (!moduleState(db, "notifications", undefined).enabled) return false;
+      const key = `${input.observedAt.toString(36)}-${input.subject}`.slice(0, 80);
+      const result = store.publishNotification(
+        { workspace, type: "health.alert", source: "health", severity: input.severity, observedAt: Math.min(input.observedAt, Date.now()), correlationId: input.subject, dedupKey: key, payload: { subject: input.subject, message: input.message.slice(0, 240) } },
+        { source: "health", subject: input.subject, severity: input.severity, title: input.title.slice(0, 100), message: input.message.slice(0, 240) },
+        { reopen: input.reopen === true, essential: true },
+      );
+      return result !== null;
+    },
+    /** When the health watch posted since a time, from the event log (each post is one event). */
+    healthPostsSince(since: number): number[] {
+      return (db.prepare("select received_at from platform_events where workspace = ? and source = 'health' and received_at >= ?").all(workspace, since) as { received_at: number }[]).map((r) => Number(r.received_at));
+    },
+    storageStatus(): "ok" | "warning" | "blocked" {
+      return store.resources().storageStatus as "ok" | "warning" | "blocked";
+    },
+    /** The health watch's earlier posts, newest state per subject, so a restart picks up where it left off. */
+    healthInbox(): { subject: string; severity: string; title: string; updated_at: number }[] {
+      return db.prepare("select subject, severity, title, updated_at from platform_notifications where workspace = ? and source = 'health'").all(workspace) as { subject: string; severity: string; title: string; updated_at: number }[];
+    },
     enabled(id: ModuleId) {
       return moduleState(db, id, undefined).enabled;
     },

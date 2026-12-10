@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
+import { reportMarkdown, type MaintenanceReport, type ReportStatus } from "@/lib/mission/resilience/maintenance-report";
 
 type Finding = { severity: string; id: string; text: string };
 type Backup = { id: string; at: number; bytes: number; sha256: string; encrypted: boolean; verifiedAt: number | null; verifyOk: boolean | null; verifyNote: string; rehearsedAt: number | null; rehearsalOk: boolean | null; rehearsalNote: string };
@@ -13,6 +14,7 @@ type State = {
   incidents: Incident[]; securityEvents: { at: number; actor: string; action: string; detail: string }[];
   rotation: { procedures: { kind: string; label: string; intervalDays: number; steps: string[] }[]; status: { kind: string; label: string; status: string; daysSince: number | null }[] };
   wake: { gateOpen: boolean }; network: string;
+  report?: MaintenanceReport;
 };
 async function call<T = Record<string, unknown>>(path: string, method = "GET", body?: object): Promise<T> {
   const r = await fetch(`/api/v1/resilience/${path}`, { method, credentials: "same-origin", headers: { "x-mc-request": "1", "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
@@ -25,6 +27,35 @@ const tone: Record<string, string> = { ok: "text-ok", info: "text-muted", attent
 const mib = (n: number | null) => (n === null ? "unknown" : `${(n / 1024 / 1024).toFixed(1)} MiB`);
 const gib = (n: number | null) => (n === null ? "unknown" : `${(n / 1024 ** 3).toFixed(1)} GiB`);
 const when = (t: number) => new Date(t).toLocaleString();
+const reportTone: Record<ReportStatus, string> = { ok: "text-ok", attention: "text-warn", action: "text-bad" };
+const reportLabel: Record<ReportStatus, string> = { ok: "OK", attention: "Worth a look", action: "Needs action" };
+
+/** The maintenance report: the checks on this page and the health watch, in one verdict. Saved as Markdown on request. */
+function MaintenanceReportPanel({ report }: { report: MaintenanceReport }) {
+  const save = () => {
+    const url = URL.createObjectURL(new Blob([reportMarkdown(report)], { type: "text/markdown;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `mission-control-maintenance-${new Date(report.generatedAt).toISOString().slice(0, 10)}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  return (
+    <Panel title="Maintenance report" extra={<Button variant="secondary" onClick={save}>Save as Markdown</Button>}>
+      <p className={`text-base font-medium ${reportTone[report.verdict]}`} data-testid="maintenance-verdict">{reportLabel[report.verdict]}. <span className="font-normal text-muted">{report.summary}</span></p>
+      <p className="mt-1 text-xs text-muted">Read {new Date(report.generatedAt).toLocaleString()}. Reload the page for a fresh one.</p>
+      <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+        {report.sections.map((s) => (
+          <li key={s.id} className="min-w-0 rounded-xl border border-border bg-surface-2 p-3">
+            <p className="flex flex-wrap items-baseline justify-between gap-2 text-sm font-medium"><span>{s.title}</span><span className={`text-xs uppercase ${reportTone[s.status]}`}>{reportLabel[s.status]}</span></p>
+            <ul className="mt-1 grid gap-1 text-sm text-muted">{s.lines.map((l) => <li key={l} className="break-words">{l}</li>)}</ul>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
 const FindingList = ({ items, label }: { items: Finding[]; label: string }) => (
   <ul aria-label={label} className="grid gap-1 text-sm">{items.map((f) => <li key={f.id} className={tone[f.severity]}><b className="uppercase text-xs">{f.severity}</b> {f.text}</li>)}</ul>
 );
@@ -54,6 +85,7 @@ export function ResilienceCentre() {
   const pass = passphrase ? { passphrase } : {};
   return (
     <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 [&>*]:min-w-0" data-testid="resilience-centre">
+      {state.report ? <MaintenanceReportPanel report={state.report} /> : null}
       <Panel title="Backup plan">
         <p className="text-sm text-muted">{state.network}</p>
         <div className="mt-2"><FindingList items={state.plan.findings} label="Backup findings" /></div>

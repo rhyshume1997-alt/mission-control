@@ -1,5 +1,5 @@
 import { RuntimeError } from "../ai/contracts.ts";
-import { chatPlan, estimateTokens, fitMessages, parsePerf, parseStreamLine, splitReasoning, type Transport } from "../ai/ollama.ts";
+import { chatPlan, estimateTokens, fitMessages, parsePerf, parseStreamLine, splitReasoning, type ChatMessage, type Transport } from "../ai/ollama.ts";
 import type { PerfRecord } from "../ai/contracts.ts";
 import type { AgentTemplate } from "../agents/template-contract.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -51,6 +51,51 @@ export function tokenPlan(template: AgentTemplate, task: TaskRow): TokenPlan {
   return { ok: true, outputCap, inputBudget, fixedTokens };
 }
 
+type StreamInput = Pick<RunInput, "transport" | "signal" | "isCancelled" | "onProgress" | "task">;
+/** Read one streamed /api/chat response with the output, byte and cancellation bounds every agent run shares. */
+async function streamGeneration(i: StreamInput, body: object): Promise<{ text: string; final: unknown }> {
+  let text = "";
+  let chunks = 0;
+  let final: unknown = null;
+  await i.transport.stream!("POST", "/api/chat", body, (line) => {
+    if (i.isCancelled()) throw new RuntimeError("cancelled");
+    const ev = parseStreamLine(line);
+    if (!ev) throw new RuntimeError("bad_response");
+    if (text.length < executionLimits.outputChars) text += ev.delta.slice(0, executionLimits.outputChars - text.length);
+    chunks += 1;
+    if (chunks % executionLimits.progressEvery === 0) i.onProgress({ chars: text.length, tokens: estimateTokens(text), tail: text.slice(-1500) });
+    if (ev.done) final = ev.final;
+  }, { signal: i.signal, timeoutMs: i.task.timeoutMs, maxBytes: 4 * 1024 * 1024 });
+  if (i.isCancelled()) throw new RuntimeError("cancelled");
+  if (!final) throw new RuntimeError("bad_response");
+  return { text, final };
+}
+
+export type ChatRunInput = StreamInput & { runtime: string; model: string; messages: ChatMessage[]; outputCap: number; contextTokens: number; inputTokens: number; now: () => number };
+export type ChatOutcome = { output: string; tokens: number; localSeconds: number; perf: PerfRecord | null; costBasis: string };
+/**
+ * One conversational turn on the local runtime. The messages were already fitted to the task's token budget by `planChat`.
+ * The model is kept loaded for two minutes only, so an idle workforce releases memory quickly.
+ */
+export async function runOllamaChat(i: ChatRunInput): Promise<ChatOutcome> {
+  if (!i.transport.stream) throw new RuntimeError("unsupported_runtime");
+  const reserved = i.task.budgetRequest.tokens ?? 0;
+  if (Math.ceil(i.inputTokens) + i.outputCap > reserved) throw new BudgetError("the prepared conversation does not fit the token budget");
+  const plan = chatPlan(i.model, i.messages, { contextTokens: i.contextTokens, maxTokens: i.outputCap, temperature: 0.4, keepAlive: "2m" });
+  const started = i.now();
+  const { text, final } = await streamGeneration(i, plan.body as object);
+  const perf = parsePerf(i.runtime, i.model, i.now(), final);
+  const { answer } = splitReasoning(text);
+  if (!answer.trim()) throw new RuntimeError("bad_response");
+  const used = (perf?.evalTokens ?? estimateTokens(text)) + (perf?.promptTokens ?? i.inputTokens);
+  const measured = perf ? (perf.evalNs + perf.promptNs + perf.loadNs) / 1e9 : null;
+  return {
+    output: untrustedText(answer).slice(0, executionLimits.outputChars), tokens: used, perf,
+    localSeconds: Math.max(1, Math.ceil(measured ?? Math.max(0, (i.now() - started) / 1000))),
+    costBasis: `local inference: no API charge; reserved ${reserved} tokens, used ${used}${perf ? " as reported by the runtime" : " (estimated: the runtime reported no counts)"}; electricity and hardware use not measured`,
+  };
+}
+
 /** One bounded, streamed generation. Cancels on the signal or when the task stops being `running`. */
 export async function runOllamaTask(i: RunInput): Promise<OllamaOutcome> {
   if (!i.transport.stream) throw new RuntimeError("unsupported_runtime");
@@ -65,21 +110,8 @@ export async function runOllamaTask(i: RunInput): Promise<OllamaOutcome> {
   const fit = fitMessages(p.system, p.preamble, untrustedText(p.data, 60_000), p.closing, Math.min(contextTokens, inputRoom + maxTokens), maxTokens);
   if (Math.ceil(fit.inputTokens * estimateMargin) + maxTokens > reserved) throw new BudgetError("the prepared request does not fit the token budget");
   const chat = chatPlan(i.model, fit.messages, { contextTokens, maxTokens, temperature: executionLimits.temperature });
-  let text = "";
-  let chunks = 0;
-  let final: unknown = null;
   const started = i.now();
-  await i.transport.stream("POST", "/api/chat", chat.body as object, (line) => {
-    if (i.isCancelled()) throw new RuntimeError("cancelled");
-    const ev = parseStreamLine(line);
-    if (!ev) throw new RuntimeError("bad_response");
-    if (text.length < executionLimits.outputChars) text += ev.delta.slice(0, executionLimits.outputChars - text.length);
-    chunks += 1;
-    if (chunks % executionLimits.progressEvery === 0) i.onProgress({ chars: text.length, tokens: estimateTokens(text), tail: text.slice(-1500) });
-    if (ev.done) final = ev.final;
-  }, { signal: i.signal, timeoutMs: i.task.timeoutMs, maxBytes: 4 * 1024 * 1024 });
-  if (i.isCancelled()) throw new RuntimeError("cancelled");
-  if (!final) throw new RuntimeError("bad_response");
+  const { text, final } = await streamGeneration(i, chat.body as object);
   const perf = parsePerf(i.runtime, i.model, i.now(), final);
   const { answer, reasoning } = splitReasoning(text);
   if (!answer.trim()) throw new RuntimeError("bad_response");

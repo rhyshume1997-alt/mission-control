@@ -20,6 +20,14 @@ import { loadConfig, type HostConfig } from "./config.ts";
 import { openDatabase, restoreData, writeBackupFile } from "./db.ts";
 import { readState, writeState } from "./state.ts";
 import { linkState, normalizeTelemetry, parseCollectedAt, readingFreshness } from "./telemetry.ts";
+import { ingestMonitoring, latestMonitoring } from "./monitoring-store.ts";
+import { ingestWindowsSecurity, latestWindowsSecurity } from "./windows-security-store.ts";
+import { createRefusalCounter, createSysStore, ingestSysSources } from "./sys-store.ts";
+import { createSysRouter } from "./sys-router.ts";
+import { createAskSys } from "./sys-ask.ts";
+import { combineActivity, noticeDigest } from "../sys/notices.ts";
+import type { OzoProvider } from "./ozo-provider.ts";
+import { kioskCounts } from "./kiosk-counts.ts";
 
 import { createPlatform } from "./platform-router.ts";
 import { hardwareDevices, hardwareHistory, ingestHardware, type HardwareOutcome, type HistoryQuery } from "./hardware.ts";
@@ -31,23 +39,46 @@ import { createCommissioning, noteDevice, type HardwareView } from "./commission
 import { createNetwork } from "./network-router.ts";
 import { createAi } from "./ai-router.ts";
 import { createAgents } from "./agents-router.ts";
+import { createWorkerRouter, workerAuthPaths } from "./worker-router.ts";
+import { createWorkerStore } from "./worker-store.ts";
+import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
+import { createHealthWatch, readHealthFacts } from "./health-host.ts";
+import { healthCheck } from "../resilience/health-watch.ts";
 import { createRelease } from "./release-router.ts";
 import { createOzo, type OzoOptions } from "./ozo-router.ts";
+import { pressureReason } from "../ozo/pressure.ts";
+import { configuredOllama } from "./ozo-provider.ts";
+import { createWorkspace } from "./workspace-router.ts";
+import { createOzoUpdates, type OzoUpdates } from "./ozo-updates.ts";
+import { createBriefingRouter } from "./ozo-updates-router.ts";
+import { workerRefusal } from "./workspace-executions.ts";
+import { planStoppedFor } from "./workspace-plans.ts";
+import { createViewerDevices } from "./viewer-devices.ts";
+import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
+import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
+import { createHeavyDetector, createOzoLocal, createRenderDetector, type OzoLocal } from "./ozo-local.ts";
+import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from "./workspace-adapters.ts";
 
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices> };
 
-export type MissionHost = Pick<Ctx, "db" | "config"> & {
+export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
+  /** Start queued creative hand-offs now (the host does this on a timer). Returns how many started. */
+  creativeDrain: () => Promise<number>;
+  /** A short label while a creative job is running, or null. The local model's gate reads it. */
+  creativeActive: () => string | null;
   close: () => void;
 };
 
 export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions: OzoOptions = {}): MissionHost {
   const db = openDatabase(config);
+  /** One local-inference lease per host, shared by Ozo and every agent. */
+  const inference = createInferenceLease(config.now);
   let platform: ReturnType<typeof createPlatform>;
   let ozo: ReturnType<typeof createOzo>;
   let network: ReturnType<typeof createNetwork>;
@@ -57,10 +88,40 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let resilience: ReturnType<typeof createResilience>;
   let release: ReturnType<typeof createRelease>;
   let commissioning: ReturnType<typeof createCommissioning>;
+  let workers: ReturnType<typeof createWorkerRouter>;
+  let workerStore: ReturnType<typeof createWorkerStore> | undefined;
+  let workerSweep: ReturnType<typeof setInterval> | null = null;
+  let workspace: ReturnType<typeof createWorkspace>;
+  let sysStore: ReturnType<typeof createSysStore>;
+  // The desktop's local model runtime, if any. Ask Sys uses it and nothing else.
+  let localModels: OzoProvider | undefined;
+  let ozoLocalHandle: OzoLocal | undefined;
+  let sysTimer: ReturnType<typeof setInterval> | null = null;
+  let updates: OzoUpdates;
+  let updatesTimer: ReturnType<typeof setInterval> | null = null;
+  let healthTimer: ReturnType<typeof setInterval> | null = null;
+  let creativeActive: () => string | null = () => null;
+  // Refused bearer credentials are counted in memory and written by Sys's evaluation timer, never per request.
+  const refusals = createRefusalCounter(() => config.now?.() ?? Date.now());
   try {
     ensureOperator(db, config);
     platform = createPlatform(db, config.dataDir, config.platformSimulation === true);
-    ozo = createOzo(db, config.dataDir, ozoOptions);
+    ozo = createOzo(db, config.dataDir, {
+      inference,
+      /** Unload Ozo's warm model at once when a current desktop sample shows memory pressure. Called later, never during setup. */
+      pressure: () => {
+        if (config.platformSimulation === true || config.previewSession) return null;
+        try {
+          return pressureReason(hardwareView().memory, config.now?.() ?? Date.now());
+        } catch {
+          return null;
+        }
+      },
+      /** Agent activity for Ozo to summarise. Read-only; the agents host is created below and read only when asked. */
+      // Agent activity plus Sys's notices to Ozo (closed fields only), attached to a turn only when the owner asks.
+      agentActivity: () => combineActivity(agents ? agents.activity() : null, sysStore ? noticeDigest(sysStore.notices("ozo", 30), config.now?.() ?? Date.now(), 700) : null),
+      ...ozoOptions,
+    });
     network = createNetwork(db, config.dataDir, config.platformSimulation === true);
     ai = createAi(db, {
       runtimeLive: config.aiRuntimeLive === true && config.platformSimulation !== true && !config.previewSession,
@@ -87,6 +148,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     business = createBusiness(db, { clock: config.now, live: config.businessLive === true && production, secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"), fetcher: config.businessFetcher });
     agents = createAgents(db, {
       live: config.agentsLive === true && production,
+      developLive: config.execDevelop === true && production,
       inferenceLive: config.agentsLive === true && config.aiRuntimeLive === true && config.aiActionsLive === true && production,
       clock: config.now,
       transport: config.aiTransport,
@@ -96,31 +158,206 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
        * devices report VRAM and none is named in MC_AI_HARDWARE_DEVICE, the answer is ambiguous and evidence is withheld.
        */
       memory: () => { const m = hardwareView().memory; return m ? { ...m, source: m.source ?? "hardware" } : null; },
+      inference,
+      cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
+      workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
+      cloudFetcher: config.agentsCloudFetcher,
+      secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
+      // Read-only: what enrolled workers last reported, for the capability registry. Bound late because workers start after agents.
+      workerInfo: () => (workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : []),
     });
-    resilience = createResilience(db, config, { clock: config.now });
+    // The scheduler and dispatcher run on their own only in a production build. Each step still needs its gate to be open.
+    if (production && config.agentsTicker === true) agents.start();
+    // The desktop worker pulls jobs; this host never connects out to it. Leases expire on a timer even when no worker calls in.
+    // A step of a stopped plan counts as cancelled for the worker routes (start, heartbeat, log, checkpoint, result), even
+    // if its chain was created concurrently with the stop.
+    const agentQueue = agents.workerQueue;
+    workerStore = createWorkerStore(db, { queue: { ...agentQueue, cancelled: (taskId, attempt) => agentQueue.cancelled(taskId, attempt) || planStoppedFor(db, taskId) }, clock: config.now });
+    workers = createWorkerRouter(workerStore, { refused: () => refusals.note("worker_credential_refused") });
+    workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
+    workerSweep.unref?.();
+    // The maintenance report includes the health watch's current problems, read fresh on each request.
+    resilience = createResilience(db, config, { clock: config.now, health: () => {
+      // The inbox and the readings are read apart, so a failure in one does not hide the other.
+      let held: ReturnType<typeof platform.healthInbox> = [];
+      const missing: { scope: string; reason: string }[] = [];
+      try { held = platform.healthInbox(); } catch { missing.push({ scope: "health.", reason: "The open health notices could not be read." }); }
+      try {
+        const check = healthCheck(readHealthFacts(db, config.dataDir, () => platform.storageStatus(), (config.now ?? Date.now)()));
+        return { ...check, unchecked: [...check.unchecked, ...missing], held };
+      } catch {
+        return { conditions: [], unchecked: [{ scope: "health.", reason: "The health readings could not be taken." }, ...missing], held };
+      }
+    } });
     release = createRelease(db, config, { clock: config.now });
+    // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
+    const reachable = config.platformSimulation !== true && !config.previewSession;
+    const localRuntime = ozoOptions.provider ?? (reachable && config.workspaceOllama ? loopbackOllama(config.workspaceOllama) : undefined);
+    localModels = localRuntime;
+    const secretsDir = config.integrationSecretDir ?? join(config.dataDir, "integration-secrets");
+    // Ozo's small local brain. The mode is the agents' operating mode; nothing is loaded or polled until it is used.
+    // While a creative job (Claude Code in the owner's video project) is running, the local model stays off, whatever else is seen.
+    const baseHeavy = config.ozoHeavyApp ?? createHeavyDetector({ extra: (process.env.MC_OZO_HEAVY_APPS ?? "").split(",") });
+    const heavyOrCreative = async () => (await baseHeavy()) ?? creativeActive();
+    const ozoLocal = reachable && localRuntime?.complete
+      ? createOzoLocal({
+          provider: () => localRuntime, mode: () => agents.controlMode(),
+          heavyApp: heavyOrCreative,
+          pressure: () => { try { return pressureReason(hardwareView().memory, config.now?.() ?? Date.now()); } catch { return null; } },
+          lease: { acquire: (id) => { if (inference.busy()) return false; inference.acquireOzo(id); return true; }, release: (id) => inference.release(id) },
+          clock: config.now, audit: (action, detail) => writeAudit(db, "ozo", action, detail),
+        })
+      : undefined;
+    ozoLocalHandle = ozoLocal;
+    workspace = createWorkspace(db, {
+      ozoLocal,
+      creative: { projects: config.creativeProjects ?? ["RDH Coaching"], renderBusy: config.creativeRenderBusy ?? createRenderDetector() },
+      secretsDir,
+      prices: () => anthropicPrices,
+      clock: config.now,
+      executions: {
+        delegate: (user, input) => agents.delegate(user, input),
+        chain: (rootTaskId) => agents.chain(rootTaskId),
+        cancel: (user, rootTaskId) => agents.cancelChain(user, rootTaskId),
+        note: (user, rootTaskId, text) => agents.noteChain(user, rootTaskId, text),
+        logs: (taskId) => workerStore?.logs(taskId, null, 2000) ?? [],
+        stopped: () => agents.stopped(),
+        targets: () => ({
+          agentId: config.execAgent ?? null,
+          repos: config.execRepos ?? [],
+          develop: config.execDevelop === true,
+          // Installed and runnable on an online worker. Being signed in is only known once a job runs.
+          installed: [...new Set((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean }[] | null) ?? []).filter((x) => x.verified).map((x) => x.id)))],
+          // Models each verified executor offers on an online worker (OpenCode needs one: it runs a local model).
+          models: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? []).filter((x) => x.verified && x.models.length).map((x) => [x.id, x.models]))),
+          unavailable: Object.fromEntries((workerStore?.list() ?? []).filter((w) => w.revokedAt === null && w.online).flatMap((w) => ((w.executors as { id: string; verified: boolean; reason?: string }[] | null) ?? []).filter((x) => !x.verified && x.reason).map((x) => [x.id, x.reason!]))),
+          online: (workerStore?.list() ?? []).some((w) => w.revokedAt === null && w.online),
+          // The owner's per-agent setting: how many delegated steps may run at once (1 unless raised to 2).
+          parallel: config.execAgent ? agents.workerSteps(config.execAgent) : 1,
+          // The worker's own admission rule on what it last reported, for the step's own tool and model (memory, GPU, job limit).
+          refusal: workerRefusal(workerStore?.list() ?? [], config.now?.() ?? Date.now()),
+        }),
+        holder: (taskId) => {
+          const lease = workerStore?.leaseFor(taskId) ?? null;
+          if (!lease) return null;
+          const w = workerStore!.list().find((x) => x.id === lease.workerId);
+          return { online: Boolean(w && w.revokedAt === null && w.online), stale: lease.expiresAt <= (config.now?.() ?? Date.now()) };
+        },
+        measured: () => agents.measured(),
+        briefs: (input) => agents.previewBriefs(input),
+      },
+      workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
+      adapters: reachable
+        ? [
+            anthropicAdapter({ secretsDir, prices: () => anthropicPrices }),
+            ollamaAdapter({
+              provider: () => localRuntime,
+              via: ozoOptions.provider ? "the private relay to your desktop" : "this computer",
+              // Interactive, like Ozo, but it never interrupts a generation that is already running.
+              lease: { acquire: (id) => { if (inference.busy()) return false; inference.acquireOzo(id); return true; }, release: (id) => inference.release(id) },
+            }),
+          ]
+        : [],
+    });
+    // Sys: deterministic rules over what Mission Control already records. Genuine incidents reach the owner's
+    // notifications inbox and Ozo's notices automatically (the owner's standing authority); nothing here acts on any system.
+    sysStore = createSysStore(db, {
+      clock: config.now,
+      backupsEnabled: () => platform.enabled("backups"),
+      refusals,
+      // Preview and simulated hosts hold fixtures: they never notify anyone or queue an investigation.
+      fixture: config.previewSession || config.platformSimulation === true,
+      // Called only for incidents Sys's automation chose (genuine, medium or above or a confirmed threat, within the
+      // hourly cap). Title and summary are Sys's own words; collector text stays in the evidence.
+      notify: (incident, kind) => {
+        try {
+          platform.notifySys({ incidentId: incident.id, occurrence: incident.occurrences, severity: incident.severity === "critical" ? "critical" : "warning", title: `Sys: ${incident.title}`, message: kind === "returned" ? `Seen again. ${incident.summary}` : incident.summary, observedAt: Math.min(incident.lastSeen, Date.now()) });
+        } catch { /* a full inbox never stops Sys recording the incident */ }
+      },
+    });
+    // The only evaluator: the timer (and the owner's rate-limited refresh). Reading Sys's pages never evaluates.
+    sysTimer = setInterval(() => { try { sysStore.run(); } catch (error) { console.error(`[sys] evaluation failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
+    sysTimer.unref?.();
+    // Ozo's progress updates and the morning briefing: read from the records above, posted to the inbox, no model involved.
+    updates = createOzoUpdates(db, {
+      clock: config.now ?? Date.now,
+      chain: (rootTaskId) => agents.chain(rootTaskId),
+      // Preview and simulated hosts hold fixtures: nothing is posted for them.
+      post: (n) => (config.previewSession || config.platformSimulation === true ? false : platform.notifyOzo(n)),
+      incidents: () => (sysStore.state().at === null ? null : sysStore.incidents({ state: "live", limit: 100 }).map((i) => ({ id: i.id, title: i.title, severity: i.severity, state: i.state, classification: i.classification, lastSeen: i.lastSeen }))),
+      services: () => {
+        const v = latestMonitoring(db, (config.now ?? Date.now)());
+        const down = v.monitors.filter((m) => m.state !== "online");
+        return { status: v.status, reason: v.reason, total: v.monitors.length, notOnline: down.map((m) => ({ name: m.name, state: m.state })), allOnline: v.status === "current" && !down.length && !v.truncated, at: v.lastReportAt };
+      },
+    });
+    updatesTimer = setInterval(() => { updates.tick(); void workspace.creativeDrain().catch(() => undefined); }, 15_000);
+    creativeActive = () => workspace.creativeActive();
+    updatesTimer.unref?.();
+    // Health watch: low disk, a silent Lenovo, unhealthy containers, posted to the inbox without flooding it. Preview
+    // and simulated hosts hold fixtures, so they never post.
+    if (!config.previewSession && config.platformSimulation !== true) {
+      const health = createHealthWatch({
+        clock: config.now,
+        facts: (now) => readHealthFacts(db, config.dataDir, () => platform.storageStatus(), now),
+        notify: (n) => platform.notifyHealth(n),
+        inbox: () => platform.healthInbox(),
+        postedSince: (since) => platform.healthPostsSince(since),
+      });
+      healthTimer = setInterval(() => { try { health.tick(); } catch (error) { console.error(`[health] check failed: ${error instanceof Error ? error.constructor.name : "unknown"}`); } }, 60_000);
+      healthTimer.unref?.();
+    }
   } catch (error) {
+    if (healthTimer) clearInterval(healthTimer);
+    if (sysTimer) clearInterval(sysTimer);
+    if (updatesTimer) clearInterval(updatesTimer);
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning };
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+    ask: createAskSys({
+      provider: () => localModels,
+      lease: inference,
+      clock: config.now,
+      records: () => ({ incidents: sysStore!.incidents({ limit: 60 }), briefing: sysStore!.briefing(), at: sysStore!.state().at }),
+    }),
+  }), viewerDevices: createViewerDevices(db, { clock: config.now }) };
   return {
     get db() {
       return ctx.db;
     },
     config,
+    inference,
     handle: (request) => dispatch(ctx, request),
-    close: () => { ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
+    creativeDrain: () => ctx.workspace.creativeDrain(),
+    creativeActive: () => ctx.workspace.creativeActive(),
+    close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); if (healthTimer) clearInterval(healthTimer); ozoLocalHandle?.close(); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
   };
 }
 
 let singleton: MissionHost | null = null;
+
+/**
+ * Model-backed Ozo replies, only when MC_OZO_INFERENCE=1 outside preview and simulation.
+ * A configuration that fails validation leaves Ozo offline (saved history still works)
+ * rather than stopping the dashboard; the reason is logged without any configured values.
+ */
+export function ozoProvider(config: HostConfig, env: NodeJS.ProcessEnv) {
+  if (config.previewSession || env.MC_PLATFORM_SIMULATION === "1") return undefined;
+  try {
+    return configuredOllama(env);
+  } catch (error) {
+    console.error(`Ozo inference stays offline: ${error instanceof Error ? error.message : "invalid configuration"}`);
+    return undefined;
+  }
+}
 
 export function getMissionHost(): MissionHost {
   if (!singleton) {
     const config = loadConfig();
     singleton = createMissionHost(config, {
       admission: () => process.env.MC_OZO_PAUSED === "1" ? "manual_pause" : null,
+      provider: ozoProvider(config, process.env),
     });
   }
   return singleton;
@@ -152,6 +389,8 @@ const BACKUP_LIMIT = 32_000_000;
 function csrfOk(request: Request, path: string, config: HostConfig): boolean {
   if (request.method === "GET" || request.method === "HEAD") return true;
   if (path === "/api/v1/heartbeat" || path === "/api/v1/telemetry" || (request.method === "POST" && ["/api/v1/network/reports", "/api/v1/network/speed-admission"].includes(path))) return true;
+  // The desktop worker authenticates with its own bearer credential, never a session cookie, on exactly these paths.
+  if (request.method === "POST" && workerAuthPaths.includes(path)) return true;
   const origin = request.headers.get("origin");
   return request.headers.get(REQUEST_HEADER) === "1" &&
     (!origin || origin === (config.publicOrigin ?? new URL(request.url).origin));
@@ -246,6 +485,49 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         moduleEnabled: () => ctx.platform.enabled("models"),
       });
     }
+    if (path === "/api/v1/office/state") {
+      // The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs.
+      const session = userFromRequest(ctx, request);
+      if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+      if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      return json(officeSnapshot(ctx));
+    }
+    if (path === "/api/v1/office/companion") {
+      // A viewer device's only route: read-only. Only a viewer-device bearer credential is accepted here; a session
+      // cookie is not, and nothing opens CORS.
+      if (method !== "GET") return json({ error: "method_not_allowed" }, 405);
+      const auth = ctx.viewerDevices.authenticate(request.headers.get("authorization"));
+      if (!auth.ok) {
+        const headers = new Headers();
+        if (auth.status === 429) headers.set("retry-after", "60");
+        return json({ error: auth.status === 429 ? "rate_limited" : "unauthorised" }, auth.status, headers);
+      }
+      if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+      const snapshot = officeSnapshot(ctx);
+      // The click panel's real task details: the task's title and project and the worker's own last log lines.
+      const projects = ctx.agents.projectsOfOpenTasks();
+      const work = companionWork(snapshot, { project: (id) => projects.get(id) ?? null, lines: (id) => ctx.workerStore.logs(id, null, 8) });
+      return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work, companionSys(snapshot.sys)));
+    }
+    if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
+    if (path.startsWith("/api/v1/sys/")) {
+      return await ctx.sys({
+        request, path, json, read: () => readJson(request, 16 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+      });
+    }
+    if (path === "/api/v1/workers" || path.startsWith("/api/v1/workers/")) {
+      return await ctx.workers.handle({
+        request, path, json,
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" && ctx.platform.enabled("agents") ? session : null;
+        },
+      });
+    }
     if (path.startsWith("/api/v1/agents/")) {
       return await ctx.agents({
         request, path, json, read: () => readJson(request, 64 * 1024),
@@ -305,6 +587,13 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         },
         collector: () => collectorFromBearer(ctx, request),
       });
+    }
+    if (path.startsWith("/api/v1/workspace/")) {
+      return await ctx.workspace.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),
+        allowed: (user) => ctx.platform.allowed("assistant", user), read: () => readJson(request, path === "/api/v1/workspace/imports" ? 2_000_000 : /^\/api\/v1\/workspace\/manual\/[^/]+\/image$/.test(path) ? 4_500_000 : 256_000) });
+    }
+    if (path === "/api/v1/briefing" || path.startsWith("/api/v1/briefing/")) {
+      return await ctx.briefing({ request, path, json, user: () => userFromRequest(ctx, request), read: () => readJson(request, 2048) });
     }
     if (path.startsWith("/api/v1/ozo/")) {
       return await ctx.ozo.handle({ request, path, url, json, user: () => userFromRequest(ctx, request),
@@ -589,12 +878,12 @@ async function revokeCollector(ctx: Ctx, request: Request): Promise<Response> {
   return json({ ok: true });
 }
 
-type Collector = { id: string; revoked_at: number | null; last_heartbeat_at: number | null };
+type Collector = { id: string; platform: string; revoked_at: number | null; last_heartbeat_at: number | null };
 
 function collectorFromBearer(ctx: Ctx, request: Request): Collector | undefined {
   const token = bearer(request);
   if (!token) return undefined;
-  return ctx.db.prepare("select id, revoked_at, last_heartbeat_at from collectors where token_hash = ?")
+  return ctx.db.prepare("select id, platform, revoked_at, last_heartbeat_at from collectors where token_hash = ?")
     .get(hashToken(token)) as Collector | undefined;
 }
 
@@ -633,8 +922,9 @@ function hardwareAllowed(ctx: Ctx, id: string) {
 
 async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promise<Response> {
   const initial = collectorFromBearer(ctx, request);
-  if (!initial) return json({ error: "unauthorized" }, 401);
-  if (initial.revoked_at != null) return json({ error: "revoked" }, 403);
+  const refused = () => { if (request.headers.get("authorization")) ctx.sysStore.noteRefusal("collector_credential_refused"); };
+  if (!initial) { refused(); return json({ error: "unauthorized" }, 401); }
+  if (initial.revoked_at != null) { refused(); return json({ error: "revoked" }, 403); }
   const body = heartbeatOnly ? null : await readJson(request);
   if (!ctx.platform.enabled("fleet")) return json({ error: "not_found" }, 404);
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
@@ -654,11 +944,16 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ctx.db.prepare(
         "insert into telemetry (collector_id, received_at, collected_at, payload) values (?, ?, ?, ?)",
       ).run(collector.id, now, parseCollectedAt(body, now), payload);
+      // Keep the latest 200 by arrival, and always the newest sample by collection time (the one the health watch
+      // reads), so a burst of late samples cannot push it out and make an older reading current again.
       ctx.db.prepare(
         `delete from telemetry where collector_id = ? and id in (
            select id from telemetry where collector_id = ? order by received_at desc, id desc limit -1 offset 200
+         ) and id not in (
+           select id from telemetry where collector_id = ? and collected_at <= received_at + 300000
+           order by collected_at desc, received_at desc limit 1
          )`,
-      ).run(collector.id, collector.id);
+      ).run(collector.id, collector.id, collector.id);
     }
     ctx.db.exec("commit");
   } catch (error) {
@@ -678,9 +973,34 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
       ? ingestHardware(ctx.db, ctx.config.dataDir, collector.id, body.hardware, measured, now, ctx.config.hardwareLimits)
       : { stored: false, error: "hardware_time" };
   }
+  // Sys's monitoring (Uptime Kuma) is optional too, with its own savepoint: a refused or failed report never
+  // reaches the rows above. Only an Ubuntu collector reports it, and never from a preview or a simulation.
+  let monitoring: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "monitoring")) {
+    monitoring = collector.platform === "ubuntu" && !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestMonitoring(ctx.db, collector.id, body.monitoring, now)
+      : { stored: false, error: "not_accepted" };
+  }
+  // Sys's Windows security reading likewise: its own savepoint, only from a Windows collector, never from a preview.
+  let windowsSecurity: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "windowsSecurity")) {
+    windowsSecurity = collector.platform === "windows" && !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestWindowsSecurity(ctx.db, collector.id, body.windowsSecurity, now)
+      : { stored: false, error: "not_accepted" };
+  }
+  // Sys's network inventory (tailnet devices, listening ports) likewise, from either platform, never from a preview.
+  let sysSources: { stored: boolean; error?: string } | undefined;
+  if (body && Object.hasOwn(body, "sysSources")) {
+    sysSources = !ctx.config.previewSession && !ctx.config.platformSimulation
+      ? ingestSysSources(ctx.db, collector.id, body.sysSources, now)
+      : { stored: false, error: "not_accepted" };
+  }
   return json({
     ok: true,
     stored: Boolean(normalized),
+    ...(monitoring && { monitoring }),
+    ...(sysSources && { sysSources }),
+    ...(windowsSecurity && { windowsSecurity }),
     ...(hardware && { hardware: hardware.duplicate ? { stored: false, duplicate: true } : hardware.error ? { stored: false, error: hardware.error } : { stored: true } }),
     ...(normalized && { errors: normalized.errors }),
   });
@@ -754,4 +1074,66 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
   if (!created.ok) return json({ error: created.error }, 400);
   writeAudit(ctx.db, user.email, "Viewer created", body.email.trim().toLowerCase());
   return json({ id: created.id, role: "viewer" });
+}
+
+/** The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs. */
+function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
+  const now = (ctx.config.now ?? Date.now)();
+  return {
+    at: now,
+    ozo: ctx.ozo.snapshot(),
+    workers: ctx.workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, resources: w.resources, executors: w.executors ?? [] })),
+    ...mergeOffice(ctx.agents.office(), ctx.workspace.office()),
+    monitoring: latestMonitoring(ctx.db, now),
+    windowsSecurity: latestWindowsSecurity(ctx.db, now),
+    // Stable, no free text: whether a genuine open Sys incident exists and how severe. The office keys on this.
+    sys: ctx.sysStore.office(),
+    // Counts for the tablet kiosk: numbers only.
+    kiosk: kioskCounts(ctx.db, now),
+  } as unknown as OfficeSnapshot & Record<string, unknown>;
+}
+
+/**
+ * The guard in front of every method on the device-credential management routes, reads included: a signed-in operator
+ * that is not a preview session, the request header, and proof the request comes from this origin. A foreign Origin is
+ * refused; with no Origin, the browser's Sec-Fetch-Site must say same-origin or none. A client that sends neither header
+ * is refused here, unlike the general operator write check (csrfOk), which accepts a missing Origin. That wider gap in
+ * csrfOk is left as it is; it is noted in docs/SECURITY.md.
+ */
+function deviceAdmin(ctx: Ctx, request: Request): SessionUser | Response {
+  const user = userFromRequest(ctx, request);
+  if (user?.role !== "operator") return json({ error: "not_found" }, 404);
+  if (user.preview) return json({ error: "preview" }, 403);
+  if (request.headers.get(REQUEST_HEADER) !== "1") return json({ error: "csrf" }, 403);
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    if (origin !== (ctx.config.publicOrigin ?? new URL(request.url).origin)) return json({ error: "csrf" }, 403);
+  } else {
+    const site = request.headers.get("sec-fetch-site");
+    if (site !== "same-origin" && site !== "none") return json({ error: "csrf" }, 403);
+  }
+  return user;
+}
+
+/** Operator only, behind deviceAdmin: list, create and revoke viewer devices. Not tied to a module, so a device can always be revoked. */
+async function viewerDevices(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+  const user = deviceAdmin(ctx, request);
+  if (isResponse(user)) return user;
+  if (path === "/api/v1/viewer-devices" && method === "GET") return json({ devices: ctx.viewerDevices.list() });
+  if (method !== "POST") return json({ error: "not_found" }, 404);
+  const body = (await readJson(request, 2048)) as { name?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (path === "/api/v1/viewer-devices") {
+    const created = ctx.viewerDevices.create(typeof body.name === "string" ? body.name : "", user.email);
+    if ("error" in created) return json({ error: created.error }, created.error === "capacity" ? 409 : 400);
+    return json(created, 201);
+  }
+  const revoke = /^\/api\/v1\/viewer-devices\/(vd-[0-9a-f]{16})\/revoke$/.exec(path);
+  if (revoke) return ctx.viewerDevices.revoke(revoke[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  return json({ error: "not_found" }, 404);
+}
+
+/** The office shows agent tasks and AI workspace activity together. Both are real records; neither is invented. */
+function mergeOffice<T extends { tasks: unknown[]; runs: unknown[]; reviews: unknown[] }>(agents: T, workspace: { tasks: object[]; runs: object[]; reviews: object[] }): T {
+  return { ...agents, tasks: [...agents.tasks, ...workspace.tasks], runs: [...agents.runs, ...workspace.runs], reviews: [...agents.reviews, ...workspace.reviews] };
 }

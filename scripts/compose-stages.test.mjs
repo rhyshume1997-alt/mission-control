@@ -90,6 +90,26 @@ test("reverting the environment file to origin-only turns every switch and allow
   assert.deepEqual([c.aiRuntimeLive, c.aiActionsLive, c.agentsLive, c.businessLive, c.networkLive, c.hardwareGrants.size], [false, false, false, false, false, 0]);
 });
 
+test("desktop worker and hand-over settings reach the container, off or empty unless the environment file sets them", hasCompose ? {} : opts, () => {
+  const off = containerEnv(render(envFile("w0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+`)));
+  assert.deepEqual([off.MC_AGENTS_WORKER_LIVE, off.MC_EXEC_DEVELOP, off.MC_EXEC_AGENT, off.MC_EXEC_REPOS], ["0", "0", "", ""]);
+  const on = containerEnv(render(envFile("w1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_AGENTS_LIVE=1
+MC_AGENTS_WORKER_LIVE=1
+MC_EXEC_AGENT=repo-reviewer
+MC_EXEC_REPOS=site:site
+`)));
+  const c = loadConfig({ ...on, NODE_ENV: "production" });
+  assert.deepEqual([c.agentsWorkerLive, c.execAgent, c.execRepos, c.execDevelop], [true, "repo-reviewer", [{ id: "site", project: "site" }], false]);
+});
+
+test("develop access is off unless MC_EXEC_DEVELOP=1, and never in simulation", () => {
+  assert.equal(loadConfig({ NODE_ENV: "production", MC_PUBLIC_ORIGIN: ORIGIN }).execDevelop, false);
+  assert.equal(loadConfig({ NODE_ENV: "production", MC_PUBLIC_ORIGIN: ORIGIN, MC_EXEC_DEVELOP: "1" }).execDevelop, true);
+  assert.equal(loadConfig({ NODE_ENV: "production", MC_PUBLIC_ORIGIN: ORIGIN, MC_EXEC_DEVELOP: "1", MC_PLATFORM_SIMULATION: "1" }).execDevelop, false);
+});
+
 test("the data volume is named, fixed by default and selectable only through MC_DATA_VOLUME", hasCompose ? {} : opts, () => {
   assert.equal(render(envFile("v0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\n`)).volumes["mission-data"].name, "mission-control_mission-data");
   assert.equal(render(envFile("v1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\nMC_DATA_VOLUME=mission-control_rollback\n`)).volumes["mission-data"].name, "mission-control_rollback");
@@ -105,6 +125,38 @@ test("the secrets overlay mounts the credential directory read-only and only whe
   assert.ok(mount && mount.read_only === true && mount.source === dir);
   const missing = spawnSync("docker", ["compose", "--env-file", envFile("s2.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\n`), "-f", "deploy/docker-compose.yml", "-f", "deploy/compose.secrets.yml", "config", "--quiet"], { cwd: repo, env: clean, encoding: "utf8" });
   assert.notEqual(missing.status, 0, "the overlay must refuse to run without MC_SECRETS_HOST_DIR");
+});
+
+test("the Ozo overlay mounts the certificate directory read-only, passes the transport settings and enables nothing by itself", hasCompose ? {} : opts, () => {
+  const base = containerEnv(render(envFile("o0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_OZO_INFERENCE=1
+`)));
+  assert.equal(base.MC_OZO_INFERENCE, "0", "without the overlay Ozo inference stays forced off");
+  const dir = join(tmp, "ozo-tls");
+  mkdirSync(dir, { recursive: true });
+  const off = render(envFile("o1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_OZO_TLS_HOST_DIR=${dir}
+`), ["-f", "deploy/compose.ozo.yml"]);
+  assert.equal(containerEnv(off).MC_OZO_INFERENCE, "0", "mounting certificates must not turn replies on");
+  const mount = off.services["mission-control"].volumes.find((v) => v.target === "/run/ozo-tls");
+  assert.ok(mount && mount.read_only === true && mount.source === dir);
+  const on = containerEnv(render(envFile("o2.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+MC_OZO_TLS_HOST_DIR=${dir}
+MC_OZO_INFERENCE=1
+MC_OZO_HOST=ozo.home.internal
+MC_OZO_IPV4=100.100.100.100
+MC_OZO_OLLAMA_VERSION=0.40.21
+`), ["-f", "deploy/compose.ozo.yml"]));
+  assert.equal(on.MC_OZO_INFERENCE, "1");
+  assert.equal(on.MC_OZO_HOST, "ozo.home.internal");
+  assert.equal(on.MC_OZO_OLLAMA_VERSION, "0.40.21");
+  assert.equal(on.MC_OZO_CLIENT_KEY_FILE, "/run/ozo-tls/client.key");
+  assert.equal(on.MC_OZO_PAUSED, "0");
+  const paused = containerEnv(render(envFile("o4.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\nMC_OZO_TLS_HOST_DIR=${dir}\nMC_OZO_INFERENCE=1\nMC_OZO_PAUSED=1\n`), ["-f", "deploy/compose.ozo.yml"]));
+  assert.equal(paused.MC_OZO_PAUSED, "1", "the pause switch must reach the container");
+  const missing = spawnSync("docker", ["compose", "--env-file", envFile("o3.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+`), "-f", "deploy/docker-compose.yml", "-f", "deploy/compose.ozo.yml", "config", "--quiet"], { cwd: repo, env: clean, encoding: "utf8" });
+  assert.notEqual(missing.status, 0, "the overlay must refuse to run without MC_OZO_TLS_HOST_DIR");
 });
 
 // ---- install-host.sh: validation only (MC_DRY_RUN=1 never starts anything) ----
@@ -139,6 +191,31 @@ test("install-host.sh refuses an unsafe credential directory", hasCompose ? {} :
   chmodSync(open, 0o755);
   assert.match(install({ MC_ENV_FILE: file, MC_SECRETS_HOST_DIR: open }).stderr, /mode 700 and owned by UID 1000/);
   assert.match(install({ MC_ENV_FILE: file, MC_SECRETS_HOST_DIR: "relative/dir" }).stderr, /absolute path/);
+});
+
+test("install-host.sh refuses an unsafe Ozo certificate directory", hasCompose ? {} : opts, () => {
+  const file = envFile("i4.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
+`);
+  const open = join(tmp, "ozo-open");
+  mkdirSync(open, { mode: 0o755 });
+  chmodSync(open, 0o755);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: open }).stderr, /mode 700 and owned by UID 1000/);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: "relative/dir" }).stderr, /absolute path/);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: join(tmp, "ozo-missing") }).stderr, /real directory/);
+  // The remaining checks need a directory owned by UID 1000, so they run only as that user (as on the Lenovo).
+  if (process.getuid?.() !== 1000) return;
+  const certs = join(tmp, "ozo-certs");
+  mkdirSync(certs, { mode: 0o700 });
+  chmodSync(certs, 0o700);
+  for (const f of ["ca.crt", "client.crt", "client.key"]) { writeFileSync(join(certs, f), "x"); chmodSync(join(certs, f), 0o600); }
+  assert.equal(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: certs }).status, 0);
+  chmodSync(join(certs, "client.key"), 0o644);
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: certs }).stderr, /client\.key must be mode 600/);
+  chmodSync(join(certs, "client.key"), 0o600);
+  writeFileSync(join(certs, "extra.pem"), "x");
+  assert.match(install({ MC_ENV_FILE: file, MC_OZO_TLS_HOST_DIR: certs }).stderr, /exactly ca\.crt, client\.crt and client\.key/);
+  const conflict = install({ MC_ENV_FILE: file, MC_OZO_HOST: "other.home.internal" });
+  assert.match(conflict.stderr, /MC_OZO_HOST is exported/);
 });
 
 // ---- package-release.mjs: version label and clean tree ----

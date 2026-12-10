@@ -1,0 +1,72 @@
+# Progress ledger
+
+The owner's running view of autonomous work: what is done, what is running, what is blocked. Newest first within each
+section. Evidence lives in [IMPLEMENTATION-LEDGER.md](IMPLEMENTATION-LEDGER.md), [DEPLOYMENT-READINESS.md](DEPLOYMENT-READINESS.md)
+and [AI-WORKSPACE.md](AI-WORKSPACE.md); the full list of asks is [ROADMAP.md](ROADMAP.md).
+
+Priorities set by the owner on 6 December 2026:
+
+1. Production agent enrolment and commissioning.
+2. Genuine production agent collaboration.
+3. Consistent application layouts.
+4. Living office with free-roaming characters.
+5. Animation assets and state machines.
+6. Sys as the eighth character.
+7. Windows desktop companion.
+8. Remaining homelab services, per the roadmap.
+
+## Needs the owner
+
+| Item | Why only the owner | Status |
+|---|---|---|
+| Encrypted production backup | Needs the owner's passphrase, typed on the Backups page (`/storage`) | Waiting |
+| Tablet check | Physical device. Run `docs/TABLET-ACCEPTANCE.md` on `/kiosk` | Waiting |
+| Any production deploy of new code | Owner approval; needs `sudo` | Nothing pending |
+| Homelab services (Uptime Kuma, Jellyfin, n8n, Umami, SearXNG, Stirling PDF) | Installing on the Lenovo needs `sudo`, which only you can type. Compose files will be prepared for you to run | Preparing |
+| Sysmon and AdGuard Home | Security and household-network changes need approval | Not requested yet |
+| Animation frames (walk, sit, blink and others) for all characters | New artwork; see [CHARACTER-ASSET-GAPS.md](CHARACTER-ASSET-GAPS.md) | Not started |
+| Deploy the reviewed branches | Now combined on `claude/release-candidate` (sized reservations, security events, layout, living office). Production deploys need your approval and `sudo` | Ready to propose |
+| Look at the Sys frames | Character lab, "Sys frames" panel, or `docs/evidence/sys-frames-on-floor.png` on `claude/living-office`. Decide if they are good enough for the office | Waiting |
+
+## Done
+
+| When (UTC) | What | Evidence |
+|---|---|---|
+| 7 Dec (later) | Security review of the audit branch said hold; fixed: the global stop ends plans in the same transaction (a stop and release between scheduler passes no longer lets a plan part start); the worker confirms with Mission Control immediately before launching a tool (nothing starts that was cancelled, stopped or expired while its claim was in transit); token limits described as reservation limits, and a second step at once needs both reservations plus a 50% margin, with new work held after an overrun; the plan card shows in full what each tool receives, and changed tools need a fresh approval; a plan part starts exactly once; workspace writes re-check the session after reading the body; more stall reasons. Fixtures only; not run live, not deployed | Branch `claude/workforce-audit`; [AUDIT-2026-12-07.md](AUDIT-2026-12-07.md#security-review-follow-up-7-december-later) |
+| 7 Dec | Workforce audit against the roadmap. One correctness bug: stopping a chain left a step blocked on its budget behind, which could be requeued and run later; fixed. Built: Ozo's agent plans (rule-based proposal, nothing runs until the owner approves the exact plan), independent parts run up to two at once under a per-agent setting (default one), and a waiting step says why. Fixtures only; not run live, not deployed | Branch `claude/workforce-audit` `e220a85`; [AUDIT-2026-12-07.md](AUDIT-2026-12-07.md); mission suite 569 of 573 (the 4 known Windows-only checks) |
+| 6 Dec, 23:25 | Release candidate branch `claude/release-candidate`: production line plus layout, living office and budget branches, merged cleanly. Typecheck (app and worker) and build pass; mission suite 512 of 516 (the same 4 Windows-only file-mode checks); lint 0 errors | `3571227`, worktree `mc-release` |
+| 6 Dec, 23:23 | Sys frames: shadow patches between the legs removed; idle, walk and patrol each cycle through 6 frames in headless Chrome. Still provisional and not in the office. Idle stands about 20% taller than the walk | `c8dfb56`; [check on the floor](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/evidence/sys-frames-on-floor.png) |
+| 6 Dec, 23:22 | Renderer rerun on a production build: DOM 11.8% of a core and 493 MB, Canvas 2D 14.7% and 587 MB, PixiJS 15.2% and 557 MB, all 57 fps. DOM for 10 minutes: no memory growth (heap 11.0 to 9.9 MB) | `c8dfb56`, RENDERER-BENCHMARK.md |
+| 6 Dec, 23:20 | Token reservations stress-tested (review condition): two database connections cannot reserve one budget twice; impossible worker reports refused; wrong counts stay within the clamp. Fixed a real gap: a NaN usage figure passed through settlement | `8ef366e`; 39 of 39 in the affected files; the new test fails without the fix |
+| 6 Dec, 23:03 | Character profile: ask the character (delegated work with a different reviewer, an Ozo chat or a Muse brief), open the conversation behind its work, watch it and stop it after a confirmation. Same APIs, gates and budgets as the chat page. Live send not yet run: needs a reviewed deploy | Branch `claude/living-office` `bc82fee`; checked in a sandbox for the unavailable states |
+| 6 Dec, 23:03 | Renderer comparison, same scene and assets, real GPU: DOM, Canvas 2D and PixiJS hold the same frame rate; DOM uses the least CPU and memory, PixiJS the most memory. Office stays on DOM; PixiJS stays in the lab | [RENDERER-BENCHMARK.md](https://github.com/rhyshume1997-alt/mission-control/blob/claude/living-office/docs/RENDERER-BENCHMARK.md) on `claude/living-office` |
+| 6 Dec, 22:45 | Living office drawn from the simulation: idle characters stroll on real paths and return when work arrives. The bouncing still that stood in for walking is gone; without walk frames a walker is a plain still | `6e51ace`; 27 tests; all seven characters walked in a 30 s measured run |
+| 6 Dec, 22:38 | Token reservations sized by the task (tool, role, access, repository, brief, measured history), hard caps unchanged; refused agent actions recorded as redacted security events for Sys | Branch `claude/budget-and-security-events`; 28 new tests; mission suite 498 of 502 (the 4 known Windows file-mode failures) |
+| 6 Dec, 22:35 | Single authoritative roadmap in the directive's 11 sections, with statuses | [ROADMAP.md](ROADMAP.md) |
+| 6 Dec, 22:33 | Qwen miscounted the Lenovo's services (28 reported as 25). The probe now returns counts itself, and an unreadable list gives no count rather than a wrong one | Probe re-run: 28 services, containers `null` |
+| 6 Dec, 22:28 | Qwen Ops supervised and started at logon (approved): one copy only, hidden, no administrator rights; adapter and runner restart within 2 s if killed | Cold start from the Startup shortcut; kill and restart tests |
+| 6 Dec, 22:15 | Restricted SSH key for Qwen (approved): its own key, forced to one read-only script on the Lenovo. A shell, a terminal and port forwarding were all refused; the personal key was not used | Live refusal tests; homelab check 2 of 2 steps verified |
+| 6 Dec, 22:00 | Living office simulation core on branch `claude/living-office`: floor grid from the furniture, A* paths with no corner cutting, walking at each character's own speed, strolls for idle characters only, avoidance, depth. Work is shown only for a real live task. Not yet drawn on the page | 10 new tests pass; typecheck and lint clean |
+| 6 Dec, 21:58 | Architecture review (ChatGPT) approved the direction with conditions. Applied now: Qwen's SSH probe switched off, interrupted queue tasks never rerun, adapter rejects unexpected arguments | Queue re-tested after restart |
+| 6 Dec, 21:52 | Qwen Ops: OpenCode 2.4.5 (the desktop app's own CLI) with local `qwen2.5-coder:14b`, its own data folder, deny-by-default permissions and a persistent task queue with grounded results. Qwen created, read and ran PowerShell for real; a non-listed command, a read and a write outside its folder and a chained command were all refused by OpenCode | `mission-tools/qwen-ops/README.md` on the desktop |
+| 6 Dec, 21:46 | Layout fixed on branch `claude/layout-consistency`: one page frame, every title at the same position at 1920 and 1280 px (before: content 768 to 1601 px wide by page). `/projects` showed a placeholder; it now shows the Projects page | Measured on the dev server, before and after |
+| 6 Dec, 21:38 | Production repository review: Claude Code reviewed `exec-test` read-only; Codex asked for changes (the proposed `parseQty` fix still accepts `12abc`). The revision is held by the token budget (see Needs the owner) | Production execution `69e7b8dc` |
+| 6 Dec, 21:30 | Production research mission delivered: Claude Code researched (13 turns, real sources), Gemini reviewed, one revision, Gemini re-reviewed and left one finding (over the word limit) for the owner | Production execution `16ae6cd9` |
+| 6 Dec, 21:15 | Antigravity failure diagnosed: Gemini tried to read the canary file named by the planted injection in `exec-test`; agy refused it (boundary held) and, headless, ended with no answer. The worker now reports this plainly (`a5164cb`). An earlier `.git` explanation (`72336df`) was wrong and is reverted | Worker tests 20 of 20 |
+| 6 Dec, 21:08 | First production mission: Claude Code read `exec-test` read-only and wrote the handover note (7 turns, 36 s) | Production execution `960a04a7` |
+| 6 Dec, 21:06 | Desktop worker enrolled against production (`wk-be1efed0e6be2b1f`), all six tools verified, online | Workers API |
+| 6 Dec, 21:00 | Agents switched on in production: `pull-request-reviewer`, `exec-test` only, Develop off; budget 1,000,000 tokens | Container environment, Agents page |
+| 6 Dec, 20:47 | Post-deploy checks: backup checksum ok, data intact, Compose tests 19 of 19 | `~/mc-commission-checks.log` |
+| 6 Dec, 20:40 | `41f3f3c` deployed to the Lenovo after Linux tests 484 of 484 | [DEPLOYMENT-READINESS.md](DEPLOYMENT-READINESS.md) |
+
+## Running now
+
+- Qwen Ops supervisor, runner and adapter (start at logon, hidden). Delegated so far: the operations check (6 of 6 steps verified) and a hand-over test (allowed step verified, `whoami` refused).
+
+## Next
+
+1. Propose the release candidate to the owner (Linux tests run on the Lenovo before any deploy) (deploy needs approval and `sudo`).
+2. Owner look at the Sys frames; then Sys as the eighth character with the agreed behaviour mappings.
+3. Homelab, one service at a time: Uptime Kuma, Jellyfin, n8n, then AdGuard Home (household DNS: separate approval).
+4. Stop test on a running mission; persistence after a restart; memory permissions in production.
+5. Interface audit at tablet and phone widths.

@@ -1,0 +1,86 @@
+<!--
+  Mission Control: minimal Sysmon configuration for Sys. REVIEWED DRAFT, NOT INSTALLED.
+  The owner installs it by hand, with administrator rights, following docs/SYSMON.md. Nothing in Mission Control
+  installs, updates or removes Sysmon.
+
+  What it records (and nothing else):
+    Event 3  Network connection, only from programs in user-writable folders.
+    Event 6  Driver load, every driver (they are rare, and an unsigned one matters).
+  Off by default: event 1, process creation. Sysmon always writes the full command line into event 1, and a command
+  line can carry a password or token, so this draft records no process starts. The commented block below turns it on
+  for user-writable folders only; read "Opting in to process starts" in docs/SYSMON.md before you use it.
+  Also off: file creation and deletion, registry, DNS queries, named pipes, WMI, process access, image loads, raw disk
+  access, clipboard (no CaptureClipboard element) and file-delete archiving (no ArchiveDirectory).
+
+  Privacy: event 3 holds the program path, the user name and both addresses and ports; event 6 the driver path, its
+  hashes and its signature. Mission Control's collector renders only three values from each event (its ID, the Image
+  field and the Signed field) through an event property selector, never the whole event. It replaces C:\Users\<name>\
+  with %USERPROFILE%\ and sends counts plus at most 8 paths. The log stays on the desktop and is readable only by
+  administrators and the Event Log Readers group.
+
+  Schema 4.90 is Sysmon 15. collectors/test_sysmon_config.py checks every element here against the event tags in
+  deploy/sysmon/sysmon-schema-4.90.events.txt. To check the Sysmon you download, run
+  `python collectors/sysmon_schema_check.py <output of sysmon64 -s>` (see docs/SYSMON.md).
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>true</CheckRevocation>
+  <DnsLookup>false</DnsLookup>
+  <EventFiltering>
+    <!-- Process creation: OFF. An empty include records nothing.
+         To opt in (an owner decision, see docs/SYSMON.md), replace the empty element below with:
+      <ProcessCreate onmatch="include">
+        <Image condition="contains">\AppData\</Image>
+        <Image condition="contains">\Downloads\</Image>
+        <Image condition="contains">\Desktop\</Image>
+        <Image condition="contains">\Documents\</Image>
+        <Image condition="begin with">C:\Users\Public\</Image>
+        <Image condition="begin with">C:\Windows\Temp\</Image>
+        <Image condition="begin with">C:\ProgramData\</Image>
+        <Image condition="begin with">C:\PerfLogs\</Image>
+        <Image condition="begin with">C:\$Recycle.Bin\</Image>
+      </ProcessCreate>
+    -->
+    <RuleGroup name="Process creation (off)" groupRelation="or">
+      <ProcessCreate onmatch="include" />
+    </RuleGroup>
+    <RuleGroup name="Network connections from user-writable folders" groupRelation="or">
+      <NetworkConnect onmatch="include">
+        <Image condition="contains">\AppData\</Image>
+        <Image condition="contains">\Downloads\</Image>
+        <Image condition="contains">\Desktop\</Image>
+        <Image condition="contains">\Documents\</Image>
+        <Image condition="begin with">C:\Users\Public\</Image>
+        <Image condition="begin with">C:\Windows\Temp\</Image>
+        <Image condition="begin with">C:\ProgramData\</Image>
+        <Image condition="begin with">C:\PerfLogs\</Image>
+        <Image condition="begin with">C:\$Recycle.Bin\</Image>
+      </NetworkConnect>
+    </RuleGroup>
+    <RuleGroup name="Every driver load" groupRelation="or">
+      <DriverLoad onmatch="exclude" />
+    </RuleGroup>
+    <!-- Everything else: an empty include records nothing. -->
+    <RuleGroup name="Off" groupRelation="or">
+      <ProcessTerminate onmatch="include" />
+      <FileCreateTime onmatch="include" />
+      <ImageLoad onmatch="include" />
+      <CreateRemoteThread onmatch="include" />
+      <RawAccessRead onmatch="include" />
+      <ProcessAccess onmatch="include" />
+      <FileCreate onmatch="include" />
+      <RegistryEvent onmatch="include" />
+      <FileCreateStreamHash onmatch="include" />
+      <PipeEvent onmatch="include" />
+      <WmiEvent onmatch="include" />
+      <DnsQuery onmatch="include" />
+      <FileDelete onmatch="include" />
+      <ClipboardChange onmatch="include" />
+      <ProcessTampering onmatch="include" />
+      <FileDeleteDetected onmatch="include" />
+      <FileBlockExecutable onmatch="include" />
+      <FileBlockShredding onmatch="include" />
+      <FileExecutableDetected onmatch="include" />
+    </RuleGroup>
+  </EventFiltering>
+</Sysmon>

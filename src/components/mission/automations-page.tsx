@@ -1,23 +1,18 @@
-import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Link } from "@tanstack/react-router";
 import { PageIntro, Panel, SourceMark, TruthBanner } from "@/components/mission/bits";
-import { PHASE1_INTEGRATION_LIVE, commandAllowed, demoAutomations } from "@/lib/mission/model";
+import { demoAutomations } from "@/lib/mission/model";
 import { useMission } from "@/lib/mission/store";
 
 export function AutomationsPage() {
   const mode = useMission((state) => state.dataMode);
-  const adminUnlocked = useMission((state) => state.adminUnlocked);
-  const pushAudit = useMission((state) => state.pushAudit);
-  const [confirmed, setConfirmed] = useState(false);
-  const [result, setResult] = useState("Run is disabled until an n8n connection exists and you authorise it.");
   const rows = demoAutomations(0);
 
   return (
     <div>
       <PageIntro
         kicker="Automation"
-        title="n8n stays read-only, and unread"
-        lede="Workflows, failures, and schedules will come from n8n later. Running or approving a workflow is a command, so it is off."
+        title="n8n is read, never run"
+        lede="Mission Control never starts or changes an n8n workflow, and this page shows no live workflow data. Once you connect n8n, read only, for a business workspace, its summary appears on the Businesses page."
       />
       <TruthBanner mode={mode} />
       <div className="grid gap-3 lg:grid-cols-2">
@@ -49,39 +44,15 @@ export function AutomationsPage() {
             <p className="text-sm text-muted">No execution history has been ingested.</p>
           </Panel>
         )}
-        <Panel title="Controls" className="lg:col-span-2" extra={<SourceMark origin="none" freshness="none" />}>
+        <Panel title="Running a workflow" className="lg:col-span-2">
           <p className="text-sm text-muted">
-            Future runs need three gates: the admin preference, a live integration, and an explicit confirm.
-            This build hard-codes the integration as offline, so the button cannot succeed.
+            Mission Control does not start n8n workflows. It can read an n8n instance, read only, as one of the
+            business integrations: connect it for a workspace on the{" "}
+            <Link to="/businesses" className="underline">
+              Businesses
+            </Link>{" "}
+            page. Repeatable AI work runs as missions and agent jobs, which you start and approve.
           </p>
-          <label className="mt-3 flex items-center gap-3 text-sm">
-            <input
-              type="checkbox"
-              className="size-4"
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />
-            I am only rehearsing the confirm step
-          </label>
-          <Button
-            className="mt-3"
-            variant="secondary"
-            onClick={() => {
-              const allowed = commandAllowed({
-                adminUnlocked,
-                integrationLive: PHASE1_INTEGRATION_LIVE,
-                explicitlyConfirmed: confirmed,
-              });
-              const message = allowed
-                ? "Unexpectedly allowed."
-                : "Refused. No workflow was contacted.";
-              setResult(message);
-              pushAudit("Automation run refused", message);
-            }}
-          >
-            Run sample workflow
-          </Button>
-          <p className="mt-3 text-sm">{result}</p>
         </Panel>
       </div>
     </div>

@@ -433,9 +433,9 @@ describe("v0.2 platform HTTP and storage", () => {
       drop table hardware_epochs; drop table hardware_events; drop table hardware_meta;
       drop table business_snapshots; drop table business_live; drop table commissioning_records; drop table resilience_gates; drop table resilience_rotations; drop table resilience_incident_events; drop table resilience_incidents; drop table resilience_backups;
       drop table business_audit; drop table business_integrations; drop table business_workspaces;
-      drop table commissioning_events; drop table commissioning_signoffs; drop table agent_actions; drop table agent_handovers; drop table agent_roles; drop table agent_providers; drop table agent_runs; drop table agent_events; drop table agent_approvals; drop table agent_reservations; drop table agent_task_deps; drop table agent_tasks; drop table agent_budgets; drop table agents; drop table agent_control; drop table agent_gates;
+      drop table commissioning_events; drop table commissioning_signoffs; drop table worker_checkpoints; drop table worker_logs; drop table worker_leases; drop table worker_enrolments; drop table workers; drop table ws_fts; drop table ws_artefacts; drop table ws_sources; drop table ws_tool_calls; drop table ws_events; drop table ws_steps; drop table ws_missions; drop table ws_settings; drop table ws_usage; drop table ws_memories; drop table ws_messages; drop table ws_chats; drop table ws_projects; drop table agent_reviews; drop table agent_schedule_slots; drop table agent_memories; drop table agent_messages; drop table agent_profile_versions; drop table agent_profiles; drop table agent_groups; drop table agent_actions; drop table agent_handovers; drop table agent_roles; drop table agent_providers; drop table agent_runs; drop table agent_events; drop table agent_approvals; drop table agent_reservations; drop table agent_task_deps; drop table agent_tasks; drop table agent_budgets; drop table agents; drop table agent_control; drop table agent_gates;
       drop table ai_runtimes; drop table ai_gates; drop table ai_snapshots; drop table ai_events; drop table ai_perf;
-      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql','0008_agents.sql','0009_business.sql','0010_resilience.sql','0011_commissioning.sql','0012_business_live.sql','0013_workflows.sql','0014_commissioning_sequence.sql');
+      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql','0008_agents.sql','0009_business.sql','0010_resilience.sql','0011_commissioning.sql','0012_business_live.sql','0013_workflows.sql','0014_commissioning_sequence.sql','0015_workforce.sql','0016_workers.sql','0017_reviews.sql','0018_workspace.sql');
       delete from schema_migrations where name in ('0002_platform.sql','0003_ozo.sql');`);
     fixture.close();
     restoreData(host.db, old, dir);
@@ -447,7 +447,7 @@ describe("v0.2 platform HTTP and storage", () => {
     assert.equal((await request("state")).status, 401);
     const oldDb = new DatabaseSync(old);
     try {
-      assert.deepEqual(applyMigrations(oldDb), ["0002_platform.sql", "0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql", "0008_agents.sql", "0009_business.sql", "0010_resilience.sql", "0011_commissioning.sql", "0012_business_live.sql", "0013_workflows.sql", "0014_commissioning_sequence.sql"]);
+      assert.deepEqual(applyMigrations(oldDb), ["0002_platform.sql", "0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql", "0008_agents.sql", "0009_business.sql", "0010_resilience.sql", "0011_commissioning.sql", "0012_business_live.sql", "0013_workflows.sql", "0014_commissioning_sequence.sql", "0015_workforce.sql", "0016_workers.sql", "0017_reviews.sql", "0018_workspace.sql"]);
       assert.deepEqual(applyMigrations(oldDb), []);
       assert.equal(oldDb.prepare("select count(*) as total from users").get()?.total, 1);
       oldDb.prepare("insert into schema_migrations values ('future', 0)").run();

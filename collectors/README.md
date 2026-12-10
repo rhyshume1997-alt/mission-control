@@ -18,6 +18,37 @@ The suite uses temporary sensor fixtures and a loopback receiver. Windows
 PowerShell and NVIDIA output, Linux procfs and thermal readings, and Docker
 CLI results are simulated.
 
+## Optional Uptime Kuma reading for Sys (Ubuntu, off by default)
+
+Off unless `collector.json` has an `uptimeKuma` section: `statusPage` (the slug, required), `staleAfterSec` (120 to
+3600, default 600) and `expect` (monitor names that should be on the page, optional). `kuma.py` reads only
+`http://127.0.0.1:3001`, a fixed address, with a 3-second timeout and a 256 KiB limit per answer, uses only Kuma's public
+status page JSON, and counts the monitors itself. The report is capped at 8 KiB (monitors are dropped from the end and
+the report says so) so the telemetry request stays under the host's limit. Whatever goes wrong, the usual telemetry is
+still posted. Details: [deploy/homelab/uptime-kuma/README.md](../deploy/homelab/uptime-kuma/README.md).
+
+## Optional Windows security reading for Sys (Windows, off by default)
+
+Off unless `collector.json` has a `windowsSecurity` section (`intervalSec`, 60 to 3600, default 300). `windows_security.py`
+runs one fixed, read-only PowerShell script without administrator rights: Defender status, the products registered with
+Windows Security Center (names only), Windows Firewall profiles from the active store, and 24-hour counts of a fixed set
+of event IDs. Schema 2 adds Defender's detection history from `Get-MpThreatDetection` (counts and the latest time only)
+and, if Sysmon is installed, counts from its Operational log (only the `Image` and `Signed` fields are read; see
+[docs/SYSMON.md](../docs/SYSMON.md)). What cannot be read is reported as such, never as secure; the six Security log
+event IDs need admin and are reported as `needs_admin`. The report is capped at 6 KiB and is attached only while the whole telemetry request
+stays under 30,000 bytes. `python windows_collector.py --security-dry-run` prints one reading without posting it.
+Details and the probe of what is readable: [docs/SYS-WINDOWS-SOURCES.md](../docs/SYS-WINDOWS-SOURCES.md).
+
+## Optional network inventory for Sys (either platform, off by default)
+
+Off unless `collector.json` has a `sysSources` section: `intervalSec` (60 to 3600, default 300), `tailnet` and
+`listeningPorts` (both default false). `sys_sources.py` reads `tailscale status --json` for each device's ID, name, DNS
+label, OS, online flag, "this device" flag and creation time (never addresses, keys or user names), and on Linux reads
+`/proc/net/tcp`, `tcp6`, `udp` and `udp6` for listening sockets as protocol, port and scope (loopback, any, tailnet,
+private or public; never addresses or process names). It never raises; anything unreadable is reported as unavailable.
+The report is capped at 8 KiB. Sys compares it with the lists the owner approves on the Security page. Details:
+[docs/SYS-COVERAGE.md](../docs/SYS-COVERAGE.md).
+
 ## Optional hardware collection (v0.5, uncommissioned)
 
 Hardware collection is off unless the host policy allows it **and** the local environment sets

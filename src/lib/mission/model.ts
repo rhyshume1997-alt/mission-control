@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Phase 1 never has a live infrastructure integration. */
+/** The browser-side command check never sees a live infrastructure integration: Wake on LAN has no sender. */
 export const PHASE1_INTEGRATION_LIVE = false as const;
 
 export const VRAM_TOTAL_GB = 16;

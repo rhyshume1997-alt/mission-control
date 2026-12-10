@@ -156,7 +156,7 @@ export function DevicesPage() {
             ) : null}
             {device.id === "lenovo" ? (
               <p className="mt-3 text-xs text-muted">
-                Ubuntu is planned, not installed. CPU, temperature, and disk usage stay unavailable on purpose.
+                CPU, temperature and disk usage for this machine appear on the overview once its Ubuntu collector posts a reading.
               </p>
             ) : null}
             <div className="mt-3 flex flex-wrap gap-2">

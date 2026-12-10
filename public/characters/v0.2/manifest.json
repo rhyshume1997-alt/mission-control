@@ -1,0 +1,1484 @@
+{
+  "schemaVersion": 1,
+  "packVersion": "0.2.0-provisional",
+  "frameSize": [
+    256,
+    256
+  ],
+  "groundAnchor": [
+    128,
+    244
+  ],
+  "coordinateSystem": {
+    "SE": "screen right and down",
+    "NE": "screen right and up",
+    "SW": "screen left and down",
+    "NW": "screen left and up"
+  },
+  "characters": {
+    "ozo": {
+      "displayName": "Ozo",
+      "status": "Provisional directional motion pack",
+      "still": "characters/ozo/approved-still.png",
+      "reference": "characters/ozo/approved-reference.png",
+      "atlas": "characters/ozo/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/ozo/clips/idle_front/00.png",
+            "characters/ozo/clips/idle_front/01.png",
+            "characters/ozo/clips/idle_front/02.png",
+            "characters/ozo/clips/idle_front/03.png",
+            "characters/ozo/clips/idle_front/04.png",
+            "characters/ozo/clips/idle_front/05.png",
+            "characters/ozo/clips/idle_front/06.png",
+            "characters/ozo/clips/idle_front/07.png",
+            "characters/ozo/clips/idle_front/08.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08"
+          ],
+          "strip": "characters/ozo/clips/idle_front/strip.png",
+          "preview": "characters/ozo/clips/idle_front/preview.gif",
+          "durationMs": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200
+          ],
+          "loop": true,
+          "quality": "generated-frame-loop",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_SE": {
+          "frames": [
+            "characters/ozo/clips/walk_SE/00.png",
+            "characters/ozo/clips/walk_SE/01.png",
+            "characters/ozo/clips/walk_SE/02.png",
+            "characters/ozo/clips/walk_SE/03.png",
+            "characters/ozo/clips/walk_SE/04.png",
+            "characters/ozo/clips/walk_SE/05.png",
+            "characters/ozo/clips/walk_SE/06.png",
+            "characters/ozo/clips/walk_SE/07.png"
+          ],
+          "frameIds": [
+            "walk_SE/00",
+            "walk_SE/01",
+            "walk_SE/02",
+            "walk_SE/03",
+            "walk_SE/04",
+            "walk_SE/05",
+            "walk_SE/06",
+            "walk_SE/07"
+          ],
+          "strip": "characters/ozo/clips/walk_SE/strip.png",
+          "preview": "characters/ozo/clips/walk_SE/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_SE": {
+          "frames": [
+            "characters/ozo/clips/stand_SE/00.png"
+          ],
+          "frameIds": [
+            "stand_SE/00"
+          ],
+          "strip": "characters/ozo/clips/stand_SE/strip.png",
+          "preview": "characters/ozo/clips/stand_SE/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_SW": {
+          "frames": [
+            "characters/ozo/clips/walk_SW/00.png",
+            "characters/ozo/clips/walk_SW/01.png",
+            "characters/ozo/clips/walk_SW/02.png",
+            "characters/ozo/clips/walk_SW/03.png",
+            "characters/ozo/clips/walk_SW/04.png",
+            "characters/ozo/clips/walk_SW/05.png",
+            "characters/ozo/clips/walk_SW/06.png",
+            "characters/ozo/clips/walk_SW/07.png"
+          ],
+          "frameIds": [
+            "walk_SW/00",
+            "walk_SW/01",
+            "walk_SW/02",
+            "walk_SW/03",
+            "walk_SW/04",
+            "walk_SW/05",
+            "walk_SW/06",
+            "walk_SW/07"
+          ],
+          "strip": "characters/ozo/clips/walk_SW/strip.png",
+          "preview": "characters/ozo/clips/walk_SW/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_SW": {
+          "frames": [
+            "characters/ozo/clips/stand_SW/00.png"
+          ],
+          "frameIds": [
+            "stand_SW/00"
+          ],
+          "strip": "characters/ozo/clips/stand_SW/strip.png",
+          "preview": "characters/ozo/clips/stand_SW/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_NE": {
+          "frames": [
+            "characters/ozo/clips/walk_NE/00.png",
+            "characters/ozo/clips/walk_NE/01.png",
+            "characters/ozo/clips/walk_NE/02.png",
+            "characters/ozo/clips/walk_NE/03.png",
+            "characters/ozo/clips/walk_NE/04.png",
+            "characters/ozo/clips/walk_NE/05.png",
+            "characters/ozo/clips/walk_NE/06.png",
+            "characters/ozo/clips/walk_NE/07.png"
+          ],
+          "frameIds": [
+            "walk_NE/00",
+            "walk_NE/01",
+            "walk_NE/02",
+            "walk_NE/03",
+            "walk_NE/04",
+            "walk_NE/05",
+            "walk_NE/06",
+            "walk_NE/07"
+          ],
+          "strip": "characters/ozo/clips/walk_NE/strip.png",
+          "preview": "characters/ozo/clips/walk_NE/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_NE": {
+          "frames": [
+            "characters/ozo/clips/stand_NE/00.png"
+          ],
+          "frameIds": [
+            "stand_NE/00"
+          ],
+          "strip": "characters/ozo/clips/stand_NE/strip.png",
+          "preview": "characters/ozo/clips/stand_NE/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_NW": {
+          "frames": [
+            "characters/ozo/clips/walk_NW/00.png",
+            "characters/ozo/clips/walk_NW/01.png",
+            "characters/ozo/clips/walk_NW/02.png",
+            "characters/ozo/clips/walk_NW/03.png",
+            "characters/ozo/clips/walk_NW/04.png",
+            "characters/ozo/clips/walk_NW/05.png",
+            "characters/ozo/clips/walk_NW/06.png",
+            "characters/ozo/clips/walk_NW/07.png"
+          ],
+          "frameIds": [
+            "walk_NW/00",
+            "walk_NW/01",
+            "walk_NW/02",
+            "walk_NW/03",
+            "walk_NW/04",
+            "walk_NW/05",
+            "walk_NW/06",
+            "walk_NW/07"
+          ],
+          "strip": "characters/ozo/clips/walk_NW/strip.png",
+          "preview": "characters/ozo/clips/walk_NW/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_NW": {
+          "frames": [
+            "characters/ozo/clips/stand_NW/00.png"
+          ],
+          "frameIds": [
+            "stand_NW/00"
+          ],
+          "strip": "characters/ozo/clips/stand_NW/strip.png",
+          "preview": "characters/ozo/clips/stand_NW/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "sit_NE": {
+          "frames": [
+            "characters/ozo/clips/sit_NE/00.png",
+            "characters/ozo/clips/sit_NE/01.png",
+            "characters/ozo/clips/sit_NE/02.png",
+            "characters/ozo/clips/sit_NE/03.png"
+          ],
+          "frameIds": [
+            "sit_NE/00",
+            "sit_NE/01",
+            "sit_NE/02",
+            "sit_NE/03"
+          ],
+          "strip": "characters/ozo/clips/sit_NE/strip.png",
+          "preview": "characters/ozo/clips/sit_NE/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "seated_NE": {
+          "frames": [
+            "characters/ozo/clips/seated_NE/00.png"
+          ],
+          "frameIds": [
+            "seated_NE/00"
+          ],
+          "strip": "characters/ozo/clips/seated_NE/strip.png",
+          "preview": "characters/ozo/clips/seated_NE/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "standup_NE": {
+          "frames": [
+            "characters/ozo/clips/standup_NE/00.png",
+            "characters/ozo/clips/standup_NE/01.png",
+            "characters/ozo/clips/standup_NE/02.png",
+            "characters/ozo/clips/standup_NE/03.png"
+          ],
+          "frameIds": [
+            "standup_NE/00",
+            "standup_NE/01",
+            "standup_NE/02",
+            "standup_NE/03"
+          ],
+          "strip": "characters/ozo/clips/standup_NE/strip.png",
+          "preview": "characters/ozo/clips/standup_NE/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "reversed-sit-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "type_NE": {
+          "frames": [
+            "characters/ozo/clips/type_NE/00.png",
+            "characters/ozo/clips/type_NE/01.png",
+            "characters/ozo/clips/type_NE/02.png",
+            "characters/ozo/clips/type_NE/03.png"
+          ],
+          "frameIds": [
+            "type_NE/00",
+            "type_NE/01",
+            "type_NE/02",
+            "type_NE/03"
+          ],
+          "strip": "characters/ozo/clips/type_NE/strip.png",
+          "preview": "characters/ozo/clips/type_NE/preview.gif",
+          "durationMs": [
+            140,
+            140,
+            140,
+            140
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "sit_NW": {
+          "frames": [
+            "characters/ozo/clips/sit_NW/00.png",
+            "characters/ozo/clips/sit_NW/01.png",
+            "characters/ozo/clips/sit_NW/02.png",
+            "characters/ozo/clips/sit_NW/03.png"
+          ],
+          "frameIds": [
+            "sit_NW/00",
+            "sit_NW/01",
+            "sit_NW/02",
+            "sit_NW/03"
+          ],
+          "strip": "characters/ozo/clips/sit_NW/strip.png",
+          "preview": "characters/ozo/clips/sit_NW/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "seated_NW": {
+          "frames": [
+            "characters/ozo/clips/seated_NW/00.png"
+          ],
+          "frameIds": [
+            "seated_NW/00"
+          ],
+          "strip": "characters/ozo/clips/seated_NW/strip.png",
+          "preview": "characters/ozo/clips/seated_NW/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "standup_NW": {
+          "frames": [
+            "characters/ozo/clips/standup_NW/00.png",
+            "characters/ozo/clips/standup_NW/01.png",
+            "characters/ozo/clips/standup_NW/02.png",
+            "characters/ozo/clips/standup_NW/03.png"
+          ],
+          "frameIds": [
+            "standup_NW/00",
+            "standup_NW/01",
+            "standup_NW/02",
+            "standup_NW/03"
+          ],
+          "strip": "characters/ozo/clips/standup_NW/strip.png",
+          "preview": "characters/ozo/clips/standup_NW/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "reversed-sit-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "type_NW": {
+          "frames": [
+            "characters/ozo/clips/type_NW/00.png",
+            "characters/ozo/clips/type_NW/01.png",
+            "characters/ozo/clips/type_NW/02.png",
+            "characters/ozo/clips/type_NW/03.png"
+          ],
+          "frameIds": [
+            "type_NW/00",
+            "type_NW/01",
+            "type_NW/02",
+            "type_NW/03"
+          ],
+          "strip": "characters/ozo/clips/type_NW/strip.png",
+          "preview": "characters/ozo/clips/type_NW/preview.gif",
+          "durationMs": [
+            140,
+            140,
+            140,
+            140
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {
+        "type": "characters/ozo/poses/type.png",
+        "build": "characters/ozo/poses/build.png",
+        "think": "characters/ozo/poses/think.png",
+        "review": "characters/ozo/poses/review.png",
+        "confused": "characters/ozo/poses/confused.png",
+        "celebrate": "characters/ozo/poses/celebrate.png",
+        "frustrated": "characters/ozo/poses/frustrated.png",
+        "mistake": "characters/ozo/poses/mistake.png",
+        "sleep": "characters/ozo/poses/sleep.png"
+      },
+      "missing": [
+        "bespoke blink",
+        "thinking and reaction cycles",
+        "front-facing seated work"
+      ]
+    },
+    "claude": {
+      "displayName": "Claude",
+      "status": "Provisional directional motion pack",
+      "still": "characters/claude/approved-still.png",
+      "reference": "characters/claude/approved-reference.png",
+      "atlas": "characters/claude/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/claude/clips/idle_front/00.png",
+            "characters/claude/clips/idle_front/01.png",
+            "characters/claude/clips/idle_front/02.png",
+            "characters/claude/clips/idle_front/03.png",
+            "characters/claude/clips/idle_front/04.png",
+            "characters/claude/clips/idle_front/05.png",
+            "characters/claude/clips/idle_front/06.png",
+            "characters/claude/clips/idle_front/07.png",
+            "characters/claude/clips/idle_front/08.png",
+            "characters/claude/clips/idle_front/09.png",
+            "characters/claude/clips/idle_front/10.png",
+            "characters/claude/clips/idle_front/11.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08",
+            "idle_front/09",
+            "idle_front/10",
+            "idle_front/11"
+          ],
+          "strip": "characters/claude/clips/idle_front/strip.png",
+          "preview": "characters/claude/clips/idle_front/preview.gif",
+          "durationMs": [
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150
+          ],
+          "loop": true,
+          "quality": "procedural-breathing",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_SE": {
+          "frames": [
+            "characters/claude/clips/walk_SE/00.png",
+            "characters/claude/clips/walk_SE/01.png",
+            "characters/claude/clips/walk_SE/02.png",
+            "characters/claude/clips/walk_SE/03.png",
+            "characters/claude/clips/walk_SE/04.png",
+            "characters/claude/clips/walk_SE/05.png",
+            "characters/claude/clips/walk_SE/06.png",
+            "characters/claude/clips/walk_SE/07.png"
+          ],
+          "frameIds": [
+            "walk_SE/00",
+            "walk_SE/01",
+            "walk_SE/02",
+            "walk_SE/03",
+            "walk_SE/04",
+            "walk_SE/05",
+            "walk_SE/06",
+            "walk_SE/07"
+          ],
+          "strip": "characters/claude/clips/walk_SE/strip.png",
+          "preview": "characters/claude/clips/walk_SE/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_SE": {
+          "frames": [
+            "characters/claude/clips/stand_SE/00.png"
+          ],
+          "frameIds": [
+            "stand_SE/00"
+          ],
+          "strip": "characters/claude/clips/stand_SE/strip.png",
+          "preview": "characters/claude/clips/stand_SE/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_SW": {
+          "frames": [
+            "characters/claude/clips/walk_SW/00.png",
+            "characters/claude/clips/walk_SW/01.png",
+            "characters/claude/clips/walk_SW/02.png",
+            "characters/claude/clips/walk_SW/03.png",
+            "characters/claude/clips/walk_SW/04.png",
+            "characters/claude/clips/walk_SW/05.png",
+            "characters/claude/clips/walk_SW/06.png",
+            "characters/claude/clips/walk_SW/07.png"
+          ],
+          "frameIds": [
+            "walk_SW/00",
+            "walk_SW/01",
+            "walk_SW/02",
+            "walk_SW/03",
+            "walk_SW/04",
+            "walk_SW/05",
+            "walk_SW/06",
+            "walk_SW/07"
+          ],
+          "strip": "characters/claude/clips/walk_SW/strip.png",
+          "preview": "characters/claude/clips/walk_SW/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_SW": {
+          "frames": [
+            "characters/claude/clips/stand_SW/00.png"
+          ],
+          "frameIds": [
+            "stand_SW/00"
+          ],
+          "strip": "characters/claude/clips/stand_SW/strip.png",
+          "preview": "characters/claude/clips/stand_SW/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_NE": {
+          "frames": [
+            "characters/claude/clips/walk_NE/00.png",
+            "characters/claude/clips/walk_NE/01.png",
+            "characters/claude/clips/walk_NE/02.png",
+            "characters/claude/clips/walk_NE/03.png",
+            "characters/claude/clips/walk_NE/04.png",
+            "characters/claude/clips/walk_NE/05.png",
+            "characters/claude/clips/walk_NE/06.png",
+            "characters/claude/clips/walk_NE/07.png"
+          ],
+          "frameIds": [
+            "walk_NE/00",
+            "walk_NE/01",
+            "walk_NE/02",
+            "walk_NE/03",
+            "walk_NE/04",
+            "walk_NE/05",
+            "walk_NE/06",
+            "walk_NE/07"
+          ],
+          "strip": "characters/claude/clips/walk_NE/strip.png",
+          "preview": "characters/claude/clips/walk_NE/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_NE": {
+          "frames": [
+            "characters/claude/clips/stand_NE/00.png"
+          ],
+          "frameIds": [
+            "stand_NE/00"
+          ],
+          "strip": "characters/claude/clips/stand_NE/strip.png",
+          "preview": "characters/claude/clips/stand_NE/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "walk_NW": {
+          "frames": [
+            "characters/claude/clips/walk_NW/00.png",
+            "characters/claude/clips/walk_NW/01.png",
+            "characters/claude/clips/walk_NW/02.png",
+            "characters/claude/clips/walk_NW/03.png",
+            "characters/claude/clips/walk_NW/04.png",
+            "characters/claude/clips/walk_NW/05.png",
+            "characters/claude/clips/walk_NW/06.png",
+            "characters/claude/clips/walk_NW/07.png"
+          ],
+          "frameIds": [
+            "walk_NW/00",
+            "walk_NW/01",
+            "walk_NW/02",
+            "walk_NW/03",
+            "walk_NW/04",
+            "walk_NW/05",
+            "walk_NW/06",
+            "walk_NW/07"
+          ],
+          "strip": "characters/claude/clips/walk_NW/strip.png",
+          "preview": "characters/claude/clips/walk_NW/preview.gif",
+          "durationMs": [
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110,
+            110
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "stand_NW": {
+          "frames": [
+            "characters/claude/clips/stand_NW/00.png"
+          ],
+          "frameIds": [
+            "stand_NW/00"
+          ],
+          "strip": "characters/claude/clips/stand_NW/strip.png",
+          "preview": "characters/claude/clips/stand_NW/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "sit_NE": {
+          "frames": [
+            "characters/claude/clips/sit_NE/00.png",
+            "characters/claude/clips/sit_NE/01.png",
+            "characters/claude/clips/sit_NE/02.png",
+            "characters/claude/clips/sit_NE/03.png"
+          ],
+          "frameIds": [
+            "sit_NE/00",
+            "sit_NE/01",
+            "sit_NE/02",
+            "sit_NE/03"
+          ],
+          "strip": "characters/claude/clips/sit_NE/strip.png",
+          "preview": "characters/claude/clips/sit_NE/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "seated_NE": {
+          "frames": [
+            "characters/claude/clips/seated_NE/00.png"
+          ],
+          "frameIds": [
+            "seated_NE/00"
+          ],
+          "strip": "characters/claude/clips/seated_NE/strip.png",
+          "preview": "characters/claude/clips/seated_NE/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "standup_NE": {
+          "frames": [
+            "characters/claude/clips/standup_NE/00.png",
+            "characters/claude/clips/standup_NE/01.png",
+            "characters/claude/clips/standup_NE/02.png",
+            "characters/claude/clips/standup_NE/03.png"
+          ],
+          "frameIds": [
+            "standup_NE/00",
+            "standup_NE/01",
+            "standup_NE/02",
+            "standup_NE/03"
+          ],
+          "strip": "characters/claude/clips/standup_NE/strip.png",
+          "preview": "characters/claude/clips/standup_NE/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "reversed-sit-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "type_NE": {
+          "frames": [
+            "characters/claude/clips/type_NE/00.png",
+            "characters/claude/clips/type_NE/01.png",
+            "characters/claude/clips/type_NE/02.png",
+            "characters/claude/clips/type_NE/03.png"
+          ],
+          "frameIds": [
+            "type_NE/00",
+            "type_NE/01",
+            "type_NE/02",
+            "type_NE/03"
+          ],
+          "strip": "characters/claude/clips/type_NE/strip.png",
+          "preview": "characters/claude/clips/type_NE/preview.gif",
+          "durationMs": [
+            140,
+            140,
+            140,
+            140
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "sit_NW": {
+          "frames": [
+            "characters/claude/clips/sit_NW/00.png",
+            "characters/claude/clips/sit_NW/01.png",
+            "characters/claude/clips/sit_NW/02.png",
+            "characters/claude/clips/sit_NW/03.png"
+          ],
+          "frameIds": [
+            "sit_NW/00",
+            "sit_NW/01",
+            "sit_NW/02",
+            "sit_NW/03"
+          ],
+          "strip": "characters/claude/clips/sit_NW/strip.png",
+          "preview": "characters/claude/clips/sit_NW/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "seated_NW": {
+          "frames": [
+            "characters/claude/clips/seated_NW/00.png"
+          ],
+          "frameIds": [
+            "seated_NW/00"
+          ],
+          "strip": "characters/claude/clips/seated_NW/strip.png",
+          "preview": "characters/claude/clips/seated_NW/preview.gif",
+          "durationMs": [
+            1000
+          ],
+          "loop": false,
+          "quality": "generated-still-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "standup_NW": {
+          "frames": [
+            "characters/claude/clips/standup_NW/00.png",
+            "characters/claude/clips/standup_NW/01.png",
+            "characters/claude/clips/standup_NW/02.png",
+            "characters/claude/clips/standup_NW/03.png"
+          ],
+          "frameIds": [
+            "standup_NW/00",
+            "standup_NW/01",
+            "standup_NW/02",
+            "standup_NW/03"
+          ],
+          "strip": "characters/claude/clips/standup_NW/strip.png",
+          "preview": "characters/claude/clips/standup_NW/preview.gif",
+          "durationMs": [
+            125,
+            125,
+            125,
+            125
+          ],
+          "loop": false,
+          "quality": "reversed-sit-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        },
+        "type_NW": {
+          "frames": [
+            "characters/claude/clips/type_NW/00.png",
+            "characters/claude/clips/type_NW/01.png",
+            "characters/claude/clips/type_NW/02.png",
+            "characters/claude/clips/type_NW/03.png"
+          ],
+          "frameIds": [
+            "type_NW/00",
+            "type_NW/01",
+            "type_NW/02",
+            "type_NW/03"
+          ],
+          "strip": "characters/claude/clips/type_NW/strip.png",
+          "preview": "characters/claude/clips/type_NW/preview.gif",
+          "durationMs": [
+            140,
+            140,
+            140,
+            140
+          ],
+          "loop": true,
+          "quality": "generated-art-provisional",
+          "source": "directional-source.png",
+          "mirrored": true,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {},
+      "missing": [
+        "bespoke blink",
+        "thinking and reaction cycles",
+        "front-facing seated work"
+      ]
+    },
+    "chatgpt": {
+      "displayName": "ChatGPT",
+      "status": "Legacy approved still and idle only",
+      "still": "characters/chatgpt/approved-still.png",
+      "reference": "characters/chatgpt/approved-reference.png",
+      "atlas": "characters/chatgpt/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/chatgpt/clips/idle_front/00.png",
+            "characters/chatgpt/clips/idle_front/01.png",
+            "characters/chatgpt/clips/idle_front/02.png",
+            "characters/chatgpt/clips/idle_front/03.png",
+            "characters/chatgpt/clips/idle_front/04.png",
+            "characters/chatgpt/clips/idle_front/05.png",
+            "characters/chatgpt/clips/idle_front/06.png",
+            "characters/chatgpt/clips/idle_front/07.png",
+            "characters/chatgpt/clips/idle_front/08.png",
+            "characters/chatgpt/clips/idle_front/09.png",
+            "characters/chatgpt/clips/idle_front/10.png",
+            "characters/chatgpt/clips/idle_front/11.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08",
+            "idle_front/09",
+            "idle_front/10",
+            "idle_front/11"
+          ],
+          "strip": "characters/chatgpt/clips/idle_front/strip.png",
+          "preview": "characters/chatgpt/clips/idle_front/preview.gif",
+          "durationMs": [
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150
+          ],
+          "loop": true,
+          "quality": "procedural-breathing",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {},
+      "missing": [
+        "directional walking",
+        "sitting and standing",
+        "typing and working",
+        "bespoke blink",
+        "thinking and reaction cycles",
+        "bespoke articulated idle"
+      ]
+    },
+    "gemini": {
+      "displayName": "Gemini",
+      "status": "Legacy approved still and idle only",
+      "still": "characters/gemini/approved-still.png",
+      "reference": "characters/gemini/approved-reference.png",
+      "atlas": "characters/gemini/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/gemini/clips/idle_front/00.png",
+            "characters/gemini/clips/idle_front/01.png",
+            "characters/gemini/clips/idle_front/02.png",
+            "characters/gemini/clips/idle_front/03.png",
+            "characters/gemini/clips/idle_front/04.png",
+            "characters/gemini/clips/idle_front/05.png",
+            "characters/gemini/clips/idle_front/06.png",
+            "characters/gemini/clips/idle_front/07.png",
+            "characters/gemini/clips/idle_front/08.png",
+            "characters/gemini/clips/idle_front/09.png",
+            "characters/gemini/clips/idle_front/10.png",
+            "characters/gemini/clips/idle_front/11.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08",
+            "idle_front/09",
+            "idle_front/10",
+            "idle_front/11"
+          ],
+          "strip": "characters/gemini/clips/idle_front/strip.png",
+          "preview": "characters/gemini/clips/idle_front/preview.gif",
+          "durationMs": [
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150
+          ],
+          "loop": true,
+          "quality": "procedural-breathing",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {},
+      "missing": [
+        "directional walking",
+        "sitting and standing",
+        "typing and working",
+        "bespoke blink",
+        "thinking and reaction cycles",
+        "bespoke articulated idle"
+      ]
+    },
+    "grok": {
+      "displayName": "Grok",
+      "status": "Legacy approved still and idle only",
+      "still": "characters/grok/approved-still.png",
+      "reference": "characters/grok/approved-reference.png",
+      "atlas": "characters/grok/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/grok/clips/idle_front/00.png",
+            "characters/grok/clips/idle_front/01.png",
+            "characters/grok/clips/idle_front/02.png",
+            "characters/grok/clips/idle_front/03.png",
+            "characters/grok/clips/idle_front/04.png",
+            "characters/grok/clips/idle_front/05.png",
+            "characters/grok/clips/idle_front/06.png",
+            "characters/grok/clips/idle_front/07.png",
+            "characters/grok/clips/idle_front/08.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08"
+          ],
+          "strip": "characters/grok/clips/idle_front/strip.png",
+          "preview": "characters/grok/clips/idle_front/preview.gif",
+          "durationMs": [
+            180,
+            180,
+            180,
+            180,
+            180,
+            180,
+            180,
+            180,
+            180
+          ],
+          "loop": true,
+          "quality": "generated-frame-loop",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {},
+      "missing": [
+        "directional walking",
+        "sitting and standing",
+        "typing and working",
+        "bespoke blink",
+        "thinking and reaction cycles"
+      ]
+    },
+    "qwen": {
+      "displayName": "Qwen",
+      "status": "Legacy approved still and idle only",
+      "still": "characters/qwen/approved-still.png",
+      "reference": "characters/qwen/approved-reference.png",
+      "atlas": "characters/qwen/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/qwen/clips/idle_front/00.png",
+            "characters/qwen/clips/idle_front/01.png",
+            "characters/qwen/clips/idle_front/02.png",
+            "characters/qwen/clips/idle_front/03.png",
+            "characters/qwen/clips/idle_front/04.png",
+            "characters/qwen/clips/idle_front/05.png",
+            "characters/qwen/clips/idle_front/06.png",
+            "characters/qwen/clips/idle_front/07.png",
+            "characters/qwen/clips/idle_front/08.png",
+            "characters/qwen/clips/idle_front/09.png",
+            "characters/qwen/clips/idle_front/10.png",
+            "characters/qwen/clips/idle_front/11.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08",
+            "idle_front/09",
+            "idle_front/10",
+            "idle_front/11"
+          ],
+          "strip": "characters/qwen/clips/idle_front/strip.png",
+          "preview": "characters/qwen/clips/idle_front/preview.gif",
+          "durationMs": [
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150
+          ],
+          "loop": true,
+          "quality": "procedural-breathing",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {},
+      "missing": [
+        "directional walking",
+        "sitting and standing",
+        "typing and working",
+        "bespoke blink",
+        "thinking and reaction cycles",
+        "bespoke articulated idle"
+      ]
+    },
+    "meta": {
+      "displayName": "Muse",
+      "status": "Legacy approved still and idle only",
+      "still": "characters/meta/approved-still.png",
+      "reference": "characters/meta/approved-reference.png",
+      "atlas": "characters/meta/atlas.json",
+      "clips": {
+        "idle_front": {
+          "frames": [
+            "characters/meta/clips/idle_front/00.png",
+            "characters/meta/clips/idle_front/01.png",
+            "characters/meta/clips/idle_front/02.png",
+            "characters/meta/clips/idle_front/03.png",
+            "characters/meta/clips/idle_front/04.png",
+            "characters/meta/clips/idle_front/05.png",
+            "characters/meta/clips/idle_front/06.png",
+            "characters/meta/clips/idle_front/07.png",
+            "characters/meta/clips/idle_front/08.png",
+            "characters/meta/clips/idle_front/09.png",
+            "characters/meta/clips/idle_front/10.png",
+            "characters/meta/clips/idle_front/11.png"
+          ],
+          "frameIds": [
+            "idle_front/00",
+            "idle_front/01",
+            "idle_front/02",
+            "idle_front/03",
+            "idle_front/04",
+            "idle_front/05",
+            "idle_front/06",
+            "idle_front/07",
+            "idle_front/08",
+            "idle_front/09",
+            "idle_front/10",
+            "idle_front/11"
+          ],
+          "strip": "characters/meta/clips/idle_front/strip.png",
+          "preview": "characters/meta/clips/idle_front/preview.gif",
+          "durationMs": [
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150,
+            150
+          ],
+          "loop": true,
+          "quality": "procedural-breathing",
+          "source": "legacy approved pack v0.1",
+          "mirrored": false,
+          "anchor": [
+            128,
+            244
+          ]
+        }
+      },
+      "poses": {},
+      "missing": [
+        "directional walking",
+        "sitting and standing",
+        "typing and working",
+        "bespoke blink",
+        "thinking and reaction cycles",
+        "bespoke articulated idle"
+      ]
+    },
+    "sys": {
+      "displayName": "Sys",
+      "status": "Existing provisional runtime assets in Mission Control repository; not copied into this ZIP",
+      "existingRepositoryAssets": {
+        "commit": "c4df38e",
+        "still": "public/characters/v0.1/sys/sys-still.png",
+        "walk": "public/characters/v0.1/sys/sys-walk.png",
+        "patrol": "public/characters/v0.1/sys/sys-patrol.png",
+        "documentation": "public/characters/v0.1/sys/README.md"
+      },
+      "missing": [
+        "consistent bespoke idle",
+        "directional walks",
+        "sit",
+        "stand",
+        "type",
+        "reaction cycles"
+      ],
+      "clips": {}
+    }
+  },
+  "notes": [
+    "This is an art handover, not a deployed release.",
+    "New directional frames are generated artwork and require visual and in-game acceptance.",
+    "Mirrored clips are labelled. They reverse asymmetric costume details.",
+    "Missing motion clips deliberately fall back to a directional still or approved still, not a fake walk cycle.",
+    "No character animation is evidence that an agent is executing."
+  ]
+}

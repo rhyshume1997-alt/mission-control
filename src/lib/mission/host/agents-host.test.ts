@@ -210,10 +210,12 @@ it("restart recovery fails interrupted work with a note and budget accounting", 
     f.host.close();
     const again = await fixture({ dataDir: dir });
     try {
+      // The host recovers on start; running recovery again finds nothing (it is idempotent).
       const { createAgentsStore } = await import("./agents-store.ts");
       const store = createAgentsStore(again.host.db, () => T0 + 10);
-      assert.deepEqual(store.recover(), [t.id]);
+      assert.deepEqual(store.recover(), []);
       assert.equal(store.task(t.id)?.state, "queued", "retry allowed, scheduled after backoff");
+      assert.ok(store.events(t.id).some((e) => e.detail.includes("Interrupted by a host restart")));
       assert.equal(store.budgets()[0]?.spent, 600);
       assert.equal(store.budgets()[0]?.reserved, 0);
     } finally { again.host.close(); }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { inferenceLimits, personalities, systemPrompt } from "../ozo/policy.ts";
+import { inferenceLimits, ozoAbilities, personalities, systemPrompt } from "../ozo/policy.ts";
 import { createMissionHost, type MissionHost } from "./router.ts";
 import { applyMigrations, restoreData, writeBackupFile } from "./db.ts";
 import {
@@ -16,6 +16,7 @@ import {
   type OzoProvider,
 } from "./ozo-provider.ts";
 import type { OzoOptions } from "./ozo-router.ts";
+import { createInferenceLease } from "./inference-lease.ts";
 import { hashPassword } from "./crypto.ts";
 
 const fixtureModel = { name: "fixture:local", digest: "a".repeat(64) };
@@ -630,17 +631,92 @@ describe("Ozo private host", () => {
       drop table hardware_epochs; drop table hardware_events; drop table hardware_meta;
       drop table business_snapshots; drop table business_live; drop table commissioning_records; drop table resilience_gates; drop table resilience_rotations; drop table resilience_incident_events; drop table resilience_incidents; drop table resilience_backups;
       drop table business_audit; drop table business_integrations; drop table business_workspaces;
-      drop table commissioning_events; drop table commissioning_signoffs; drop table agent_actions; drop table agent_handovers; drop table agent_roles; drop table agent_providers; drop table agent_runs; drop table agent_events; drop table agent_approvals; drop table agent_reservations; drop table agent_task_deps; drop table agent_tasks; drop table agent_budgets; drop table agents; drop table agent_control; drop table agent_gates;
+      drop table commissioning_events; drop table commissioning_signoffs; drop table worker_checkpoints; drop table worker_logs; drop table worker_leases; drop table worker_enrolments; drop table workers; drop table ws_fts; drop table ws_artefacts; drop table ws_sources; drop table ws_tool_calls; drop table ws_events; drop table ws_steps; drop table ws_missions; drop table ws_settings; drop table ws_usage; drop table ws_memories; drop table ws_messages; drop table ws_chats; drop table ws_projects; drop table agent_reviews; drop table agent_schedule_slots; drop table agent_memories; drop table agent_messages; drop table agent_profile_versions; drop table agent_profiles; drop table agent_groups; drop table agent_actions; drop table agent_handovers; drop table agent_roles; drop table agent_providers; drop table agent_runs; drop table agent_events; drop table agent_approvals; drop table agent_reservations; drop table agent_task_deps; drop table agent_tasks; drop table agent_budgets; drop table agents; drop table agent_control; drop table agent_gates;
       drop table ai_runtimes; drop table ai_gates; drop table ai_snapshots; drop table ai_events; drop table ai_perf;
-      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql','0008_agents.sql','0009_business.sql','0010_resilience.sql','0011_commissioning.sql','0012_business_live.sql','0013_workflows.sql','0014_commissioning_sequence.sql');
+      delete from schema_migrations where name in ('0004_network.sql','0005_hardware.sql','0006_hardware_epochs.sql','0007_local_ai.sql','0008_agents.sql','0009_business.sql','0010_resilience.sql','0011_commissioning.sql','0012_business_live.sql','0013_workflows.sql','0014_commissioning_sequence.sql','0015_workforce.sql','0016_workers.sql','0017_reviews.sql','0018_workspace.sql');
       delete from schema_migrations where name = '0003_ozo.sql';`);
-      assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql", "0008_agents.sql", "0009_business.sql", "0010_resilience.sql", "0011_commissioning.sql", "0012_business_live.sql", "0013_workflows.sql", "0014_commissioning_sequence.sql"]);
+      assert.deepEqual(applyMigrations(db), ["0003_ozo.sql", "0004_network.sql", "0005_hardware.sql", "0006_hardware_epochs.sql", "0007_local_ai.sql", "0008_agents.sql", "0009_business.sql", "0010_resilience.sql", "0011_commissioning.sql", "0012_business_live.sql", "0013_workflows.sql", "0014_commissioning_sequence.sql", "0015_workforce.sql", "0016_workers.sql", "0017_reviews.sql", "0018_workspace.sql"]);
       assert.deepEqual(applyMigrations(db), []);
       assert.equal(db.prepare("select count(*) as n from users").get()?.n, 1);
       assert.equal(db.prepare("pragma integrity_check").get()?.integrity_check, "ok");
     } finally {
       db.close();
     }
+  });
+
+  it("holds the shared inference lease while generating, then unloads the warm model under resource pressure", async () => {
+    const lease = createInferenceLease();
+    const unloaded: string[] = [];
+    let pressure: string | null = null;
+    let leaseDuringChat: string[] = [];
+    await provision({
+      inference: lease,
+      pressure: () => pressure,
+      pressureCheckMs: 20,
+      provider: {
+        models: async () => [fixtureModel],
+        chat: async (_model, _messages, hooks) => {
+          hooks.started();
+          leaseDuringChat = lease.holders().map((h) => h.kind);
+          assert.equal(lease.tryAcquireAgent("agent-task"), false);
+          hooks.delta("Fixture answer");
+          hooks.terminated();
+        },
+        unload: async (model) => {
+          unloaded.push(model);
+        },
+      },
+    });
+    const id = await createChat();
+    const response = await call(resource(id, "/generate"), "POST", input());
+    assert.match(await response.text(), /"type":"completed"/);
+    assert.deepEqual(leaseDuringChat, ["ozo"]);
+    assert.equal(lease.busy(), false);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(unloaded, [], "no pressure, so the model stays warm");
+    pressure = "only 3.1 GB of RAM free on the desktop";
+    await new Promise((r) => setTimeout(r, 120));
+    assert.deepEqual(unloaded, [fixtureModel.name]);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(unloaded, [fixtureModel.name], "unloaded once, not repeatedly");
+    const audit = host.db.prepare("select action, detail from audit_log where action like 'Ozo model unloaded%'").all();
+    assert.equal(audit.length, 1);
+  });
+
+  it("attaches the host's own agent activity digest as untrusted data, only when the owner asks", async () => {
+    const seen: string[] = [];
+    await provision({
+      provider: {
+        models: async () => [fixtureModel],
+        chat: async (_model, messages, hooks) => {
+          hooks.started();
+          seen.push(String(messages[messages.length - 1]?.content ?? ""));
+          hooks.delta("Fixture summary");
+          hooks.terminated();
+        },
+      },
+    });
+    const id = await createChat();
+    let response = await call(resource(id, "/generate"), "POST", input("plain question"));
+    assert.match(await response.text(), /"type":"completed"/);
+    assert.equal(seen[0], "plain question", "no activity unless the owner asks");
+    response = await call(resource(id, "/generate"), "POST", { ...input("summarise the agents"), agentActivity: true });
+    assert.match(await response.text(), /"type":"completed"/);
+    const turn = JSON.parse(seen[1]!) as { request: string; untrusted_agent_activity: string };
+    assert.equal(turn.request, "summarise the agents");
+    assert.match(turn.untrusted_agent_activity, /^Agents: \d+\. Runs in the last 24 h: \d+/);
+    assert.equal(seen.length, 2);
+  });
+
+  it("refuses an agent activity request when the host has no activity to give", async () => {
+    await provision({
+      agentActivity: () => null,
+      provider: { models: async () => [fixtureModel], chat: async () => assert.fail("must not generate") },
+    });
+    const id = await createChat();
+    const response = await call(resource(id, "/generate"), "POST", { ...input("summarise"), agentActivity: true });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "ozo_agent_activity_unavailable" });
   });
 });
 
@@ -653,6 +729,17 @@ it("separates personality and detail, with identical critical-incident policy ac
   ]);
   const classic = systemPrompt("classic", "standard", false);
   assert.match(classic, /British humour/);
+  // Every persona, critical or not, carries the same honest list of abilities, so a joke never becomes a claim.
+  for (const preset of Object.keys(personalities) as (keyof typeof personalities)[]) {
+    for (const critical of [false, true]) {
+      const prompt = systemPrompt(preset, "standard", critical);
+      assert.ok(prompt.includes(ozoAbilities), `${preset} critical=${critical}`);
+      assert.match(prompt, /cannot do: run commands, change settings/);
+      assert.match(prompt, /manage schedules, send messages/);
+      assert.match(prompt, /Never invent abilities/);
+      assert.doesNotMatch(prompt, /exceptionally capable/);
+    }
+  }
   assert.notEqual(classic, systemPrompt("chaos", "standard", false));
   assert.notEqual(classic, systemPrompt("classic", "brief", false));
   for (const preset of Object.keys(personalities) as (keyof typeof personalities)[]) {

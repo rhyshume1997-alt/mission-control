@@ -1,8 +1,5 @@
 .ozo-mark {
-  color: #2c5274;
-}
-[data-theme="dark"] .ozo-mark {
-  color: #8fb4d4;
+  color: var(--mc-accent);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -56,13 +53,13 @@
     stroke-dashoffset: 0;
   }
 }
-[data-theme="dark"] .ozo-mark {
-  --ozo-approved: #7dba9e;
+.ozo-mark {
+  --ozo-approved: var(--mc-ok);
 }
 @keyframes ozo-approved {
   20%,
   80% {
-    color: var(--ozo-approved, #3d785f);
+    color: var(--ozo-approved);
   }
 }
 

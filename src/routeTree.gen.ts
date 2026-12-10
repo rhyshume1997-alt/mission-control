@@ -18,15 +18,30 @@ import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as AutomationsRouteImport } from './routes/automations'
 import { Route as BusinessesRouteImport } from './routes/businesses'
 import { Route as CommissioningRouteImport } from './routes/commissioning'
+import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
+import { Route as KioskRouteImport } from './routes/kiosk'
+import { Route as LabRouteImport } from './routes/lab'
+import { Route as MemoryRouteImport } from './routes/memory'
 import { Route as NetworkRouteImport } from './routes/network'
 import { Route as NotificationsRouteImport } from './routes/notifications'
+import { Route as OfficeRouteImport } from './routes/office'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as ProjectsRouteImport } from './routes/projects'
+import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
+import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as TabletRouteImport } from './routes/tablet'
+import { Route as ArtefactsIndexRouteImport } from './routes/artefacts.index'
+import { Route as ArtefactsArtefactIdRouteImport } from './routes/artefacts.$artefactId'
+import { Route as CChatIdRouteImport } from './routes/c.$chatId'
+import { Route as ExecutionsIndexRouteImport } from './routes/executions.index'
+import { Route as ExecutionsExecutionIdRouteImport } from './routes/executions.$executionId'
+import { Route as MissionsIndexRouteImport } from './routes/missions.index'
+import { Route as MissionsMissionIdRouteImport } from './routes/missions.$missionId'
 import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
 
 const IndexRoute = IndexRouteImport.update({
@@ -74,6 +89,11 @@ const CommissioningRoute = CommissioningRouteImport.update({
   path: '/commissioning',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectionsRoute = ConnectionsRouteImport.update({
+  id: '/connections',
+  path: '/connections',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DevicesRoute = DevicesRouteImport.update({
   id: '/devices',
   path: '/devices',
@@ -89,6 +109,21 @@ const IntegrationsRoute = IntegrationsRouteImport.update({
   path: '/integrations',
   getParentRoute: () => rootRouteImport,
 } as any)
+const KioskRoute = KioskRouteImport.update({
+  id: '/kiosk',
+  path: '/kiosk',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LabRoute = LabRouteImport.update({
+  id: '/lab',
+  path: '/lab',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MemoryRoute = MemoryRouteImport.update({
+  id: '/memory',
+  path: '/memory',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NetworkRoute = NetworkRouteImport.update({
   id: '/network',
   path: '/network',
@@ -99,9 +134,24 @@ const NotificationsRoute = NotificationsRouteImport.update({
   path: '/notifications',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OfficeRoute = OfficeRouteImport.update({
+  id: '/office',
+  path: '/office',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OnboardingRoute = OnboardingRouteImport.update({
   id: '/onboarding',
   path: '/onboarding',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ProjectsRoute = ProjectsRouteImport.update({
+  id: '/projects',
+  path: '/projects',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SecurityRoute = SecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsRoute = SettingsRouteImport.update({
@@ -114,9 +164,49 @@ const StorageRoute = StorageRouteImport.update({
   path: '/storage',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SystemsRoute = SystemsRouteImport.update({
+  id: '/systems',
+  path: '/systems',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TabletRoute = TabletRouteImport.update({
   id: '/tablet',
   path: '/tablet',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtefactsIndexRoute = ArtefactsIndexRouteImport.update({
+  id: '/artefacts/',
+  path: '/artefacts/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArtefactsArtefactIdRoute = ArtefactsArtefactIdRouteImport.update({
+  id: '/artefacts/$artefactId',
+  path: '/artefacts/$artefactId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CChatIdRoute = CChatIdRouteImport.update({
+  id: '/c/$chatId',
+  path: '/c/$chatId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExecutionsIndexRoute = ExecutionsIndexRouteImport.update({
+  id: '/executions/',
+  path: '/executions/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ExecutionsExecutionIdRoute = ExecutionsExecutionIdRouteImport.update({
+  id: '/executions/$executionId',
+  path: '/executions/$executionId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MissionsIndexRoute = MissionsIndexRouteImport.update({
+  id: '/missions/',
+  path: '/missions/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MissionsMissionIdRoute = MissionsMissionIdRouteImport.update({
+  id: '/missions/$missionId',
+  path: '/missions/$missionId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
@@ -135,15 +225,30 @@ export interface FileRoutesByFullPath {
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/commissioning': typeof CommissioningRoute
+  '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
+  '/lab': typeof LabRoute
+  '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
+  '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
+  '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
+  '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
+  '/c/$chatId': typeof CChatIdRoute
+  '/executions/$executionId': typeof ExecutionsExecutionIdRoute
+  '/missions/$missionId': typeof MissionsMissionIdRoute
+  '/artefacts/': typeof ArtefactsIndexRoute
+  '/executions/': typeof ExecutionsIndexRoute
+  '/missions/': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRoutesByTo {
@@ -156,15 +261,30 @@ export interface FileRoutesByTo {
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/commissioning': typeof CommissioningRoute
+  '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
+  '/lab': typeof LabRoute
+  '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
+  '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
+  '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
+  '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
+  '/c/$chatId': typeof CChatIdRoute
+  '/executions/$executionId': typeof ExecutionsExecutionIdRoute
+  '/missions/$missionId': typeof MissionsMissionIdRoute
+  '/artefacts': typeof ArtefactsIndexRoute
+  '/executions': typeof ExecutionsIndexRoute
+  '/missions': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRoutesById {
@@ -178,15 +298,30 @@ export interface FileRoutesById {
   '/automations': typeof AutomationsRoute
   '/businesses': typeof BusinessesRoute
   '/commissioning': typeof CommissioningRoute
+  '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
   '/integrations': typeof IntegrationsRoute
+  '/kiosk': typeof KioskRoute
+  '/lab': typeof LabRoute
+  '/memory': typeof MemoryRoute
   '/network': typeof NetworkRoute
   '/notifications': typeof NotificationsRoute
+  '/office': typeof OfficeRoute
   '/onboarding': typeof OnboardingRoute
+  '/projects': typeof ProjectsRoute
+  '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/storage': typeof StorageRoute
+  '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
+  '/c/$chatId': typeof CChatIdRoute
+  '/executions/$executionId': typeof ExecutionsExecutionIdRoute
+  '/missions/$missionId': typeof MissionsMissionIdRoute
+  '/artefacts/': typeof ArtefactsIndexRoute
+  '/executions/': typeof ExecutionsIndexRoute
+  '/missions/': typeof MissionsIndexRoute
   '/api/v1/$': typeof ApiV1SplatRoute
 }
 export interface FileRouteTypes {
@@ -201,15 +336,30 @@ export interface FileRouteTypes {
     | '/automations'
     | '/businesses'
     | '/commissioning'
+    | '/connections'
     | '/devices'
     | '/docs'
     | '/integrations'
+    | '/kiosk'
+    | '/lab'
+    | '/memory'
     | '/network'
     | '/notifications'
+    | '/office'
     | '/onboarding'
+    | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
+    | '/systems'
     | '/tablet'
+    | '/artefacts/$artefactId'
+    | '/c/$chatId'
+    | '/executions/$executionId'
+    | '/missions/$missionId'
+    | '/artefacts/'
+    | '/executions/'
+    | '/missions/'
     | '/api/v1/$'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -222,15 +372,30 @@ export interface FileRouteTypes {
     | '/automations'
     | '/businesses'
     | '/commissioning'
+    | '/connections'
     | '/devices'
     | '/docs'
     | '/integrations'
+    | '/kiosk'
+    | '/lab'
+    | '/memory'
     | '/network'
     | '/notifications'
+    | '/office'
     | '/onboarding'
+    | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
+    | '/systems'
     | '/tablet'
+    | '/artefacts/$artefactId'
+    | '/c/$chatId'
+    | '/executions/$executionId'
+    | '/missions/$missionId'
+    | '/artefacts'
+    | '/executions'
+    | '/missions'
     | '/api/v1/$'
   id:
     | '__root__'
@@ -243,15 +408,30 @@ export interface FileRouteTypes {
     | '/automations'
     | '/businesses'
     | '/commissioning'
+    | '/connections'
     | '/devices'
     | '/docs'
     | '/integrations'
+    | '/kiosk'
+    | '/lab'
+    | '/memory'
     | '/network'
     | '/notifications'
+    | '/office'
     | '/onboarding'
+    | '/projects'
+    | '/security'
     | '/settings'
     | '/storage'
+    | '/systems'
     | '/tablet'
+    | '/artefacts/$artefactId'
+    | '/c/$chatId'
+    | '/executions/$executionId'
+    | '/missions/$missionId'
+    | '/artefacts/'
+    | '/executions/'
+    | '/missions/'
     | '/api/v1/$'
   fileRoutesById: FileRoutesById
 }
@@ -265,15 +445,30 @@ export interface RootRouteChildren {
   AutomationsRoute: typeof AutomationsRoute
   BusinessesRoute: typeof BusinessesRoute
   CommissioningRoute: typeof CommissioningRoute
+  ConnectionsRoute: typeof ConnectionsRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
   IntegrationsRoute: typeof IntegrationsRoute
+  KioskRoute: typeof KioskRoute
+  LabRoute: typeof LabRoute
+  MemoryRoute: typeof MemoryRoute
   NetworkRoute: typeof NetworkRoute
   NotificationsRoute: typeof NotificationsRoute
+  OfficeRoute: typeof OfficeRoute
   OnboardingRoute: typeof OnboardingRoute
+  ProjectsRoute: typeof ProjectsRoute
+  SecurityRoute: typeof SecurityRoute
   SettingsRoute: typeof SettingsRoute
   StorageRoute: typeof StorageRoute
+  SystemsRoute: typeof SystemsRoute
   TabletRoute: typeof TabletRoute
+  ArtefactsArtefactIdRoute: typeof ArtefactsArtefactIdRoute
+  CChatIdRoute: typeof CChatIdRoute
+  ExecutionsExecutionIdRoute: typeof ExecutionsExecutionIdRoute
+  MissionsMissionIdRoute: typeof MissionsMissionIdRoute
+  ArtefactsIndexRoute: typeof ArtefactsIndexRoute
+  ExecutionsIndexRoute: typeof ExecutionsIndexRoute
+  MissionsIndexRoute: typeof MissionsIndexRoute
   ApiV1SplatRoute: typeof ApiV1SplatRoute
 }
 
@@ -342,6 +537,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CommissioningRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/connections': {
+      id: '/connections'
+      path: '/connections'
+      fullPath: '/connections'
+      preLoaderRoute: typeof ConnectionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/devices': {
       id: '/devices'
       path: '/devices'
@@ -363,6 +565,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IntegrationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/kiosk': {
+      id: '/kiosk'
+      path: '/kiosk'
+      fullPath: '/kiosk'
+      preLoaderRoute: typeof KioskRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/lab': {
+      id: '/lab'
+      path: '/lab'
+      fullPath: '/lab'
+      preLoaderRoute: typeof LabRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/memory': {
+      id: '/memory'
+      path: '/memory'
+      fullPath: '/memory'
+      preLoaderRoute: typeof MemoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/network': {
       id: '/network'
       path: '/network'
@@ -377,11 +600,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NotificationsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/office': {
+      id: '/office'
+      path: '/office'
+      fullPath: '/office'
+      preLoaderRoute: typeof OfficeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/onboarding': {
       id: '/onboarding'
       path: '/onboarding'
       fullPath: '/onboarding'
       preLoaderRoute: typeof OnboardingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/projects': {
+      id: '/projects'
+      path: '/projects'
+      fullPath: '/projects'
+      preLoaderRoute: typeof ProjectsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/security': {
+      id: '/security'
+      path: '/security'
+      fullPath: '/security'
+      preLoaderRoute: typeof SecurityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings': {
@@ -398,11 +642,67 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StorageRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/systems': {
+      id: '/systems'
+      path: '/systems'
+      fullPath: '/systems'
+      preLoaderRoute: typeof SystemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/tablet': {
       id: '/tablet'
       path: '/tablet'
       fullPath: '/tablet'
       preLoaderRoute: typeof TabletRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artefacts/': {
+      id: '/artefacts/'
+      path: '/artefacts'
+      fullPath: '/artefacts/'
+      preLoaderRoute: typeof ArtefactsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/artefacts/$artefactId': {
+      id: '/artefacts/$artefactId'
+      path: '/artefacts/$artefactId'
+      fullPath: '/artefacts/$artefactId'
+      preLoaderRoute: typeof ArtefactsArtefactIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/c/$chatId': {
+      id: '/c/$chatId'
+      path: '/c/$chatId'
+      fullPath: '/c/$chatId'
+      preLoaderRoute: typeof CChatIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/executions/': {
+      id: '/executions/'
+      path: '/executions'
+      fullPath: '/executions/'
+      preLoaderRoute: typeof ExecutionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/executions/$executionId': {
+      id: '/executions/$executionId'
+      path: '/executions/$executionId'
+      fullPath: '/executions/$executionId'
+      preLoaderRoute: typeof ExecutionsExecutionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/missions/': {
+      id: '/missions/'
+      path: '/missions'
+      fullPath: '/missions/'
+      preLoaderRoute: typeof MissionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/missions/$missionId': {
+      id: '/missions/$missionId'
+      path: '/missions/$missionId'
+      fullPath: '/missions/$missionId'
+      preLoaderRoute: typeof MissionsMissionIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/$': {
@@ -425,15 +725,30 @@ const rootRouteChildren: RootRouteChildren = {
   AutomationsRoute: AutomationsRoute,
   BusinessesRoute: BusinessesRoute,
   CommissioningRoute: CommissioningRoute,
+  ConnectionsRoute: ConnectionsRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
   IntegrationsRoute: IntegrationsRoute,
+  KioskRoute: KioskRoute,
+  LabRoute: LabRoute,
+  MemoryRoute: MemoryRoute,
   NetworkRoute: NetworkRoute,
   NotificationsRoute: NotificationsRoute,
+  OfficeRoute: OfficeRoute,
   OnboardingRoute: OnboardingRoute,
+  ProjectsRoute: ProjectsRoute,
+  SecurityRoute: SecurityRoute,
   SettingsRoute: SettingsRoute,
   StorageRoute: StorageRoute,
+  SystemsRoute: SystemsRoute,
   TabletRoute: TabletRoute,
+  ArtefactsArtefactIdRoute: ArtefactsArtefactIdRoute,
+  CChatIdRoute: CChatIdRoute,
+  ExecutionsExecutionIdRoute: ExecutionsExecutionIdRoute,
+  MissionsMissionIdRoute: MissionsMissionIdRoute,
+  ArtefactsIndexRoute: ArtefactsIndexRoute,
+  ExecutionsIndexRoute: ExecutionsIndexRoute,
+  MissionsIndexRoute: MissionsIndexRoute,
   ApiV1SplatRoute: ApiV1SplatRoute,
 }
 export const routeTree = rootRouteImport

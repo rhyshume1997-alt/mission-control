@@ -1,0 +1,96 @@
+{
+  "at": "2026-12-07T17:28:48.740Z",
+  "url": "http://127.0.0.1:5197",
+  "renderer": "iso",
+  "scenario": "parade",
+  "timeScale": 4,
+  "seconds": 30,
+  "viewport": "1920x1080",
+  "cpuThrottle": 1,
+  "warmupSeconds": 15,
+  "gpu": "ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "chromium": "158.0.8127.108",
+  "fps": 54.7,
+  "frameMs": {
+    "median": 16.7,
+    "p95": 16.8,
+    "p99": 66.8,
+    "max": 333.4
+  },
+  "framesOver33ms": 44,
+  "activityFrames": {
+    "walking": 6132,
+    "waiting": 2368,
+    "sitting": 1842,
+    "idle": 1517,
+    "talking": 1261
+  },
+  "poseFrames": {
+    "walking": 4369,
+    "strolling": 1763,
+    "approvals": 2344,
+    "resting": 1842,
+    "idle": 1541,
+    "talking": 1261
+  },
+  "framesWithMovementPerCharacter": {
+    "ozo": 825,
+    "claude": 843,
+    "chatgpt": 582,
+    "gemini": 946,
+    "qwen": 632,
+    "meta": 615,
+    "grok": 535,
+    "sys": 647
+  },
+  "artFramesPerCharacter": {
+    "ozo": {
+      "pack v0.2": 1544,
+      "v0.1": 96
+    },
+    "claude": {
+      "pack v0.2": 1276,
+      "v0.1": 364
+    },
+    "chatgpt": {
+      "pack v0.3": 1313,
+      "v0.1": 327
+    },
+    "gemini": {
+      "pack v0.3": 1438,
+      "v0.1": 202
+    },
+    "qwen": {
+      "pack v0.3": 1424,
+      "v0.1": 216
+    },
+    "meta": {
+      "pack v0.3": 1448,
+      "v0.1": 192
+    },
+    "grok": {
+      "pack v0.3": 1431,
+      "v0.1": 209
+    },
+    "sys": {
+      "pack v0.3": 1404,
+      "v0.1": 236
+    }
+  },
+  "heapStartMB": 53.4,
+  "heapMB": 65,
+  "domNodes": 5457,
+  "chromeCpuPercentOfOneCore": {
+    "browser": 1.2,
+    "renderer": 19.4,
+    "GPU": 12.4,
+    "network.mojom.NetworkService": 0.1,
+    "storage.mojom.StorageService": 0,
+    "total": 33.1
+  },
+  "chromePrivateMB": 1237,
+  "mainThreadPercent": 14.6,
+  "scriptPercent": 6.7,
+  "layoutPercent": 0,
+  "styleRecalcPercent": 1.1
+}

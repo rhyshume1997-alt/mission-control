@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { ZodError, z } from "zod";
 import type { HostConfig } from "./config.ts";
 import { ResilienceError, createResilienceStore } from "./resilience-store.ts";
+import { maintenanceReport } from "../resilience/maintenance-report.ts";
+import type { HealthCondition, Unchecked } from "../resilience/health-watch.ts";
 import { type SessionUser } from "./auth.ts";
 import { planBackups } from "../resilience/backup-plan.ts";
 import { validateConfig } from "../resilience/config-check.ts";
@@ -17,7 +19,7 @@ type Context = {
 };
 const id = /^bk-[a-f0-9]{12}$/;
 
-export function createResilience(db: DatabaseSync, config: HostConfig, options: { clock?: () => number; env?: NodeJS.ProcessEnv } = {}) {
+export function createResilience(db: DatabaseSync, config: HostConfig, options: { clock?: () => number; env?: NodeJS.ProcessEnv; health?: () => { conditions: HealthCondition[]; unchecked: Unchecked[]; held?: { subject: string; severity: string; title: string }[] } | null } = {}) {
   const clock = options.clock ?? Date.now;
   const env = options.env ?? process.env;
   const store = createResilienceStore(db, config.dataDir, clock);
@@ -43,11 +45,20 @@ export function createResilience(db: DatabaseSync, config: HostConfig, options: 
       if (route === "state" && request.method === "GET") {
         const now = clock();
         const backups = store.backups();
+        const storage = store.storage();
+        const plan = planBackups(backups, now);
+        const configFindings = validateConfig(configFacts());
+        const deps = dependencies();
+        const rotation = rotationStatus(store.rotations(), now);
+        let health: { conditions: HealthCondition[]; unchecked: Unchecked[]; held?: { subject: string; severity: string; title: string }[] } | null = null;
+        try { health = options.health ? options.health() : null; } catch { health = null; }
         return json({
-          now, moduleEnabled: ctx.moduleEnabled(), storage: store.storage(), backups,
-          plan: planBackups(backups, now), config: validateConfig(configFacts()), dependencies: dependencies(),
+          now, moduleEnabled: ctx.moduleEnabled(), storage, backups,
+          plan, config: configFindings, dependencies: deps,
+          // The database's size includes its write-ahead log, where recent writes sit until a checkpoint.
+          report: maintenanceReport({ now, storage: { ...storage, dbBytes: storage.dbBytes + (statSync(join(config.dataDir, "mission.sqlite-wal"), { throwIfNoEntry: false })?.size ?? 0) }, backups: { count: backups.length, findings: plan.findings }, config: configFindings, dependencies: deps, rotation, health }),
           incidents: store.incidents(), securityEvents: store.securityEvents(),
-          rotation: { procedures, status: rotationStatus(store.rotations(), now) }, wake: { gateOpen: store.wakeGate() },
+          rotation: { procedures, status: rotation }, wake: { gateOpen: store.wakeGate() },
           network: "Nothing here changes a firewall, router, Tailscale, operating system or storage setting.",
         });
       }

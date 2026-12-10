@@ -1,0 +1,776 @@
+{
+  "version": "0.1.0",
+  "frameSize": [
+    256,
+    256
+  ],
+  "groundAnchor": [
+    128,
+    244
+  ],
+  "characters": {
+    "ozo": {
+      "name": "Ozo",
+      "colour": "#29bfff",
+      "role": "Companion",
+      "scale": 0.96,
+      "still": "characters/ozo.png",
+      "reference": "references/ozo.png",
+      "idle": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "loop": true,
+        "sheet": "motion-tests/ozo-idle.png",
+        "preview": "motion-tests/ozo-idle.webp",
+        "kind": "generated-frame-loop"
+      },
+      "alternateIdleTest": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "loop": true,
+        "sheet": "motion-tests/ozo-idle.png",
+        "preview": "motion-tests/ozo-idle.webp"
+      },
+      "designStatus": "approved reference; extracted/prototype cutout",
+      "poseOverrides": {
+        "run": "motion-tests/ozo-poses/run.png",
+        "walk": "motion-tests/ozo-poses/run.png",
+        "type": "motion-tests/ozo-poses/work.png",
+        "build": "motion-tests/ozo-poses/work.png",
+        "think": "motion-tests/ozo-poses/think.png",
+        "review": "motion-tests/ozo-poses/think.png",
+        "confused": "motion-tests/ozo-poses/think.png",
+        "celebrate": "motion-tests/ozo-poses/celebrate.png",
+        "frustrated": "motion-tests/ozo-poses/frustrated.png",
+        "mistake": "motion-tests/ozo-poses/frustrated.png",
+        "sleep": "motion-tests/ozo-poses/sleep.png"
+      },
+      "poseOverrideQuality": "Generated single key poses, with CSS motion; optional preview only; not dedicated frame sequences.",
+      "states": {
+        "walk": {
+          "directions": {
+            "se": {
+              "frames": 9,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90
+              ],
+              "loop": true,
+              "sheet": "ozo/owner-2/ozo-walk-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            },
+            "ne": {
+              "frames": 9,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90,
+                90
+              ],
+              "loop": true,
+              "sheet": "ozo/owner-2/ozo-walk-ne.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "sit": {
+          "directions": {
+            "ne": {
+              "frames": 4,
+              "frameSize": [
+                256,
+                256
+              ],
+              "durationMs": [
+                130,
+                130,
+                130,
+                160
+              ],
+              "loop": false,
+              "sheet": "ozo/ozo-sit-ne.png",
+              "kind": "draft 1, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "type": {
+          "directions": {
+            "ne": {
+              "frames": 4,
+              "frameSize": [
+                256,
+                256
+              ],
+              "durationMs": [
+                160,
+                160,
+                160,
+                160
+              ],
+              "loop": true,
+              "sheet": "ozo/ozo-type-ne.png",
+              "kind": "draft 1, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "idle": {
+          "directions": {
+            "se": {
+              "frames": 9,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                160,
+                160,
+                160,
+                160,
+                160,
+                160,
+                160,
+                160,
+                160
+              ],
+              "loop": true,
+              "sheet": "ozo/owner-2/ozo-idle-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "celebrate": {
+          "directions": {
+            "se": {
+              "frames": 3,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                180,
+                180,
+                180
+              ],
+              "loop": true,
+              "sheet": "ozo/owner-2/ozo-celebrate-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "task": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-task-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "frustrated": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-frustrated-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "think": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-think-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        },
+        "wait": {
+          "directions": {
+            "se": {
+              "frames": 1,
+              "frameSize": [
+                160,
+                128
+              ],
+              "durationMs": [
+                400
+              ],
+              "loop": false,
+              "sheet": "ozo/owner-2/ozo-wait-se.png",
+              "kind": "owner sheet 2, provisional: awaiting the owner's look"
+            }
+          }
+        }
+      }
+    },
+    "claude": {
+      "name": "Claude",
+      "colour": "#ff9a42",
+      "role": "Engineer",
+      "scale": 1.02,
+      "still": "characters/claude.png",
+      "reference": "references/claude.png",
+      "idle": {
+        "frames": 12,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150
+        ],
+        "loop": true,
+        "sheet": "previews/claude-idle.png",
+        "preview": "previews/claude-idle.webp",
+        "kind": "procedural-breathing"
+      },
+      "alternateIdleTest": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180
+        ],
+        "loop": true,
+        "sheet": "motion-tests/claude-idle.png",
+        "preview": "motion-tests/claude-idle.webp"
+      },
+      "designStatus": "approved reference; extracted/prototype cutout"
+    },
+    "chatgpt": {
+      "name": "ChatGPT",
+      "colour": "#46db98",
+      "role": "Strategist",
+      "scale": 1.05,
+      "still": "characters/chatgpt.png",
+      "reference": "references/chatgpt.png",
+      "idle": {
+        "frames": 12,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150
+        ],
+        "loop": true,
+        "sheet": "previews/chatgpt-idle.png",
+        "preview": "previews/chatgpt-idle.webp",
+        "kind": "procedural-breathing"
+      },
+      "alternateIdleTest": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180
+        ],
+        "loop": true,
+        "sheet": "motion-tests/chatgpt-idle.png",
+        "preview": "motion-tests/chatgpt-idle.webp"
+      },
+      "designStatus": "approved reference; extracted/prototype cutout"
+    },
+    "gemini": {
+      "name": "Gemini",
+      "colour": "#7199ff",
+      "role": "Researcher",
+      "scale": 1.06,
+      "still": "characters/gemini.png",
+      "reference": "references/gemini.png",
+      "idle": {
+        "frames": 12,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150
+        ],
+        "loop": true,
+        "sheet": "previews/gemini-idle.png",
+        "preview": "previews/gemini-idle.webp",
+        "kind": "procedural-breathing"
+      },
+      "alternateIdleTest": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180
+        ],
+        "loop": true,
+        "sheet": "motion-tests/gemini-idle.png",
+        "preview": "motion-tests/gemini-idle.webp"
+      },
+      "designStatus": "approved reference; extracted/prototype cutout"
+    },
+    "qwen": {
+      "name": "Qwen",
+      "colour": "#a984ff",
+      "role": "Local compute",
+      "scale": 0.94,
+      "still": "characters/qwen.png",
+      "reference": "references/qwen.png",
+      "idle": {
+        "frames": 12,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150
+        ],
+        "loop": true,
+        "sheet": "previews/qwen-idle.png",
+        "preview": "previews/qwen-idle.webp",
+        "kind": "procedural-breathing"
+      },
+      "alternateIdleTest": null,
+      "designStatus": "approved reference; extracted/prototype cutout"
+    },
+    "meta": {
+      "name": "Meta",
+      "colour": "#f15ba9",
+      "role": "Experimental creative",
+      "scale": 1,
+      "still": "characters/meta.png",
+      "reference": "references/meta.png",
+      "idle": {
+        "frames": 12,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150,
+          150
+        ],
+        "loop": true,
+        "sheet": "previews/meta-idle.png",
+        "preview": "previews/meta-idle.webp",
+        "kind": "procedural-breathing"
+      },
+      "alternateIdleTest": null,
+      "designStatus": "approved reference; extracted/prototype cutout"
+    },
+    "grok": {
+      "name": "Grok",
+      "colour": "#e8eef7",
+      "role": "Investigator",
+      "scale": 0.97,
+      "still": "characters/grok.png",
+      "reference": "references/grok.png",
+      "idle": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180
+        ],
+        "loop": true,
+        "sheet": "motion-tests/grok-idle.png",
+        "preview": "motion-tests/grok-idle.webp",
+        "kind": "generated-frame-loop"
+      },
+      "alternateIdleTest": {
+        "frames": 9,
+        "frameSize": [
+          256,
+          256
+        ],
+        "durationMs": [
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180,
+          180
+        ],
+        "loop": true,
+        "sheet": "motion-tests/grok-idle.png",
+        "preview": "motion-tests/grok-idle.webp"
+      },
+      "designStatus": "proposed pilot"
+    },
+    "sys": {
+      "name": "Sys",
+      "colour": "#3b5bdb",
+      "role": "Infrastructure and security",
+      "scale": 1,
+      "still": "sys/sys-still.png",
+      "idle": {
+        "frames": 1,
+        "frameSize": [
+          118,
+          118
+        ],
+        "durationMs": [
+          1000
+        ],
+        "loop": true,
+        "sheet": "sys/sys-still.png",
+        "kind": "single still: a consistent idle is not drawn yet"
+      },
+      "designStatus": "provisional: converted from the owner's reference sheet; awaiting the owner's look",
+      "states": {
+        "walk": {
+          "frames": 6,
+          "frameSize": [
+            118,
+            118
+          ],
+          "durationMs": [
+            117,
+            117,
+            117,
+            117,
+            117,
+            117
+          ],
+          "loop": true,
+          "sheet": "sys/sys-walk.png",
+          "kind": "converted from the reference sheet (provisional)"
+        }
+      }
+    }
+  },
+  "states": {
+    "idle": {
+      "motion": "breathe",
+      "durationMs": 1800,
+      "loop": true,
+      "meaning": "No active task",
+      "quality": "see character idle metadata"
+    },
+    "blink": {
+      "motion": "blink",
+      "durationMs": 240,
+      "loop": false,
+      "meaning": "Cosmetic expression",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "walk": {
+      "motion": "step",
+      "durationMs": 700,
+      "loop": true,
+      "meaning": "Movement in progress",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "run": {
+      "motion": "step",
+      "durationMs": 360,
+      "loop": true,
+      "meaning": "Fast movement in progress",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "sit": {
+      "motion": "breathe",
+      "durationMs": 600,
+      "loop": false,
+      "meaning": "Sitting down at a desk (stands up in reverse)",
+      "quality": "frames only where a character has them; otherwise the still, never faked"
+    },
+    "sleep": {
+      "motion": "sleep",
+      "durationMs": 2200,
+      "loop": true,
+      "meaning": "Offline or resting",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "wake": {
+      "motion": "wake",
+      "durationMs": 550,
+      "loop": false,
+      "meaning": "Activation",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "think": {
+      "motion": "think",
+      "durationMs": 1400,
+      "loop": true,
+      "meaning": "Planning",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "type": {
+      "motion": "work",
+      "durationMs": 400,
+      "loop": true,
+      "meaning": "Typing or execution",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "read": {
+      "motion": "read",
+      "durationMs": 1800,
+      "loop": true,
+      "meaning": "Reading",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "research": {
+      "motion": "read",
+      "durationMs": 1000,
+      "loop": true,
+      "meaning": "Researching",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "draw": {
+      "motion": "work",
+      "durationMs": 720,
+      "loop": true,
+      "meaning": "Drawing",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "build": {
+      "motion": "work",
+      "durationMs": 500,
+      "loop": true,
+      "meaning": "Building",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "review": {
+      "motion": "think",
+      "durationMs": 1200,
+      "loop": true,
+      "meaning": "Reviewing work",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "pass": {
+      "motion": "handoff",
+      "durationMs": 750,
+      "loop": false,
+      "meaning": "Artefact transfer sent",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "receive": {
+      "motion": "handoff",
+      "durationMs": 750,
+      "loop": false,
+      "meaning": "Artefact transfer received",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "task": {
+      "motion": "wake",
+      "durationMs": 550,
+      "loop": false,
+      "meaning": "Task assigned",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "celebrate": {
+      "motion": "celebrate",
+      "durationMs": 850,
+      "loop": false,
+      "meaning": "Task success",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "frustrated": {
+      "motion": "shake",
+      "durationMs": 550,
+      "loop": false,
+      "meaning": "Task failure",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "mistake": {
+      "motion": "shake",
+      "durationMs": 500,
+      "loop": false,
+      "meaning": "Recoverable error",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "confused": {
+      "motion": "think",
+      "durationMs": 1000,
+      "loop": false,
+      "meaning": "Needs clarification",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "wait": {
+      "motion": "wait",
+      "durationMs": 1400,
+      "loop": true,
+      "meaning": "Awaiting approval",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    },
+    "wave": {
+      "motion": "wave",
+      "durationMs": 850,
+      "loop": false,
+      "meaning": "User greeting",
+      "quality": "procedural fallback (not bespoke frame animation)"
+    }
+  },
+  "notes": [
+    "Original artwork is unchanged; human sprites are background-extracted from approved turnaround sheets. Existing provider symbols remain in the source artwork and extracted sprites. Grok is the astronaut pilot prototype, not an approved final turnaround.",
+    "Ozo and Grok use generated multi-frame idle previews by default; other five use procedural breathing from approved reference cutouts. Additional generated idle tests are optional and may drift in styling.",
+    "All non-idle states are runtime motion fallbacks, not full character-specific sprite sequences. Blink and wave do not contain independent eyelid or hand movement.",
+    "A motion state expresses telemetry, not an autonomous agent permission or role."
+  ]
+}

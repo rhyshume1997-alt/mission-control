@@ -1,0 +1,27 @@
+# Optional overlay: Ozo's private model endpoint. Selected by install-host.sh when MC_OZO_TLS_HOST_DIR is set.
+# It mounts the host directory holding exactly ca.crt, client.crt and client.key read-only (directory 0700, files 0600,
+# owned by UID 1000, checked before start) and passes the Ozo transport settings through from the env file.
+# Mounting the certificates turns nothing on by itself: replies still need MC_OZO_INFERENCE=1 in the env file.
+# MC_OZO_TLS_HOST_DIR itself is read from the shell that runs install-host.sh, like MC_SECRETS_HOST_DIR, not from the env file.
+# The certificates are generated on the owner's machines and are never baked into an image, the data volume or this repository.
+services:
+  mission-control:
+    environment:
+      MC_OZO_INFERENCE: ${MC_OZO_INFERENCE:-0}
+      # MC_OZO_PAUSED=1 closes Ozo to new questions at once, without touching the relay.
+      MC_OZO_PAUSED: ${MC_OZO_PAUSED:-0}
+      MC_OZO_HOST: ${MC_OZO_HOST:-}
+      MC_OZO_IPV4: ${MC_OZO_IPV4:-}
+      MC_OZO_CERT_SHA256: ${MC_OZO_CERT_SHA256:-}
+      MC_OZO_MODELS: ${MC_OZO_MODELS:-}
+      MC_OZO_OLLAMA_VERSION: ${MC_OZO_OLLAMA_VERSION:-0.40.19}
+      MC_OZO_CA_FILE: /run/ozo-tls/ca.crt
+      MC_OZO_CLIENT_CERT_FILE: /run/ozo-tls/client.crt
+      MC_OZO_CLIENT_KEY_FILE: /run/ozo-tls/client.key
+    volumes:
+      - type: bind
+        source: ${MC_OZO_TLS_HOST_DIR:?Set the host directory holding Ozo's ca.crt, client.crt and client.key}
+        target: /run/ozo-tls
+        read_only: true
+        bind:
+          create_host_path: false

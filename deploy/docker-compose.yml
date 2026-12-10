@@ -19,6 +19,13 @@ services:
       MC_AGENTS_LIVE: ${MC_AGENTS_LIVE:-0}
       MC_BUSINESS_LIVE: ${MC_BUSINESS_LIVE:-0}
       MC_NETWORK_LIVE: ${MC_NETWORK_LIVE:-0}
+      # Desktop worker jobs (the coding and research agents on the owner's desktop). Needs MC_AGENTS_LIVE=1 as well.
+      MC_AGENTS_WORKER_LIVE: ${MC_AGENTS_WORKER_LIVE:-0}
+      # Hand-over from chats: the agent that receives the work, and the repository ids it may name ("id:project,id:project").
+      MC_EXEC_AGENT: ${MC_EXEC_AGENT:-}
+      MC_EXEC_REPOS: ${MC_EXEC_REPOS:-}
+      # Develop access (agents editing their own branch). Keep 0 until it has been shown working live.
+      MC_EXEC_DEVELOP: ${MC_EXEC_DEVELOP:-0}
       # Hardware allowlist: comma separated collector ids, honoured only while MC_HARDWARE_LIVE=1. Empty means none.
       MC_HARDWARE_COLLECTORS: ${MC_HARDWARE_COLLECTORS:-}
       # The device whose GPU memory model-fit checks trust (a collector id). Needed only if several devices report VRAM.

@@ -395,12 +395,32 @@ describe("deployment safeguards", () => {
     assert.equal(emptyWorkflowRoots, 2);
     const emptyCommissioningSeqRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'commissioning\\_events%' escape '\\' or name like 'commissioning\\_signoffs%' escape '\\' or name like 'sqlite\\_autoindex\\_commissioning\\_signoffs%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptyCommissioningSeqRoots, 4);
-    const schemaSpill = 3;
+    // The desktop worker (v1.6) adds 5 tables, 2 indexes and their autoindexes, inactive here.
+    const emptyWorkerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name='workers' or name like 'worker\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_worker%' escape '\\') and rootpage>0").get()?.n);
+    assert.ok(emptyWorkerRoots >= 7, String(emptyWorkerRoots));
+    // The AI workspace (0018) adds its tables, indexes, autoindexes and the full-text index's shadow tables, all empty here.
+    const emptyWorkspaceRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'ws\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_ws\\_%' escape '\\') and rootpage>0").get()?.n);
+    assert.ok(emptyWorkspaceRoots >= 14, String(emptyWorkspaceRoots));
+    // Sys's monitoring (0023) and Windows security (0024) each add a table and two indexes, empty here.
+    const emptySysRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'monitoring\\_observations%' escape '\\' or name like 'windows\\_security%' escape '\\') and rootpage>0").get()?.n);
+    assert.equal(emptySysRoots, 6);
+    // Sys's incidents (0029) add their tables, indexes and autoindexes, plus one index on worker_logs, all empty here.
+    const emptySysIncidentRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'sys\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_sys\\_%' escape '\\' or name='worker_logs_at') and rootpage>0").get()?.n);
+    assert.ok(emptySysIncidentRoots >= 19, String(emptySysIncidentRoots));
+    // Sys's 0029 definitions are about 4 KB of schema text, one more sqlite_schema page with RC3's (measured: 4,083 bytes,
+    // 16 schema pages in all). A fixed cost of the schema, so it is counted here and the churn bound stays as it was.
+    // Ozo's updates and briefing tables (0038) are empty here too: one root page per table and index.
+    const emptyOzoRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'ozo\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_ozo\\_%' escape '\\') and rootpage>0").get()?.n);
+    assert.ok(emptyOzoRoots >= 4, String(emptyOzoRoots));
+    // Viewer devices (0031): the table and its primary-key autoindex, empty here.
+    const emptyViewerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name = 'viewer_devices' or name like 'sqlite\\_autoindex\\_viewer\\_devices%' escape '\\') and rootpage>0").get()?.n);
+    assert.equal(emptyViewerRoots, 2);
+    const schemaSpill = 4;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);
     assert.deepEqual({ ...host.db.prepare("select raw_count,raw_bytes,hourly_rows from hardware_meta").get() },
       { raw_count: 0, raw_bytes: 0, hourly_rows: 0 });
-    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - schemaSpill;
+    const pages = () => Number(host.db.prepare("pragma page_count").get()?.page_count) - emptyHardwareRoots - emptyAiRoots - emptyAgentRoots - emptyBusinessRoots - emptyResilienceRoots - emptyCommissioningRoots - emptyBusinessLiveRoots - emptyWorkflowRoots - emptyCommissioningSeqRoots - emptyWorkerRoots - emptyWorkspaceRoots - emptySysRoots - emptySysIncidentRoots - emptyOzoRoots - emptyViewerRoots - schemaSpill;
     for (let i = 0; i < 500; i += 1) {
       resetHeartbeat.run(collector.id);
       assert.equal((await post()).status, 200);

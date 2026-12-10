@@ -5,7 +5,7 @@ import appCss from "../styles.css?url";
 
 const APP_NAME = "Mission Control";
 
-const themeBoot = `try{var r=localStorage.getItem("mc-prefs");var t="dark";if(r){var j=JSON.parse(r);t=(j.state&&j.state.theme)==="light"?"light":"dark";}document.documentElement.dataset.theme=t;}catch(e){}`;
+const themeBoot = `try{var r=localStorage.getItem("mc-prefs");var t="dark";if(r){var j=JSON.parse(r);t=(j.state&&j.state.theme)==="light"?"light":"dark";}document.documentElement.dataset.theme=t;}catch(e){}var n=false;try{n=matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches;}catch(e){}try{var s=localStorage.getItem("mc-sidebar-collapsed");if(s==="1"||s==="0")n=s==="1";}catch(e){}document.documentElement.dataset.sidebar=n?"narrow":"wide";`;
 
 export const Route = createRootRoute({
   head: () => ({
@@ -13,8 +13,8 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: APP_NAME },
-      { name: "description", content: "Personal homelab and local AI command centre. Phase 1 uses labelled demonstration data until collectors are connected." },
-      { name: "theme-color", content: "#0b1018" },
+      { name: "description", content: "Private command centre for your machines, AI tools and businesses. Demonstration data is always labelled." },
+      { name: "theme-color", content: "#f5f1e8" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },

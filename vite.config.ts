@@ -23,6 +23,8 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: { tsconfigPaths: true },
+  // Kiosk screenshot fixture: on for the dev server only, never for a build. See src/components/mission/kiosk/kiosk-flag.ts.
+  define: { __MC_KIOSK_FIXTURE__: JSON.stringify(command === "serve") },
   plugins: [
     // Dev-only /__app-env, read by scripts/check-auth-invariant.mjs.
     appEnvPlugin(),

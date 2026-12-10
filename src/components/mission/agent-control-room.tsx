@@ -64,7 +64,7 @@ function Briefing({ state, act, busy }: { state: AgentsState; act: Act; busy: bo
   );
 }
 
-function LiveProgress({ id }: { id: string }) {
+export function LiveProgress({ id }: { id: string }) {
   const [p, setP] = useState<{ running: boolean; approxTokens?: number; tail?: string } | null>(null);
   useEffect(() => {
     let on = true;
@@ -306,14 +306,14 @@ function ControlRoom({ state, act, busy }: { state: AgentsState; act: Act; busy:
         )}
       </Panel>
       <Panel title="Budgets">
-        <p className="text-xs text-subtle">A budget is a limit you approve. Reserved amounts are held for running tasks and cannot be spent twice.</p>
+        <p className="text-xs text-subtle">A budget is a limit on what may start. Each step reserves its expected tokens before it starts, and nothing starts when the reservation does not fit; reserved tokens cannot be spent twice. Usage is settled from each tool's own report after the step ends. Subscription tools (Claude Code, Codex, Gemini, Grok) cannot be stopped at a token count while they run, so a step can use more than it reserved: the overrun is recorded on the step and charged as far as the limit allows, and nothing new starts on that budget until the steps running at the time have settled.</p>
         <ul className="mt-2 grid gap-1 text-sm">
           {state.budgets.length === 0 ? <li className="text-muted">No budget is approved, so no task can start.</li> : state.budgets.map((b) => (
             <li key={`${b.id}-${b.dimension}`} className="flex flex-wrap justify-between gap-2"><span>{b.id} · {b.dimension.replaceAll("_", " ")}</span><span>{b.spent} spent · {b.reserved} reserved · {b.remaining} left of {b.limit}</span></li>
           ))}
         </ul>
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void act("Token budget set.", "budgets", "PUT", { id: budgetId, dimension: "tokens", limit }); }}>
-          <label className="grid min-w-0 gap-1 text-sm">Token limit for “{budgetId}”<input className={field} type="number" min={0} value={limit} onChange={(e) => setLimit(Number(e.target.value))} /></label>
+          <label className="grid min-w-0 gap-1 text-sm">Token limit (for reservations) for “{budgetId}”<input className={field} type="number" min={0} value={limit} onChange={(e) => setLimit(Number(e.target.value))} /></label>
           <Button type="submit" disabled={busy}>Approve budget</Button>
         </form>
       </Panel>

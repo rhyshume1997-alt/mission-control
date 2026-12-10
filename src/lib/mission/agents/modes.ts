@@ -6,7 +6,7 @@
  */
 export const workloads = ["interactive_ai", "batch_ai", "embedding", "agent_run", "evaluation", "maintenance_job"] as const;
 export type Workload = (typeof workloads)[number];
-export const modeIds = ["gaming", "editing", "ai_development", "overnight_automation", "balanced", "maintenance"] as const;
+export const modeIds = ["gaming", "editing", "ai_development", "overnight_automation", "balanced", "maintenance", "low_resource"] as const;
 export type ModeId = (typeof modeIds)[number];
 
 export type Mode = {
@@ -29,7 +29,19 @@ export const modes: Record<ModeId, Mode> = {
   overnight_automation: { label: "Overnight automation", permitted: ["batch_ai", "agent_run", "embedding", "evaluation", "maintenance_job"], maxLocalConcurrency: 2, vramReserveFraction: 0.1, window: { from: 23, to: 7 }, allowCloudEscalation: false, note: "Batch work between 23:00 and 07:00 only." },
   balanced: { label: "Balanced", permitted: ["interactive_ai", "embedding", "agent_run"], maxLocalConcurrency: 1, vramReserveFraction: 0.35, window: null, allowCloudEscalation: true, note: "Interactive work with a reserve kept free." },
   maintenance: { label: "Maintenance", permitted: ["maintenance_job", "evaluation"], maxLocalConcurrency: 1, vramReserveFraction: 0.2, window: null, allowCloudEscalation: false, note: "Housekeeping and approved evaluations." },
+  low_resource: { label: "Low resource", permitted: [], maxLocalConcurrency: 0, vramReserveFraction: 1, window: null, allowCloudEscalation: false, note: "No local AI work and no background passes. Everything else keeps working." },
 };
+
+/**
+ * The owner's four plain names for what Ozo's small local model may do. Normal (balanced or AI development) allows it. Creative
+ * (the editing mode) and Gaming stop it from loading. Low resource stops it too, and also stops background passes. Any other mode
+ * does not permit interactive work, so the local model stays unloaded there as well.
+ */
+export const ozoLocalPolicy = (mode: ModeId): { allowed: boolean; background: boolean; name: "Normal" | "Creative" | "Gaming" | "Low resource" | "Paused" } => ({
+  allowed: modes[mode].permitted.includes("interactive_ai"),
+  background: mode !== "low_resource",
+  name: mode === "balanced" || mode === "ai_development" ? "Normal" : mode === "editing" ? "Creative" : mode === "gaming" ? "Gaming" : mode === "low_resource" ? "Low resource" : "Paused",
+});
 
 export type AdmissionState = {
   vramTotal: number | null;

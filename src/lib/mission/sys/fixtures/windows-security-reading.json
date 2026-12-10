@@ -1,0 +1,185 @@
+{
+  "_comment": "FIXTURE, NOT LIVE DATA. The report collectors/windows_security.py builds (schema 2) from the shape recorded on the desktop on 7 Dec 2026 (collectors/test_windows_security.py LIVE_SHAPE), at a fixed clock. Both ends test against it.",
+  "receivedAt": "2026-12-07T08:00:05Z",
+  "report": {
+    "schema": 2,
+    "source": "windows-security",
+    "observedAt": "2026-12-07T08:00:00Z",
+    "intervalSec": 300,
+    "windowHours": 24,
+    "state": "ok",
+    "reason": null,
+    "defender": {
+      "state": "ok",
+      "realTimeProtection": false,
+      "antivirusEnabled": true,
+      "serviceEnabled": true,
+      "runningMode": "passive",
+      "tamperProtected": true,
+      "signaturesUpdatedAt": "2026-12-07T00:00:00Z",
+      "signaturesOutOfDate": false,
+      "lastQuickScanAt": null,
+      "lastFullScanAt": null
+    },
+    "products": {
+      "state": "ok",
+      "antivirus": [
+        "Windows Defender",
+        "Norton 360 for Gamers"
+      ],
+      "antivirusStates": [
+        393472,
+        331792
+      ],
+      "firewall": [
+        "Norton 360 for Gamers"
+      ]
+    },
+    "firewall": {
+      "state": "ok",
+      "profiles": [
+        {
+          "name": "domain",
+          "enabled": true,
+          "inbound": "block",
+          "outbound": "allow",
+          "active": false
+        },
+        {
+          "name": "private",
+          "enabled": true,
+          "inbound": "block",
+          "outbound": "allow",
+          "active": true
+        },
+        {
+          "name": "public",
+          "enabled": true,
+          "inbound": "block",
+          "outbound": "allow",
+          "active": true
+        }
+      ]
+    },
+    "events": [
+      {
+        "log": "system",
+        "id": 7045,
+        "state": "counted",
+        "count": 1,
+        "capped": false
+      },
+      {
+        "log": "system",
+        "id": 104,
+        "state": "counted",
+        "count": 0,
+        "capped": false
+      },
+      {
+        "log": "system",
+        "id": 6008,
+        "state": "counted",
+        "count": 0,
+        "capped": false
+      },
+      {
+        "log": "defender",
+        "id": 1116,
+        "state": "counted",
+        "count": 0,
+        "capped": false
+      },
+      {
+        "log": "defender",
+        "id": 1117,
+        "state": "counted",
+        "count": 0,
+        "capped": false
+      },
+      {
+        "log": "defender",
+        "id": 5001,
+        "state": "counted",
+        "count": 0,
+        "capped": false
+      },
+      {
+        "log": "firewall",
+        "id": 2083,
+        "state": "counted",
+        "count": 0,
+        "capped": false
+      },
+      {
+        "log": "security",
+        "id": 4625,
+        "state": "needs_admin",
+        "count": null,
+        "capped": false
+      },
+      {
+        "log": "security",
+        "id": 4740,
+        "state": "needs_admin",
+        "count": null,
+        "capped": false
+      },
+      {
+        "log": "security",
+        "id": 4720,
+        "state": "needs_admin",
+        "count": null,
+        "capped": false
+      },
+      {
+        "log": "security",
+        "id": 4732,
+        "state": "needs_admin",
+        "count": null,
+        "capped": false
+      },
+      {
+        "log": "security",
+        "id": 4719,
+        "state": "needs_admin",
+        "count": null,
+        "capped": false
+      },
+      {
+        "log": "security",
+        "id": 1102,
+        "state": "needs_admin",
+        "count": null,
+        "capped": false
+      }
+    ],
+    "counts": {
+      "counted": 7,
+      "partial": 0,
+      "disabled": 0,
+      "needsAdmin": 6,
+      "unavailable": 0,
+      "seen": 1
+    },
+    "threats": {
+      "state": "ok",
+      "total": 0,
+      "recent": 0,
+      "unresolved": 0,
+      "failed": 0,
+      "latestAt": null,
+      "capped": false
+    },
+    "sysmon": {
+      "state": "not_installed",
+      "processUserWritable": null,
+      "networkUserWritable": null,
+      "unsignedDrivers": null,
+      "capped": false,
+      "images": [],
+      "imagesTruncated": false
+    },
+    "truncated": false
+  }
+}

@@ -40,8 +40,8 @@ export function TruthBanner({ mode }: { mode: "demo" | "actual" }) {
       {mode === "demo" ? (
         <>
           <span className="font-medium text-fg">Demonstration profile. </span>
-          No collector is connected. Figures marked simulated are illustrations, not readings from
-          your machines. The Lenovo server stays not provisioned even in this view.
+          Figures marked simulated are illustrations, not readings from your machines. Switch to
+          Actual to see only real readings.
         </>
       ) : (
         <>
@@ -66,7 +66,7 @@ export function Panel({
   className?: string;
 }) {
   return (
-    <section className={cn("rounded-3xl border border-border bg-surface p-4", className)}>
+    <section className={cn("rounded-3xl border border-border bg-surface p-4 shadow-card", className)}>
       <div className="mb-3 flex items-start justify-between gap-3">
         <h2 className="text-sm font-medium">{title}</h2>
         {extra}

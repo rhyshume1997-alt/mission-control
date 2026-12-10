@@ -1,0 +1,348 @@
+import type { DatabaseSync } from "node:sqlite";
+import { createHash, randomUUID } from "node:crypto";
+import { writeAudit, type SessionUser } from "./auth.ts";
+import { ExecutionRefused, type ExecutionRow, type Executions } from "./workspace-executions.ts";
+import type { Plans } from "./workspace-plans.ts";
+import type { Projects } from "./workspace-projects.ts";
+import { newSessionNote, resumeNote, resumeRefusals, type RecentItem } from "../workspace/projects.ts";
+import { followUpBrief, forwardBrief, hopFraming, hopLimit, isPlainYes, parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
+
+/**
+ * Owner-directed relay. Ozo carries messages between the owner and the desktop agents; it chooses nothing and approves
+ * nothing. Everything here ends in the ordinary delegated execution (the same gates, budgets, repository limits, global
+ * stop, schedule gate, cancel and reply-into-chat as any other), so there is no new way to run a tool.
+ *
+ * - The owner names a tool and writes the brief: that is their approval, and it goes straight away.
+ * - A follow-up goes to the same tool as a NEW job (the worker path keeps no session between jobs), with the earlier
+ *   exchange in the brief, marked as earlier conversation.
+ * - A forward goes to a different tool the owner picks, with the reply marked as untrusted output. Nothing forwards by
+ *   itself: each forward is one owner action that starts one job, so a forward cannot loop.
+ * - When no tool is named, Ozo only proposes (the existing one-part plan). Nothing runs until the owner approves it.
+ */
+type Profile = "read_only" | "research" | "develop";
+export const chatGptSignIn = "ChatGPT needs signing in: open the OpenCode desktop app, choose OpenAI, then Sign in with ChatGPT.";
+const isTool = (t: string): t is RelayTool => (relayTools as readonly string[]).includes(t);
+
+const NL = String.fromCharCode(10);
+type Row = Record<string, unknown>;
+export type Hop = { id: string; chatId: string; sourceExecution: string; hopNo: number; to: RelayTool; toLabel: string; brief: string; digest: string; state: "proposed" | "approved" | "declined" | "superseded"; executionId: string | null; limit: number };
+
+export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null, clock: () => number = Date.now, projects: Projects | null = null) {
+  const guard = (user: SessionUser) => {
+    // The routes already hide the workspace from everyone but the owner; this keeps the rule in the module as well.
+    if (user.role !== "operator" || user.preview) throw new ExecutionRefused("Only the owner can send work to the agents.");
+  };
+  /** A different installed tool to review the work: the existing chain always has an independent reviewer. */
+  const reviewerFor = (author: RelayTool, preferred?: string): RelayTool => {
+    const installed = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== author && t !== "chatgpt");
+    // ChatGPT never reviews, and Codex is the same provider family as ChatGPT, so it is not asked to check ChatGPT's work.
+    const pick = (preferred && installed.find((t) => t === preferred)) || (author === "chatgpt" ? undefined : installed.find((t) => t === "codex")) || installed.find((t) => t === "claude_code") || installed[0];
+    if (!pick) throw new ExecutionRefused(`${relayLabel[author]} needs a second tool to check its work, and none is available on an online desktop worker now.`);
+    return pick;
+  };
+  const mustBeInstalled = (tool: RelayTool) => {
+    const t = executions.targets();
+    if (t.installed.includes(tool)) return;
+    // ChatGPT is set up on the worker but waits for the owner's own sign-in: say exactly how, and send nothing.
+    const why = t.unavailable?.[tool];
+    if (tool === "chatgpt" && why && /^needs sign-in/.test(why)) throw new ExecutionRefused(chatGptSignIn);
+    throw new ExecutionRefused(`${relayLabel[tool]} is not available on an online desktop worker now${why ? `: ${why}` : ""}.`);
+  };
+  const source = (owner: string, executionId: string) => {
+    const detail = executions.detail(owner, executionId);
+    const e: ExecutionRow = detail.execution;
+    if (!isTool(e.author)) throw new ExecutionRefused("That job was not run by a tool that can be written to.");
+    // The tool's own reply: the latest work or revision step, never the reviewer's check.
+    const work = [...detail.steps].reverse().find((s) => s.output && !/^Review (work|revision [0-9]+):/.test(s.title));
+    if (!work?.output) throw new ExecutionRefused(e.state === "running" ? "That tool has not replied yet. Wait for its reply first." : "That job produced no reply to carry on from.");
+    return { e, reply: work.output };
+  };
+  /**
+   * What a hand-off from this chat carries besides the owner's words: the project's context (see `workspace/projects.ts`)
+   * and what the chat will say about the session. Null context for a chat with no project. `withContext` is false for a
+   * hop, whose text the owner approved exactly and to which nothing is added.
+   */
+  const handoffFor = (owner: string, chatId: string, tool: RelayTool, kind: string, withContext: boolean, exclude?: string, access: { profile: Profile; repo: string | null } = { profile: "read_only", repo: null }) => {
+    if (!projects) return null;
+    const recent: RecentItem[] = [];
+    if (withContext) {
+      for (const e of executions.list(owner, chatId)) {
+        if (recent.length >= 3) break;
+        if (e.state !== "delivered" || !isTool(e.author) || e.id === exclude) continue;
+        try { recent.push({ who: relayLabel[e.author], asked: (e.objective.split(NL + "---")[0] ?? "").trim(), reply: source(owner, e.id).reply }); } catch { /* no reply to summarise */ }
+      }
+    }
+    const ctx = withContext ? projects.context(owner, chatId, recent) : null;
+    const projectId = ctx?.projectId ?? null;
+    // Sessions the worker reported for earlier jobs are kept first, so a follow-up sees the latest one.
+    if (projectId && kind === "follow-up") capture(owner, chatId);
+    const prior = projectId ? projects.sessionFor(projectId, tool)?.sessionId ?? null : null;
+    const summarised = !!ctx?.text || kind === "follow-up";
+    // Only a follow-up to the same tool may continue its session. The host decides, from what it stored; a request cannot name one.
+    const stable = !!projectId && !access.repo && access.profile !== "develop";
+    const resume = projectId && kind === "follow-up" && stable ? projects.resumable(owner, projectId, tool, access) : null;
+    const asked = resume?.ok ? resume : null;
+    const contextNote = !withContext ? "Nothing was added to a suggested step, so it was sent exactly as you approved it." : ctx ? ctx.note : "This chat has no project, so no project context went with it.";
+    const refusal = resume && !resume.ok ? resumeRefusals[resume.reason] : kind === "follow-up" && projectId && !stable ? resumeRefusals.has_repository : "";
+    const sessionNote = asked ? resumeNote(relayLabel[tool], asked.at, null, false) : newSessionNote(relayLabel[tool], prior, summarised, refusal);
+    return { projectId, text: ctx?.text ?? null, contextNote, sessionNote, prior, resume: asked, session: stable ? { key: projectId!, resumeId: asked?.sessionId ?? null } : null };
+  };
+  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string } = {}) => {
+    if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
+    // ChatGPT through OpenCode is read-only for now: no repository, no edits.
+    if (a.author === "chatgpt" && (a.profile === "develop" || a.repo)) throw new ExecutionRefused("ChatGPT is read-only for now: it can read and answer, but it cannot work in a repository or edit files.");
+    mustBeInstalled(a.author);
+    // Decided here from the access, never from the request: read-only with no repository runs as one step with no second tool;
+    // anything else keeps an independent reviewer (and `Executions.start` refuses a missing reviewer for it as well).
+    const reviewer = a.profile === "read_only" && !a.repo ? null : reviewerFor(a.author, a.reviewer);
+    const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude, { profile: a.profile, repo: a.repo });
+    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: hand?.text ?? null, ...(hand?.session ? { session: hand.session } : {}) });
+    if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: hand.text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: hand.session?.key ?? null });
+    writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
+    return execution;
+  };
+
+  /**
+   * Keep the real session ids the desktop worker reported, per project and tool: for each tool, the latest delivered job in
+   * this chat, and only from a step that succeeded. They are what a follow-up may continue (see `Projects.resumable`).
+   */
+  const capture = (owner: string, chatId: string) => {
+    if (!projects) return;
+    const row = db.prepare("select project_id from ws_chats where id = ? and owner = ?").get(chatId, owner) as Row | undefined;
+    const projectId = (row?.project_id as string) ?? null;
+    if (!projectId) return;
+    const seen = new Set<string>();
+    for (const e of executions.list(owner, chatId)) {
+      if (e.state !== "delivered" || !isTool(e.author) || seen.has(e.author)) continue;
+      seen.add(e.author);
+      if (projects.sessionFor(projectId, e.author)?.executionId === e.id) continue;
+      const steps = executions.detail(owner, e.id).steps;
+      const found = steps.filter((s) => s.tool === e.author && s.state === "succeeded").flatMap((s) => s.sessions).find((x) => x.tool === e.author);
+      if (found) projects.noteSession(owner, projectId, e.author, found.id, e.id);
+    }
+  };
+
+  // ---- Ozo-led hand-offs, one hop at a time ----
+  // After a reply, Ozo may propose passing it to another tool. The proposal is stored with the exact brief (Ozo's fixed
+  // framing plus the reply, marked untrusted) and a digest of it. Nothing is sent until the owner approves that proposal,
+  // and each approval starts exactly one read-only job with no repository. At most `hopLimit` hops follow one message of
+  // the owner's; a further one needs a new message from them. No brief is ever filled in while a job runs.
+  const hopFrom = (r: Row): Hop => ({
+    id: String(r.id), chatId: String(r.chat_id), sourceExecution: String(r.source_execution), hopNo: Number(r.hop_no), to: String(r.to_tool) as RelayTool, toLabel: relayLabel[String(r.to_tool) as RelayTool] ?? String(r.to_tool),
+    brief: String(r.brief), digest: String(r.digest), state: String(r.state) as Hop["state"], executionId: (r.execution_id as string) ?? null, limit: hopLimit,
+  });
+  const hopDigest = (source: string, to: string, brief: string, hopNo: number) => createHash("sha256").update(JSON.stringify([source, to, brief, "read_only", hopNo])).digest("hex").slice(0, 16);
+  const immediate = <T>(body: () => T): T => {
+    if (db.isTransaction) return body();
+    db.exec("begin immediate");
+    try { const out = body(); db.exec("commit"); return out; } catch (err) { if (db.isTransaction) db.exec("rollback"); throw err; }
+  };
+  /** How many hops have been approved on the way to this execution since the owner's own message. */
+  const hopsDone = (executionId: string): { origin: string; done: number } => {
+    const r = db.prepare("select origin, hop_no from ws_hops where execution_id = ? and state = 'approved'").get(executionId) as Row | undefined;
+    return r ? { origin: String(r.origin), done: Number(r.hop_no) } : { origin: executionId, done: 0 };
+  };
+  const pendingHop = (owner: string, chatId: string): Hop | null => {
+    const r = db.prepare("select * from ws_hops where owner = ? and chat_id = ? and state = 'proposed' order by created_at desc, rowid desc limit 1").get(owner, chatId) as Row | undefined;
+    return r ? hopFrom(r) : null;
+  };
+  const hopOf = (owner: string, id: string): Hop => {
+    const r = db.prepare("select * from ws_hops where id = ? and owner = ?").get(id, owner) as Row | undefined;
+    if (!r) throw new ExecutionRefused("That proposal was not found.");
+    return hopFrom(r);
+  };
+  const proposeHop = (user: SessionUser, chatId: string, sourceId: string, to?: RelayTool): Hop => {
+    const { e, reply } = source(user.id, sourceId);
+    if (e.chatId !== chatId) throw new ExecutionRefused("That reply belongs to another conversation.");
+    const at = hopsDone(e.id);
+    if (at.done >= hopLimit) throw new ExecutionRefused(`That was the ${hopLimit}rd step from your message. Write a new message to go further.`);
+    const from = e.author as RelayTool;
+    const others = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== from);
+    const next = to ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
+    if (!next || !others.includes(next)) throw new ExecutionRefused("No other tool is available on an online desktop worker now to pass this to.");
+    const brief = forwardBrief({ from, reply, note: hopFraming });
+    const hopNo = at.done + 1;
+    const id = randomUUID();
+    const t = clock();
+    immediate(() => {
+      db.prepare("update ws_hops set state = 'superseded', decided_at = ? where owner = ? and chat_id = ? and state = 'proposed'").run(t, user.id, chatId);
+      db.prepare("insert into ws_hops (id, owner, chat_id, source_execution, origin, hop_no, to_tool, brief, digest, state, execution_id, created_at, decided_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', null, ?, null)")
+        .run(id, user.id, chatId, e.id, at.origin, hopNo, next, brief, hopDigest(e.id, next, brief, hopNo), t);
+    });
+    return hopOf(user.id, id);
+  };
+  const approveHop = (user: SessionUser, id: string, digest: string) => {
+    guard(user);
+    const hop = hopOf(user.id, id);
+    if (hop.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+    if (digest !== hop.digest) throw new ExecutionRefused("The proposal changed since you looked at it. Read it again before approving.");
+    return immediate(() => {
+      const claimed = db.prepare("update ws_hops set state = 'approved', decided_at = ? where id = ? and owner = ? and state = 'proposed' and digest = ?").run(clock(), id, user.id, digest);
+      if (Number(claimed.changes) !== 1) throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+      // The text is the stored, approved text; the reply is read again only to be sure it still exists, and is not re-inserted.
+      source(user.id, hop.sourceExecution);
+      const at = hopsDone(hop.sourceExecution);
+      if (at.done >= hopLimit || hop.hopNo !== at.done + 1) throw new ExecutionRefused(`At most ${hopLimit} steps can follow one message of yours. Write a new message to go further.`);
+      const execution = start(user, hop.chatId, { author: hop.to, objective: hop.brief, repo: null, profile: "read_only" }, "hop", { context: false });
+      db.prepare("update ws_hops set execution_id = ? where id = ?").run(execution.id, id);
+      return execution;
+    });
+  };
+  const hops = {
+    /** Ozo's proposal for the latest reply in a chat, made once. Returns the one waiting for the owner, if there is one. */
+    suggest(user: SessionUser, chatId: string): { hop: Hop | null; why: string | null } {
+      guard(user);
+      const latest = executions.list(user.id, chatId)[0];
+      const waiting = pendingHop(user.id, chatId);
+      // Only after a relay job (read-only, no repository, no reviewer): work with a repository or a plan has its own approval.
+      if (!latest || latest.state !== "delivered" || !isTool(latest.author) || latest.reviewer !== "none") return { hop: waiting, why: null };
+      if (db.prepare("select 1 from ws_hops where source_execution = ?").get(latest.id)) return { hop: waiting, why: null };
+      if (hopsDone(latest.id).done >= hopLimit) return { hop: null, why: `That was the ${hopLimit}rd step from your message. Write a new message to go further.` };
+      try { return { hop: proposeHop(user, chatId, latest.id), why: null }; } catch (err) { if (err instanceof ExecutionRefused) return { hop: waiting, why: err.message }; throw err; }
+    },
+    pending(user: SessionUser, chatId: string): Hop | null { guard(user); return pendingHop(user.id, chatId); },
+    /** The owner picks a different tool: a new proposal with its own brief and digest. It must be approved as shown. */
+    change(user: SessionUser, id: string, to: RelayTool): Hop {
+      guard(user);
+      const old = hopOf(user.id, id);
+      if (old.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+      return proposeHop(user, old.chatId, old.sourceExecution, to);
+    },
+    decline(user: SessionUser, id: string): Hop {
+      guard(user);
+      const hop = hopOf(user.id, id);
+      if (hop.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
+      db.prepare("update ws_hops set state = 'declined', decided_at = ? where id = ? and state = 'proposed'").run(clock(), id);
+      return hopOf(user.id, id);
+    },
+    approve: approveHop,
+    /**
+     * A plain "yes" typed in reply to a proposal. It counts only for the latest waiting proposal, and only if the owner
+     * was looking at that proposal (its id and digest are sent with the yes). Otherwise it is ignored and nothing starts.
+     */
+    yes(user: SessionUser, chatId: string, input: { text: string; proposalId: string; digest: string }): { approved: boolean; reason: string | null; execution: ExecutionRow | null } {
+      guard(user);
+      if (!isPlainYes(input.text)) throw new ExecutionRefused("That is not a plain yes, so nothing was approved.");
+      const latest = pendingHop(user.id, chatId);
+      if (!latest) return { approved: false, reason: "Nothing is waiting for your yes.", execution: null };
+      if (latest.id !== input.proposalId || latest.digest !== input.digest) return { approved: false, reason: "The proposal changed since you saw it, so your yes was not used. Read the new one and approve it.", execution: null };
+      return { approved: true, reason: null, execution: approveHop(user, latest.id, latest.digest) };
+    },
+  };
+
+  return {
+    /**
+     * The owner's own words. A named tool ("hand this to Codex: ...") starts a job at once with exactly those words.
+     * With no tool named, Ozo proposes one tool and the exact brief, and nothing runs until the owner approves it.
+     */
+    send(user: SessionUser, chatId: string, input: { text: string; repo: string | null; profile: Profile }) {
+      guard(user);
+      const named = parseNamedTool(input.text);
+      if (named) {
+        if (named.objective.trim().length < 2) throw new ExecutionRefused(`Say what you want ${relayLabel[named.tool]} to do, after its name.`);
+        return { kind: "started" as const, execution: start(user, chatId, { author: named.tool, objective: named.objective, repo: input.repo, profile: input.profile }, "sent") };
+      }
+      if (!plans) throw new ExecutionRefused("Delegated work is switched off on this host.");
+      const plan = plans.propose(user, chatId, { objective: input.text, repo: input.repo });
+      if (plan.steps.length > 1) {
+        plans.discard(user, plan.id);
+        throw new ExecutionRefused("That reads as several parts. Send one request at a time, or name the tool for each.");
+      }
+      return { kind: "suggested" as const, plan };
+    },
+    /** The exact text a follow-up would send, so the owner sees it before it goes. */
+    followUpPreview(user: SessionUser, executionId: string, message: string) {
+      guard(user);
+      const { e, reply } = source(user.id, executionId);
+      return followUpBrief({ tool: e.author as RelayTool, earlierRequest: e.objective, earlierReply: reply, message });
+    },
+    /** A follow-up to the same tool, as a new job carrying the earlier exchange. */
+    followUp(user: SessionUser, executionId: string, input: { message: string }) {
+      guard(user);
+      const { e, reply } = source(user.id, executionId);
+      if (input.message.trim().length < 3) throw new ExecutionRefused("Write your follow-up first.");
+      const objective = followUpBrief({ tool: e.author as RelayTool, earlierRequest: e.objective, earlierReply: reply, message: input.message });
+      return start(user, e.chatId, { author: e.author as RelayTool, objective, repo: e.repo, profile: e.profile, ...(e.reviewer === "none" ? {} : { reviewer: e.reviewer }) }, "follow-up", { exclude: e.id });
+    },
+    hops,
+    /** The context a follow-up would carry, shown with its brief. */
+    followUpContext(user: SessionUser, executionId: string) {
+      guard(user);
+      const { e } = source(user.id, executionId);
+      const h = handoffFor(user.id, e.chatId, e.author as RelayTool, "follow-up", true, e.id, { profile: e.profile, repo: e.repo });
+      return h && { context: h.text, contextNote: h.contextNote, sessionNote: h.sessionNote };
+    },
+    forwardContext(user: SessionUser, executionId: string, to: RelayTool) {
+      guard(user);
+      const { e } = source(user.id, executionId);
+      const h = handoffFor(user.id, e.chatId, to, "forward", true, e.id);
+      return h && { context: h.text, contextNote: h.contextNote, sessionNote: h.sessionNote };
+    },
+    /** The tool's own full reply, as it wrote it. Only for the owner. */
+    original(user: SessionUser, executionId: string) {
+      guard(user);
+      const { e, reply } = source(user.id, executionId);
+      return { tool: e.author as RelayTool, label: relayLabel[e.author as RelayTool], reply };
+    },
+    /**
+     * Keep the real session ids the desktop worker reported, per project and tool: for each tool, the latest delivered job
+     * in this chat. They are recorded as reported and shown as a record. A new job still starts a new session.
+     */
+    captureSessions(user: SessionUser, chatId: string) {
+      guard(user);
+      capture(user.id, chatId);
+    },
+    /**
+     * What went with each hand-off in a chat, with the session note settled by what the worker reported. A follow-up that
+     * asked a tool to continue its session says "Continued" only if the worker logged that it did; otherwise it says "New
+     * session, with a summary" and why. Nothing is claimed from the request alone.
+     */
+    handoffsView(user: SessionUser, chatId: string) {
+      guard(user);
+      capture(user.id, chatId);
+      return projects ? projects.handoffs(user.id, chatId).map((h) => {
+        if (!h.resumeSession || h.resumeAt === null) return { ...h, resumed: false as boolean | null };
+        const e = executions.list(user.id, chatId).find((x) => x.id === h.executionId);
+        const report = executions.detail(user.id, h.executionId).steps.find((s) => s.tool === h.tool)?.resume ?? null;
+        const finished = e ? e.state !== "running" : true;
+        const note = resumeNote(relayLabel[h.tool as RelayTool] ?? h.tool, h.resumeAt, report, finished);
+        return { ...h, sessionNote: note, resumed: report?.resumed === true ? true : finished ? false : null };
+      }) : [];
+    },
+    /** A returned manual item (Muse text) sent on to a tool, the same way as any reply: read-only, no repository, one job, marked untrusted. */
+    forwardManual(user: SessionUser, chatId: string, input: { label: string; reply: string; to: RelayTool; note: string; preview: boolean }) {
+      guard(user);
+      const brief = forwardBrief({ from: { label: input.label }, reply: input.reply, note: input.note });
+      const h = handoffFor(user.id, chatId, input.to, "forward", true);
+      if (input.preview) return { brief, ...(h ? { context: h.text, contextNote: h.contextNote, sessionNote: h.sessionNote } : {}) };
+      return { execution: start(user, chatId, { author: input.to, objective: brief, repo: null, profile: "read_only" }, "forward") };
+    },
+    /** "Forward that to Gemini": the latest delivered reply in this chat from a tool, sent on as an ordinary forward. No model decides anything. */
+    forwardLast(user: SessionUser, chatId: string, input: { to: RelayTool; note: string }) {
+      guard(user);
+      const latest = executions.list(user.id, chatId).find((e) => e.state === "delivered" && isTool(e.author));
+      if (!latest) throw new ExecutionRefused("Which reply do you mean? There is no reply from a tool in this chat yet. Open the reply you want and choose \"Send this reply to another tool\".");
+      const { e, reply } = source(user.id, latest.id);
+      if (input.to === e.author) throw new ExecutionRefused("That reply came from this tool. Use a follow-up to write back to it.");
+      const objective = forwardBrief({ from: e.author as RelayTool, reply, note: input.note });
+      return start(user, e.chatId, { author: input.to, objective, repo: e.repo, profile: "read_only" }, "forward", { exclude: e.id });
+    },
+    forwardPreview(user: SessionUser, executionId: string, note: string) {
+      guard(user);
+      const { e, reply } = source(user.id, executionId);
+      return forwardBrief({ from: e.author as RelayTool, reply, note });
+    },
+    /**
+     * One reply sent to a different tool the owner names, as one new job. Access is read only unless the owner asks for
+     * more. Each call is one owner action and starts one job: nothing here forwards on its own, so it cannot loop.
+     */
+    forward(user: SessionUser, executionId: string, input: { to: RelayTool; note: string; profile?: Profile }) {
+      guard(user);
+      const { e, reply } = source(user.id, executionId);
+      if (input.to === e.author) throw new ExecutionRefused("That reply came from this tool. Use a follow-up to write back to it.");
+      const objective = forwardBrief({ from: e.author as RelayTool, reply, note: input.note });
+      return start(user, e.chatId, { author: input.to, objective, repo: e.repo, profile: input.profile ?? "read_only" }, "forward", { exclude: e.id });
+    },
+  };
+}
+export type Relay = ReturnType<typeof createRelay>;

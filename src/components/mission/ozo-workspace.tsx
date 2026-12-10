@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Panel } from "@/components/mission/bits";
-import { OzoRequestError, ozoJson, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
+import { OzoRequestError, ozoJson, ozoReadiness, ozoRequest, type OzoActivity } from "@/lib/mission/ozo/client";
 import {
   details,
   inferenceLimits,
@@ -62,6 +62,7 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
   const [category, setCategory] = useState<Memory["category"]>("fact");
   const [prompt, setPrompt] = useState("");
   const [critical, setCritical] = useState(false);
+  const [agentActivity, setAgentActivity] = useState(false);
   const [partial, setPartial] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -129,7 +130,17 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
   useEffect(() => {
     mounted.current = true;
     void refreshStatus()
-      .then(() => refreshList(0, ""))
+      .then((next) => {
+        // Show the server's real state as soon as the page opens, not "offline" until a button is pressed.
+        if (mounted.current) onActivity(ozoReadiness(next));
+        // Load the approved model list too, so a new conversation can pick its model without an extra click.
+        if (ozoReadiness(next) === "idle") {
+          void ozoJson<Inventory>("models")
+            .then((result) => { if (mounted.current) setInventory(result); })
+            .catch(() => undefined);
+        }
+        return refreshList(0, "");
+      })
       .catch(showError);
     void refreshMemories().catch(showError);
     return () => {
@@ -190,6 +201,7 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
     const request = {
       ...(retryOf ? { retryOf } : { prompt: prompt.trim() }),
       critical,
+      ...(agentActivity ? { agentActivity: true } : {}),
       memories:
         status?.memoryEnabled && chat.use_memory
           ? effectiveMemories.map((item) => ({ id: item.id, version: item.updated_at }))
@@ -598,6 +610,14 @@ export function OzoWorkspace({ onActivity }: { onActivity: (activity: OzoActivit
                 onChange={(event) => setCritical(event.target.checked)}
               />
               Critical incident
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={agentActivity}
+                onChange={(event) => setAgentActivity(event.target.checked)}
+              />
+              Include agent and security activity (read-only summaries of the workforce and of Sys's notices)
             </label>
             {status?.memoryEnabled && !!chat.use_memory && (
               <fieldset className="space-y-1">

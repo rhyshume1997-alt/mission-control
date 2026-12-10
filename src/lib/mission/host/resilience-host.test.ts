@@ -32,6 +32,14 @@ it("a fresh host reports no backups as critical, a clean configuration, closed w
     assert.match(s.network, /Nothing here changes a firewall/);
     assert.ok(s.dependencies.total > 10);
     assert.ok(s.config.length >= 1);
+    // The maintenance report: no backup is "needs action"; with no Lenovo enrolled its checks are listed as not made.
+    assert.equal(s.report.verdict, "action");
+    assert.deepEqual(s.report.sections.map((x: any) => x.id), ["disk", "backups", "config", "rotation", "dependencies", "health"]);
+    assert.equal(s.report.sections.find((x: any) => x.id === "backups").status, "action");
+    assert.equal(s.report.sections.find((x: any) => x.id === "rotation").status, "attention");
+    const health = s.report.sections.find((x: any) => x.id === "health");
+    assert.equal(health.status, "attention");
+    assert.deepEqual(health.lines, ["Not checked: No Lenovo collector is enrolled, so its disks, containers and heartbeat are not checked."]);
   } finally { f.close(); }
 });
 

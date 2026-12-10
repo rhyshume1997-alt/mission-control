@@ -1,6 +1,8 @@
 import { HardwareIntelligence } from "@/components/mission/hardware-intelligence";
 import { LocalAiIntelligence } from "@/components/mission/local-ai-intelligence";
 import { OzoAgentRecommendations } from "@/components/mission/ozo-agent-recommendations";
+import { OzoSysNotices } from "@/components/mission/ozo-sys-notices";
+import { OzoBriefing } from "@/components/mission/ozo-briefing";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
@@ -128,7 +130,7 @@ export function OzoPage() {
   const activity = inPreview ? sample.activity : liveActivity;
   const cosmetic = preview && !running ? gesture : undefined;
   return (
-    <div className="mx-auto max-w-3xl space-y-4">
+    <div className="max-w-4xl space-y-4">
       <h1 className="text-2xl font-medium">{name}</h1>
       <Panel title="Assistant">
         <div className="flex items-center gap-4">
@@ -193,6 +195,8 @@ export function OzoPage() {
       <HardwareIntelligence assistant />
       <LocalAiIntelligence assistant />
       <OzoAgentRecommendations />
+      <OzoBriefing />
+      <OzoSysNotices />
       {session.role === "operator" && (
         <OzoWorkspace
           key={session.email}
