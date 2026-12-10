@@ -128,7 +128,19 @@ Do these yourself, in this order:
    node workers\desktop\main.ts enrol --server https://<lenovo>.<tailnet>.ts.net --name Desktop
    ```
    The token is typed at the prompt, so it stays out of your shell history. The configuration is written to `%LOCALAPPDATA%\MissionWorker\worker.json`, readable only by you and SYSTEM.
-3. **Edit `worker.json` to enable executors and approve repositories.** Everything starts switched off. Example:
+3. **Install Claude Code where the worker can see it (only if you use it).** The worker runs Claude Code from one place only: the package's own native executable under your real npm global folder (see "Fixed Claude launch" above).
+   - Install it from your **own PowerShell window, not from inside the Claude app**, signed in as the **same Windows account the worker's scheduled task runs as**. An install made inside the Claude app is kept in that app's private file area, and the worker, which runs outside the app, cannot see it.
+     ```powershell
+     npm install -g @anthropic-ai/claude-code@2.1.337
+     ```
+   - Find the exact value for `command`:
+     ```powershell
+     (npm root -g) + "\@anthropic-ai\claude-code\bin\claude.exe"
+     ```
+     Use that full path, with the backslashes doubled, as `command` in the next step, and leave `prefixArgs` empty.
+   - Check it: run `& "<that path>" --version`. It must print exactly `2.1.337 (Claude Code)`. The file must exist, and `npm root -g` must be the folder it sits under. Sign in once with `& "<that path>"` if it asks.
+   - If Claude Code is later updated to another version, the worker reports Claude Code as not available until the supported version in Mission Control is changed.
+4. **Edit `worker.json` to enable executors and approve repositories.** Everything starts switched off. Example:
    ```json
    {
      "mode": "Dev",
@@ -141,12 +153,12 @@ Do these yourself, in this order:
    }
    ```
    A CLI installed as an npm `.cmd` shim cannot be started without a shell. Point `command` at `node.exe` and put the CLI's JavaScript entry file in `prefixArgs`.
-4. **Check the setup.** Run:
+5. **Check the setup.** Run:
    ```powershell
    node workers\desktop\main.ts status
    ```
    It shows the versions found, free memory and what could start now.
-5. **Start it at sign-in.** Run `workers\desktop\install-worker.ps1`. It registers a per-user scheduled task that starts at sign-in, with normal rights. It has not been run as part of this work.
+6. **Start it at sign-in.** Run `workers\desktop\install-worker.ps1`. It registers a per-user scheduled task that starts at sign-in, with normal rights. It has not been run as part of this work.
 
 To remove the worker, revoke it in Mission Control (`POST /api/v1/workers/<id>/revoke`), then run:
 
