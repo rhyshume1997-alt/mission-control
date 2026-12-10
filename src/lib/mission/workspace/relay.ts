@@ -14,7 +14,9 @@ const NL = String.fromCharCode(10);
 const WS = "[ \t\r\n]";
 const names: [string, RelayTool][] = [["claude code", "claude_code"], ["claude", "claude_code"], ["codex", "codex"], ["gemini", "gemini"], ["antigravity", "gemini"], ["grok build", "grok"], ["grok", "grok"], ["chatgpt", "chatgpt"]];
 // "hand this to Codex: ...", "give it to Grok ...", "send this to Claude ...", "ask Gemini to ...". The owner must name the tool first.
-const named = new RegExp(`^${WS}*(?:please${WS}+)?(?:(?:hand|give|pass|send|forward|delegate|assign)${WS}+(?:this|that|it|the following)?${WS}*(?:over${WS}+)?to|ask|tell|get)${WS}+(claude code|claude|codex|gemini|antigravity|grok build|grok|chatgpt)(?![a-z0-9])${WS}*(?:[:,–—-]|to(?![a-z0-9]))?${WS}*([^]*)$`, "i");
+// "follow up with Claude: ...", "reply to Codex: ..." also name the tool; the page continues that tool's latest reply when there is one.
+const followUpWords = `(?:follow(?:${WS}+|-)up${WS}+with|reply${WS}+to|continue${WS}+with|carry${WS}+on${WS}+with|go${WS}+back${WS}+to)`;
+const named = new RegExp(`^${WS}*(?:please${WS}+)?(?:(?:hand|give|pass|send|forward|delegate|assign)${WS}+(?:this|that|it|the following)?${WS}*(?:over${WS}+)?to|ask|tell|get|${followUpWords})${WS}+(claude code|claude|codex|gemini|antigravity|grok build|grok|chatgpt)(?![a-z0-9])${WS}*(?:[:,–—-]|to(?![a-z0-9]))?${WS}*([^]*)$`, "i");
 
 /** The tool the owner named at the start of a message, and the rest of the message as the brief. Null when no tool is named. */
 export function parseNamedTool(text: string): { tool: RelayTool; objective: string } | null {
@@ -22,6 +24,14 @@ export function parseNamedTool(text: string): { tool: RelayTool; objective: stri
   if (!m) return null;
   const tool = names.find(([n]) => n === m[1]!.toLowerCase())?.[1];
   return tool ? { tool, objective: m[2]!.trim() } : null;
+}
+
+const followUpRef = new RegExp(`^${WS}*(?:please${WS}+)?${followUpWords}${WS}+`, "i");
+/** "Follow up with Claude: now make it shorter": the named tool and the owner's words, as a follow-up to that tool. */
+export function parseFollowUp(text: string): { tool: RelayTool; message: string } | null {
+  if (!followUpRef.test(text)) return null;
+  const n = parseNamedTool(text);
+  return n && n.objective.length >= 3 ? { tool: n.tool, message: n.objective } : null;
 }
 
 // "forward that to Gemini", "send that reply to Codex", "pass this on to Claude". Names the tool and refers to the reply before it.

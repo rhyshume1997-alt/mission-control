@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { followUpBrief, forwardBrief, isPlainYes, parseForward, parseNamedTool, relayLabel, relayLimits } from "./relay.ts";
+import { followUpBrief, forwardBrief, isPlainYes, parseFollowUp, parseForward, parseNamedTool, relayLabel, relayLimits } from "./relay.ts";
 
 test("a tool is named only when the owner says so at the start", () => {
   assert.deepEqual(parseNamedTool("hand this to Codex: review src/stock.js"), { tool: "codex", objective: "review src/stock.js" });
@@ -57,4 +57,18 @@ test("ChatGPT is a relay tool: named, forwarded to, and labelled like the others
   assert.deepEqual(parseForward("send that reply to ChatGPT: and shorten it"), { to: "chatgpt", note: "and shorten it" });
   assert.equal(parseNamedTool("ask chatgptx what"), null, "a longer word is not the tool's name");
   assert.equal(relayLabel.chatgpt, "ChatGPT");
+});
+
+test("a typed follow-up names the tool and keeps the owner's words; other wording is not a follow-up", () => {
+  assert.deepEqual(parseFollowUp("Follow up with Claude: now make it one sentence."), { tool: "claude_code", message: "now make it one sentence." });
+  assert.deepEqual(parseFollowUp("follow-up with Codex - and the edge cases?"), { tool: "codex", message: "and the edge cases?" });
+  assert.deepEqual(parseFollowUp("Reply to Gemini: shorter please"), { tool: "gemini", message: "shorter please" });
+  assert.deepEqual(parseFollowUp("please go back to Grok, which one is funnier?"), { tool: "grok", message: "which one is funnier?" });
+  assert.deepEqual(parseFollowUp("continue with ChatGPT: add a second example"), { tool: "chatgpt", message: "add a second example" });
+  assert.equal(parseFollowUp("Follow up with Claude"), null, "no words for the tool");
+  assert.equal(parseFollowUp("hand this to Codex: review it"), null, "a hand-off is not a follow-up");
+  assert.equal(parseFollowUp("I should follow up with Claude later"), null, "the tool must come first");
+  assert.equal(parseFollowUp("reply to the email from Claude"), null);
+  // With no earlier reply the page sends it as a named job, so the same words name the tool.
+  assert.deepEqual(parseNamedTool("Follow up with Claude: now make it one sentence."), { tool: "claude_code", objective: "now make it one sentence." });
 });

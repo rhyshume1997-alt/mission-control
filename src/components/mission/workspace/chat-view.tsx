@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, BookMarked, ClipboardPaste, ExternalLink, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, Hand, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { briefFrom, handoffProviders } from "@/lib/mission/workspace/handoff";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { isPlainYes, parseForward, parseNamedTool } from "@/lib/mission/workspace/relay";
+import { isPlainYes, parseFollowUp, parseForward, parseNamedTool } from "@/lib/mission/workspace/relay";
 import { ReplyRelay } from "./reply-relay";
 import { HandoffInfo, type HandoffView } from "./handoff-info";
 import { ManualCard, type ManualView } from "./manual-card";
@@ -444,6 +444,21 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       void refreshChats();
     } catch (e) { setError(e instanceof ApiError ? e.message : "That was not forwarded."); }
   };
+  /**
+   * "Follow up with Claude: ...": continues that tool's latest reply in this chat through the ordinary follow-up, which
+   * carries the earlier exchange and may resume its session. With no reply from that tool yet, it starts a new job.
+   */
+  const followUpTyped = async (text: string, tool: string, message: string) => {
+    const last = execs?.executions.find((e) => e.author === tool && e.state === "delivered");
+    if (!last) { void relaySend(text); return; }
+    setError(null);
+    stick.current = true;
+    try {
+      await ws("POST", "relay/follow-up", { executionId: last.id, message, preview: false });
+      await Promise.all([load(), loadExecs()]);
+      void refreshChats();
+    } catch (e) { setError(e instanceof ApiError ? e.message : "That follow-up was not sent."); }
+  };
   /** `creativeOnly`: the words look like creative work but name no tool; the server answers "not_creative" unless this project is a creative one. */
   const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void) => {
     setError(null);
@@ -607,6 +622,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
             if (shownHop && isPlainYes(content)) void sayYes(content);
             else if (parseManual(content)) void manualCreate(content);
             else if (execs && parseForward(content)) void forwardLast(parseForward(content)!.to, parseForward(content)!.note);
+            else if (execs && parseFollowUp(content)) void followUpTyped(content, parseFollowUp(content)!.tool, parseFollowUp(content)!.message);
             else if (execs && detectCreative(content, { creativeProject: true })) void relaySend(content, undefined, !parseNamedTool(content), plain);
             else if (execs && parseNamedTool(content)) void relaySend(content);
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
