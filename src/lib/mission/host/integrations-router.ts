@@ -5,6 +5,7 @@ import { latestMonitoring } from "./monitoring-store.ts";
 import type { HostConfig } from "./config.ts";
 import type { SessionUser } from "./auth.ts";
 import type { N8nClient } from "./n8n-client.ts";
+import type { HomeClient } from "./home-client.ts";
 import type { WorkerStore } from "./worker-store.ts";
 
 type Context = { request: Request; path: string; json: (body: unknown, status?: number, headers?: Headers) => Response; operator: () => SessionUser | null };
@@ -14,7 +15,7 @@ type Context = { request: Request; path: string; json: (body: unknown, status?: 
  * answer is decided here from evidence by the status model; no request can set or suggest one. Anything that is not an
  * operator session gets the same 404 as the other operator-only routes.
  */
-export function createIntegrations(db: DatabaseSync, config: HostConfig, deps: { n8n: N8nClient; workers: WorkerStore; clock?: () => number }) {
+export function createIntegrations(db: DatabaseSync, config: HostConfig, deps: { n8n: N8nClient; home: HomeClient; workers: WorkerStore; clock?: () => number }) {
   const clock = deps.clock ?? Date.now;
   const simulated = config.previewSession || config.platformSimulation === true;
   const titleOf = (taskId: string): string | null => {
@@ -28,6 +29,7 @@ export function createIntegrations(db: DatabaseSync, config: HostConfig, deps: {
   async function facts(): Promise<OverviewFacts> {
     const now = clock();
     const n8n = await deps.n8n.read();
+    const home = await deps.home.read();
     const workers = deps.workers.list().filter((w) => w.revokedAt === null).slice(0, 16);
     const collectors = db.prepare("select id, name, platform, interval_sec, last_heartbeat_at from collectors where revoked_at is null order by created_at limit 32").all() as { id: string; name: string; platform: string; interval_sec: number; last_heartbeat_at: number | null }[];
     const pending = db.prepare("select id, task_id, action, created_at, expires_at from agent_approvals where state = 'pending' and expires_at > ? order by created_at desc limit 50").all(now) as { id: string; task_id: string; action: string; created_at: number; expires_at: number }[];
@@ -47,6 +49,7 @@ export function createIntegrations(db: DatabaseSync, config: HostConfig, deps: {
         demonstration: demo.map((d) => ({ adapter: d.adapter, label: `${liveById.get(d.adapter)?.label ?? d.adapter} (demonstration)` })),
       },
       n8n,
+      home,
     };
   }
 

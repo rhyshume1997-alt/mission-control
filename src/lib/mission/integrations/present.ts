@@ -25,6 +25,7 @@ export function asOverview(body: unknown): Overview | null {
   const rowOk = (s: unknown) => isRecord(s) && typeof s.id === "string" && typeof s.name === "string" && isState(s.state) && typeof s.reason === "string" && typeof s.label === "string";
   if (!services.every(rowOk) || !demonstration.every(rowOk)) return null;
   if (!isRecord(approvals) || typeof approvals.pending !== "number" || !Array.isArray(approvals.items)) return null;
+  if (!isRecord(body.home) || !Array.isArray(body.home.groups)) return null;
   if (!isRecord(infrastructure) || !isRecord(infrastructure.monitoring) || !isRecord(automation) || !isRecord(workerActivity)) return null;
   if (!Array.isArray(workerActivity.workers) || !Array.isArray(workerActivity.recent) || !Array.isArray(automation.needsAttention)) return null;
   return body as unknown as Overview;
@@ -42,3 +43,18 @@ export function ago(at: number | null | undefined, now: number): string {
   const d = Math.round(h / 24);
   return `${d} day${d === 1 ? "" : "s"} ago`;
 }
+
+/**
+ * The older "Platform adapter register" lists simulated adapters by their own ids. Where the five-state model covers the
+ * same service, the register must not show a state of its own, or one page would give a service two different states.
+ * Maps a register id to the id of the overview entry that owns its state.
+ */
+export const REGISTER_COVERED_BY_OVERVIEW: Readonly<Record<string, string>> = {
+  n8n: "n8n",
+  "uptime-kuma": "uptime-kuma",
+  "home-assistant": "home-assistant",
+  solar: "solar-battery",
+  "smart-plugs": "electricity",
+  sunshine: "sunshine",
+};
+export const coveredByOverview = (registerId: string): string | null => REGISTER_COVERED_BY_OVERVIEW[registerId] ?? null;

@@ -142,6 +142,33 @@ function Body({ o }: { o: Overview }) {
           </p>
         </Panel>
 
+        <Panel title="Home and energy">
+          {!o.home.configured ? (
+            <p className="text-sm text-muted">Home Assistant is not configured on the server, so no home, energy or solar readings are shown. See docs/HOME-INTEGRATIONS.md for what to supply.</p>
+          ) : o.home.readAt === null ? (
+            <p className="text-sm text-muted">No readings are shown{o.home.failure ? `: ${o.home.failure}` : ""}. Readings appear only when Home Assistant has really answered.</p>
+          ) : (
+            <ul className="grid gap-2 text-sm">
+              {o.home.groups.filter((g) => g.configured).map((g) => (
+                <li key={g.id} className="border-t border-border pt-2 first:border-t-0 first:pt-0">
+                  <span className="font-medium">{g.name}</span>
+                  {g.readings.map((r) => (
+                    <span key={r.id} className="block text-xs text-muted break-words">
+                      {r.label}: {r.ok ? (typeof r.value === "boolean" ? (r.value ? "yes" : "no") : `${r.value} ${r.unit ?? ""}`) : `no reading. ${r.reason ?? ""}`}
+                    </span>
+                  ))}
+                </li>
+              ))}
+              {o.home.tariff ? (
+                <li className="border-t border-border pt-2 text-xs text-muted">
+                  Your tariff (typed in by you): {o.home.tariff.unitRatePencePerKwh}p per kWh, {o.home.tariff.standingChargePencePerDay}p a day standing charge.
+                  {o.home.estimateTodayPence !== null ? ` Estimated cost so far today: about £${(o.home.estimateTodayPence / 100).toFixed(2)}, from the reading above and your tariff.` : ""}
+                </li>
+              ) : null}
+            </ul>
+          )}
+        </Panel>
+
         <Panel title="Automation activity" extra={<Link to="/automations" className="text-xs underline">Open the n8n centre</Link>}>
           {!o.automation.configured ? (
             <p className="text-sm text-muted">n8n is not configured on the server, so there is no automation activity to show.</p>

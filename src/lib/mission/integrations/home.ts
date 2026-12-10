@@ -1,0 +1,117 @@
+/**
+ * Home integrations: Home Assistant, electricity usage and tariff, solar and battery, Sunshine/Moonlight.
+ *
+ * Pure: no HTTP, database or browser code. Everything is read from Home Assistant's REST API (GET /api/states), with a
+ * long-lived token kept in a file on the server. Solar and battery come from the Home Assistant entities the owner names,
+ * never from a vendor cloud. The tariff is typed in by the owner, not read from anywhere. Nothing here invents a reading:
+ * an entity that is missing, "unavailable" or in an unexpected unit gives no value and a failed check.
+ */
+import { z } from "zod";
+
+const entityId = z.string().regex(/^(sensor|binary_sensor|switch|input_boolean)\.[a-z0-9_]{1,80}$/, "not an entity id");
+const pence = z.number().finite().min(0).max(500);
+
+export const homeConfigSchema = z.strictObject({
+  haUrl: z.string().min(8).max(200),
+  entities: z.strictObject({
+    electricity: z.strictObject({ power: entityId.optional(), energyToday: entityId.optional() }).optional(),
+    solar: z.strictObject({ power: entityId.optional(), energyToday: entityId.optional() }).optional(),
+    battery: z.strictObject({ stateOfCharge: entityId.optional(), power: entityId.optional() }).optional(),
+    sunshine: z.strictObject({ status: entityId.optional() }).optional(),
+  }).default({}),
+  /** Typed in by the owner from their bill. Never fetched. */
+  tariff: z.strictObject({ currency: z.literal("GBP"), unitRatePencePerKwh: pence, standingChargePencePerDay: pence, note: z.string().max(120).optional() }).optional(),
+});
+export type HomeConfig = z.infer<typeof homeConfigSchema>;
+
+export type HaState = { entityId: string; state: string; unit: string | null; updatedAt: number };
+const haItem = z.object({
+  entity_id: z.string().regex(/^[a-z_]+\.[a-z0-9_]{1,100}$/),
+  state: z.string().max(255),
+  attributes: z.record(z.string(), z.unknown()),
+  last_updated: z.string().max(40).refine((s) => Number.isFinite(Date.parse(s)), "not a time"),
+});
+/** Home Assistant's GET /api/states: an array of {entity_id, state, attributes, last_changed, last_updated, context}. */
+export function parseStates(body: unknown): { ok: true; states: Map<string, HaState> } | { ok: false; error: string } {
+  const r = z.array(haItem).max(5000).safeParse(body);
+  if (!r.success) return { ok: false, error: "Home Assistant's state list is not in the shape it documents" };
+  const states = new Map<string, HaState>();
+  for (const e of r.data) {
+    const unit = typeof e.attributes.unit_of_measurement === "string" ? e.attributes.unit_of_measurement.slice(0, 20) : null;
+    states.set(e.entity_id, { entityId: e.entity_id, state: e.state, unit, updatedAt: Date.parse(e.last_updated) });
+  }
+  return { ok: true, states };
+}
+
+/** The only request allowed: GET /api/states, no query. */
+export function checkHaRequest(baseUrl: string, method: string, target: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  if (method !== "GET") return { ok: false, reason: "only GET is allowed" };
+  let base: URL;
+  let url: URL;
+  try { base = new URL(baseUrl); url = new URL(target); } catch { return { ok: false, reason: "invalid url" }; }
+  if (url.origin !== base.origin || url.username || url.password || url.hash || url.search) return { ok: false, reason: "not the configured Home Assistant address" };
+  if (url.pathname !== `${base.pathname.replace(/\/+$/, "")}/api/states`) return { ok: false, reason: "path is not on the allowlist" };
+  return { ok: true, url };
+}
+export const statesUrl = (baseUrl: string) => `${baseUrl.replace(/\/+$/, "")}/api/states`;
+
+export type Reading = { id: string; label: string; ok: boolean; value: number | string | boolean | null; unit: string | null; reason: string | null };
+type Kind = "power" | "energy" | "percent" | "status";
+const BOUNDS: Record<Kind, [number, number]> = { power: [-100_000, 100_000], energy: [0, 100_000], percent: [0, 100], status: [0, 0] };
+
+/** One entity to one reading. Power in watts, energy in kWh, charge in percent. Anything else is refused, not guessed. */
+export function readEntity(states: Map<string, HaState>, id: string, entity: string | undefined, label: string, kind: Kind): Reading {
+  const bad = (reason: string): Reading => ({ id, label, ok: false, value: null, unit: null, reason });
+  if (!entity) return bad("No entity is named for it.");
+  const s = states.get(entity);
+  if (!s) return bad("Home Assistant has no such entity.");
+  if (s.state === "unavailable" || s.state === "unknown") return bad(`Home Assistant reports it as ${s.state}.`);
+  if (kind === "status") {
+    if (s.state === "on" || s.state === "off") return { id, label, ok: true, value: s.state === "on", unit: null, reason: null };
+    return bad("Its state is not on or off.");
+  }
+  if (!/^-?\d+(\.\d+)?$/.test(s.state)) return bad("Its state is not a number.");
+  const n = Number(s.state);
+  let value = n;
+  let unit: string;
+  if (kind === "power") {
+    if (s.unit === "W") unit = "W"; else if (s.unit === "kW") { value = n * 1000; unit = "W"; } else return bad("Its unit is not W or kW.");
+  } else if (kind === "energy") {
+    if (s.unit === "kWh") unit = "kWh"; else if (s.unit === "Wh") { value = n / 1000; unit = "kWh"; } else return bad("Its unit is not kWh or Wh.");
+  } else {
+    if (s.unit !== "%") return bad("Its unit is not %.");
+    unit = "%";
+  }
+  const [lo, hi] = BOUNDS[kind];
+  if (!Number.isFinite(value) || value < lo || value > hi) return bad("Its value is outside a sensible range.");
+  return { id, label, ok: true, value: Math.round(value * 1000) / 1000, unit, reason: null };
+}
+
+export type HomeGroupId = "electricity" | "solar-battery" | "sunshine";
+export type HomeGroup = { id: HomeGroupId; name: string; configured: boolean; readings: Reading[] };
+
+/** The groups the owner has mapped, each with its readings, from a validated state list. Unmapped groups are "not configured". */
+export function evaluateHome(config: HomeConfig, states: Map<string, HaState>): HomeGroup[] {
+  const e = config.entities;
+  const el = e.electricity;
+  const so = e.solar;
+  const ba = e.battery;
+  const su = e.sunshine;
+  return [
+    { id: "electricity", name: "Electricity usage and tariff", configured: Boolean(el?.power || el?.energyToday), readings: [
+      ...(el?.power ? [readEntity(states, "usage-power", el.power, "Power now", "power")] : []),
+      ...(el?.energyToday ? [readEntity(states, "usage-energy", el.energyToday, "Used today", "energy")] : []) ] },
+    { id: "solar-battery", name: "Solar and battery", configured: Boolean(so?.power || so?.energyToday || ba?.stateOfCharge || ba?.power), readings: [
+      ...(so?.power ? [readEntity(states, "solar-power", so.power, "Solar power now", "power")] : []),
+      ...(so?.energyToday ? [readEntity(states, "solar-energy", so.energyToday, "Solar today", "energy")] : []),
+      ...(ba?.stateOfCharge ? [readEntity(states, "battery-soc", ba.stateOfCharge, "Battery charge", "percent")] : []),
+      ...(ba?.power ? [readEntity(states, "battery-power", ba.power, "Battery power", "power")] : []) ] },
+    { id: "sunshine", name: "Sunshine and Moonlight host", configured: Boolean(su?.status), readings: su?.status ? [readEntity(states, "sunshine-status", su.status, "Sunshine running", "status")] : [] },
+  ];
+}
+
+/** Today's cost, only from a real energy reading and the owner's own tariff. An estimate, and labelled as one by the screen. */
+export function estimateTodayPence(tariff: HomeConfig["tariff"], usedTodayKwh: number | null): number | null {
+  if (!tariff || usedTodayKwh === null || !Number.isFinite(usedTodayKwh)) return null;
+  return Math.round(usedTodayKwh * tariff.unitRatePencePerKwh + tariff.standingChargePencePerDay);
+}

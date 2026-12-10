@@ -5,16 +5,17 @@
  */
 import type { MonitorState, SysMonitoringView } from "../sys/monitoring.ts";
 import type { AutomationView } from "./n8n.ts";
-import { assess, countStates, type Assessment, type Evidence, type IntegrationState } from "./status.ts";
+import { estimateTodayPence, type HomeConfig, type HomeGroup } from "./home.ts";
+import { assess, countStates, noEvidence, type Assessment, type Evidence, type IntegrationState } from "./status.ts";
 
-export type ServiceGroup = "automation" | "monitoring" | "devices" | "workers" | "business";
+export type ServiceGroup = "automation" | "monitoring" | "devices" | "workers" | "business" | "home";
 export type ServiceEntry = Assessment & {
   id: string;
   name: string;
   group: ServiceGroup;
   /** One plain line about what it is or what it last reported. */
   detail: string;
-  source: "real" | "simulated";
+  source: "real" | "simulated" | "fixture";
 };
 
 export type N8nFacts = {
@@ -22,6 +23,16 @@ export type N8nFacts = {
   evidence: Evidence;
   view: AutomationView | null;
   keyScope: { scope: "narrow" | "broad" | "unknown"; reason: string } | null;
+  readAt: number | null;
+  failure: string | null;
+  address: string | null;
+};
+export type HomeFacts = {
+  configured: boolean;
+  provenance: "real" | "fixture" | "none";
+  evidence: Evidence;
+  groups: { group: Pick<HomeGroup, "id" | "name" | "configured">; evidence: Evidence; readings: HomeGroup["readings"] }[];
+  tariff: HomeConfig["tariff"] | null;
   readAt: number | null;
   failure: string | null;
   address: string | null;
@@ -41,6 +52,7 @@ export type OverviewFacts = {
     demonstration: { adapter: string; label: string }[];
   };
   n8n: N8nFacts;
+  home: HomeFacts;
 };
 
 const MIN = 60_000;
@@ -61,12 +73,29 @@ function kumaEvidence(view: SysMonitoringView, simulated: boolean): Evidence {
   };
 }
 
+/** Home facts for a host with no Home Assistant configured. */
+export const noHome = (): HomeFacts => ({
+  configured: false, provenance: "none", evidence: noEvidence(5 * MIN), tariff: null, readAt: null, failure: null, address: null,
+  groups: (["electricity", "solar-battery", "sunshine"] as const).map((id) => ({ group: { id, name: id === "electricity" ? "Electricity usage and tariff" : id === "solar-battery" ? "Solar and battery" : "Sunshine and Moonlight host", configured: false }, evidence: noEvidence(5 * MIN), readings: [] })),
+});
+
 export function buildOverview(f: OverviewFacts) {
   const services: ServiceEntry[] = [];
 
   // Automation: n8n.
   const n8nDetail = !f.n8n.configured ? "No n8n address or API key is set on the server." : f.n8n.view ? `${plural(f.n8n.view.summary.workflows, "workflow")}, ${plural(f.n8n.view.summary.executionsRead, "recent run")}, ${f.n8n.view.summary.needsIntervention} need attention.` : "Not read just now.";
   services.push(entry({ id: "n8n", name: "n8n automation", group: "automation", detail: n8nDetail, source: "real" }, f.n8n.evidence, f.now));
+
+  // Home: Home Assistant, then the groups mapped onto its entities. Fixture data stays unverified and shows no readings.
+  const homeSource = f.home.provenance === "fixture" ? ("fixture" as const) : provenance(f.simulated);
+  services.push(entry({ id: "home-assistant", name: "Home Assistant", group: "home", detail: f.home.configured ? "Read-only, GET /api/states." : "No Home Assistant address or token is set on the server.", source: homeSource }, f.home.evidence, f.now));
+  const groupDetail: Record<string, string> = { electricity: "Usage from Home Assistant entities; the tariff is typed in by you.", "solar-battery": "From Home Assistant entities, not a vendor cloud.", sunshine: "From a Home Assistant entity you name." };
+  for (const g of f.home.groups.length ? f.home.groups : noHome().groups) {
+    const detail = g.group.configured ? groupDetail[g.group.id]! : "No Home Assistant entities are named for it.";
+    services.push(entry({ id: g.group.id, name: g.group.name, group: "home", detail, source: homeSource }, g.evidence, f.now));
+  }
+  // Central notifications: no external delivery channel exists to configure yet, so this says so.
+  services.push(entry({ id: "notifications", name: "Central notifications", group: "home", detail: "No external delivery channel is set up. Mission Control's own in-app notifications are separate and are not an integration.", source: "real" }, noEvidence(5 * MIN), f.now));
 
   // Monitoring: Uptime Kuma through the collector.
   const kumaDetail = f.monitoring.status === "not_connected" ? "No monitoring source has reported yet." : f.monitoring.reason;
@@ -135,6 +164,16 @@ export function buildOverview(f: OverviewFacts) {
       keyScope: f.n8n.keyScope,
       summary: f.n8n.view?.summary ?? null,
       needsAttention: f.n8n.view?.workflows.filter((w) => w.needsIntervention).map((w) => ({ id: w.id, name: w.name, reason: w.intervention })) ?? [],
+    },
+    home: {
+      configured: f.home.configured,
+      address: f.home.address,
+      readAt: f.home.readAt,
+      failure: f.home.failure,
+      groups: (f.home.groups.length ? f.home.groups : noHome().groups).map((g) => ({ id: g.group.id, name: g.group.name, configured: g.group.configured, readings: g.readings })),
+      tariff: f.home.tariff ?? null,
+      /** An estimate from a real energy reading and your own tariff; null when either is missing. */
+      estimateTodayPence: estimateTodayPence(f.home.tariff ?? undefined, ((): number | null => { const r = f.home.groups.find((g) => g.group.id === "electricity")?.readings.find((x) => x.id === "usage-energy"); return r && r.ok && typeof r.value === "number" ? r.value : null; })()),
     },
     workerActivity: {
       workers: f.workers.map((w) => ({ id: w.id, name: w.name, online: w.online, lastSeen: w.lastSeen, leases: w.leases })),

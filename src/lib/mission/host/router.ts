@@ -46,6 +46,7 @@ import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
 import { createIntegrations } from "./integrations-router.ts";
 import { createN8nClient } from "./n8n-client.ts";
+import { createHomeClient } from "./home-client.ts";
 import { createHealthWatch, readHealthFacts } from "./health-host.ts";
 import { healthCheck } from "../resilience/health-watch.ts";
 import { createRelease } from "./release-router.ts";
@@ -324,7 +325,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, integrations: createIntegrations(db, config, { n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, integrations: createIntegrations(db, config, { home: createHomeClient(config.home ?? null, { fetcher: config.homeFetcher, clock: config.now, fixtureStates: config.homeFixtureStates }), n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,

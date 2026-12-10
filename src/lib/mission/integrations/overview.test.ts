@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SysMonitoringView } from "../sys/monitoring.ts";
-import { buildOverview, type OverviewFacts } from "./overview.ts";
+import { buildOverview, noHome, type OverviewFacts } from "./overview.ts";
 import { noEvidence } from "./status.ts";
 
 const NOW = 1_800_000_000_000;
@@ -17,14 +17,15 @@ const facts = (patch: Partial<OverviewFacts> = {}): OverviewFacts => ({
   approvals: { pending: [], demonstrationPending: 0 },
   business: { liveFlag: true, live: [], demonstration: [] },
   n8n: { configured: false, evidence: noEvidence(5 * MIN), view: null, keyScope: null, readAt: null, failure: null, address: null },
+  home: noHome(),
   ...patch,
 });
 
 describe("overview", () => {
   it("counts only set-up services, and says so when none is", () => {
     const o = buildOverview(facts());
-    assert.equal(o.summary.total, 2);
-    assert.equal(o.summary.counts.not_configured, 2);
+    assert.equal(o.summary.total, 7);
+    assert.equal(o.summary.counts.not_configured, 7);
     assert.equal(o.summary.counts.operational, 0);
   });
 
@@ -78,7 +79,7 @@ describe("overview", () => {
     assert.equal(o.demonstration[0]!.source, "fixture");
     assert.equal(o.demonstration[0]!.state, "unverified");
     assert.equal(o.services.some((s) => s.id.startsWith("demo:")), false);
-    assert.equal(o.summary.total, 2);
+    assert.equal(o.summary.total, 7);
   });
 
   it("separates real approvals from demonstration approvals", () => {
