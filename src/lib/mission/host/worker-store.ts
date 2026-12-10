@@ -35,6 +35,8 @@ export type WorkerQueue = {
   cancelled(taskId: string, attempt: number): boolean;
   /** True under the global stop or while the workforce gate is closed. */
   paused?(): boolean;
+  /** True when this task is a restricted Claude Code step of device work, which only a worker that isolates it may start. */
+  requiresIsolation?(taskId: string): boolean;
 };
 
 export class WorkerError extends Error {
@@ -97,6 +99,8 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
   const windows = new Map<string, number[]>();
   /** Workers that asked for work without the start check, so the owner can be told to upgrade them. In memory only. */
   const outdated = new Map<string, number>();
+  /** What each lease's worker declared at claim. Not kept across a restart: a restricted device step then fails closed at start. */
+  const leaseCapabilities = new Map<string, string[]>();
 
   /**
    * One immediate transaction. A `Refusal` commits what was done (the clean-up that goes with the refusal) and then
@@ -323,6 +327,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         queue.fail(taken.taskId, taken.attempt, "the task already has an active lease", true, true);
         return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       }
+      leaseCapabilities.set(leaseId, body.capabilities ?? []);
       return { job: parsed.data, retryAfterMs: 0 };
     },
 
@@ -350,6 +355,11 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         if (queue.cancelled(lease.task_id, lease.attempt)) {
           endCancelled(lease, lease.started_at === null ? "cancelled before the tool was launched" : "cancelled as the tool was launched");
           throw new Refusal(new WorkerError(409, "cancelled"));
+        }
+        if (queue.requiresIsolation?.(lease.task_id) && !leaseCapabilities.get(lease.lease_id)?.includes("claude_isolation_v1")) {
+          endLease(lease, "revoked", "the worker does not isolate Claude Code");
+          queue.fail(lease.task_id, lease.attempt, "this step needs a desktop worker that holds Claude Code to reading only", true, lease.started_at === null);
+          throw new Refusal(new WorkerError(409, "isolation_required"));
         }
         if (queue.paused?.()) {
           endLease(lease, "revoked", "paused before the tool was launched");

@@ -35,7 +35,7 @@ import { buildBriefing, renderBriefing } from "../workflows/briefing.ts";
 import { chainStepInput, chainStepTitle, createReviewStore, reviewRequest, type ReviewRequest, type Spawn } from "./agents-reviews.ts";
 import { capabilityRegistry } from "../agents/capabilities.ts";
 import { active as activeState } from "../agents/task-state.ts";
-import { estimateReservation, stepRole, type StepRole } from "../agents/reservation.ts";
+import { estimateReservation, reservationLimits, stepRole, type StepRole } from "../agents/reservation.ts";
 import { AgentsError, agentLimits, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
@@ -1135,6 +1135,12 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (gone) lease?.release(taskId);
       return gone;
     },
+    requiresIsolation(taskId) {
+      const t = store.task(taskId);
+      if (!t || conversationOf(t) !== null || executorOf(t.route.providerId) !== "claude_code") return false;
+      if (((t.params as { profile?: string }).profile ?? "read_only") === "develop") return false;
+      return isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id);
+    },
     paused: () => store.stopped() || !store.gates().execute || !options.live || options.workerLive !== true,
   };
 
@@ -1171,6 +1177,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * build it: the author's prompt in full, and the reviewer's and the reviser's with marked slots for what a run adds. For
      * the owner to read before approving a plan. Creates nothing.
      */
+    /** What bounds a delegated chain's token spend: the owner's limit on the agent's budget (every step reserves against it atomically at claim) and the most one step may reserve. */
+    budgetFor(agentId: string) {
+      const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens");
+      return { tokenLimit: b ? b.limit : null, stepCeiling: reservationLimits.ceiling };
+    },
     previewBriefs(input: { agentId: string; objective: string; title?: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
       const agent = store.agents().find((a) => a.id === input.agentId);
       const template = agent ? templateById.get(agent.templateId) : undefined;

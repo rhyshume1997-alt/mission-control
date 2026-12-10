@@ -424,7 +424,7 @@ it("read-only and research Claude Code jobs run isolated: restricted, no MCP, on
 it("configured Claude Code arguments that widen or replace the isolation are found, in both forms", () => {
   assert.deepEqual(isolationConflicts([]), []);
   assert.deepEqual(isolationConflicts(["--model", "sonnet"]), [], "harmless arguments pass");
-  for (const bad of ["--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedTools", "--allowed-tools=Bash", "--tools", "--disallowedTools", "--permission-mode", "--permission-mode=acceptEdits", "--plugin-dir", "--dangerously-skip-permissions", "--add-dir=C:/", "--ALLOWEDTOOLS"]) {
+  for (const bad of ["--resume", "-r", "--continue", "-c", "--session-id", "--session-id=0f3c9a2e", "--fork-session", "-R", "--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedTools", "--allowed-tools=Bash", "--tools", "--disallowedTools", "--permission-mode", "--permission-mode=acceptEdits", "--plugin-dir", "--dangerously-skip-permissions", "--add-dir=C:/", "--ALLOWEDTOOLS"]) {
     assert.deepEqual(isolationConflicts(["--model", "sonnet", bad]), [bad], bad);
   }
 });

@@ -84,7 +84,8 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (withContext && memories) {
       for (const e of executions.list(owner, chatId)) {
         if (recent.length >= 3) break;
-        if (e.state !== "delivered" || !isTool(e.author) || e.id === exclude) continue;
+        // A reply from work a device started never goes into ordinary project context.
+        if (e.state !== "delivered" || !isTool(e.author) || e.id === exclude || companion.isWork(e.id)) continue;
         try { recent.push({ who: relayLabel[e.author], asked: (e.objective.split(NL + "---")[0] ?? "").trim(), reply: source(owner, e.id).reply }); } catch { /* no reply to summarise */ }
       }
     }
@@ -92,11 +93,14 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const projectId = ctx?.projectId ?? null;
     // Sessions the worker reported for earlier jobs are kept first, so a follow-up sees the latest one.
     if (projectId && kind === "follow-up") capture(owner, chatId);
-    const prior = projectId ? projects.sessionFor(projectId, tool)?.sessionId ?? null : null;
+    // A session recorded from device work is never continued or mentioned by an ordinary job.
+    const recorded = projectId ? projects.sessionFor(projectId, tool) : null;
+    const fromDevice = !!recorded && companion.isWork(recorded.executionId);
+    const prior = recorded && !fromDevice ? recorded.sessionId : null;
     const summarised = !!ctx?.text || kind === "follow-up";
     // Only a follow-up to the same tool may continue its session. The host decides, from what it stored; a request cannot name one.
     const stable = !!projectId && !access.repo && access.profile !== "develop";
-    const resume = projectId && kind === "follow-up" && stable ? projects.resumable(owner, projectId, tool, access) : null;
+    const resume = projectId && kind === "follow-up" && stable && !fromDevice ? projects.resumable(owner, projectId, tool, access) : null;
     const asked = resume?.ok ? resume : null;
     const contextNote = !withContext ? "Nothing was added to a suggested step, so it was sent exactly as you approved it." : ctx ? ctx.note : "This chat has no project, so no project context went with it.";
     const refusal = resume && !resume.ok ? resumeRefusals[resume.reason] : kind === "follow-up" && projectId && !stable ? resumeRefusals.has_repository : "";
@@ -116,7 +120,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude, { profile: a.profile, repo: a.repo }, opts.memories !== false);
     const text = opts.contextText !== undefined ? opts.contextText : hand?.text ?? null;
     // An approved part never continues a session or moves to another folder: it runs exactly as approved.
-    const session = opts.approved ? undefined : hand?.session;
+    const session = opts.approved || opts.memories === false ? undefined : hand?.session;
     const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: text, ...(opts.approved ? { approved: opts.approved, contextApproved: true } : {}), ...(session ? { session } : {}) });
     if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: session?.key ?? null });
     writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
@@ -134,7 +138,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (!projectId) return;
     const seen = new Set<string>();
     for (const e of executions.list(owner, chatId)) {
-      if (e.state !== "delivered" || !isTool(e.author) || seen.has(e.author)) continue;
+      if (e.state !== "delivered" || !isTool(e.author) || seen.has(e.author) || companion.isWork(e.id)) continue;
       seen.add(e.author);
       if (projects.sessionFor(projectId, e.author)?.executionId === e.id) continue;
       const steps = executions.detail(owner, e.id).steps;

@@ -228,12 +228,40 @@ in `docs/COMPANION-API.md`. The rules:
   tool must still be cleared for device work. A reply from device work cannot be
   forwarded or followed up on the web (forward, forward-last and follow-up all
   refuse it); the device's next-step approval is the only way on, which keeps the
-  credential, clearance and limits.
+  credential, clearance and limits. Device replies are also kept out of ordinary
+  web context: they are not gathered into a later web job's project context (with
+  chat memory on or off), their sessions are not recorded for the project, and an
+  ordinary follow-up never resumes a session that came from device work.
+- The lease records what the worker declared at claim. A restricted device Claude
+  step is checked again at `jobs/start`: if the leasing worker did not declare
+  `claude_isolation_v1` (or the host restarted and the lease no longer knows), the
+  start is refused, the lease ends and the step goes back to wait.
+- The approval digest (version 3) also binds a fingerprint of the device-work
+  policy: which tools are cleared and in which roles, the worker capability
+  `claude_isolation_v1`, the restricted Claude tool lists for each profile, and the
+  refused launch arguments. It is derived, so a change to any of them changes it
+  (`policyVersion`, shown in the proposal with a short fingerprint, is bumped when
+  the meaning of those inputs changes). It is recomputed at approve time; a
+  difference answers 409 `stale`.
+- Token spend: every step of a delegated chain reserves tokens against the owner's
+  limit for the agent's budget in the same transaction that claims it, and is
+  refused if the reservation would pass the limit, so a device chain cannot spend
+  beyond that cap; one step reserves at most 200,000 tokens. The cap (null when
+  none is set, which refuses every step) and that ceiling are part of the digest and
+  shown in the proposal, so changing the cap after the owner looked makes the
+  proposal stale. Time is bounded by the per-step and whole-chain limits, also in
+  the digest. Turns inside a tool run are bounded only by those limits and by the
+  tokens reserved.
+- Accepted residual risks: a log upload for a revoked chain answers "stop" but does
+  not itself end the lease (the next check, result or expiry does); and the
+  effective model a worker applies when the tool's own default is used is set on the
+  desktop (the proposal says so) and is not bound.
 - A read-only or research Claude job is not launched if the worker's configured
   prefix arguments contain any of `--add-dir`, `--mcp-config`, `--settings`,
   `--setting-sources`, `--allowedTools`, `--tools`, `--disallowedTools`,
-  `--permission-mode`, `--plugin-dir`, `--bare`, `--safe-mode` or a bypass flag (also
-  in `--flag=value` form); the worker logs a "Security: refusing to launch" line.
+  `--permission-mode`, `--plugin-dir`, `--bare`, `--safe-mode`, a session-selection flag (`--resume`,
+  `-r`, `--continue`, `-c`, `--session-id`, `--fork-session`) or a bypass flag (also in
+  `--flag=value` form). Session selection stays with the worker itself; the worker logs a "Security: refusing to launch" line.
   Residual risk: the worker's `command` is configured by the owner and trusted. A
   wrapper script in its place could drop the flags, and nothing here can see that.
   The refused-call log line names only the tool and its target (capped), never

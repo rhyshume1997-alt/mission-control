@@ -9,14 +9,14 @@ const GiB = 1024 ** 3;
 const resources = (at: number) => ({ ramFreeBytes: 20 * GiB, ramTotalBytes: 32 * GiB, vramFreeBytes: 14 * GiB, vramTotalBytes: 16 * GiB, gpuUtil: 2, mode: "Dev" as const, at });
 const pair = { executor: "ollama" as const, model: "qwen2.5-coder:14b" };
 
-function setup(jobs: QueueJob[] = [fakeJob()]) {
+function setup(jobs: QueueJob[] = [fakeJob()], extra: { requiresIsolation?: (taskId: string) => boolean } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(workerMigration.sql);
   db.exec(workerStartSql);
   let now = 1_000_000;
   const audits: string[] = [];
   const fq = createFakeQueue(jobs);
-  const store = createWorkerStore(db, { queue: fq.queue, clock: () => now, audit: (actor, action) => audits.push(`${actor}: ${action}`) });
+  const store = createWorkerStore(db, { queue: { ...fq.queue, ...extra }, clock: () => now, audit: (actor, action) => audits.push(`${actor}: ${action}`) });
   const { token } = store.createEnrolment("owner@example.test");
   const { workerId, secret } = store.enrol(token, "Desktop");
   const worker = store.authenticate(`Bearer ${workerId}.${secret}`) as WorkerRow;
@@ -29,6 +29,20 @@ const claimOne = (s: ReturnType<typeof setup>, started = true) => {
   if (started) s.store.start(s.worker, { leaseId: r.job.leaseId, leaseToken: r.job.leaseToken });
   return r.job;
 };
+it("a restricted device Claude step is started only by a worker that declared claude_isolation_v1", () => {
+  const claim = (caps: string[]) => {
+    const s = setup([fakeJob({ executor: "claude_code", model: null, ownerInitiated: true })], { requiresIsolation: () => true });
+    const r = s.store.claim(s.worker, { capabilities: caps as never, resources: resources(s.now()), admissible: [{ executor: "claude_code", model: null }] });
+    assert.ok(r.job);
+    return { s, job: r.job };
+  };
+  const old = claim(["start_check"]);
+  assert.throws(() => old.s.store.start(old.s.worker, { leaseId: old.job.leaseId, leaseToken: old.job.leaseToken }), (e: unknown) => e instanceof WorkerError && e.code === "isolation_required");
+  assert.equal(old.s.fq.task(old.job.taskId)?.state, "queued", "the step goes back to wait for an updated worker");
+  const current = claim(["start_check", "claude_isolation_v1"]);
+  assert.equal(current.s.store.start(current.s.worker, { leaseId: current.job.leaseId, leaseToken: current.job.leaseToken }).ok, true);
+});
+
 const lost = (fn: () => unknown) => assert.throws(fn, (e: unknown) => e instanceof WorkerError && e.status === 409);
 
 it("enrolment tokens are single use, expire after 15 minutes and are stored only as hashes", () => {

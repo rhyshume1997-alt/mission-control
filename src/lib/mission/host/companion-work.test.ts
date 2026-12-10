@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,6 +38,7 @@ function fakePort() {
     cancelled: [] as string[],
     chains: new Map<string, ChainView>(),
     stopped: false,
+    tokenLimit: 2_000_000 as number | null,
     n: 0,
   };
   const port: ExecutionPort = {
@@ -56,6 +58,7 @@ function fakePort() {
     note: () => { throw new Error("no_agent_step_left"); },
     logs: () => [],
     stopped: () => state.stopped,
+    budgetFor: () => ({ tokenLimit: state.tokenLimit, stepCeiling: 200_000 }),
     targets: () => ({ agentId: "reviewer", repos: state.repos, installed: [...state.installed], models: {}, online: true }),
   };
   return { port, state };
@@ -321,10 +324,10 @@ it("no silent provider fallback: an author or reviewer that is no longer availab
 });
 
 it("the digest binds the reviewer, both models, the repository, the access, the brief and the context", () => {
-  const base = { proposalId: "cw-1", expiresAt: 100, credential: "cc-1", chat: "c1", project: "p1", agentId: "reviewer", repoProject: null, dispatch: "d".repeat(64), author: "claude_code", reviewer: "codex", authorModel: null, reviewerModel: null, profile: "read_only", repo: null, brief: "do it", contextHash: "a".repeat(64) };
+  const base = { policy: "p".repeat(64), tokenCap: 400000, stepCeiling: 200000, proposalId: "cw-1", expiresAt: 100, credential: "cc-1", chat: "c1", project: "p1", agentId: "reviewer", repoProject: null, dispatch: "d".repeat(64), author: "claude_code", reviewer: "codex", authorModel: null, reviewerModel: null, profile: "read_only", repo: null, brief: "do it", contextHash: "a".repeat(64) };
   const d = workDigest(base);
   assert.equal(workDigest({ ...base }), d);
-  for (const change of [{ reviewer: "gemini" }, { reviewer: null }, { authorModel: "m1" }, { reviewerModel: "m2" }, { repo: "r" }, { profile: "research" }, { brief: "do it!" }, { contextHash: "b".repeat(64) }, { author: "grok" }, { project: "p2" }, { chat: "c2" }, { credential: "cc-2" }, { proposalId: "cw-2" }, { expiresAt: 101 }, { agentId: "other" }, { repoProject: "p" }, { dispatch: "e".repeat(64) }])
+  for (const change of [{ policy: "q".repeat(64) }, { tokenCap: 300000 }, { tokenCap: null }, { stepCeiling: 100000 }, { reviewer: "gemini" }, { reviewer: null }, { authorModel: "m1" }, { reviewerModel: "m2" }, { repo: "r" }, { profile: "research" }, { brief: "do it!" }, { contextHash: "b".repeat(64) }, { author: "grok" }, { project: "p2" }, { chat: "c2" }, { credential: "cc-2" }, { proposalId: "cw-2" }, { expiresAt: 101 }, { agentId: "other" }, { repoProject: "p" }, { dispatch: "e".repeat(64) }])
     assert.notEqual(workDigest({ ...base, ...change }), d, JSON.stringify(change));
 });
 
@@ -1180,6 +1183,97 @@ it("a reply from a device's work cannot be forwarded or followed up on the web, 
     r.finish(sent.execution.rootTaskId, "FIXTURE web reply");
     assert.equal((await web(r, "forward", { executionId: sent.execution.id, to: "codex", note: "" })).status, 201);
     assert.equal((await web(r, "follow-up", { executionId: sent.execution.id, message: "and the changelog" })).status, 201);
+  } finally { r.close(); }
+});
+
+it("a device's reply never enters the context of a later web job in the same project chat, with chat memory on or off", async () => {
+  for (const memory of [1, 0]) {
+    const r = rig();
+    try {
+      const project = r.ws.store.saveProject("u1", { name: "Site", instructions: "Keep to British English." });
+      const d = r.device("Desk PC");
+      const one = await d.run("Ask Claude to read the notes", { projectId: project.id });
+      const canary = "CANARY-" + randomBytes(6).toString("hex");
+      r.finish(one.execution.rootTaskId, "FIXTURE device reply " + canary);
+      const chatId = (r.db.prepare("select chat_id from ws_executions where id = ?").get(one.execution.id) as { chat_id: string }).chat_id;
+      r.db.prepare("update ws_chats set memory = ? where id = ?").run(memory, chatId);
+      const sent = await (await web(r, "send", { chatId, text: "Ask Codex to read the licence file" })).json() as any;
+      r.finish(sent.execution.rootTaskId, "FIXTURE web reply");
+      const later = await web(r, "send", { chatId, text: "Ask Codex to read the changelog" });
+      assert.equal(later.status, 201);
+      const all = r.state.delegated.slice(1).map((x) => x.objective).join("\n");
+      assert.ok(!all.includes(canary), "not in any delegated prompt or objective, memory " + memory);
+      const rows = (sql: string) => JSON.stringify(r.db.prepare(sql).all());
+      assert.ok(!rows("select * from ws_handoffs").includes(canary), "not in any stored hand-off (context, notes, prior session)");
+      assert.ok(!rows("select * from ws_project_sessions").includes(canary), "not in any captured session");
+      assert.ok(!rows("select objective from ws_executions where id <> '" + one.execution.id + "'").includes(canary), "not in any later execution's objective");
+      const web2 = (await later.json()) as any;
+      assert.ok(!JSON.stringify(web2).includes(canary), "not in the response that started the job");
+      if (memory) assert.match(all, /FIXTURE web reply/, "ordinary replies still reach later jobs");
+    } finally { r.close(); }
+  }
+});
+
+it("the approval binds a fingerprint of the device-work policy: a clearance changed between propose and approve makes the proposal stale, and the proposal shows the policy version", async () => {
+  const clearance = { ...allCleared };
+  const r = rig(clearance);
+  try {
+    const d = r.device("Desk PC");
+    const p = await d.propose("Ask Claude to read the notes");
+    assert.equal(p.status, 201, JSON.stringify(p.body));
+    assert.equal(p.body.proposal.policy.version, 1);
+    assert.match(p.body.proposal.policy.fingerprint, /^[0-9a-f]{12}$/);
+    (clearance as Record<string, unknown>).codex = { ok: false, why: "changed after the owner looked" };
+    const a = await d.call("approve", "POST", { proposalId: p.body.proposal.id, digest: p.body.proposal.digest });
+    assert.equal(a.status, 409, JSON.stringify(a.body));
+    assert.equal(a.body.code ?? a.body.error, "stale");
+    assert.equal(r.state.delegated.length, 0, "nothing was started");
+    const again = await d.propose("Ask Claude to read the notes");
+    assert.notEqual(again.body.proposal.policy.fingerprint, p.body.proposal.policy.fingerprint, "the new proposal shows the new policy");
+  } finally { r.close(); }
+});
+
+it("the approval binds the token cap: it is shown in the proposal, and a cap changed between propose and approve makes the proposal stale", async () => {
+  const r = rig();
+  try {
+    const d = r.device("Desk PC");
+    const p = await d.propose("Ask Claude to read the notes");
+    assert.equal(p.status, 201, JSON.stringify(p.body));
+    assert.equal(p.body.proposal.spend.tokenCap, 2_000_000);
+    assert.equal(p.body.proposal.spend.maxStepReservation, 200_000);
+    r.state.tokenLimit = 300_000;
+    const a = await d.call("approve", "POST", { proposalId: p.body.proposal.id, digest: p.body.proposal.digest });
+    assert.equal(a.status, 409, JSON.stringify(a.body));
+    assert.equal(r.state.delegated.length, 0);
+    const again = await d.propose("Ask Claude to read the notes");
+    assert.equal(again.body.proposal.spend.tokenCap, 300_000);
+    r.state.tokenLimit = null;
+    const none = await d.call("approve", "POST", { proposalId: again.body.proposal.id, digest: again.body.proposal.digest });
+    assert.equal(none.status, 409, "removing the cap is a change too");
+  } finally { r.close(); }
+});
+
+it("a session recorded from device work is never captured for the project or resumed by an ordinary follow-up", async () => {
+  const r = rig();
+  try {
+    const project = r.ws.store.saveProject("u1", { name: "Site", instructions: "Keep to British English." });
+    const d = r.device("Desk PC");
+    const one = await d.run("Ask Claude to read the notes", { projectId: project.id });
+    r.finish(one.execution.rootTaskId, "FIXTURE device reply");
+    const chatId = (r.db.prepare("select chat_id from ws_executions where id = ?").get(one.execution.id) as { chat_id: string }).chat_id;
+    const projects = createProjects(r.db, r.ws.store, () => r.clock.t);
+    const sent = await (await web(r, "send", { chatId, text: "Ask Claude to read the licence file" })).json() as any;
+    r.finish(sent.execution.rootTaskId, "FIXTURE web reply");
+    // A follow-up captures sessions first: the device's execution is passed over.
+    assert.equal((await web(r, "follow-up", { executionId: sent.execution.id, message: "and the changelog" })).status, 201);
+    assert.equal(projects.sessionFor(project.id, "claude_code"), null, "nothing was recorded from device work");
+    // A session already recorded against a device execution is ignored, not resumed or mentioned.
+    projects.noteSession("u1", project.id, "claude_code", "0f3c9a2e-1111-2222-3333-444455556666", one.execution.id);
+    const res = await web(r, "follow-up", { executionId: sent.execution.id, message: "and the licence too" });
+    assert.equal(res.status, 201);
+    const hand = projects.handoff("u1", ((await res.json()) as any).execution.id);
+    assert.equal(hand?.resumeSession ?? null, null, "the device session was not resumed");
+    assert.equal(hand?.priorSession ?? null, null, "and not mentioned");
   } finally { r.close(); }
 });
 

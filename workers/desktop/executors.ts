@@ -150,7 +150,7 @@ export function claudeToolPolicy(profile: Job["profile"], configured: string[] |
  * - `--disable-slash-commands` turns off skills and commands.
  * A refused call is reported in the result's `permission_denials`, which the worker logs as a security event.
  */
-const isolationWidening = new Set(["--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedtools", "--allowed-tools", "--tools", "--disallowedtools", "--disallowed-tools", "--permission-mode", "--plugin-dir", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--safe-mode", "--permission-prompt-tool"]);
+export const isolationWidening = new Set(["--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedtools", "--allowed-tools", "--tools", "--disallowedtools", "--disallowed-tools", "--permission-mode", "--plugin-dir", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--safe-mode", "--permission-prompt-tool", "--resume", "-r", "--continue", "-c", "--session-id", "--fork-session"]);
 /**
  * The configured prefix arguments of a read-only or research Claude Code job that would widen or replace the isolation
  * (or are a bypass), in both `--flag value` and `--flag=value` forms. A job with any of them is not launched.

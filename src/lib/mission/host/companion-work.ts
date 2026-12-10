@@ -7,6 +7,7 @@ import type { Relay } from "./workspace-relay.ts";
 import type { Projects } from "./workspace-projects.ts";
 import { NotFound, type WorkspaceStore } from "./workspace-store.ts";
 import { parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
+import { claudeToolPolicy, isolationWidening } from "../../../../workers/desktop/executors.ts";
 
 /**
  * The companion work scope: a named device may ask for agent work, see exactly what would be sent, and start it only
@@ -90,6 +91,24 @@ export const toolRefusalIn = (table: Record<RelayTool, ToolClearance>, tool: str
 };
 export const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(deviceTools, tool, role);
 
+const roles: Role[] = ["do the work", "review the work", "take the next step"];
+/**
+ * A short fingerprint of the policy that decides what device work may do: which tools are cleared and in which roles, the
+ * worker capability a Claude step needs, the restricted Claude tool lists for each profile and the launch arguments a
+ * restricted launch refuses. It is part of the approval digest and recomputed at approve time, so a change to any of them
+ * after the owner looked makes the proposal stale. It is derived, so no change can be forgotten; `policyVersion` is the
+ * label shown, to be bumped when the meaning of the fingerprint's inputs changes.
+ */
+export const policyVersion = 1;
+export const policyFingerprint = (table: Record<RelayTool, ToolClearance>): string =>
+  sha(JSON.stringify({
+    v: policyVersion,
+    clearance: relayTools.map((t) => [t, roles.map((role) => toolRefusalIn(table, t, role))]),
+    capability: "claude_isolation_v1",
+    claudeTools: (["read_only", "research"] as const).map((p) => [p, claudeToolPolicy(p, undefined)]),
+    refusedArguments: [...isolationWidening].sort(),
+  }));
+
 const providerOf: Record<string, string> = { claude_code: "Anthropic", codex: "OpenAI", gemini: "Google", grok: "xAI", chatgpt: "OpenAI" };
 const accessText = { read_only: "Read only: it can answer and read, and changes nothing.", research: "Research: it can read the web, and changes nothing." } as const;
 /** A chain that has ended, as the agents host reports it (a cancelled or failed step hands the chain to the owner). */
@@ -98,6 +117,8 @@ const ended = new Set(["accepted", "awaiting_owner", "owner_accepted", "owner_re
 type Profile = "read_only" | "research";
 type Row = Record<string, unknown>;
 type Fields = {
+  /** The fingerprint of the device-work policy (see `policyFingerprint`), the owner's token limit for the agent, and the most one step may reserve. */
+  policy: string; tokenCap: number | null; stepCeiling: number;
   proposalId: string; expiresAt: number; credential: string; chat: string; project: string | null; author: string; reviewer: string | null; authorModel: string | null; reviewerModel: string | null;
   profile: string; repo: string | null; repoProject: string | null; agentId: string | null; brief: string; contextHash: string;
   /** The digest of every text the chain's steps receive (null for a single step with no reviewer). */
@@ -124,7 +145,7 @@ export const workLimitsView = (reviewer: string | null) => ({ stepMinutes: compa
  */
 export const workDigest = (f: Fields): string =>
   sha(JSON.stringify({
-    v: 2, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
+    v: 3, policy: f.policy, tokenCap: f.tokenCap, stepCeiling: f.stepCeiling, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
     authorModel: f.authorModel, reviewerModel: f.reviewerModel, authorDefaultModel: f.authorModel === null, reviewerDefaultModel: f.reviewer ? f.reviewerModel === null : null,
     profile: f.profile, repo: f.repo, repoProject: f.repoProject, brief: f.brief, contextHash: f.contextHash, dispatch: f.dispatch,
     stepTimeoutMs: companionWorkLimits.timeoutMs, maxSteps: stepsFor(f.reviewer), chainMaxMs: stepsFor(f.reviewer) * companionWorkLimits.timeoutMs, attempts: companionWorkLimits.attempts, maxRevisions: f.reviewer ? 1 : 0,
@@ -158,9 +179,13 @@ export type CompanionWorkDeps = {
 export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
   const { store, executions, relay, projects } = deps;
   const clock = deps.clock;
-  const table: Record<RelayTool, ToolClearance> = { ...deviceTools, ...deps.clearance };
-  const clearedTools = (): RelayTool[] => relayTools.filter((t) => table[t].ok);
-  const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(table, tool, role);
+  // Read each time, so a change to the clearance takes effect (and makes an open proposal stale) at once.
+  const tableNow = (): Record<RelayTool, ToolClearance> => ({ ...deviceTools, ...deps.clearance });
+  const clearedTools = (): RelayTool[] => relayTools.filter((t) => tableNow()[t].ok);
+  const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(tableNow(), tool, role);
+  const policyNow = () => policyFingerprint(tableNow());
+  /** What bounds the device chain's token spend now: the owner's limit on the agent and the per-step ceiling. */
+  const spendNow = (agentId: string | null) => { const b = agentId ? executions.budgetFor?.(agentId) : undefined; return { tokenCap: b?.tokenLimit ?? null, stepCeiling: b?.stepCeiling ?? 0 }; };
   const audit = (actor: string, action: string, detail: string) => writeAudit(db, actor, action, detail);
   const immediate = <T>(body: () => T): T => {
     if (db.isTransaction) return body();
@@ -224,6 +249,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       brief: String(r.brief), contextHash: String(r.context_hash),
       context: (r.context_text as string) ?? null, contextNote: extra.contextNote ?? "",
       limits: { ...workLimitsView(reviewer), retries: companionWorkLimits.attempts - 1, excludesRetriesAndQueue: true, note: `Each step may run up to ${companionWorkLimits.timeoutMs / 60_000} minutes. A step that fails is tried at most ${companionWorkLimits.attempts - 1} more time. ${reviewer ? `A reviewed chain can take up to ${stepsFor(reviewer)} steps, so ${(stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000} minutes in all` : `This is one step, so ${companionWorkLimits.timeoutMs / 60_000} minutes in all`}, but that total leaves out any retry (each step can be tried ${companionWorkLimits.attempts} times) and any time spent waiting for the desktop to pick the job up. There is no later step after a single step, so nothing else is sent after it.` },
+      policy: { version: policyVersion, fingerprint: policyNow().slice(0, 12) },
+      spend: { ...spendNow(fresh.agentId), perStepNote: "Each step reserves tokens against the owner's limit for this agent before it starts, and is refused if that would pass the limit. Nothing else spends on its behalf.", maxStepReservation: spendNow(fresh.agentId).stepCeiling },
       deviceTools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t] })),
       maxRevisions: reviewer ? 1 : 0,
       sends: sends({ author, reviewer, repo: (r.repo as string) ?? null }),
@@ -234,7 +261,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     projects(owner: string) { return { projects: store.projects(owner).map((p) => ({ id: p.id, name: p.name })) }; },
     /** The tools that may do device work, and the others with the reason each is refused. */
     tools() {
-      return { tools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t], basis: (table[t] as { basis: string }).basis })), refused: relayTools.filter((t) => !table[t].ok).map((t) => ({ tool: t, label: relayLabel[t], why: (table[t] as { why: string }).why })) };
+      return { tools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t], basis: (tableNow()[t] as { basis: string }).basis })), refused: relayTools.filter((t) => !tableNow()[t].ok).map((t) => ({ tool: t, label: relayLabel[t], why: (tableNow()[t] as { why: string }).why })) };
     },
     /** Whether an execution is work a device started. A lookup that fails counts as yes, so the stricter rules apply. */
     isWork(executionId: string): boolean {
@@ -303,6 +330,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       const fields: Fields = {
         proposalId: id, expiresAt, credential: credentialId, chat: chatId, project: project?.id ?? null, author: named.tool, reviewer, authorModel: prepared.authorModel, reviewerModel: prepared.reviewerModel,
         profile, repo, repoProject: prepared.repoProject, agentId: prepared.agentId, brief: named.objective, contextHash: sha(prepared.text ?? ""), dispatch: prepared.approved?.digest ?? null,
+        policy: policyNow(), ...spendNow(prepared.agentId),
       };
       const digest = workDigest(fields);
       immediate(() => {
@@ -359,11 +387,11 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         const now: Fields = {
           proposalId: String(p.id), expiresAt: Number(p.expires_at), credential: credentialId, chat: String(p.chat_id), project: (p.project_id as string) ?? null, author, reviewer: storedReviewer,
           authorModel: fresh.authorModel, reviewerModel: fresh.reviewerModel, profile, repo, repoProject: fresh.repoProject, agentId: fresh.agentId, brief: String(p.brief),
-          contextHash: sha(fresh.text ?? ""), dispatch: fresh.approved?.digest ?? null,
+          contextHash: sha(fresh.text ?? ""), dispatch: fresh.approved?.digest ?? null, policy: policyNow(), ...spendNow(fresh.agentId),
         };
         if (sha(storedContext ?? "") !== p.context_hash) { expire(String(p.id)); return fail(409, "stale", "The stored proposal does not match what was shown, so it was not started."); }
         if (now.contextHash !== p.context_hash) { expire(String(p.id)); return fail(409, "stale", "The project context changed since you looked at this, so it was not started. Ask again to see the new proposal."); }
-        if (workDigest(now) !== p.digest) { expire(String(p.id)); return fail(409, "stale", "Where this goes, the models or the limits changed since you looked at this, so it was not started. Ask again to see the new proposal."); }
+        if (workDigest(now) !== p.digest) { expire(String(p.id)); return fail(409, "stale", "Where this goes, the models, the limits, the token cap or the rules for device work changed since you looked at this, so it was not started. Ask again to see the new proposal."); }
         if (liveRoots(credentialId).length >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
         const claimed = db.prepare("update companion_work_proposals set state = 'approved', decided_at = ? where id = ? and state = 'proposed' and digest = ?").run(clock(), p.id as string, input.digest);
         if (Number(claimed.changes) !== 1) return fail(409, "already_used", "That proposal was already approved and started once.");

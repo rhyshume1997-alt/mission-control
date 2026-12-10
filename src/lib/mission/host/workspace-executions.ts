@@ -46,6 +46,8 @@ export type ExecutionPort = {
   holder?(taskId: string): { online: boolean; stale?: boolean } | null;
   /** Completed real runs per desktop tool on this host (evidence for plan proposals). */
   measured?(): Record<string, number>;
+  /** The owner's token limit for the agent's delegated steps (null when none is set, so no step can reserve) and the most one step may reserve. */
+  budgetFor?(agentId: string): { tokenLimit: number | null; stepCeiling: number };
   /** The exact text the author and the reviewer would receive for a delegated step. Creates nothing. */
   briefs?(input: { agentId: string; objective: string; /** The task title when it is not the objective's own first words (companion work sends the brief and its context as one objective). */ title?: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null;
 };
@@ -273,6 +275,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       port.cancel(user, rootTaskId);
     },
     targets: () => port.targets(),
+    budgetFor: (agentId: string) => port.budgetFor?.(agentId),
     /**
      * `approved` is set for a part of an approved plan: the agent and project the owner approved, and the digest of what
      * they approved. The part is refused if either now resolves differently, and the digest goes with the chain so every

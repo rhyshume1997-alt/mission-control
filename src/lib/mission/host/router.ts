@@ -249,6 +249,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         },
         measured: () => agents.measured(),
         briefs: (input) => agents.previewBriefs(input),
+        budgetFor: (agentId) => agents.budgetFor(agentId),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable
