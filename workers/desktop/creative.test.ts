@@ -166,7 +166,8 @@ it("end to end: Claude Code runs in the creative project with scoped tools, the 
     assert.ok(denied.includes("mcp__davinci__start_render") && denied.includes("mcp__davinci__stop_render") && denied.includes("Bash"));
     assert.ok(received.args.some((a) => a.toLowerCase().includes("content library")), "the media library is added for reading");
     assert.ok(!received.args.some((a) => /dangerously|bypass/i.test(a)));
-    const subfolder = readdirSync(project).find((n) => n.endsWith("-t-demo1"))!;
+    // The subfolder the worker named for this run (earlier tests leave others for a fixed date in the same project).
+    const subfolder = /Your working subfolder for this run is "([^"]+)"/.exec(received.stdin)![1]!;
     assert.ok(existsSync(join(project, subfolder, "made by stub.txt")));
     const out = t.result!.output;
     assert.match(out, /Nothing was copied to Mission Control/);
