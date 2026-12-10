@@ -299,3 +299,23 @@ Still open from before: stop test on a running mission; persistence after a rest
   2. Typecheck and test:mission on 1a2f2cc.
   3. Live demo once Resolve is closed: Claude reply, Ozo hop to Codex on "yes", a follow-up that continues the real session, then Gemini.
   4. Owner checklist items as they come.
+
+## 10 Dec 2026, 19:50: Ozo with ChatGPT, reviewed by ChatGPT, on `claude/ozo-integrated` 80d7eae
+
+- ChatGPT is signed in to the OpenCode desktop app (method "oauth", not a paid key). A real read-only job replied in 2.7 s.
+- The worker now reads `opencode auth list --format json`. The plain listing in 2.4.5 shows only "stored", so a real ChatGPT sign-in was being refused as unclear.
+- Ozo suggests ChatGPT to check a reply once it is signed in, then Codex, then Claude Code. ChatGPT never reviews.
+- The cloud session's fixes are merged: no composer for viewers, ChatGPT in the delegate picker, and the hop card only for the latest reply.
+- Live run on 9 Dec, with real tools: Claude replied in 19 s; Ozo suggested a hop; "yes" sent it to Codex, which checked the reply. The run stopped early on an API connection error, so Gemini, Grok, the Muse and image cards, and Qwen were NOT RUN live. Evidence is in the scratchpad `ozo-live2/`.
+- Bug found live and fixed: "Follow up with Claude: ..." went to the local chat model. Typed follow-ups ("follow up with", "reply to", "continue with" and others) now continue that tool's latest reply.
+- ChatGPT review, in the owner's "izo work Miscon" chat:
+  - Round 1, FIX FIRST: an API key could pass beside "oauth" on one line; ChatGPT could be named as reviewer through the API; viewers still got the chat list and search; typed follow-ups could misroute.
+  - Round 2, FIX FIRST: the chat cache had to be tied to the login across remounts.
+  - Round 3, SHIP (6fec164), with one cosmetic nit, fixed in 80d7eae.
+- Test fix: the creative end-to-end test failed on any day except 8 Dec (a dated folder left by an earlier test). It now reads its folder from the job's note.
+- Checks on 80d7eae:
+  - typecheck clean;
+  - test:mission 979 of 988, where the 9 failures are the known Windows-only ones (credential file protection, fresh installation, sign-off, deployment safeguards with the nested WAL snapshots, Ozo mTLS);
+  - production build passes when vite is started through node. `npm run build` fails on this PC with "spawn vite ENOENT", which is a launcher path issue.
+- Not covered by an automated test: chat-list and search behaviour when the browser switches accounts or remounts the shell.
+- Nothing deployed. The release needs the owner's "deploy".
