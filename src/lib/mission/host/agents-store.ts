@@ -487,9 +487,24 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         }
       });
     },
-    /** Time out every running task past its deadline. Safe to call repeatedly. */
+    /**
+     * Time out every running task past its deadline, and stop every task left waiting on an approval that expired unanswered
+     * with nothing else still open to decide (no one can approve it any more, so it would wait forever). Safe to call repeatedly.
+     */
     expire(): string[] {
       return tx(() => {
+        const now = clock();
+        for (const row of db.prepare("select * from agent_tasks where state='awaiting_approval'").all()) {
+          const t = toTask(row);
+          const rows = (db.prepare("select id, action, digest, state, expires_at from agent_approvals where task_id=?").all(t.id) as { id: string; action: string; digest: string; state: string; expires_at: number }[])
+            .filter((a) => a.digest === sha(`${t.id}|${a.action}|${t.attempt}`));
+          if (rows.some((a) => a.state === "pending" && a.expires_at >= now)) continue;
+          const lapsed = rows.filter((a) => a.state === "pending" || a.state === "expired");
+          if (blockingApprovals(db, t.id, "", t.attempt, now) === 0 || lapsed.length === 0) continue;
+          for (const a of lapsed) db.prepare("update agent_approvals set state='expired' where id=? and state='pending'").run(a.id);
+          const actions = [...new Set(lapsed.map((a) => a.action))].join(", ");
+          setState(t, "cancelled", `Approval for ${actions} expired unanswered, so the task was stopped.`.slice(0, 600), { finished: now });
+        }
         const out: string[] = [];
         for (const row of db.prepare("select * from agent_tasks where state='running'").all()) {
           const t = toTask(row);
@@ -559,7 +574,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       return tx(() => {
         const t = requireTask(taskId);
         const digest = sha(`${taskId}|${action}|${t.attempt}`);
-        const res = db.prepare("update agent_approvals set state='used' where task_id=? and action=? and digest=? and state='granted' and expires_at>=?").run(taskId, action, digest, clock());
+        // One grant is used per call, even when the same action was granted more than once.
+        const res = db.prepare("update agent_approvals set state='used' where id = (select id from agent_approvals where task_id=? and action=? and digest=? and state='granted' and expires_at>=? order by decided_at, id limit 1)").run(taskId, action, digest, clock());
         return Number(res.changes) === 1;
       });
     },

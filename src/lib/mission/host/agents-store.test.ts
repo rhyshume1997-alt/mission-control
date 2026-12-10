@@ -570,3 +570,41 @@ it("an approval cannot be requested for a running task, and a lapsed one shows a
   time.now += agentLimits.approvalTtlMs + 1;
   assert.equal(store.approvals().find((a) => a.id === id)?.state, "expired", "the feed stops offering it");
 });
+
+it("two grants for the same action are used one at a time", () => {
+  const { store } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const one = store.requestApproval(t.id, "send_message");
+  const two = store.requestApproval(t.id, "send_message");
+  store.decide(owner, one, true);
+  store.decide(owner, two, true);
+  assert.equal(store.task(t.id)?.state, "queued");
+  assert.equal(store.consumeApproval(t.id, "send_message"), true);
+  assert.equal(store.consumeApproval(t.id, "send_message"), true);
+  assert.equal(store.consumeApproval(t.id, "send_message"), false);
+});
+
+it("a task left waiting on an approval that expired unanswered is stopped by the sweep, not left waiting forever", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const later = store.requestApproval(t.id, "publish");
+  time.now += agentLimits.approvalTtlMs / 2 + 1;
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "publish can still be decided");
+  store.decide(owner, later, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "send_message was never granted");
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "cancelled");
+  assert.match(store.task(t.id)?.note ?? "", /send_message expired unanswered/);
+  const lone = store.createTask(owner, spec());
+  store.requestApproval(lone.id, "spend");
+  time.now += agentLimits.approvalTtlMs + 1;
+  store.expire();
+  assert.equal(store.task(lone.id)?.state, "cancelled", "a single unanswered request stops the task too");
+});
