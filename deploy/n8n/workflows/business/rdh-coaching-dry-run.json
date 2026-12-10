@@ -1,0 +1,156 @@
+{
+  "name": "RDH Coaching (dry run, not authorised for live use)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## NOT AUTHORISED FOR LIVE USE\nNOT AUTHORISED FOR LIVE USE. Fixture data and a dry run only. This workflow sends no email, publishes nothing, changes no record and contacts no customer. It has no credentials.\n\nShows how a weekly check-in nudge list would be drafted.",
+        "height": 200,
+        "width": 420
+      },
+      "id": "rdh-coaching-dry-run-note",
+      "name": "Read first",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "rdh-coaching-dry-run-start",
+      "name": "Manual start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "rdh-coaching-dry-run-ixtureinput-0",
+              "name": "clientsMissingCheckIn",
+              "value": 3,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "rdh-coaching-dry-run-ixtureinput",
+      "name": "Fixture input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "rdh-coaching-dry-run-hatitwoulddo-0",
+              "name": "draft",
+              "value": "Three example clients have not checked in this week. Draft nudges only; none are sent.",
+              "type": "string"
+            },
+            {
+              "id": "rdh-coaching-dry-run-hatitwoulddo-1",
+              "name": "dryRun",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "rdh-coaching-dry-run-hatitwoulddo-2",
+              "name": "sent",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "rdh-coaching-dry-run-hatitwoulddo-3",
+              "name": "authorisedForLiveUse",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "rdh-coaching-dry-run-hatitwoulddo",
+      "name": "What it would do",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "rdh-coaching-dry-run-stop",
+      "name": "Nothing is sent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual start": {
+      "main": [
+        [
+          {
+            "node": "Fixture input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fixture input": {
+      "main": [
+        [
+          {
+            "node": "What it would do",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What it would do": {
+      "main": [
+        [
+          {
+            "node": "Nothing is sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [],
+  "meta": {
+    "missionControl": {
+      "dryRun": true,
+      "fixtureOnly": true,
+      "sendsExternally": false,
+      "usesCredentials": false,
+      "authorisedForLiveUse": false,
+      "note": "NOT AUTHORISED FOR LIVE USE. Fixture data and a dry run only. This workflow sends no email, publishes nothing, changes no record and contacts no customer. It has no credentials."
+    }
+  }
+}
