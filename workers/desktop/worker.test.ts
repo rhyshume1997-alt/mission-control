@@ -11,7 +11,7 @@ import { validSessionId, type Resources } from "../../src/lib/mission/workers/pr
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeToolPolicy, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeToolPolicy, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
 import { stableSessionDir } from "./workspace.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { killTree, NotLaunched, runProcess } from "./process.ts";
@@ -406,6 +406,19 @@ it("Claude Code's own list of refused tool calls becomes security events; a run 
     assert.equal(existsSync(join(clean.dataDir, securityEventsFile)), false, "no refusal, no file");
     assert.ok(!clean.server.store.logs("t-demo1", 1).some((l) => l.line.startsWith("Security:")));
   } finally { await clean.stop(); }
+});
+
+it("read-only and research Claude Code jobs run isolated: restricted, no MCP, only the named tools, no slash commands; develop is unchanged", () => {
+  for (const profile of ["read_only", "research", undefined] as const) {
+    const { tools } = claudeToolPolicy(profile, ["Read", "Edit", "Bash"]);
+    const args = claudeIsolationArgs(profile, tools);
+    assert.deepEqual(args, ["--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", ...tools], String(profile));
+    assert.ok(!args.includes("--mcp-config"), "no MCP configuration is passed, so none loads");
+    assert.doesNotThrow(() => assertNoBypass(args), "none of these is a bypass flag");
+    assert.ok(!tools.some((t) => /^(Bash|Edit|Write|MultiEdit|NotebookEdit|Task)/.test(t)), "no command or write tool is named");
+  }
+  assert.deepEqual(claudeIsolationArgs("read_only", claudeToolPolicy("read_only", undefined).tools).slice(4), ["Read", "Glob", "Grep"]);
+  assert.deepEqual(claudeIsolationArgs("develop", ["Read", "Edit"]), [], "develop work keeps its own policy");
 });
 
 it("research jobs may read the web but never edit, write or run commands", () => {

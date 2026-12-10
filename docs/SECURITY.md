@@ -167,10 +167,22 @@ in `docs/COMPANION-API.md`. The rules:
   author, reviewer or next step (`deviceTools` in `companion-work.ts`). Today
   that is Claude Code alone: its read-only and research jobs get only Read, Glob
   and Grep (and web search and fetch for research), with Bash, Edit and Write
-  denied by `--disallowedTools` (`claudeToolPolicy`, `executors.ts`). A read
-  outside its working folder needs a permission a headless run cannot give; that
-  part rests on Claude Code's own default and is reported as a refused call, not
-  proved by a live test here. Codex (its read-only sandbox runs commands and reads
+  denied by `--disallowedTools` (`claudeToolPolicy`), and the job runs with
+  `--restricted --strict-mcp-config --disable-slash-commands --tools <those>`
+  (`claudeIsolationArgs`, `executors.ts`). A live test on 10 December 2026 with
+  Claude Code 2.1.337 showed that `--allowedTools Read Glob Grep` alone was NOT
+  enough: it read a canary outside the job folder by absolute path, through a
+  junction, and with Glob and Grep, and `-p` loaded the owner's own MCP servers
+  and extra tools. With the flags above, in a read-only and a research run, the
+  same prompts read only the job folder, every outside read was refused (including
+  the junction, "resolves through a symlink"), the canary never appeared in the
+  output, Bash and Write were not available, the tool list was Glob, Grep and Read
+  (plus WebFetch and WebSearch for research) with no MCP server, and the refusals
+  were listed in `permission_denials`. Residual risk: this holds for that CLI
+  version, so a worker with a Claude Code that lacks these flags fails the job
+  rather than running it unrestricted; research can still send what it reads from
+  its folder to the web by design; and `--restricted` ignores the owner's own
+  settings, including their hooks, allow rules and plugins, for these jobs. Codex (its read-only sandbox runs commands and reads
   anywhere), Gemini (the worker may use the older CLI, and the host cannot tell
   which), Grok (nothing keeps it to its folder) and ChatGPT are refused, naming the
   tool and the reason. Research needs a second cleared tool to check it, so with

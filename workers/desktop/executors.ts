@@ -138,6 +138,23 @@ export function claudeToolPolicy(profile: Job["profile"], configured: string[] |
   return { tools: readOnlyClaudeTools, denied: readOnlyDenied };
 }
 /**
+ * The isolation flags for a read-only or research Claude Code job (never develop or creative work). Found by a live test
+ * on 2026-12-10 with Claude Code 2.1.337: with only `--allowedTools Read Glob Grep` an unscoped allow rule let the job read
+ * any file on the computer (by absolute path, through a junction, and with Glob and Grep), and `-p` loaded the owner's own
+ * MCP servers, plugins and settings. These flags close that:
+ * - `--restricted` confines the file tools to the working folder and `--add-dir` folders (a symlink or junction that leads
+ *   outside is refused), removes the tools that run commands, and ignores the owner's user, project and local settings
+ *   (their hooks, allow rules and plugins);
+ * - `--strict-mcp-config` with no `--mcp-config` loads no MCP server at all;
+ * - `--tools` makes only the named built-in tools exist (no Skill, Workflow, SendMessage or scheduling tools);
+ * - `--disable-slash-commands` turns off skills and commands.
+ * A refused call is reported in the result's `permission_denials`, which the worker logs as a security event.
+ */
+export function claudeIsolationArgs(profile: Job["profile"], tools: string[]): string[] {
+  if (profile === "develop") return [];
+  return ["--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", ...tools];
+}
+/**
  * A Claude Code path rule for a folder: `//` then the absolute path with forward slashes and a lower-case drive letter, then
  * `/**` (Claude Code's own path-rule form for an absolute location, from its permissions documentation). Whether Claude Code
  * matches it as intended on this computer is checked by the live demo in docs/OZO.md; a rule that does not match grants
@@ -224,6 +241,8 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
       const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
         const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, ...(ctx.creative?.readOnlyDirs ?? []), "--allowedTools", ...tools];
         if (denied.length) args.push("--disallowedTools", ...denied);
+        // Read-only and research jobs run isolated (see claudeIsolationArgs); develop and creative work keep their own policy.
+        if (!creative) args.push(...claudeIsolationArgs(ctx.job.profile, tools));
         if (own) {
           args.push("--resume", own);
           ctx.log(`Resuming Claude Code session ${own}`);
