@@ -65,7 +65,9 @@ export const companionWorkMigration = {
       -- A step is claimed only while the host still has the same policy and cap, and only by a worker reporting the same Claude fingerprint.
       policy text not null,
       claude_policy text not null,
-      token_cap integer
+      token_cap integer,
+      max_turns integer not null check (max_turns > 0),
+      step_ceiling integer not null check (step_ceiling > 0)
     ) strict;
     create index companion_work_executions_credential on companion_work_executions (credential_id);
     create index companion_work_executions_root on companion_work_executions (root_task_id);
@@ -121,8 +123,8 @@ export const policyFingerprint = (table: Record<RelayTool, ToolClearance>): stri
  * The statement of what the token figure means, word for word (the desktop shows it as sent). X is what one step reserves,
  * N the approved turn count and M the step timeout; all three are bound in the approval digest.
  */
-export const spendNote = (s: { stepCeiling: number }): string =>
-  `This task has a reserved token budget of ${s.stepCeiling.toLocaleString("en-GB")} tokens a step. Actual usage may exceed this reservation. Execution is limited by the approved turn count (${companionWorkLimits.maxTurns}) and timeout (${companionWorkLimits.timeoutMs / 60_000} minutes). Final usage is calculated after completion.`;
+export const spendNote = (s: { stepCeiling: number; maxTurns: number }): string =>
+  `This task has a reserved token budget of ${s.stepCeiling.toLocaleString("en-GB")} tokens a step. Actual usage may exceed this reservation. Execution is limited by the approved turn count (${s.maxTurns}) and timeout (${companionWorkLimits.timeoutMs / 60_000} minutes). Final usage is calculated after completion.`;
 
 /** Next steps from device work are off in this version. The code behind them stays, dormant. */
 export const hopsOffMessage = "Next steps from device work are not available in this version.";
@@ -136,7 +138,7 @@ type Profile = "read_only" | "research";
 type Row = Record<string, unknown>;
 type Fields = {
   /** The fingerprint of the device-work policy (see `policyFingerprint`), the owner's token limit for the agent, and the most one step may reserve. */
-  policy: string; tokenCap: number | null; stepCeiling: number;
+  policy: string; tokenCap: number | null; stepCeiling: number; maxTurns: number;
   proposalId: string; expiresAt: number; credential: string; chat: string; project: string | null; author: string; reviewer: string | null; authorModel: string | null; reviewerModel: string | null;
   profile: string; repo: string | null; repoProject: string | null; agentId: string | null; brief: string; contextHash: string;
   /** The digest of every text the chain's steps receive (null for a single step with no reviewer). */
@@ -163,7 +165,7 @@ export const workLimitsView = (reviewer: string | null) => ({ stepMinutes: compa
  */
 export const workDigest = (f: Fields): string =>
   sha(JSON.stringify({
-    v: 4, maxTurns: companionWorkLimits.maxTurns, policy: f.policy, tokenCap: f.tokenCap, stepCeiling: f.stepCeiling, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
+    v: 4, maxTurns: f.maxTurns, policy: f.policy, tokenCap: f.tokenCap, stepCeiling: f.stepCeiling, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
     authorModel: f.authorModel, reviewerModel: f.reviewerModel, authorDefaultModel: f.authorModel === null, reviewerDefaultModel: f.reviewer ? f.reviewerModel === null : null,
     profile: f.profile, repo: f.repo, repoProject: f.repoProject, brief: f.brief, contextHash: f.contextHash, dispatch: f.dispatch,
     stepTimeoutMs: companionWorkLimits.timeoutMs, maxSteps: stepsFor(f.reviewer), chainMaxMs: stepsFor(f.reviewer) * companionWorkLimits.timeoutMs, attempts: companionWorkLimits.attempts, maxRevisions: f.reviewer ? 1 : 0,
@@ -207,7 +209,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
   const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(tableNow(), tool, role);
   const policyNow = () => policyFingerprint(tableNow());
   /** What bounds the device chain's token spend now: the owner's limit on the agent and the per-step ceiling. */
-  const spendNow = (agentId: string | null) => { const b = agentId ? executions.budgetFor?.(agentId) : undefined; return { tokenCap: b?.tokenLimit ?? null, stepCeiling: b?.stepCeiling ?? 0 }; };
+  const spendNow = (agentId: string | null) => { const b = agentId ? executions.budgetFor?.(agentId) : undefined; return { tokenCap: b?.tokenLimit ?? null, stepCeiling: b?.stepCeiling ?? 0, maxTurns: companionWorkLimits.maxTurns }; };
   const audit = (actor: string, action: string, detail: string) => writeAudit(db, actor, action, detail);
   const immediate = <T>(body: () => T): T => {
     if (db.isTransaction) return body();
@@ -236,8 +238,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       .map((r) => String(r.root_task_id)).filter((root) => { const s = executions.chainState(root); return s !== null && !ended.has(s); });
   const proposal = (id: string) => db.prepare("select * from companion_work_proposals where id = ?").get(id) as Row | undefined;
   const expire = (id: string) => { db.prepare("update companion_work_proposals set state = 'expired', decided_at = ? where id = ? and state = 'proposed'").run(clock(), id); };
-  const link = (executionId: string, credentialId: string, rootTaskId: string, origin: "proposal" | "hop", originId: string, approved: { policy: string; claudePolicy: string; tokenCap: number | null }) =>
-    db.prepare("insert or ignore into companion_work_executions (execution_id, credential_id, root_task_id, origin, origin_id, created_at, policy, claude_policy, token_cap) values (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(executionId, credentialId, rootTaskId, origin, originId, clock(), approved.policy, approved.claudePolicy, approved.tokenCap);
+  const link = (executionId: string, credentialId: string, rootTaskId: string, origin: "proposal" | "hop", originId: string, approved: { policy: string; claudePolicy: string; tokenCap: number | null; maxTurns: number; stepCeiling: number }) =>
+    db.prepare("insert or ignore into companion_work_executions (execution_id, credential_id, root_task_id, origin, origin_id, created_at, policy, claude_policy, token_cap, max_turns, step_ceiling) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(executionId, credentialId, rootTaskId, origin, originId, clock(), approved.policy, approved.claudePolicy, approved.tokenCap, approved.maxTurns, approved.stepCeiling);
 
   /** One chat for a device that works with no project, made the way an Ozo project chat is. */
   const companionChat = (owner: string, credentialId: string): string => {
@@ -272,7 +274,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       context: (r.context_text as string) ?? null, contextNote: extra.contextNote ?? "",
       limits: { ...workLimitsView(reviewer), retries: companionWorkLimits.attempts - 1, excludesRetriesAndQueue: true, note: `Each step may run up to ${companionWorkLimits.timeoutMs / 60_000} minutes. A step that fails is tried at most ${companionWorkLimits.attempts - 1} more time. ${reviewer ? `A reviewed chain can take up to ${stepsFor(reviewer)} steps, so ${(stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000} minutes in all` : `This is one step, so ${companionWorkLimits.timeoutMs / 60_000} minutes in all`}, but that total leaves out any retry (each step can be tried ${companionWorkLimits.attempts} times) and any time spent waiting for the desktop to pick the job up. There is no later step after a single step, so nothing else is sent after it.` },
       policy: { version: policyVersion, fingerprint: policyNow().slice(0, 12) },
-      spend: { ...spendNow(fresh.agentId), maxTurns: companionWorkLimits.maxTurns, timeoutMinutes: companionWorkLimits.timeoutMs / 60_000, maxStepReservation: spendNow(fresh.agentId).stepCeiling, note: spendNote(spendNow(fresh.agentId)) },
+      spend: { ...spendNow(fresh.agentId), timeoutMinutes: companionWorkLimits.timeoutMs / 60_000, maxStepReservation: spendNow(fresh.agentId).stepCeiling, note: spendNote(spendNow(fresh.agentId)) },
       deviceTools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t] })),
       maxRevisions: reviewer ? 1 : 0,
       sends: sends({ author, reviewer, repo: (r.repo as string) ?? null }),
@@ -422,7 +424,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         if (Number(claimed.changes) !== 1) return fail(409, "already_used", "That proposal was already approved and started once.");
         const execution = relay.startWork(user, String(p.chat_id), { author, reviewer: storedReviewer as RelayTool | null, objective: String(p.brief), repo, profile, context: storedContext, approved: fresh.approved });
         db.prepare("update companion_work_proposals set execution_id = ? where id = ?").run(execution.id, p.id as string);
-        link(execution.id, credentialId, execution.rootTaskId, "proposal", String(p.id), { policy: now.policy, claudePolicy: claudePolicyFingerprint(), tokenCap: now.tokenCap });
+        link(execution.id, credentialId, execution.rootTaskId, "proposal", String(p.id), { policy: now.policy, claudePolicy: claudePolicyFingerprint(), tokenCap: now.tokenCap, maxTurns: now.maxTurns, stepCeiling: now.stepCeiling });
         audit(user.email, "Companion work approved", `${p.id} started ${execution.id}`);
         return { ok: true, value: { execution, proposalId: String(p.id) } };
       });
@@ -503,8 +505,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         if (liveRoots(credentialId).length >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
         const execution = relay.hops.approve(user, hopId, input.digest);
         // Already linked by the relay's adopt hook, with the policy and cap its source was approved under; this only makes sure.
-        const src = db.prepare("select policy, claude_policy, token_cap from companion_work_executions where execution_id = ?").get(String(h.source_execution)) as Row;
-        link(execution.id, credentialId, execution.rootTaskId, "hop", hopId, { policy: String(src.policy), claudePolicy: String(src.claude_policy), tokenCap: src.token_cap === null ? null : Number(src.token_cap) });
+        const src = db.prepare("select policy, claude_policy, token_cap, max_turns, step_ceiling from companion_work_executions where execution_id = ?").get(String(h.source_execution)) as Row;
+        link(execution.id, credentialId, execution.rootTaskId, "hop", hopId, { policy: String(src.policy), claudePolicy: String(src.claude_policy), tokenCap: src.token_cap === null ? null : Number(src.token_cap), maxTurns: Number(src.max_turns), stepCeiling: Number(src.step_ceiling) });
         audit(user.email, "Companion hop approved", `${hopId} started ${execution.id}`);
         return { ok: true, value: { execution } };
       });
@@ -531,8 +533,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
      */
     adopt(sourceExecutionId: string, childExecutionId: string, rootTaskId: string): void {
       // A next step carries the policy and cap its source was approved under, so it cannot start under rules that have since changed.
-      const c = db.prepare("select credential_id, policy, claude_policy, token_cap from companion_work_executions where execution_id = ?").get(sourceExecutionId) as Row | undefined;
-      if (c) link(childExecutionId, String(c.credential_id), rootTaskId, "hop", sourceExecutionId, { policy: String(c.policy), claudePolicy: String(c.claude_policy), tokenCap: c.token_cap === null ? null : Number(c.token_cap) });
+      const c = db.prepare("select credential_id, policy, claude_policy, token_cap, max_turns, step_ceiling from companion_work_executions where execution_id = ?").get(sourceExecutionId) as Row | undefined;
+      if (c) link(childExecutionId, String(c.credential_id), rootTaskId, "hop", sourceExecutionId, { policy: String(c.policy), claudePolicy: String(c.claude_policy), tokenCap: c.token_cap === null ? null : Number(c.token_cap), maxTurns: Number(c.max_turns), stepCeiling: Number(c.step_ceiling) });
     },
 
     /**

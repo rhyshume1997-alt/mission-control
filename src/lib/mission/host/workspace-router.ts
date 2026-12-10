@@ -264,16 +264,12 @@ ${esc(body)}
       const all = store.messages(owner, chatId);
       // What a desktop device's work said never goes to a model on a later ordinary message: not its reply, and not the
       // request that started it. The owner still sees both in the chat; only the history sent onward leaves them out.
-      const fromDevice = new Set<string>();
-      if (executions) {
-        for (const e of executions.list(owner, chatId)) if (e.replyId && companionWorkRef?.isWork(e.id)) fromDevice.add(e.replyId);
-        for (const m of all) {
-          if (!fromDevice.has(m.id) || !m.parentId) continue;
-          const siblings = all.filter((x) => x.parentId === m.parentId);
-          if (siblings.every((x) => fromDevice.has(x.id))) fromDevice.add(m.parentId);
-        }
-      }
-      const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim() && !fromDevice.has(m.id));
+      const deviceReplyIds = new Set<string>();
+      if (executions) for (const e of executions.list(owner, chatId)) if (e.replyId && companionWorkRef?.isWork(e.id)) deviceReplyIds.add(e.replyId);
+      // The request a device reply answered is always left out too, whatever else shares that parent. No sibling is inspected.
+      const deviceRequestIds = new Set<string>();
+      for (const m of all) if (deviceReplyIds.has(m.id) && m.parentId) deviceRequestIds.add(m.parentId);
+      const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim() && !deviceReplyIds.has(m.id) && !deviceRequestIds.has(m.id));
       const latest = thread[thread.length - 1];
       if (!latest || latest.role !== "user") throw new AdapterError("bad_request", "There is no question to answer.");
       const { list } = await modelOptions(owner);

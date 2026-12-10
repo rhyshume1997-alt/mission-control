@@ -14,7 +14,7 @@ import { createWorkspace } from "./workspace-router.ts";
 import { createProjects } from "./workspace-projects.ts";
 import type { ChainView, ExecutionPort } from "./workspace-executions.ts";
 import type { SessionUser } from "./auth.ts";
-import { claudePolicyFingerprint } from "../../../../workers/desktop/executors.ts";
+import { claudePolicyFingerprint, parseClaudeVersion } from "../../../../workers/desktop/executors.ts";
 import type { Adapter } from "./workspace-adapters.ts";
 import { quoted, reviewPrompt, revisionPrompt } from "../agents/review.ts";
 
@@ -330,10 +330,10 @@ it("no silent provider fallback: an author or reviewer that is no longer availab
 });
 
 it("the digest binds the reviewer, both models, the repository, the access, the brief and the context", () => {
-  const base = { policy: "p".repeat(64), tokenCap: 400000, stepCeiling: 200000, proposalId: "cw-1", expiresAt: 100, credential: "cc-1", chat: "c1", project: "p1", agentId: "reviewer", repoProject: null, dispatch: "d".repeat(64), author: "claude_code", reviewer: "codex", authorModel: null, reviewerModel: null, profile: "read_only", repo: null, brief: "do it", contextHash: "a".repeat(64) };
+  const base = { policy: "p".repeat(64), tokenCap: 400000, stepCeiling: 200000, maxTurns: 20, proposalId: "cw-1", expiresAt: 100, credential: "cc-1", chat: "c1", project: "p1", agentId: "reviewer", repoProject: null, dispatch: "d".repeat(64), author: "claude_code", reviewer: "codex", authorModel: null, reviewerModel: null, profile: "read_only", repo: null, brief: "do it", contextHash: "a".repeat(64) };
   const d = workDigest(base);
   assert.equal(workDigest({ ...base }), d);
-  for (const change of [{ policy: "q".repeat(64) }, { tokenCap: 300000 }, { tokenCap: null }, { stepCeiling: 100000 }, { reviewer: "gemini" }, { reviewer: null }, { authorModel: "m1" }, { reviewerModel: "m2" }, { repo: "r" }, { profile: "research" }, { brief: "do it!" }, { contextHash: "b".repeat(64) }, { author: "grok" }, { project: "p2" }, { chat: "c2" }, { credential: "cc-2" }, { proposalId: "cw-2" }, { expiresAt: 101 }, { agentId: "other" }, { repoProject: "p" }, { dispatch: "e".repeat(64) }])
+  for (const change of [{ maxTurns: 10 }, { policy: "q".repeat(64) }, { tokenCap: 300000 }, { tokenCap: null }, { stepCeiling: 100000 }, { reviewer: "gemini" }, { reviewer: null }, { authorModel: "m1" }, { reviewerModel: "m2" }, { repo: "r" }, { profile: "research" }, { brief: "do it!" }, { contextHash: "b".repeat(64) }, { author: "grok" }, { project: "p2" }, { chat: "c2" }, { credential: "cc-2" }, { proposalId: "cw-2" }, { expiresAt: 101 }, { agentId: "other" }, { repoProject: "p" }, { dispatch: "e".repeat(64) }])
     assert.notEqual(workDigest({ ...base, ...change }), d, JSON.stringify(change));
 });
 
@@ -484,7 +484,7 @@ async function hostRig(clearance: Record<string, { ok: true; basis: string } | {
   const { token } = await json(await raw("workers/enrolment", "POST", op, {}));
   const enrolled = await json(await raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
   const workerAuth = { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" };
-  const claim = async () => (await json(await raw("workers/claim", "POST", workerAuth, { capabilities: ["start_check", "claude_isolation_v1"], policy: goodPolicy, resources: resources(clock.t), admissible: ["claude_code", "codex", "gemini", "grok"].map((executor) => ({ executor, model: null })) }))).job as any;
+  const claim = async (policy: unknown = goodPolicy, capabilities: string[] = ["start_check", "claude_isolation_v1"]) => (await json(await raw("workers/claim", "POST", workerAuth, { capabilities, policy, resources: resources(clock.t), admissible: ["claude_code", "codex", "gemini", "grok"].map((executor) => ({ executor, model: null })) }))).job as any;
   const complete = async (job: any, output: string) => {
     await raw("workers/jobs/start", "POST", workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken });
     return raw("workers/jobs/complete", "POST", workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens: 10, outputTokens: 5, source: "subscription" }, artefacts: [] });
@@ -1334,6 +1334,113 @@ it("an ordinary chat message never sends a device's reply, or the request that s
   }
 });
 
+it("a device reply and an ordinary reply sharing one parent: the device request and reply never reach the model, the ordinary reply is kept, and the owner sees everything, with chat memory on or off", async () => {
+  for (const memory of [1, 0]) {
+    const seen: { turns: { role: string; content: string }[] }[] = [];
+    const adapter = {
+      id: "ollama", provider: "ollama", method: "local", label: "Fixture", async status() { return { state: "connected", detail: "fixture" }; },
+      async models() { return [{ id: "qwen-fixture", label: "Fixture", local: true, price: null, contextTokens: null }]; },
+      async stream(_m: string, _s: string, turns: { role: string; content: string }[], _o: unknown, hooks: { delta(t: string): void }) { seen.push({ turns: structuredClone(turns) }); hooks.delta("ok"); return { text: "ok", inputTokens: 10, outputTokens: 2, stop: "end_turn" }; },
+    };
+    const r = rig(allCleared, [adapter as never]);
+    try {
+      const project = r.ws.store.saveProject("u1", { name: "Site", instructions: "Keep to British English." });
+      const d = r.device("Desk PC");
+      const canary = "CANARY-" + randomBytes(6).toString("hex");
+      const one = await d.run(`Ask Claude to read the notes ${canary}-ask`, { projectId: project.id });
+      r.finish(one.execution.rootTaskId, "FIXTURE device reply " + canary);
+      const chatId = (r.db.prepare("select chat_id from ws_executions where id = ?").get(one.execution.id) as { chat_id: string }).chat_id;
+      r.db.prepare("update ws_chats set memory = ? where id = ?").run(memory, chatId);
+      const device = r.db.prepare("select id, parent_id from ws_messages where chat_id = ? and content like ? and role = 'assistant'").get(chatId, "%" + canary + "%") as { id: string; parent_id: string };
+      const webId = crypto.randomUUID();
+      // An ordinary web reply that answers the same request, as a sibling of the device's reply.
+      r.db.prepare("insert into ws_messages (id, chat_id, parent_id, role, content, status, adapter, model, created_at, updated_at) values (?, ?, ?, 'assistant', ?, 'complete', 'ollama', 'qwen-fixture', ?, ?)")
+        .run(webId, chatId, device.parent_id, "An ordinary web answer.", 1_000_000, 1_000_000);
+      const call = (method: string, path: string, body?: object) => r.ws.handle({ request: new Request(`http://localhost/api/v1/workspace/${path}`, { method }), path: `/api/v1/workspace/${path.split("?")[0]}`, url: new URL(`http://localhost/api/v1/workspace/${path}`), json: (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s }), user: () => webUser, allowed: () => true, read: async () => body } as never);
+      const sent = await call("POST", `chats/${chatId}/messages`, { content: "What is the capital of France?", parentId: webId });
+      assert.equal(sent.status, 202, "memory " + memory);
+      const reply = ((await sent.json()) as any).reply;
+      for (let i = 0; i < 400 && !["complete", "failed", "cancelled"].includes(r.ws.store.message(reply.id)?.status ?? ""); i++) await new Promise((x) => setTimeout(x, 5));
+      assert.equal(seen.length, 1);
+      const text = JSON.stringify(seen[0]);
+      assert.ok(!text.includes(canary), "neither the device request nor its reply reached the model, memory " + memory);
+      assert.ok(text.includes("capital of France"), "request B reached it");
+      // With request A left out, the ordinary reply would open the history; the existing history fitting then drops a leading reply and says so, so the one earlier message is the ordinary reply, not a device message.
+      assert.ok(text.includes("1 earlier messages"), "the ordinary reply is the one message the history rule dropped: " + text.slice(0, 300));
+      const all = r.ws.store.messages("u1", chatId);
+      assert.ok(all.some((m) => m.content.includes(canary + "-ask")) && all.some((m) => m.content.includes("FIXTURE device reply")) && all.some((m) => m.id === webId), "all messages remain visible to the owner");
+    } finally { r.close(); }
+  }
+});
+
+it("through the host: a step is not started when the approved turn limit or per-step reservation ceiling no longer matches, or the approval row is missing or invalid; nothing is leased or held, and the job carries the persisted turn limit", async () => {
+  const cases: { name: string; change?: string; fails?: boolean }[] = [
+    { name: "unchanged" },
+    { name: "19 against 20 turns", change: "update companion_work_executions set max_turns = 19", fails: true },
+    { name: "21 against 20 turns", change: "update companion_work_executions set max_turns = 21", fails: true },
+    { name: "199999 against 200000", change: "update companion_work_executions set step_ceiling = 199999", fails: true },
+    { name: "200001 against 200000", change: "update companion_work_executions set step_ceiling = 200001", fails: true },
+    { name: "turn limit 0 (invalid)", change: "pragma ignore_check_constraints = 1;update companion_work_executions set max_turns = 0", fails: true },
+    { name: "ceiling 0 (invalid)", change: "pragma ignore_check_constraints = 1;update companion_work_executions set step_ceiling = 0", fails: true },
+    // A chain with no approval row is not device work at all (that row is what marks it), so the missing case that can exist is a record that cannot be read.
+    { name: "approval record unreadable (limit column missing)", change: "alter table companion_work_executions rename column max_turns to max_turns_gone", fails: true },
+  ];
+  for (const c of cases) {
+    const f = await hostRig();
+    try {
+      const made = await f.credential({ name: "Desk PC", work: true });
+      const dev = f.bearer(made.token);
+      const p = await f.json(await f.raw("companion/work/propose", "POST", dev, { text: "Ask Claude to explain what src/stock.js does" }));
+      assert.equal(p.proposal.spend.maxTurns, 20);
+      assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
+      const stored = f.host.db.prepare("select max_turns m, step_ceiling c from companion_work_executions").get() as { m: number; c: number };
+      assert.deepEqual({ ...stored }, { m: 20, c: 200_000 }, "the approved limits are stored");
+      if (c.change) f.host.db.exec(c.change);
+      const job = await f.claim();
+      if (!c.fails) { assert.ok(job, c.name); assert.equal((job as { maxTurns?: number }).maxTurns, 20, "the job carries the persisted turn limit"); continue; }
+      assert.equal(job, null, "no job: " + c.name);
+      assert.equal((f.host.db.prepare("select count(*) n from worker_leases").get() as { n: number }).n, 0, "no lease: " + c.name);
+      assert.equal((f.host.db.prepare("select count(*) n from agent_budget_holds").get() as { n: number }).n, 0, "no budget hold: " + c.name);
+      assert.notEqual((f.host.db.prepare("select state from agent_tasks").get() as { state: string }).state, "running", "not started: " + c.name);
+    } finally { f.close(); }
+  }
+});
+
+it("through the host: a Claude step is given only to a worker reporting exactly Claude Code 2.1.337 and the approved isolation fingerprint, with the capability", async () => {
+  const cases: { name: string; policy: unknown; caps?: string[]; ok: boolean; note?: RegExp }[] = [
+    { name: "2.1.337", policy: goodPolicy, ok: true },
+    { name: "2.1.337 (Claude Code)", policy: { ...goodPolicy, claudeVersion: "2.1.337 (Claude Code)" }, ok: true },
+    { name: "2.1.338", policy: { ...goodPolicy, claudeVersion: "2.1.338" }, ok: false, note: /unsupported Claude Code version/ },
+    { name: "2.1.33", policy: { ...goodPolicy, claudeVersion: "2.1.33" }, ok: false, note: /unsupported Claude Code version/ },
+    { name: "a text that merely contains 2.1.337", policy: { ...goodPolicy, claudeVersion: "build 2.1.337-beta" }, ok: false, note: /unsupported Claude Code version/ },
+    { name: "malformed", policy: { ...goodPolicy, claudeVersion: "unknown build" }, ok: false, note: /unsupported Claude Code version/ },
+    { name: "null version", policy: { ...goodPolicy, claudeVersion: null }, ok: false, note: /unsupported Claude Code version/ },
+    { name: "wrong fingerprint", policy: { ...goodPolicy, claude: "f".repeat(64) }, ok: false, note: /Update the desktop worker/ },
+    { name: "right fingerprint without the capability", policy: goodPolicy, caps: ["start_check"], ok: false, note: /holds Claude Code to reading only/ },
+  ];
+  assert.equal(parseClaudeVersion("2.1.337"), "2.1.337");
+  assert.equal(parseClaudeVersion("2.1.337 (Claude Code)\n"), "2.1.337");
+  assert.equal(parseClaudeVersion("x 2.1.337"), null);
+  assert.equal(parseClaudeVersion(null), null);
+  for (const c of cases) {
+    const f = await hostRig();
+    try {
+      const made = await f.credential({ name: "Desk PC", work: true });
+      const dev = f.bearer(made.token);
+      const p = await f.json(await f.raw("companion/work/propose", "POST", dev, { text: "Ask Claude to explain what src/stock.js does" }));
+      assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
+      const job = await f.claim(c.policy, c.caps);
+      if (c.ok) assert.ok(job, c.name);
+      else {
+        assert.equal(job, null, c.name);
+        const row = f.host.db.prepare("select state, state_note as note from agent_tasks").get() as { state: string; note: string };
+        assert.equal(row.state, "queued", "the task keeps waiting: " + c.name);
+        assert.match(row.note, c.note!, c.name);
+      }
+    } finally { f.close(); }
+  }
+});
+
 it("through the host: a step is claimed only while the host still has the policy and token cap the owner approved, and the step is not silently re-capped", async () => {
   for (const change of ["policy", "cap"] as const) {
     const clearance = { ...allCleared };
@@ -1345,7 +1452,8 @@ it("through the host: a step is claimed only while the host still has the policy
       assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
       const stored = f.host.db.prepare("select policy, claude_policy, token_cap from companion_work_executions").get() as { policy: string; claude_policy: string; token_cap: number };
       assert.equal(stored.policy.length, 64);
-      assert.equal(stored.claude_policy, goodPolicy.claude);
+      assert.equal(stored.claude_policy, claudePolicyFingerprint());
+      assert.equal((f.host.db.prepare("select max_turns m, step_ceiling c from companion_work_executions").get() as { m: number; c: number }).m, 20);
       assert.equal(stored.token_cap, 2_000_000, "the approved cap is stored with the chain");
       if (change === "policy") (clearance as Record<string, unknown>).codex = { ok: false, why: "changed after approval" };
       else assert.equal((await f.raw("agents/budgets", "PUT", f.op, { id: "agent-reviewer", dimension: "tokens", limit: 1_500_000 })).status, 200);
@@ -1368,7 +1476,7 @@ it("through the host: a device Claude step is given only to a worker whose own i
     assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
     const claimAs = async (policy: object | undefined) => (await f.json(await f.raw("workers/claim", "POST", f.workerAuth, { capabilities: ["start_check", "claude_isolation_v1"], ...(policy ? { policy } : {}), resources: f.resources(f.clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job as any;
     assert.equal(await claimAs(undefined), null, "a worker that reports no fingerprint is given nothing");
-    assert.equal(await claimAs({ claude: "0".repeat(64), claudeVersion: "2.0.1" }), null, "nor one whose isolation differs");
+    assert.equal(await claimAs({ claude: "0".repeat(64), claudeVersion: "2.1.337" }), null, "nor one whose isolation differs");
     const note = (f.host.db.prepare("select state_note as note from agent_tasks").get() as { note: string }).note;
     assert.match(note, /isolation matches what you approved/);
     assert.equal((f.host.db.prepare("select state from agent_tasks").get() as { state: string }).state, "queued", "the step waits for a matching worker");

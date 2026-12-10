@@ -21,6 +21,7 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
+import { parseClaudeVersion, supportedRestrictedClaudeVersions } from "../../../../workers/desktop/executors.ts";
 import { accessNote, executorIds, jobProfiles, sessionKeySchema, validSessionId, subscriptionExecutors, gpuExecutors, workerLimits, deviceWorkMaxTurns, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
@@ -907,6 +908,13 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   };
   /** The owner's token limit for an agent's delegated steps now (null when none is set). */
   const agentTokenCap = (agentId: string): number | null => { const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens"); return b ? b.limit : null; };
+  /** What the owner approved for the chain this task belongs to: null when it cannot be read or is incomplete (callers fail closed). */
+  const approvedFor = (taskId: string): { policy: string; claude_policy: string; token_cap: number | null; max_turns: number; step_ceiling: number } | null => {
+    try {
+      const r = db.prepare("select policy, claude_policy, token_cap, max_turns, step_ceiling from companion_work_executions where root_task_id = ?").get(reviews.forTask(taskId)?.rootTaskId ?? taskId) as ReturnType<typeof approvedFor>;
+      return r && Number.isInteger(Number(r.max_turns)) && Number(r.max_turns) > 0 && Number.isInteger(Number(r.step_ceiling)) && Number(r.step_ceiling) > 0 ? r : null;
+    } catch { return null; }
+  };
   const deviceToolCleared = options.deviceToolCleared ?? ((tool: string) => tool === "claude_code");
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
@@ -928,8 +936,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (!deviceToolCleared(executor)) return { ok: false, reason: `${executor} is not cleared for work started from a device` };
       const profile = (t.params as { profile?: string }).profile ?? "read_only";
       // What the owner approved must still be what this host enforces; checked here, inside the claim transaction.
-      let approved: { policy: string; claude_policy: string; token_cap: number | null } | undefined;
-      try { approved = db.prepare("select policy, claude_policy, token_cap from companion_work_executions where root_task_id = ?").get(reviews.forTask(t.id)?.rootTaskId ?? t.id) as typeof approved; } catch {
+      let approved: { policy: string; claude_policy: string; token_cap: number | null; max_turns: number; step_ceiling: number } | undefined;
+      try { approved = db.prepare("select policy, claude_policy, token_cap, max_turns, step_ceiling from companion_work_executions where root_task_id = ?").get(reviews.forTask(t.id)?.rootTaskId ?? t.id) as typeof approved; } catch {
         const why = "whether the device that started this work is still allowed could not be checked";
         db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
         return { ok: false, reason: why, defer: true };
@@ -937,10 +945,16 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       if (!approved) return { ok: false, reason: "the approval this work started under cannot be read, so it was not started" };
       if (options.devicePolicy?.() !== approved.policy) return { ok: false, reason: "the rules for work started from a device changed after you approved it, so it was not started. Ask again to see the current rules." };
       if (agentTokenCap(t.agentId) !== (approved.token_cap === null ? null : Number(approved.token_cap))) return { ok: false, reason: "the token cap for this work changed after you approved it, so it was not started. Ask again to see the new cap." };
-      if (executor === "claude_code" && profile !== "develop" && filter.policy?.claude !== approved.claude_policy) {
-        const why = "Waiting: no desktop worker whose Claude Code isolation matches what you approved is online. Update the desktop worker.";
-        db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
-        return { ok: false, reason: `${why}${filter.policy?.claudeVersion ? ` (this worker has Claude Code ${filter.policy.claudeVersion})` : ""}`, defer: true };
+      // The approved turn limit and per-step reservation ceiling must still be what this host enforces; checked here, inside the
+      // claim transaction, before anything is reserved, leased or handed out. A missing or invalid value fails closed.
+      if (!Number.isInteger(Number(approved.max_turns)) || !Number.isInteger(Number(approved.step_ceiling)) || Number(approved.max_turns) <= 0 || Number(approved.step_ceiling) <= 0
+        || Number(approved.max_turns) !== deviceWorkMaxTurns || Number(approved.step_ceiling) !== reservationLimits.ceiling) return { ok: false, reason: "The execution limits changed since approval. Ask again to approve the current limits." };
+      if (executor === "claude_code" && profile !== "develop") {
+        const wait = (why: string) => { db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id); return { ok: false as const, reason: why, defer: true as const }; };
+        // Only the one version the isolation was proved on; a missing, unparseable or other version never gets the job.
+        const version = parseClaudeVersion(filter.policy?.claudeVersion);
+        if (version === null || !(supportedRestrictedClaudeVersions as readonly string[]).includes(version)) return wait("This worker has an unsupported Claude Code version.");
+        if (filter.policy?.claude !== approved.claude_policy) return wait("Waiting: no desktop worker whose Claude Code isolation matches what you approved is online. Update the desktop worker.");
       }
       if (executor === "claude_code" && profile !== "develop" && !filter.capabilities.includes("claude_isolation_v1")) {
         const why = "Waiting: no desktop worker that holds Claude Code to reading only is online. Update the desktop worker.";
@@ -1072,7 +1086,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       ownerInitiated: ownerInitiated(t),
       // Least privilege: read-only unless the owner asked for development (reviews are forced read-only in spawnStep).
       profile: params.profile ?? "read_only",
-      ...(conversation === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id) ? { maxTurns: deviceWorkMaxTurns } : {}),
+      // Work a device started runs with the turn limit the owner approved, read back from the stored approval (the claim check guarantees it is still the current one).
+      ...(conversation === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id) ? { maxTurns: (() => { const a = approvedFor(t.id); if (!a) throw new Error("the approval this work started under cannot be read"); return Number(a.max_turns); })() } : {}),
       ...("sessionKey" in params && params.sessionKey ? { sessionKey: params.sessionKey } : {}),
       ...("resumeSessionId" in params && params.resumeSessionId && validSessionId(executor, params.resumeSessionId) ? { resumeSessionId: params.resumeSessionId } : {}),
     };

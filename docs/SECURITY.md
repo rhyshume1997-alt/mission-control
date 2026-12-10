@@ -256,15 +256,30 @@ in `docs/COMPANION-API.md`. The rules:
   timeout (30 minutes), and recorded after the run. The cap (null when none is set, which refuses every step) and the per-step
   ceiling are in the digest and shown in the proposal, so changing the cap after
   the owner looked makes the proposal stale.
-- Dispatch re-check. The approved policy fingerprint, the worker-side Claude
-  isolation fingerprint and the token cap are stored with the chain (a next step
-  inherits its source's). At claim, inside the reservation transaction, the host
-  compares its current fingerprint and the agent's current cap with the approved
-  ones; a difference fails the step with a plain reason and the cap is never
-  silently changed. A device Claude step is given only to a worker that reports, at
-  claim, the same isolation fingerprint (computed from its real isolation flags,
-  tool lists and refused arguments) and its Claude Code version; otherwise it waits
-  for an updated worker.
+- Dispatch re-check. The approved policy fingerprint, the Claude isolation
+  fingerprint, the token cap, the turn limit and the per-step reservation ceiling
+  are stored with the chain (a next step inherits its source's). At claim, inside
+  the reservation transaction and before anything is reserved, the host compares
+  each with what it enforces now; a difference fails the step with a plain reason
+  and the cap is never silently changed. The job's `--max-turns` is the approved
+  turn limit read back from the stored approval. A missing, zero or unreadable
+  limit fails closed. A device Claude step is given only to a worker whose
+  isolation fingerprint matches the approved one; the fingerprint covers the
+  launcher policy (the accepted launcher forms and the supported version list) as
+  well as the flags, tool lists and refused arguments. Otherwise the step waits for
+  an updated worker.
+- Claude Code version. A device Claude step (read-only or research) is given only
+  to a worker reporting exactly Claude Code 2.1.337, the version the live
+  isolation proof ran (`supportedRestrictedClaudeVersions` in
+  `workers/desktop/executors.ts`). The version is parsed strictly from the CLI's
+  own output; a missing, unreadable or other version waits with "This worker has an
+  unsupported Claude Code version." The worker checks the version again before it
+  launches.
+- Chat history. A message that is a device reply, and the request it answered, are
+  both always left out of the history sent to a model, whatever else shares that
+  request as its parent. The owner still sees every message. Because the request is
+  left out, an ordinary reply to it is then a leading reply, which the existing
+  history fitting drops as an earlier message.
 - The refusal an owner sees for an uncleared tool is plain English ("Codex can't do
   the work for a device yet, because its read-only mode can still run commands on
   your PC. Ask Claude instead."). The code-level reasons stay in `deviceTools` (the
@@ -290,10 +305,17 @@ in `docs/COMPANION-API.md`. The rules:
   last renewal, so the worst case is 90 seconds from the last renewal before the
   revoke.
 - A read-only or research Claude job is built in one fixed, reviewed form (the
-  isolation flags in `claudeIsolationArgs`). The worker's configured prefix
-  arguments must be empty, or a single path to a script (ending in `.js`, `.mjs` or
-  `.cjs`) for a command such as `node.exe` that runs the CLI's entry file. Anything
-  else refuses the launch with a "Security: refusing to launch" log line naming the
+  isolation flags in `claudeIsolationArgs`). Only two launcher forms are
+  accepted: `claude` / `claude.exe` with no prefix arguments, or `node` / `node.exe`
+  with exactly one absolute path that is the globally installed Claude Code CLI
+  entry. For the second form the worker asks `npm root -g` once at startup; the
+  entry's real location (links and junctions resolved) must lie inside
+  `<npm root>/@anthropic-ai/claude-code`, that folder's `package.json` must be named
+  `@anthropic-ai/claude-code`, its `bin.claude` must be exactly this file, and its
+  version must be the version the CLI reports. The job is launched with those
+  validated canonical values. A wrapper, a local project script, a relative path,
+  extra arguments, an unknown executable or an install that cannot be verified
+  refuses the launch with a "Security: refusing to launch" log line naming the
   arguments. The earlier list of widening flags (`--add-dir`, `--mcp-config`,
   `--settings`, `--tools`, `--permission-mode`, the session-selection flags and the
   bypass flags) is kept as a second check. Session selection stays with the worker.

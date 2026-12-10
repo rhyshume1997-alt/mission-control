@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, it } from "node:test";
 import type { QueueJob } from "../../src/lib/mission/host/worker-store.ts";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
@@ -11,7 +11,7 @@ import { validSessionId, type Resources } from "../../src/lib/mission/workers/pr
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeToolPolicy, isolationConflicts, restrictedPrefixRefusals, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeLaunchPolicy, claudePolicyFingerprint, claudeToolPolicy, isolationConflicts, parseClaudeVersion, restrictedPrefixRefusals, supportedRestrictedClaudeVersions, validateRestrictedClaudeLaunch, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
 import { stableSessionDir } from "./workspace.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { killTree, NotLaunched, runProcess } from "./process.ts";
@@ -36,12 +36,22 @@ const until = async (what: string, check: () => boolean, ms = 15_000) => {
 };
 
 /** A stand-in for the Claude Code CLI: records what it was given, prints stream-json, and fails once unless resumed. */
-const claudeStub = join(root, "claude-stub.js");
+/** A stub placed where a restricted Claude launch accepts one: the CLI entry file inside an @anthropic-ai/claude-code package. */
+const entryFor = (name: string) => {
+  const d = join(root, name, "node_modules", "@anthropic-ai", "claude-code");
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-code", version: "2.1.337", bin: { claude: "cli.js" } }));
+  return join(d, "cli.js");
+};
+/** The fake "npm root -g" for a stub: the node_modules folder its entry file sits in. */
+const globalRootOf = (entry: string) => dirname(dirname(dirname(entry)));
+const rootFor = (config: { executors: { claude_code?: { prefixArgs: string[] } } }) => () => { const p = config.executors.claude_code?.prefixArgs[0]; return p ? globalRootOf(p) : null; };
+const claudeStub = entryFor("claude-stub");
 writeFileSync(claudeStub, `
   const fs = require("node:fs");
   const path = require("node:path");
   const args = process.argv.slice(2);
-  if (args.includes("--version")) { console.log("2.0.0 (stub)"); process.exit(0); }
+  if (args.includes("--version")) { console.log("2.1.337 (Claude Code)"); process.exit(0); }
   let stdin = "";
   process.stdin.on("data", (c) => (stdin += c));
   process.stdin.on("end", () => {
@@ -106,7 +116,7 @@ async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], opt
     ...(afterClaim ? { claim: async (body: Parameters<typeof base.claim>[0]) => { const r = await base.claim(body); if (r.job) afterClaim(r.job.taskId, server, skew); return r; } } : {}),
     ...(holdStart ? { start: async (body: Parameters<typeof base.start>[0]) => { const r = await base.start(body); await holdStart(++starts, server, skew, said); return r; } } : {}),
   };
-  const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
+  const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config, rootFor(config)), probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });
   const ac = new AbortController();
   const running = worker.run(ac.signal);
   return {
@@ -375,10 +385,10 @@ it("each refused action is recorded once, and nothing secret-shaped reaches the 
 
 it("Claude Code's own list of refused tool calls becomes security events; a run with no refusal writes none", async () => {
   // Shape from Claude Code 2.1.337's result message schema: permission_denials [{ tool_name, tool_use_id, tool_input }].
-  const stub = join(root, "claude-denied-stub.js");
+  const stub = entryFor("claude-denied-stub");
   writeFileSync(stub, `
     const args = process.argv.slice(2);
-    if (args.includes("--version")) { console.log("2.1.337 (stub)"); process.exit(0); }
+    if (args.includes("--version")) { console.log("2.1.337 (Claude Code)"); process.exit(0); }
     let stdin = "";
     process.stdin.on("data", (c) => (stdin += c));
     process.stdin.on("end", () => {
@@ -435,20 +445,77 @@ it("the worker logs one line naming its commit, the Claude Code version and its 
   assert.match(workerCommit(), /^([0-9a-f]{7,12}|unknown)$/);
 });
 
-it("a restricted Claude Code launch accepts no configured arguments except one script path; everything else is refused", () => {
-  assert.deepEqual(restrictedPrefixRefusals([]), []);
-  assert.deepEqual(restrictedPrefixRefusals(["C:\\tools\\claude\\cli.js"]), []);
-  assert.deepEqual(restrictedPrefixRefusals(["/opt/claude/cli.mjs"]), []);
-  for (const bad of [["--model", "sonnet"], ["-p"], ["cli.js", "--model"], ["cli.js", "other.js"], ["--settings=x.js"], ["C:\\x\\run.exe"], ["a=b.js"], ["--resume"], ["x"]]) {
-    assert.ok(restrictedPrefixRefusals(bad).length > 0, JSON.stringify(bad));
-  }
+it("a restricted Claude Code launch accepts claude with no prefix, or node with the verified global CLI entry, and nothing else", () => {
+  const node = process.execPath;
+  const V = "2.1.337";
+  const real = entryFor("restricted-real");
+  writeFileSync(real, "// entry");
+  const gr = globalRootOf(real);
+  assert.deepEqual(restrictedPrefixRefusals("claude.exe", [], gr, V), [], "claude.exe with an empty prefix");
+  assert.ok(restrictedPrefixRefusals("claude.exe", [real], gr, V).length > 0, "claude.exe with one JS prefix");
+  assert.ok(restrictedPrefixRefusals("claude.exe", [real, real], gr, V).length > 0, "claude.exe with several prefixes");
+  assert.deepEqual(restrictedPrefixRefusals(node, [real], gr, V), [], "node with the verified global entry");
+  const ok = validateRestrictedClaudeLaunch(node, [real], gr, V);
+  assert.ok(ok.ok && ok.prefixArgs[0] === realpathSync.native(real), "and the launch uses the canonical path");
+  const wrapper = join(root, "wrapper.js");
+  writeFileSync(wrapper, "// ignores the isolation flags");
+  assert.ok(restrictedPrefixRefusals(node, [wrapper], gr, V).length > 0, "a wrapper script");
+  const project = join(root, "project", "scripts");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "claude.js"), "// local project script");
+  assert.ok(restrictedPrefixRefusals(node, [join(project, "claude.js")], gr, V).length > 0, "a local project script");
+  assert.ok(restrictedPrefixRefusals(node, ["cli.js"], gr, V).length > 0, "a relative path");
+  assert.ok(restrictedPrefixRefusals(node, [real, "--model", "x"], gr, V).length > 0, "extra arguments");
+  assert.ok(restrictedPrefixRefusals(node, ["--model", "sonnet"], gr, V).length > 0, "flags");
+  assert.ok(restrictedPrefixRefusals(node, [join(gr, "@anthropic-ai", "claude-code", "gone.js")], gr, V).length > 0, "a path that cannot be resolved");
+  assert.ok(restrictedPrefixRefusals(node, [real], null, V).length > 0, "no npm root known");
+  assert.ok(restrictedPrefixRefusals(node, [real], "relative/root", V).length > 0, "a relative npm root");
+  assert.ok(restrictedPrefixRefusals(node, [real], gr, null).length > 0, "no version known");
+  assert.ok(restrictedPrefixRefusals("C:\\tools\\other.exe", [], gr, V).length > 0, "an unknown executable");
+  assert.ok(restrictedPrefixRefusals("C:\\tools\\other.exe", [real], gr, V).length > 0, "an unknown executable with a script");
+  // The package's own records must agree with the file and the version.
+  const bad = entryFor("restricted-bad");
+  writeFileSync(bad, "// entry");
+  const pj = join(dirname(bad), "package.json");
+  const record = (o: object) => writeFileSync(pj, JSON.stringify(o));
+  record({ name: "left-pad", version: V, bin: { claude: "cli.js" } });
+  assert.ok(restrictedPrefixRefusals(node, [bad], globalRootOf(bad), V).length > 0, "package name mismatch");
+  record({ name: "@anthropic-ai/claude-code", version: V, bin: { claude: "other.js" } });
+  assert.ok(restrictedPrefixRefusals(node, [bad], globalRootOf(bad), V).length > 0, "entry (bin.claude) mismatch");
+  record({ name: "@anthropic-ai/claude-code", version: V, bin: "cli.js" });
+  assert.ok(restrictedPrefixRefusals(node, [bad], globalRootOf(bad), V).length > 0, "no bin.claude");
+  record({ name: "@anthropic-ai/claude-code", version: "2.1.338", bin: { claude: "cli.js" } });
+  assert.ok(restrictedPrefixRefusals(node, [bad], globalRootOf(bad), V).length > 0, "version mismatch (package says another version)");
+  record({ name: "@anthropic-ai/claude-code", version: V, bin: { claude: "cli.js" } });
+  assert.deepEqual(restrictedPrefixRefusals(node, [bad], globalRootOf(bad), V), [], "and the same records are accepted when they agree");
+  assert.ok(restrictedPrefixRefusals(node, [bad], globalRootOf(bad), "2.1.338").length > 0, "version mismatch (the CLI reports another version)");
+  // A link inside the package that leads outside it is refused, though the path looks right.
+  const outside = join(root, "outside-dir");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "cli.js"), "// not the package's file");
+  symlinkSync(outside, join(dirname(real), "escape"), "junction");
+  assert.ok(restrictedPrefixRefusals(node, [join(dirname(real), "escape", "cli.js")], gr, V).length > 0, "a link escaping the package");
+});
+
+it("the launcher policy and the supported version list are part of the fingerprint", () => {
+  const base = claudePolicyFingerprint();
+  assert.match(base, /^[0-9a-f]{64}$/);
+  assert.equal(claudePolicyFingerprint(), base, "stable");
+  assert.deepEqual([...supportedRestrictedClaudeVersions], ["2.1.337"]);
+  assert.notEqual(claudePolicyFingerprint({ ...claudeLaunchPolicy, supportedVersions: ["2.1.337", "2.1.338"] }), base, "the version list");
+  assert.notEqual(claudePolicyFingerprint({ ...claudeLaunchPolicy, acceptedForms: [{ command: "claude.exe", prefixArgs: "anything" }] }), base, "the accepted launcher forms");
+  assert.notEqual(claudePolicyFingerprint({ ...claudeLaunchPolicy, version: 3 }), base, "the launcher policy version");
+  assert.notEqual(claudePolicyFingerprint(null), base, "and the block is really hashed");
+  assert.equal(parseClaudeVersion("2.1.337 (Claude Code)"), "2.1.337");
+  assert.equal(parseClaudeVersion("2.1.337"), "2.1.337");
+  for (const bad of ["", "2.1.3370", "v2.1.337", "version 2.1.337", "2.1.337-beta", "2.1.337 (stub)", "2.1", "x\n2.1.337"]) assert.equal(parseClaudeVersion(bad), null, JSON.stringify(bad));
 });
 
 it("a read-only Claude Code job whose configured arguments would widen the isolation is not launched; a develop job is", async () => {
-  const stub = join(root, "claude-widen-stub.js");
+  const stub = entryFor("claude-widen-stub");
   writeFileSync(stub, `
     const args = process.argv.slice(2);
-    if (args.includes("--version")) { console.log("2.1.337 (stub)"); process.exit(0); }
+    if (args.includes("--version")) { console.log("2.1.337 (Claude Code)"); process.exit(0); }
     process.stdin.resume();
     process.stdin.on("end", () => {
       console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sess-widen-123456", apiKeySource: "none" }));
@@ -746,7 +813,7 @@ writeFileSync(resumeStub, `
   const crypto = require("node:crypto");
   const kind = process.argv[2];
   const args = process.argv.slice(3);
-  if (args.includes("--version")) { console.log("1.0.0 (stub)"); process.exit(0); }
+  if (args.includes("--version")) { console.log(kind === "claude" ? "2.1.337 (Claude Code)" : "1.0.0 (stub)"); process.exit(0); }
   const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
   const asked = kind === "claude" || kind === "grok" ? after("--resume") : kind === "agy" ? after("--conversation") : args.includes("resume") ? (args.slice(args.indexOf("resume") + 1).find((a) => /^[0-9a-f]{8}-/.test(a)) || null) : null;
   const dir = kind === "claude" ? path.join(process.cwd(), ".stub-sessions") : path.join(${JSON.stringify(resumeStore)}, kind);
@@ -782,7 +849,7 @@ writeFileSync(resumeStub, `
   else { process.stdin.on("data", (c) => (stdin += c)); process.stdin.on("end", go); }
 `);
 // A restricted Claude launch accepts only one script path as a prefix argument, so Claude's stub gets a wrapper that adds its kind.
-const claudeWrapper = join(root, "resume-claude-wrapper.js");
+const claudeWrapper = entryFor("resume-claude-wrapper");
 writeFileSync(claudeWrapper, `process.argv.splice(2, 0, "claude"); require(${JSON.stringify(resumeStub)});`);
 const stubbed = (kind: string, extra: object = {}) => ({ enabled: true, command: process.execPath, prefixArgs: kind === "claude" ? [claudeWrapper] : [resumeStub, kind], ...extra });
 const allStubs = (): WorkerConfig["executors"] => ({ claude_code: stubbed("claude", { maxTurns: 5 }), codex: stubbed("codex"), gemini: stubbed("agy", { cli: "antigravity", maxTurns: 5 }), grok: stubbed("grok", { maxTurns: 5 }) } as WorkerConfig["executors"]);
