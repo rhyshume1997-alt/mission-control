@@ -518,3 +518,27 @@ it("the global stop ends agent plans in its own transaction: running plans are c
   store.setStop(owner, false, "FIXTURE release");
   assert.equal(state("p-run"), "cancelled", "a release restarts nothing");
 });
+
+it("only a task waiting for approval can be decided: queued and running refuse a decision, record nothing and change nothing", () => {
+  const { store, db } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const id = store.requestApproval(t.id, "send_message");
+  const audits = () => Number((db.prepare("select count(*) as n from audit_log where action like 'Agent approval %'").get() as { n: number }).n);
+  for (const moved of ["queued", "running"]) {
+    db.prepare("update agent_tasks set state=? where id=?").run(moved, t.id);
+    const before = audits();
+    for (const grant of [false, true]) assert.equal(code(() => store.decide(owner, id, grant)), "task_not_active", `${moved}, grant ${grant}`);
+    assert.equal(store.task(t.id)?.state, moved, "the task is untouched");
+    assert.equal((db.prepare("select state from agent_approvals where id=?").get(id) as { state: string }).state, "pending", "the approval is untouched");
+    assert.equal(audits(), before, "nothing audited");
+    assert.equal(store.approvals().find((a) => a.id === id)?.taskState, moved, "the feed says why it cannot be decided");
+  }
+  // Back to waiting: two decisions racing, the first wins and the second is refused without effect.
+  db.prepare("update agent_tasks set state='awaiting_approval' where id=?").run(t.id);
+  store.decide(owner, id, false);
+  assert.equal(store.task(t.id)?.state, "cancelled");
+  assert.equal(code(() => store.decide(owner, id, true)), "already_decided");
+  assert.equal(store.task(t.id)?.state, "cancelled", "a later grant does not revive it");
+});

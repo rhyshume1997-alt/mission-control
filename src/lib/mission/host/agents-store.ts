@@ -522,8 +522,12 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           db.prepare("update agent_approvals set state='expired' where id=?").run(approvalId);
           fail(409, "expired");
         }
-        db.prepare("update agent_approvals set state=?, decided_by=?, decided_at=? where id=?").run(grant ? "granted" : "denied", user.email, clock(), approvalId);
+        // Only a task waiting for approval can be decided. For a queued or running task a decision would change nothing (no
+        // step consumes it), so a denial would be recorded and audited while the work carried on. Refused before anything is
+        // written; the same rule as the desktop companion's.
         const t = requireTask(String(a.task_id));
+        if (t.state !== "awaiting_approval") fail(409, "task_not_active");
+        db.prepare("update agent_approvals set state=?, decided_by=?, decided_at=? where id=?").run(grant ? "granted" : "denied", user.email, clock(), approvalId);
         if (t.state === "awaiting_approval") setState(t, grant ? "queued" : "cancelled", grant ? "Approval granted." : "Approval denied.", grant ? {} : { finished: clock() });
         writeAudit(db, user.email, grant ? "Agent approval granted" : "Agent approval denied", `${approvalId} ${a.action}`);
       });
@@ -550,7 +554,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       const r = db.prepare("select detail from agent_events where task_id=? and kind='reservation' order by seq desc limit 1").get(taskId);
       return r ? String(r.detail) : null;
     },
-    approvals: () => db.prepare("select * from agent_approvals order by created_at desc limit 200").all().map((a) => ({ id: String(a.id), taskId: String(a.task_id), action: String(a.action), state: String(a.state), expiresAt: Number(a.expires_at) })),
+    /** `taskState` says whether a pending approval can be decided now: only while its task is waiting for approval. */
+    approvals: () => db.prepare("select a.*, t.state as task_state from agent_approvals a left join agent_tasks t on t.id = a.task_id order by a.created_at desc limit 200").all().map((a) => ({ id: String(a.id), taskId: String(a.task_id), action: String(a.action), state: String(a.state), expiresAt: Number(a.expires_at), taskState: String(a.task_state ?? "") })),
 
     runs: (taskId?: string) => db.prepare(`select * from agent_runs ${taskId ? "where task_id=?" : ""} order by started_at desc limit 500`).all(...(taskId ? [taskId] : [])).map((r) => ({
       id: String(r.id), taskId: String(r.task_id), attempt: Number(r.attempt), providerId: String(r.provider_id), modelId: String(r.model_id), locality: String(r.locality) as "local" | "cloud" | "fixture",

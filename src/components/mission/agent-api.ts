@@ -18,7 +18,8 @@ export type AgentsState = {
   agents: { id: string; templateId: string; name: string; status: "active" | "paused" | "retired"; policy: Policy }[];
   tasks: AgentTask[];
   budgets: { id: string; dimension: string; limit: number; reserved: number; spent: number; remaining: number }[];
-  approvals: { id: string; taskId: string; action: string; state: string; expiresAt: number }[];
+  /** `taskState`: a pending approval can be decided only while its task is "awaiting_approval". */
+  approvals: { id: string; taskId: string; action: string; state: string; expiresAt: number; taskState?: string }[];
   runs: AgentRun[];
   actions: { id: string; runId: string; priority: 1 | 2 | 3; title: string; detail: string; evidence: string; effort: string; state: "proposed" | "accepted" | "dismissed" | "done"; note: string }[];
   workflows: Record<string, { id: string; help: string }>;
@@ -57,6 +58,7 @@ export async function agentsApi<T = Record<string, unknown>>(path: string, metho
   return parsed;
 }
 export const errorText: Record<string, string> = {
+  task_not_active: "That task is no longer waiting for approval, so a decision would change nothing.",
   gate_closed: "That control is switched off. Open its gate first.",
   not_found: "Not found.",
   exists: "That name is already in use.",
@@ -77,3 +79,13 @@ export const errorText: Record<string, string> = {
 };
 export const usd = (micro: number | null) => (micro === null ? "unknown" : `$${(micro / 1_000_000).toFixed(micro % 10_000 === 0 ? 2 : 4)}`);
 export const when = (at: number) => new Date(at).toLocaleString();
+
+/**
+ * Why a pending approval cannot be decided now, or null when it can. Only a task waiting for approval can be decided: for a
+ * queued or running one the decision would change nothing, so the host refuses it (task_not_active).
+ */
+export function undecidable(a: { taskState?: string }): string | null {
+  if (a.taskState === undefined || a.taskState === "awaiting_approval") return null;
+  const state = a.taskState ? a.taskState.replaceAll("_", " ") : "gone";
+  return `Can't be decided now: the task is ${state}, not waiting for approval.`;
+}
