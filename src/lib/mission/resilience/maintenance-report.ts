@@ -108,7 +108,7 @@ export function maintenanceReport(input: ReportInput): MaintenanceReport {
       ? ["The health checks could not run."]
       : [
           ...h.conditions.map((c) => `${c.title}. ${c.message}`),
-          ...held.map((x) => `Still open, awaiting a fresh reading: ${x.title.replace(/^Still: /, "")}.`),
+          ...held.map((x) => `Still open, awaiting confirmed recovery: ${x.title.replace(/^Still: /, "")}.`),
           ...notChecked.map((r) => `Not checked: ${r}`),
           ...(h.conditions.length || held.length || notChecked.length ? [] : ["Every check ran and found no disk, collector or container problem."]),
         ],

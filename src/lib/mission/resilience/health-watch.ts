@@ -203,15 +203,19 @@ export function decide(tracks: ReadonlyMap<string, Track>, check: Pick<HealthChe
 
   for (const c of present.values()) {
     const t = tracks.get(c.subject);
+    const at = check.observed.get(c.subject)?.at ?? now;
+    // A problem reading taken before the last reading counted is out of date: it neither reopens nor worsens anything.
+    // The same reading again is still used, so a post held back by the cap or a failure is retried.
+    if (t && t.lastSeenAt !== null && at < t.lastSeenAt) continue;
     if (!t || !t.active) {
-      const seen = Math.max(check.observed.get(c.subject)?.at ?? now, t?.lastSeenAt ?? 0);
+      const seen = Math.max(at, t?.lastSeenAt ?? 0);
       const fresh: Track = { active: true, severity: c.severity, postedSeverity: c.severity, easedSincePost: false, lastPostAt: now, clearSince: null, lastSeenAt: seen, title: c.title };
       wanted.push({ post: { ...c, kind: "new" }, apply: () => next.set(c.subject, fresh) });
       continue;
     }
     // Still there: forget any clear spell, and remember what is seen now.
     const rank = sevRank[c.severity];
-    const kept: Track = { ...t, severity: c.severity, easedSincePost: t.easedSincePost || rank < sevRank[t.postedSeverity], clearSince: null, lastSeenAt: Math.max(check.observed.get(c.subject)?.at ?? now, t.lastSeenAt ?? 0) };
+    const kept: Track = { ...t, severity: c.severity, easedSincePost: t.easedSincePost || rank < sevRank[t.postedSeverity], clearSince: null, lastSeenAt: Math.max(at, t.lastSeenAt ?? 0) };
     next.set(c.subject, kept);
     const posted: Track = { ...kept, postedSeverity: c.severity, easedSincePost: false, lastPostAt: now, title: c.title };
     // Worse than ever posted: at once. Back up to the posted level after easing: only once an hour has passed.

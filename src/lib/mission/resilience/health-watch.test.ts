@@ -220,6 +220,25 @@ test("a reading taken before the last known problem, arriving late, is not recov
   assert.equal(r.tracks.get("d")!.lastSeenAt, T0);
 });
 
+test("a problem reading taken before newer readings is out of date: it cannot reopen or worsen anything", () => {
+  const obs = (at: number) => ({ observed: new Map([["d", { at, maxGap: 30 * 60_000 }]]) });
+  let r = run(new Map(), [cond("d", "critical")], T0, obs(T0));
+  for (let m = 1; m <= 16; m++) r = run(r.tracks, [], T0 + m * 60_000, obs(T0 + m * 60_000));
+  assert.equal(r.tracks.get("d")!.active, false, "resolved");
+  // A critical sample taken before the recovery arrives late.
+  const late = run(r.tracks, [cond("d", "critical")], T0 + 17 * 60_000, obs(T0 + 5 * 60_000));
+  assert.deepEqual(late.posts, []);
+  assert.equal(late.tracks.get("d")!.active, false);
+  // A newer warning reading, then a late critical one taken before it: no escalation.
+  let w = run(new Map(), [cond("e", "warning")], T0, { observed: new Map([["e", { at: T0, maxGap: 30 * 60_000 }]]) });
+  w = run(w.tracks, [cond("e", "critical")], T0 + 60_000, { observed: new Map([["e", { at: T0 - 60_000, maxGap: 30 * 60_000 }]]) });
+  assert.deepEqual(w.posts, []);
+  assert.equal(w.tracks.get("e")!.severity, "warning");
+  // The same reading again is still used (a post held back is retried).
+  const again = run(w.tracks, [cond("e", "critical")], T0 + 120_000, { observed: new Map([["e", { at: T0, maxGap: 30 * 60_000 }]]) });
+  assert.deepEqual(again.posts.map((p) => p.kind), ["worse"]);
+});
+
 test("a check that could not run breaks every clear spell", () => {
   let r = run(new Map(), [cond("a")], T0);
   r = run(r.tracks, [], T0 + 60_000);

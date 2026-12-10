@@ -61,14 +61,14 @@ test("a check that could not run is listed as not checked, never as fine", () =>
   assert.match(maintenanceReport(clean()).sections.find((s) => s.id === "health")!.lines[0]!, /^Every check ran/);
 });
 
-test("a problem still open in the inbox but not seen in this check is listed as awaiting a fresh reading", () => {
+test("a problem still open in the inbox but not seen in this check is listed as awaiting confirmed recovery", () => {
   const r = maintenanceReport(clean({ health: { conditions: [], unchecked: [], held: [
     { subject: "health.lenovo-disk.root.0", severity: "critical", title: "Still: The Lenovo's main disk is 98% full" },
     { subject: "health.container.x", severity: "info", title: "Resolved: Container x is unhealthy" },
   ] } }));
   const health = r.sections.find((s) => s.id === "health")!;
   assert.equal(health.status, "action");
-  assert.deepEqual(health.lines, ["Still open, awaiting a fresh reading: The Lenovo's main disk is 98% full."]);
+  assert.deepEqual(health.lines, ["Still open, awaiting confirmed recovery: The Lenovo's main disk is 98% full."]);
 });
 
 test("passwords and keys that are due or never recorded need a look; future ones do not count", () => {

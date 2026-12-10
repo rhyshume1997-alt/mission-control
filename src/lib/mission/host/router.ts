@@ -177,7 +177,16 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     workerSweep = setInterval(() => { try { workers.sweep(); } catch { /* the next sweep retries */ } }, 20_000);
     workerSweep.unref?.();
     // The maintenance report includes the health watch's current problems, read fresh on each request.
-    resilience = createResilience(db, config, { clock: config.now, health: () => ({ ...healthCheck(readHealthFacts(db, config.dataDir, () => platform.storageStatus(), (config.now ?? Date.now)())), held: platform.healthInbox() }) });
+    resilience = createResilience(db, config, { clock: config.now, health: () => {
+      // The inbox and the readings are read apart, so a failure in one does not hide the other.
+      let held: ReturnType<typeof platform.healthInbox> = [];
+      try { held = platform.healthInbox(); } catch { /* listed without them */ }
+      try {
+        return { ...healthCheck(readHealthFacts(db, config.dataDir, () => platform.storageStatus(), (config.now ?? Date.now)())), held };
+      } catch {
+        return { conditions: [], unchecked: [{ scope: "health.", reason: "The health readings could not be taken." }], held };
+      }
+    } });
     release = createRelease(db, config, { clock: config.now });
     // The AI workspace (chat, projects, memory, missions). No provider is reachable in a preview session or a simulation.
     const reachable = config.platformSimulation !== true && !config.previewSession;

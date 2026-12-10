@@ -240,6 +240,28 @@ describe("health watch on a real database", () => {
     assert.equal((await rows())[0]!.severity, "info");
   });
 
+  it("a late healthy sample still inside the freshness window does not start recovery", () => {
+    let now = Date.now();
+    const w = watch(() => now);
+    lenovoSample(now, full);
+    assert.equal(w.tick().length, 1);
+    const problemAt = now;
+    now += 60_000;
+    lenovoSample(now, { storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], docker: [] });
+    host.db.prepare("update telemetry set collected_at = ? where received_at = ?").run(problemAt - 30_000, now);
+    assert.ok(readHealthFacts(host.db, dir, () => "ok", now).lenovo!.sampleAt! >= now - 15 * 60_000, "fresh enough to be read");
+    assert.deepEqual(w.tick(), []);
+    // Fresh healthy samples every minute from two minutes after the problem. Counted from the late sample, recovery
+    // would span 15 minutes at +15; counted from the first fresh sample, as it must be, not until +17.
+    const healthy = { storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], docker: [] };
+    for (let m = 2; m <= 16; m++) {
+      now = problemAt + m * 60_000; lenovoSample(now, healthy);
+      assert.deepEqual(w.tick(), [], `+${m} minutes`);
+    }
+    now = problemAt + 17 * 60_000; lenovoSample(now, healthy);
+    assert.deepEqual(w.tick().map((p) => p.kind), ["resolved"]);
+  });
+
   it("a sample stamped in the future is not used, and a delayed one counts from when it was taken", () => {
     const now = Date.now();
     lenovoSample(now, full);
