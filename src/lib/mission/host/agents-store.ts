@@ -70,17 +70,19 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** Persistence and transactional rules for agents, the task queue, budgets, approvals, stop, recovery and audit. */
 /**
- * How many other actions asked for on this task's current attempt still lack a grant (pending, or expired unanswered).
+ * How many approvals still stand between this task's current attempt and its release, besides the one being granted. Every
+ * other live pending request counts, even for the same action (each was asked for, so each is decided). One that expired
+ * unanswered counts until a grant for its action replaces it. Records from an earlier attempt never count.
  * A denied one never counts here, because a denial cancels the task. Shared by the Agents page and the companion.
  */
-export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: string, attempt: number): number {
-  // Counted by action: an action asked for on this attempt is satisfied once any approval for it was granted (including the
-  // one being granted now), so a fresh request replaces one that expired unanswered.
-  const rows = (db.prepare("select id, action, digest, state from agent_approvals where task_id = ?").all(taskId) as { id: string; action: string; digest: string; state: string }[])
-    .filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`));
-  const satisfied = new Set(rows.filter((a) => a.id === exceptId || a.state === "granted" || a.state === "used").map((a) => a.action));
-  const needed = new Set(rows.filter((a) => a.id !== exceptId && (a.state === "pending" || a.state === "expired")).map((a) => a.action));
-  return [...needed].filter((action) => !satisfied.has(action)).length;
+export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: string, attempt: number, now: number): number {
+  const rows = (db.prepare("select id, action, digest, state, expires_at from agent_approvals where task_id = ?").all(taskId) as { id: string; action: string; digest: string; state: string; expires_at: number }[])
+    .filter((a) => a.id !== exceptId || a.state === "granted").filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`));
+  const lapsed = (a: { state: string; expires_at: number }) => a.state === "expired" || (a.state === "pending" && a.expires_at < now);
+  const live = rows.filter((a) => a.id !== exceptId && a.state === "pending" && !lapsed(a)).length;
+  const granted = new Set(rows.filter((a) => a.id === exceptId || a.state === "granted" || a.state === "used").map((a) => a.action));
+  const unreplaced = new Set(rows.filter((a) => a.id !== exceptId && lapsed(a) && !granted.has(a.action)).map((a) => a.action)).size;
+  return live + unreplaced;
 }
 
 export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.now) {
@@ -539,7 +541,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         db.prepare("update agent_approvals set state=?, decided_by=?, decided_at=? where id=?").run(grant ? "granted" : "denied", user.email, clock(), approvalId);
         const t = requireTask(String(a.task_id));
         // As from the companion: a grant releases the task only when no other approval for this attempt is still needed.
-        const others = grant && t.state === "awaiting_approval" ? blockingApprovals(db, t.id, approvalId, t.attempt) : 0;
+        const others = grant && t.state === "awaiting_approval" ? blockingApprovals(db, t.id, approvalId, t.attempt, clock()) : 0;
         if (others > 0) {
           db.prepare("update agent_tasks set state_note=? where id=? and state='awaiting_approval'").run(`Approval granted for ${String(a.action)}; ${others} more still needed.`, t.id);
           event(t.id, "approval", `Approval granted for ${String(a.action)}; ${others} more still needed.`);

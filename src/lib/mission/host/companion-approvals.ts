@@ -108,7 +108,7 @@ export function decideForCompanion(db: DatabaseSync, input: { approvalId: string
       // A grant releases the task only when every other approval asked for on this attempt was granted. One still pending,
       // or one that expired unanswered, keeps it waiting: running out the clock is not consent. Records from an earlier
       // attempt do not count.
-      const others = blockingApprovals(db, r.task_id, r.id, r.attempt);
+      const others = blockingApprovals(db, r.task_id, r.id, r.attempt, input.now);
       if (input.grant && others > 0) {
         const note = `Approval granted for ${r.action}; ${others} more still needed (decide them in Mission Control or here).`;
         db.prepare("update agent_tasks set state_note = ? where id = ? and state = 'awaiting_approval'").run(note, r.task_id);

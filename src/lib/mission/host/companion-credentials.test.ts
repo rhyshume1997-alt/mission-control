@@ -869,3 +869,21 @@ it("through the host: a fresh request replaces an approval that expired unanswer
     assert.equal(state(), "queued", "the replacement grant releases it");
   } finally { f.close(); }
 });
+
+it("through the host: two live requests for the same action are each decided before the task is released", async () => {
+  const f = await host({ t: T0 });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    await f.raw("agents/gates", "PUT", f.op, { register: true, schedule: true, execute: true });
+    await f.raw("agents/agents", "POST", f.op, { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await f.raw("agents/budgets", "PUT", f.op, { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const task = await json(await f.raw("agents/tasks", "POST", f.op, { agentId: "builder", title: "Twice", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, review: { reviewer: "owner" } }));
+    const one = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "publish" }));
+    const two = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "publish" }));
+    const state = () => (f.h.db.prepare("select state from agent_tasks where id = ?").get(task.id) as { state: string }).state;
+    assert.equal((await f.raw(`agents/approvals/${one.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    assert.equal(state(), "awaiting_approval", "the second request is still live");
+    assert.equal((await f.raw(`agents/approvals/${two.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    assert.equal(state(), "queued");
+  } finally { f.close(); }
+});
