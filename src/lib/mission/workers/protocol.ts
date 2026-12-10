@@ -109,7 +109,11 @@ export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), mo
  * Protocol features a worker supports. Mission Control hands jobs only to workers that declare `start_check`: they ask
  * `jobs/start` immediately before launching a tool and again as soon as it runs. Older workers get no jobs until upgraded.
  */
-export const workerCapabilities = ["start_check", "resume_sessions", "creative_workspace"] as const;
+/**
+ * `claude_isolation_v1`: the worker launches read-only and research Claude Code jobs with the isolation flags (claudeIsolationArgs).
+ * Work started from a desktop device on Claude Code is leased only to a worker that declares it.
+ */
+export const workerCapabilities = ["start_check", "resume_sessions", "creative_workspace", "claude_isolation_v1"] as const;
 export type WorkerCapability = (typeof workerCapabilities)[number];
 export const claimRequest = z.strictObject({
   resources: resourcesSchema,

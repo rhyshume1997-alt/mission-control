@@ -144,7 +144,7 @@ namespace MissionControlCompanion.Core
                 case "refused": return ApiProblem.Refused;
                 case "repo_not_available": return ApiProblem.RepoNotAvailable;
                 case "name_a_tool": return ApiProblem.NameATool;
-                case "profile_not_allowed": case "author_not_allowed": case "reviewer_not_allowed": case "reviewer_same": return ApiProblem.WorkInput;
+                case "profile_not_allowed": case "author_not_allowed": case "reviewer_not_allowed": case "reviewer_same": case "tool_not_cleared": case "no_reviewer_cleared": case "no_tool_cleared": return ApiProblem.WorkInput;
                 case "invalid_input": return ApiProblem.Invalid;
             }
             if (status == 401) return ApiProblem.Unauthorised;
@@ -199,7 +199,7 @@ namespace MissionControlCompanion.Core
                 case ApiProblem.WorkBusy: return "One job at a time: this device already has work running. Wait for it to finish or stop it first.";
                 case ApiProblem.Refused: return "Mission Control would not start it.";
                 case ApiProblem.RepoNotAvailable: return "Work on a repository is not offered from a device. Ask for research with no repository.";
-                case ApiProblem.NameATool: return "Name the tool that should do it, for example \"Ask Codex to ...\" or \"Get Claude to ...\".";
+                case ApiProblem.NameATool: return "Name the tool that should do it, for example \"Get Claude to ...\".";
                 case ApiProblem.WorkInput: return "Mission Control would not take that request.";
                 default: return "Mission Control answered with an error.";
             }

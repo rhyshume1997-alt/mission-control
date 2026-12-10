@@ -475,7 +475,7 @@ async function hostRig(clearance: Record<string, { ok: true; basis: string } | {
   const { token } = await json(await raw("workers/enrolment", "POST", op, {}));
   const enrolled = await json(await raw("workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" }));
   const workerAuth = { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" };
-  const claim = async () => (await json(await raw("workers/claim", "POST", workerAuth, { capabilities: ["start_check"], resources: resources(clock.t), admissible: ["claude_code", "codex", "gemini", "grok"].map((executor) => ({ executor, model: null })) }))).job as any;
+  const claim = async () => (await json(await raw("workers/claim", "POST", workerAuth, { capabilities: ["start_check", "claude_isolation_v1"], resources: resources(clock.t), admissible: ["claude_code", "codex", "gemini", "grok"].map((executor) => ({ executor, model: null })) }))).job as any;
   const complete = async (job: any, output: string) => {
     await raw("workers/jobs/start", "POST", workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken });
     return raw("workers/jobs/complete", "POST", workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken, output, usage: { inputTokens: 10, outputTokens: 5, source: "subscription" }, artefacts: [] });
@@ -1098,4 +1098,116 @@ it("a plan approved under an older prompt format (its brief holds a literal rese
     assert.equal(await f.claim(), null, "refused, so nothing ran");
     assert.match((f.host.db.prepare("select state_note as note from agent_tasks where id = ?").get(row.id) as { note: string }).note, /changed after the owner approved/);
   } finally { f.close(); }
+});
+
+// ---- Third review: worker capability, clearance at claim and successor ----
+it("through the host: Claude device work is leased only to a worker that declares claude_isolation_v1, and waits with a plain reason otherwise", async () => {
+  const f = await hostRig(null);
+  try {
+    const made = await f.credential({ name: "Desk PC", work: true });
+    const dev = f.bearer(made.token);
+    const p = await f.json(await f.raw("companion/work/propose", "POST", dev, { text: "Ask Claude to explain what src/stock.js does" }));
+    assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
+    const claimAs = async (capabilities: string[]) => (await f.json(await f.raw("workers/claim", "POST", f.workerAuth, { capabilities, resources: f.resources(f.clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job as any;
+    assert.equal(await claimAs(["start_check", "resume_sessions", "creative_workspace"]), null, "an older worker is given nothing");
+    const row = f.host.db.prepare("select state, state_note as note from agent_tasks").get() as { state: string; note: string };
+    assert.equal(row.state, "queued", "the step waits");
+    assert.match(row.note, /Update the desktop worker/);
+    const job = await claimAs(["start_check", "claude_isolation_v1"]);
+    assert.ok(job, "a worker that isolates Claude Code is given it");
+    assert.equal(job.profile, "read_only");
+  } finally { f.close(); }
+});
+
+it("through the host: work started from a device is not leased to a tool that is not cleared, even if it was queued that way", async () => {
+  const f = await hostRig(null);
+  try {
+    const made = await f.credential({ name: "Desk PC", work: true });
+    const dev = f.bearer(made.token);
+    const p = await f.json(await f.raw("companion/work/propose", "POST", dev, { text: "Ask Claude to explain what src/stock.js does" }));
+    assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
+    // As if an earlier deployment had queued it for Codex.
+    const t = f.host.db.prepare("select id, route from agent_tasks").get() as { id: string; route: string };
+    f.host.db.prepare("update agent_tasks set route = ? where id = ?").run(JSON.stringify({ ...JSON.parse(t.route), providerId: "worker-codex" }), t.id);
+    const claim = async () => (await f.json(await f.raw("workers/claim", "POST", f.workerAuth, { capabilities: ["start_check", "claude_isolation_v1"], resources: f.resources(f.clock.t), admissible: [{ executor: "codex", model: null }] }))).job;
+    assert.equal(await claim(), null);
+    assert.match((f.host.db.prepare("select state_note as note from agent_tasks").get() as { note: string }).note, /codex is not cleared for work started from a device/);
+  } finally { f.close(); }
+});
+
+it("through the host: a successor step for a tool that is not cleared is never created", async () => {
+  const f = await hostRig({ claude_code: { ok: true, basis: "test" }, codex: { ok: true, basis: "test" }, gemini: { ok: false, why: "test" } });
+  try {
+    const made = await f.credential({ name: "Desk PC", work: true });
+    const dev = f.bearer(made.token);
+    const p = await f.json(await f.raw("companion/work/propose", "POST", dev, { text: "Ask Claude to explain what src/stock.js does, then have Codex check it" }));
+    assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201, JSON.stringify(p));
+    const job = await f.claim();
+    assert.ok(job);
+    // After the claim, the chain's reviewer is changed behind the host's back to a tool that is not cleared.
+    const r = f.host.db.prepare("select id, reviewer_route as rr from agent_reviews").get() as { id: string; rr: string };
+    f.host.db.prepare("update agent_reviews set reviewer_route = ? where id = ?").run(JSON.stringify({ ...JSON.parse(r.rr), providerId: "worker-gemini" }), r.id);
+    await f.complete(job, "FIXTURE work");
+    assert.equal(f.host.db.prepare("select count(*) n from agent_tasks").get()!.n, 1, "no review step was created");
+    assert.equal(f.host.db.prepare("select state from agent_tasks").get()!.state, "failed");
+  } finally { f.close(); }
+});
+
+it("a reply from a device's work cannot be forwarded or followed up on the web, whichever route is used, and an ordinary reply still can", async () => {
+  const r = rig();
+  try {
+    const project = r.ws.store.saveProject("u1", { name: "Site", instructions: "Keep to British English." });
+    const d = r.device("Desk PC");
+    const one = await d.run("Ask Claude to read the notes", { projectId: project.id });
+    r.finish(one.execution.rootTaskId, "FIXTURE device reply");
+    const chatId = (r.db.prepare("select chat_id from ws_executions where id = ?").get(one.execution.id) as { chat_id: string }).chat_id;
+    const before = r.state.delegated.length;
+    const cases: [string, Record<string, unknown>][] = [
+      ["forward", { executionId: one.execution.id, to: "codex", note: "" }],
+      ["forward", { executionId: one.execution.id, to: "codex", note: "", preview: true }],
+      ["forward-last", { chatId, to: "codex", note: "" }],
+      ["follow-up", { executionId: one.execution.id, message: "and the licence too" }],
+      ["follow-up", { executionId: one.execution.id, message: "and the licence too", preview: true }],
+    ];
+    for (const [route, body] of cases) {
+      const res = await web(r, route, body);
+      assert.equal(res.status, 409, `${route} ${JSON.stringify(body)}`);
+      assert.match(((await res.json()) as any).message, /a desktop device started.*next step the device offers/);
+    }
+    assert.equal(r.state.delegated.length, before, "nothing was started");
+    // An ordinary web reply in the same chat can still be forwarded and followed up.
+    const sent = await (await web(r, "send", { chatId, text: "Ask Claude to read the licence file" })).json() as any;
+    r.finish(sent.execution.rootTaskId, "FIXTURE web reply");
+    assert.equal((await web(r, "forward", { executionId: sent.execution.id, to: "codex", note: "" })).status, 201);
+    assert.equal((await web(r, "follow-up", { executionId: sent.execution.id, message: "and the changelog" })).status, 201);
+  } finally { r.close(); }
+});
+
+it("through the host: a log upload for a revoked or unreadable chain stores nothing, does not renew the lease, and tells the worker to stop", async () => {
+  for (const how of ["revoked", "unreadable"] as const) {
+    const f = await hostRig();
+    try {
+      const made = await f.credential({ name: "Desk PC", work: true });
+      const dev = f.bearer(made.token);
+      const p = await f.json(await f.raw("companion/work/propose", "POST", dev, { text: "Ask Grok to explain what src/stock.js does" }));
+      assert.equal((await f.raw("companion/work/approve", "POST", dev, { proposalId: p.proposal.id, digest: p.proposal.digest })).status, 201);
+      const job = await f.claim();
+      await f.raw("workers/jobs/start", "POST", f.workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken });
+      const log = (seq: number, line: string) => f.raw("workers/jobs/log", "POST", f.workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken, seq, lines: [line] });
+      const ok = await f.json(await log(0, "before the revoke"));
+      assert.equal(ok.cancel, false);
+      const expires = () => (f.host.db.prepare("select expires_at e from worker_leases").get() as { e: number }).e;
+      const before = expires();
+      f.clock.t += 30_000;
+      if (how === "revoked") f.host.db.prepare("update companion_credentials set revoked_at = ? where id = ?").run(T0, made.credential.id);
+      else f.host.db.exec("alter table companion_work_executions rename to cwx_unreadable");
+      const res = await log(1, "after the revoke");
+      assert.equal(res.status, 200);
+      assert.equal((await f.json(res)).cancel, true, how);
+      assert.equal(f.host.db.prepare("select count(*) n from worker_logs where line = 'after the revoke'").get()!.n, 0, "the line was not stored");
+      assert.equal(expires(), before, "the lease was not renewed");
+      const result = await f.raw("workers/jobs/complete", "POST", f.workerAuth, { leaseId: job.leaseId, leaseToken: job.leaseToken, output: "FIXTURE", usage: { inputTokens: 1, outputTokens: 1, source: "subscription" }, artefacts: [] });
+      assert.equal(result.status, 409, "and the next result is refused, which ends the lease");
+    } finally { f.close(); }
+  }
 });

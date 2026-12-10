@@ -48,6 +48,13 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (!pick) throw new ExecutionRefused(`${relayLabel[author]} needs a second tool to check its work, and none is available on an online desktop worker now.`);
     return pick;
   };
+  /**
+   * A forward or follow-up starts a job through the ordinary path, which would drop the device's credential, its tool
+   * clearance and its limits. So a reply from work a device started is passed on only through the next-step approval.
+   */
+  const notFromDevice = (executionId: string) => {
+    if (companion.isWork(executionId)) throw new ExecutionRefused("This reply is from work a desktop device started, so it cannot be forwarded or followed up here. Use the next step the device offers, which keeps the same checks.");
+  };
   const mustBeInstalled = (tool: RelayTool) => {
     const t = executions.targets();
     if (t.installed.includes(tool)) return;
@@ -329,12 +336,14 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     /** The exact text a follow-up would send, so the owner sees it before it goes. */
     followUpPreview(user: SessionUser, executionId: string, message: string) {
       guard(user);
+      notFromDevice(executionId);
       const { e, reply } = source(user.id, executionId);
       return followUpBrief({ tool: e.author as RelayTool, earlierRequest: e.objective, earlierReply: reply, message });
     },
     /** A follow-up to the same tool, as a new job carrying the earlier exchange. */
     followUp(user: SessionUser, executionId: string, input: { message: string }) {
       guard(user);
+      notFromDevice(executionId);
       const { e, reply } = source(user.id, executionId);
       if (input.message.trim().length < 3) throw new ExecutionRefused("Write your follow-up first.");
       const objective = followUpBrief({ tool: e.author as RelayTool, earlierRequest: e.objective, earlierReply: reply, message: input.message });
@@ -344,12 +353,14 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     /** The context a follow-up would carry, shown with its brief. */
     followUpContext(user: SessionUser, executionId: string) {
       guard(user);
+      notFromDevice(executionId);
       const { e } = source(user.id, executionId);
       const h = handoffFor(user.id, e.chatId, e.author as RelayTool, "follow-up", true, e.id, { profile: e.profile, repo: e.repo });
       return h && { context: h.text, contextNote: h.contextNote, sessionNote: h.sessionNote };
     },
     forwardContext(user: SessionUser, executionId: string, to: RelayTool) {
       guard(user);
+      notFromDevice(executionId);
       const { e } = source(user.id, executionId);
       const h = handoffFor(user.id, e.chatId, to, "forward", true, e.id);
       return h && { context: h.text, contextNote: h.contextNote, sessionNote: h.sessionNote };
@@ -398,6 +409,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       guard(user);
       const latest = executions.list(user.id, chatId).find((e) => e.state === "delivered" && isTool(e.author));
       if (!latest) throw new ExecutionRefused("Which reply do you mean? There is no reply from a tool in this chat yet. Open the reply you want and choose \"Send this reply to another tool\".");
+      notFromDevice(latest.id);
       const { e, reply } = source(user.id, latest.id);
       if (input.to === e.author) throw new ExecutionRefused("That reply came from this tool. Use a follow-up to write back to it.");
       const objective = forwardBrief({ from: e.author as RelayTool, reply, note: input.note });
@@ -405,6 +417,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     },
     forwardPreview(user: SessionUser, executionId: string, note: string) {
       guard(user);
+      notFromDevice(executionId);
       const { e, reply } = source(user.id, executionId);
       return forwardBrief({ from: e.author as RelayTool, reply, note });
     },
@@ -414,6 +427,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
      */
     forward(user: SessionUser, executionId: string, input: { to: RelayTool; note: string; profile?: Profile }) {
       guard(user);
+      notFromDevice(executionId);
       const { e, reply } = source(user.id, executionId);
       if (input.to === e.author) throw new ExecutionRefused("That reply came from this tool. Use a follow-up to write back to it.");
       const objective = forwardBrief({ from: e.author as RelayTool, reply, note: input.note });

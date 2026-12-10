@@ -353,7 +353,7 @@ export function createWorker(deps: WorkerDeps) {
       const pairs = admissiblePairs(resources);
       if (!pairs.length) return heartbeatMs;
       const askedAt = Date.now();
-      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check", "resume_sessions", "creative_workspace"] });
+      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check", "resume_sessions", "creative_workspace", "claude_isolation_v1"] });
       if (reply.job) { start(reply.job, askedAt); return 1000; }
       return Math.max(1000, reply.retryAfterMs);
     },

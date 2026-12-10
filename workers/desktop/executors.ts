@@ -150,6 +150,14 @@ export function claudeToolPolicy(profile: Job["profile"], configured: string[] |
  * - `--disable-slash-commands` turns off skills and commands.
  * A refused call is reported in the result's `permission_denials`, which the worker logs as a security event.
  */
+const isolationWidening = new Set(["--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedtools", "--allowed-tools", "--tools", "--disallowedtools", "--disallowed-tools", "--permission-mode", "--plugin-dir", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--safe-mode", "--permission-prompt-tool"]);
+/**
+ * The configured prefix arguments of a read-only or research Claude Code job that would widen or replace the isolation
+ * (or are a bypass), in both `--flag value` and `--flag=value` forms. A job with any of them is not launched.
+ */
+export function isolationConflicts(prefixArgs: string[]): string[] {
+  return prefixArgs.filter((a) => isolationWidening.has(a.split("=")[0]!.toLowerCase()) || bypassFlags.test(a));
+}
 export function claudeIsolationArgs(profile: Job["profile"], tools: string[]): string[] {
   if (profile === "develop") return [];
   return ["--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools", ...tools];
@@ -219,7 +227,8 @@ export function claudeDenialText(denial: unknown): string {
   const d = obj(denial);
   const input = obj(d.tool_input);
   const target = [input.file_path, input.path, input.notebook_path, input.pattern, input.command, input.url, input.query].find((v) => typeof v === "string") as string | undefined;
-  return `${typeof d.tool_name === "string" ? d.tool_name : "unknown tool"}${target ? ` ${target}` : ""}`;
+  // Only the tool and its target, capped: never any content the tool might have returned.
+  return `${typeof d.tool_name === "string" ? clip(d.tool_name, 40) : "unknown tool"}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`;
 }
 
 /** Claude Code in print mode, streaming JSON, with an explicit tool list. Resumes an interrupted session from the checkpoint. */
@@ -239,6 +248,13 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
       const own = typeof checkpointed === "string" && /^[A-Za-z0-9-]{8,80}$/.test(checkpointed) ? checkpointed : null;
       const want: ResumeWant = own ? { id: null, skip: null } : resumeWanted(ctx.job);
       const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
+        if (!creative && ctx.job.profile !== "develop") {
+          const conflicts = isolationConflicts(c.prefixArgs);
+          if (conflicts.length) {
+            ctx.log(`Security: refusing to launch: the configured Claude Code arguments (${conflicts.join(" ")}) would widen or replace the read-only isolation`);
+            throw new ExecError("the configured Claude Code arguments would widen the read-only isolation, so the job was not started", false);
+          }
+        }
         const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, ...(ctx.creative?.readOnlyDirs ?? []), "--allowedTools", ...tools];
         if (denied.length) args.push("--disallowedTools", ...denied);
         // Read-only and research jobs run isolated (see claudeIsolationArgs); develop and creative work keep their own policy.

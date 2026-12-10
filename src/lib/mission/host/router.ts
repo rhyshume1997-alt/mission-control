@@ -163,6 +163,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       inference,
       cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
       workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
+      deviceToolCleared: (tool) => { const c = (config.companionClearance as Record<string, { ok: boolean }> | undefined)?.[tool]; return c ? c.ok : tool === "claude_code"; },
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
       // Read-only: what enrolled workers last reported, for the capability registry. Bound late because workers start after agents.

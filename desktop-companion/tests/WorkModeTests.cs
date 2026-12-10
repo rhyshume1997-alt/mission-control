@@ -48,6 +48,10 @@ namespace MissionControlCompanion.Tests
             Eq(ApiProblem.RepoNotAvailable, Problems.From(400, "repo_not_available"), "repo");
             Eq(ApiProblem.NameATool, Problems.From(400, "name_a_tool"), "name a tool");
             Eq(ApiProblem.WorkInput, Problems.From(400, "reviewer_same"), "other input refusals");
+            foreach (var code in new[] { "tool_not_cleared", "no_reviewer_cleared", "no_tool_cleared" })
+                Eq(ApiProblem.WorkInput, Problems.From(400, code), code + " shows the server's message");
+            Eq("Codex cannot do the work for a device: its read-only mode still lets it run commands.", WorkView.Message(ApiProblem.WorkInput, "Codex cannot do the work for a device: its read-only mode still lets it run commands."), "the server's reason is shown");
+            True(!Problems.Text(ApiProblem.NameATool).Contains("Codex"), "the fixed hint no longer suggests a tool that is refused");
             Eq("This changed since you saw it. Ask again.", WorkView.Message(ApiProblem.Stale, null), "stale wording");
             Eq("This changed since you saw it. Ask again.", WorkView.Message(ApiProblem.Expired, "ignored server words"), "expired wording");
             True(WorkView.Message(ApiProblem.WorkBusy, null).StartsWith("One job at a time"), "busy: one job at a time");
@@ -227,6 +231,26 @@ namespace MissionControlCompanion.Tests
                 True(WorkView.Message(b.Problem, b.Message).Contains("Grok is not available for device work."), "shown as the server said it");
                 Eq(ApiProblem.Invalid, Done(c.WorkApproveAsync(new ApproveRequest { ProposalId = "../x", Digest = WorkDigest }, CancellationToken.None)).Problem, "a malformed id is never sent");
                 Eq(ApiProblem.Invalid, Done(c.WorkApproveAsync(new ApproveRequest { ProposalId = WorkProposalId, Digest = "ABC" }, CancellationToken.None)).Problem, "nor a malformed digest");
+            }
+        }
+
+        static void Test_Work_ToolClearanceRefusalsShowTheCleanedServerMessage()
+        {
+            foreach (var code in new[] { "tool_not_cleared", "no_reviewer_cleared", "no_tool_cleared" })
+            {
+                using (var f = new Fixture((r, s, me) =>
+                {
+                    var pre = "/api/v1/companion/";
+                    if (r.Path == pre + "session") Reply(s, 200, WorkSession(HostA, true), null);
+                    else if (r.Path == pre + "work/propose") Reply(s, 400, "{\"error\":\"" + code + "\",\"message\":\"Codex cannot do the work for a device: " + C(0x202E) + "its read-only mode still lets it run commands.\"}", null);
+                    else Reply(s, 404, "{\"error\":\"not_found\"}", null);
+                }))
+                {
+                    var c = Connect(f, Cred(HostA, 'm'), null);
+                    var a = Done(c.WorkProposeAsync("Codex: read the notes", null, CancellationToken.None));
+                    Eq(ApiProblem.WorkInput, a.Problem, code);
+                    Eq("Codex cannot do the work for a device: its read-only mode still lets it run commands.", WorkView.Message(a.Problem, a.Message), code + ": the server's reason, cleaned");
+                }
             }
         }
     }

@@ -11,7 +11,7 @@ import { validSessionId, type Resources } from "../../src/lib/mission/workers/pr
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeToolPolicy, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeToolPolicy, isolationConflicts, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
 import { stableSessionDir } from "./workspace.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { killTree, NotLaunched, runProcess } from "./process.ts";
@@ -419,6 +419,39 @@ it("read-only and research Claude Code jobs run isolated: restricted, no MCP, on
   }
   assert.deepEqual(claudeIsolationArgs("read_only", claudeToolPolicy("read_only", undefined).tools).slice(4), ["Read", "Glob", "Grep"]);
   assert.deepEqual(claudeIsolationArgs("develop", ["Read", "Edit"]), [], "develop work keeps its own policy");
+});
+
+it("configured Claude Code arguments that widen or replace the isolation are found, in both forms", () => {
+  assert.deepEqual(isolationConflicts([]), []);
+  assert.deepEqual(isolationConflicts(["--model", "sonnet"]), [], "harmless arguments pass");
+  for (const bad of ["--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedTools", "--allowed-tools=Bash", "--tools", "--disallowedTools", "--permission-mode", "--permission-mode=acceptEdits", "--plugin-dir", "--dangerously-skip-permissions", "--add-dir=C:/", "--ALLOWEDTOOLS"]) {
+    assert.deepEqual(isolationConflicts(["--model", "sonnet", bad]), [bad], bad);
+  }
+});
+
+it("a read-only Claude Code job whose configured arguments would widen the isolation is not launched; a develop job is", async () => {
+  const stub = join(root, "claude-widen-stub.js");
+  writeFileSync(stub, `
+    const args = process.argv.slice(2);
+    if (args.includes("--version")) { console.log("2.1.337 (stub)"); process.exit(0); }
+    process.stdin.resume();
+    process.stdin.on("end", () => {
+      console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sess-widen-123456", apiKeySource: "none" }));
+      console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "FIXTURE: ran", permission_denials: [], usage: { input_tokens: 1, output_tokens: 1 } }));
+    });
+  `);
+  const widened = { claude_code: { enabled: true, command: process.execPath, prefixArgs: [stub, "--mcp-config", "extra.json"], maxTurns: 5 } };
+  const readOnly = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Summarise", messages: [] }), profile: "read_only" as const };
+  const s = await setup([readOnly], widened);
+  try {
+    await until("failure", () => s.server.fq.task("t-demo1")?.state === "failed");
+    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => /^Security: refusing to launch: .*--mcp-config/.test(l.line)));
+  } finally { await s.stop(); }
+  const develop = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Summarise", messages: [] }), profile: "develop" as const };
+  const d = await setup([develop], widened);
+  try {
+    await until("completion", () => d.server.fq.task("t-demo1")?.state === "done");
+  } finally { await d.stop(); }
 });
 
 it("research jobs may read the web but never edit, write or run commands", () => {

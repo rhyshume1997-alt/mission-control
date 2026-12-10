@@ -21,7 +21,7 @@ export { workerStartSql } from "./rc3-migration.ts";
 
 /** A job as the agents store hands it out. Lease fields and the resume checkpoint are added here. */
 export type QueueJob = Omit<Job, "leaseId" | "leaseToken" | "leaseExpiresAt" | "resume">;
-export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; model: string | null }[] };
+export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; model: string | null }[]; /** What the worker declared it supports (see workerCapabilities). */ capabilities: string[] };
 /**
  * What the agents store must provide. `claim` must be atomic (take one queued, approved, in-budget task matching the filter
  * and mark it running for this attempt) and must return null under the global stop. `fail` and `complete` must ignore a task
@@ -286,7 +286,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       if (activeLeases(worker.id).length >= MAX_ACTIVE_PER_WORKER) return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       if (body.admissible.length === 0) return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       const pairs = body.admissible.map((p) => ({ executor: p.executor, model: p.model }));
-      const taken = queue.claim({ workerId: worker.id, pairs });
+      const taken = queue.claim({ workerId: worker.id, pairs, capabilities: body.capabilities ?? [] });
       if (!taken) return { job: null, retryAfterMs: workerLimits.heartbeatMs * 2 };
       // Second line of defence: the queue is trusted to filter, but authority is re-checked here.
       if (subscriptionExecutors.includes(taken.executor) && !taken.ownerInitiated) {
@@ -367,6 +367,9 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
     /** Idempotent by (task, attempt, seq, line). A retried batch is accepted without being stored twice. */
     appendLog(worker: WorkerRow, body: z.infer<typeof logAppend>): { ok: true; cancel: boolean } {
       const lease = fenced(worker, body);
+      // Cancelled, stopped or (for device work) revoked or unreadable: nothing is stored and the lease is not renewed. The
+      // worker is told to stop; its next result or check ends the lease.
+      if (queue.cancelled(lease.task_id, lease.attempt)) return { ok: true, cancel: true };
       const now = clock();
       let bytes = lease.log_bytes;
       let truncated = lease.log_truncated === 1;

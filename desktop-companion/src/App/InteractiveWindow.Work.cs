@@ -40,7 +40,7 @@ namespace MissionControlCompanion
         void BuildWorkPage()
         {
             workPage = new TabPage("Work");
-            var intro = Plain("Ask for work and name the tool, for example \"Codex: review the login page, then Claude checks it\". Nothing starts until you approve what is proposed. " + WorkView.NoRepo);
+            var intro = Plain("Ask for work and name the tool, for example \"Claude: read the notes in the project and summarise them\". Only read-only requests that name Claude can be started from here. Nothing starts until you approve what is proposed. " + WorkView.NoRepo);
             var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             left.RowStyles.Add(new RowStyle(SizeType.AutoSize));

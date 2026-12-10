@@ -218,7 +218,27 @@ in `docs/COMPANION-API.md`. The rules:
   suggestion is not made for a revoked device's work. A web suggestion replaces
   only a web step; a device's waiting step is replaced only from its own lineage.
   Deleting a chat first stops its running plans and chains, and if one cannot be
-  stopped the chat is kept and the delete is an error. Every start and decision is recorded as
+  stopped the chat is kept and the delete is an error. A log upload for a revoked
+  or unreadable chain stores nothing, does not renew the lease and tells the worker
+  to stop.
+- Work started from a device on Claude Code is leased only to a worker that
+  declares `claude_isolation_v1` (it launches read-only and research Claude jobs
+  with the isolation flags). Otherwise the step waits, with the plain reason
+  "Update the desktop worker". At claim and when a successor step is created, the
+  tool must still be cleared for device work. A reply from device work cannot be
+  forwarded or followed up on the web (forward, forward-last and follow-up all
+  refuse it); the device's next-step approval is the only way on, which keeps the
+  credential, clearance and limits.
+- A read-only or research Claude job is not launched if the worker's configured
+  prefix arguments contain any of `--add-dir`, `--mcp-config`, `--settings`,
+  `--setting-sources`, `--allowedTools`, `--tools`, `--disallowedTools`,
+  `--permission-mode`, `--plugin-dir`, `--bare`, `--safe-mode` or a bypass flag (also
+  in `--flag=value` form); the worker logs a "Security: refusing to launch" line.
+  Residual risk: the worker's `command` is configured by the owner and trusted. A
+  wrapper script in its place could drop the flags, and nothing here can see that.
+  The refused-call log line names only the tool and its target (capped), never
+  content; a live run on 10 December 2026 found the canary in no output, log line
+  or security event. Every start and decision is recorded as
   `<operator> (companion <credential id>)`.
 
 ## Delegated work: cancelling and stopping

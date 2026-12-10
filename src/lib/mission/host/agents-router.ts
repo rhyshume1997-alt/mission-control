@@ -58,6 +58,8 @@ export type AgentsOptions = {
   cloudLive?: boolean;
   /** Desktop worker jobs may be handed out (MC_AGENTS_WORKER_LIVE with MC_AGENTS_LIVE). */
   workerLive?: boolean;
+  /** Whether a tool may run work started from a desktop device (the companion work clearance). Default: Claude Code only. */
+  deviceToolCleared?: (tool: string) => boolean;
   /** Test hook only: a local double for the guarded cloud client. */
   cloudFetcher?: Fetcher;
   /** Directory of owner-placed credential files. A cloud provider's key is the file `agents.<provider id>`. */
@@ -140,6 +142,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (!root) throw new AgentsError(409, "review_root_missing");
     // No later step is created for work whose device has been revoked (or whose marker cannot be read).
     if (chainMarker(chain.rootTaskId) !== "ok") throw new AgentsError(409, "companion_credential_revoked");
+    // Nor for a tool that is not cleared for work a device started.
+    const nextTool = executorOf(next.route.providerId);
+    if (nextTool !== null && isDeviceRoot(chain.rootTaskId) && !deviceToolCleared(nextTool)) throw new AgentsError(409, "tool_not_cleared_for_device_work");
     const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
     const { params: keepParams, input } = chainStepTask(root, next);
     // A chain whose first step was sized by the estimator sizes each later step for its own tool and role. A chain the
@@ -894,6 +899,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   /** True when a job asks for development while the host has it switched off. Checked at creation and again at claim. */
   const developOff = (params: unknown) => !options.developLive && typeof params === "object" && params !== null && (params as { profile?: unknown }).profile === "develop";
 
+  /** Whether a chain's root task is work a desktop device started. A lookup that fails counts as yes (the stricter rules apply). */
+  const isDeviceRoot = (rootTaskId: string): boolean => {
+    try { return db.prepare("select 1 from companion_work_executions where root_task_id = ?").get(rootTaskId) !== undefined; } catch { return true; }
+  };
+  const deviceToolCleared = options.deviceToolCleared ?? ((tool: string) => tool === "claude_code");
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
     if (executor === null) return { ok: false, reason: "not a desktop worker job", defer: true };
@@ -908,6 +918,17 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (developOff(t.params)) return { ok: false, reason: "development access is switched off on this server" };
     if ((t.params as { creative?: unknown }).creative && executor !== "claude_code") return { ok: false, reason: "creative work only runs on Claude Code" };
     if (!filter.pairs.some((p) => p.executor === executor && p.model === model)) return { ok: false, reason: "this worker cannot run it now", defer: true };
+    // Work a device started: only a tool cleared for it, and a Claude Code step only on a worker that isolates it (an older
+    // worker would run it with the unscoped read policy). The step waits, with a plain reason, for an updated worker.
+    if (conversationOf(t) === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id)) {
+      if (!deviceToolCleared(executor)) return { ok: false, reason: `${executor} is not cleared for work started from a device` };
+      const profile = (t.params as { profile?: string }).profile ?? "read_only";
+      if (executor === "claude_code" && profile !== "develop" && !filter.capabilities.includes("claude_isolation_v1")) {
+        const why = "Waiting: no desktop worker that holds Claude Code to reading only is online. Update the desktop worker.";
+        db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
+        return { ok: false, reason: why, defer: true };
+      }
+    }
     // A local model on the desktop shares Ollama with Ozo: wait while anything holds the shared inference lease.
     if (gpuExecutors.includes(executor) && lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
     return { ok: true, reason: "" };
