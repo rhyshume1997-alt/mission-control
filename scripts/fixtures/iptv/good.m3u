@@ -1,0 +1,5 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="a.example" tvg-logo="https://logos.example.test/a.png",Channel A
+https://streams.example.test/live/a.m3u8
+#EXTINF:-1,Channel B
+http://cdn.example.test:8080/b.ts

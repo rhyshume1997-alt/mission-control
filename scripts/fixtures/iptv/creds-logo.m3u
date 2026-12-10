@@ -1,0 +1,5 @@
+#EXTM3U
+#EXTINF:-1,cred
+https://user:pw@streams.example.test/x
+#EXTINF:-1 tvg-logo="file:///c:/x.png",logo
+https://streams.example.test/y

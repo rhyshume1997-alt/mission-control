@@ -122,3 +122,80 @@ test("resource budget: every compose limit is in the table and the table has no 
   assert.deepEqual([...rows.keys()].sort(), Object.keys(files).sort());
   for (const [svc, f] of Object.entries(files)) assert.equal(rows.get(svc), sum(f), `${svc} budget equals its compose mem_limit`);
 });
+
+// ---------- IPTV validator (fixtures only; nothing is fetched) ----------
+const iptvPath = join(repo, "deploy/homelab/jellyfin/iptv/iptv-validate.mjs");
+const { validateM3u, validateXmltv, checkUrl, isInternalHost, LIMITS } = await import(new URL(`file:///${iptvPath.replaceAll("\\", "/")}`).href);
+const fx = (n) => readFileSync(join(repo, "scripts/fixtures/iptv", n), "utf8");
+
+test("iptv: a clean playlist with public http and https hosts is accepted", () => {
+  const r = validateM3u(fx("good.m3u"));
+  assert.equal(r.ok, true, r.errors.join("; "));
+  assert.equal(r.entries, 2);
+});
+
+test("iptv: file:, ftp:, javascript:, data: and rtsp: addresses are rejected, each with its own error", () => {
+  const r = validateM3u(fx("bad-schemes.m3u"));
+  assert.equal(r.ok, false);
+  assert.equal(r.errors.filter((e) => /scheme/.test(e)).length, 5, r.errors.join("\n"));
+  assert.ok(r.errors.some((e) => /"file"/.test(e)));
+});
+
+test("iptv: loopback, private, link-local, CGNAT, IPv6 local, numeric tricks and bare names are rejected", () => {
+  const r = validateM3u(fx("private-hosts.m3u"));
+  assert.equal(r.ok, false);
+  assert.equal(r.errors.filter((e) => /private, loopback or link-local/.test(e)).length, 13, r.errors.join("\n"));
+  for (const h of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "224.0.0.1", "localhost", "nas", "box.local", "x.internal", "[::1]", "[fe80::1]", "[fc00::1]", "[::ffff:127.0.0.1]"]) {
+    assert.equal(isInternalHost(h), true, h);
+  }
+  for (const h of ["8.8.8.8", "172.32.0.1", "172.15.0.1", "100.63.0.1", "streams.example.test", "[2606:4700::1111]"]) assert.equal(isInternalHost(h), false, h);
+});
+
+test("iptv: a private tuner is accepted only when its exact host is allow-listed", () => {
+  assert.equal(validateM3u(fx("tuner.m3u")).ok, false);
+  assert.equal(validateM3u(fx("tuner.m3u"), { allowHosts: ["192.168.1.50"] }).ok, true);
+  assert.equal(validateM3u(fx("tuner.m3u"), { allowHosts: ["192.168.1.51"] }).ok, false);
+  assert.equal(validateM3u(fx("private-hosts.m3u"), { allowHosts: ["192.168.1.50"] }).ok, false, "one allowed host does not open the rest");
+});
+
+test("iptv: credentials in an address, a file: logo, an oversized file and a missing header are rejected", () => {
+  const r = validateM3u(fx("creds-logo.m3u"));
+  assert.ok(r.errors.some((e) => /user name or password/.test(e)));
+  assert.ok(r.errors.some((e) => /logo or guide address rejected: scheme "file"/.test(e)));
+  assert.equal(validateM3u("x".repeat(2000), { maxBytes: 1000 }).ok, false);
+  assert.match(validateM3u("x".repeat(2000), { maxBytes: 1000 }).errors[0], /larger than 1000 bytes/);
+  assert.ok(validateM3u("http://streams.example.test/a\n").errors.some((e) => /#EXTM3U/.test(e)));
+  assert.equal(validateM3u("#EXTM3U\n").ok, false);
+  assert.equal(validateM3u("#EXTM3U\n#EXTINF:-1,a\nhttps://a.example.test/\u0000\n").ok, false);
+  const many = "#EXTM3U\n" + Array.from({ length: 30 }, (_, i) => `#EXTINF:-1,c${i}\nhttps://s.example.test/${i}\n`).join("");
+  assert.ok(validateM3u(many, { maxEntries: 10 }).errors.some((e) => /more than 10 entries/.test(e)));
+  assert.ok(LIMITS.m3uBytes >= 1024 * 1024);
+});
+
+test("iptv: error messages never print the whole address (it may hold a token)", () => {
+  const r = validateM3u("#EXTM3U\n#EXTINF:-1,a\nhttp://10.0.0.1/play?token=SECRETTOKEN123\n#EXTINF:-1,b\nfile:///tmp/SECRETPATH\n");
+  assert.ok(r.errors.length >= 2);
+  assert.doesNotMatch(r.errors.join("\n"), /SECRET/);
+  assert.equal(checkUrl("http://a.example.test/" + "x".repeat(3000)).ok, false);
+});
+
+test("iptv: XMLTV needs a <tv> root, refuses DOCTYPE and ENTITY and stylesheets and oversized files, and checks icon addresses", () => {
+  assert.equal(validateXmltv(fx("good.xml")).ok, true);
+  const bomb = validateXmltv(fx("entity-bomb.xml"));
+  assert.equal(bomb.ok, false);
+  assert.ok(bomb.errors.some((e) => /DOCTYPE/.test(e)) && bomb.errors.some((e) => /ENTITY/.test(e)));
+  assert.equal(validateXmltv("<html></html>").ok, false);
+  assert.equal(validateXmltv(fx("good.xml"), { maxBytes: 50 }).ok, false);
+  assert.equal(validateXmltv(fx("good.xml").replace("https://logos.example.test/a.png", "file:///etc/passwd")).ok, false);
+  assert.equal(validateXmltv('<?xml-stylesheet href="x"?><tv><channel id="a"/></tv>').ok, false);
+});
+
+test("iptv: the command line exits 0 for a good file and 1 for a rejected one, and reads only the files named", () => {
+  const run = (...a) => spawnSync(process.execPath, [iptvPath, ...a], { encoding: "utf8" });
+  assert.equal(run("--m3u", join(repo, "scripts/fixtures/iptv/good.m3u"), "--xmltv", join(repo, "scripts/fixtures/iptv/good.xml")).status, 0);
+  assert.equal(run("--m3u", join(repo, "scripts/fixtures/iptv/bad-schemes.m3u")).status, 1);
+  assert.equal(run("--m3u", join(repo, "scripts/fixtures/iptv/tuner.m3u"), "--allow-host", "192.168.1.50").status, 0);
+  assert.equal(run().status, 2);
+  const src = code("deploy/homelab/jellyfin/iptv/iptv-validate.mjs");
+  assert.doesNotMatch(src, /\bfetch\(|node:https?|node:net\b.*connect|writeFile|child_process|http:\/\/[a-z]+\.(com|tv|net)/i, "no network, no writes, no child processes");
+});
