@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -795,24 +795,77 @@ it("through the host: an approval that expired unanswered keeps the task waiting
   } finally { f.close(); }
 });
 
-it("a key with no list is fine when nothing was ever issued under it, and a revocation is never refused when the list cannot be written", async () => {
+it("a key found without its list stays unused even when the database holds no credentials (it may be an older snapshot)", async () => {
   const clock = { t: T0 };
   const first = await host(clock);
   first.close();
   rmSync(join(first.dataDir, companionRevokedFile));
   const second = await host(clock, { dataDir: first.dataDir });
-  const made = (await (await second.raw("companion-credentials", "POST", second.admin, { name: "Desk PC" })).json()) as { token: string; credential: { id: string } };
-  assert.ok(made.token, "nothing had been issued, so the list was created and the key is used");
-  assert.equal((await second.raw("companion/session", "GET", { authorization: `Bearer ${made.token}` })).status, 200);
-  second.close();
-
-  // The list becomes unreadable: nothing is accepted, and a revocation still goes through and says the list was not written.
-  writeFileSync(join(first.dataDir, companionRevokedFile), "not a list\n");
-  const third = await host(clock, { dataDir: first.dataDir });
   try {
-    assert.equal((await third.raw("companion/session", "GET", { authorization: `Bearer ${made.token}` })).status, 401);
-    assert.equal((await third.raw(`companion-credentials/${made.credential.id}/revoke`, "POST", third.admin, {})).status, 200);
-    const audit = third.h.db.prepare("select detail from audit_log where action = 'Companion credential revoked' order by id desc limit 1").get() as { detail: string };
+    assert.equal((await second.raw("companion-credentials", "POST", second.admin, { name: "Desk PC" })).status, 503);
+    assert.equal(existsSync(join(first.dataDir, companionRevokedFile)), false, "never paired with a new empty list");
+  } finally { second.close(); }
+});
+
+it("a revocation is never refused: if the list cannot be written, it is recorded, nothing is accepted, and the next start puts it on the list", async () => {
+  const clock = { t: T0 };
+  const first = await host(clock);
+  const json = async (r: Response) => (await r.json()) as any;
+  const a = await json(await first.raw("companion-credentials", "POST", first.admin, { name: "Revoked" }));
+  const b = await json(await first.raw("companion-credentials", "POST", first.admin, { name: "Kept" }));
+  assert.equal((await first.raw("companion/session", "GET", { authorization: `Bearer ${b.token}` })).status, 200);
+  const list = join(first.dataDir, companionRevokedFile);
+  const saved = readFileSync(list, "utf8");
+  rmSync(list);
+  mkdirSync(list); // the list can no longer be written
+  try {
+    assert.equal((await first.raw(`companion-credentials/${a.credential.id}/revoke`, "POST", first.admin, {})).status, 200);
+    const audit = first.h.db.prepare("select detail from audit_log where action = 'Companion credential revoked' order by id desc limit 1").get() as { detail: string };
     assert.match(audit.detail, /revocation list could not be written/);
-  } finally { third.close(); }
+    assert.equal((await first.raw("companion/session", "GET", { authorization: `Bearer ${a.token}` })).status, 401);
+    assert.equal((await first.raw("companion/session", "GET", { authorization: `Bearer ${b.token}` })).status, 401, "nothing accepted until the list can be written");
+  } finally { first.close(); }
+  rmSync(list, { recursive: true });
+  writeFileSync(list, saved);
+  const second = await host(clock, { dataDir: first.dataDir });
+  try {
+    const hash = (second.h.db.prepare("select secret_hash from companion_credentials where id = ?").get(a.credential.id) as { secret_hash: string }).secret_hash;
+    assert.ok(readFileSync(list, "utf8").includes(hash), "the next start put the revocation on the list");
+    assert.equal((await second.raw("companion/session", "GET", { authorization: `Bearer ${b.token}` })).status, 200, "the other credential works again");
+    assert.equal((await second.raw("companion/session", "GET", { authorization: `Bearer ${a.token}` })).status, 401);
+  } finally { second.close(); }
+});
+
+it("a rotation that cannot list the old secret changes nothing, and the credential keeps working", async () => {
+  const clock = { t: T0 };
+  const first = await host(clock);
+  try {
+    const made = (await (await first.raw("companion-credentials", "POST", first.admin, { name: "Desk PC" })).json()) as { token: string; credential: { id: string } };
+    const list = join(first.dataDir, companionRevokedFile);
+    rmSync(list);
+    mkdirSync(list);
+    assert.equal((await first.raw(`companion-credentials/${made.credential.id}/rotate`, "POST", first.admin, {})).status, 503);
+    assert.equal((await first.raw("companion/session", "GET", { authorization: `Bearer ${made.token}` })).status, 200);
+  } finally { first.close(); }
+});
+
+it("through the host: a fresh request replaces an approval that expired unanswered", async () => {
+  const clock = { t: T0 };
+  const f = await host(clock);
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    await f.raw("agents/gates", "PUT", f.op, { register: true, schedule: true, execute: true });
+    await f.raw("agents/agents", "POST", f.op, { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await f.raw("agents/budgets", "PUT", f.op, { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const task = await json(await f.raw("agents/tasks", "POST", f.op, { agentId: "builder", title: "Two", input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, review: { reviewer: "owner" } }));
+    const keep = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "send_message" }));
+    const lapse = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "publish" }));
+    f.h.db.prepare("update agent_approvals set expires_at = ? where id = ?").run(clock.t - 1, lapse.id);
+    assert.equal((await f.raw(`agents/approvals/${keep.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    const state = () => (f.h.db.prepare("select state from agent_tasks where id = ?").get(task.id) as { state: string }).state;
+    assert.equal(state(), "awaiting_approval");
+    const again = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "publish" }));
+    assert.equal((await f.raw(`agents/approvals/${again.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    assert.equal(state(), "queued", "the replacement grant releases it");
+  } finally { f.close(); }
 });

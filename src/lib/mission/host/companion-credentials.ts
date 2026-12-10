@@ -76,8 +76,9 @@ export const companionRevokedFile = "companion-revoked";
 const revokedHeader = "mcc-revoked-v1";
 
 /**
- * `fresh`: the key was made just now, or no credential was ever issued under it (so there is nothing a restore could
- * revive). Only then is a missing list created empty; otherwise a missing list keeps the key unused.
+ * `fresh`: the key was made just now, so the list is made with it. A key found without its list is never paired with a new
+ * empty one (the database cannot show what was revoked under that key before it was copied or restored): it stays unused
+ * until the owner restores the list, or removes the key to start a new identity.
  */
 function loadRevoked(dataDir: string, fresh: boolean): Set<string> | null {
   const file = join(dataDir, companionRevokedFile);
@@ -151,23 +152,24 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
   const audit = options.audit ?? ((actor: string, action: string, detail: string) => writeAudit(db, actor, action, detail));
   const createdKey = !existsSync(join(options.dataDir, companionKeyFile));
   const loadedKey = loadCompanionKey(options.dataDir);
-  const neverIssued = Number((db.prepare("select count(*) as n from companion_credentials").get() as { n: number }).n) === 0;
-  const revokedList = loadedKey ? loadRevoked(options.dataDir, createdKey || neverIssued) : null;
+  const revokedList = loadedKey ? loadRevoked(options.dataDir, createdKey) : null;
   // Without its revocation list the key is not used: nothing is issued or accepted until the owner restores both or neither.
   const key = revokedList ? loadedKey : null;
   const revoked = revokedList ?? new Set<string>();
+  /** Set when the list could not be written: from then on nothing is issued or accepted until a restart can write it. */
+  let broken = false;
   /**
    * Record a secret as no longer valid, in the list first and flushed to disk, so neither a crash nor a restored database
-   * can make it usable again. False when the list could not be written.
+   * can make it usable again. False, and nothing recorded, when the list could not be written.
    */
   const remember = (secretHash: string, expiresAt: number): boolean => {
-    revoked.add(secretHash);
     if (!revokedList) return false;
     let fd: number | undefined;
     try {
       fd = openSync(join(options.dataDir, companionRevokedFile), "a", 0o600);
       writeSync(fd, `${secretHash} ${expiresAt}\n`);
       fsyncSync(fd);
+      revoked.add(secretHash);
       return true;
     } catch {
       return false;
@@ -177,6 +179,12 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
   };
   // Without the local key nothing is issued or accepted; a throwaway key keeps the comparisons constant-time.
   const hmacKey = key ?? randomBytes(32).toString("hex");
+  // Every revocation the database holds must also be on the list (one may have been recorded while the list could not be
+  // written). Added at start, before anything is accepted; if that fails, nothing is.
+  if (key) {
+    for (const r of db.prepare("select secret_hash, expires_at from companion_credentials where revoked_at is not null").all() as { secret_hash: string; expires_at: number }[])
+      if (!revoked.has(r.secret_hash) && !remember(r.secret_hash, r.expires_at)) broken = true;
+  }
   const keyedHash = (salt: string, secret: string) => createHmac("sha256", hmacKey).update(`${salt}:${secret}`).digest("hex");
   const decoySalt = randomBytes(16).toString("hex");
   const decoyHash = keyedHash(decoySalt, newToken());
@@ -205,7 +213,7 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
 
     /** Operator: a new credential for a named device. The token is returned here once and never again. */
     create(input: { name: string; expiresInDays?: number }, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "invalid_name" | "invalid_expiry" | "capacity" | "unavailable" } {
-      if (!key) return { error: "unavailable" };
+      if (!key || broken) return { error: "unavailable" };
       const clean = input.name.replace(/\p{Cc}/gu, "").trim().slice(0, 60);
       if (!clean) return { error: "invalid_name" };
       const days = input.expiresInDays ?? companionLimits.defaultDays;
@@ -233,7 +241,7 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
      * let them act as its creator. An expired credential is not brought back (create a new one), so the cap holds.
      */
     rotate(id: string, user: { id: string; email: string }): { credential: CompanionCredential; token: string } | { error: "not_found" | "not_creator" | "expired" | "unavailable" } {
-      if (!key) return { error: "unavailable" };
+      if (!key || broken) return { error: "unavailable" };
       if (!/^cc-[0-9a-f]{16}$/.test(id)) return { error: "not_found" };
       const current = row(id);
       if (!current || current.revoked_at !== null) return { error: "not_found" };
@@ -262,10 +270,15 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
       const current = row(id);
       if (!current || current.revoked_at !== null) return false;
       const listed = remember(current.secret_hash, current.expires_at);
+      if (!listed) {
+        // Refused at once in this process, and nothing else accepted until a restart can write the list.
+        revoked.add(current.secret_hash);
+        broken = true;
+      }
       const changed = db.prepare("update companion_credentials set revoked_at = ?, revoked_by = ? where id = ? and revoked_at is null").run(clock(), actor.slice(0, 120), id);
       if (Number(changed.changes) !== 1) return false;
       limiter.forget(id);
-      audit(actor, "Companion credential revoked", listed ? id : `${id} (the revocation list could not be written: restore it before restoring any older database)`);
+      audit(actor, "Companion credential revoked", listed ? id : `${id} (the revocation list could not be written: companion credentials are refused until it can be; do not restore an older database before then)`);
       return true;
     },
 
@@ -279,7 +292,7 @@ export function createCompanionCredentials(db: DatabaseSync, options: { dataDir:
       if (!m) return fail("anonymous", "Malformed credential");
       const r = row(m[2]!);
       const matches = sameHex(r?.secret_hash ?? decoyHash, keyedHash(r?.salt ?? decoySalt, m[3]!));
-      if (!key) return fail("anonymous", "This Mission Control's local key is missing or unreadable");
+      if (!key || broken) return fail("anonymous", "This Mission Control's local key or revocation list is missing, unreadable or unwritable");
       if (m[1] !== hostId()) return fail("anonymous", "Credential issued by another Mission Control");
       if (!r) return fail("anonymous", "Unknown credential");
       if (!matches) return fail(r.id, `${r.id} wrong secret`);

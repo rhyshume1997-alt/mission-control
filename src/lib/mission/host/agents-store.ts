@@ -70,12 +70,17 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** Persistence and transactional rules for agents, the task queue, budgets, approvals, stop, recovery and audit. */
 /**
- * How many other approvals asked for on this task's current attempt are not granted: pending (expired or not) or expired.
+ * How many other actions asked for on this task's current attempt still lack a grant (pending, or expired unanswered).
  * A denied one never counts here, because a denial cancels the task. Shared by the Agents page and the companion.
  */
 export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: string, attempt: number): number {
-  const rows = db.prepare("select action, digest from agent_approvals where task_id = ? and id <> ? and state in ('pending', 'expired')").all(taskId, exceptId) as { action: string; digest: string }[];
-  return rows.filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`)).length;
+  // Counted by action: an action asked for on this attempt is satisfied once any approval for it was granted (including the
+  // one being granted now), so a fresh request replaces one that expired unanswered.
+  const rows = (db.prepare("select id, action, digest, state from agent_approvals where task_id = ?").all(taskId) as { id: string; action: string; digest: string; state: string }[])
+    .filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`));
+  const satisfied = new Set(rows.filter((a) => a.id === exceptId || a.state === "granted" || a.state === "used").map((a) => a.action));
+  const needed = new Set(rows.filter((a) => a.id !== exceptId && (a.state === "pending" || a.state === "expired")).map((a) => a.action));
+  return [...needed].filter((action) => !satisfied.has(action)).length;
 }
 
 export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.now) {

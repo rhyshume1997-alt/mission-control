@@ -73,11 +73,14 @@ prompt and decide pending approvals on behalf of the operator who created it.
   revoked or replaced by a rotation, before the database changes. A database
   restored from before a revocation or rotation still holds the old row, and
   the list refuses it. Each entry is flushed to disk before the database
-  changes. The list is created with the key; a key without its list is not
-  used (nothing is issued or accepted until both are restored), except when no
-  credential was ever issued under that key, when an empty list is created. A
-  revocation is never refused: if the list cannot be written, the database
-  still records it and the audit entry says the list was not written.
+  changes. The list is created with the key; a key found without its list is
+  never paired with a new empty one, so nothing is issued or accepted until
+  the list is restored (or the key is removed to start a new identity, after
+  which every credential must be issued again). A revocation is never refused:
+  if the list cannot be written, the database still records it, the audit
+  entry says so, and nothing is issued or accepted until a restart can write
+  the list. At every start, revocations the database holds but the list lacks
+  are added to it first; if that fails, nothing is accepted.
 - Restore: restoring the database onto the same machine keeps credentials
   working, because the key file is still in the data directory. Restoring onto
   a new machine (or after the data directory itself was lost) leaves the
