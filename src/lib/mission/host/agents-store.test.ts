@@ -656,3 +656,20 @@ it("the sweep releases a waiting task once every action has an in-date grant and
   store.expire();
   assert.equal(store.task(t.id)?.state, "queued");
 });
+
+it("a grant that went out of date before release does not count: the task is not released on it", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  const first = store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const second = store.requestApproval(t.id, "publish");
+  store.decide(owner, first, true);
+  time.now += agentLimits.approvalTtlMs / 2 + 1; // the send_message grant is out of date; publish is still live
+  store.decide(owner, second, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "send_message needs approving again");
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "cancelled");
+  assert.match(store.task(t.id)?.note ?? "", /send_message/);
+});

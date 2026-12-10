@@ -73,13 +73,14 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
  * How many approvals still stand between this task's current attempt and its release, besides the one being granted. Every
  * other live pending request counts, even for the same action (each was asked for, so each is decided). One that expired
  * unanswered counts until a grant for its action replaces it; only a grant still in date (or already used) replaces one.
- * Records from an earlier attempt never count.
+ * A grant that has itself gone out of date counts like an unanswered one: a task is released only on approvals that are
+ * all in date at that moment. Records from an earlier attempt never count.
  * A denied one never counts here, because a denial cancels the task. Shared by the Agents page and the companion.
  */
 export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: string, attempt: number, now: number): number {
   const rows = (db.prepare("select id, action, digest, state, expires_at from agent_approvals where task_id = ?").all(taskId) as { id: string; action: string; digest: string; state: string; expires_at: number }[])
     .filter((a) => a.id !== exceptId || a.state === "granted").filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`));
-  const lapsed = (a: { state: string; expires_at: number }) => a.state === "expired" || (a.state === "pending" && a.expires_at < now);
+  const lapsed = (a: { state: string; expires_at: number }) => a.state === "expired" || ((a.state === "pending" || a.state === "granted") && a.expires_at < now);
   const live = rows.filter((a) => a.id !== exceptId && a.state === "pending" && !lapsed(a)).length;
   const granted = new Set(rows.filter((a) => a.id === exceptId || a.state === "used" || (a.state === "granted" && a.expires_at >= now)).map((a) => a.action));
   const unreplaced = new Set(rows.filter((a) => a.id !== exceptId && lapsed(a) && !granted.has(a.action)).map((a) => a.action)).size;
@@ -501,7 +502,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           const rows = (db.prepare("select id, action, digest, state, expires_at from agent_approvals where task_id=?").all(t.id) as { id: string; action: string; digest: string; state: string; expires_at: number }[])
             .filter((a) => a.digest === sha(`${t.id}|${a.action}|${t.attempt}`));
           if (rows.some((a) => a.state === "pending" && a.expires_at >= now)) continue;
-          const lapsed = rows.filter((a) => a.state === "pending" || a.state === "expired");
+          const lapsed = rows.filter((a) => a.state === "pending" || a.state === "expired" || (a.state === "granted" && a.expires_at < now));
           if (lapsed.length === 0) continue;
           if (blockingApprovals(db, t.id, "", t.attempt, now) === 0) {
             setState(t, "queued", "Approval granted.");
@@ -509,6 +510,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
           }
           for (const a of lapsed) db.prepare("update agent_approvals set state='expired' where id=? and state='pending'").run(a.id);
           const actions = [...new Set(lapsed.map((a) => a.action))].join(", ");
+          // (an out-of-date grant keeps its "granted" record for the audit trail)
           setState(t, "cancelled", `Approval for ${actions} expired unanswered, so the task was stopped.`.slice(0, 600), { finished: now });
         }
         const out: string[] = [];
