@@ -4,8 +4,8 @@ Private website analytics for the Digital Growth Studio: page views and events f
 Lenovo, reached only from your own devices through the tailnet. It needs PostgreSQL, which runs beside it on a network
 nothing else can reach.
 
-**Status: prepared and tested here with stand-in commands, not yet installed.** Installing needs `sudo` on the Lenovo, so
-only the owner can do it. Nothing in this folder has run against a real Docker, a real Umami or a real PostgreSQL yet.
+**Status: prepared and tested here with stand-in commands, not yet installed.** It has also been run once for real on a Windows test PC's Docker Desktop, not on the Lenovo (see "Known limits"). Installing needs `sudo` on the Lenovo, so
+only the owner can do it. Nothing in this folder has run on the Lenovo, and install scripts have not run against a real Docker, a real Umami or a real PostgreSQL yet.
 
 ## What it is
 
@@ -207,7 +207,7 @@ Record each result with the date. Until then every row is NOT MEASURED.
 
 ## Known limits
 
-- Not run anywhere yet. The container start, health, ids and mounts are verified by `install.sh` when you run it.
+- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`, with generated test secrets in a throwaway folder and throwaway project and volume. The pinned images (`postgres:17.12-alpine3.24@sha256:f9cf3e1f...` and `ghcr.io/umami-software/umami:3.5.1@sha256:3a7d6bc4...`) both went healthy with a read-only root filesystem, every capability dropped, `no-new-privileges`, restart `unless-stopped`, users 70 and 10061, and Umami's port on 127.0.0.1 only. The default login worked and was changed (the default then got 401), a website was added, three page views sent to `/api/send` showed as 3 page views and 1 visitor in the stats, and after restarting both containers the same figures came back. `pg_dump -Fc` gave a dump that `pg_restore -l` read (30 tables of data, including the user, website and event tables). That answers "the read-only root filesystem is unverified" below for this version. Everything was removed afterwards. **Not run:** `install.sh`, `backup-db.sh` and `restore-db.sh` as written (they need root and Linux), Tailscale Serve, and the root-only secret folder.
 - **The read-only root filesystem is unverified.** It is set on both containers with memory-backed temporary folders, but
   whether Umami 3.5.1's start script and Prisma's migration run without writing anywhere else was read from the image's files, not
   seen. If the first start fails with a read-only error, `install.sh` removes what it created and prints the logs; the

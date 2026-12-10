@@ -3,8 +3,8 @@
 The homelab's media server: films, series and music from a folder on the Lenovo, played on your own devices through
 the tailnet.
 
-**Status: prepared and tested here with stand-in commands, not yet installed.** Installing needs `sudo` on the
-Lenovo, so only the owner can do it. Nothing in this folder has run against a real Docker or a real Jellyfin yet.
+**Status: prepared and tested here with stand-in commands, not yet installed.** It has also been run once for real on a Windows test PC's Docker Desktop, not on the Lenovo (see "Known limits"). Installing needs `sudo` on the
+Lenovo, so only the owner can do it. Nothing in this folder has run on the Lenovo, and install scripts have not run against a real Docker or a real Jellyfin yet.
 
 ## What it is
 
@@ -203,8 +203,7 @@ Tailscale itself. To put things back:
 
 ## Known limits
 
-- Not run anywhere yet. The container start, the health answer, the user id, the GPU and the wizard check are verified
-  by `install.sh` when the owner runs it, and by the measurements above.
+- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`, with a generated test video, a generated test login and a throwaway project and volumes. The pinned image (`jellyfin/jellyfin:12.4.20261026-211555@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771`) started and went healthy as 1000:1000 with every capability dropped, `no-new-privileges`, restart `unless-stopped` and the port on 127.0.0.1 only. The wizard ran through its API (`StartupWizardCompleted` went to true), a library on the read-only media folder found the clip, a direct-play request returned the file's first bytes (HTTP 206, an MP4 header), a software transcode returned data, and after restarting the container the account, the library and the item were still there. Everything was removed afterwards. **Not run:** `install.sh` itself (it needs Linux, sudo and Tailscale), Tailscale Serve, and hardware transcoding (Docker Desktop has no `/dev/dri`, so `HardwareAccelerationType` stayed `none`; the Intel overlay was only checked to render with a made-up render group). Seen on 12.4: `/Users/AuthenticateByName` only answered when the `Authorization: MediaBrowser ...` header was used (the older `X-Emby-Authorization` header got HTTP 400), and the wizard flag was `/System/Info/Public`'s `StartupWizardCompleted`.
 - Version 12.4 is the newest stable tag on Docker Hub on 7 December 2026. The settings layout the restore check relies
   on (`config/system.xml`, `data/jellyfin.db`) and the wizard flag (`StartupWizardCompleted` in
   `/System/Info/Public`) are Jellyfin's long-standing ones, but are not yet seen on 12.4 itself. If the wizard check

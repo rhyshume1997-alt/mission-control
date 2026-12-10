@@ -3,8 +3,8 @@
 The homelab's workflow automation: the first Digital Growth Studio automations run here, on the Lenovo, reached
 only from your own devices through the tailnet.
 
-**Status: prepared and tested here with stand-in commands, not yet installed.** Installing needs `sudo` on the
-Lenovo, so only the owner can do it. Nothing in this folder has run against a real Docker or a real n8n yet.
+**Status: prepared and tested here with stand-in commands, not yet installed.** It has also been run once for real on a Windows test PC's Docker Desktop, not on the Lenovo (see "Known limits"). Installing needs `sudo` on the
+Lenovo, so only the owner can do it. Nothing in this folder has run on the Lenovo, and install scripts have not run against a real Docker or a real n8n yet.
 
 ## What it is
 
@@ -294,8 +294,7 @@ Tailscale itself. To put things back:
 
 ## Known limits
 
-- Not run anywhere yet. The container start, the health answer, the user id and the owner check are verified by
-  `install.sh` when the owner runs it, and by the measurements above.
+- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`, with a generated test key file, a generated test owner and a throwaway project and volume. The pinned image (`n8nio/n8n:3.4.5@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d`) went healthy as 10050:10050 with every capability dropped, `no-new-privileges`, restart `unless-stopped`, 1 GB, 512 processes and the port on 127.0.0.1 only. The owner was created through `/rest/owner/setup`, an API key with the four read scopes was made, and `GET /api/v1/executions?limit=100` and `/api/v1/workflows?limit=250` answered 200 with the key and 401 without it (the lists were empty: no workflow was run). After restarting the container the owner could log in and the key was still listed. Everything was removed afterwards. **Seen, and worth knowing:** the data volume must be handed to 10050 after the container is created (not started) and before the first start, as `install.sh` does: handed over earlier, Docker's first-mount copy puts the image's own owner (1000) back and n8n stops with `EACCES` on `/home/node/.n8n/config`. And `/healthz` answered 200 while the login route still returned 404 for a few seconds after a restart, so "healthy" is not yet "ready to log in". `N8N_SECURE_COOKIE=true` needs https, so the test used a throwaway override. **Not run:** `install.sh` itself, the root-only key file in `/etc`, Tailscale Serve and the tailnet address.
 - Version 3.4.5 is the `stable` tag on Docker Hub on 7 December 2026, published that morning; n8n's release notes
   page still named 3.4.4 at the time. The owner check (`showSetupOnFirstLoad` in `/rest/settings`), `/healthz`, the
   settings file holding the key (`config`) and the database name (`database.sqlite`) were read from n8n's source at

@@ -3,8 +3,8 @@
 A DNS server on the Lenovo that blocks adverts and trackers, with **one** device of yours pointed at it over Tailscale
 as a trial. The household's DNS, the router and Tailscale's own DNS settings are not touched.
 
-**Status: prepared and tested here with stand-in commands, not yet installed.** Installing needs `sudo` on the
-Lenovo, so only the owner can do it. Nothing in this folder has run against a real Docker, a real Tailscale, a real
+**Status: prepared and tested here with stand-in commands, not yet installed.** It has also been run once for real on a Windows test PC's Docker Desktop, not on the Lenovo (see "Known limits"). Installing needs `sudo` on the
+Lenovo, so only the owner can do it. Nothing in this folder has run on the Lenovo, and install scripts have not run against a real Docker, a real Tailscale, a real
 firewall or a real AdGuard Home yet. [INTEGRATION-CHECKLIST.md](INTEGRATION-CHECKLIST.md) is the owner session that
 finds that out, step by step, with the output to expect; every line in it is **NOT RUN** until you have done it.
 
@@ -367,9 +367,8 @@ folder changes the router or DHCP. A note on a Tailscale exit node, a separate t
 
 ## Known limits
 
-- Not run anywhere yet. Stand-in tests cover the script's decisions; they cannot prove the real kernel's, Docker's or
-  AdGuard's behaviour: that (see "Why a rebuilt copy of the image") that the host's port 53 is bound to the address stated only, that your Tailscale grant blocks other devices,
-  that AdGuard sees the device's real address, and that a real lookup is answered. The checklist finds out.
+- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo, with DNS on 127.0.0.1 port 15353 only and nothing changed on that PC's or the network's DNS.** The exact Docker commands of the flow were run by hand (`install.sh` itself needs Linux, sudo and Tailscale). The pinned image (`adguard/adguardhome:v1.0.1@sha256:53ab56791bd418ba6675f8a57ff48e4c24333cfe01dd522af9373d33527ce54d`) does **not** start with every capability dropped (`exec ...: operation not permitted`); the rebuilt copy (`image/Dockerfile`, which removes the binary's file capability with `cat`; a `COPY` kept it) does, as user 10060 with nothing. The one-off setup container (root, only `DAC_OVERRIDE`, port 3000 on 127.0.0.1 only, nothing else published) ran the first-run wizard, which needs `/data/conf` and `/data/work` to exist first; the wizard finished through its API with a generated test login and DNS port 5353; the setup container was stopped and removed; the volume was handed to 10060; and the hardened container (10060, every capability dropped, none added, `no-new-privileges`, restart `no`) started from the saved settings and went healthy. The real saved settings read as `ready` with web port 3000 and DNS port 5353 under `config-check.py`, and an empty volume reads as `__NO_CONFIG__`, so a second run skips the wizard. Then, through the admin API: a plain upstream (9.9.9.9) resolved example.com through AdGuard, the user rule `||blocked.mc-test.example^` made that name answer 0.0.0.0, the API answered 401 without a login, and after restarting the container the rule and the account were still there. Everything was removed afterwards. **Not run:** `install.sh` end to end, `validate.sh`, `boot.sh` and the systemd unit, Tailscale and its grants, the client-address check, and the encrypted upstreams: that PC's antivirus (Norton Web/Mail Shield) re-signs TLS, including DNS over TLS on port 853, so every encrypted upstream failed with `certificate signed by unknown authority`. Do not read that as a fault in `dns-seed.yaml`; it needs trying on the Lenovo.
+- Stand-in tests cover the script's decisions; they cannot prove the real kernel's behaviour, that the host's port 53 is bound to the address stated only, that your Tailscale grant blocks other devices, or that AdGuard sees the device's real address. The checklist finds out.
 - `config-check.py` is a strict reader written for AdGuard's block-style config; a real config using a construct it refuses
   (flow style, anchors) is refused, not guessed at. Not confirmed against a real AdGuard config.
 - The seed patch (`seed-patch.awk`) relies on AdGuard's config having a top-level `dns:` section with the keys `upstream_dns`,
