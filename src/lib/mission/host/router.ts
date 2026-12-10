@@ -44,6 +44,8 @@ import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
+import { createIntegrations } from "./integrations-router.ts";
+import { createN8nClient } from "./n8n-client.ts";
 import { createHealthWatch, readHealthFacts } from "./health-host.ts";
 import { healthCheck } from "../resilience/health-watch.ts";
 import { createRelease } from "./release-router.ts";
@@ -67,7 +69,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -322,7 +324,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, integrations: createIntegrations(db, config, { n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,
@@ -574,6 +576,15 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
     if (path.startsWith("/api/v1/commissioning/")) {
       return await ctx.commissioning({
         request, path, json, read: () => readJson(request, 8 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+      });
+    }
+    if (path.startsWith("/api/v1/integrations/")) {
+      return await ctx.integrations({
+        request, path, json,
         operator: () => {
           const session = userFromRequest(ctx, request);
           return session?.role === "operator" ? session : null;
