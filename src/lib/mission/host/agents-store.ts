@@ -556,9 +556,10 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
     },
     decide(user: SessionUser, approvalId: string, grant: boolean) {
       tx(() => {
+        const now = clock(); // one reading for the whole decision, so its expiry check and release check agree
         const a = db.prepare("select * from agent_approvals where id=?").get(approvalId) ?? fail(404, "not_found");
         if (a.state !== "pending") fail(409, "already_decided");
-        if (clock() > Number(a.expires_at)) {
+        if (now > Number(a.expires_at)) {
           db.prepare("update agent_approvals set state='expired' where id=?").run(approvalId);
           fail(409, "expired");
         }
@@ -567,13 +568,13 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         // written; the same rule as the desktop companion's.
         const t = requireTask(String(a.task_id));
         if (t.state !== "awaiting_approval") fail(409, "task_not_active");
-        db.prepare("update agent_approvals set state=?, decided_by=?, decided_at=? where id=?").run(grant ? "granted" : "denied", user.email, clock(), approvalId);
+        db.prepare("update agent_approvals set state=?, decided_by=?, decided_at=? where id=?").run(grant ? "granted" : "denied", user.email, now, approvalId);
         // As from the companion: a grant releases the task only when no other approval for this attempt is still needed.
-        const others = grant && t.state === "awaiting_approval" ? blockingApprovals(db, t.id, approvalId, t.attempt, clock()) : 0;
+        const others = grant && t.state === "awaiting_approval" ? blockingApprovals(db, t.id, approvalId, t.attempt, now) : 0;
         if (others > 0) {
           db.prepare("update agent_tasks set state_note=? where id=? and state='awaiting_approval'").run(`Approval granted for ${String(a.action)}; ${others} more still needed.`, t.id);
           event(t.id, "approval", `Approval granted for ${String(a.action)}; ${others} more still needed.`);
-        } else if (t.state === "awaiting_approval") setState(t, grant ? "queued" : "cancelled", grant ? "Approval granted." : "Approval denied.", grant ? {} : { finished: clock() });
+        } else if (t.state === "awaiting_approval") setState(t, grant ? "queued" : "cancelled", grant ? "Approval granted." : "Approval denied.", grant ? {} : { finished: now });
         writeAudit(db, user.email, grant ? "Agent approval granted" : "Agent approval denied", `${approvalId} ${a.action}`);
       });
     },
