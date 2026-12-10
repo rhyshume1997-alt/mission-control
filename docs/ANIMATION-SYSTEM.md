@@ -44,7 +44,7 @@ between directions; if a clip lacks one duration per frame or its anchor is not 
 - **ChatGPT, Gemini, Grok, Qwen, Meta, Sys:** pack v0.3 (`docs/CHARACTER-RIG-PIPELINE.md`). Every pixel comes from the
   approved still; parts (head, torso, arms, legs, Grok's cape) are cut out and moved about pivots over eight frames. This
   is genuine articulation, deterministic and reproducible, but the source art is a single front-facing picture, so the
-  result is a low-amplitude front-view shuffle with a small body sway, not a convincing three-quarter walk. The left and
+  result is a front-view cut-out walk (since walk v2: foot lifts, 3 px bob, lean and a yaw squash; see docs/ANIMATION-ASSETS-NEEDED.md), not a convincing three-quarter walk. The left and
   right clips are separate renders, and their difference is mostly in the lean. Frame strip for all eight:
   `walk-cycles-all-eight.png` (see the overnight report for its location). Judge it by eye before calling it finished; the
   exact art that would replace it is listed in `docs/ANIMATION-ASSETS-NEEDED.md`.

@@ -68,7 +68,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SE": {
      "frameIds": [
@@ -96,7 +96,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SE": {
      "frameIds": [
@@ -146,7 +146,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SW": {
      "frameIds": [
@@ -174,7 +174,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SW": {
      "frameIds": [
@@ -993,7 +993,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SE": {
      "frameIds": [
@@ -1021,7 +1021,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SE": {
      "frameIds": [
@@ -1071,7 +1071,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SW": {
      "frameIds": [
@@ -1099,7 +1099,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SW": {
      "frameIds": [
@@ -1918,7 +1918,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SE": {
      "frameIds": [
@@ -1946,7 +1946,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SE": {
      "frameIds": [
@@ -1996,7 +1996,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SW": {
      "frameIds": [
@@ -2024,7 +2024,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SW": {
      "frameIds": [
@@ -2843,7 +2843,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SE": {
      "frameIds": [
@@ -2871,7 +2871,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SE": {
      "frameIds": [
@@ -2921,7 +2921,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SW": {
      "frameIds": [
@@ -2949,7 +2949,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SW": {
      "frameIds": [
@@ -3768,7 +3768,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SE": {
      "frameIds": [
@@ -3796,7 +3796,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SE": {
      "frameIds": [
@@ -3846,7 +3846,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SW": {
      "frameIds": [
@@ -3874,7 +3874,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SW": {
      "frameIds": [
@@ -4693,7 +4693,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SE": {
      "frameIds": [
@@ -4721,7 +4721,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SE": {
      "frameIds": [
@@ -4771,7 +4771,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "run_SW": {
      "frameIds": [
@@ -4799,7 +4799,7 @@
       128,
       244
      ],
-     "note": "front art; west-facing clips mirror the motion, not the art"
+     "note": "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still"
     },
     "stand_SW": {
      "frameIds": [

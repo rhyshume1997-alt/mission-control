@@ -5,13 +5,13 @@
   "frame": 0,
   "frameId": "walk_SE/00",
   "runtimeBounds": [
-   67,
-   19,
-   188,
+   72,
+   16,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 96.72
+  "footCentre": 98.86
  },
  {
   "character": "chatgpt",
@@ -19,13 +19,13 @@
   "frame": 1,
   "frameId": "walk_SE/01",
   "runtimeBounds": [
-   68,
-   22,
-   189,
+   74,
+   21,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 96.91
+  "footCentre": 96.78
  },
  {
   "character": "chatgpt",
@@ -33,8 +33,8 @@
   "frame": 2,
   "frameId": "walk_SE/02",
   "runtimeBounds": [
-   70,
-   22,
+   74,
+   25,
    189,
    243
   ],
@@ -47,13 +47,13 @@
   "frame": 3,
   "frameId": "walk_SE/03",
   "runtimeBounds": [
-   70,
-   26,
-   189,
+   65,
+   24,
+   193,
    243
   ],
   "groundRow": 243,
-  "footCentre": 120.4
+  "footCentre": 93.18
  },
  {
   "character": "chatgpt",
@@ -61,13 +61,13 @@
   "frame": 4,
   "frameId": "walk_SE/04",
   "runtimeBounds": [
-   68,
+   62,
    23,
-   191,
+   198,
    243
   ],
   "groundRow": 243,
-  "footCentre": 164.93
+  "footCentre": 163.44
  },
  {
   "character": "chatgpt",
@@ -75,13 +75,13 @@
   "frame": 5,
   "frameId": "walk_SE/05",
   "runtimeBounds": [
-   68,
-   25,
-   189,
+   66,
+   26,
+   194,
    243
   ],
   "groundRow": 243,
-  "footCentre": 164.57
+  "footCentre": 163.82
  },
  {
   "character": "chatgpt",
@@ -89,9 +89,9 @@
   "frame": 6,
   "frameId": "walk_SE/06",
   "runtimeBounds": [
-   66,
-   22,
-   185,
+   73,
+   25,
+   186,
    243
   ],
   "groundRow": 243,
@@ -103,13 +103,13 @@
   "frame": 7,
   "frameId": "walk_SE/07",
   "runtimeBounds": [
-   66,
-   24,
-   187,
+   72,
+   20,
+   188,
    243
   ],
   "groundRow": 243,
-  "footCentre": 133.54
+  "footCentre": 161.79
  },
  {
   "character": "chatgpt",
@@ -215,13 +215,13 @@
   "frame": 0,
   "frameId": "walk_SW/00",
   "runtimeBounds": [
-   67,
+   60,
    22,
-   190,
+   196,
    243
   ],
   "groundRow": 243,
-  "footCentre": 92.47
+  "footCentre": 91.17
  },
  {
   "character": "chatgpt",
@@ -229,13 +229,13 @@
   "frame": 1,
   "frameId": "walk_SW/01",
   "runtimeBounds": [
-   69,
-   24,
-   188,
+   64,
+   26,
+   192,
    243
   ],
   "groundRow": 243,
-  "footCentre": 92.79
+  "footCentre": 92.5
  },
  {
   "character": "chatgpt",
@@ -243,9 +243,9 @@
   "frame": 2,
   "frameId": "walk_SW/02",
   "runtimeBounds": [
-   70,
-   22,
-   189,
+   69,
+   24,
+   184,
    243
   ],
   "groundRow": 243,
@@ -257,13 +257,13 @@
   "frame": 3,
   "frameId": "walk_SW/03",
   "runtimeBounds": [
-   68,
-   24,
-   189,
+   67,
+   19,
+   183,
    243
   ],
   "groundRow": 243,
-  "footCentre": 125.05
+  "footCentre": 95.94
  },
  {
   "character": "chatgpt",
@@ -271,13 +271,13 @@
   "frame": 4,
   "frameId": "walk_SW/04",
   "runtimeBounds": [
-   67,
-   19,
-   188,
+   65,
+   16,
+   183,
    243
   ],
   "groundRow": 243,
-  "footCentre": 161.55
+  "footCentre": 159.6
  },
  {
   "character": "chatgpt",
@@ -285,13 +285,13 @@
   "frame": 5,
   "frameId": "walk_SW/05",
   "runtimeBounds": [
-   66,
+   65,
    22,
-   187,
+   181,
    243
   ],
   "groundRow": 243,
-  "footCentre": 161.16
+  "footCentre": 160.74
  },
  {
   "character": "chatgpt",
@@ -299,9 +299,9 @@
   "frame": 6,
   "frameId": "walk_SW/06",
   "runtimeBounds": [
-   66,
-   22,
-   185,
+   64,
+   25,
+   184,
    243
   ],
   "groundRow": 243,
@@ -313,13 +313,13 @@
   "frame": 7,
   "frameId": "walk_SW/07",
   "runtimeBounds": [
-   68,
-   27,
-   189,
+   65,
+   24,
+   193,
    243
   ],
   "groundRow": 243,
-  "footCentre": 131.47
+  "footCentre": 163.04
  },
  {
   "character": "chatgpt",
@@ -425,13 +425,13 @@
   "frame": 0,
   "frameId": "walk_NE/00",
   "runtimeBounds": [
-   64,
+   58,
    24,
-   187,
+   193,
    243
   ],
   "groundRow": 243,
-  "footCentre": 93.17
+  "footCentre": 108.03
  },
  {
   "character": "chatgpt",
@@ -439,13 +439,13 @@
   "frame": 1,
   "frameId": "walk_NE/01",
   "runtimeBounds": [
-   66,
+   62,
    29,
-   186,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 152.52
+  "footCentre": 161.83
  },
  {
   "character": "chatgpt",
@@ -453,9 +453,9 @@
   "frame": 2,
   "frameId": "walk_NE/02",
   "runtimeBounds": [
-   68,
-   23,
-   187,
+   71,
+   24,
+   188,
    243
   ],
   "groundRow": 243,
@@ -467,13 +467,13 @@
   "frame": 3,
   "frameId": "walk_NE/03",
   "runtimeBounds": [
-   67,
-   19,
-   188,
+   73,
+   16,
+   189,
    243
   ],
   "groundRow": 243,
-  "footCentre": 158.4
+  "footCentre": 158.24
  },
  {
   "character": "chatgpt",
@@ -481,13 +481,13 @@
   "frame": 4,
   "frameId": "walk_NE/04",
   "runtimeBounds": [
-   67,
-   21,
-   188,
+   72,
+   17,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.74
+  "footCentre": 145.87
  },
  {
   "character": "chatgpt",
@@ -495,13 +495,13 @@
   "frame": 5,
   "frameId": "walk_NE/05",
   "runtimeBounds": [
-   67,
-   27,
-   188,
+   73,
+   25,
+   189,
    243
   ],
   "groundRow": 243,
-  "footCentre": 106.29
+  "footCentre": 93.07
  },
  {
   "character": "chatgpt",
@@ -509,9 +509,9 @@
   "frame": 6,
   "frameId": "walk_NE/06",
   "runtimeBounds": [
-   68,
-   22,
-   187,
+   71,
+   25,
+   190,
    243
   ],
   "groundRow": 243,
@@ -523,13 +523,13 @@
   "frame": 7,
   "frameId": "walk_NE/07",
   "runtimeBounds": [
-   66,
-   22,
-   186,
+   61,
+   21,
+   189,
    243
   ],
   "groundRow": 243,
-  "footCentre": 90.69
+  "footCentre": 91.13
  },
  {
   "character": "chatgpt",
@@ -635,13 +635,13 @@
   "frame": 0,
   "frameId": "walk_NW/00",
   "runtimeBounds": [
-   67,
-   21,
-   188,
+   65,
+   17,
+   183,
    243
   ],
   "groundRow": 243,
-  "footCentre": 94.94
+  "footCentre": 100.65
  },
  {
   "character": "chatgpt",
@@ -649,13 +649,13 @@
   "frame": 1,
   "frameId": "walk_NW/01",
   "runtimeBounds": [
-   67,
-   27,
-   188,
+   66,
+   25,
+   182,
    243
   ],
   "groundRow": 243,
-  "footCentre": 144.11
+  "footCentre": 158.02
  },
  {
   "character": "chatgpt",
@@ -664,8 +664,8 @@
   "frameId": "walk_NW/02",
   "runtimeBounds": [
    68,
-   23,
-   187,
+   25,
+   181,
    243
   ],
   "groundRow": 243,
@@ -677,13 +677,13 @@
   "frame": 3,
   "frameId": "walk_NW/03",
   "runtimeBounds": [
-   67,
+   63,
    21,
-   186,
+   191,
    243
   ],
   "groundRow": 243,
-  "footCentre": 161.73
+  "footCentre": 162.74
  },
  {
   "character": "chatgpt",
@@ -691,13 +691,13 @@
   "frame": 4,
   "frameId": "walk_NW/04",
   "runtimeBounds": [
-   64,
-   24,
-   188,
+   58,
+   23,
+   194,
    243
   ],
   "groundRow": 243,
-  "footCentre": 162.62
+  "footCentre": 157.83
  },
  {
   "character": "chatgpt",
@@ -705,13 +705,13 @@
   "frame": 5,
   "frameId": "walk_NW/05",
   "runtimeBounds": [
-   66,
-   30,
-   186,
+   62,
+   29,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 108.56
+  "footCentre": 91.9
  },
  {
   "character": "chatgpt",
@@ -719,9 +719,9 @@
   "frame": 6,
   "frameId": "walk_NW/06",
   "runtimeBounds": [
-   68,
-   22,
-   187,
+   67,
+   24,
+   181,
    243
   ],
   "groundRow": 243,
@@ -733,13 +733,13 @@
   "frame": 7,
   "frameId": "walk_NW/07",
   "runtimeBounds": [
-   67,
-   19,
-   188,
+   66,
+   16,
+   182,
    243
   ],
   "groundRow": 243,
-  "footCentre": 93.47
+  "footCentre": 93.3
  },
  {
   "character": "chatgpt",
@@ -2273,13 +2273,13 @@
   "frame": 0,
   "frameId": "walk_SE/00",
   "runtimeBounds": [
-   72,
-   21,
-   182,
+   77,
+   18,
+   186,
    243
   ],
   "groundRow": 243,
-  "footCentre": 112.86
+  "footCentre": 124.74
  },
  {
   "character": "gemini",
@@ -2287,13 +2287,13 @@
   "frame": 1,
   "frameId": "walk_SE/01",
   "runtimeBounds": [
-   73,
+   78,
    23,
-   184,
+   187,
    243
   ],
   "groundRow": 243,
-  "footCentre": 112.45
+  "footCentre": 114.27
  },
  {
   "character": "gemini",
@@ -2301,9 +2301,9 @@
   "frame": 2,
   "frameId": "walk_SE/02",
   "runtimeBounds": [
-   73,
-   22,
-   184,
+   78,
+   24,
+   188,
    243
   ],
   "groundRow": 243,
@@ -2315,13 +2315,13 @@
   "frame": 3,
   "frameId": "walk_SE/03",
   "runtimeBounds": [
-   73,
-   24,
-   184,
+   78,
+   21,
+   187,
    243
   ],
   "groundRow": 243,
-  "footCentre": 127.93
+  "footCentre": 108.41
  },
  {
   "character": "gemini",
@@ -2329,13 +2329,13 @@
   "frame": 4,
   "frameId": "walk_SE/04",
   "runtimeBounds": [
-   72,
-   21,
-   182,
+   77,
+   18,
+   185,
    243
   ],
   "groundRow": 243,
-  "footCentre": 149.67
+  "footCentre": 146.68
  },
  {
   "character": "gemini",
@@ -2343,13 +2343,13 @@
   "frame": 5,
   "frameId": "walk_SE/05",
   "runtimeBounds": [
-   71,
+   76,
    23,
-   182,
+   183,
    243
   ],
   "groundRow": 243,
-  "footCentre": 149.51
+  "footCentre": 146.94
  },
  {
   "character": "gemini",
@@ -2357,8 +2357,8 @@
   "frame": 6,
   "frameId": "walk_SE/06",
   "runtimeBounds": [
-   71,
-   22,
+   76,
+   24,
    182,
    243
   ],
@@ -2371,13 +2371,13 @@
   "frame": 7,
   "frameId": "walk_SE/07",
   "runtimeBounds": [
-   71,
-   24,
-   182,
+   76,
+   19,
+   183,
    243
   ],
   "groundRow": 243,
-  "footCentre": 136.52
+  "footCentre": 150.76
  },
  {
   "character": "gemini",
@@ -2483,13 +2483,13 @@
   "frame": 0,
   "frameId": "walk_SW/00",
   "runtimeBounds": [
-   72,
-   21,
-   182,
+   69,
+   20,
+   179,
    243
   ],
   "groundRow": 243,
-  "footCentre": 109.35
+  "footCentre": 111.12
  },
  {
   "character": "gemini",
@@ -2497,13 +2497,13 @@
   "frame": 1,
   "frameId": "walk_SW/01",
   "runtimeBounds": [
-   73,
-   23,
-   184,
+   71,
+   24,
+   179,
    243
   ],
   "groundRow": 243,
-  "footCentre": 110.05
+  "footCentre": 107.5
  },
  {
   "character": "gemini",
@@ -2511,9 +2511,9 @@
   "frame": 2,
   "frameId": "walk_SW/02",
   "runtimeBounds": [
-   73,
-   22,
-   184,
+   72,
+   25,
+   179,
    243
   ],
   "groundRow": 243,
@@ -2525,13 +2525,13 @@
   "frame": 3,
   "frameId": "walk_SW/03",
   "runtimeBounds": [
-   73,
-   24,
-   184,
+   71,
+   20,
+   179,
    243
   ],
   "groundRow": 243,
-  "footCentre": 130.77
+  "footCentre": 113.85
  },
  {
   "character": "gemini",
@@ -2539,13 +2539,13 @@
   "frame": 4,
   "frameId": "walk_SW/04",
   "runtimeBounds": [
-   72,
-   20,
-   182,
+   69,
+   17,
+   179,
    243
   ],
   "groundRow": 243,
-  "footCentre": 148.46
+  "footCentre": 150.4
  },
  {
   "character": "gemini",
@@ -2553,13 +2553,13 @@
   "frame": 5,
   "frameId": "walk_SW/05",
   "runtimeBounds": [
-   71,
-   23,
-   182,
+   67,
+   22,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 148.34
+  "footCentre": 149.52
  },
  {
   "character": "gemini",
@@ -2567,9 +2567,9 @@
   "frame": 6,
   "frameId": "walk_SW/06",
   "runtimeBounds": [
-   71,
-   22,
-   182,
+   66,
+   25,
+   178,
    243
   ],
   "groundRow": 243,
@@ -2581,13 +2581,13 @@
   "frame": 7,
   "frameId": "walk_SW/07",
   "runtimeBounds": [
-   71,
-   24,
-   182,
+   67,
+   21,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 135.83
+  "footCentre": 147.89
  },
  {
   "character": "gemini",
@@ -2693,13 +2693,13 @@
   "frame": 0,
   "frameId": "walk_NE/00",
   "runtimeBounds": [
-   73,
-   22,
-   183,
+   75,
+   20,
+   186,
    243
   ],
   "groundRow": 243,
-  "footCentre": 107.2
+  "footCentre": 113.85
  },
  {
   "character": "gemini",
@@ -2707,13 +2707,13 @@
   "frame": 1,
   "frameId": "walk_NE/01",
   "runtimeBounds": [
-   72,
+   77,
    26,
-   183,
+   185,
    243
   ],
   "groundRow": 243,
-  "footCentre": 136.99
+  "footCentre": 146.33
  },
  {
   "character": "gemini",
@@ -2721,8 +2721,8 @@
   "frame": 2,
   "frameId": "walk_NE/02",
   "runtimeBounds": [
-   72,
-   22,
+   77,
+   24,
    184,
    243
   ],
@@ -2735,13 +2735,13 @@
   "frame": 3,
   "frameId": "walk_NE/03",
   "runtimeBounds": [
-   72,
-   20,
-   183,
+   77,
+   18,
+   185,
    243
   ],
   "groundRow": 243,
-  "footCentre": 142.64
+  "footCentre": 140.25
  },
  {
   "character": "gemini",
@@ -2749,13 +2749,13 @@
   "frame": 4,
   "frameId": "walk_NE/04",
   "runtimeBounds": [
-   73,
-   22,
-   183,
+   76,
+   20,
+   186,
    243
   ],
   "groundRow": 243,
-  "footCentre": 134.49
+  "footCentre": 123.89
  },
  {
   "character": "gemini",
@@ -2763,13 +2763,13 @@
   "frame": 5,
   "frameId": "walk_NE/05",
   "runtimeBounds": [
-   72,
-   27,
-   183,
+   76,
+   25,
+   187,
    243
   ],
   "groundRow": 243,
-  "footCentre": 112.95
+  "footCentre": 103.83
  },
  {
   "character": "gemini",
@@ -2777,9 +2777,9 @@
   "frame": 6,
   "frameId": "walk_NE/06",
   "runtimeBounds": [
-   72,
-   23,
-   183,
+   75,
+   25,
+   188,
    243
   ],
   "groundRow": 243,
@@ -2791,13 +2791,13 @@
   "frame": 7,
   "frameId": "walk_NE/07",
   "runtimeBounds": [
-   72,
-   20,
-   183,
+   76,
+   19,
+   187,
    243
   ],
   "groundRow": 243,
-  "footCentre": 105.49
+  "footCentre": 107.48
  },
  {
   "character": "gemini",
@@ -2903,13 +2903,13 @@
   "frame": 0,
   "frameId": "walk_NW/00",
   "runtimeBounds": [
-   73,
-   22,
-   183,
+   69,
+   17,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 109.31
+  "footCentre": 107.1
  },
  {
   "character": "gemini",
@@ -2917,13 +2917,13 @@
   "frame": 1,
   "frameId": "walk_NW/01",
   "runtimeBounds": [
-   72,
+   69,
    26,
-   183,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 130.96
+  "footCentre": 140.44
  },
  {
   "character": "gemini",
@@ -2931,9 +2931,9 @@
   "frame": 2,
   "frameId": "walk_NW/02",
   "runtimeBounds": [
-   72,
-   22,
-   184,
+   68,
+   24,
+   179,
    243
   ],
   "groundRow": 243,
@@ -2945,13 +2945,13 @@
   "frame": 3,
   "frameId": "walk_NW/03",
   "runtimeBounds": [
-   72,
-   20,
-   183,
+   69,
+   18,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 144.95
+  "footCentre": 146.55
  },
  {
   "character": "gemini",
@@ -2959,13 +2959,13 @@
   "frame": 4,
   "frameId": "walk_NW/04",
   "runtimeBounds": [
-   73,
-   23,
-   183,
+   70,
+   20,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 139.77
+  "footCentre": 136.9
  },
  {
   "character": "gemini",
@@ -2973,13 +2973,13 @@
   "frame": 5,
   "frameId": "walk_NW/05",
   "runtimeBounds": [
-   72,
-   27,
-   183,
+   71,
+   26,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 112.02
+  "footCentre": 107.88
  },
  {
   "character": "gemini",
@@ -2987,9 +2987,9 @@
   "frame": 6,
   "frameId": "walk_NW/06",
   "runtimeBounds": [
-   72,
-   23,
-   183,
+   71,
+   25,
+   178,
    243
   ],
   "groundRow": 243,
@@ -3001,13 +3001,13 @@
   "frame": 7,
   "frameId": "walk_NW/07",
   "runtimeBounds": [
-   72,
-   20,
-   183,
+   70,
+   16,
+   178,
    243
   ],
   "groundRow": 243,
-  "footCentre": 106.66
+  "footCentre": 104.04
  },
  {
   "character": "gemini",
@@ -4541,13 +4541,13 @@
   "frame": 0,
   "frameId": "walk_SE/00",
   "runtimeBounds": [
-   43,
-   27,
-   246,
+   56,
+   24,
+   242,
    243
   ],
   "groundRow": 243,
-  "footCentre": 86.78
+  "footCentre": 93.01
  },
  {
   "character": "grok",
@@ -4555,13 +4555,13 @@
   "frame": 1,
   "frameId": "walk_SE/01",
   "runtimeBounds": [
-   45,
+   57,
    29,
-   247,
+   244,
    243
   ],
   "groundRow": 243,
-  "footCentre": 86.49
+  "footCentre": 86.66
  },
  {
   "character": "grok",
@@ -4569,9 +4569,9 @@
   "frame": 2,
   "frameId": "walk_SE/02",
   "runtimeBounds": [
-   46,
-   27,
-   248,
+   58,
+   30,
+   245,
    243
   ],
   "groundRow": 243,
@@ -4583,13 +4583,13 @@
   "frame": 3,
   "frameId": "walk_SE/03",
   "runtimeBounds": [
-   45,
-   30,
-   247,
+   57,
+   28,
+   245,
    243
   ],
   "groundRow": 243,
-  "footCentre": 117.7
+  "footCentre": 84.59
  },
  {
   "character": "grok",
@@ -4597,13 +4597,13 @@
   "frame": 4,
   "frameId": "walk_SE/04",
   "runtimeBounds": [
-   43,
-   28,
-   246,
+   56,
+   27,
+   244,
    243
   ],
   "groundRow": 243,
-  "footCentre": 157.82
+  "footCentre": 150.62
  },
  {
   "character": "grok",
@@ -4611,13 +4611,13 @@
   "frame": 5,
   "frameId": "walk_SE/05",
   "runtimeBounds": [
-   41,
-   29,
-   244,
+   55,
+   31,
+   242,
    243
   ],
   "groundRow": 243,
-  "footCentre": 157.35
+  "footCentre": 157.7
  },
  {
   "character": "grok",
@@ -4625,9 +4625,9 @@
   "frame": 6,
   "frameId": "walk_SE/06",
   "runtimeBounds": [
-   40,
-   27,
-   244,
+   54,
+   29,
+   242,
    243
   ],
   "groundRow": 243,
@@ -4639,13 +4639,13 @@
   "frame": 7,
   "frameId": "walk_SE/07",
   "runtimeBounds": [
-   41,
-   29,
-   244,
+   55,
+   26,
+   242,
    243
   ],
   "groundRow": 243,
-  "footCentre": 125.89
+  "footCentre": 156.26
  },
  {
   "character": "grok",
@@ -4751,13 +4751,13 @@
   "frame": 0,
   "frameId": "walk_SW/00",
   "runtimeBounds": [
-   43,
-   28,
-   246,
+   42,
+   27,
+   234,
    243
   ],
   "groundRow": 243,
-  "footCentre": 84.38
+  "footCentre": 90.4
  },
  {
   "character": "grok",
@@ -4765,13 +4765,13 @@
   "frame": 1,
   "frameId": "walk_SW/01",
   "runtimeBounds": [
-   45,
-   29,
-   247,
+   44,
+   31,
+   235,
    243
   ],
   "groundRow": 243,
-  "footCentre": 85.01
+  "footCentre": 83.94
  },
  {
   "character": "grok",
@@ -4779,9 +4779,9 @@
   "frame": 2,
   "frameId": "walk_SW/02",
   "runtimeBounds": [
-   46,
-   27,
-   248,
+   45,
+   30,
+   236,
    243
   ],
   "groundRow": 243,
@@ -4793,13 +4793,13 @@
   "frame": 3,
   "frameId": "walk_SW/03",
   "runtimeBounds": [
-   45,
-   30,
-   247,
+   44,
+   26,
+   236,
    243
   ],
   "groundRow": 243,
-  "footCentre": 119.38
+  "footCentre": 85.8
  },
  {
   "character": "grok",
@@ -4807,13 +4807,13 @@
   "frame": 4,
   "frameId": "walk_SW/04",
   "runtimeBounds": [
-   43,
-   26,
-   246,
+   42,
+   24,
+   235,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.39
+  "footCentre": 150.96
  },
  {
   "character": "grok",
@@ -4821,13 +4821,13 @@
   "frame": 5,
   "frameId": "walk_SW/05",
   "runtimeBounds": [
-   41,
+   40,
    28,
-   244,
+   234,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.15
+  "footCentre": 156.55
  },
  {
   "character": "grok",
@@ -4836,8 +4836,8 @@
   "frameId": "walk_SW/06",
   "runtimeBounds": [
    40,
-   27,
-   244,
+   30,
+   232,
    243
   ],
   "groundRow": 243,
@@ -4849,13 +4849,13 @@
   "frame": 7,
   "frameId": "walk_SW/07",
   "runtimeBounds": [
-   41,
-   31,
-   243,
+   40,
+   28,
+   232,
    243
   ],
   "groundRow": 243,
-  "footCentre": 124.86
+  "footCentre": 157.28
  },
  {
   "character": "grok",
@@ -4961,13 +4961,13 @@
   "frame": 0,
   "frameId": "walk_NE/00",
   "runtimeBounds": [
-   9,
-   29,
-   212,
+   21,
+   28,
+   213,
    243
   ],
   "groundRow": 243,
-  "footCentre": 106.83
+  "footCentre": 118.13
  },
  {
   "character": "grok",
@@ -4975,13 +4975,13 @@
   "frame": 1,
   "frameId": "walk_NE/01",
   "runtimeBounds": [
-   9,
+   21,
    33,
-   211,
+   212,
    243
   ],
   "groundRow": 243,
-  "footCentre": 151.14
+  "footCentre": 169.93
  },
  {
   "character": "grok",
@@ -4989,8 +4989,8 @@
   "frame": 2,
   "frameId": "walk_NE/02",
   "runtimeBounds": [
-   10,
-   27,
+   20,
+   30,
    211,
    243
   ],
@@ -5003,13 +5003,13 @@
   "frame": 3,
   "frameId": "walk_NE/03",
   "runtimeBounds": [
-   9,
-   26,
-   211,
+   21,
+   23,
+   212,
    243
   ],
   "groundRow": 243,
-  "footCentre": 168.51
+  "footCentre": 169.22
  },
  {
   "character": "grok",
@@ -5017,13 +5017,13 @@
   "frame": 4,
   "frameId": "walk_NE/04",
   "runtimeBounds": [
-   9,
-   28,
-   212,
+   20,
+   25,
+   213,
    243
   ],
   "groundRow": 243,
-  "footCentre": 155.89
+  "footCentre": 145.87
  },
  {
   "character": "grok",
@@ -5031,13 +5031,13 @@
   "frame": 5,
   "frameId": "walk_NE/05",
   "runtimeBounds": [
-   9,
-   32,
-   213,
+   20,
+   31,
+   214,
    243
   ],
   "groundRow": 243,
-  "footCentre": 116.06
+  "footCentre": 98.53
  },
  {
   "character": "grok",
@@ -5045,8 +5045,8 @@
   "frame": 6,
   "frameId": "walk_NE/06",
   "runtimeBounds": [
-   10,
-   27,
+   21,
+   30,
    214,
    243
   ],
@@ -5059,13 +5059,13 @@
   "frame": 7,
   "frameId": "walk_NE/07",
   "runtimeBounds": [
-   10,
-   26,
-   213,
+   21,
+   25,
+   214,
    243
   ],
   "groundRow": 243,
-  "footCentre": 97.72
+  "footCentre": 97.69
  },
  {
   "character": "grok",
@@ -5171,13 +5171,13 @@
   "frame": 0,
   "frameId": "walk_NW/00",
   "runtimeBounds": [
-   9,
-   28,
-   212,
+   13,
+   25,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 109.79
+  "footCentre": 116.15
  },
  {
   "character": "grok",
@@ -5185,13 +5185,13 @@
   "frame": 1,
   "frameId": "walk_NW/01",
   "runtimeBounds": [
-   9,
-   33,
-   211,
+   12,
+   31,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 145.78
+  "footCentre": 169.44
  },
  {
   "character": "grok",
@@ -5199,9 +5199,9 @@
   "frame": 2,
   "frameId": "walk_NW/02",
   "runtimeBounds": [
-   9,
-   27,
-   211,
+   12,
+   30,
+   199,
    243
   ],
   "groundRow": 243,
@@ -5213,13 +5213,13 @@
   "frame": 3,
   "frameId": "walk_NW/03",
   "runtimeBounds": [
-   9,
-   26,
-   211,
+   11,
+   25,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 169.85
+  "footCentre": 170.59
  },
  {
   "character": "grok",
@@ -5227,13 +5227,13 @@
   "frame": 4,
   "frameId": "walk_NW/04",
   "runtimeBounds": [
-   9,
-   29,
-   212,
+   11,
+   28,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 160.45
+  "footCentre": 150.63
  },
  {
   "character": "grok",
@@ -5241,13 +5241,13 @@
   "frame": 5,
   "frameId": "walk_NW/05",
   "runtimeBounds": [
-   10,
+   11,
    33,
-   213,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 116.26
+  "footCentre": 98.08
  },
  {
   "character": "grok",
@@ -5255,9 +5255,9 @@
   "frame": 6,
   "frameId": "walk_NW/06",
   "runtimeBounds": [
-   10,
-   27,
-   214,
+   12,
+   29,
+   199,
    243
   ],
   "groundRow": 243,
@@ -5269,13 +5269,13 @@
   "frame": 7,
   "frameId": "walk_NW/07",
   "runtimeBounds": [
-   9,
-   25,
-   213,
+   12,
+   23,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 98.75
+  "footCentre": 98.81
  },
  {
   "character": "grok",
@@ -6809,13 +6809,13 @@
   "frame": 0,
   "frameId": "walk_SE/00",
   "runtimeBounds": [
-   55,
-   21,
-   200,
+   58,
+   17,
+   203,
    243
   ],
   "groundRow": 243,
-  "footCentre": 93.73
+  "footCentre": 94.29
  },
  {
   "character": "meta",
@@ -6823,13 +6823,13 @@
   "frame": 1,
   "frameId": "walk_SE/01",
   "runtimeBounds": [
-   57,
-   23,
-   199,
+   61,
+   22,
+   202,
    243
   ],
   "groundRow": 243,
-  "footCentre": 95.04
+  "footCentre": 90.89
  },
  {
   "character": "meta",
@@ -6837,9 +6837,9 @@
   "frame": 2,
   "frameId": "walk_SE/02",
   "runtimeBounds": [
-   61,
-   22,
-   197,
+   68,
+   24,
+   196,
    243
   ],
   "groundRow": 243,
@@ -6851,13 +6851,13 @@
   "frame": 3,
   "frameId": "walk_SE/03",
   "runtimeBounds": [
-   62,
-   25,
-   193,
+   65,
+   21,
+   189,
    243
   ],
   "groundRow": 243,
-  "footCentre": 121.62
+  "footCentre": 103.54
  },
  {
   "character": "meta",
@@ -6865,13 +6865,13 @@
   "frame": 4,
   "frameId": "walk_SE/04",
   "runtimeBounds": [
-   60,
-   23,
+   63,
+   20,
    190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.78
+  "footCentre": 143.54
  },
  {
   "character": "meta",
@@ -6879,13 +6879,13 @@
   "frame": 5,
   "frameId": "walk_SE/05",
   "runtimeBounds": [
-   58,
-   25,
-   191,
+   66,
+   26,
+   188,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.94
+  "footCentre": 154.98
  },
  {
   "character": "meta",
@@ -6893,9 +6893,9 @@
   "frame": 6,
   "frameId": "walk_SE/06",
   "runtimeBounds": [
-   57,
-   24,
-   194,
+   65,
+   25,
+   193,
    243
   ],
   "groundRow": 243,
@@ -6907,13 +6907,13 @@
   "frame": 7,
   "frameId": "walk_SE/07",
   "runtimeBounds": [
-   55,
-   25,
-   197,
+   59,
+   21,
+   200,
    243
   ],
   "groundRow": 243,
-  "footCentre": 126.04
+  "footCentre": 159.13
  },
  {
   "character": "meta",
@@ -7019,13 +7019,13 @@
   "frame": 0,
   "frameId": "walk_SW/00",
   "runtimeBounds": [
-   60,
-   22,
-   190,
+   57,
+   19,
+   189,
    243
   ],
   "groundRow": 243,
-  "footCentre": 98.67
+  "footCentre": 104.7
  },
  {
   "character": "meta",
@@ -7033,13 +7033,13 @@
   "frame": 1,
   "frameId": "walk_SW/01",
   "runtimeBounds": [
-   62,
+   60,
    24,
-   193,
+   187,
    243
   ],
   "groundRow": 243,
-  "footCentre": 98.2
+  "footCentre": 103.06
  },
  {
   "character": "meta",
@@ -7047,9 +7047,9 @@
   "frame": 2,
   "frameId": "walk_SW/02",
   "runtimeBounds": [
-   61,
-   22,
-   197,
+   60,
+   25,
+   190,
    243
   ],
   "groundRow": 243,
@@ -7061,13 +7061,13 @@
   "frame": 3,
   "frameId": "walk_SW/03",
   "runtimeBounds": [
-   58,
-   24,
-   200,
+   55,
+   19,
+   196,
    243
   ],
   "groundRow": 243,
-  "footCentre": 120.5
+  "footCentre": 90.38
  },
  {
   "character": "meta",
@@ -7075,13 +7075,13 @@
   "frame": 4,
   "frameId": "walk_SW/04",
   "runtimeBounds": [
-   55,
-   22,
-   200,
+   51,
+   19,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 160.22
+  "footCentre": 144.94
  },
  {
   "character": "meta",
@@ -7089,13 +7089,13 @@
   "frame": 5,
   "frameId": "walk_SW/05",
   "runtimeBounds": [
-   55,
-   24,
-   197,
+   53,
+   25,
+   193,
    243
   ],
   "groundRow": 243,
-  "footCentre": 160.23
+  "footCentre": 161.01
  },
  {
   "character": "meta",
@@ -7103,9 +7103,9 @@
   "frame": 6,
   "frameId": "walk_SW/06",
   "runtimeBounds": [
-   57,
-   24,
-   194,
+   54,
+   26,
+   187,
    243
   ],
   "groundRow": 243,
@@ -7117,13 +7117,13 @@
   "frame": 7,
   "frameId": "walk_SW/07",
   "runtimeBounds": [
-   58,
-   25,
-   191,
+   55,
+   24,
+   187,
    243
   ],
   "groundRow": 243,
-  "footCentre": 126.72
+  "footCentre": 152.39
  },
  {
   "character": "meta",
@@ -7230,12 +7230,12 @@
   "frameId": "walk_NE/00",
   "runtimeBounds": [
    65,
-   24,
-   195,
+   22,
+   198,
    243
   ],
   "groundRow": 243,
-  "footCentre": 111.49
+  "footCentre": 120.32
  },
  {
   "character": "meta",
@@ -7243,13 +7243,13 @@
   "frame": 1,
   "frameId": "walk_NE/01",
   "runtimeBounds": [
-   63,
-   28,
-   194,
+   68,
+   26,
+   196,
    243
   ],
   "groundRow": 243,
-  "footCentre": 143.04
+  "footCentre": 151.04
  },
  {
   "character": "meta",
@@ -7257,9 +7257,9 @@
   "frame": 2,
   "frameId": "walk_NE/02",
   "runtimeBounds": [
-   60,
-   22,
-   195,
+   67,
+   24,
+   196,
    243
   ],
   "groundRow": 243,
@@ -7271,13 +7271,13 @@
   "frame": 3,
   "frameId": "walk_NE/03",
   "runtimeBounds": [
-   57,
-   20,
-   199,
+   61,
+   17,
+   201,
    243
   ],
   "groundRow": 243,
-  "footCentre": 159.97
+  "footCentre": 163.81
  },
  {
   "character": "meta",
@@ -7285,13 +7285,13 @@
   "frame": 4,
   "frameId": "walk_NE/04",
   "runtimeBounds": [
-   55,
-   22,
-   200,
+   58,
+   18,
+   204,
    243
   ],
   "groundRow": 243,
-  "footCentre": 158.21
+  "footCentre": 157.51
  },
  {
   "character": "meta",
@@ -7299,13 +7299,13 @@
   "frame": 5,
   "frameId": "walk_NE/05",
   "runtimeBounds": [
-   56,
-   28,
-   198,
+   61,
+   27,
+   201,
    243
   ],
   "groundRow": 243,
-  "footCentre": 121.51
+  "footCentre": 92.92
  },
  {
   "character": "meta",
@@ -7313,9 +7313,9 @@
   "frame": 6,
   "frameId": "walk_NE/06",
   "runtimeBounds": [
-   60,
-   24,
-   197,
+   66,
+   26,
+   200,
    243
   ],
   "groundRow": 243,
@@ -7327,13 +7327,13 @@
   "frame": 7,
   "frameId": "walk_NE/07",
   "runtimeBounds": [
-   63,
-   22,
-   196,
+   67,
+   21,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 97.89
+  "footCentre": 101.05
  },
  {
   "character": "meta",
@@ -7439,13 +7439,13 @@
   "frame": 0,
   "frameId": "walk_NW/00",
   "runtimeBounds": [
-   55,
-   23,
-   200,
+   52,
+   19,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 113.97
+  "footCentre": 122.11
  },
  {
   "character": "meta",
@@ -7453,13 +7453,13 @@
   "frame": 1,
   "frameId": "walk_NW/01",
   "runtimeBounds": [
-   57,
-   27,
-   199,
+   54,
+   25,
+   195,
    243
   ],
   "groundRow": 243,
-  "footCentre": 145.18
+  "footCentre": 163.79
  },
  {
   "character": "meta",
@@ -7468,8 +7468,8 @@
   "frameId": "walk_NW/02",
   "runtimeBounds": [
    60,
-   22,
-   195,
+   24,
+   189,
    243
   ],
   "groundRow": 243,
@@ -7481,13 +7481,13 @@
   "frame": 3,
   "frameId": "walk_NW/03",
   "runtimeBounds": [
-   64,
-   21,
-   193,
+   67,
+   19,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.85
+  "footCentre": 152.67
  },
  {
   "character": "meta",
@@ -7496,12 +7496,12 @@
   "frameId": "walk_NW/04",
   "runtimeBounds": [
    65,
-   24,
-   195,
+   19,
+   193,
    243
   ],
   "groundRow": 243,
-  "footCentre": 149.97
+  "footCentre": 146.25
  },
  {
   "character": "meta",
@@ -7509,13 +7509,13 @@
   "frame": 5,
   "frameId": "walk_NW/05",
   "runtimeBounds": [
-   63,
+   67,
    28,
-   196,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 119.12
+  "footCentre": 101.23
  },
  {
   "character": "meta",
@@ -7524,8 +7524,8 @@
   "frameId": "walk_NW/06",
   "runtimeBounds": [
    60,
-   24,
-   197,
+   26,
+   188,
    243
   ],
   "groundRow": 243,
@@ -7537,13 +7537,13 @@
   "frame": 7,
   "frameId": "walk_NW/07",
   "runtimeBounds": [
-   57,
-   21,
-   199,
+   54,
+   18,
+   195,
    243
   ],
   "groundRow": 243,
-  "footCentre": 94.88
+  "footCentre": 93.2
  },
  {
   "character": "meta",
@@ -9077,13 +9077,13 @@
   "frame": 0,
   "frameId": "walk_SE/00",
   "runtimeBounds": [
-   42,
-   19,
-   212,
+   44,
+   14,
+   215,
    243
   ],
   "groundRow": 243,
-  "footCentre": 90.67
+  "footCentre": 91.44
  },
  {
   "character": "qwen",
@@ -9091,13 +9091,13 @@
   "frame": 1,
   "frameId": "walk_SE/01",
   "runtimeBounds": [
-   44,
-   22,
-   212,
+   48,
+   20,
+   214,
    243
   ],
   "groundRow": 243,
-  "footCentre": 91.11
+  "footCentre": 87.92
  },
  {
   "character": "qwen",
@@ -9105,9 +9105,9 @@
   "frame": 2,
   "frameId": "walk_SE/02",
   "runtimeBounds": [
-   48,
-   22,
-   210,
+   55,
+   25,
+   209,
    243
   ],
   "groundRow": 243,
@@ -9119,13 +9119,13 @@
   "frame": 3,
   "frameId": "walk_SE/03",
   "runtimeBounds": [
-   50,
-   25,
-   207,
+   60,
+   22,
+   203,
    243
   ],
   "groundRow": 243,
-  "footCentre": 121.05
+  "footCentre": 99.79
  },
  {
   "character": "qwen",
@@ -9133,13 +9133,13 @@
   "frame": 4,
   "frameId": "walk_SE/04",
   "runtimeBounds": [
-   49,
-   22,
-   204,
+   58,
+   20,
+   201,
    243
   ],
   "groundRow": 243,
-  "footCentre": 159.26
+  "footCentre": 151.06
  },
  {
   "character": "qwen",
@@ -9147,13 +9147,13 @@
   "frame": 5,
   "frameId": "walk_SE/05",
   "runtimeBounds": [
-   47,
-   24,
-   204,
+   57,
+   25,
+   201,
    243
   ],
   "groundRow": 243,
-  "footCentre": 160.37
+  "footCentre": 154.48
  },
  {
   "character": "qwen",
@@ -9161,9 +9161,9 @@
   "frame": 6,
   "frameId": "walk_SE/06",
   "runtimeBounds": [
-   44,
-   23,
-   207,
+   52,
+   25,
+   206,
    243
   ],
   "groundRow": 243,
@@ -9175,13 +9175,13 @@
   "frame": 7,
   "frameId": "walk_SE/07",
   "runtimeBounds": [
-   42,
-   24,
-   210,
+   46,
+   18,
+   212,
    243
   ],
   "groundRow": 243,
-  "footCentre": 130.39
+  "footCentre": 170.68
  },
  {
   "character": "qwen",
@@ -9287,13 +9287,13 @@
   "frame": 0,
   "frameId": "walk_SW/00",
   "runtimeBounds": [
-   50,
-   21,
-   205,
+   54,
+   20,
+   200,
    243
   ],
   "groundRow": 243,
-  "footCentre": 94.97
+  "footCentre": 100.59
  },
  {
   "character": "qwen",
@@ -9301,13 +9301,13 @@
   "frame": 1,
   "frameId": "walk_SW/01",
   "runtimeBounds": [
-   50,
-   23,
-   207,
+   53,
+   25,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 94.44
+  "footCentre": 97.65
  },
  {
   "character": "qwen",
@@ -9316,8 +9316,8 @@
   "frameId": "walk_SW/02",
   "runtimeBounds": [
    48,
-   22,
-   210,
+   24,
+   202,
    243
   ],
   "groundRow": 243,
@@ -9329,13 +9329,13 @@
   "frame": 3,
   "frameId": "walk_SW/03",
   "runtimeBounds": [
-   44,
-   23,
-   212,
+   43,
+   18,
+   208,
    243
   ],
   "groundRow": 243,
-  "footCentre": 122.02
+  "footCentre": 88.39
  },
  {
   "character": "qwen",
@@ -9343,13 +9343,13 @@
   "frame": 4,
   "frameId": "walk_SW/04",
   "runtimeBounds": [
-   42,
-   20,
-   213,
+   39,
+   14,
+   209,
    243
   ],
   "groundRow": 243,
-  "footCentre": 165.82
+  "footCentre": 165.66
  },
  {
   "character": "qwen",
@@ -9357,13 +9357,13 @@
   "frame": 5,
   "frameId": "walk_SW/05",
   "runtimeBounds": [
-   42,
-   23,
-   210,
+   41,
+   21,
+   206,
    243
   ],
   "groundRow": 243,
-  "footCentre": 164.41
+  "footCentre": 168.72
  },
  {
   "character": "qwen",
@@ -9371,9 +9371,9 @@
   "frame": 6,
   "frameId": "walk_SW/06",
   "runtimeBounds": [
-   44,
-   23,
-   207,
+   45,
+   26,
+   199,
    243
   ],
   "groundRow": 243,
@@ -9385,13 +9385,13 @@
   "frame": 7,
   "frameId": "walk_SW/07",
   "runtimeBounds": [
-   47,
-   26,
-   204,
+   51,
+   23,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 128.97
+  "footCentre": 154.52
  },
  {
   "character": "qwen",
@@ -9497,13 +9497,13 @@
   "frame": 0,
   "frameId": "walk_NE/00",
   "runtimeBounds": [
-   50,
-   24,
-   205,
+   54,
+   21,
+   201,
    243
   ],
   "groundRow": 243,
-  "footCentre": 103.07
+  "footCentre": 115.36
  },
  {
   "character": "qwen",
@@ -9511,13 +9511,13 @@
   "frame": 1,
   "frameId": "walk_NE/01",
   "runtimeBounds": [
-   49,
-   28,
-   207,
+   58,
+   27,
+   203,
    243
   ],
   "groundRow": 243,
-  "footCentre": 151.04
+  "footCentre": 155.07
  },
  {
   "character": "qwen",
@@ -9525,9 +9525,9 @@
   "frame": 2,
   "frameId": "walk_NE/02",
   "runtimeBounds": [
-   47,
-   22,
-   209,
+   54,
+   25,
+   208,
    243
   ],
   "groundRow": 243,
@@ -9539,13 +9539,13 @@
   "frame": 3,
   "frameId": "walk_NE/03",
   "runtimeBounds": [
-   44,
-   19,
-   212,
+   48,
+   15,
+   214,
    243
   ],
   "groundRow": 243,
-  "footCentre": 164.06
+  "footCentre": 166.66
  },
  {
   "character": "qwen",
@@ -9553,13 +9553,13 @@
   "frame": 4,
   "frameId": "walk_NE/04",
   "runtimeBounds": [
-   42,
-   21,
-   213,
+   46,
+   15,
+   216,
    243
   ],
   "groundRow": 243,
-  "footCentre": 160.06
+  "footCentre": 149.2
  },
  {
   "character": "qwen",
@@ -9567,13 +9567,13 @@
   "frame": 5,
   "frameId": "walk_NE/05",
   "runtimeBounds": [
-   43,
-   27,
-   212,
+   48,
+   24,
+   213,
    243
   ],
   "groundRow": 243,
-  "footCentre": 113.2
+  "footCentre": 86.06
  },
  {
   "character": "qwen",
@@ -9581,9 +9581,9 @@
   "frame": 6,
   "frameId": "walk_NE/06",
   "runtimeBounds": [
-   47,
-   23,
-   209,
+   54,
+   25,
+   208,
    243
   ],
   "groundRow": 243,
@@ -9595,13 +9595,13 @@
   "frame": 7,
   "frameId": "walk_NE/07",
   "runtimeBounds": [
-   49,
-   21,
-   206,
+   57,
+   20,
+   203,
    243
   ],
   "groundRow": 243,
-  "footCentre": 94.68
+  "footCentre": 100.25
  },
  {
   "character": "qwen",
@@ -9707,13 +9707,13 @@
   "frame": 0,
   "frameId": "walk_NW/00",
   "runtimeBounds": [
-   43,
-   21,
-   213,
+   40,
+   15,
+   211,
    243
   ],
   "groundRow": 243,
-  "footCentre": 97.69
+  "footCentre": 105.6
  },
  {
   "character": "qwen",
@@ -9721,13 +9721,13 @@
   "frame": 1,
   "frameId": "walk_NW/01",
   "runtimeBounds": [
-   44,
-   26,
-   212,
+   42,
+   23,
+   208,
    243
   ],
   "groundRow": 243,
-  "footCentre": 151.29
+  "footCentre": 167.12
  },
  {
   "character": "qwen",
@@ -9735,9 +9735,9 @@
   "frame": 2,
   "frameId": "walk_NW/02",
   "runtimeBounds": [
-   47,
-   22,
-   209,
+   48,
+   25,
+   201,
    243
   ],
   "groundRow": 243,
@@ -9749,13 +9749,13 @@
   "frame": 3,
   "frameId": "walk_NW/03",
   "runtimeBounds": [
-   49,
-   21,
-   207,
+   53,
+   19,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 160.64
+  "footCentre": 155.91
  },
  {
   "character": "qwen",
@@ -9763,13 +9763,13 @@
   "frame": 4,
   "frameId": "walk_NW/04",
   "runtimeBounds": [
-   51,
-   23,
-   206,
+   55,
+   21,
+   198,
    243
   ],
   "groundRow": 243,
-  "footCentre": 159.33
+  "footCentre": 145.1
  },
  {
   "character": "qwen",
@@ -9777,13 +9777,13 @@
   "frame": 5,
   "frameId": "walk_NW/05",
   "runtimeBounds": [
-   49,
-   29,
-   207,
+   53,
+   28,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 115.28
+  "footCentre": 100.92
  },
  {
   "character": "qwen",
@@ -9792,8 +9792,8 @@
   "frameId": "walk_NW/06",
   "runtimeBounds": [
    47,
-   23,
-   209,
+   25,
+   202,
    243
   ],
   "groundRow": 243,
@@ -9805,13 +9805,13 @@
   "frame": 7,
   "frameId": "walk_NW/07",
   "runtimeBounds": [
-   44,
-   20,
-   212,
+   42,
+   15,
+   208,
    243
   ],
   "groundRow": 243,
-  "footCentre": 90.47
+  "footCentre": 84.41
  },
  {
   "character": "qwen",
@@ -11345,13 +11345,13 @@
   "frame": 0,
   "frameId": "walk_SE/00",
   "runtimeBounds": [
-   44,
-   23,
-   212,
+   46,
+   20,
+   214,
    243
   ],
   "groundRow": 243,
-  "footCentre": 95.83
+  "footCentre": 98.49
  },
  {
   "character": "sys",
@@ -11359,13 +11359,13 @@
   "frame": 1,
   "frameId": "walk_SE/01",
   "runtimeBounds": [
-   46,
-   25,
-   212,
+   49,
+   26,
+   213,
    243
   ],
   "groundRow": 243,
-  "footCentre": 98.29
+  "footCentre": 95.74
  },
  {
   "character": "sys",
@@ -11373,9 +11373,9 @@
   "frame": 2,
   "frameId": "walk_SE/02",
   "runtimeBounds": [
-   49,
-   25,
-   209,
+   56,
+   27,
+   207,
    243
   ],
   "groundRow": 243,
@@ -11387,13 +11387,13 @@
   "frame": 3,
   "frameId": "walk_SE/03",
   "runtimeBounds": [
-   52,
-   28,
-   206,
+   61,
+   24,
+   201,
    243
   ],
   "groundRow": 243,
-  "footCentre": 124.75
+  "footCentre": 97.95
  },
  {
   "character": "sys",
@@ -11401,13 +11401,13 @@
   "frame": 4,
   "frameId": "walk_SE/04",
   "runtimeBounds": [
-   53,
-   25,
-   203,
+   63,
+   20,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 159.75
+  "footCentre": 152.68
  },
  {
   "character": "sys",
@@ -11415,13 +11415,13 @@
   "frame": 5,
   "frameId": "walk_SE/05",
   "runtimeBounds": [
-   51,
+   60,
    26,
-   204,
+   199,
    243
   ],
   "groundRow": 243,
-  "footCentre": 159.45
+  "footCentre": 156.78
  },
  {
   "character": "sys",
@@ -11429,9 +11429,9 @@
   "frame": 6,
   "frameId": "walk_SE/06",
   "runtimeBounds": [
-   47,
-   25,
-   207,
+   53,
+   27,
+   205,
    243
   ],
   "groundRow": 243,
@@ -11443,13 +11443,13 @@
   "frame": 7,
   "frameId": "walk_SE/07",
   "runtimeBounds": [
-   44,
-   26,
-   210,
+   48,
+   22,
+   211,
    243
   ],
   "groundRow": 243,
-  "footCentre": 129.47
+  "footCentre": 161.02
  },
  {
   "character": "sys",
@@ -11555,13 +11555,13 @@
   "frame": 0,
   "frameId": "walk_SW/00",
   "runtimeBounds": [
-   53,
-   25,
-   204,
+   58,
+   21,
+   193,
    243
   ],
   "groundRow": 243,
-  "footCentre": 95.31
+  "footCentre": 103.17
  },
  {
   "character": "sys",
@@ -11569,13 +11569,13 @@
   "frame": 1,
   "frameId": "walk_SW/01",
   "runtimeBounds": [
-   52,
-   26,
-   206,
+   57,
+   25,
+   196,
    243
   ],
   "groundRow": 243,
-  "footCentre": 95.65
+  "footCentre": 99.11
  },
  {
   "character": "sys",
@@ -11583,9 +11583,9 @@
   "frame": 2,
   "frameId": "walk_SW/02",
   "runtimeBounds": [
-   49,
-   25,
-   209,
+   51,
+   27,
+   203,
    243
   ],
   "groundRow": 243,
@@ -11597,13 +11597,13 @@
   "frame": 3,
   "frameId": "walk_SW/03",
   "runtimeBounds": [
-   46,
-   27,
-   212,
+   45,
+   23,
+   208,
    243
   ],
   "groundRow": 243,
-  "footCentre": 124.07
+  "footCentre": 94.62
  },
  {
   "character": "sys",
@@ -11611,13 +11611,13 @@
   "frame": 4,
   "frameId": "walk_SW/04",
   "runtimeBounds": [
-   44,
-   24,
-   213,
+   42,
+   20,
+   210,
    243
   ],
   "groundRow": 243,
-  "footCentre": 157.98
+  "footCentre": 153.74
  },
  {
   "character": "sys",
@@ -11625,13 +11625,13 @@
   "frame": 5,
   "frameId": "walk_SW/05",
   "runtimeBounds": [
-   44,
-   25,
-   210,
+   43,
+   26,
+   207,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.83
+  "footCentre": 160.12
  },
  {
   "character": "sys",
@@ -11639,9 +11639,9 @@
   "frame": 6,
   "frameId": "walk_SW/06",
   "runtimeBounds": [
-   47,
-   25,
-   207,
+   49,
+   27,
+   200,
    243
   ],
   "groundRow": 243,
@@ -11653,13 +11653,13 @@
   "frame": 7,
   "frameId": "walk_SW/07",
   "runtimeBounds": [
-   51,
-   27,
-   204,
+   55,
+   24,
+   195,
    243
   ],
   "groundRow": 243,
-  "footCentre": 129.81
+  "footCentre": 157.83
  },
  {
   "character": "sys",
@@ -11765,13 +11765,13 @@
   "frame": 0,
   "frameId": "walk_NE/00",
   "runtimeBounds": [
-   46,
-   26,
-   208,
+   49,
+   22,
+   210,
    243
   ],
   "groundRow": 243,
-  "footCentre": 144.91
+  "footCentre": 143.23
  },
  {
   "character": "sys",
@@ -11779,13 +11779,13 @@
   "frame": 1,
   "frameId": "walk_NE/01",
   "runtimeBounds": [
-   48,
-   29,
-   207,
+   52,
+   28,
+   208,
    243
   ],
   "groundRow": 243,
-  "footCentre": 119.71
+  "footCentre": 100.52
  },
  {
   "character": "sys",
@@ -11793,9 +11793,9 @@
   "frame": 2,
   "frameId": "walk_NE/02",
   "runtimeBounds": [
-   51,
-   24,
-   204,
+   58,
+   27,
+   203,
    243
   ],
   "groundRow": 243,
@@ -11807,13 +11807,13 @@
   "frame": 3,
   "frameId": "walk_NE/03",
   "runtimeBounds": [
-   54,
-   22,
-   201,
+   63,
+   19,
+   198,
    243
   ],
   "groundRow": 243,
-  "footCentre": 99.53
+  "footCentre": 102.3
  },
  {
   "character": "sys",
@@ -11821,13 +11821,13 @@
   "frame": 4,
   "frameId": "walk_NE/04",
   "runtimeBounds": [
-   55,
-   25,
-   199,
+   65,
+   21,
+   196,
    243
   ],
   "groundRow": 243,
-  "footCentre": 105.39
+  "footCentre": 111.36
  },
  {
   "character": "sys",
@@ -11835,13 +11835,13 @@
   "frame": 5,
   "frameId": "walk_NE/05",
   "runtimeBounds": [
-   54,
+   63,
    29,
-   200,
+   197,
    243
   ],
   "groundRow": 243,
-  "footCentre": 139.89
+  "footCentre": 157.5
  },
  {
   "character": "sys",
@@ -11849,9 +11849,9 @@
   "frame": 6,
   "frameId": "walk_NE/06",
   "runtimeBounds": [
-   50,
-   25,
-   203,
+   57,
+   27,
+   202,
    243
   ],
   "groundRow": 243,
@@ -11863,13 +11863,13 @@
   "frame": 7,
   "frameId": "walk_NE/07",
   "runtimeBounds": [
-   47,
-   22,
-   206,
+   51,
+   21,
+   208,
    243
   ],
   "groundRow": 243,
-  "footCentre": 156.64
+  "footCentre": 156.91
  },
  {
   "character": "sys",
@@ -11975,13 +11975,13 @@
   "frame": 0,
   "frameId": "walk_NW/00",
   "runtimeBounds": [
-   55,
-   25,
-   200,
+   60,
+   22,
+   190,
    243
   ],
   "groundRow": 243,
-  "footCentre": 149.95
+  "footCentre": 138.58
  },
  {
   "character": "sys",
@@ -11989,13 +11989,13 @@
   "frame": 1,
   "frameId": "walk_NW/01",
   "runtimeBounds": [
-   54,
-   28,
-   201,
+   58,
+   27,
+   192,
    243
   ],
   "groundRow": 243,
-  "footCentre": 111.89
+  "footCentre": 102.04
  },
  {
   "character": "sys",
@@ -12003,9 +12003,9 @@
   "frame": 2,
   "frameId": "walk_NW/02",
   "runtimeBounds": [
-   51,
-   24,
-   204,
+   53,
+   27,
+   198,
    243
   ],
   "groundRow": 243,
@@ -12017,13 +12017,13 @@
   "frame": 3,
   "frameId": "walk_NW/03",
   "runtimeBounds": [
-   48,
-   22,
-   207,
+   47,
+   20,
+   203,
    243
   ],
   "groundRow": 243,
-  "footCentre": 101.81
+  "footCentre": 100.41
  },
  {
   "character": "sys",
@@ -12031,13 +12031,13 @@
   "frame": 4,
   "frameId": "walk_NW/04",
   "runtimeBounds": [
-   47,
-   25,
-   208,
+   44,
+   22,
+   205,
    243
   ],
   "groundRow": 243,
-  "footCentre": 108.78
+  "footCentre": 120.45
  },
  {
   "character": "sys",
@@ -12045,13 +12045,13 @@
   "frame": 5,
   "frameId": "walk_NW/05",
   "runtimeBounds": [
-   48,
-   29,
-   206,
+   46,
+   28,
+   203,
    243
   ],
   "groundRow": 243,
-  "footCentre": 139.64
+  "footCentre": 157.08
  },
  {
   "character": "sys",
@@ -12059,9 +12059,9 @@
   "frame": 6,
   "frameId": "walk_NW/06",
   "runtimeBounds": [
-   50,
-   25,
-   203,
+   52,
+   27,
+   197,
    243
   ],
   "groundRow": 243,
@@ -12073,13 +12073,13 @@
   "frame": 7,
   "frameId": "walk_NW/07",
   "runtimeBounds": [
-   54,
-   22,
-   200,
+   57,
+   20,
+   191,
    243
   ],
   "groundRow": 243,
-  "footCentre": 158.45
+  "footCentre": 157.07
  },
  {
   "character": "sys",
