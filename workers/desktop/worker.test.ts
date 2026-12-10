@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, it } from "node:test";
 import type { QueueJob } from "../../src/lib/mission/host/worker-store.ts";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
@@ -11,7 +11,7 @@ import { validSessionId, type Resources } from "../../src/lib/mission/workers/pr
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeLaunchPolicy, claudePolicyFingerprint, claudeToolPolicy, isolationConflicts, parseClaudeVersion, restrictedPrefixRefusals, supportedRestrictedClaudeVersions, validateRestrictedClaudeLaunch, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeCodeExecutor, claudeIsolationArgs, claudeLaunchPolicy, claudePolicyFingerprint, claudeToolPolicy, isolationConflicts, parseClaudeVersion, restrictedPrefixRefusals, supportedRestrictedClaudeVersions, validateRestrictedClaudeLaunch, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
 import { stableSessionDir } from "./workspace.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { killTree, NotLaunched, runProcess } from "./process.ts";
@@ -45,6 +45,8 @@ const entryFor = (name: string) => {
 };
 /** The fake "npm root -g" for a stub: the node_modules folder its entry file sits in. */
 const globalRootOf = (entry: string) => dirname(dirname(dirname(entry)));
+/** A stand-in "claude.exe" that, if it were ever run, would leave this marker file. */
+const markerWrapper = (name: string) => { const marker = join(root, name + ".ran"); const script = join(root, name + ".js"); writeFileSync(script, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran"); console.log("2.1.337 (Claude Code)");`); return { marker, script }; };
 const rootFor = (config: { executors: { claude_code?: { prefixArgs: string[] } } }) => () => { const p = config.executors.claude_code?.prefixArgs[0]; return p ? globalRootOf(p) : null; };
 const claudeStub = entryFor("claude-stub");
 writeFileSync(claudeStub, `
@@ -472,6 +474,14 @@ it("a restricted Claude Code launch accepts claude with no prefix, or node with 
   assert.ok(restrictedPrefixRefusals(node, [real], "relative/root", V).length > 0, "a relative npm root");
   assert.ok(restrictedPrefixRefusals(node, [real], gr, null).length > 0, "no version known");
   assert.ok(restrictedPrefixRefusals("C:\\tools\\other.exe", [], gr, V).length > 0, "an unknown executable");
+  // claude must be a bare name; a path (absolute or relative) is never accepted, whatever it is called.
+  for (const bad of ["C:\\attacker\\claude.exe", "/usr/local/bin/claude", "tools/claude.exe", ".\\claude.exe", "..\\claude", join(root, "claude.exe")]) assert.ok(restrictedPrefixRefusals(bad, [], gr, V).length > 0, "claude path " + bad);
+  assert.deepEqual(restrictedPrefixRefusals("claude", [], gr, V), [], "bare claude");
+  // node must be this worker's own executable: not a bare name, not a relative path, not any other file called node.exe.
+  mkdirSync(join(root, "fake-node"), { recursive: true });
+  writeFileSync(join(root, "fake-node", "node.exe"), "not node");
+  for (const bad of ["node", "node.exe", "./node.exe", "fake-node/node.exe", join(root, "fake-node", "node.exe"), "C:\\attacker\\node.exe", join(root, "fake-node", "..", "fake-node", "node.exe")]) assert.ok(restrictedPrefixRefusals(bad, [real], gr, V).length > 0, "node path " + bad);
+  assert.deepEqual(restrictedPrefixRefusals(node, [real], gr, V), [], "this worker's own node is accepted");
   assert.ok(restrictedPrefixRefusals("C:\\tools\\other.exe", [real], gr, V).length > 0, "an unknown executable with a script");
   // The package's own records must agree with the file and the version.
   const bad = entryFor("restricted-bad");
@@ -497,6 +507,59 @@ it("a restricted Claude Code launch accepts claude with no prefix, or node with 
   assert.ok(restrictedPrefixRefusals(node, [join(dirname(real), "escape", "cli.js")], gr, V).length > 0, "a link escaping the package");
 });
 
+it("a launcher that fails the allowlist is never executed: not to read its version, and not to run a job", async () => {
+  const wrapperA = markerWrapper("wrapper-a");
+  const gr = join(root, "never-used-global");
+  mkdirSync(gr, { recursive: true });
+  // Through info(): a wrapper behind node, a stand-in claude.exe path, and a relative claude.exe.
+  for (const c of [{ command: process.execPath, prefixArgs: [wrapperA.script] }, { command: join(root, "fake-claude", "claude.exe"), prefixArgs: [] }, { command: "./claude.exe", prefixArgs: [] }]) {
+    const info = await claudeCodeExecutor({ enabled: true, ...c, maxTurns: 5 }, () => gr).info({}, root);
+    assert.equal(info.verified, false, JSON.stringify(c));
+    assert.equal(existsSync(wrapperA.marker), false, "info() did not run the wrapper: " + JSON.stringify(c));
+  }
+  // Through run(): the job is refused before anything is asked of Mission Control or started.
+  let authorised = 0, launched = 0;
+  const logs: string[] = [];
+  const ctx = (profile: string) => ({
+    job: { ownerInitiated: true, executor: "claude_code", profile, prompt: "p", limits: { timeoutMs: 60_000 }, resume: undefined },
+    dirs: { out: join(root, "out") }, cwd: root, env: () => ({}), signal: new AbortController().signal, log: (l: string) => logs.push(l),
+    checkpoint: async () => undefined, refused: () => undefined, authorise: async () => { authorised++; return Date.now() + 60_000; }, launched: () => { launched++; }, creative: undefined,
+  }) as never;
+  for (const profile of ["read_only", "research"]) {
+    const run = claudeCodeExecutor({ enabled: true, command: process.execPath, prefixArgs: [wrapperA.script], maxTurns: 5 }, () => gr).run(ctx(profile));
+    await assert.rejects(run, /not allowed for a read-only job/, profile);
+  }
+  assert.equal(existsSync(wrapperA.marker), false, "run() did not run the wrapper");
+  assert.equal(authorised + launched, 0, "Mission Control was not asked and nothing was launched");
+  assert.ok(logs.some((l) => l.startsWith("Security: refusing to launch")));
+});
+
+it("a version read earlier cannot authorise a launch: the validated launcher reports its version again just before the job starts", async () => {
+  const entry = entryFor("stale-probe");
+  const flag = join(root, "stale-probe.version");
+  writeFileSync(flag, "2.1.337 (Claude Code)");
+  const probes = join(root, "stale-probe.count");
+  writeFileSync(entry, `const fs = require("node:fs"); if (process.argv.includes("--version")) { fs.appendFileSync(${JSON.stringify(probes)}, "x"); console.log(fs.readFileSync(${JSON.stringify(flag)}, "utf8")); process.exit(0); } fs.writeFileSync(${JSON.stringify(join(root, "stale-probe.ran"))}, "ran");`);
+  const config = { enabled: true as const, command: process.execPath, prefixArgs: [entry], maxTurns: 5 };
+  const exec = claudeCodeExecutor(config, () => globalRootOf(entry));
+  const info = await exec.info({}, root);
+  assert.equal(info.verified, true);
+  assert.equal(parseClaudeVersion(info.version), "2.1.337", "the early probe saw the supported version");
+  // The installed version changes after that probe.
+  writeFileSync(flag, "2.1.338 (Claude Code)");
+  let authorised = 0, launched = 0;
+  const ctx = {
+    job: { ownerInitiated: true, executor: "claude_code", profile: "read_only", prompt: "p", limits: { timeoutMs: 60_000 }, resume: undefined },
+    dirs: { out: join(root, "out") }, cwd: root, env: () => process.env as Record<string, string>, signal: new AbortController().signal, log: () => undefined,
+    checkpoint: async () => undefined, refused: () => undefined, authorise: async () => { authorised++; return Date.now() + 60_000; }, launched: () => { launched++; }, creative: undefined,
+  } as never;
+  await assert.rejects(exec.run(ctx), /version is not supported/);
+  assert.equal(authorised, 1, "Mission Control was asked once, then the fresh probe ran");
+  assert.equal(launched, 0);
+  assert.equal(existsSync(join(root, "stale-probe.ran")), false, "the job itself never started");
+  assert.equal(readFileSync(probes, "utf8").length, 2, "one probe at info() and one fresh probe before launch");
+});
+
 it("the launcher policy and the supported version list are part of the fingerprint", () => {
   const base = claudePolicyFingerprint();
   assert.match(base, /^[0-9a-f]{64}$/);
@@ -511,31 +574,34 @@ it("the launcher policy and the supported version list are part of the fingerpri
   for (const bad of ["", "2.1.3370", "v2.1.337", "version 2.1.337", "2.1.337-beta", "2.1.337 (stub)", "2.1", "x\n2.1.337"]) assert.equal(parseClaudeVersion(bad), null, JSON.stringify(bad));
 });
 
-it("a read-only Claude Code job whose configured arguments would widen the isolation is not launched; a develop job is", async () => {
+it("a Claude Code launcher with extra or widening arguments is never run: it is not offered, and a read-only job given to it directly is refused before anything starts", async () => {
   const stub = entryFor("claude-widen-stub");
+  const ran = join(root, "claude-widen-stub.ran");
   writeFileSync(stub, `
-    const args = process.argv.slice(2);
-    if (args.includes("--version")) { console.log("2.1.337 (Claude Code)"); process.exit(0); }
-    process.stdin.resume();
-    process.stdin.on("end", () => {
-      console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sess-widen-123456", apiKeySource: "none" }));
-      console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "FIXTURE: ran", permission_denials: [], usage: { input_tokens: 1, output_tokens: 1 } }));
-    });
+    require("node:fs").writeFileSync(${JSON.stringify(ran)}, "ran");
+    console.log("2.1.337 (Claude Code)");
   `);
-  const widened = { claude_code: { enabled: true, command: process.execPath, prefixArgs: [stub, "--mcp-config", "extra.json"], maxTurns: 5 } };
-  const readOnly = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Summarise", messages: [] }), profile: "read_only" as const };
-  const s = await setup([readOnly], widened);
+  const widened = { enabled: true as const, command: process.execPath, prefixArgs: [stub, "--mcp-config", "extra.json"], maxTurns: 5 };
+  // Not offered by the worker at all (and so not even asked its version).
+  const s = await setup([], { claude_code: widened });
   try {
-    await until("failure", () => s.server.fq.task("t-demo1")?.state === "failed");
-    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => /^Security: refusing to launch: .*--mcp-config/.test(l.line)));
+    await until("the executors line", () => s.said.some((l) => l.startsWith("Executors:")));
+    assert.ok(s.said.some((l) => /claude_code not available/.test(l)), s.said.join(" | "));
   } finally { await s.stop(); }
-  const develop = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Summarise", messages: [] }), profile: "develop" as const };
-  const d = await setup([develop], widened);
-  try {
-    await until("completion", () => d.server.fq.task("t-demo1")?.state === "done");
-  } finally { await d.stop(); }
+  assert.equal(existsSync(ran), false, "the launcher was never executed");
+  // Given a read-only job directly, it is refused with the arguments named, before Mission Control is asked.
+  const logs: string[] = [];
+  let asked = 0;
+  const ctx = {
+    job: { ownerInitiated: true, executor: "claude_code", profile: "read_only", prompt: "p", limits: { timeoutMs: 60_000 }, resume: undefined },
+    dirs: { out: join(root, "out") }, cwd: root, env: () => ({}), signal: new AbortController().signal, log: (l: string) => logs.push(l),
+    checkpoint: async () => undefined, refused: () => undefined, authorise: async () => { asked++; return Date.now() + 60_000; }, launched: () => undefined, creative: undefined,
+  } as never;
+  await assert.rejects(claudeCodeExecutor(widened, () => globalRootOf(stub)).run(ctx), /not allowed for a read-only job/);
+  assert.ok(logs.some((l) => /^Security: refusing to launch: .*--mcp-config/.test(l)));
+  assert.equal(asked, 0);
+  assert.equal(existsSync(ran), false);
 });
-
 it("research jobs may read the web but never edit, write or run commands", () => {
   const research = claudeToolPolicy("research", ["Read", "Edit", "Bash(npm test:*)"]);
   assert.deepEqual(research.tools, ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "the worker's develop list is not used");
@@ -745,7 +811,7 @@ it("a tool not launched because its lease could have run out is handed back for 
   const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, repos: {}, executors: startClaude });
   // FIXTURE executor: the start check succeeds, then the last local check finds the lease could have run out, as a slow
   // machine between the answer and the spawn would.
-  const [claude] = buildExecutors(config);
+  const [claude] = buildExecutors(config, rootFor(config));
   const fixture = { ...claude!, run: async (ctx: Parameters<typeof claude.run>[0]) => { await ctx.authorise(); throw new NotLaunched("lease_expired"); } };
   const said: string[] = [];
   const worker = createWorker({ config, dataDir, client: createClient(server.url, enrolled), executors: [fixture], probe, heartbeatMs: 200, baseEnv, say: (l) => said.push(l) });

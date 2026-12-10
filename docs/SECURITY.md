@@ -306,9 +306,12 @@ in `docs/COMPANION-API.md`. The rules:
   revoke.
 - A read-only or research Claude job is built in one fixed, reviewed form (the
   isolation flags in `claudeIsolationArgs`). Only two launcher forms are
-  accepted: `claude` / `claude.exe` with no prefix arguments, or `node` / `node.exe`
-  with exactly one absolute path that is the globally installed Claude Code CLI
-  entry. For the second form the worker asks `npm root -g` once at startup; the
+  accepted: `claude` or `claude.exe` as a bare name (no folder) with no prefix arguments,
+  or this worker's own Node executable (`process.execPath`) with exactly one absolute
+  path that is the globally installed Claude Code CLI entry. A launcher that is not
+  one of these is never executed, not even to ask its version (the executor is then
+  reported as not available), and the version is read again from the validated
+  launcher just before each job, after Mission Control has agreed. For the second form the worker asks `npm root -g` once at startup; the
   entry's real location (links and junctions resolved) must lie inside
   `<npm root>/@anthropic-ai/claude-code`, that folder's `package.json` must be named
   `@anthropic-ai/claude-code`, its `bin.claude` must be exactly this file, and its
