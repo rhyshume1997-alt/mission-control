@@ -319,3 +319,20 @@ Still open from before: stop test on a running mission; persistence after a rest
   - production build passes when vite is started through node. `npm run build` fails on this PC with "spawn vite ENOENT", which is a launcher path issue.
 - Not covered by an automated test: chat-list and search behaviour when the browser switches accounts or remounts the shell.
 - Nothing deployed. The release needs the owner's "deploy".
+
+## 10 Dec 2026, 21:30: desktop characters added to Ozo, reviewed by ChatGPT, on `claude/ozo-integrated` 1ad9330
+
+- The Windows desktop companion (`claude/desktop-companion`) had never been merged into the Ozo branch, which is why the owner had not seen it. Merged as ed932ae; it adds only `desktop-companion/`.
+- ChatGPT review in "izo work Miscon": round 1 FIX FIRST, round 2 FIX FIRST (one item), round 3 SHIP 1ad9330. Fixed:
+  - characters now leave as soon as their work stops ("disappear" is the default), and an older settings file's "linger" is migrated;
+  - Resolve detection re-checks the process identity and doesn't cache failed lookups;
+  - the feed shows the latest output for a task waiting for the owner;
+  - U+061C is stripped from feed text on both sides;
+  - a refused chat credential is dropped.
+- Not done, and not a release blocker per ChatGPT: walking art for ChatGPT, Gemini, Grok, Qwen, Meta and Sys. They play their idle loop in place; only Ozo and Claude walk.
+- Test hang: the companion tests sometimes freeze when run from the repository's `bin` folder. A watchdog showed the whole process stalling, with a Defender cloud lookup just before; 16 of 16 runs from a temp folder were clean. ChatGPT agreed this is the antivirus, not the code. Run the tests from a temp folder.
+- Checks on 1ad9330:
+  - companion: 88 tests, 21,404 assertions, 0 failed; the app builds;
+  - test:mission: 981 of 990, where the 9 failures are the known Windows-only ones;
+  - typecheck clean (on 46bf063; 1ad9330 changes only C# and the README).
+- Not run: the companion connected live to Mission Control. Production doesn't serve `/api/v1/office/companion` until Ozo is deployed.
