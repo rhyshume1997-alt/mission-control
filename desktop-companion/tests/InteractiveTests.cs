@@ -163,7 +163,7 @@ namespace MissionControlCompanion.Tests
         static string ApprovalsBody()
         {
             return "{\"approvals\":[" +
-                "{\"id\":\"ap-1\",\"action\":\"run\",\"requestedAt\":1765100000000,\"expiresAt\":1765103600000,\"version\":\"" + V1 + "\",\"task\":{\"id\":\"t-1\",\"agentId\":\"claude\",\"title\":\"FIXTURE: tidy the docs\",\"state\":\"awaiting_approval\",\"stateNote\":\"Waiting for you\",\"attempt\":1,\"input\":\"FIXTURE brief\",\"inputTruncated\":false}}," +
+                "{\"id\":\"ap-1\",\"action\":\"run\",\"requestedAt\":1765100000000,\"expiresAt\":1765103600000,\"version\":\"" + V1 + "\",\"task\":{\"id\":\"t-1\",\"agentId\":\"claude\",\"title\":\"FIXTURE: tidy the docs\",\"state\":\"awaiting_approval\",\"stateNote\":\"Waiting for you\",\"attempt\":1,\"input\":\"FIXTURE brief\",\"inputTruncated\":false,\"kind\":\"task\",\"route\":\"worker-codex / default\",\"params\":\"{\\\"project\\\":\\\"site\\\"}\",\"paramsTruncated\":false}}," +
                 "{\"id\":\"ap-2\",\"action\":\"run\",\"requestedAt\":1765100000000,\"expiresAt\":1765103600000,\"version\":\"" + V2 + "\",\"task\":{\"id\":\"t-2\",\"agentId\":\"chatgpt\",\"title\":\"FIXTURE: second\",\"state\":\"queued\",\"stateNote\":\"\",\"attempt\":2,\"input\":\"x\",\"inputTruncated\":true}}" +
                 "]}";
         }
@@ -291,6 +291,16 @@ namespace MissionControlCompanion.Tests
             Eq(0L, a.ExpiresAt, "an absurd time is dropped");
             Eq("line1\nline2", a.Task.Input, "the brief keeps its lines");
             True(a.Task.InputTruncated, "truncation flag");
+            Eq("", a.Task.Route, "an older host without a route: shown as nothing, not invented");
+            var withRoute = CompanionParse.Approvals(ApprovalsBody())[0].Task;
+            Eq("worker-codex / default", withRoute.Route, "the model route is read");
+            Eq("{\"project\":\"site\"}", withRoute.Params, "the settings are read");
+            Eq("task", withRoute.Kind, "the kind is read");
+            True(withRoute.ShownInFull, "shown in full: may be granted here");
+            True(!a.Task.ShownInFull, "a cut-short brief: refuse only, grant in Mission Control");
+            Eq("1 min 59 s", TaskSummary.Duration(119000), "a time limit is never rounded down");
+            Eq("10 min", TaskSummary.Duration(600000), "whole minutes");
+            Eq("1 s", TaskSummary.Duration(1), "under a second reads as one second, not nothing");
             Throws<FormatException>(() => CompanionParse.Approvals("{\"nope\":[]}"), "no approvals array");
 
             var convs = CompanionParse.Conversations("{\"rows\":[{\"id\":\"c-1\",\"title\":\"FIXTURE chat\",\"updated_at\":1765100000000,\"model\":\"m\"},{\"id\":\"bad id\",\"title\":\"x\"}],\"next\":true}");

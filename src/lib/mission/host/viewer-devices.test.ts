@@ -370,13 +370,16 @@ it("through the host: a viewer token cannot submit a prompt, cancel, approve or 
     const attempts: [string, string, unknown, string][] = [
       ["prompt", `ozo/conversations/${chat.id}/generate`, prompt, "POST"],
       ["prompt", "ozo/conversations", { title: "x", model: "fixture:local", personality: "classic", detail: "standard", useMemory: false }, "POST"],
+      ["prompt", `companion/ozo/conversations/${chat.id}/generate`, prompt, "POST"],
       ["prompt", "workspace/chats", { title: "x" }, "POST"],
       ["cancel", `ozo/conversations/${chat.id}/cancel`, {}, "POST"],
+      ["cancel", `companion/ozo/conversations/${chat.id}/cancel`, {}, "POST"],
       ["cancel", `agents/tasks/${queued.id}/cancel`, {}, "POST"],
       ["cancel", "workspace/missions/cancel-all", {}, "POST"],
       ["cancel", "workspace/executions/x-aaaaaaaa/cancel", {}, "POST"],
       ["cancel", "agents/stop", { stopped: true }, "PUT"],
       ["approve", `agents/approvals/${ap.id}/decide`, { grant: true }, "POST"],
+      ["approve", `companion/approvals/${ap.id}/decide`, { grant: true }, "POST"],
       ["approve", "platform/approvals", {}, "POST"],
       ["execute", "agents/dispatch", {}, "POST"],
       ["execute", "agents/tasks", { ...base, title: "Sneaky" }, "POST"],
@@ -431,6 +434,8 @@ it("through the host: a preview session cannot list, create or revoke viewer dev
     assert.equal((await raw(host, "viewer-devices", "GET", h)).status, 403);
     assert.equal((await raw(host, "viewer-devices", "POST", h, JSON.stringify({ name: "Desktop" }))).status, 403);
     assert.equal((await raw(host, "viewer-devices/vd-0123456789abcdef/revoke", "POST", h)).status, 403);
+    assert.equal((await raw(host, "companion-credentials", "GET", h)).status, 403);
+    assert.equal((await raw(host, "companion-credentials", "POST", h, JSON.stringify({ name: "Desktop" }))).status, 403);
     assert.equal((host.db.prepare("select count(*) as n from viewer_devices").get() as { n: number }).n, 0);
   } finally { host.close(); }
 });
@@ -441,7 +446,7 @@ it("upgrades an existing database: the new table is added, everything already th
   const file = join(dataDir, "mission.sqlite");
   const old = new DatabaseSync(file);
   old.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
-  const added = ["0031_viewer_devices.sql"];
+  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql"];
   for (const m of MIGRATIONS.filter((x) => !added.includes(x.name))) {
     old.exec(m.sql);
     old.prepare("insert into schema_migrations (name, applied_at) values (?, ?)").run(m.name, 1);
@@ -457,6 +462,7 @@ it("upgrades an existing database: the new table is added, everything already th
   try {
     const applied = host.db.prepare("select name, applied_at from schema_migrations where applied_at <> 1").all() as { name: string }[];
     assert.deepEqual(applied.map((r) => r.name), added, "only the new migrations run");
+    assert.match((host.db.prepare("select host_id from host_identity").get() as { host_id: string }).host_id, /^[0-9a-f]{16}$/, "the host gets its own identity");
     assert.equal((host.db.prepare("select count(*) as n from collectors").get() as { n: number }).n, 1);
     assert.ok(host.db.prepare("select 1 from audit_log where action = 'Sign-in' and at = 1").get(), "old audit history kept");
     const cookie = await login(host);
@@ -468,6 +474,7 @@ it("upgrades an existing database: the new table is added, everything already th
   // Opening it again applies nothing new.
   const again = boot(dataDir, clock, { operatorPassword: undefined });
   try {
-    assert.equal((again.db.prepare("select count(*) as n from schema_migrations where name = '0031_viewer_devices.sql'").get() as { n: number }).n, 1);
+    assert.equal((again.db.prepare("select count(*) as n from schema_migrations where name in ('0031_viewer_devices.sql', '0045_companion_credentials.sql')").get() as { n: number }).n, 2);
+    assert.equal((again.db.prepare("select count(*) as n from host_identity").get() as { n: number }).n, 1, "the identity is created once");
   } finally { again.close(); }
 });

@@ -87,6 +87,8 @@ On the desktop in `mission-tools/qwen-ops` (outside the repository; see its READ
 | Characters on both monitors, transparent click-through windows, tray, hide shortcut | Planned | Tauri v2 and Electron to be compared on CPU and RAM. |
 | Gaming and focus modes; full-screen auto-hide | Planned | |
 | Synchronised with Mission Control | Planned | Needs a server event stream; the office polls today. |
+| Read-only viewer-device token and `GET /api/v1/office/companion` | Implemented | Migration `0031_viewer_devices.sql`, in main. The operator creates, lists and revokes tokens on the Agents page ("Viewer devices"); a token reads only presence and status words and the pending-approval count, and every other route treats it as anonymous. Unit and host tests pass; used by the desktop companion (`desktop-companion/`). |
+| Interactive companion credential (chat, prompt, approvals), host side | Implemented | Branch `claude/companion-chat`, migration `0045_companion_credentials.sql`. Bound to this host by a deployment-local key outside the database, expiring (90 days by default), rotatable by its creator, revocable, audited; routes under `/api/v1/companion/`; never reads Ozo memory; approval decisions carry a version checked in the deciding transaction. The operator manages them on the Agents page ("Companion credentials"); client contract in `docs/COMPANION-API.md`. Unit and host tests pass; the operator screen is type-checked but not tried in a browser; not deployed. |
 | Measured use alongside DaVinci Resolve, Ollama and games | Planned | |
 
 ## 6. Sys, the security officer
