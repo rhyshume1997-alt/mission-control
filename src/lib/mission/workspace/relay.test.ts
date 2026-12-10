@@ -65,7 +65,8 @@ test("a typed follow-up names the tool and keeps the owner's words; other wordin
   assert.deepEqual(parseFollowUp("Reply to Gemini: shorter please"), { tool: "gemini", message: "shorter please" });
   assert.deepEqual(parseFollowUp("please go back to Grok, which one is funnier?"), { tool: "grok", message: "which one is funnier?" });
   assert.deepEqual(parseFollowUp("continue with ChatGPT: add a second example"), { tool: "chatgpt", message: "add a second example" });
-  assert.equal(parseFollowUp("Follow up with Claude"), null, "no words for the tool");
+  assert.deepEqual(parseFollowUp("Follow up with Claude"), { tool: "claude_code", message: "" }, "still a follow-up, so the page can say it is too short");
+  assert.deepEqual(parseFollowUp("Follow up with Claude: ok"), { tool: "claude_code", message: "ok" });
   assert.equal(parseFollowUp("hand this to Codex: review it"), null, "a hand-off is not a follow-up");
   assert.equal(parseFollowUp("I should follow up with Claude later"), null, "the tool must come first");
   assert.equal(parseFollowUp("reply to the email from Claude"), null);

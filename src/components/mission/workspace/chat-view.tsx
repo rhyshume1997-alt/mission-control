@@ -449,11 +449,14 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
    * carries the earlier exchange and may resume its session. With no reply from that tool yet, it starts a new job.
    */
   const followUpTyped = async (text: string, tool: string, message: string) => {
-    const last = execs?.executions.find((e) => e.author === tool && e.state === "delivered");
-    if (!last) { void relaySend(text); return; }
     setError(null);
+    if (message.trim().length < 3) { setError(`Say what you want ${toolLabel(tool)} to do next, after its name.`); return; }
     stick.current = true;
     try {
+      // The jobs in this chat, fetched now if the page has not loaded them yet, so the choice never rests on a missing list.
+      const list = execs ?? await ws<NonNullable<typeof execs>>("GET", `executions?chatId=${encodeURIComponent(chatId)}`);
+      const last = list.executions.find((e) => e.author === tool && e.state === "delivered");
+      if (!last) { void relaySend(text); return; }
       await ws("POST", "relay/follow-up", { executionId: last.id, message, preview: false });
       await Promise.all([load(), loadExecs()]);
       void refreshChats();
@@ -622,7 +625,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
             if (shownHop && isPlainYes(content)) void sayYes(content);
             else if (parseManual(content)) void manualCreate(content);
             else if (execs && parseForward(content)) void forwardLast(parseForward(content)!.to, parseForward(content)!.note);
-            else if (execs && parseFollowUp(content)) void followUpTyped(content, parseFollowUp(content)!.tool, parseFollowUp(content)!.message);
+            else if (parseFollowUp(content)) void followUpTyped(content, parseFollowUp(content)!.tool, parseFollowUp(content)!.message);
             else if (execs && detectCreative(content, { creativeProject: true })) void relaySend(content, undefined, !parseNamedTool(content), plain);
             else if (execs && parseNamedTool(content)) void relaySend(content);
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);

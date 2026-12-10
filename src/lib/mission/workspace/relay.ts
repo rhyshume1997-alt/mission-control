@@ -27,11 +27,14 @@ export function parseNamedTool(text: string): { tool: RelayTool; objective: stri
 }
 
 const followUpRef = new RegExp(`^${WS}*(?:please${WS}+)?${followUpWords}${WS}+`, "i");
-/** "Follow up with Claude: now make it shorter": the named tool and the owner's words, as a follow-up to that tool. */
+/**
+ * "Follow up with Claude: now make it shorter": the named tool and the owner's words, as a follow-up to that tool. A
+ * message too short to send is still a follow-up, so the page can say so rather than treat it as something else.
+ */
 export function parseFollowUp(text: string): { tool: RelayTool; message: string } | null {
   if (!followUpRef.test(text)) return null;
   const n = parseNamedTool(text);
-  return n && n.objective.length >= 3 ? { tool: n.tool, message: n.objective } : null;
+  return n ? { tool: n.tool, message: n.objective } : null;
 }
 
 // "forward that to Gemini", "send that reply to Codex", "pass this on to Claude". Names the tool and refers to the reply before it.

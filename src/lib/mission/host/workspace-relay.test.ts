@@ -308,10 +308,16 @@ it("a repository, research or write access still needs a second tool, decided on
       assert.ok((await ask({ ...bare, ...extra })).status >= 400, `relay/send ${JSON.stringify(extra)}`);
     }
     const before = (await f.tasks()).length;
-    for (const reviewer of [null, "none", "owner"]) {
+    for (const reviewer of [null, "none", "owner", "chatgpt"]) {
       const res = await f.call("workspace/executions", "POST", { chatId: c.id, objective: "FIXTURE: explain what lowStock does in src/stock.js.", repo: null, profile: "read_only", author: "grok", reviewer });
       assert.ok(res.status >= 400, `executions with reviewer ${String(reviewer)}`);
     }
+    // ChatGPT never reviews, even when it is signed in and the request comes straight to the executions route.
+    const signedIn = [...tools, "chatgpt"].map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: ["fixture-model"] }));
+    await f.worker("heartbeat", { resources: resources(f.clock.t), executors: signedIn, running: [] });
+    const chatgptReviews = await f.call("workspace/executions", "POST", { chatId: c.id, objective: "FIXTURE: explain what lowStock does in src/stock.js.", repo: "exec-test", profile: "read_only", author: "claude_code", reviewer: "chatgpt", maxRevisions: 1 });
+    assert.equal(chatgptReviews.status, 409, await chatgptReviews.clone().text());
+    assert.match(JSON.stringify(await chatgptReviews.json()), /ChatGPT cannot review work/);
     assert.equal((await f.tasks()).length, before);
   } finally {
     f.close();
