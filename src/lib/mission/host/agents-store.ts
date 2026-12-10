@@ -72,7 +72,8 @@ const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 /**
  * How many approvals still stand between this task's current attempt and its release, besides the one being granted. Every
  * other live pending request counts, even for the same action (each was asked for, so each is decided). One that expired
- * unanswered counts until a grant for its action replaces it. Records from an earlier attempt never count.
+ * unanswered counts until a grant for its action replaces it; only a grant still in date (or already used) replaces one.
+ * Records from an earlier attempt never count.
  * A denied one never counts here, because a denial cancels the task. Shared by the Agents page and the companion.
  */
 export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: string, attempt: number, now: number): number {
@@ -80,7 +81,7 @@ export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: st
     .filter((a) => a.id !== exceptId || a.state === "granted").filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`));
   const lapsed = (a: { state: string; expires_at: number }) => a.state === "expired" || (a.state === "pending" && a.expires_at < now);
   const live = rows.filter((a) => a.id !== exceptId && a.state === "pending" && !lapsed(a)).length;
-  const granted = new Set(rows.filter((a) => a.id === exceptId || a.state === "granted" || a.state === "used").map((a) => a.action));
+  const granted = new Set(rows.filter((a) => a.id === exceptId || a.state === "used" || (a.state === "granted" && a.expires_at >= now)).map((a) => a.action));
   const unreplaced = new Set(rows.filter((a) => a.id !== exceptId && lapsed(a) && !granted.has(a.action)).map((a) => a.action)).size;
   return live + unreplaced;
 }
@@ -488,8 +489,9 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       });
     },
     /**
-     * Time out every running task past its deadline, and stop every task left waiting on an approval that expired unanswered
-     * with nothing else still open to decide (no one can approve it any more, so it would wait forever). Safe to call repeatedly.
+     * Time out every running task past its deadline. A task waiting for approval with nothing left open to decide is settled:
+     * released when every action asked for has an in-date grant, otherwise stopped (an approval expired unanswered and no one
+     * can approve it any more, so it would wait forever). Safe to call repeatedly.
      */
     expire(): string[] {
       return tx(() => {
@@ -500,7 +502,11 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
             .filter((a) => a.digest === sha(`${t.id}|${a.action}|${t.attempt}`));
           if (rows.some((a) => a.state === "pending" && a.expires_at >= now)) continue;
           const lapsed = rows.filter((a) => a.state === "pending" || a.state === "expired");
-          if (blockingApprovals(db, t.id, "", t.attempt, now) === 0 || lapsed.length === 0) continue;
+          if (lapsed.length === 0) continue;
+          if (blockingApprovals(db, t.id, "", t.attempt, now) === 0) {
+            setState(t, "queued", "Approval granted.");
+            continue;
+          }
           for (const a of lapsed) db.prepare("update agent_approvals set state='expired' where id=? and state='pending'").run(a.id);
           const actions = [...new Set(lapsed.map((a) => a.action))].join(", ");
           setState(t, "cancelled", `Approval for ${actions} expired unanswered, so the task was stopped.`.slice(0, 600), { finished: now });

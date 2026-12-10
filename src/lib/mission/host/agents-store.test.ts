@@ -608,3 +608,51 @@ it("a task left waiting on an approval that expired unanswered is stopped by the
   store.expire();
   assert.equal(store.task(lone.id)?.state, "cancelled", "a single unanswered request stops the task too");
 });
+
+it("only an in-date grant replaces an unanswered request; the sweep releases or stops the task accordingly", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  // Same action twice: one granted, the other expires unanswered while the grant is in date -> released.
+  const a = store.createTask(owner, spec());
+  const a1 = store.requestApproval(a.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  store.requestApproval(a.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 4;
+  store.decide(owner, a1, true);
+  assert.equal(store.task(a.id)?.state, "awaiting_approval");
+  time.now += agentLimits.approvalTtlMs / 4 + 1; // a1's request window ends; the second request is still live
+  store.expire();
+  assert.equal(store.task(a.id)?.state, "awaiting_approval");
+  time.now += agentLimits.approvalTtlMs; // everything has lapsed, including a1's grant
+  store.expire();
+  assert.equal(store.task(a.id)?.state, "cancelled", "an out-of-date grant no longer counts");
+  // An expired grant must not satisfy a later release.
+  const b = store.createTask(owner, spec());
+  const b1 = store.requestApproval(b.id, "send_message");
+  store.decide(owner, b1, true);
+  assert.equal(store.task(b.id)?.state, "queued");
+  // (re-wait for a new action on the same attempt)
+  const b2 = store.requestApproval(b.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const b3 = store.requestApproval(b.id, "publish");
+  time.now += agentLimits.approvalTtlMs / 2 + 1; // b1's grant and b2 lapsed; b3 still live
+  store.decide(owner, b3, true);
+  assert.equal(store.task(b.id)?.state, "awaiting_approval", "the lapsed grant does not replace b2");
+  void b2;
+});
+
+it("the sweep releases a waiting task once every action has an in-date grant and nothing else is open", () => {
+  const { store, time } = fresh();
+  open(store);
+  store.setBudget(owner, "main", "tokens", 100_000);
+  const t = store.createTask(owner, spec());
+  store.requestApproval(t.id, "send_message");
+  time.now += agentLimits.approvalTtlMs / 2;
+  const later = store.requestApproval(t.id, "send_message");
+  store.decide(owner, later, true);
+  assert.equal(store.task(t.id)?.state, "awaiting_approval", "the earlier request is still live");
+  time.now += agentLimits.approvalTtlMs / 2 + 1; // the earlier one lapses unanswered; the later grant is in date
+  store.expire();
+  assert.equal(store.task(t.id)?.state, "queued");
+});
