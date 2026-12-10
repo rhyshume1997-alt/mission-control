@@ -1,0 +1,9 @@
+{
+  "data": [
+    { "id": "wf1", "name": "Hardware alerts (dry run)", "active": true, "createdAt": "2026-12-01T09:00:00.000Z", "updatedAt": "2026-12-08T09:00:00.000Z", "tags": [{ "id": "t1", "name": "homelab" }], "nodes": [] },
+    { "id": "wf2", "name": "Backup verification (dry run)", "active": true, "createdAt": "2026-12-01T09:00:00.000Z", "updatedAt": "2026-12-08T09:00:00.000Z", "tags": [], "nodes": [] },
+    { "id": "wf3", "name": "Weekly report (dry run)", "active": true, "createdAt": "2026-12-01T09:00:00.000Z", "updatedAt": "2026-12-08T09:00:00.000Z", "tags": [], "nodes": [] },
+    { "id": "wf4", "name": "Ozo notifications (dry run)", "active": false, "createdAt": "2026-12-01T09:00:00.000Z", "updatedAt": "2026-12-08T09:00:00.000Z", "tags": [], "nodes": [] }
+  ],
+  "nextCursor": null
+}

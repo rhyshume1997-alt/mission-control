@@ -145,3 +145,54 @@ describe("integration status: counts", () => {
     assert.deepEqual(countStates([{ state: "operational" }, { state: "operational" }, { state: "degraded" }]), { not_configured: 0, unverified: 0, connected: 0, operational: 2, degraded: 1 });
   });
 });
+
+describe("integration status: authentication and capability checks", () => {
+  const checks = (patch: Partial<{ ok: boolean | null; at: number | null }>[] = [{}, {}]) =>
+    patch.map((p, i) => ({ id: `c${i}`, label: `check ${i}`, ok: true as boolean | null, at: NOW - MIN as number | null, ...p }));
+  const withChecks = (patch: Partial<{ ok: boolean | null; at: number | null }>[] = [{}, {}], extra: Partial<Evidence> = {}) => real({ lastWorkingAt: null, checks: checks(patch), ...extra });
+
+  it("a saved key is not authentication: configured with no provider answer stays unverified", () => {
+    const a = assess(real({ lastAttemptAt: null, lastAttemptOk: null, lastContactAt: null, lastWorkingAt: null, checks: checks() }), NOW);
+    assert.equal(a.state, "unverified");
+  });
+
+  it("connected needs the provider to have answered and accepted the credential", () => {
+    assert.equal(assess(withChecks([{ ok: null, at: null }, { ok: null, at: null }]), NOW).state, "connected");
+    assert.equal(assess(withChecks([{}, { ok: null, at: null }]), NOW).state, "connected", "one required check not yet passed");
+  });
+
+  it("operational needs every required check to pass, not only authentication", () => {
+    assert.equal(assess(withChecks(), NOW).state, "operational");
+    assert.equal(assess(withChecks([{}, { ok: null, at: null }]), NOW).state, "connected");
+  });
+
+  it("a failed required check is degraded and names the check", () => {
+    const a = assess(withChecks([{}, { ok: false }]), NOW);
+    assert.equal(a.state, "degraded");
+    assert.match(a.reason, /check 1/);
+    assert.equal(a.lastVerifiedAt, NOW - MIN);
+  });
+
+  it("an aged check drops operational to connected, never the reverse", () => {
+    const a = assess(withChecks([{}, { at: NOW - 6 * MIN }]), NOW);
+    assert.equal(a.state, "connected");
+    assert.equal(a.stale, true);
+  });
+
+  it("degraded keeps the last successful verification time and shows the failure reason", () => {
+    const failing = assess(real({ lastAttemptAt: NOW, lastAttemptOk: false, failureReason: "n8n did not answer in time" }), NOW);
+    assert.equal(failing.state, "degraded");
+    assert.equal(failing.lastVerifiedAt, NOW - MIN);
+    assert.match(failing.reason, /did not answer in time/);
+    const stale = assess(real({ lastAttemptAt: NOW - 20 * MIN, lastContactAt: NOW - 20 * MIN }), NOW);
+    assert.equal(stale.lastVerifiedAt, NOW - 20 * MIN);
+    const never = assess(real({ lastAttemptAt: NOW, lastAttemptOk: false, lastContactAt: null, lastWorkingAt: null, failureReason: "key rejected" }), NOW);
+    assert.equal(never.lastVerifiedAt, null);
+    assert.match(never.reason, /never been verified/);
+  });
+
+  it("fixture and simulated evidence cannot pass a check either", () => {
+    assert.equal(assess(withChecks([{}, {}], { provenance: "fixture" }), NOW).state, "unverified");
+    assert.equal(assess(withChecks([{}, {}], { provenance: "simulated" }), NOW).state, "unverified");
+  });
+});

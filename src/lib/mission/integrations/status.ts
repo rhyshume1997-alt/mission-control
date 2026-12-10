@@ -11,10 +11,16 @@
  *  4. The latest real attempt failed                   -> degraded
  *  5. Real contact is older than the stale limit       -> degraded    (stale evidence never counts as healthy)
  *  6. The service reports a problem                    -> degraded
- *  7. Real contact is fresh, but the service has not
- *     been seen doing its job recently                 -> connected
- *  8. Real contact and real working evidence, both
- *     fresh, and no problem                            -> operational
+ *  7. A required capability check failed               -> degraded
+ *  8. Real contact is fresh, but not every required
+ *     capability check has passed recently             -> connected
+ *  9. Real contact and every required capability
+ *     check fresh and passing, and no problem          -> operational
+ *
+ * "Contact" means the provider itself answered and accepted our credential (a real authentication). A configuration
+ * check, a saved key or a reachable port is not contact. "Operational" needs more than authentication: every required
+ * capability check (for n8n, reading workflows and reading executions) has to have succeeded recently.
+ * A degraded integration keeps the time it was last verified and the reason it is failing.
  *
  * Time only ever moves an integration downwards: Operational falls to Connected when the working evidence ages, and to
  * Degraded when the contact itself ages. Nothing becomes healthier by waiting.
@@ -33,6 +39,9 @@ export const STATE_LABELS: Record<IntegrationState, string> = {
 /** Where the evidence came from. Only "real" can ever move an integration past unverified. */
 export type Provenance = "real" | "fixture" | "simulated" | "none";
 
+/** One capability the integration must be seen to have, e.g. "read workflows". */
+export type CapabilityCheck = { id: string; label: string; ok: boolean | null; at: number | null };
+
 export type Evidence = {
   /** The owner has set the integration up (an address, a key, a registered collector or worker). */
   configured: boolean;
@@ -40,10 +49,14 @@ export type Evidence = {
   /** The most recent real attempt to reach the service, and whether it succeeded with a valid reply. */
   lastAttemptAt: number | null;
   lastAttemptOk: boolean | null;
-  /** The last time the service answered validly (reachable, and the credential accepted). */
+  /** The last time the provider answered validly AND accepted our credential (a real authentication). */
   lastContactAt: number | null;
-  /** The last time the service was seen doing its job (valid data read, a monitor online, a worker heartbeat). */
+  /** The last time the service was seen doing its job. Used only when `checks` is empty. */
   lastWorkingAt: number | null;
+  /** Required capability checks. When there are any, they decide connected versus operational. */
+  checks?: CapabilityCheck[];
+  /** Why the latest attempt failed, in plain English, when it did. */
+  failureReason?: string | null;
   /** A plain-English problem the service itself reports, or null. */
   problem: string | null;
   /** How long contact and working evidence stay current. */
@@ -59,13 +72,16 @@ export type Assessment = {
   stale: boolean;
   /** The evidence time the state rests on, or null. */
   evidenceAt: number | null;
+  /** The last successful real verification, kept even when the state is degraded. */
+  lastVerifiedAt: number | null;
 };
 
 /** A source clock this far ahead of ours is not believed. */
 export const FUTURE_SKEW_MS = 5 * 60_000;
 
-const make = (state: IntegrationState, reason: string, evidenceAt: number | null, stale = false): Assessment => ({ state, label: STATE_LABELS[state], reason, stale, evidenceAt });
-const valid = (t: number | null): t is number => t !== null && Number.isFinite(t) && t >= 0;
+const make = (state: IntegrationState, reason: string, evidenceAt: number | null, stale = false, lastVerifiedAt: number | null = null): Assessment => ({ state, label: STATE_LABELS[state], reason, stale, evidenceAt, lastVerifiedAt });
+const valid = (t: number | null | undefined): t is number => t !== null && t !== undefined && Number.isFinite(t) && t >= 0;
+const validOrNull = (t: number | null): number | null => (valid(t) ? t : null);
 
 export function assess(evidence: Evidence, now: number): Assessment {
   if (!evidence.configured) return make("not_configured", "Nothing is set up for this yet.", null);
@@ -75,26 +91,40 @@ export function assess(evidence: Evidence, now: number): Assessment {
     return make("unverified", kind === "no" ? "Set up, but nothing has been read from the real service yet." : `Only ${kind} data so far, which is never shown as real.`, null);
   }
 
-  const times = [evidence.lastAttemptAt, evidence.lastContactAt, evidence.lastWorkingAt].filter(valid);
-  if (times.some((t) => t > now + FUTURE_SKEW_MS)) return make("degraded", "A reading is dated in the future, so the clock cannot be trusted.", null);
+  const checkTimes = (evidence.checks ?? []).map((c) => c.at).filter(valid);
+  const times = [evidence.lastAttemptAt, evidence.lastContactAt, evidence.lastWorkingAt, ...checkTimes].filter(valid);
+  if (times.some((t) => t > now + FUTURE_SKEW_MS)) return make("degraded", "A reading is dated in the future, so the clock cannot be trusted.", null, false, validOrNull(evidence.lastContactAt));
 
-  const contact = valid(evidence.lastContactAt) ? evidence.lastContactAt : null;
-  const attempt = valid(evidence.lastAttemptAt) ? evidence.lastAttemptAt : null;
+  const contact = validOrNull(evidence.lastContactAt);
+  const attempt = validOrNull(evidence.lastAttemptAt);
   if (contact === null && attempt === null) return make("unverified", "Set up, but it has not been checked yet.", null);
 
   if (evidence.lastAttemptOk === false && attempt !== null && (contact === null || attempt >= contact)) {
-    return make("degraded", contact === null ? "The latest check failed, and it has never answered." : "The latest check failed.", contact);
+    const why = evidence.failureReason ? `The latest check failed: ${evidence.failureReason}` : "The latest check failed.";
+    return make("degraded", contact === null ? `${why} It has never been verified.` : why, contact, false, contact);
   }
   if (contact === null) return make("unverified", "Set up, but it has never answered a check.", null);
 
-  if (now - contact > evidence.staleAfterMs) return make("degraded", "No recent answer, so its state is not known.", contact, true);
-  if (evidence.problem) return make("degraded", evidence.problem, contact);
+  if (now - contact > evidence.staleAfterMs) return make("degraded", "No recent answer, so its state is not known.", contact, true, contact);
+  if (evidence.problem) return make("degraded", evidence.problem, contact, false, contact);
 
-  const working = valid(evidence.lastWorkingAt) ? evidence.lastWorkingAt : null;
-  if (working === null || now - working > evidence.staleAfterMs) {
-    return make("connected", working === null ? "It answers, but it has not been seen doing its job yet." : "It answers, but it has not been seen doing its job recently.", contact, working !== null);
+  const checks = evidence.checks ?? [];
+  if (checks.length > 0) {
+    const failed = checks.find((c) => c.ok === false);
+    if (failed) return make("degraded", `A required check failed: ${failed.label}.`, contact, false, contact);
+    const current = (c: CapabilityCheck) => c.ok === true && valid(c.at) && now - c.at <= evidence.staleAfterMs;
+    if (!checks.every(current)) {
+      const aged = checks.some((c) => c.ok === true && !current(c));
+      return make("connected", "It answers and accepts the credential, but not every required check has passed recently.", contact, aged, contact);
+    }
+    return make("operational", "It answers, accepts the credential, and every required check has passed recently.", Math.min(...checks.map((c) => c.at as number)), false, contact);
   }
-  return make("operational", "It answers and has been seen doing its job recently.", working);
+
+  const working = validOrNull(evidence.lastWorkingAt);
+  if (working === null || now - working > evidence.staleAfterMs) {
+    return make("connected", working === null ? "It answers, but it has not been seen doing its job yet." : "It answers, but it has not been seen doing its job recently.", contact, working !== null, contact);
+  }
+  return make("operational", "It answers and has been seen doing its job recently.", working, false, contact);
 }
 
 /** Counts for the summary line. Every state is present, so a screen never has to guess a missing key. */
