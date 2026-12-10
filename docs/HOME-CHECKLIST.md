@@ -42,7 +42,9 @@ Ozo is finished and reviewed. ChatGPT said SHIP on 10 Dec. It's on `claude/ozo-i
 
 ## 4. At the PC
 
-0. **Claude Code for the worker (about 5 minutes, needed before the desktop hand-off in PR #26 is deployed).** Your only copy of Claude Code is inside the Claude app's private folders, and the worker's scheduled task can't see it there. In your own PowerShell window, not inside the Claude app, and signed in as the same Windows user the worker runs under, run `npm install -g @anthropic-ai/claude-code@2.1.337`. Then tell Claude "Claude Code installed". Claude will give you a read-only check to run once as a scheduled task, and will help you set the worker's Claude command to the full path of that `claude.exe`.
+0. **Desktop hand-off (PR #27).** ~~Install Claude Code where the worker can see it~~: done on 10 Dec, at your request. Claude Code 2.1.337 is installed outside the app, and the read-only check passed 12 of 12 from the worker's own scheduled task. What's left:
+   1. Merge https://github.com/rhyshume1997-alt/mission-control/pull/27. ChatGPT said SHIP. Tell Claude "merge PR 27".
+   2. After the merge, Claude sets the worker's Claude command to the full path of that `claude.exe` (no extra arguments), updates and restarts the worker, then runs one small test job. Nothing is deployed before you say so.
 1. **Desktop companion:** when it's ready, run it once. Windows may ask whether to allow it. Then link it to Mission Control with the read-only code that Settings shows.
 2. **First creative test (about 15 minutes, when you're not editing):** open DaVinci Resolve with a new, empty project. Then tell Claude "creative test". Claude makes a disposable copy of RDH Video Studio with two test clips, and asks Ozo to put them on a timeline. You approve the card. Nothing touches your real projects or footage.
 3. **Home server installs:** follow `docs/HOMELAB-SUDO-CARD.md`, one service at a time (Umami, SearXNG, Stirling PDF, n8n, then AdGuard last on one test device). Allow about 20 to 30 minutes each.
