@@ -122,7 +122,7 @@ The companion loads every character from a registry, from committed art only (co
 | Character | Art now | Movement |
 |---|---|---|
 | Claude, Ozo | Animation pack v0.2 (`docs/art/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE`/`walk_SW`, `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
-| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | v0.2 `idle_front` or the v0.1 idle | **Not yet animated: they stand in place** and the panel and tray say so. No bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
+| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | Rigged cut-out atlases, pack v0.3 (`public/characters/v0.3/<id>/atlas.json`, provisional) | Walk with `walk_SE`/`walk_SW`, `stand_SE`/`stand_SW`, idle loop. The motion is small (cut-out limbs on front-facing art); see `docs/ANIMATION-SYSTEM.md` and `docs/ANIMATION-ASSETS-NEEDED.md`. A character whose atlas is missing or invalid stands in its idle loop, labelled "Not yet animated", with no bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
 
 When a rigged atlas arrives at `public/characters/v0.3/<id>/atlas.json` (the office's atlas format: `frames`,
 `animations`, `meta.image`, `meta.size`; optional `durationsMs`), `build.ps1` copies it and its image, and the companion
