@@ -149,7 +149,11 @@ they were asked for, oldest first, at most 50.
         "kind": "<the task's kind>",
         "route": "worker-codex / default",
         "params": "<the first 600 characters of the task's settings, JSON text>",
-        "paramsTruncated": false
+        "paramsTruncated": false,
+        "budgetId": "agent-builder",
+        "budget": "{\"tokens\":2000}",
+        "timeoutMs": 600000,
+        "maxAttempts": 2
       }
     }
   ]
@@ -164,9 +168,17 @@ they were asked for, oldest first, at most 50.
   agent, the brief, the kind, the model route, the budget, the settings
   (`params`), the time limit and the retries. A change to any of them after
   the list was read gets `409 stale`.
-- Show the action, the agent, the title, the model route, the brief and the
-  settings before offering a decision, and say when either is cut short. Keep
-  `version` exactly as received.
+- A task can wait for more than one approval. A grant releases it only when it
+  was the last one pending; until then the task keeps waiting and the others
+  stay listed. A refusal cancels the task.
+- Show the action, the agent, the title, the model route, the budget, the time
+  limit and retries, the brief and the settings before offering a decision.
+  When the brief or the settings are cut short (`inputTruncated`,
+  `paramsTruncated`), offer refusal only and send the operator to Mission
+  Control to read all of it and grant there. Keep `version` exactly as
+  received.
+- A task released by an approval never moves to its agent's fallback model:
+  if the approved route is refused at dispatch, the task is blocked instead.
 
 Errors: `404 {"error":"not_found"}` when the Agents module is switched off.
 

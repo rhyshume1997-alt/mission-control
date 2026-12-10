@@ -550,6 +550,8 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       const r = db.prepare("select detail from agent_events where task_id=? and kind='reservation' order by seq desc limit 1").get(taskId);
       return r ? String(r.detail) : null;
     },
+    /** Whether an approval for this task was granted (or used): its route was part of what was approved. */
+    approvedForRoute: (taskId: string) => !!db.prepare("select 1 from agent_approvals where task_id=? and state in ('granted','used') limit 1").get(taskId),
     approvals: () => db.prepare("select * from agent_approvals order by created_at desc limit 200").all().map((a) => ({ id: String(a.id), taskId: String(a.task_id), action: String(a.action), state: String(a.state), expiresAt: Number(a.expires_at) })),
 
     runs: (taskId?: string) => db.prepare(`select * from agent_runs ${taskId ? "where task_id=?" : ""} order by started_at desc limit 500`).all(...(taskId ? [taskId] : [])).map((r) => ({

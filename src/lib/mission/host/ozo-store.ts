@@ -197,19 +197,25 @@ export function createOzoStore(
         limits: { ...storageLimits, ...budgets },
       };
     },
+    /** Whether a device may see this conversation: it does not use saved memory and no turn in it ever did. */
+    memoryFree(owner: string, id: string) {
+      const row = chat(owner, id);
+      return !row.use_memory && !db.prepare("select 1 from ozo_turns where chat_id = ? and memories <> '[]' limit 1").get(id);
+    },
     fence() {
       return db.prepare("select generation from ozo_fence where singleton = 1").get()?.generation;
     },
     release(generation: string) {
       db.prepare("delete from ozo_fence where generation = ?").run(generation);
     },
-    /** `withoutMemory`: leave out conversations that use saved memory (for a device). */
+    /** `withoutMemory`: leave out conversations that use saved memory or ever did (for a device). */
     list(owner: string, page: number, search: string, withoutMemory = false) {
       return paginate(
         db
           .prepare(
             `select c.id,c.title,c.updated_at,c.model,c.personality,c.detail,c.use_memory
-        from ozo_chats c where c.workspace = ? and c.owner = ? and (? = 0 or c.use_memory = 0) and
+        from ozo_chats c where c.workspace = ? and c.owner = ? and (? = 0 or (c.use_memory = 0 and not exists (
+          select 1 from ozo_turns m where m.chat_id = c.id and m.memories <> '[]'))) and
         (? = '' or instr(lower(c.title),lower(?)) > 0 or exists (
           select 1 from ozo_turns t where t.chat_id = c.id and
           (instr(lower(t.prompt),lower(?)) > 0 or instr(lower(t.reply),lower(?)) > 0)))

@@ -316,8 +316,8 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
                     ? method === "GET"
                     : method === "POST" && (action === "generate" || action === "cancel"));
           if (!deviceRoute) return ctx.json({ error: "not_found" }, 404);
-          // A conversation that uses saved memory does not exist for a device.
-          if (id && (idSchema.parse(id), store.chat(owner, id).use_memory))
+          // A conversation that uses saved memory, or ever did, does not exist for a device.
+          if (id && (idSchema.parse(id), !store.memoryFree(owner, id)))
             return ctx.json({ error: "ozo_not_found" }, 404);
         }
         if (area === "status" && method === "GET" && !id) {
@@ -445,6 +445,8 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
                   activity = null;
                 }
               }
+              // Checked again with nothing awaited before the turn begins: memory may have been switched on meanwhile.
+              if (ctx.device && !store.memoryFree(owner, id)) return ctx.json({ error: "ozo_not_found" }, 404);
               const run = store.begin(owner, id, input, selected, activity);
               return stream(
                 ctx,

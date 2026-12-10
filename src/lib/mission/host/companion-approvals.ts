@@ -21,7 +21,7 @@ import { canTransition, type TaskState } from "../agents/task-state.ts";
  */
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const eligible: readonly string[] = ["awaiting_approval"];
-export const companionApprovalLimits = { list: 50, inputChars: 600 } as const;
+export const companionApprovalLimits = { list: 50, scan: 2000, inputChars: 600 } as const;
 
 type Joined = {
   id: string; action: string; digest: string; state: string; created_at: number; expires_at: number;
@@ -56,19 +56,25 @@ export type CompanionApproval = {
   task: {
     id: string; agentId: string; title: string; state: string; stateNote: string; attempt: number; input: string; inputTruncated: boolean;
     kind: string; route: string; params: string; paramsTruncated: boolean;
+    budgetId: string; budget: string; timeoutMs: number; maxAttempts: number;
   };
 };
 
-/** Pending, unexpired approvals whose task is waiting for approval on the attempt they were asked for, oldest first. */
+/**
+ * Pending, unexpired approvals whose task is waiting for approval on the attempt they were asked for, oldest first. The
+ * task state is filtered in the query and the cap applied after the attempt check, so older records that no longer count
+ * never hide one that does.
+ */
 export function companionApprovals(db: DatabaseSync, now: number): CompanionApproval[] {
-  const rows = db.prepare(`${select} where a.state = 'pending' and a.expires_at > ? order by a.created_at asc, a.id limit ?`)
-    .all(now, companionApprovalLimits.list) as Joined[];
-  return rows.filter((r) => eligible.includes(r.task_state) && r.digest === sha(`${r.task_id}|${r.action}|${r.attempt}`)).map((r) => ({
+  const rows = db.prepare(`${select} where a.state = 'pending' and a.expires_at > ? and t.state = 'awaiting_approval' order by a.created_at asc, a.id limit ?`)
+    .all(now, companionApprovalLimits.scan) as Joined[];
+  return rows.filter((r) => eligible.includes(r.task_state) && r.digest === sha(`${r.task_id}|${r.action}|${r.attempt}`)).slice(0, companionApprovalLimits.list).map((r) => ({
     id: r.id, action: r.action, requestedAt: r.created_at, expiresAt: r.expires_at, version: version(r),
     task: {
       id: r.task_id, agentId: r.agent_id, title: r.title, state: r.task_state, stateNote: r.state_note.slice(0, 300), attempt: r.attempt,
       input: r.input.slice(0, companionApprovalLimits.inputChars), inputTruncated: r.input.length > companionApprovalLimits.inputChars,
-      kind: r.kind, route: routeText(r.route),
+      kind: r.kind, route: routeText(r.route), budgetId: r.budget_id, budget: r.budget_request.slice(0, 300),
+      timeoutMs: r.timeout_ms, maxAttempts: r.max_attempts,
       params: r.params.slice(0, companionApprovalLimits.inputChars), paramsTruncated: r.params.length > companionApprovalLimits.inputChars,
     },
   }));
@@ -96,7 +102,14 @@ export function decideForCompanion(db: DatabaseSync, input: { approvalId: string
       const changed = db.prepare("update agent_approvals set state = ?, decided_by = ?, decided_at = ? where id = ? and state = 'pending'")
         .run(input.grant ? "granted" : "denied", input.actor, input.now, r.id);
       if (Number(changed.changes) !== 1) return { ok: false, status: 409, error: "already_decided" };
-      if (r.task_state === "awaiting_approval") {
+      // A grant releases the task only when it was the last approval it waits for; until then it stays waiting.
+      const others = Number((db.prepare("select count(*) as n from agent_approvals where task_id = ? and id <> ? and state = 'pending' and expires_at > ?")
+        .get(r.task_id, r.id, input.now) as { n: number }).n);
+      if (input.grant && others > 0) {
+        const note = `Approval granted for ${r.action}; ${others} more waiting.`;
+        db.prepare("update agent_tasks set state_note = ? where id = ? and state = 'awaiting_approval'").run(note, r.task_id);
+        db.prepare("insert into agent_events(task_id, at, kind, detail) values (?, ?, ?, ?)").run(r.task_id, input.now, "approval", note);
+      } else if (r.task_state === "awaiting_approval") {
         const to: TaskState = input.grant ? "queued" : "cancelled";
         if (!canTransition(r.task_state, to)) throw new Error("illegal transition");
         const note = input.grant ? "Approval granted." : "Approval denied.";

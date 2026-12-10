@@ -296,6 +296,8 @@ namespace MissionControlCompanion.Tests
             Eq("worker-codex / default", withRoute.Route, "the model route is read");
             Eq("{\"project\":\"site\"}", withRoute.Params, "the settings are read");
             Eq("task", withRoute.Kind, "the kind is read");
+            True(withRoute.ShownInFull, "shown in full: may be granted here");
+            True(!a.Task.ShownInFull, "a cut-short brief: refuse only, grant in Mission Control");
             Throws<FormatException>(() => CompanionParse.Approvals("{\"nope\":[]}"), "no approvals array");
 
             var convs = CompanionParse.Conversations("{\"rows\":[{\"id\":\"c-1\",\"title\":\"FIXTURE chat\",\"updated_at\":1765100000000,\"model\":\"m\"},{\"id\":\"bad id\",\"title\":\"x\"}],\"next\":true}");

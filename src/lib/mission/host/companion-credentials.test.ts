@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, it } from "node:test";
 import { applyMigrations } from "./db.ts";
 import { createMissionHost } from "./router.ts";
-import { companionActor, companionKeyFile, companionLimits, createCompanionCredentials } from "./companion-credentials.ts";
+import { companionActor, companionKeyFile, companionLimits, companionRevokedFile, createCompanionCredentials } from "./companion-credentials.ts";
 import { hashPassword } from "./crypto.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
 import { everyRoute } from "./route-probes.testkit.ts";
@@ -622,4 +622,133 @@ it("rollback: a database from before 0045 restored on the same machine (key file
     const listed = (await (await again.raw("companion-credentials", "GET", again.admin)).json()) as { credentials: unknown[] };
     assert.deepEqual(listed.credentials, [], "no misleading active records");
   } finally { again.close(); }
+});
+
+// ---- Independent review (Codex, 10 December 2026) ----
+
+it("through the host: a conversation that ever used saved memory stays hidden from a device after memory is switched off", async () => {
+  const calls = { n: 0 };
+  const f = await host({ t: T0 }, { calls });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    assert.equal((await f.raw("platform/modules/assistant", "PUT", f.op, { enabled: true, viewerRead: false })).status, 200);
+    assert.equal((await f.raw("ozo/memory-settings", "PUT", f.op, { enabled: true })).status, 200);
+    const memory = await json(await f.raw("ozo/memories", "POST", f.op, { text: "FIXTURE: a private fact", category: "fact", confirmed: true }));
+    const conv = await json(await f.raw("ozo/conversations", "POST", f.op, { title: "Remembers", model: "fixture:local", personality: "classic", detail: "standard", useMemory: true }));
+    const gen = await f.raw(`ozo/conversations/${conv.id}/generate`, "POST", f.op, { requestKey: crypto.randomUUID(), prompt: "Use it", critical: false, memories: [{ id: memory.id, version: memory.version }] });
+    assert.equal(gen.status, 200);
+    await gen.text();
+    assert.equal(calls.n, 1);
+    assert.equal((await f.raw(`ozo/conversations/${conv.id}`, "PUT", f.op, { title: "Remembers", model: "fixture:local", personality: "classic", detail: "standard", useMemory: false })).status, 200);
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    assert.equal((await json(await f.raw("companion/ozo/conversations", "GET", bearer))).rows.some((c: any) => c.id === conv.id), false, "not listed");
+    assert.equal((await f.raw(`companion/ozo/conversations/${conv.id}`, "GET", bearer)).status, 404, "its replies cannot be read");
+    assert.equal((await f.raw(`companion/ozo/conversations/${conv.id}/generate`, "POST", bearer, { requestKey: crypto.randomUUID(), prompt: "Repeat it", critical: false, memories: [] })).status, 404);
+    assert.equal(calls.n, 1, "no reply built on it");
+  } finally { f.close(); }
+});
+
+it("through the host: memory switched on while a device's reply is being prepared stops it before the turn begins", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const model = { name: "fixture:local", digest: "a".repeat(64) };
+  let chats = 0;
+  let waiting = false;
+  const gated: OzoProvider = { models: async () => { if (waiting) await gate; return [model]; }, chat: async (_m, _x, hooks) => { chats += 1; hooks.started(); hooks.delta("x"); hooks.terminated(); } };
+  const f = await host({ t: T0 }, { provider: gated });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    assert.equal((await f.raw("platform/modules/assistant", "PUT", f.op, { enabled: true, viewerRead: false })).status, 200);
+    assert.equal((await f.raw("ozo/memory-settings", "PUT", f.op, { enabled: true })).status, 200);
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    const conv = await json(await f.raw("companion/ozo/conversations", "POST", bearer, { title: "Desk", model: "fixture:local", personality: "classic", detail: "standard", useMemory: false }));
+    waiting = true;
+    const pending = f.raw(`companion/ozo/conversations/${conv.id}/generate`, "POST", bearer, { requestKey: crypto.randomUUID(), prompt: "Hello", critical: false, memories: [] });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal((await f.raw(`ozo/conversations/${conv.id}`, "PUT", f.op, { title: "Desk", model: "fixture:local", personality: "classic", detail: "standard", useMemory: true })).status, 200);
+    release();
+    const res = await pending;
+    assert.equal(res.status, 404);
+    assert.equal(chats, 0, "the model was never called");
+    assert.equal((f.h.db.prepare("select count(*) as n from ozo_turns where chat_id = ?").get(conv.id) as { n: number }).n, 0, "no turn was begun");
+  } finally { f.close(); }
+});
+
+it("through the host: a task waiting for two approvals is released only by the last grant, and old records never hide one that counts", async () => {
+  const f = await host({ t: T0 });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    await f.raw("agents/gates", "PUT", f.op, { register: true, schedule: true, execute: true });
+    await f.raw("agents/agents", "POST", f.op, { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await f.raw("agents/budgets", "PUT", f.op, { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const newTask = async (title: string) => json(await f.raw("agents/tasks", "POST", f.op, { agentId: "builder", title, input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, review: { reviewer: "owner" } }));
+    const state = (id: string) => (f.h.db.prepare("select state from agent_tasks where id = ?").get(id) as { state: string }).state;
+    const list = async () => (await json(await f.raw("companion/approvals", "GET", bearer))).approvals as any[];
+
+    const task = await newTask("Send and publish");
+    const send = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "send_message" }));
+    const publish = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "publish" }));
+    const first = (await list()).find((a) => a.id === send.id);
+    assert.equal((await f.raw(`companion/approvals/${send.id}/decide`, "POST", bearer, { grant: true, version: first.version })).status, 200);
+    assert.equal(state(task.id), "awaiting_approval", "still waiting for the second approval");
+    const second = (await list()).find((a) => a.id === publish.id);
+    assert.ok(second, "the second is still offered");
+    assert.equal((await f.raw(`companion/approvals/${publish.id}/decide`, "POST", bearer, { grant: true, version: second.version })).status, 200);
+    assert.equal(state(task.id), "queued", "released by the last grant");
+
+    // Sixty stale records (a running task's, older) do not push a real one out of the list.
+    const running = await newTask("Already running");
+    f.h.db.prepare("update agent_tasks set state = 'running' where id = ?").run(running.id);
+    const insert = f.h.db.prepare("insert into agent_approvals values (?,?,?,?,?,?,?,null,null)");
+    for (let i = 0; i < 60; i++) insert.run(`ap-old${String(i).padStart(4, "0")}`, running.id, "publish", "0".repeat(64), "pending", T0 - 1000 + i, T0 + 3_600_000);
+    const waiting = await newTask("Waiting");
+    const ap = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: waiting.id, action: "publish" }));
+    assert.deepEqual((await list()).map((a) => a.id), [ap.id]);
+  } finally { f.close(); }
+});
+
+it("a database restored on the same machine from before a revocation or a rotation does not bring the old secret back", async () => {
+  const clock = { t: T0 };
+  const first = await host(clock);
+  const json = async (r: Response) => (await r.json()) as any;
+  const a = await json(await first.raw("companion-credentials", "POST", first.admin, { name: "Revoked later" }));
+  const b = await json(await first.raw("companion-credentials", "POST", first.admin, { name: "Rotated later" }));
+  first.close();
+  const db = join(first.dataDir, "mission.sqlite");
+  const snapshot = mkdtempSync(join(tmpdir(), "companion-snap-"));
+  dirs.push(snapshot);
+  for (const s of ["", "-wal", "-shm"]) if (existsSync(db + s)) copyFileSync(db + s, join(snapshot, `mission.sqlite${s}`));
+  const second = await host(clock, { dataDir: first.dataDir });
+  assert.equal((await second.raw(`companion-credentials/${a.credential.id}/revoke`, "POST", second.admin, {})).status, 200);
+  assert.equal((await second.raw(`companion-credentials/${b.credential.id}/rotate`, "POST", second.admin, {})).status, 200);
+  second.close();
+  for (const s of ["", "-wal", "-shm"]) {
+    rmSync(db + s, { force: true });
+    if (existsSync(join(snapshot, `mission.sqlite${s}`))) copyFileSync(join(snapshot, `mission.sqlite${s}`), db + s);
+  }
+  const third = await host(clock, { dataDir: first.dataDir });
+  try {
+    const listed = await json(await third.raw("companion-credentials", "GET", third.admin));
+    assert.equal(listed.credentials.filter((c: any) => c.state === "active").length, 2, "the restored rows say active");
+    assert.equal((await third.raw("companion/session", "GET", { authorization: `Bearer ${a.token}` })).status, 401, "the revoked secret stays revoked");
+    assert.equal((await third.raw("companion/session", "GET", { authorization: `Bearer ${b.token}` })).status, 401, "the secret replaced by the rotation stays replaced");
+  } finally { third.close(); }
+});
+
+it("a key without its revocation list is not used: nothing is issued or accepted until both are restored", async () => {
+  const clock = { t: T0 };
+  const first = await host(clock);
+  const made = (await (await first.raw("companion-credentials", "POST", first.admin, { name: "Desk PC" })).json()) as { token: string };
+  first.close();
+  rmSync(join(first.dataDir, companionRevokedFile));
+  const second = await host(clock, { dataDir: first.dataDir });
+  try {
+    assert.equal((await second.raw("companion/session", "GET", { authorization: `Bearer ${made.token}` })).status, 401);
+    assert.equal((await second.raw("companion-credentials", "POST", second.admin, { name: "New" })).status, 503);
+    assert.equal(existsSync(join(first.dataDir, companionRevokedFile)), false, "not silently recreated empty");
+  } finally { second.close(); }
 });

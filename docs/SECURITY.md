@@ -68,6 +68,12 @@ prompt and decide pending approvals on behalf of the operator who created it.
   another host is refused, and so is a token presented to another Mission
   Control, including one started from a copy of this database (its key, and
   so its host id, differ).
+- Revocation list: `companion-revoked`, beside the key and kept out of
+  backups the same way, records the keyed digest of every secret that was
+  revoked or replaced by a rotation, before the database changes. A database
+  restored from before a revocation or rotation still holds the old row, and
+  the list refuses it. The list is created with the key; a key without its
+  list is not used, so nothing is issued or accepted until both are restored.
 - Restore: restoring the database onto the same machine keeps credentials
   working, because the key file is still in the data directory. Restoring onto
   a new machine (or after the data directory itself was lost) leaves the

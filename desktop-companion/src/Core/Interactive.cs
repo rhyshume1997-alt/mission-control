@@ -206,9 +206,16 @@ namespace MissionControlCompanion.Core
 
     public sealed class TaskSummary
     {
-        public string Id, AgentId, Title, State, StateNote, Input, Kind, Route, Params;
-        public int Attempt;
+        public string Id, AgentId, Title, State, StateNote, Input, Kind, Route, Params, BudgetId, Budget;
+        public int Attempt, MaxAttempts;
+        public long TimeoutMs;
         public bool InputTruncated, ParamsTruncated;
+
+        /// <summary>
+        /// Whether everything a grant would release is shown here in full. When the brief or the settings are cut short the
+        /// companion can still refuse, but granting needs Mission Control, where all of it can be read.
+        /// </summary>
+        public bool ShownInFull { get { return !InputTruncated && !ParamsTruncated; } }
     }
 
     public sealed class ApprovalItem
@@ -346,6 +353,10 @@ namespace MissionControlCompanion.Core
                     Route = UntrustedText.Line(Json.Str(t, "route"), MaxTitle),
                     Params = UntrustedText.Block(Json.Str(t, "params"), MaxInput),
                     ParamsTruncated = Json.Bool(t, "paramsTruncated", false),
+                    BudgetId = UntrustedText.Line(Json.Str(t, "budgetId"), MaxShort),
+                    Budget = UntrustedText.Line(Json.Str(t, "budget"), MaxTitle),
+                    TimeoutMs = (long)Math.Max(0, Math.Min(7L * 24 * 3600 * 1000, Json.Num(t, "timeoutMs", 0))),
+                    MaxAttempts = (int)Math.Max(0, Math.Min(100, Json.Num(t, "maxAttempts", 0))),
                 };
                 list.Add(item);
                 if (list.Count >= 50) break;

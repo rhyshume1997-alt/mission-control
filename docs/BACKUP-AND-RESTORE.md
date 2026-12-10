@@ -47,9 +47,12 @@ imports, executions, agent tasks). Compare them with the live server. The live d
 
 Companion credentials (the desktop companion's interactive tokens) are bound to the machine by `companion-host.key` in
 the data volume. Neither kind of backup holds that file: the encrypted backup is the database only, and the cold backup
-leaves it out on purpose. After restoring into a new volume, revoke the old companion credentials on the Agents page and
-issue new ones. Rolling back on the same machine, you may copy `companion-host.key` from the old volume into the new one
-yourself to keep them working. Never copy it to another machine: that machine would then accept the tokens.
+leaves it out on purpose, together with `companion-revoked`, the list of revoked and rotated secrets. After restoring
+into a new volume, revoke the old companion credentials on the Agents page and issue new ones. Rolling back on the same
+machine, you may copy **both** `companion-host.key` and `companion-revoked` from the current volume into the new one
+yourself to keep them working: the list is what stops a credential you revoked after the backup from working again with
+the older database. A key without its list is not used (nothing is issued or accepted), so copy both or neither. Never
+copy them to another machine: that machine would then accept the tokens.
 
 ## Upgrades and rollback
 
