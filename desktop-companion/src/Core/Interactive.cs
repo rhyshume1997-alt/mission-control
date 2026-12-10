@@ -206,9 +206,9 @@ namespace MissionControlCompanion.Core
 
     public sealed class TaskSummary
     {
-        public string Id, AgentId, Title, State, StateNote, Input;
+        public string Id, AgentId, Title, State, StateNote, Input, Kind, Route, Params;
         public int Attempt;
-        public bool InputTruncated;
+        public bool InputTruncated, ParamsTruncated;
     }
 
     public sealed class ApprovalItem
@@ -341,6 +341,11 @@ namespace MissionControlCompanion.Core
                     Attempt = (int)Math.Max(0, Math.Min(1000, Json.Num(t, "attempt", 0))),
                     Input = UntrustedText.Block(Json.Str(t, "input"), MaxInput),
                     InputTruncated = Json.Bool(t, "inputTruncated", false),
+                    // What runs if granted; the version the host checks covers these too.
+                    Kind = UntrustedText.Line(Json.Str(t, "kind"), MaxShort),
+                    Route = UntrustedText.Line(Json.Str(t, "route"), MaxTitle),
+                    Params = UntrustedText.Block(Json.Str(t, "params"), MaxInput),
+                    ParamsTruncated = Json.Bool(t, "paramsTruncated", false),
                 };
                 list.Add(item);
                 if (list.Count >= 50) break;

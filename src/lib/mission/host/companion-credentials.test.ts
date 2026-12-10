@@ -147,10 +147,29 @@ function provider(calls = { n: 0 }): OzoProvider {
   return { models: async () => [model], chat: async (_m, _messages, hooks) => { calls.n += 1; hooks.started(); hooks.delta("Fixture answer"); hooks.terminated(); } };
 }
 
-async function host(clock: { t: number }, options: { dataDir?: string; calls?: { n: number } } = {}) {
+/** A provider that keeps streaming until it is stopped, and records that it was. */
+function slowProvider(state: { n: number; aborted: number }): OzoProvider {
+  const model = { name: "fixture:local", digest: "a".repeat(64) };
+  return {
+    models: async () => [model],
+    chat: async (_m, _messages, hooks) => {
+      state.n += 1;
+      hooks.signal.addEventListener("abort", () => { state.aborted += 1; }, { once: true });
+      hooks.started();
+      for (let i = 0; i < 400; i++) {
+        hooks.signal.throwIfAborted();
+        hooks.delta(".");
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      hooks.terminated();
+    },
+  };
+}
+
+async function host(clock: { t: number }, options: { dataDir?: string; calls?: { n: number }; provider?: OzoProvider } = {}) {
   const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), "companion-cred-"));
   if (!options.dataDir) dirs.push(dataDir);
-  const h = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: PASSWORD, previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true, agentsWorkerLive: true }, { provider: provider(options.calls) });
+  const h = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: PASSWORD, previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true, agentsWorkerLive: true }, { provider: options.provider ?? provider(options.calls) });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) =>
     h.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) }));
   const cookie = (await raw("auth/login", "POST", { "x-mc-request": "1" }, { email: "operator@localhost", password: PASSWORD })).headers.get("set-cookie")!.split(";")[0]!;
@@ -413,4 +432,194 @@ it("a copy of the database started as a second host refuses the original tokens;
   try {
     assert.equal((await restored.raw("companion/session", "GET", bearer)).status, 200, "restored onto the same host");
   } finally { restored.close(); }
+});
+
+// ---- Second review (ChatGPT, 10 December 2026): denial, binding, memory inside Ozo, revocation mid-reply ----
+
+it("through the host: only a task waiting for approval is offered or decided; a queued or running task's approval is refused and nothing changes", async () => {
+  const f = await host({ t: T0 });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    await f.raw("agents/gates", "PUT", f.op, { register: true, schedule: true, execute: true });
+    await f.raw("agents/agents", "POST", f.op, { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await f.raw("agents/budgets", "PUT", f.op, { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const newTask = async (title: string) => json(await f.raw("agents/tasks", "POST", f.op, { agentId: "builder", title, input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, review: { reviewer: "owner" } }));
+    const state = (id: string) => (f.h.db.prepare("select state from agent_tasks where id = ?").get(id) as { state: string }).state;
+    const approval = (id: string) => ({ ...(f.h.db.prepare("select state, decided_by from agent_approvals where id = ?").get(id) as { state: string; decided_by: string | null }) });
+    const audited = () => Number((f.h.db.prepare("select count(*) as n from audit_log where action like 'Agent approval %'").get() as { n: number }).n);
+
+    const task = await newTask("Send the welcome note");
+    const ap = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "send_message" }));
+    const listed = (await json(await f.raw("companion/approvals", "GET", bearer))).approvals[0];
+    assert.equal(listed.task.state, "awaiting_approval");
+    assert.equal(listed.task.route, "worker-codex / default", "the model route is shown");
+    assert.equal(typeof listed.task.params, "string");
+
+    // The task moves on (picked up, or released elsewhere) after the list was read: a decision is refused for queued and
+    // running alike, nothing is recorded, the task is not touched, and it is no longer offered.
+    for (const moved of ["running", "queued"]) {
+      f.h.db.prepare("update agent_tasks set state = ? where id = ?").run(moved, task.id);
+      assert.equal((await json(await f.raw("companion/approvals", "GET", bearer))).approvals.length, 0, `${moved}: not offered`);
+      const before = audited();
+      for (const grant of [false, true]) {
+        const r = await f.raw(`companion/approvals/${ap.id}/decide`, "POST", bearer, { grant, version: listed.version });
+        assert.deepEqual([r.status, await r.json()], [409, { error: "task_not_active" }], `${moved}, grant ${grant}`);
+      }
+      assert.deepEqual(approval(ap.id), { state: "pending", decided_by: null }, `${moved}: the approval is untouched`);
+      assert.equal(state(task.id), moved, `${moved}: the task is untouched`);
+      assert.equal(audited(), before, `${moved}: nothing audited`);
+    }
+
+    // Race with the Agents page: the operator grants there first; the companion's later denial is refused, not applied.
+    f.h.db.prepare("update agent_tasks set state = 'awaiting_approval' where id = ?").run(task.id);
+    const v = (await json(await f.raw("companion/approvals", "GET", bearer))).approvals[0].version;
+    assert.equal((await f.raw(`agents/approvals/${ap.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    const late = await f.raw(`companion/approvals/${ap.id}/decide`, "POST", bearer, { grant: false, version: v });
+    assert.deepEqual([late.status, await late.json()], [409, { error: "already_decided" }]);
+    assert.equal(state(task.id), "queued", "the first decision stands");
+
+    // And the other way round: the companion denies first, the task is cancelled and cannot run.
+    const second = await newTask("Publish the page");
+    const ap2 = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: second.id, action: "publish" }));
+    const v2 = (await json(await f.raw("companion/approvals", "GET", bearer))).approvals[0].version;
+    assert.equal((await f.raw(`companion/approvals/${ap2.id}/decide`, "POST", bearer, { grant: false, version: v2 })).status, 200);
+    assert.equal(state(second.id), "cancelled");
+    assert.equal((await f.raw(`agents/approvals/${ap2.id}/decide`, "POST", f.op, { grant: true })).status, 409, "a later grant on the Agents page is refused");
+    assert.equal(state(second.id), "cancelled");
+  } finally { f.close(); }
+});
+
+it("through the host: the approval version covers what runs, not only what is shown (route, parameters, budget, limits)", async () => {
+  const f = await host({ t: T0 });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    await f.raw("agents/gates", "PUT", f.op, { register: true, schedule: true, execute: true });
+    await f.raw("agents/agents", "POST", f.op, { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await f.raw("agents/budgets", "PUT", f.op, { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const changes: [string, string][] = [
+      ["route", `'{"providerId":"worker-claude","modelId":"default"}'`],
+      ["params", `'{"project":"another"}'`],
+      ["budget_request", `'{"tokens":90000}'`],
+      ["timeout_ms", "timeout_ms + 1"],
+      ["max_attempts", "max_attempts + 1"],
+      ["kind", "kind || 'x'"],
+      ["input", "input || ' and delete everything'"],
+    ];
+    for (const [column, value] of changes) {
+      const task = await json(await f.raw("agents/tasks", "POST", f.op, { agentId: "builder", title: `Task ${column}`, input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, review: { reviewer: "owner" } }));
+      const ap = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: task.id, action: "publish" }));
+      const listed = (await json(await f.raw("companion/approvals", "GET", bearer))).approvals.find((a: any) => a.id === ap.id);
+      f.h.db.prepare(`update agent_tasks set ${column} = ${value} where id = ?`).run(task.id);
+      const r = await f.raw(`companion/approvals/${ap.id}/decide`, "POST", bearer, { grant: true, version: listed.version });
+      assert.deepEqual([r.status, await r.json()], [409, { error: "stale" }], column);
+      assert.equal((f.h.db.prepare("select state from agent_approvals where id = ?").get(ap.id) as { state: string }).state, "pending", column);
+      f.h.db.prepare("update agent_tasks set state = 'cancelled' where id = ?").run(task.id);
+    }
+  } finally { f.close(); }
+});
+
+it("through the host: inside Ozo, a device never sees a conversation that uses memory, never creates one, and cannot ask for memory or agent activity", async () => {
+  const calls = { n: 0 };
+  const f = await host({ t: T0 }, { calls });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    assert.equal((await f.raw("platform/modules/assistant", "PUT", f.op, { enabled: true, viewerRead: false })).status, 200);
+    assert.equal((await f.raw("ozo/memory-settings", "PUT", f.op, { enabled: true })).status, 200);
+    const withMemory = await json(await f.raw("ozo/conversations", "POST", f.op, { title: "Remembers", model: "fixture:local", personality: "classic", detail: "standard", useMemory: true }));
+    assert.equal((f.h.db.prepare("select use_memory from ozo_chats where id = ?").get(withMemory.id) as { use_memory: number }).use_memory, 1);
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+
+    const listed = await json(await f.raw("companion/ozo/conversations", "GET", bearer));
+    assert.equal(listed.rows.some((c: any) => c.id === withMemory.id), false, "not listed");
+    assert.equal((await json(await f.raw("ozo/conversations", "GET", f.op))).rows.some((c: any) => c.id === withMemory.id), true, "the browser still lists it");
+    assert.equal((await f.raw(`companion/ozo/conversations/${withMemory.id}`, "GET", bearer)).status, 404);
+    assert.equal((await f.raw(`companion/ozo/conversations/${withMemory.id}/generate`, "POST", bearer, { requestKey: crypto.randomUUID(), prompt: "What do you remember?", critical: false, memories: [] })).status, 404);
+    assert.equal((await f.raw(`companion/ozo/conversations/${withMemory.id}/cancel`, "POST", bearer, {})).status, 404);
+
+    const created = await json(await f.raw("companion/ozo/conversations", "POST", bearer, { title: "From the desk", model: "fixture:local", personality: "classic", detail: "standard", useMemory: true }));
+    assert.equal((f.h.db.prepare("select use_memory from ozo_chats where id = ?").get(created.id) as { use_memory: number }).use_memory, 0, "created without memory whatever was asked");
+    const activity = await f.raw(`companion/ozo/conversations/${created.id}/generate`, "POST", bearer, { requestKey: crypto.randomUUID(), prompt: "What are the agents doing?", critical: false, memories: [], agentActivity: true });
+    assert.deepEqual([activity.status, await activity.json()], [400, { error: "memory_not_allowed" }], "no agent-activity digest from a device");
+    for (const [path, method] of [["companion/ozo/memories", "GET"], ["companion/ozo/memory-settings", "PUT"], [`companion/ozo/conversations/${created.id}`, "PUT"], [`companion/ozo/conversations/${created.id}`, "DELETE"]] as const)
+      assert.equal((await f.raw(path, method, bearer, {})).status, 404, `${method} ${path}`);
+    assert.equal(calls.n, 0, "the model was never called");
+  } finally { f.close(); }
+});
+
+it("through the host: revoking the credential stops a reply already streaming, and cancelling another conversation leaves it running", async () => {
+  const state = { n: 0, aborted: 0 };
+  const f = await host({ t: T0 }, { provider: slowProvider(state) });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    assert.equal((await f.raw("platform/modules/assistant", "PUT", f.op, { enabled: true, viewerRead: false })).status, 200);
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    const chat = async (title: string) => json(await f.raw("companion/ozo/conversations", "POST", bearer, { title, model: "fixture:local", personality: "classic", detail: "standard", useMemory: false }));
+    const a = await chat("A");
+    const b = await chat("B");
+    const read = async (res: Response, until: (text: string) => boolean, ms = 5000) => {
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      const stop = Date.now() + ms;
+      while (Date.now() < stop && !until(text)) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value);
+      }
+      return { text, reader };
+    };
+
+    const res = await f.raw(`companion/ozo/conversations/${a.id}/generate`, "POST", bearer, { requestKey: crypto.randomUUID(), prompt: "Count", critical: false, memories: [] });
+    assert.equal(res.status, 200);
+    const first = await read(res, (t) => (t.match(/"delta"/g) ?? []).length >= 3);
+    assert.ok((first.text.match(/"delta"/g) ?? []).length >= 3, "streaming");
+
+    // Cancelling a different conversation does not touch this one.
+    assert.equal((await f.raw(`companion/ozo/conversations/${b.id}/cancel`, "POST", bearer, {})).status, 200);
+    let more = "";
+    const decoder = new TextDecoder();
+    for (let i = 0; i < 3; i++) more += decoder.decode((await first.reader.read()).value);
+    assert.match(more, /"delta"/, "still streaming after another conversation was cancelled");
+    assert.equal(state.aborted, 0);
+
+    // Revoked on the host while the reply streams: the reply stops within the recheck, and the model is stopped.
+    assert.equal((await f.raw(`companion-credentials/${made.credential.id}/revoke`, "POST", f.admin, {})).status, 200);
+    let rest = "";
+    const stop = Date.now() + 5000;
+    while (Date.now() < stop) {
+      const { value, done } = await first.reader.read();
+      if (done) break;
+      rest += decoder.decode(value);
+    }
+    assert.ok(Date.now() < stop, "the stream ended");
+    assert.match(rest, /"type":"cancelled"/);
+    assert.equal(state.aborted, 1, "the model call was aborted");
+    assert.equal((await f.raw("companion/session", "GET", bearer)).status, 401, "and nothing more is accepted");
+  } finally { f.close(); }
+});
+
+it("rollback: a database from before 0045 restored on the same machine (key file still there) and upgraded again holds no credentials, and earlier tokens are refused", async () => {
+  const clock = { t: T0 };
+  const first = await host(clock);
+  const made = (await (await first.raw("companion-credentials", "POST", first.admin, { name: "Desk PC" })).json()) as { token: string };
+  const bearer = { authorization: `Bearer ${made.token}` };
+  assert.equal((await first.raw("companion/session", "GET", bearer)).status, 200);
+  first.close();
+  // What the pre-upgrade backup holds: the same database without 0045's tables or its record.
+  const conn = new DatabaseSync(join(first.dataDir, "mission.sqlite"));
+  conn.exec("drop table companion_credentials; drop table host_identity; delete from schema_migrations where name = '0045_companion_credentials.sql'");
+  conn.close();
+  assert.equal(existsSync(join(first.dataDir, companionKeyFile)), true, "the key file is still on this machine");
+  const again = await host(clock, { dataDir: first.dataDir });
+  try {
+    assert.equal((await again.raw("companion/session", "GET", bearer)).status, 401, "a new host identity: the old token is refused");
+    const listed = (await (await again.raw("companion-credentials", "GET", again.admin)).json()) as { credentials: unknown[] };
+    assert.deepEqual(listed.credentials, [], "no misleading active records");
+  } finally { again.close(); }
 });

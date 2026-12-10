@@ -1224,7 +1224,7 @@ async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string
         return json({ error: "memory_not_allowed" }, 400);
     }
     const forwarded = body ?? {};
-    return await ctx.ozo.handle({ request, path: `/api/v1/ozo/${sub}`, url, json, user: acting,
+    return await ctx.ozo.handle({ request, path: `/api/v1/ozo/${sub}`, url, json, user: acting, device: true,
       allowed: (user) => ctx.platform.allowed("assistant", user), read: async () => forwarded });
   }
   return json({ error: "not_found" }, 404);

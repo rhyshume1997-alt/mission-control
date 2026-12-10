@@ -347,7 +347,10 @@ namespace MissionControlCompanion
         {
             var t = a.Task;
             return "Action: " + a.Action + "\nAgent: " + t.AgentId + "\nTask: " + t.Title + "\nState: " + t.State.Replace('_', ' ') + (t.StateNote.Length > 0 ? " (" + t.StateNote + ")" : "") +
-                "\nAsked: " + When(a.RequestedAt) + "; expires " + When(a.ExpiresAt) + "\n\nBrief" + (t.InputTruncated ? " (first 600 characters)" : "") + ":\n" + t.Input;
+                (t.Route.Length > 0 ? "\nModel: " + t.Route : "") + (t.Kind.Length > 0 ? "\nKind: " + t.Kind : "") +
+                "\nAsked: " + When(a.RequestedAt) + "; expires " + When(a.ExpiresAt) + "\n\nBrief" + (t.InputTruncated ? " (first 600 characters)" : "") + ":\n" + t.Input +
+                (t.Params.Length > 0 && t.Params != "{}" ? "\n\nSettings" + (t.ParamsTruncated ? " (first 600 characters)" : "") + ":\n" + t.Params : "") +
+                (t.InputTruncated || t.ParamsTruncated ? "\n\nPart of this is cut short here: open it in Mission Control to read all of it before deciding." : "");
         }
 
         void ShowApproval()

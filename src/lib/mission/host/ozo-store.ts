@@ -203,18 +203,19 @@ export function createOzoStore(
     release(generation: string) {
       db.prepare("delete from ozo_fence where generation = ?").run(generation);
     },
-    list(owner: string, page: number, search: string) {
+    /** `withoutMemory`: leave out conversations that use saved memory (for a device). */
+    list(owner: string, page: number, search: string, withoutMemory = false) {
       return paginate(
         db
           .prepare(
             `select c.id,c.title,c.updated_at,c.model,c.personality,c.detail,c.use_memory
-        from ozo_chats c where c.workspace = ? and c.owner = ? and
+        from ozo_chats c where c.workspace = ? and c.owner = ? and (? = 0 or c.use_memory = 0) and
         (? = '' or instr(lower(c.title),lower(?)) > 0 or exists (
           select 1 from ozo_turns t where t.chat_id = c.id and
           (instr(lower(t.prompt),lower(?)) > 0 or instr(lower(t.reply),lower(?)) > 0)))
         order by c.updated_at desc,c.id desc limit ? offset ?`,
           )
-          .all(workspace, owner, search, search, search, search, pageSize + 1, page * pageSize),
+          .all(workspace, owner, Number(withoutMemory), search, search, search, search, pageSize + 1, page * pageSize),
       );
     },
     turns(owner: string, id: string, page: number) {

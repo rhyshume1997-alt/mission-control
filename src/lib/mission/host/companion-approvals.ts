@@ -7,35 +7,59 @@ import { canTransition, type TaskState } from "../agents/task-state.ts";
 /**
  * Approvals as the interactive companion sees and decides them. The companion shows the details a decision rests on and
  * a version that covers them; a decision must carry that version, and is checked and recorded in one transaction: the
- * approval is still pending and unexpired, its task is still active and on the same attempt, and nothing the operator was
- * shown has changed. A task cancelled, retried or edited after the list was read is refused, and nothing is recorded.
+ * approval is still pending and unexpired, its task is still waiting for approval and on the same attempt, and nothing the
+ * operator was shown, or that decides what runs, has changed. A task cancelled, retried or edited after the list was read
+ * is refused, and nothing is recorded.
+ *
+ * Only a task waiting for approval is offered or decided. Nothing on the host consumes an approval for a queued or running
+ * task (agents-store `consumeApproval` has no caller), so a decision there would change nothing: a denial would look as
+ * if it stopped work that carries on. Refusing those means a denial from the companion always cancels the task, and a
+ * grant always releases exactly what was shown.
  *
  * The recorded effect is the same as a decision on the Agents page (agents-store `decide`): the approval's state, who
  * decided and when, the task released from awaiting approval or cancelled, an event and an audit entry.
  */
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-const eligible: readonly string[] = ["queued", "awaiting_approval", "running"];
+const eligible: readonly string[] = ["awaiting_approval"];
 export const companionApprovalLimits = { list: 50, inputChars: 600 } as const;
 
 type Joined = {
   id: string; action: string; digest: string; state: string; created_at: number; expires_at: number;
   task_id: string; title: string; input: string; agent_id: string; task_state: string; state_note: string; attempt: number;
+  kind: string; route: string; budget_id: string; budget_request: string; params: string; timeout_ms: number; max_attempts: number;
 };
 
 const select = `select a.id, a.action, a.digest, a.state, a.created_at, a.expires_at, t.id as task_id, t.title, t.input, t.agent_id,
-  t.state as task_state, t.state_note, t.attempt from agent_approvals a join agent_tasks t on t.id = a.task_id`;
+  t.state as task_state, t.state_note, t.attempt,
+  t.kind, t.route, t.budget_id, t.budget_request, t.params, t.timeout_ms, t.max_attempts from agent_approvals a join agent_tasks t on t.id = a.task_id`;
 
-/** The version a decision must carry: every detail shown, plus the approval's binding to this task attempt. */
+/**
+ * The version a decision must carry: every detail shown, the approval's binding to this task attempt, and every task field
+ * that decides what runs (agent, prompt, kind, model route, budget, parameters such as the project, time limit, retries).
+ * JSON-encoded as one array, so two different snapshots never produce the same text.
+ */
 function version(r: Joined): string {
-  return sha(["companion-approval-v1", r.id, r.action, r.digest, r.expires_at, r.task_id, r.agent_id, r.task_state, r.attempt, r.title, r.input].join("\u0000"));
+  return sha(JSON.stringify(["companion-approval-v2", r.id, r.action, r.digest, r.expires_at, r.task_id, r.agent_id, r.task_state, r.attempt, r.title, r.input,
+    r.kind, r.route, r.budget_id, r.budget_request, r.params, r.timeout_ms, r.max_attempts]));
+}
+
+/** The model route as shown: provider and model. */
+function routeText(route: string): string {
+  try {
+    const r = JSON.parse(route) as { providerId?: unknown; modelId?: unknown };
+    return [r.providerId, r.modelId].filter((v) => typeof v === "string").join(" / ").slice(0, 120);
+  } catch { return ""; }
 }
 
 export type CompanionApproval = {
   id: string; action: string; requestedAt: number; expiresAt: number; version: string;
-  task: { id: string; agentId: string; title: string; state: string; stateNote: string; attempt: number; input: string; inputTruncated: boolean };
+  task: {
+    id: string; agentId: string; title: string; state: string; stateNote: string; attempt: number; input: string; inputTruncated: boolean;
+    kind: string; route: string; params: string; paramsTruncated: boolean;
+  };
 };
 
-/** Pending, unexpired approvals whose task is still active and on the attempt they were asked for, oldest first. */
+/** Pending, unexpired approvals whose task is waiting for approval on the attempt they were asked for, oldest first. */
 export function companionApprovals(db: DatabaseSync, now: number): CompanionApproval[] {
   const rows = db.prepare(`${select} where a.state = 'pending' and a.expires_at > ? order by a.created_at asc, a.id limit ?`)
     .all(now, companionApprovalLimits.list) as Joined[];
@@ -44,6 +68,8 @@ export function companionApprovals(db: DatabaseSync, now: number): CompanionAppr
     task: {
       id: r.task_id, agentId: r.agent_id, title: r.title, state: r.task_state, stateNote: r.state_note.slice(0, 300), attempt: r.attempt,
       input: r.input.slice(0, companionApprovalLimits.inputChars), inputTruncated: r.input.length > companionApprovalLimits.inputChars,
+      kind: r.kind, route: routeText(r.route),
+      params: r.params.slice(0, companionApprovalLimits.inputChars), paramsTruncated: r.params.length > companionApprovalLimits.inputChars,
     },
   }));
 }

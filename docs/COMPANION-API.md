@@ -145,16 +145,28 @@ they were asked for, oldest first, at most 50.
         "stateNote": "Needs approval for send_message.",
         "attempt": 0,
         "input": "<the first 600 characters of the task's brief>",
-        "inputTruncated": false
+        "inputTruncated": false,
+        "kind": "<the task's kind>",
+        "route": "worker-codex / default",
+        "params": "<the first 600 characters of the task's settings, JSON text>",
+        "paramsTruncated": false
       }
     }
   ]
 }
 ```
 
-- `task.state` is one of `queued`, `awaiting_approval`, `running`.
-- Show the action, the agent, the title and the brief before offering a
-  decision. Keep `version` exactly as received.
+- Only approvals whose task is waiting for approval (`task.state` is
+  `awaiting_approval`) are listed or can be decided. A task that has moved on
+  to queued or running is refused with `409 task_not_active` and nothing is
+  recorded, because a decision there would change nothing on the host.
+- `version` covers what is shown and everything that decides what runs: the
+  agent, the brief, the kind, the model route, the budget, the settings
+  (`params`), the time limit and the retries. A change to any of them after
+  the list was read gets `409 stale`.
+- Show the action, the agent, the title, the model route, the brief and the
+  settings before offering a decision, and say when either is cut short. Keep
+  `version` exactly as received.
 
 Errors: `404 {"error":"not_found"}` when the Agents module is switched off.
 
@@ -192,7 +204,9 @@ These are the operator's own Ozo routes, reached through the companion. The
 Ozo module must be switched on for the operator; otherwise every Ozo route
 returns `404 {"error":"not_found"}`. The companion never reads saved memory:
 it cannot list, create or delete memories, change memory settings, rename or
-delete conversations, or see another operator's conversations.
+delete conversations, or see another operator's conversations. Ozo itself
+enforces this for a device, not only the companion route: a conversation that
+uses memory is left out of the list and answers `404` to every route.
 
 | Method and path | Request | `200`/`201` response |
 |---|---|---|
@@ -217,8 +231,12 @@ creates, whatever is sent. Conversation ids match `[A-Za-z0-9_-]{1,80}`.
   retries a failed or cancelled turn (send one or the other, not both).
 - `memories` must be present and empty. Anything else gets
   `400 {"error":"memory_not_allowed"}` before anything happens.
-- `agentActivity: true` (optional) asks the host to attach its own read-only
-  summary of agent activity.
+- `agentActivity` must be absent or `false`; `true` gets
+  `400 {"error":"memory_not_allowed"}` (the companion sends nothing beyond
+  the prompt).
+- If the credential is revoked or expires while a reply streams, the host
+  stops the reply within about a quarter of a second and the stream ends with
+  `cancelled`. Cancelling one conversation never stops another.
 - Reuse the same `requestKey` with the same body to retry safely after a
   dropped connection: the host answers `200 {"id":"<turn id>","status":"<status>","duplicate":true}`
   instead of running it again. The same key with a different body gets
@@ -243,7 +261,7 @@ Ozo errors (body `{"error":"<code>"}`):
 | Status | Code | Meaning |
 |---|---|---|
 | 400 | `ozo_invalid_input` | The body does not match the shape above |
-| 400 | `memory_not_allowed` | `memories` was not empty |
+| 400 | `memory_not_allowed` | `memories` was not empty, or `agentActivity` was true |
 | 401 | `unauthorized` | The credential stopped working during the call (revoked, expired, owner demoted) |
 | 404 | `ozo_not_found` | No such conversation for this operator, or a `retryOf` turn not found |
 | 404 | `not_found` | Ozo is switched off, or the route is not allowed |
