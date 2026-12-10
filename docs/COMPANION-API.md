@@ -1,0 +1,282 @@
+# Companion API: the client contract
+
+This is what the Windows desktop companion may call on Mission Control, with
+the exact requests, responses, errors and limits. The design and its reasons
+are in `docs/SECURITY.md` ("Device credentials"). Shapes here are taken from
+the host code on branch `claude/viewer-device-token`; the host tests in
+`src/lib/mission/host/companion-credentials.test.ts` and
+`src/lib/mission/host/viewer-devices.test.ts` exercise them.
+
+There are two credentials. They never stand in for each other.
+
+| Credential | Looks like | Reaches |
+|---|---|---|
+| Viewer device (read-only) | `vd-<16 hex>.<43 base64url>` | `GET /api/v1/office/companion` only |
+| Companion credential (interactive) | `mcc1.<16 hex>.cc-<16 hex>.<43 base64url>` | `/api/v1/companion/*` only |
+
+## Rules for every call
+
+- Base address: the Mission Control address the operator pasted, for example
+  `https://mission.example.invalid`. Use HTTPS except for `localhost`.
+- Send `Authorization: Bearer <token>` on every call. Never put the token in a
+  URL, a query string or a log.
+- On every `POST`, also send `x-mc-request: 1` and
+  `content-type: application/json`. Without `x-mc-request: 1` a `POST` gets
+  `403 {"error":"csrf"}`. Do not send an `Origin` header; if one is sent it
+  must equal the Mission Control origin, or the call gets `403 csrf`.
+- Do not follow redirects. A redirect means the address is wrong.
+- Request bodies are JSON objects. Invalid JSON gets
+  `400 {"error":"invalid_json"}`; a body over the route's limit gets
+  `413 {"error":"payload_too_large"}`.
+- Every response body is JSON, except a successful `generate`, which is
+  newline-delimited JSON (see below).
+- Times are milliseconds since the Unix epoch (UTC).
+- Store the token encrypted for the Windows user (DPAPI, current user) and
+  never write it to a log, crash report or settings file in plain text.
+- Treat every string from the host (task titles, briefs, replies) as untrusted
+  text: show it as plain text, never as HTML or Markdown that can run or load
+  anything.
+
+## Authentication failures and 429
+
+Both credentials behave the same way.
+
+| Status | Body | Meaning | What the client does |
+|---|---|---|---|
+| 401 | `{"error":"unauthorised"}` | Missing, malformed, unknown, wrong, revoked or expired token; a token from another Mission Control; the creating account is no longer an operator; or the host's local key is missing | Stop polling with this token. Tell the user to reconnect with a new token. Do not retry automatically. |
+| 429 | `{"error":"rate_limited"}`, header `retry-after: 60` | Too many requests or too many failures | Wait at least the `retry-after` seconds, then try again. |
+
+How the limits work:
+
+- The token is checked first. A valid token is limited only by its own
+  budget: 60 requests a minute for a viewer device, 120 for a companion
+  credential, counted per credential. Over budget gets `429`.
+- Failures are counted separately: per credential when the token names a
+  real credential (wrong secret, or revoked or expired but still polling),
+  and in one shared bucket for missing, malformed and unknown tokens. Each
+  bucket allows 30 failures in 15 minutes, with a ceiling of 300 failures
+  from everyone. Past that, failing calls get `429` instead of `401`.
+- Someone else's failures never lock out a valid token: a valid token is
+  never turned into `429` by them.
+- Revoking or rotating a credential clears its counters.
+
+Suggested polling: the office feed every 5 to 10 seconds while visible, and
+pending approvals every 15 to 30 seconds. Both stay well inside the budget.
+
+## Viewer device: `GET /api/v1/office/companion`
+
+Read-only. Accepts only a viewer-device token (not a session cookie, not a
+companion credential). No request body.
+
+`200`:
+
+```json
+{
+  "at": 1765108800000,
+  "approvalsPending": 1,
+  "statuses": [
+    {
+      "id": "<character id>", "presence": "<presence>", "state": "<state>", "reason": "<fixed phrase>",
+      "place": "<place>", "taskId": null, "partner": null, "oneShot": null,
+      "counts": { "running": 0, "waiting": 0, "queued": 0 }
+    }
+  ]
+}
+```
+
+- `id`, `presence`, `state`, `place` and `partner` come from the closed lists
+  in `src/lib/mission/characters/` (unknown values are mapped to
+  `not_connected`, `idle` and `rest`; unknown characters are left out).
+  `reason` is a fixed phrase. There are no task titles, ids, briefs, prompts,
+  repositories, workers, costs or memory.
+- `taskId` is always `null`. `partner` is another character id or `null`.
+- `counts` are whole numbers of tasks running, waiting and queued.
+- `oneShot` is `null`, `{"state":"celebrate","reason":"Finished a task."}` or
+  `{"state":"frustrated","reason":"A task did not finish."}`.
+
+Errors: `401` and `429` as above. Every other route treats a viewer token
+exactly as an anonymous caller.
+
+## Companion credential: `/api/v1/companion/*`
+
+Accepts only a companion credential: not a session cookie, a viewer token, a
+collector or a worker credential. It acts as the operator who created it.
+Anything not listed here returns `404 {"error":"not_found"}`.
+
+### `GET /api/v1/companion/session`
+
+Checks the token and says what it may do. Call it when connecting.
+
+`200`:
+
+```json
+{
+  "hostId": "3f0c9a1b2d4e5f60",
+  "credential": { "id": "cc-0123456789abcdef", "name": "Desk PC", "expiresAt": 1772884800000 },
+  "scopes": ["chat", "approvals"]
+}
+```
+
+`hostId` must equal the second part of the token. If it does not, stop and
+ask the user to reconnect. Warn the user when `expiresAt` is less than 7 days
+away; the operator rotates or replaces the credential on the Agents page.
+
+### `GET /api/v1/companion/approvals`
+
+Pending, unexpired approvals whose task is still active and on the attempt
+they were asked for, oldest first, at most 50.
+
+`200`:
+
+```json
+{
+  "approvals": [
+    {
+      "id": "ap-1a2b3c4d5e6f",
+      "action": "send_message",
+      "requestedAt": 1765108700000,
+      "expiresAt": 1765109600000,
+      "version": "<64 hex>",
+      "task": {
+        "id": "t-...",
+        "agentId": "builder",
+        "title": "Send the welcome note",
+        "state": "awaiting_approval",
+        "stateNote": "Needs approval for send_message.",
+        "attempt": 0,
+        "input": "<the first 600 characters of the task's brief>",
+        "inputTruncated": false
+      }
+    }
+  ]
+}
+```
+
+- `task.state` is one of `queued`, `awaiting_approval`, `running`.
+- Show the action, the agent, the title and the brief before offering a
+  decision. Keep `version` exactly as received.
+
+Errors: `404 {"error":"not_found"}` when the Agents module is switched off.
+
+### `POST /api/v1/companion/approvals/<approval id>/decide`
+
+Body (exactly these two fields, at most 1 KB):
+
+```json
+{ "grant": true, "version": "<the version from the list>" }
+```
+
+`grant: true` grants; `grant: false` refuses (the task is cancelled if it was
+waiting for this approval). The decision is recorded as
+`<operator> (companion <credential id>)`.
+
+`200 {"ok":true}`.
+
+Errors:
+
+| Status | Body | Meaning |
+|---|---|---|
+| 400 | `{"error":"invalid"}` | `grant` not a boolean, `version` not 64 hex characters, or other fields present |
+| 404 | `{"error":"not_found"}` | No such approval, or the Agents module is off |
+| 409 | `{"error":"already_decided"}` | Decided already (here or on the Agents page) |
+| 409 | `{"error":"expired"}` | The approval's time ran out |
+| 409 | `{"error":"task_not_active"}` | The task was cancelled or has finished |
+| 409 | `{"error":"stale"}` | Something shown has changed (title, brief, state, attempt) |
+
+On any `409`, nothing was recorded. Fetch the list again and show the user the
+current details; never resend the decision automatically.
+
+### Ozo chat under `/api/v1/companion/ozo/`
+
+These are the operator's own Ozo routes, reached through the companion. The
+Ozo module must be switched on for the operator; otherwise every Ozo route
+returns `404 {"error":"not_found"}`. The companion never reads saved memory:
+it cannot list, create or delete memories, change memory settings, rename or
+delete conversations, or see another operator's conversations.
+
+| Method and path | Request | `200`/`201` response |
+|---|---|---|
+| `GET ozo/status` | none | `{"inferenceConfigured":bool,"admission":<null or reason>,"generation":"idle"\|"busy"\|"quarantined","memoryEnabled":bool,"resources":{...}}` |
+| `GET ozo/models` | none | `{"models":[{"name":"..."}],"status":"available"\|"offline"\|"busy"}` |
+| `GET ozo/conversations?page=0&q=` | `page` from 0, `q` up to 128 characters, both optional | `{"rows":[{"id","title","updated_at","model","personality","detail","use_memory"}],"next":bool}` (20 a page) |
+| `POST ozo/conversations` | `{"title":"1-160 bytes","model":"<name or empty>","personality":"classic"\|"professional"\|"chaos"\|"silent","detail":"brief"\|"standard"\|"thorough","useMemory":false}` | `201` with the conversation row (`id`, `title`, `model`, `personality`, `detail`, `use_memory`, `updated_at`, ...) |
+| `GET ozo/conversations/<id>?page=0` | none | `{"conversation":{...},"rows":[{"id","prompt","reply","status","model","created_at",...}],"next":bool}`, newest turn first |
+| `POST ozo/conversations/<id>/generate` | see below | `200` stream, see below |
+| `POST ozo/conversations/<id>/cancel` | `{}` | `{"ok":true}` |
+
+`useMemory` is always stored as `false` for a conversation the companion
+creates, whatever is sent. Conversation ids match `[A-Za-z0-9_-]{1,80}`.
+
+**Generate.** Body (at most 32 KB):
+
+```json
+{ "requestKey": "<a new UUID per prompt>", "prompt": "Hello", "critical": false, "memories": [] }
+```
+
+- `prompt` is 1 to 4096 bytes. Instead of `prompt`, `retryOf: "<turn id>"`
+  retries a failed or cancelled turn (send one or the other, not both).
+- `memories` must be present and empty. Anything else gets
+  `400 {"error":"memory_not_allowed"}` before anything happens.
+- `agentActivity: true` (optional) asks the host to attach its own read-only
+  summary of agent activity.
+- Reuse the same `requestKey` with the same body to retry safely after a
+  dropped connection: the host answers `200 {"id":"<turn id>","status":"<status>","duplicate":true}`
+  instead of running it again. The same key with a different body gets
+  `409 {"error":"ozo_request_conflict"}`.
+
+A successful generate answers `200` with
+`content-type: application/x-ndjson; charset=utf-8`, one JSON object a line:
+
+```
+{"type":"accepted","id":"<generation id>","contextOmitted":0}
+{"type":"delta","text":"Hel"}
+{"type":"delta","text":"lo"}
+{"type":"completed"}
+```
+
+The last line is `{"type":"completed"}`, `{"type":"failed"}` or
+`{"type":"cancelled"}`. Closing the connection cancels the reply. Closing
+the companion never stops agent tasks or missions; they run on the host.
+
+Ozo errors (body `{"error":"<code>"}`):
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `ozo_invalid_input` | The body does not match the shape above |
+| 400 | `memory_not_allowed` | `memories` was not empty |
+| 401 | `unauthorized` | The credential stopped working during the call (revoked, expired, owner demoted) |
+| 404 | `ozo_not_found` | No such conversation for this operator, or a `retryOf` turn not found |
+| 404 | `not_found` | Ozo is switched off, or the route is not allowed |
+| 409 | `ozo_busy` | Another reply is being generated; try again shortly |
+| 409 | `ozo_quarantined` | Ozo is recovering from an unfinished reply; try later |
+| 409 | `ozo_cancelled` | Cancelled before it started |
+| 409 | `ozo_model_unavailable` | The conversation's model is not installed |
+| 409 | `ozo_retry_unavailable` | That turn cannot be retried |
+| 409 | `ozo_request_conflict` | Same `requestKey`, different body |
+| 413 | `payload_too_large` | Body too large |
+| 503 | `ozo_offline` | No inference provider is available now |
+| 507 | `ozo_chat_limit` and other storage codes | The operator's Ozo storage is full |
+
+Note the spelling: the companion's own authentication failure is
+`unauthorised`; Ozo's mid-call failure is `unauthorized`. Treat both `401`
+bodies the same way.
+
+## Connecting, expiry, rotation and revocation
+
+1. The operator creates a credential on the Agents page under "Companion
+   credentials", choosing a device name and an expiry (1 to 365 days, 90 by
+   default). The token is shown once.
+2. The user pastes the Mission Control address and the token into the
+   companion (tray menu, Connect…). The companion calls
+   `GET /api/v1/companion/session`, checks `hostId`, and stores the token with
+   DPAPI.
+3. Expiry: after `expiresAt` every call gets `401`. Rotation is the only way
+   to extend a credential, and only while it is still active.
+4. Rotation (by the operator who created it, on the Agents page) issues a
+   new token and stops the old one at once. The companion gets `401` and must
+   be given the new token.
+5. Revocation (by any operator) stops the token at once, including during a
+   reply.
+6. A credential works only with the Mission Control that issued it. Restoring
+   the host's database onto a new machine does not carry credentials across:
+   they must be issued again.
