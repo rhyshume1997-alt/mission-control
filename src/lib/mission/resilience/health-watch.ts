@@ -113,11 +113,15 @@ export function healthCheck(f: HealthFacts): HealthCheck {
   // Each heartbeat is one reading of the collector, taken when it arrived.
   const remote = (at: number): Observation => ({ at, maxGap: limit });
   if (l.lastHeartbeatAt === null) unchecked.push({ scope: SUBJECTS.silent, reason: "The Lenovo's collector has never reported." });
-  else observed.set(SUBJECTS.silent, remote(Math.min(l.lastHeartbeatAt, f.now)));
-  if (l.lastHeartbeatAt !== null && f.now - l.lastHeartbeatAt > limit) {
+  else if (f.now - l.lastHeartbeatAt > limit) {
+    // Silence is judged now, not measured when the last heartbeat came, so it is never older than what was posted.
+    observed.set(SUBJECTS.silent, remote(f.now));
     const minutes = Math.round((f.now - l.lastHeartbeatAt) / 60_000);
     const since = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${minutes} minutes`;
     out.push({ subject: SUBJECTS.silent, severity: "warning", title: "No reading from the Lenovo", message: `The Lenovo's collector has not reported for ${since}. The server may be off, or the collector stopped.` });
+  } else {
+    // Reporting: each heartbeat is one clear reading, dated when it arrived.
+    observed.set(SUBJECTS.silent, remote(Math.min(l.lastHeartbeatAt, f.now)));
   }
   // Disk and container readings count only from a recent sample: an old one is not evidence either way.
   const fresh = l.sampleAt !== null && f.now - l.sampleAt <= limit;
@@ -225,8 +229,13 @@ export function decide(tracks: ReadonlyMap<string, Track>, check: Pick<HealthChe
   }
 
   for (const [subject, t] of tracks) {
-    if (!t.active || present.has(subject)) continue;
+    if (present.has(subject)) continue;
     const obs = check.observed.get(subject);
+    if (!t.active) {
+      // Resolved: keep its watermark moving with clear readings, so a late problem reading taken earlier stays out.
+      if (obs && (t.lastSeenAt === null || obs.at > t.lastSeenAt)) next.set(subject, { ...t, lastSeenAt: obs.at });
+      continue;
+    }
     let clearing = t;
     if (!obs) {
       // Not read this time (or missing from the list): no evidence either way, and the clear spell is broken.

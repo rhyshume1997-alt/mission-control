@@ -30,7 +30,9 @@ gone. In particular:
 - each reading counts once: checking the same stored sample again every minute does not move recovery on, and a
   reading taken before the last one counted (a delayed sample arriving late) is ignored, whether it shows a problem or
   not: a late clear reading cannot start recovery before the last known problem, and a late problem reading cannot
-  reopen or worsen one that newer readings have moved past;
+  reopen or worsen one that newer readings have moved past (clear readings keep moving this mark after a problem has
+  resolved). A silent collector is judged at the time of the check, and each heartbeat counts as a clear reading
+  dated when it arrived;
 - a check that cannot run at all breaks every clear spell, as a missing reading does.
 
 Problems go to the Notifications inbox with the source "health", one row per problem. A row's subject comes from the
@@ -94,7 +96,8 @@ it. A live capability that is switched on is listed but does not count against t
 A health check that could not be made is listed as "Not checked" and counts as worth a look, never as fine. A problem
 still open in the inbox that this check did not confirm is listed as "Still open, awaiting confirmed recovery", so
 the report never says all is well while the inbox says otherwise. The inbox is read separately from the readings,
-so open problems are listed even when the readings cannot be taken. Passwords
+so open problems are listed even when the readings cannot be taken, and an inbox that cannot be read is listed as
+"Not checked" rather than taken as empty. Passwords
 and keys that are due or were never recorded count too; procedures marked "(future)" are listed but not counted.
 
 Not covered yet: checking AI providers on a schedule (use Test connections on the Connections page), and checking

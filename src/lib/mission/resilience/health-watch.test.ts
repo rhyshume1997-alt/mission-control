@@ -234,9 +234,44 @@ test("a problem reading taken before newer readings is out of date: it cannot re
   w = run(w.tracks, [cond("e", "critical")], T0 + 60_000, { observed: new Map([["e", { at: T0 - 60_000, maxGap: 30 * 60_000 }]]) });
   assert.deepEqual(w.posts, []);
   assert.equal(w.tracks.get("e")!.severity, "warning");
-  // The same reading again is still used (a post held back is retried).
-  const again = run(w.tracks, [cond("e", "critical")], T0 + 120_000, { observed: new Map([["e", { at: T0, maxGap: 30 * 60_000 }]]) });
-  assert.deepEqual(again.posts.map((p) => p.kind), ["worse"]);
+  // A real escalation held back by the cap: the identical reading is checked again and posted once there is room.
+  const reading = { observed: new Map([["e", { at: T0 + 60_000, maxGap: 30 * 60_000 }]]) };
+  let held = run(w.tracks, [cond("e", "critical")], T0 + 120_000, { ...reading, posted: HOURLY_CAP });
+  assert.deepEqual(held.posts, []);
+  held = run(held.tracks, [cond("e", "critical")], T0 + 180_000, { ...reading, posted: HOURLY_CAP });
+  assert.deepEqual(held.posts, []);
+  assert.deepEqual(run(held.tracks, [cond("e", "critical")], T0 + 240_000, reading).posts.map((p) => p.kind), ["worse"]);
+});
+
+test("after a problem resolves, later clear readings move its watermark, so a late problem reading stays out", () => {
+  const obs = (m: number) => ({ observed: new Map([["d", { at: T0 + m * 60_000, maxGap: 30 * 60_000 }]]) });
+  let r = run(new Map(), [cond("d", "critical")], T0, obs(0));
+  for (let m = 1; m <= 16; m++) r = run(r.tracks, [], T0 + m * 60_000, obs(m));
+  assert.equal(r.tracks.get("d")!.active, false);
+  r = run(r.tracks, [], T0 + 25 * 60_000, obs(25));
+  assert.equal(r.tracks.get("d")!.lastSeenAt, T0 + 25 * 60_000);
+  const late = run(r.tracks, [cond("d", "critical")], T0 + 26 * 60_000, obs(20));
+  assert.deepEqual(late.posts, []);
+  assert.equal(late.tracks.get("d")!.active, false);
+});
+
+test("a silent collector is judged now: after a restart its reminder still comes a day after the last post", () => {
+  const lastBeat = T0 - 3_600_000;
+  const silent = (now: number) => healthCheck(facts({ now, lenovo: lenovo({ lastHeartbeatAt: lastBeat, sampleAt: lastBeat }) }));
+  const first = silent(T0);
+  assert.equal(first.observed.get(SUBJECTS.silent)!.at, T0);
+  // Restart: the track comes back from the inbox row posted at T0.
+  let tracks: ReadonlyMap<string, Track> = tracksFromInbox([{ subject: SUBJECTS.silent, severity: "warning", title: "No reading from the Lenovo", updated_at: T0 }]);
+  const kinds: string[] = [];
+  for (const at of [T0 + 60_000, T0 + 12 * 3_600_000, T0 + REMIND_AFTER_MS]) {
+    const r = decide(tracks, silent(at), at, 0);
+    kinds.push(...r.posts.map((p) => p.kind));
+    tracks = r.tracks;
+  }
+  assert.deepEqual(kinds, ["reminder"]);
+  // Heartbeats resume: they are clear readings dated when they came.
+  const back = healthCheck(facts({ now: T0 + REMIND_AFTER_MS + 60_000, lenovo: lenovo({ lastHeartbeatAt: T0 + REMIND_AFTER_MS + 30_000, sampleAt: T0 + REMIND_AFTER_MS + 30_000 }) }));
+  assert.equal(back.observed.get(SUBJECTS.silent)!.at, T0 + REMIND_AFTER_MS + 30_000);
 });
 
 test("a check that could not run breaks every clear spell", () => {
