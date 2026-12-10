@@ -9,6 +9,13 @@ This is the one list of things only you can do. Everything else carries on witho
 3. Press **Rehearse restore** and wait for it to pass.
 4. Tell Claude: "deploy RC3". Nothing is deployed before you say so.
 
+### 1b. Ozo in your Mission Control chat (after RC3)
+
+Ozo is finished and reviewed. ChatGPT said SHIP on 10 Dec. It's on `claude/ozo-integrated` (80d7eae), with tests passing apart from the known Windows-only ones. It is not in your live Mission Control yet.
+
+1. Optional: tell Claude "preview Ozo" to try it privately on this PC first. That needs Resolve closed.
+2. Tell Claude "deploy Ozo". Claude makes the release from that branch, with the backup from step 1 as the way back. Nothing is deployed before you say so.
+
 ## 2. Sign-ins (about 10 minutes)
 
 | What | Where | What to do |
