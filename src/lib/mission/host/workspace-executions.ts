@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
 import { admit } from "../workers/admission.ts";
+import { approvalDigest } from "../workspace/plan.ts";
 import { creativeBrief } from "../workspace/creative.ts";
 import { executorIds, gpuExecutors, resourcesSchema, type ExecutorId } from "../workers/protocol.ts";
 
@@ -46,7 +47,7 @@ export type ExecutionPort = {
   /** Completed real runs per desktop tool on this host (evidence for plan proposals). */
   measured?(): Record<string, number>;
   /** The exact text the author and the reviewer would receive for a delegated step. Creates nothing. */
-  briefs?(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null;
+  briefs?(input: { agentId: string; objective: string; /** The task title when it is not the objective's own first words (companion work sends the brief and its context as one objective). */ title?: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null;
 };
 
 /**
@@ -246,16 +247,38 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
   const timer = setInterval(() => { try { sync(); } catch { /* the next tick retries */ } }, 3000);
   timer.unref?.();
 
-  return {
+  const self = {
     sync,
     close() { clearInterval(timer); },
+    /**
+     * What a delegated part binds at approval, for one that carries its context text as well (companion work): where it goes
+     * and the digest of every text its steps receive, built exactly as the plan path builds it. Null when it cannot be shown.
+     */
+    approvalFor(s: { objective: string; context: string | null; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName }): { agentId: string; project: string; digest: string } | null {
+      const targets = port.targets();
+      if (!targets.agentId) return null;
+      const project = (s.repo ? targets.repos.find((r) => r.id === s.repo)?.project : null) ?? "general";
+      const full = s.context ? `${s.objective}${String.fromCharCode(10, 10)}${s.context}` : s.objective;
+      const briefs = port.briefs?.({ agentId: targets.agentId, objective: full, title: s.objective.replace(/\s+/g, " ").slice(0, 100), project, repo: s.repo, profile: s.profile }) ?? null;
+      if (!briefs) return null;
+      const route = routeFor(targets, s.author, s.reviewer);
+      return { agentId: targets.agentId, project, digest: approvalDigest({ agentId: targets.agentId, project, repo: s.repo, baseBranch: route.baseBranch, profile: s.profile, author: s.author, authorModel: route.authorModel, reviewer: s.reviewer, reviewerModel: route.reviewerModel, briefs }) };
+    },
+    /** The agents host's own state for a chain (null when it is gone), whatever became of the chat that asked for it. */
+    chainState(rootTaskId: string): string | null { return port.chain(rootTaskId)?.review.state ?? null; },
+    /** Stops a chain by its root task, also when its execution row has gone with a deleted chat. */
+    cancelRoot(user: SessionUser, rootTaskId: string): void {
+      const r = db.prepare("select id from ws_executions where root_task_id = ? and owner = ?").get(rootTaskId, user.id) as Row | undefined;
+      if (r) { self.cancel(user, String(r.id)); return; }
+      port.cancel(user, rootTaskId);
+    },
     targets: () => port.targets(),
     /**
      * `approved` is set for a part of an approved plan: the agent and project the owner approved, and the digest of what
      * they approved. The part is refused if either now resolves differently, and the digest goes with the chain so every
      * later step is checked against it when a worker claims it.
      */
-    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string }; /** Set only by the relay, from its own lookup: the project's stable folder and the earlier session to continue. Not reachable from a request. */ session?: { key: string; resumeId: string | null }; /** Set only by the creative hand-off (`workspace-creative.ts`), after the owner's approval tap. Claude Code, develop access, no repository: it runs in the worker's own creative workspace. */ creative?: { renders: boolean } }, presetId?: string): ExecutionRow {
+    start(user: SessionUser, chatId: string, input: { objective: string; repo: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorName; reviewer: ExecutorName | null; maxRevisions: number; /** Project context sent after the objective. Shown to the owner separately; the chat keeps only the objective. */ context?: string | null; approved?: { agentId: string; project: string; digest: string }; /** Set only by the relay, from its own lookup: the project's stable folder and the earlier session to continue. Not reachable from a request. */ session?: { key: string; resumeId: string | null }; /** Set by companion work: the context text was shown and is part of the approval, so it is sent with an approved part too. */ contextApproved?: boolean; /** Set only by the creative hand-off (`workspace-creative.ts`), after the owner's approval tap. Claude Code, develop access, no repository: it runs in the worker's own creative workspace. */ creative?: { renders: boolean } }, presetId?: string): ExecutionRow {
       // No reviewer is allowed only for read-only work with no repository and no plan approval. Decided here from the access
       // asked for, never from anything the caller says about review; the routes cannot pass null at all except through the relay.
       if (input.reviewer === null && (input.profile !== "read_only" || input.repo || input.approved)) throw new ExecutionRefused("Only read-only work with no repository can run without a second tool checking it.");
@@ -284,7 +307,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       let rootTaskId: string;
       try {
         ({ rootTaskId } = port.delegate(user, {
-          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.creative ? creativeBrief(input.objective) : input.context && !input.approved ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
+          agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.creative ? creativeBrief(input.objective) : input.context && (!input.approved || input.contextApproved) ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
           profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: chainTimeoutMs,
           ...(input.approved ? { approval: input.approved.digest } : {}),
           ...(input.session && !input.approved ? { session: input.session } : {}),
@@ -326,6 +349,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
     },
     note(user: SessionUser, id: string, text: string) {
       const e = get(user.id, id);
+      // Work a device started was approved as shown: a note would change what the providers receive.
+      if (db.prepare("select 1 from companion_work_executions where execution_id = ?").get(id)) throw new ExecutionRefused("This work was started from a desktop device and runs exactly as that device approved it. A note would change what the tools receive. Stop it and ask again instead.");
       if (e.state !== "running") throw new ExecutionRefused("This execution has finished, so there is no next step to give a note to.");
       try { return port.note(user, e.rootTaskId, text); } catch (err) {
         const code = err instanceof Error ? err.message : "";
@@ -346,6 +371,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       return get(user.id, id);
     },
   };
+  return self;
 }
 export type Executions = ReturnType<typeof createExecutions>;
 export class ExecutionNotFound extends Error {}

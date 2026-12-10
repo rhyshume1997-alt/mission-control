@@ -324,6 +324,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       records: () => ({ incidents: sysStore!.incidents({ limit: 60 }), briefing: sysStore!.briefing(), at: sysStore!.state().at }),
     }),
   }), viewerDevices: createViewerDevices(db, { clock: config.now }), companion: createCompanionCredentials(db, { dataDir: config.dataDir, clock: config.now }) };
+  // Finish the withdrawal for any credential that was revoked while its work was still live (a start cut short before it completed).
+  try { ctx.workspace.companionWork?.sweep(); } catch { /* the next start or a repeated revoke retries */ }
   return {
     get db() {
       return ctx.db;
@@ -1160,10 +1162,21 @@ async function companionCredentials(ctx: Ctx, request: Request, path: string, me
     return json(rotated);
   }
   if (action?.[2] === "revoke") {
-    if (!ctx.companion.revoke(action[1]!, user.email)) return json({ error: "not_found" }, 404);
-    // Work it started stops with it: running executions are cancelled, waiting proposals and next steps are withdrawn.
-    try { ctx.workspace.companionWork?.revoked(action[1]!, user.email); } catch (error) { writeAudit(ctx.db, user.email, "Companion work could not be fully withdrawn", `${action[1]!}: ${error instanceof Error ? error.message : "unknown"}`); }
-    return json({ ok: true });
+    const id = action[1]!;
+    if (!ctx.companion.list().some((c) => c.id === id)) return json({ error: "not_found" }, 404);
+    // The revocation and the withdrawal of what the credential started (running chains, waiting proposals and next steps) are
+    // one transaction: both happen or neither does. Repeating the revoke of an already revoked credential runs the withdrawal
+    // again (it only acts on what is still live), so a cut-short earlier attempt can be finished.
+    const db = ctx.db;
+    const own = !db.isTransaction;
+    if (own) db.exec("begin immediate");
+    let fresh = false;
+    try {
+      fresh = ctx.companion.revoke(id, user.email);
+      try { ctx.workspace.companionWork?.revoked(id, user.email); } catch (error) { writeAudit(db, user.email, "Companion work could not be fully withdrawn", `${id}: ${error instanceof Error ? error.message : "unknown"}. Revoke it again to finish.`); }
+      if (own) db.exec("commit");
+    } catch (error) { if (own && db.isTransaction) db.exec("rollback"); throw error; }
+    return json(fresh ? { ok: true } : { ok: true, repeated: true });
   }
   return json({ error: "not_found" }, 404);
 }
@@ -1225,7 +1238,9 @@ async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string
     if (!worker || !ctx.platform.allowed("assistant", worker)) return json({ error: "not_found" }, 404);
     const work = ctx.workspace.companionWork;
     if (!work) return json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
-    return await work.handle({ route: route.slice("work/".length), method, url, credentialId: auth.credential.id, acting, json, body: () => (method === "POST" ? readJson(request, 16384) : Promise.resolve({})) });
+    // Checked again after the body has been read and inside each transaction that starts, stops or approves anything.
+    const gates = () => { if (!ctx.platform.enabled("agents")) return false; const u = acting(); return u !== null && ctx.platform.allowed("assistant", u); };
+    return await work.handle({ route: route.slice("work/".length), method, url, credentialId: auth.credential.id, acting, gates, json, body: () => (method === "POST" ? readJson(request, 16384) : Promise.resolve({})) });
   }
   if (route.startsWith("ozo/")) {
     const sub = route.slice("ozo/".length);

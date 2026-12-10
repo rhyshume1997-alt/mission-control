@@ -14,10 +14,14 @@ import { parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } f
  * adds no executor, queue or provider code. Rules and limits: docs/SECURITY.md, "Companion work scope".
  *
  * - A typed message never starts work. `propose` stores a proposal and starts nothing.
- * - The approval binds the whole request (a digest over every field below) and is used once.
- * - Read-only and research access only; develop, creative work and ChatGPT as the author are refused.
- * - At most one running execution per credential. Revoking the credential cancels what it started.
- * - No saved memory goes with the context, and no tool is ever swapped for another.
+ * - The approval binds the whole request (a digest over every field below, including the proposal's own id and expiry)
+ *   and is used once. The context text that was shown is stored and is what is sent; a rebuild that differs is stale.
+ * - With a reviewer, the approval also travels with the chain (the plan-approval mechanism), so the worker recomputes it at
+ *   every step claim: a note, an edit or a changed prompt after approval means the step is not sent.
+ * - Read-only and research access only, with no repository for now. Develop, creative work and ChatGPT as the author are refused.
+ * - At most one running execution per credential, counted from the agents host's own chains, not from chat records.
+ *   Revoking the credential cancels what it started, in the same transaction that revokes it.
+ * - No saved memory and no earlier replies go with the context, and no tool is ever swapped for another.
  */
 export const companionWorkMigration = {
   name: "0046_companion_work.sql",
@@ -35,6 +39,7 @@ export const companionWorkMigration = {
       profile text not null check (profile in ('read_only','research')),
       repo text,
       brief text not null,
+      context_text text,
       context_hash text not null check (length(context_hash) = 64),
       digest text not null check (length(digest) = 64),
       author_model text,
@@ -49,22 +54,32 @@ export const companionWorkMigration = {
     create table companion_work_executions (
       execution_id text primary key,
       credential_id text not null references companion_credentials(id),
+      root_task_id text not null,
       origin text not null check (origin in ('proposal','hop')),
       origin_id text not null,
       created_at integer not null
     ) strict;
     create index companion_work_executions_credential on companion_work_executions (credential_id);
+    create index companion_work_executions_root on companion_work_executions (root_task_id);
   `,
 };
 
-export const companionWorkLimits = { proposalMs: 15 * 60_000, running: 1, waiting: 10, timeoutMs: chainTimeoutMs } as const;
+/** Each step may run this long, a failed step is tried at most once more, and a reviewed chain has up to four steps (work, review, revision, review). */
+export const companionWorkLimits = { proposalMs: 15 * 60_000, running: 1, waiting: 10, timeoutMs: chainTimeoutMs, attempts: 2, reviewedSteps: 4 } as const;
 
 const providerOf: Record<string, string> = { claude_code: "Anthropic", codex: "OpenAI", gemini: "Google", grok: "xAI", chatgpt: "OpenAI" };
-const accessText = { read_only: "Read only: it can answer and read, and changes nothing.", research: "Research: it can read the web and the named repository, and changes nothing." } as const;
+const accessText = { read_only: "Read only: it can answer and read, and changes nothing.", research: "Research: it can read the web, and changes nothing." } as const;
+/** A chain that has ended, as the agents host reports it (a cancelled or failed step hands the chain to the owner). */
+const ended = new Set(["accepted", "awaiting_owner", "owner_accepted", "owner_rejected"]);
 
 type Profile = "read_only" | "research";
 type Row = Record<string, unknown>;
-type Fields = { credential: string; chat: string; project: string | null; author: string; reviewer: string | null; authorModel: string | null; reviewerModel: string | null; profile: string; repo: string | null; brief: string; contextHash: string };
+type Fields = {
+  proposalId: string; expiresAt: number; credential: string; chat: string; project: string | null; author: string; reviewer: string | null; authorModel: string | null; reviewerModel: string | null;
+  profile: string; repo: string | null; repoProject: string | null; agentId: string | null; brief: string; contextHash: string;
+  /** The digest of every text the chain's steps receive (null for a single step with no reviewer). */
+  dispatch: string | null;
+};
 
 /** A refusal with its HTTP status and a code the device can show. */
 class Refusal extends Error {
@@ -75,9 +90,22 @@ type Outcome<T> = { ok: true; value: T } | { ok: false; status: number; code: st
 const fail = (status: number, code: string, message: string): { ok: false; status: number; code: string; message: string } => ({ ok: false, status, code, message });
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-/** What the approval binds: every field the owner sees, plus the timeout and the number of revisions. */
+/** Steps a chain can take: one for a single read-only step, four with a reviewer (work, review, revision, review again). */
+const stepsFor = (reviewer: string | null) => (reviewer ? companionWorkLimits.reviewedSteps : 1);
+/** What the owner is told about the time limits, and what the digest binds. */
+export const workLimitsView = (reviewer: string | null) => ({ stepMinutes: companionWorkLimits.timeoutMs / 60_000, steps: stepsFor(reviewer), chainMaxMinutes: (stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000, attempts: companionWorkLimits.attempts });
+/**
+ * What the approval binds: every field the owner sees, this proposal's own id and expiry, where it goes (agent and
+ * repository's project), the models (and whether each is the tool's own default), the per-step and whole-chain time
+ * limits and the digest of every text the chain's steps receive.
+ */
 export const workDigest = (f: Fields): string =>
-  sha(JSON.stringify({ credential: f.credential, chat: f.chat, project: f.project, author: f.author, reviewer: f.reviewer, authorModel: f.authorModel, reviewerModel: f.reviewerModel, profile: f.profile, repo: f.repo, brief: f.brief, contextHash: f.contextHash, timeoutMs: companionWorkLimits.timeoutMs, maxRevisions: f.reviewer ? 1 : 0 }));
+  sha(JSON.stringify({
+    v: 2, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
+    authorModel: f.authorModel, reviewerModel: f.reviewerModel, authorDefaultModel: f.authorModel === null, reviewerDefaultModel: f.reviewer ? f.reviewerModel === null : null,
+    profile: f.profile, repo: f.repo, repoProject: f.repoProject, brief: f.brief, contextHash: f.contextHash, dispatch: f.dispatch,
+    stepTimeoutMs: companionWorkLimits.timeoutMs, maxSteps: stepsFor(f.reviewer), chainMaxMs: stepsFor(f.reviewer) * companionWorkLimits.timeoutMs, attempts: companionWorkLimits.attempts, maxRevisions: f.reviewer ? 1 : 0,
+  }));
 
 const toolNames = "claude code|claude|codex|gemini|antigravity|grok build|grok|chatgpt";
 const aliases: Record<string, RelayTool> = { "claude code": "claude_code", claude: "claude_code", codex: "codex", gemini: "gemini", antigravity: "gemini", "grok build": "grok", grok: "grok", chatgpt: "chatgpt" };
@@ -111,6 +139,9 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     db.exec("begin immediate");
     try { const out = body(); db.exec("commit"); return out; } catch (err) { if (db.isTransaction) db.exec("rollback"); throw err; }
   };
+  /** Re-checked inside every transaction that acts: the assistant and Agents gates, as the routes check them. */
+  type Gates = () => boolean;
+  const open: Gates = () => true;
 
   /** The credential as stored, checked inside the transaction that acts on it: not revoked, not expired, with the work scope. */
   const credentialOk = (credentialId: string, ownerId: string): boolean => {
@@ -121,14 +152,17 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
   };
   const ownsExecution = (credentialId: string, executionId: string): boolean =>
     db.prepare("select 1 from companion_work_executions where credential_id = ? and execution_id = ?").get(credentialId, executionId) !== undefined;
-  const runningCount = (credentialId: string): number =>
-    Number((db.prepare("select count(*) n from companion_work_executions c join ws_executions e on e.id = c.execution_id where c.credential_id = ? and e.state = 'running'").get(credentialId) as Row).n);
+  /**
+   * The chains this credential started that are still live, counted from the agents host's own state by root task. It does
+   * not depend on the chat's execution record, which goes when the chat is deleted.
+   */
+  const liveRoots = (credentialId: string): string[] =>
+    (db.prepare("select root_task_id from companion_work_executions where credential_id = ?").all(credentialId) as Row[])
+      .map((r) => String(r.root_task_id)).filter((root) => { const s = executions.chainState(root); return s !== null && !ended.has(s); });
   const proposal = (id: string) => db.prepare("select * from companion_work_proposals where id = ?").get(id) as Row | undefined;
-  const fieldsOf = (r: Row): Fields => ({
-    credential: String(r.credential_id), chat: String(r.chat_id), project: (r.project_id as string) ?? null, author: String(r.author), reviewer: (r.reviewer as string) ?? null,
-    authorModel: (r.author_model as string) ?? null, reviewerModel: (r.reviewer_model as string) ?? null, profile: String(r.profile), repo: (r.repo as string) ?? null, brief: String(r.brief), contextHash: String(r.context_hash),
-  });
   const expire = (id: string) => { db.prepare("update companion_work_proposals set state = 'expired', decided_at = ? where id = ? and state = 'proposed'").run(clock(), id); };
+  const link = (executionId: string, credentialId: string, rootTaskId: string, origin: "proposal" | "hop", originId: string) =>
+    db.prepare("insert or ignore into companion_work_executions (execution_id, credential_id, root_task_id, origin, origin_id, created_at) values (?, ?, ?, ?, ?, ?)").run(executionId, credentialId, rootTaskId, origin, originId, clock());
 
   /** One chat for a device that works with no project, made the way an Ozo project chat is. */
   const companionChat = (owner: string, credentialId: string): string => {
@@ -141,36 +175,40 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     return id;
   };
 
-  const sends = (p: { author: string; reviewer: string | null; repo: string | null }) => {
-    const note = (tool: string) => (p.repo ? ` The repository's files are read by ${providerOf[tool]}.` : "");
-    return [
-      { role: "work", tool: p.author, label: relayLabel[p.author as RelayTool], provider: providerOf[p.author], receives: `Your brief and the project context, both shown here in full.${note(p.author)}` },
-      ...(p.reviewer ? [{ role: "review", tool: p.reviewer, label: relayLabel[p.reviewer as RelayTool], provider: providerOf[p.reviewer], receives: `The brief, and the work ${relayLabel[p.author as RelayTool]} produces, to check it independently.${note(p.reviewer)}` }] : []),
-    ];
-  };
-  const view = (r: Row, extra: { context?: string | null; contextNote?: string; project?: { id: string; name: string } | null } = {}) => {
-    const f = fieldsOf(r);
+  const sends = (p: { author: string; reviewer: string | null; repo: string | null }) => [
+    { role: "work", tool: p.author, label: relayLabel[p.author as RelayTool], provider: providerOf[p.author], receives: "Your brief and the project context, both shown here in full." },
+    ...(p.reviewer ? [{ role: "review", tool: p.reviewer, label: relayLabel[p.reviewer as RelayTool], provider: providerOf[p.reviewer], receives: `Your brief, the project context, and the work ${relayLabel[p.author as RelayTool]} produces, to check it independently. The brief and the context are sent to this provider too.` }] : []),
+  ];
+  const view = (r: Row, fresh: { agentId: string | null; repoProject: string | null }, extra: { contextNote?: string; project?: { id: string; name: string } | null } = {}) => {
     const label = (t: string | null) => (t ? relayLabel[t as RelayTool] ?? t : null);
+    const reviewer = (r.reviewer as string) ?? null;
+    const author = String(r.author);
+    const authorModel = (r.author_model as string) ?? null;
+    const reviewerModel = (r.reviewer_model as string) ?? null;
     return {
       id: String(r.id), state: String(r.state), expiresAt: Number(r.expires_at), digest: String(r.digest),
-      author: { tool: f.author, label: label(f.author), provider: providerOf[f.author], model: f.authorModel },
-      reviewer: f.reviewer ? { tool: f.reviewer, label: label(f.reviewer), provider: providerOf[f.reviewer], model: f.reviewerModel } : null,
-      access: { profile: f.profile, text: accessText[f.profile as Profile] },
-      repo: f.repo ? { id: f.repo, project: executions.targets().repos.find((x) => x.id === f.repo)?.project ?? null, note: `Its files are read by ${providerOf[f.author]}${f.reviewer ? ` and ${providerOf[f.reviewer]}` : ""}.` } : null,
-      project: extra.project ?? (f.project ? { id: f.project, name: (() => { try { return store.project(String(r.owner), f.project!).name; } catch { return ""; } })() } : null),
-      brief: f.brief, contextHash: f.contextHash,
-      ...(extra.context !== undefined ? { context: extra.context, contextNote: extra.contextNote ?? "" } : {}),
-      timeoutMinutes: companionWorkLimits.timeoutMs / 60_000, maxRevisions: f.reviewer ? 1 : 0,
-      sends: sends(f),
+      author: { tool: author, label: label(author), provider: providerOf[author], model: authorModel, modelNote: authorModel === null ? "The tool uses its own default model, set on the desktop. That fact is part of what you approve." : null },
+      reviewer: reviewer ? { tool: reviewer, label: label(reviewer), provider: providerOf[reviewer], model: reviewerModel, modelNote: reviewerModel === null ? "The tool uses its own default model, set on the desktop. That fact is part of what you approve." : null } : null,
+      access: { profile: String(r.profile), text: accessText[String(r.profile) as Profile] },
+      repo: r.repo ? { id: String(r.repo), project: fresh.repoProject } : null,
+      agent: fresh.agentId,
+      project: extra.project ?? (r.project_id ? { id: String(r.project_id), name: (() => { try { return store.project(String(r.owner), String(r.project_id)).name; } catch { return ""; } })() } : null),
+      brief: String(r.brief), contextHash: String(r.context_hash),
+      context: (r.context_text as string) ?? null, contextNote: extra.contextNote ?? "",
+      limits: { ...workLimitsView(reviewer), note: `Each step may run up to ${companionWorkLimits.timeoutMs / 60_000} minutes and a step that fails is tried at most once more. A reviewed chain can take up to ${stepsFor(reviewer)} steps, so it can run for up to ${(stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000} minutes in all, before any second attempt.` },
+      maxRevisions: reviewer ? 1 : 0,
+      sends: sends({ author, reviewer, repo: (r.repo as string) ?? null }),
     };
   };
 
   const api = {
     projects(owner: string) { return { projects: store.projects(owner).map((p) => ({ id: p.id, name: p.name })) }; },
-    repos() { return { repos: executions.targets().repos.map((r) => ({ id: r.id, project: r.project })) }; },
+    /** Repository work from a device is off for now: no executor can yet be held to reading and searching only. */
+    repos() { return { repos: [] as { id: string; project: string }[], reason: "Repository work is not available from a device yet: the tools that read a repository can also run commands, and that cannot be limited here. Ask for research with no repository." }; },
 
     /** Works out and stores a proposal. Starts nothing, sends nothing, and changes no project data. */
-    propose(user: SessionUser, credentialId: string, input: z.infer<typeof proposeSchema>) {
+    propose(user: SessionUser, credentialId: string, input: z.infer<typeof proposeSchema>, gates: Gates = open) {
+      if (!gates()) throw new Refusal(404, "not_found", "Not available.");
       const named = parseNamedTool(input.text);
       if (!named) throw new Refusal(400, "name_a_tool", "Name the tool that should do the work, for example \"Get Claude to ...\" or \"Ask Codex to ...\".");
       if (named.tool === "chatgpt") throw new Refusal(400, "author_not_allowed", "ChatGPT cannot do work started from a device. Name Claude, Codex, Gemini or Grok.");
@@ -179,8 +217,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       const profile = input.profile ?? "read_only";
       if (profile !== "read_only" && profile !== "research") throw new Refusal(400, "profile_not_allowed", "Only read-only and research access can be started from a device. Development stays on the web.");
       const repo = input.repo ?? null;
-      if (repo && profile !== "research") throw new Refusal(400, "repo_needs_research", "A repository can only be named with research access.");
-      if (repo && !executions.targets().repos.some((r) => r.id === repo)) throw new Refusal(400, "repo_not_approved", "That repository is not on the approved list.");
+      if (repo) throw new Refusal(400, "repo_not_available", "Repository work is not available from a device yet. Ask for read-only or research work with no repository.");
       const reviewerNamed = namedReviewer(input.text);
       if (reviewerNamed === "chatgpt") throw new Refusal(400, "reviewer_not_allowed", "ChatGPT cannot review work started from a device.");
       if (reviewerNamed && reviewerNamed === named.tool) throw new Refusal(400, "reviewer_same", "The reviewer must be a different tool from the one doing the work.");
@@ -199,62 +236,74 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       } else {
         chatId = companionChat(owner, credentialId);
       }
-      const prepared = relay.prepareWork(user, chatId, { author: named.tool, reviewer, profile, repo });
-      const fields: Fields = {
-        credential: credentialId, chat: chatId, project: project?.id ?? null, author: named.tool, reviewer, authorModel: prepared.authorModel, reviewerModel: prepared.reviewerModel,
-        profile, repo, brief: named.objective, contextHash: sha(prepared.text ?? ""),
-      };
       const id = `cw-${randomBytes(8).toString("hex")}`;
+      const expiresAt = now + companionWorkLimits.proposalMs;
+      const prepared = relay.prepareWork(user, chatId, { author: named.tool, reviewer, profile, repo, objective: named.objective });
+      const fields: Fields = {
+        proposalId: id, expiresAt, credential: credentialId, chat: chatId, project: project?.id ?? null, author: named.tool, reviewer, authorModel: prepared.authorModel, reviewerModel: prepared.reviewerModel,
+        profile, repo, repoProject: prepared.repoProject, agentId: prepared.agentId, brief: named.objective, contextHash: sha(prepared.text ?? ""), dispatch: prepared.approved?.digest ?? null,
+      };
       const digest = workDigest(fields);
       immediate(() => {
+        if (!gates()) throw new Refusal(404, "not_found", "Not available.");
         if (!credentialOk(credentialId, owner)) throw new Refusal(401, "unauthorised", "This credential cannot be used.");
         db.prepare("update companion_work_proposals set state = 'expired', decided_at = ? where credential_id = ? and state = 'proposed' and expires_at <= ?").run(now, credentialId, now);
         const waiting = Number((db.prepare("select count(*) n from companion_work_proposals where credential_id = ? and state = 'proposed'").get(credentialId) as Row).n);
         if (waiting >= companionWorkLimits.waiting) throw new Refusal(409, "too_many", "Too many proposals are waiting. Approve or refuse some first.");
-        db.prepare(`insert into companion_work_proposals (id, credential_id, owner, chat_id, project_id, author, reviewer, reviewer_named, profile, repo, brief, context_hash, digest, author_model, reviewer_model, state, execution_id, created_at, expires_at, decided_at)
-          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', null, ?, ?, null)`)
-          .run(id, credentialId, owner, chatId, fields.project, fields.author, fields.reviewer, reviewerNamed ? 1 : 0, profile, repo, fields.brief, fields.contextHash, digest, fields.authorModel, fields.reviewerModel, now, now + companionWorkLimits.proposalMs);
-        audit(user.email, "Companion work proposed", `${id} ${fields.author}${fields.reviewer ? ` reviewed by ${fields.reviewer}` : ", no reviewer"}, ${profile}${repo ? `, ${repo}` : ""} (nothing started)`);
+        db.prepare(`insert into companion_work_proposals (id, credential_id, owner, chat_id, project_id, author, reviewer, reviewer_named, profile, repo, brief, context_text, context_hash, digest, author_model, reviewer_model, state, execution_id, created_at, expires_at, decided_at)
+          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', null, ?, ?, null)`)
+          .run(id, credentialId, owner, chatId, fields.project, fields.author, fields.reviewer, reviewerNamed ? 1 : 0, profile, repo, fields.brief, prepared.text, fields.contextHash, digest, fields.authorModel, fields.reviewerModel, now, expiresAt);
+        audit(user.email, "Companion work proposed", `${id} ${fields.author}${fields.reviewer ? ` reviewed by ${fields.reviewer}` : ", no reviewer"}, ${profile} (nothing started)`);
       });
-      return { proposal: view(proposal(id)!, { context: prepared.text, contextNote: prepared.contextNote, project }) };
+      return { proposal: view(proposal(id)!, { agentId: prepared.agentId, repoProject: prepared.repoProject }, { contextNote: prepared.contextNote, project }) };
     },
 
     /**
      * Starts the proposal as approved, once. Everything is checked inside one immediate transaction with the claim and the
-     * dispatch, so a revocation, a second tap or a second device cannot fall between the check and the start. A refusal
+     * dispatch (which only writes rows in this same database), so a revocation, a gate switched off, a second tap or a second
+     * device cannot fall between the check and the start, and a crash leaves either nothing or the whole start. A refusal
      * from the start itself rolls the claim back (the proposal stays waiting); a stale proposal is marked expired.
      */
-    approve(user: SessionUser, credentialId: string, input: z.infer<typeof approveSchema>) {
+    approve(user: SessionUser, credentialId: string, input: z.infer<typeof approveSchema>, gates: Gates = open) {
       try { executions.sync(); } catch { /* the next call retries */ }
       const out = immediate((): Outcome<{ execution: ReturnType<Relay["startWork"]>; proposalId: string }> => {
+        if (!gates()) return fail(404, "not_found", "Not available.");
         if (!credentialOk(credentialId, user.id)) return fail(401, "unauthorised", "This credential cannot be used.");
         const p = proposal(input.proposalId);
         if (!p || p.credential_id !== credentialId || p.owner !== user.id) return fail(404, "not_found", "That proposal was not found.");
         if (p.state !== "proposed") return fail(409, p.state === "approved" ? "already_used" : "not_waiting", p.state === "approved" ? "That proposal was already approved and started once." : "That proposal is no longer waiting for your approval.");
         if (Number(p.expires_at) <= clock()) { expire(String(p.id)); return fail(409, "expired", "That proposal has expired. Ask again."); }
         if (input.digest !== p.digest) return fail(409, "stale", "The proposal changed since you looked at it. Read it again before approving.");
-        const stored = fieldsOf(p);
-        if (workDigest(stored) !== p.digest) { expire(String(p.id)); return fail(409, "stale", "The proposal does not match what was approved, so it was not started."); }
-        const profile = stored.profile as Profile;
-        const author = stored.author as RelayTool;
+        const profile = String(p.profile) as Profile;
+        const author = String(p.author) as RelayTool;
+        const storedReviewer = (p.reviewer as string) ?? null;
+        const repo = (p.repo as string) ?? null;
         // A reviewer the owner did not name is picked again now. If a different tool would be picked, nothing is swapped silently.
         if (Number(p.reviewer_named) !== 1) {
-          const pick = relay.chooseReviewer(author, null, profile, stored.repo);
-          if (pick !== stored.reviewer) {
+          const pick = relay.chooseReviewer(author, null, profile, repo);
+          if (pick !== storedReviewer) {
             expire(String(p.id));
-            return fail(409, "stale", `The reviewer would now be ${pick ? relayLabel[pick] : "none"}, not ${stored.reviewer ? relayLabel[stored.reviewer as RelayTool] : "none"} as shown. Ask again to see the new proposal.`);
+            return fail(409, "stale", `The reviewer would now be ${pick ? relayLabel[pick] : "none"}, not ${storedReviewer ? relayLabel[storedReviewer as RelayTool] : "none"} as shown. Ask again to see the new proposal.`);
           }
         }
-        // Names the tool and stops if the author or reviewer is not available; no other tool is used in its place.
-        const fresh = relay.prepareWork(user, stored.chat, { author, reviewer: stored.reviewer as RelayTool | null, profile, repo: stored.repo });
-        const now = { ...stored, contextHash: sha(fresh.text ?? ""), authorModel: fresh.authorModel, reviewerModel: fresh.reviewerModel };
-        if (workDigest(now) !== p.digest) { expire(String(p.id)); return fail(409, "stale", "The project context or the models changed since you looked at this, so it was not started. Ask again to see the new proposal."); }
-        if (runningCount(credentialId) >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
+        // The text that was shown is the text that is approved and sent. Names the tool and stops if the author or reviewer is
+        // not available; no other tool is used in its place.
+        const storedContext = (p.context_text as string) ?? null;
+        const fresh = relay.prepareWork(user, String(p.chat_id), { author, reviewer: storedReviewer as RelayTool | null, profile, repo, objective: String(p.brief), context: storedContext });
+        const now: Fields = {
+          proposalId: String(p.id), expiresAt: Number(p.expires_at), credential: credentialId, chat: String(p.chat_id), project: (p.project_id as string) ?? null, author, reviewer: storedReviewer,
+          authorModel: fresh.authorModel, reviewerModel: fresh.reviewerModel, profile, repo, repoProject: fresh.repoProject, agentId: fresh.agentId, brief: String(p.brief),
+          contextHash: sha(fresh.text ?? ""), dispatch: fresh.approved?.digest ?? null,
+        };
+        if (sha(storedContext ?? "") !== p.context_hash) { expire(String(p.id)); return fail(409, "stale", "The stored proposal does not match what was shown, so it was not started."); }
+        if (now.contextHash !== p.context_hash) { expire(String(p.id)); return fail(409, "stale", "The project context changed since you looked at this, so it was not started. Ask again to see the new proposal."); }
+        if (workDigest(now) !== p.digest) { expire(String(p.id)); return fail(409, "stale", "Where this goes, the models or the limits changed since you looked at this, so it was not started. Ask again to see the new proposal."); }
+        if (liveRoots(credentialId).length >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
         const claimed = db.prepare("update companion_work_proposals set state = 'approved', decided_at = ? where id = ? and state = 'proposed' and digest = ?").run(clock(), p.id as string, input.digest);
         if (Number(claimed.changes) !== 1) return fail(409, "already_used", "That proposal was already approved and started once.");
-        const execution = relay.startWork(user, stored.chat, { author, reviewer: stored.reviewer as RelayTool | null, objective: stored.brief, repo: stored.repo, profile });
+        const execution = relay.startWork(user, String(p.chat_id), { author, reviewer: storedReviewer as RelayTool | null, objective: String(p.brief), repo, profile, context: storedContext, approved: fresh.approved });
         db.prepare("update companion_work_proposals set execution_id = ? where id = ?").run(execution.id, p.id as string);
-        db.prepare("insert into companion_work_executions (execution_id, credential_id, origin, origin_id, created_at) values (?, ?, 'proposal', ?, ?)").run(execution.id, credentialId, p.id as string, clock());
+        link(execution.id, credentialId, execution.rootTaskId, "proposal", String(p.id));
         audit(user.email, "Companion work approved", `${p.id} started ${execution.id}`);
         return { ok: true, value: { execution, proposalId: String(p.id) } };
       });
@@ -294,8 +343,9 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     },
 
     /** Stops an execution this credential started, through the ordinary cancel (which reaches the worker). */
-    cancel(user: SessionUser, credentialId: string, id: string) {
+    cancel(user: SessionUser, credentialId: string, id: string, gates: Gates = open) {
       const out = immediate((): Outcome<{ state: string }> => {
+        if (!gates()) return fail(404, "not_found", "Not available.");
         if (!credentialOk(credentialId, user.id)) return fail(401, "unauthorised", "This credential cannot be used.");
         if (!ownsExecution(credentialId, id)) return fail(404, "not_found", "That execution was not found.");
         const stopped = executions.cancel(user, id);
@@ -306,36 +356,41 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       return { execution: { id, state: out.value.state } };
     },
 
-    /** The next steps proposed after an execution this credential started. Nothing is sent by listing them. */
+    /**
+     * The next steps proposed after one execution this credential started. The suggestion is made for exactly that
+     * execution and never replaces a waiting step from another lineage. Nothing is sent by listing them.
+     */
     hops(user: SessionUser, credentialId: string, executionId: string) {
       if (!ownsExecution(credentialId, executionId)) throw new Refusal(404, "not_found", "That execution was not found.");
       executions.sync();
-      const e = executions.detail(user.id, executionId).execution;
-      let why: string | null = null;
-      if (e.state === "delivered") { try { why = relay.hops.suggest(user, e.chatId).why; } catch (err) { if (!(err instanceof ExecutionRefused)) throw err; why = err.message; } }
+      const why = relay.hops.suggestFor(user, executionId).why;
       const rows = db.prepare("select * from ws_hops where owner = ? and source_execution = ? order by hop_no, rowid").all(user.id, executionId) as Row[];
       return {
         hops: rows.map((r) => ({ id: String(r.id), hopNo: Number(r.hop_no), to: String(r.to_tool), toLabel: relayLabel[String(r.to_tool) as RelayTool] ?? String(r.to_tool), brief: String(r.brief), digest: String(r.digest), state: String(r.state), executionId: (r.execution_id as string) ?? null })),
         why,
       };
     },
-    approveHop(user: SessionUser, credentialId: string, hopId: string, input: z.infer<typeof hopApproveSchema>) {
+    approveHop(user: SessionUser, credentialId: string, hopId: string, input: z.infer<typeof hopApproveSchema>, gates: Gates = open) {
       try { executions.sync(); } catch { /* the next call retries */ }
       const out = immediate((): Outcome<{ execution: { id: string } }> => {
+        if (!gates()) return fail(404, "not_found", "Not available.");
         if (!credentialOk(credentialId, user.id)) return fail(401, "unauthorised", "This credential cannot be used.");
         const h = db.prepare("select * from ws_hops where id = ? and owner = ?").get(hopId, user.id) as Row | undefined;
         if (!h || !ownsExecution(credentialId, String(h.source_execution))) return fail(404, "not_found", "That proposal was not found.");
-        if (runningCount(credentialId) >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
+        // The same tool rules as a proposal: ChatGPT never does work started from a device.
+        if (!relayTools.includes(String(h.to_tool) as RelayTool) || h.to_tool === "chatgpt") return fail(409, "refused", `${relayLabel[String(h.to_tool) as RelayTool] ?? String(h.to_tool)} cannot do work started from a device.`);
+        if (liveRoots(credentialId).length >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
         const execution = relay.hops.approve(user, hopId, input.digest);
-        db.prepare("insert into companion_work_executions (execution_id, credential_id, origin, origin_id, created_at) values (?, ?, 'hop', ?, ?)").run(execution.id, credentialId, hopId, clock());
+        link(execution.id, credentialId, execution.rootTaskId, "hop", hopId);
         audit(user.email, "Companion hop approved", `${hopId} started ${execution.id}`);
         return { ok: true, value: { execution } };
       });
       if (!out.ok) throw new Refusal(out.status, out.code, out.message);
       return { execution: out.value.execution };
     },
-    declineHop(user: SessionUser, credentialId: string, hopId: string) {
+    declineHop(user: SessionUser, credentialId: string, hopId: string, gates: Gates = open) {
       const out = immediate((): Outcome<true> => {
+        if (!gates()) return fail(404, "not_found", "Not available.");
         if (!credentialOk(credentialId, user.id)) return fail(401, "unauthorised", "This credential cannot be used.");
         const h = db.prepare("select source_execution from ws_hops where id = ? and owner = ?").get(hopId, user.id) as Row | undefined;
         if (!h || !ownsExecution(credentialId, String(h.source_execution))) return fail(404, "not_found", "That proposal was not found.");
@@ -348,9 +403,19 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     },
 
     /**
-     * Called after a credential is revoked: cancels what it started and is still running, revokes its waiting proposals and
-     * declines the next steps waiting on its executions. History stays. Nothing new can start for it, because every start
-     * checks the stored credential inside its own transaction.
+     * A next step approved on the web from work a device started belongs to that device's credential too, so revoking the
+     * credential stops it. Called inside the transaction that starts the step.
+     */
+    adopt(sourceExecutionId: string, childExecutionId: string, rootTaskId: string): void {
+      const c = db.prepare("select credential_id from companion_work_executions where execution_id = ?").get(sourceExecutionId) as Row | undefined;
+      if (c) link(childExecutionId, String(c.credential_id), rootTaskId, "hop", sourceExecutionId);
+    },
+
+    /**
+     * Withdraws everything a revoked credential has: cancels the chains it started that are still live (by root task, also
+     * when their chat has been deleted), revokes its waiting proposals and declines the next steps waiting on its executions.
+     * History stays. Safe to run again: it only acts on what is still live. Run in the transaction that revokes the credential,
+     * again when an operator repeats the revoke, and at start.
      */
     revoked(credentialId: string, revokedBy: string): { cancelled: number; proposals: number; hops: number } {
       const c = db.prepare("select c.user_id, c.name, u.email from companion_credentials c join users u on u.id = c.user_id where c.id = ?").get(credentialId) as Row | undefined;
@@ -359,46 +424,61 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       const owner: SessionUser = { id: String(c.user_id), email: actor, role: "operator", sessionId: `companion:${credentialId}`, expiresAt: clock() + 60_000, preview: false };
       return immediate(() => {
         let cancelled = 0;
-        const running = db.prepare("select e.id from companion_work_executions c join ws_executions e on e.id = c.execution_id where c.credential_id = ? and e.state = 'running'").all(credentialId) as Row[];
-        for (const r of running) {
-          try { executions.cancel(owner, String(r.id)); cancelled++; audit(actor, "Execution stopped", `${String(r.id)} (credential revoked by ${revokedBy})`); } catch (err) {
-            audit(actor, "Execution could not be stopped", `${String(r.id)} (credential revoked): ${err instanceof Error ? err.message : "unknown"}`);
+        for (const root of liveRoots(credentialId)) {
+          try { executions.cancelRoot(owner, root); cancelled++; audit(actor, "Execution stopped", `${root} (credential revoked by ${revokedBy})`); } catch (err) {
+            audit(actor, "Execution could not be stopped", `${root} (credential revoked): ${err instanceof Error ? err.message : "unknown"}`);
           }
         }
         const t = clock();
         const proposals = Number(db.prepare("update companion_work_proposals set state = 'revoked', decided_at = ? where credential_id = ? and state = 'proposed'").run(t, credentialId).changes);
         const hops = Number(db.prepare("update ws_hops set state = 'declined', decided_at = ? where state = 'proposed' and source_execution in (select execution_id from companion_work_executions where credential_id = ?)").run(t, credentialId).changes);
-        audit(actor, "Companion work revoked", `${credentialId}: ${cancelled} running stopped, ${proposals} proposals revoked, ${hops} next steps declined (revoked by ${revokedBy})`);
+        if (cancelled || proposals || hops) audit(actor, "Companion work revoked", `${credentialId}: ${cancelled} running stopped, ${proposals} proposals revoked, ${hops} next steps declined (revoked by ${revokedBy})`);
         return { cancelled, proposals, hops };
       });
+    },
+    /** At start: finish the withdrawal for any revoked credential that still has live work, in case an earlier one was cut short. */
+    sweep(): number {
+      let n = 0;
+      for (const r of db.prepare("select id from companion_credentials where revoked_at is not null").all() as Row[]) {
+        const out = api.revoked(String(r.id), "start-up check");
+        n += out.cancelled + out.proposals + out.hops;
+      }
+      return n;
     },
   };
 
   /**
    * The routes under /api/v1/companion/work/. The caller has already checked the work scope, the platform gates and the
-   * credential; `user` is the operator the credential acts for, re-checked by `acting()` after the body is read.
+   * credential; `user` is the operator the credential acts for, re-checked by `acting()` after the body is read, and
+   * `gates` checks the assistant and Agents modules again at that point and inside each transaction.
    */
-  async function handle(ctx: { route: string; method: string; url: URL; credentialId: string; acting: () => SessionUser | null; json: (body: unknown, status?: number) => Response; body: () => Promise<Record<string, unknown>> }): Promise<Response> {
+  async function handle(ctx: { route: string; method: string; url: URL; credentialId: string; acting: () => SessionUser | null; gates?: Gates; json: (body: unknown, status?: number) => Response; body: () => Promise<Record<string, unknown>> }): Promise<Response> {
     const { route, method, json } = ctx;
-    const need = (): SessionUser => { const u = ctx.acting(); if (!u) throw new Refusal(401, "unauthorised", "This credential cannot be used."); return u; };
+    const gates = ctx.gates ?? open;
+    const need = (): SessionUser => {
+      const u = ctx.acting();
+      if (!u) throw new Refusal(401, "unauthorised", "This credential cannot be used.");
+      if (!gates()) throw new Refusal(404, "not_found", "Not available.");
+      return u;
+    };
     const id = ctx.credentialId;
     try {
       if (method === "GET" && route === "projects") return json(api.projects(need().id));
       if (method === "GET" && route === "repos") { need(); return json(api.repos()); }
       if (method === "POST" && route === "propose") {
         const input = proposeSchema.parse(await ctx.body());
-        return json(api.propose(need(), id, input), 201);
+        return json(api.propose(need(), id, input, gates), 201);
       }
       if (method === "POST" && route === "approve") {
         const input = approveSchema.parse(await ctx.body());
-        const done = api.approve(need(), id, input);
+        const done = api.approve(need(), id, input, gates);
         return json({ execution: done.execution, proposalId: done.proposalId }, 201);
       }
       const refuse = /^proposals\/(cw-[0-9a-f]{16})\/refuse$/.exec(route);
       if (method === "POST" && refuse) { await ctx.body(); return json(api.refuse(need(), id, refuse[1]!)); }
       const execution = /^executions\/([0-9a-f-]{36})(?:\/(cancel))?$/.exec(route);
       if (execution && method === "GET" && !execution[2]) return json(api.execution(need(), id, execution[1]!));
-      if (execution && method === "POST" && execution[2] === "cancel") { await ctx.body(); return json(api.cancel(need(), id, execution[1]!)); }
+      if (execution && method === "POST" && execution[2] === "cancel") { await ctx.body(); return json(api.cancel(need(), id, execution[1]!, gates)); }
       if (method === "GET" && route === "hops") {
         const executionId = z.string().uuid().parse(ctx.url.searchParams.get("executionId"));
         return json(api.hops(need(), id, executionId));
@@ -406,8 +486,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       const hop = /^hops\/([0-9a-f-]{36})\/(approve|decline)$/.exec(route);
       if (hop && method === "POST") {
         const body = await ctx.body();
-        if (hop[2] === "approve") return json(api.approveHop(need(), id, hop[1]!, hopApproveSchema.parse(body)), 201);
-        return json(api.declineHop(need(), id, hop[1]!));
+        if (hop[2] === "approve") return json(api.approveHop(need(), id, hop[1]!, hopApproveSchema.parse(body), gates), 201);
+        return json(api.declineHop(need(), id, hop[1]!, gates));
       }
       return json({ error: "not_found" }, 404);
     } catch (error) {

@@ -315,7 +315,7 @@ gates, budgets, stop and cancel as work started on the web.
 | Route | What it does |
 |---|---|
 | `GET work/projects` | `{ projects: [{ id, name }] }` and nothing else |
-| `GET work/repos` | The approved repositories and their projects |
+| `GET work/repos` | Always `{ repos: [], reason }` for now: repository work is not offered from a device |
 | `POST work/propose` | Body `{ text, projectId?, repo?, profile? }`. Stores a proposal and starts nothing. `201 { proposal }` |
 | `POST work/approve` | Body `{ proposalId, digest }`. Starts it, once. `201 { execution }` |
 | `POST work/proposals/<id>/refuse` | Drops a waiting proposal |
@@ -331,23 +331,38 @@ to ..." or "Ask Codex to ...". With no tool named the answer is
 review" or "reviewed by Codex"; otherwise research work gets the usual
 independent reviewer, and read-only work with no repository runs as one step with
 none. `profile` is `read_only` (the default) or `research`; anything else is
-`400 profile_not_allowed`. A `repo` needs `research` (`400 repo_needs_research`) and
-must be on the approved list (`400 repo_not_approved`). ChatGPT cannot do or
+`400 profile_not_allowed`. Any `repo` is `400 repo_not_available`: the tools that read
+a repository can also run commands (Codex's read-only sandbox still allows shell
+commands), and nothing here can limit them to reading and searching, so repository
+work stays on the web. ChatGPT cannot do or
 review the work (`400 author_not_allowed`, `400 reviewer_not_allowed`); the
 reviewer must differ from the author (`400 reviewer_same`). The chat is the
 project's own Ozo chat when `projectId` is given, otherwise one chat for the
-device. No saved memory goes with the project context.
+device. The context is the project's own instructions only: no saved memory and no
+earlier replies from the chat (they may carry memory or another project's words).
 
 The proposal shows everything: author and reviewer with their provider and
-model, the access, the repository (with "its files are read by <provider>"),
-the project, the full `brief`, the full `context` text, what each provider
-receives (`sends`), `expiresAt` (15 minutes) and the `digest`. Show the brief and
-the context in full before offering Approve.
+model (and, where there is none, the plain statement that the tool uses its own
+default model), the access, the project, the full `brief`, the full `context` text, what each provider
+receives (`sends`; the reviewer also receives the brief, the context and the
+author's output), the per-step time limit and the whole-chain maximum
+(`limits`: up to 4 steps for a reviewed chain), `expiresAt` (15 minutes) and the
+`digest`. Show the brief, the context and the limits in full before offering
+Approve.
 
-**Approve.** The `digest` covers the credential, chat, project, author and
-reviewer, both models, the access, the repository, the brief, a hash of the
-context, the timeout and the number of revisions. Everything is checked inside
-one transaction with the claim and the start. Errors:
+**Approve.** The `digest` covers the proposal's own id and expiry, the credential,
+chat, project, the receiving agent, author and reviewer, both models (and whether
+each is the tool's default), the access, the brief, a hash of the context, the
+digest of every text the chain's steps receive, the per-step timeout, the
+whole-chain maximum, the attempts and the number of revisions. The context text
+that was shown is stored and is what is sent. Everything is checked inside one
+transaction with the claim and the start, and the start only writes rows in the
+same database, so a crash leaves either nothing or the whole start. For a reviewed
+chain the approval also travels with the task (the plan-approval mechanism): the
+worker's claim recomputes it for every step, so a web note, an edit or a changed
+prompt after approval means the step is not sent, and web notes on this work are
+refused. A device is also refused when the assistant or Agents module is switched
+off, checked again after the body is read and inside the transaction. Errors:
 
 | Status | Code | Meaning |
 |---|---|---|
@@ -367,11 +382,18 @@ instructions. Every start, approval, cancel and next step is audited as
 **Revoking** a credential cancels the executions it started that are still
 running (through the same cancel as the web), revokes its waiting proposals,
 declines the next steps waiting on its executions, and records all of it in the
-audit log. History is kept.
+audit log, in the same transaction as the revocation. History is kept. Work is
+found by its root task, so deleting the chat does not hide it (and deleting a
+chat on the web now stops what it is still running). Repeating the revoke of a
+revoked credential runs the withdrawal again (`{ ok: true, repeated: true }`), the
+start-up check does the same, and no step of a revoked credential's chain is
+handed to a worker. A next step approved on the web from this work is recorded
+under the same credential, and a device may not approve a next step that goes to
+ChatGPT. A suggestion is made for exactly the execution asked about and never
+replaces another device's waiting step.
 
 **Refused in version 1:** development access (edits, git, shell), creative
-work, a repository outside the approved list, a repository with read-only
-access, ChatGPT as author or reviewer, and any work without a named tool.
+work, any repository, ChatGPT as author or reviewer, and any work without a named tool.
 
 ## Connecting, expiry, rotation and revocation
 

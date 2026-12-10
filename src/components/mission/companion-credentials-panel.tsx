@@ -14,7 +14,7 @@ import { usePlatformSession } from "@/lib/mission/platform/client";
 type Credential = {
   id: string; name: string; lifetimeDays: number; createdAt: number; createdBy: string; expiresAt: number;
   rotatedAt: number | null; lastUsedAt: number | null; revokedAt: number | null; state: "active" | "expired" | "revoked";
-  createdByYou: boolean;
+  createdByYou: boolean; canWork?: boolean;
 };
 
 const field = "block w-full min-w-0 rounded-md border border-border bg-bg px-2 py-2 text-sm";
@@ -40,6 +40,7 @@ export function CompanionCredentialsPanel() {
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [name, setName] = useState("Desktop companion");
   const [days, setDays] = useState(90);
+  const [work, setWork] = useState(false);
   const [issued, setIssued] = useState<{ name: string; token: string; expiresAt: number; rotated: boolean } | null>(null);
   const [error, setError] = useState("");
   const alive = useRef(true);
@@ -62,7 +63,7 @@ export function CompanionCredentialsPanel() {
   const create = async () => {
     setIssued(null);
     try {
-      const result = await credentialsApi<{ credential: Credential; token: string }>("", "POST", { name, expiresInDays: days });
+      const result = await credentialsApi<{ credential: Credential; token: string }>("", "POST", { name, expiresInDays: days, work });
       setIssued({ name: result.credential.name, token: result.token, expiresAt: result.credential.expiresAt, rotated: false });
       await load();
     } catch (e) {
@@ -100,7 +101,7 @@ export function CompanionCredentialsPanel() {
         {credentials.map((c) => (
           <li key={c.id} className="rounded-md border border-border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{c.name} <span className="text-xs text-muted">{c.id}</span></span>
+              <span className="font-medium">{c.name} <span className="text-xs text-muted">{c.id}</span>{c.canWork ? <span className="ml-2 text-xs text-warn">Can start agent work</span> : null}</span>
               <span className={`text-sm ${stateTone[c.state]}`}>{stateLabel[c.state]}</span>
             </div>
             <p className="mt-1 text-sm text-muted">
@@ -131,6 +132,15 @@ export function CompanionCredentialsPanel() {
           </select>
         </div>
         <Button type="button" onClick={() => void create()}>Create credential</Button>
+      </div>
+      <div className="mt-2">
+        <label className="flex items-start gap-2 text-sm" htmlFor="companion-credential-work">
+          <input id="companion-credential-work" type="checkbox" checked={work} onChange={(e) => setWork(e.target.checked)} />
+          <span>Allow this device to start agent work</span>
+        </label>
+        <p className="mt-1 text-xs text-muted">
+          Off by default and fixed once the credential is made. With it, the device can propose read-only or research work for Claude, Codex, Gemini or Grok, and start it after you approve the exact brief and context. What you approve is sent to those providers. Without it, the credential cannot start anything. To add it later, create a new credential.
+        </p>
       </div>
       {issued && (
         <div className="mt-2 text-sm">

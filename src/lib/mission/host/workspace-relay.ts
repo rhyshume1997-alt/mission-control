@@ -27,7 +27,7 @@ const NL = String.fromCharCode(10);
 type Row = Record<string, unknown>;
 export type Hop = { id: string; chatId: string; sourceExecution: string; hopNo: number; to: RelayTool; toLabel: string; brief: string; digest: string; state: "proposed" | "approved" | "declined" | "superseded"; executionId: string | null; limit: number };
 
-export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null, clock: () => number = Date.now, projects: Projects | null = null) {
+export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null, clock: () => number = Date.now, projects: Projects | null = null, onHopStarted: (sourceExecution: string, child: ExecutionRow) => void = () => {}) {
   const guard = (user: SessionUser) => {
     // The routes already hide the workspace from everyone but the owner; this keeps the rule in the module as well.
     if (user.role !== "operator" || user.preview) throw new ExecutionRefused("Only the owner can send work to the agents.");
@@ -65,7 +65,8 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
   const handoffFor = (owner: string, chatId: string, tool: RelayTool, kind: string, withContext: boolean, exclude?: string, access: { profile: Profile; repo: string | null } = { profile: "read_only", repo: null }, memories = true) => {
     if (!projects) return null;
     const recent: RecentItem[] = [];
-    if (withContext) {
+    // A device gets only the project's own instructions: earlier replies in the chat may carry saved memory or another project's words.
+    if (withContext && memories) {
       for (const e of executions.list(owner, chatId)) {
         if (recent.length >= 3) break;
         if (e.state !== "delivered" || !isTool(e.author) || e.id === exclude) continue;
@@ -87,7 +88,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const sessionNote = asked ? resumeNote(relayLabel[tool], asked.at, null, false) : newSessionNote(relayLabel[tool], prior, summarised, refusal);
     return { projectId, text: ctx?.text ?? null, contextNote, sessionNote, prior, resume: asked, session: stable ? { key: projectId!, resumeId: asked?.sessionId ?? null } : null };
   };
-  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string; memories?: boolean; /** An explicit reviewer (or none), decided by the caller. Read-only work with a named reviewer is still reviewed. */ reviewer?: RelayTool | null } = {}) => {
+  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string; memories?: boolean; /** The context text the owner saw and approved: sent as it is, never rebuilt. */ contextText?: string | null; /** What an approved part binds (see Executions.approvalFor); sent with the job so every step is checked against it at the worker claim. */ approved?: { agentId: string; project: string; digest: string }; /** An explicit reviewer (or none), decided by the caller. Read-only work with a named reviewer is still reviewed. */ reviewer?: RelayTool | null } = {}) => {
     if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
     // ChatGPT through OpenCode is read-only for now: no repository, no edits.
     if (a.author === "chatgpt" && (a.profile === "develop" || a.repo)) throw new ExecutionRefused("ChatGPT is read-only for now: it can read and answer, but it cannot work in a repository or edit files.");
@@ -98,8 +99,11 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     // Nothing is swapped for a tool that is not there: a named reviewer that is missing refuses the whole job.
     if (reviewer && opts.reviewer !== undefined) mustBeInstalled(reviewer);
     const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude, { profile: a.profile, repo: a.repo }, opts.memories !== false);
-    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: hand?.text ?? null, ...(hand?.session ? { session: hand.session } : {}) });
-    if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: hand.text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: hand.session?.key ?? null });
+    const text = opts.contextText !== undefined ? opts.contextText : hand?.text ?? null;
+    // An approved part never continues a session or moves to another folder: it runs exactly as approved.
+    const session = opts.approved ? undefined : hand?.session;
+    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: text, ...(opts.approved ? { approved: opts.approved, contextApproved: true } : {}), ...(session ? { session } : {}) });
+    if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: session?.key ?? null });
     writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
     return execution;
   };
@@ -153,7 +157,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (!r) throw new ExecutionRefused("That proposal was not found.");
     return hopFrom(r);
   };
-  const proposeHop = (user: SessionUser, chatId: string, sourceId: string, to?: RelayTool): Hop => {
+  const proposeHop = (user: SessionUser, chatId: string, sourceId: string, to?: RelayTool, lineageOnly = false): Hop => {
     const { e, reply } = source(user.id, sourceId);
     if (e.chatId !== chatId) throw new ExecutionRefused("That reply belongs to another conversation.");
     const at = hopsDone(e.id);
@@ -167,7 +171,8 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const id = randomUUID();
     const t = clock();
     immediate(() => {
-      db.prepare("update ws_hops set state = 'superseded', decided_at = ? where owner = ? and chat_id = ? and state = 'proposed'").run(t, user.id, chatId);
+      // A device's suggestion replaces only a waiting one from its own lineage, never another's in the same chat.
+      db.prepare("update ws_hops set state = 'superseded', decided_at = ? where owner = ? and chat_id = ? and state = 'proposed' and (? = 0 or origin = ?)").run(t, user.id, chatId, lineageOnly ? 1 : 0, at.origin);
       db.prepare("insert into ws_hops (id, owner, chat_id, source_execution, origin, hop_no, to_tool, brief, digest, state, execution_id, created_at, decided_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', null, ?, null)")
         .run(id, user.id, chatId, e.id, at.origin, hopNo, next, brief, hopDigest(e.id, next, brief, hopNo), t);
     });
@@ -187,6 +192,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       if (at.done >= hopLimit || hop.hopNo !== at.done + 1) throw new ExecutionRefused(`At most ${hopLimit} steps can follow one message of yours. Write a new message to go further.`);
       const execution = start(user, hop.chatId, { author: hop.to, objective: hop.brief, repo: null, profile: "read_only" }, "hop", { context: false });
       db.prepare("update ws_hops set execution_id = ? where id = ?").run(execution.id, id);
+      onHopStarted(hop.sourceExecution, execution);
       return execution;
     });
   };
@@ -203,6 +209,15 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       try { return { hop: proposeHop(user, chatId, latest.id), why: null }; } catch (err) { if (err instanceof ExecutionRefused) return { hop: waiting, why: err.message }; throw err; }
     },
     pending(user: SessionUser, chatId: string): Hop | null { guard(user); return pendingHop(user.id, chatId); },
+    /** The suggestion for exactly one execution (a device's own), leaving any other lineage's waiting step alone. */
+    suggestFor(user: SessionUser, executionId: string): { why: string | null } {
+      guard(user);
+      const e = executions.detail(user.id, executionId).execution;
+      if (e.state !== "delivered" || !isTool(e.author) || e.reviewer !== "none") return { why: null };
+      if (db.prepare("select 1 from ws_hops where source_execution = ?").get(e.id)) return { why: null };
+      if (hopsDone(e.id).done >= hopLimit) return { why: `That was the ${hopLimit}rd step from your message. Write a new message to go further.` };
+      try { proposeHop(user, e.chatId, e.id, undefined, true); return { why: null }; } catch (err) { if (err instanceof ExecutionRefused) return { why: err.message }; throw err; }
+    },
     /** The owner picks a different tool: a new proposal with its own brief and digest. It must be approved as shown. */
     change(user: SessionUser, id: string, to: RelayTool): Hop {
       guard(user);
@@ -245,18 +260,24 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
      * Companion work: everything a proposal binds, worked out now and changing nothing. Refuses (naming the tool) when the
      * author or the reviewer is not available, and never picks another tool in its place. No saved memory goes with it.
      */
-    prepareWork(user: SessionUser, chatId: string, a: { author: RelayTool; reviewer: RelayTool | null; profile: Profile; repo: string | null }) {
+    prepareWork(user: SessionUser, chatId: string, a: { author: RelayTool; reviewer: RelayTool | null; profile: Profile; repo: string | null; objective: string; /** The context text already shown to the owner; the approval is computed over this, not over a rebuild. */ context?: string | null }) {
       guard(user);
       mustBeInstalled(a.author);
       if (a.reviewer) mustBeInstalled(a.reviewer);
       const hand = handoffFor(user.id, chatId, a.author, "sent", true, undefined, { profile: a.profile, repo: a.repo }, false);
-      const route = routeFor(executions.targets(), a.author, a.reviewer ?? a.author);
-      return { text: hand?.text ?? null, contextNote: hand?.contextNote ?? "This chat has no project, so no project context went with it.", projectId: hand?.projectId ?? null, authorModel: route.authorModel, reviewerModel: a.reviewer ? route.reviewerModel : null };
+      const targets = executions.targets();
+      const route = routeFor(targets, a.author, a.reviewer ?? a.author);
+      const rebuilt = hand?.text ?? null;
+      const sent = a.context !== undefined ? a.context : rebuilt;
+      // With a reviewer the chain is checked against this at every worker claim; without one there is a single step and no later step to change.
+      const approved = a.reviewer ? executions.approvalFor({ objective: a.objective, context: sent, repo: a.repo, profile: a.profile, author: a.author, reviewer: a.reviewer }) : null;
+      if (a.reviewer && !approved) throw new ExecutionRefused("What the tools would receive cannot be shown now, so it cannot be approved.");
+      return { text: rebuilt, contextNote: hand?.contextNote ?? "This chat has no project, so no project context went with it.", projectId: hand?.projectId ?? null, authorModel: route.authorModel, reviewerModel: a.reviewer ? route.reviewerModel : null, agentId: targets.agentId, repoProject: a.repo ? targets.repos.find((r) => r.id === a.repo)?.project ?? null : null, approved };
     },
     /** Companion work, after the exact approval: the stored brief to the stored author, with the stored reviewer, no saved memory. */
-    startWork(user: SessionUser, chatId: string, a: { author: RelayTool; reviewer: RelayTool | null; objective: string; repo: string | null; profile: Profile }) {
+    startWork(user: SessionUser, chatId: string, a: { author: RelayTool; reviewer: RelayTool | null; objective: string; repo: string | null; profile: Profile; context: string | null; approved: { agentId: string; project: string; digest: string } | null }) {
       guard(user);
-      return start(user, chatId, { author: a.author, objective: a.objective, repo: a.repo, profile: a.profile }, "sent", { memories: false, reviewer: a.reviewer });
+      return start(user, chatId, { author: a.author, objective: a.objective, repo: a.repo, profile: a.profile }, "sent", { memories: false, reviewer: a.reviewer, contextText: a.context, ...(a.approved ? { approved: a.approved } : {}) });
     },
     /**
      * The owner's own words. A named tool ("hand this to Codex: ...") starts a job at once with exactly those words.

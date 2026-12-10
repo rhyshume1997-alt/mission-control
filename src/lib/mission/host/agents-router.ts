@@ -985,6 +985,17 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     }
   }
 
+  /**
+   * Work a companion device started stops with its credential: a step of a chain whose credential has been revoked is never
+   * handed to a worker (at claim, and so for a review or revision step created after the revocation as well).
+   */
+  function revokedChain(t: TaskRow): boolean {
+    const root = reviews.forTask(t.id)?.rootTaskId ?? t.id;
+    try {
+      return db.prepare("select 1 from companion_work_executions c join companion_credentials k on k.id = c.credential_id where c.root_task_id = ? and k.revoked_at is not null").get(root) !== undefined;
+    } catch { return false; }
+  }
+
   function jobFor(t: TaskRow): QueueJob {
     const executor = executorOf(t.route.providerId)!;
     const agent = store.agents().find((a) => a.id === t.agentId)!;
@@ -1002,6 +1013,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       prompt = said.content;
     } else ({ prompt, messages } = workerPrompt(template, t));
     const params = conversation === null ? workerParams.parse(t.params) : {};
+    if (conversation === null && revokedChain(t)) throw new Error("the device that started this work has been revoked");
     if (conversation === null && "approval" in params && params.approval) checkApproval(t, params.approval);
     return {
       taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
@@ -1124,11 +1136,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * build it: the author's prompt in full, and the reviewer's and the reviser's with marked slots for what a run adds. For
      * the owner to read before approving a plan. Creates nothing.
      */
-    previewBriefs(input: { agentId: string; objective: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
+    previewBriefs(input: { agentId: string; objective: string; title?: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
       const agent = store.agents().find((a) => a.id === input.agentId);
       const template = agent ? templateById.get(agent.templateId) : undefined;
       if (!template) return null;
-      const title = untrustedText(input.objective.replace(/\s+/g, " ").slice(0, 100)).slice(0, agentLimits.titleChars);
+      const title = untrustedText((input.title ?? input.objective).replace(/\s+/g, " ").slice(0, 100)).slice(0, agentLimits.titleChars);
       return briefsFrom(template, { title, brief: untrustedText(input.objective, agentLimits.inputChars), project: input.project, repo: input.repo, profile: input.profile });
     },
     /** One delegated chain as recorded: the review state and every step with its task, run and output. Read-only. */

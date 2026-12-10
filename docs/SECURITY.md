@@ -158,19 +158,30 @@ in `docs/COMPANION-API.md`. The rules:
   execution or slip past the check. A changed context, model or default
   reviewer makes the proposal stale (nothing starts). A tool that is no longer
   available refuses the approval, naming it; no other tool is used in its place.
-- Read-only and research access only. Development, creative work, a repository
-  outside the approved list, a repository with read-only access, and ChatGPT as
-  author or reviewer are refused. A repository is named in the approval with a
-  note that its files are read by the provider.
-- No saved memory goes with a device's project context. At most one running
-  execution per credential, plus the credential's request budget.
+- Read-only and research access only. Development, creative work, any
+  repository, and ChatGPT as author or reviewer are refused. Repository work is
+  off because no executor can yet be held to reading and searching only (Codex's
+  read-only sandbox still allows shell commands); `GET work/repos` returns an
+  empty list with the reason.
+- The context is the project's own instructions only: no saved memory and no
+  earlier replies from the chat. For a reviewed chain the approval travels with
+  the task (the plan-approval mechanism) and the worker recomputes it at every
+  step claim, so a web note or any change after approval means the step is not
+  sent, and notes on this work are refused. A reviewer's and reviser's prompts
+  escape literal data-block tags in the quoted text. At most one running
+  execution per credential, counted from the agents host's own chains by root
+  task (deleting a chat does not hide one, and now stops it), plus the
+  credential's request budget.
 - A device sees and cancels only the executions it started, and approves or
   declines only the next steps that follow them. A tool's reply is returned as
   data, never as an instruction; next steps keep the existing untrusted-output
   framing and still need their own approval.
 - Revoking a credential cancels what it started that is still running, revokes
-  its waiting proposals and declines its waiting next steps, all audited with
-  history kept. Every start and decision is recorded as
+  its waiting proposals and declines its waiting next steps, in the same
+  transaction as the revocation, all audited with history kept. Repeating the
+  revoke and the start-up check finish a withdrawal that was cut short, and the
+  worker claim refuses any step of a revoked credential's chain. A next step
+  approved on the web from this work is recorded under the same credential. Every start and decision is recorded as
   `<operator> (companion <credential id>)`.
 
 ## Delegated work: cancelling and stopping

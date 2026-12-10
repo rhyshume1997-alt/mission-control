@@ -146,7 +146,9 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
   const projectsMod = createProjects(db, store, clock);
   const manual = createManual(db, store, clock);
-  const relay = executions ? createRelay(db, executions, plans, clock, projectsMod) : null;
+  // A next step approved on the web from work a device started belongs to that device's credential too, so revoking it stops that step.
+  let companionWorkRef: ReturnType<typeof createCompanionWork> | null = null;
+  const relay = executions ? createRelay(db, executions, plans, clock, projectsMod, (source, child) => companionWorkRef?.adopt(source, child.id, child.rootTaskId)) : null;
   // Creative hand-offs (work in the owner's video project): detected by keyword rules, started only after the owner's approval tap.
   const creative = executions ? createCreative(db, executions, clock, {
     projectName: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } },
@@ -155,6 +157,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   }) : null;
   // The companion work scope: a thin, allow-listed bridge to the same executions and relay, for a named desktop device.
   const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod }) : null;
+  companionWorkRef = companionWork;
   const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
@@ -462,6 +465,8 @@ ${esc(body)}
           if (rid && !action && method === "DELETE") {
             z.strictObject({ confirm: z.literal(true) }).parse(await body());
             for (const m of store.messages(owner, rid)) live.get(m.id)?.abort.abort();
+            // Deleting a chat deletes its execution records, so what it still has running is stopped first rather than left unseen.
+            if (executions) for (const e of executions.list(owner, rid)) if (e.state === "running") { try { executions.cancel(user, e.id); } catch { /* it ended on its own */ } }
             store.deleteChat(owner, rid);
             writeAudit(db, user.email, "Chat deleted", rid);
             return ctx.json({ ok: true });
