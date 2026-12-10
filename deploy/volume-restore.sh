@@ -6,10 +6,17 @@
 #   MC_RESTORE_OWNER=<uid>:<gid>   who owns the restored files (default 1000:1000, Mission Control's and Kuma's user;
 #                                  n8n uses its own id, see deploy/homelab/n8n/README.md)
 #
+# An encrypted backup (.tgz.enc, made by volume-backup.sh with a passphrase) needs the same passphrase in
+# MC_BACKUP_PASSPHRASE_FILE (a mode-600 file) or MC_BACKUP_PASSPHRASE; it is never taken from the command line or printed. A wrong
+# passphrase or a damaged file is found by a read-back check BEFORE any volume is created, so nothing is written. The decrypted
+# archive is piped into the new volume and never stored on disk.
+#
 # Afterwards the service is pointed at the new volume with MC_DATA_VOLUME=<new-volume-name> (printed below), then the OLD release's
 # install-host.sh is run. Remove the old volume only later, by hand, once you are certain you will not need it.
 set -euo pipefail
 die() { echo "volume-restore.sh: $*" >&2; exit 1; }
+# shellcheck source=backup-crypt.sh
+source "$(dirname "${BASH_SOURCE[0]}")/backup-crypt.sh"
 [[ $# -eq 2 ]] || die "usage: volume-restore.sh <backup.tgz> <new-volume-name>"
 BACKUP=$1
 NEW=$2
@@ -18,14 +25,22 @@ CURRENT=${MC_DATA_VOLUME:-mission-control_mission-data}
 OWNER=${MC_RESTORE_OWNER:-1000:1000}
 [[ $OWNER =~ ^[0-9]{1,5}:[0-9]{1,5}$ ]] || die "MC_RESTORE_OWNER must be <uid>:<gid> in numbers, for example 1000:1000 (got: $OWNER)"
 [[ $NEW =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]] || die "invalid volume name: $NEW"
-[[ -f $BACKUP && $BACKUP == *.tgz ]] || die "$BACKUP is not a .tgz backup file"
+[[ -f $BACKUP && ( $BACKUP == *.tgz || $BACKUP == *.tgz.enc ) ]] || die "$BACKUP is not a .tgz or .tgz.enc backup file"
+ENC=no; [[ $BACKUP == *.tgz.enc ]] && ENC=yes
 [[ -f $BACKUP.sha256 ]] || die "$BACKUP.sha256 is missing: restore only backups made by volume-backup.sh, with their checksum file beside them"
 
 BACKUP=$(cd "$(dirname "$BACKUP")" && pwd -P)/$(basename "$BACKUP")
 (cd "$(dirname "$BACKUP")" && sha256sum --check --status "$(basename "$BACKUP").sha256") || die "checksum mismatch: the backup is damaged or altered. Nothing was changed."
-gzip -t "$BACKUP" || die "the backup is not a valid gzip archive. Nothing was changed."
-[[ $(tar tzf "$BACKUP" | grep -vc '/$' || true) -ge 1 ]] || die "the backup contains no files. Nothing was changed."
-tar tzf "$BACKUP" | grep -Eq '(^|/)\.\.(/|$)|^/' && die "the backup contains unsafe paths. Nothing was changed." || true
+if [[ $ENC == yes ]]; then
+  bc_prepare || die "the passphrase could not be used (see above). Nothing was changed."
+  bc_decrypt -in "$BACKUP" 2>/dev/null | gzip -t 2>/dev/null || die "could not decrypt the backup: the passphrase is wrong or the file is damaged. Nothing was changed."
+  listing=$(bc_decrypt -in "$BACKUP" 2>/dev/null | tar tz) || die "the decrypted backup is not a readable archive. Nothing was changed."
+else
+  gzip -t "$BACKUP" || die "the backup is not a valid gzip archive. Nothing was changed."
+  listing=$(tar tzf "$BACKUP") || die "the backup is not a readable archive. Nothing was changed."
+fi
+[[ $(grep -vc '/$' <<<"$listing" || true) -ge 1 ]] || die "the backup contains no files. Nothing was changed."
+grep -Eq '(^|/)\.\.(/|$)|^/' <<<"$listing" && die "the backup contains unsafe paths. Nothing was changed." || true
 
 [[ $NEW != "$CURRENT" ]] || die "the new volume must differ from the current one ($CURRENT); the upgraded data is never overwritten"
 if docker volume inspect "$NEW" >/dev/null 2>&1; then die "volume $NEW already exists. Choose a name that is not in use; nothing is overwritten."; fi
@@ -35,7 +50,12 @@ if docker volume inspect "$CURRENT" >/dev/null 2>&1; then
 fi
 
 docker volume create "$NEW" >/dev/null
-if ! docker run --rm -v "$NEW":/data -v "$(dirname "$BACKUP")":/backup:ro "$IMAGE" sh -c "tar xzf '/backup/$(basename "$BACKUP")' -C /data && chown -R $OWNER /data"; then
+if [[ $ENC == yes ]]; then
+  bc_decrypt -in "$BACKUP" | docker run -i --rm -v "$NEW":/data "$IMAGE" sh -c "tar xzf - -C /data && chown -R $OWNER /data" && ok=0 || ok=$?
+else
+  docker run --rm -v "$NEW":/data -v "$(dirname "$BACKUP")":/backup:ro "$IMAGE" sh -c "tar xzf '/backup/$(basename "$BACKUP")' -C /data && chown -R $OWNER /data" && ok=0 || ok=$?
+fi
+if [[ $ok -ne 0 ]]; then
   echo "volume-restore.sh: extraction failed. The new volume $NEW is incomplete; remove it with: docker volume rm $NEW (the original volume was not touched)" >&2
   exit 1
 fi
