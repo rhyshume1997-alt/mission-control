@@ -1,0 +1,4 @@
+# Build output: the program, the test runner and the copied art. Never committed.
+bin/
+*.exe
+*.pdb
