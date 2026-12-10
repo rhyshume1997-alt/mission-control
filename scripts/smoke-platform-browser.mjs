@@ -127,6 +127,9 @@ try {
   await page.getByRole("button", { name: "Actual", exact: true }).click();
   await page.getByText("No matching notifications.").waitFor();
   await page.setViewportSize({ width: 1920, height: 1080 });
+  // The sidebar folds the Machines pages under "More pages"; open it before following the link.
+  const morePages = page.locator('button[title="Every other page"]');
+  if ((await morePages.getAttribute("aria-expanded")) !== "true") await morePages.click();
   await page.getByRole("link", { name: "Network", exact: true }).click();
   await page.getByText(/^Broadband · /).waitFor();
   await page.getByRole("button", { name: "Actual", exact: true }).click();
