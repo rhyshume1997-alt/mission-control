@@ -35,7 +35,7 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
       if (text.length > ozoInputLimit) return modelRoute(null, text, last !== null);
       const r = await deps.local.run(routeMessages(text, routeContext(last)), { format: routeSchema });
       if (!r.ok) return paused(r.why);
-      return modelRoute(parseDecision(r.text), text, last !== null);
+      return modelRoute(parseDecision(r.text), text, last !== null, last?.project ?? null);
     },
     /** Two short lines about a tool's reply: the model when allowed, otherwise the first two sentences. */
     async summary(user: SessionUser, executionId: string): Promise<{ text: string; by: "model" | "template"; note: string | null }> {

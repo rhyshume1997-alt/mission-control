@@ -68,7 +68,7 @@ test("a confident forward becomes a proposal, never an action", () => {
 });
 
 test("a task is extracted with its priority and goes as a proposal", () => {
-  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task", false);
+  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task for Tolra", false);
   assert.equal(r.kind, "propose");
   assert.deepEqual(r.kind === "propose" && r.action, { type: "send", to: "claude_code", text: "(High priority) Fix the onboarding crash" });
   assert.equal(r.kind === "propose" && r.project, "Tolra");
@@ -85,7 +85,7 @@ test("needs a stronger model: a proposal to hand the owner's own words to Claude
   const bad = modelRoute(null, "please untangle this long thing", true);
   assert.equal(bad.kind, "stronger");
   assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please untangle this long thing" });
-  const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task", true);
+  const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
   assert.equal(noTask.kind, "stronger");
 });
 

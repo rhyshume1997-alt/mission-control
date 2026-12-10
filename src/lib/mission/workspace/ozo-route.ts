@@ -13,6 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
+import { applyPolicy, executorsAsked } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -133,6 +134,9 @@ export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
   const k = keywordTarget(text);
   if (!k) return null;
   const provider = keywordProvider[k];
+  // The policy layer applies here too: a keyword never overrides a different executor the owner also asked for.
+  const asked = executorsAsked(text);
+  if (asked.length > 0 && !(asked.length === 1 && asked[0] === provider)) return { kind: "ask", question: "That reads as asking for more than one tool. Which one should take it: Claude Code, Codex, Gemini or Grok?", by: "rules" };
   if (refersToLastReply(text)) {
     if (!hasLastReply) return { kind: "ask", question: NO_REPLY, by: "rules" };
     if (provider === "chatgpt") return { kind: "ask", question: "ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.", by: "rules" };
@@ -147,12 +151,16 @@ export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
 }
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
-export function modelRoute(d: Decision | null, text: string, hasLastReply: boolean): Route {
+export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null): Route {
   const stronger = (why: string): Route => {
     const action: Action = { type: "send", to: "claude_code", text: text.trim() };
     return { kind: "stronger", why, summary: `${why} Hand it to Claude Code instead? ${describe(action)}`, action };
   };
-  if (!d) return stronger("My small local model could not make sense of that.");
+  if (!proposed) return stronger("My small local model could not make sense of that.");
+  // The model proposes; the policy layer decides (ozo-policy.ts). Everything below reads the checked decision only.
+  const policy = applyPolicy(proposed, text, { hasLastReply, lastProject });
+  const d = policy.decision;
+  if (policy.forcedAsk) return { kind: "ask", by: "rules", question: d.question };
   if (d.action === "ask") return { kind: "ask", by: "model", question: d.question || "Which tool should I use, and for which project?" };
   const project = d.project === "none" ? null : d.project;
   if (d.provider === "none" || d.provider === "qwen") return { kind: "ask", by: "model", question: d.question || "Which tool should I use for this: Claude Code, Codex, Gemini or Grok?" };
