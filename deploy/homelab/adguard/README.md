@@ -10,7 +10,7 @@ finds that out, step by step, with the output to expect; every line in it is **N
 
 Files: `install.sh` (the only script that changes things), `compose.yml` and `compose.dns.yml`, `dns-seed.yaml`,
 `validate.sh` (the one pre-start validator) and `config-check.py` (its strict config reader), `tailnet-grants.example.hujson`
-(access rules for you to apply), `boot.sh` and `homelab-adguard.service` (start at boot), `image/Dockerfile` and `compose.nocap.yml` (a fallback),
+(access rules for you to apply), `boot.sh` and `homelab-adguard.service` (start at boot), `image/Dockerfile` and `compose.nocap.yml` (the rebuilt copy of the image that is run),
 [INTEGRATION-CHECKLIST.md](INTEGRATION-CHECKLIST.md), [HOUSEHOLD-ROLLOUT.md](HOUSEHOLD-ROLLOUT.md) (a later, separate
 decision) and [EXIT-NODE.md](EXIT-NODE.md).
 
@@ -37,11 +37,22 @@ Why the host's DNS port is bound to one address and not `0.0.0.0`: `systemd-reso
 home network. An explicit address does neither. After every start `install.sh` lists every listener on port 53 (IPv4 and
 IPv6, TCP and UDP): anything but AdGuard's own address and systemd-resolved's stubs, and it takes AdGuard down.
 
-Why port 5353 inside: AdGuard's binary carries a file capability (`cap_net_bind_service`) so it can bind port 53 as a
-normal user. With every capability dropped that file capability can stop the program from starting at all. Listening on
-5353 means it needs nothing; Docker publishes host port 53 onto it. Whether this alone is enough is only known when it
-runs for real (INTEGRATION-CHECKLIST.md, "If it will not start", has a fallback: a derived image, `image/Dockerfile`,
-built from the same pinned digest, whose binary has no file capability).
+Why port 5353 inside: AdGuard binds port 53 as a normal user only because its binary carries a file capability
+(`cap_net_bind_service`). Listening on 5353 means it needs no capability to bind; Docker publishes host port 53 onto it.
+
+Why a rebuilt copy of the image: tried for real, that same file capability stops the stock program starting at all once every
+capability is dropped (`operation not permitted`). `install.sh` therefore builds `homelab-adguard:v1.0.1-nocap` from
+`image/Dockerfile`: the same pinned digest (recorded in the image's label), with the one binary rewritten as a plain file so it
+has no file capability. Nothing is downloaded or installed to do that, and `install.sh` proves the copy starts as AdGuard's
+user with every capability dropped before it uses it. (A `COPY` does not remove the capability; the build uses `cat`.)
+
+Why a one-off setup container: AdGuard also refuses its very first launch unless it is root ("you must run it as
+administrator"), and `no-new-privileges` stops a file capability helping. So the first-run wizard cannot run in the
+hardened container. The first time (and only when `conf/AdGuardHome.yaml` does not exist) `install.sh` runs a **one-off
+setup container** just for the wizard: root, every capability dropped except `DAC_OVERRIDE` (to write into the data volume),
+port 3000 published on **127.0.0.1 only**, no DNS port published at all, its own network, bounded memory and processes. It is
+removed the moment the wizard is done, and the hardened container (user 10060, no capabilities) is started from the settings
+the wizard saved.
 
 Why one volume: the image expects two (`conf` and `work`). `compose.yml` points AdGuard at folders in one volume, so one
 backup and one restore cover everything.
@@ -86,13 +97,29 @@ socket (never mounted).
 The full session with the expected output of every step is [INTEGRATION-CHECKLIST.md](INTEGRATION-CHECKLIST.md). In short:
 
 1. Connect with a tunnel: `ssh -L 3000:127.0.0.1:3000 <lenovo>`.
-2. `sudo deploy/homelab/adguard/install.sh`. It starts AdGuard with the admin page and DNS on **loopback only** and
-   verifies it. Nothing is published to the tailnet, and nothing uses it as DNS.
-3. On the desktop, open `http://localhost:3000` through the tunnel and use the **first-run wizard** to make your admin
-   account. **Set the ports explicitly: web interface port 3000 and DNS server port 5353** (the wizard's own default for
-   the web page is 80, which Docker does not publish, and a page that cannot be reached after the wizard has no way
-   back). Listen on all interfaces *inside* the container (the wizard's default): only the ports Docker publishes are
-   reachable, and those are loopback. Afterwards check the login page still loads through the tunnel.
+2. `sudo deploy/homelab/adguard/install.sh`. In plain English, on a first run it does this, in order:
+   1. builds the rebuilt copy of the image and checks it starts with no capabilities (nothing is downloaded);
+   2. creates AdGuard's own network, volume and (not yet started) container, and hands the volume to user 10060;
+   3. because there is no `conf/AdGuardHome.yaml` yet, starts the **one-off setup container** (above) with the wizard on
+      `127.0.0.1:3000` only, and **waits** (up to 30 minutes) while you do step 3 below;
+   4. when the admin account exists and the ports are right, stops and removes the setup container, hands the saved
+      settings to user 10060, and starts the hardened container with the admin page and DNS on **loopback only**;
+   5. verifies it (ports, user, capabilities, mounts, image). Nothing is published to the tailnet, and nothing uses it as DNS.
+
+   Run it again later and it **skips the wizard** (the settings file exists), checks, and starts as before.
+3. While step 2.3 waits, on the desktop open `http://localhost:3000` through the tunnel and use the **first-run wizard** to
+   make your admin account. **Set the ports explicitly: web interface port 3000 and DNS server port 5353** (the wizard's own
+   default for the web page is 80, which Docker does not publish, and a page that cannot be reached after the wizard has no
+   way back). Listen on all interfaces *inside* the container (the wizard's default): only the port Docker publishes is
+   reachable, and that is loopback. If you set other ports, `install.sh` removes the setup container and tells you to run
+   it again. Afterwards check the login page still loads through the tunnel.
+
+   **How to undo or start over:** if you close the wizard unfinished or the wait runs out, `install.sh` removes the setup
+   container itself and keeps the (empty) data volume; run it again. To go back to nothing: `sudo docker rm -f
+   adguard-setup-oneoff adguard-adguard-1`, then `sudo docker network rm adguard_adguard`, and, only if you want the
+   settings gone too, `sudo docker volume rm adguard_adguard-data` (that deletes the admin account and every setting;
+   back it up first, see "Back up"). Removing the container and the volume never touches the router, DHCP, Tailscale or
+   this machine's own DNS.
 4. `sudo HOMELAB_ADGUARD_TEST_DEVICE=<the test device's 100.x address> deploy/homelab/adguard/install.sh --apply-seed`.
    It checks the account exists, stops AdGuard, writes the encrypted upstreams from `dns-seed.yaml`, clears the upstream
    file and fallbacks, limits AdGuard to answering that one device (plus its own loopback), keeps a copy of the config
@@ -341,8 +368,7 @@ folder changes the router or DHCP. A note on a Tailscale exit node, a separate t
 ## Known limits
 
 - Not run anywhere yet. Stand-in tests cover the script's decisions; they cannot prove the real kernel's, Docker's or
-  AdGuard's behaviour: that the image's binary starts with every capability dropped (see "Why port 5353 inside" and the
-  fallback), that the host's port 53 is bound to the address stated only, that your Tailscale grant blocks other devices,
+  AdGuard's behaviour: that (see "Why a rebuilt copy of the image") that the host's port 53 is bound to the address stated only, that your Tailscale grant blocks other devices,
   that AdGuard sees the device's real address, and that a real lookup is answered. The checklist finds out.
 - `config-check.py` is a strict reader written for AdGuard's block-style config; a real config using a construct it refuses
   (flow style, anchors) is refused, not guessed at. Not confirmed against a real AdGuard config.

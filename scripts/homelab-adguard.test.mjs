@@ -90,7 +90,7 @@ test("fallback image and boot files: same pinned digest, no package installs; th
   assert.doesNotMatch(uncommented(df), /apk |apt|curl|wget|setcap|ADD http/, "no package or network input");
   assert.doesNotMatch(uncommented(df), /COPY/, "a COPY keeps the file capability (found by running it); the binary is rewritten instead");
   assert.match(uncommented(df), /RUN cat \/opt\/adguardhome\/AdGuardHome > \/opt\/adguardhome\/AdGuardHome\.new && chmod 0755 \S+ && mv -f \S+ \/opt\/adguardhome\/AdGuardHome\s*$/m);
-  assert.match(read(`${dir}/compose.nocap.yml`), /NOT RUN/);
+  assert.match(read(`${dir}/compose.nocap.yml`), /image: homelab-adguard:v1\.0\.1-nocap/);
   const unit = uncommented(read(`${dir}/homelab-adguard.service`));
   assert.match(unit, /After=network-online\.target docker\.service tailscaled\.service/);
   assert.match(unit, /Requires=docker\.service/);
@@ -387,6 +387,14 @@ bind=127.0.0.1; [ ! -f "$SC_DIR/bind" ] || bind="$(cat "$SC_DIR/bind")"
 case "$*" in
   info) [ "$SC_DOCKER_DOWN" != 1 ];;
   "compose version") exit 0;;
+  "image inspect "*"homelab.base-digest"*) if [ "$SC_NEED_BUILD" = 1 ] && [ ! -f "$SC_DIR/built" ]; then echo ""; else echo "${D}{SC_BASE_LABEL:-$SC_DIGEST}"; fi;;
+  "build "*) touch "$SC_DIR/built";;
+  "run -d "*) touch "$SC_DIR/wizard"; rm -f "$SC_DIR/wizard.removed"; [ "$SC_WIZARD_RUN_FAILS" != 1 ] || exit 1; if [ -n "$SC_WIZARD_CONFIG" ]; then mkdir -p "$SC_DIR/dataconf"; printf '%s' "$SC_WIZARD_CONFIG" > "$SC_DIR/dataconf/AdGuardHome.yaml"; fi;;
+  "ps -a -q --no-trunc --filter name=^adguard-setup-oneoff"*) if [ -f "$SC_DIR/wizard" ] && [ ! -f "$SC_DIR/wizard.removed" ]; then echo w-id-1; fi;;
+  "ps -a -q --no-trunc --filter id=w-id-1"*) if [ -f "$SC_DIR/wizard" ] && [ ! -f "$SC_DIR/wizard.removed" ]; then echo w-id-1; fi;;
+  "inspect w-id-1"*) echo "$SC_WIZARD_OWNER";;
+  "stop w-id-1"*) touch "$SC_DIR/wizard.stopped";;
+  "rm -f w-id-1"*) touch "$SC_DIR/wizard.removed";;
   "version --format"*) echo "$SC_ENGINE";;
   *" up --no-start"*) if [ "$SC_CREATE_FAILS" = 1 ]; then netexists || touch "$SC_DIR/netcreated"; exit 1; fi; touch "$SC_DIR/created" "$SC_DIR/netcreated";;
   *" up -d"*) [ "$SC_UP_FAILS" != 1 ] || exit 1; touch "$SC_DIR/up"; echo "$HOMELAB_ADGUARD_DNS_BIND" > "$SC_DIR/bind"; echo "volume=$HOMELAB_ADGUARD_DATA_VOLUME uid=$HOMELAB_ADGUARD_UID bind=$HOMELAB_ADGUARD_DNS_BIND" >> "$SC_DIR/calls.log"; [ "$SC_SIGNAL" != 1 ] || kill -TERM "$PPID";;
@@ -442,7 +450,7 @@ case "$*" in
   *HostConfig.Devices*) echo "$SC_DEVICES";;
   *"{{.Type}}"*) echo "$SC_MOUNT_SET";;
   *Mounts*) echo "/var/lib/docker/volumes/adguard_adguard-data/_data $SC_EXTRA_MOUNT";;
-  "image inspect"*) echo "adguard/adguardhome@$SC_DIGEST";;
+  "image inspect"*) if [ "$SC_DERIVED" = 1 ]; then echo "homelab-adguard@sha256:0000000000000000000000000000000000000000000000000000000000000000"; else echo "adguard/adguardhome@$SC_DIGEST"; fi;;
   *"{{.Image}}"*) echo sha256:0123;;
   *) exit 0;;
 esac`,
@@ -458,7 +466,7 @@ esac`,
 esac`,
   getent: String.raw`case "$1" in passwd) [ -n "$SC_PASSWD" ] && echo "$SC_PASSWD" || exit 2;; group) [ -n "$SC_GROUP" ] && echo "$SC_GROUP" || exit 2;; esac`,
 };
-const COPIES = ["install.sh", "validate.sh", "config-check.py", "boot.sh", "compose.yml", "compose.dns.yml", "seed-patch.awk", "seed-list.awk", "serve-json.py", "dns-seed.yaml"];
+const COPIES = ["install.sh", "validate.sh", "config-check.py", "boot.sh", "compose.yml", "compose.nocap.yml", "compose.dns.yml", "seed-patch.awk", "seed-list.awk", "serve-json.py", "dns-seed.yaml"];
 const STATE_FILES = ["data-volume", "uid", "ts-ip", "test-device", "grant-confirmed", "client-source.json"];
 
 function stubDir(tmp) {
@@ -484,6 +492,7 @@ function setup(s) {
   for (const [f, v] of Object.entries({ "data-volume": s.recorded, uid: s.recordedUid, "test-device": s.recordedDevice, "ts-ip": s.recordedTs, "grant-confirmed": s.grant ? `${DEVICE} ${TS} 2026-12-07T10:00:00Z` : undefined, "client-source.json": evidence })) if (v) write(`${state}/${f}`, `${v}\n`);
   if (s.config !== undefined) { mkdirSync(`${tmp}/dataconf`); write(`${tmp}/dataconf/AdGuardHome.yaml`, s.config === "ready" ? FIXTURE() : s.config === "seeded" ? FIXTURE(true, SEEDED()) : s.config === "open" ? FIXTURE(false) : s.config); }
   if (s.running) write(`${tmp}/up`, "");
+  if (s.wizardLeftover) write(`${tmp}/wizard`, "");
   if (s.bound) write(`${tmp}/bind`, s.bound);
   if (s.querylog !== undefined) write(`${tmp}/querylog.json`, s.querylog);
   if (s.daemonJson) write(`${tmp}/daemon.json`, s.daemonJson);
@@ -501,6 +510,7 @@ function setup(s) {
     SC_CONTAINER_UID: s.containerUid ?? "", SC_CONTAINER_GID: s.containerGid ?? "", SC_LOCK_BUSY: s.lockBusy ? "1" : "0", SC_SS_FAIL: s.ssFail ?? "", SC_DOCKERD_ARGS: (s.dockerdArgs ?? "").replaceAll("@TMP@", tmp),
     SC_NO_DOCKERD: s.noDockerd ? "1" : "0", SC_PS_BROKEN: s.psBroken ? "1" : "0", SC_DR_NETLS_FAIL: s.drNetlsFail ? "1" : "0", SC_DR_NETINSPECT_FAIL: s.drNetinspectFail ? "1" : "0", SC_DOCKER_DOWN: s.dockerDown ? "1" : "0",
     SC_SIGNAL: s.signal ? "1" : "0", SC_LOG_AFTER_STOP: s.logAfterStop ? "1" : "0", SC_POST_SEED_SED: s.postSeedSed ?? "",
+    HOMELAB_ADGUARD_WIZARD: s.wizard ? "" : "skip", HOMELAB_ADGUARD_WIZARD_WAIT: String(s.wizardWait ?? 60), SC_WIZARD_CONFIG: s.wizardConfig ?? "", SC_WIZARD_OWNER: s.wizardOwner ?? OWNER, SC_WIZARD_RUN_FAILS: s.wizardRunFails ? "1" : "0", SC_WIZARD_LEFTOVER: s.wizardLeftover ? "1" : "0", SC_DERIVED: s.derived ? "1" : "0", SC_NEED_BUILD: s.needBuild ? "1" : "0", SC_BASE_LABEL: s.baseLabel ?? "",
     HOMELAB_ADGUARD_UID: s.uidOverride ?? "", HOMELAB_ADGUARD_STATE_DIR: state, HOMELAB_ADGUARD_SERVE_BACKUP_DIR: `${tmp}/backups`, HOMELAB_ADGUARD_DOCKER_DAEMON_JSON: `${tmp}/daemon.json`,
     HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_TEST_DEVICE: s.device ?? "", HOMELAB_ADGUARD_NONCE: s.nonce ?? "", HOMELAB_ADGUARD_PROBE_WAIT: "0",
     HOMELAB_ADGUARD_BOOT_TRIES: "3", HOMELAB_ADGUARD_BOOT_PAUSE: "0", HOMELAB_ADGUARD_LOCK_WAIT: "1",
@@ -513,7 +523,7 @@ function collect(r, tmp, state) {
   try { saved = readdirSync(`${tmp}/backups`).map((f) => readFileSync(`${tmp}/backups/${f}`, "utf8")); } catch { /* none saved */ }
   const result = {
     status: r.status, out: r.stdout + r.stderr, calls: tryRead(`${tmp}/calls.log`) ?? "", saved, config: tryRead(`${tmp}/dataconf/AdGuardHome.yaml`), configBefore: tryRead(`${tmp}/config.before-seed`), frag: tryRead(`${tmp}/frag.seen`),
-    stopped: existsSync(`${tmp}/stopped`), restarted: existsSync(`${tmp}/restarted`), running: existsSync(`${tmp}/up`), removedContainer: existsSync(`${tmp}/removed`), netRemoved: existsSync(`${tmp}/netremoved`), seedRestored: existsSync(`${tmp}/seedrestored`),
+    wizardRan: existsSync(`${tmp}/wizard`), wizardRemoved: existsSync(`${tmp}/wizard.removed`), stopped: existsSync(`${tmp}/stopped`), restarted: existsSync(`${tmp}/restarted`), running: existsSync(`${tmp}/up`), removedContainer: existsSync(`${tmp}/removed`), netRemoved: existsSync(`${tmp}/netremoved`), seedRestored: existsSync(`${tmp}/seedrestored`),
     bind: tryRead(`${tmp}/bind`)?.trim() ?? null, state: Object.fromEntries(STATE_FILES.map((f) => [f, tryRead(`${state}/${f}`)?.trim() ?? null])),
   };
   rmSync(tmp, { recursive: true, force: true });
@@ -547,11 +557,89 @@ test("install: refuses without root and refuses unknown, extra or removed option
   }
 });
 
+test("install: a first run starts a one-off root setup container (one capability, 127.0.0.1 only), waits for the wizard, removes it, then starts the hardened container", bashOpts, () => {
+  const r = runInstall([], { wizard: true, wizardConfig: FIXTURE(), derived: true, needBuild: true });
+  assert.equal(r.status, 0, r.out);
+  const run = r.calls.split("\n").find((l) => l.startsWith("docker run -d "));
+  assert.ok(run, "the setup container was started detached");
+  assert.match(run, /--name adguard-setup-oneoff /);
+  assert.match(run, / -p 127\.0\.0\.1:3000:3000 /, "the wizard's port on loopback only");
+  assert.doesNotMatch(run, /0\.0\.0\.0|:53|5353|--privileged|docker\.sock|--network host/, "no wildcard address, no DNS port, nothing privileged");
+  assert.match(run, /--user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true/, "root, but with one capability only");
+  assert.equal((run.match(/--cap-add /g) || []).length, 1, "exactly one capability added");
+  assert.match(run, /--label homelab\.owner=mission-control-homelab-adguard/);
+  assert.match(run, /homelab-adguard:v1\.0\.1-nocap --no-check-update -c \/data\/conf\/AdGuardHome\.yaml -w \/data\/work/);
+  assert.match(r.calls, /docker build -q -t homelab-adguard:v1\.0\.1-nocap /, "the no-capability image is built first");
+  assert.match(r.calls, /--cap-drop ALL --security-opt no-new-privileges:true --read-only --entrypoint \/opt\/adguardhome\/AdGuardHome homelab-adguard:v1\.0\.1-nocap --version/, "and proven to start with nothing");
+  assert.ok(r.wizardRan && r.wizardRemoved, "the setup container is gone");
+  assert.ok(r.calls.indexOf("docker run -d") < r.calls.indexOf("up -d"), "the hardened container starts only after the wizard");
+  assert.match(r.calls, /stop w-id-1/);
+  assert.match(r.out, /open http:\/\/localhost:3000/);
+  assert.match(r.out, /The wizard is finished/);
+  assert.match(r.out, /Admin account: exists/);
+  assert.match(r.out, /Image: homelab-adguard:v1\.0\.1-nocap, the pinned digest/);
+  assert.doesNotMatch(r.out, /WARNING/);
+  noDown(r);
+});
+
+test("install: the running no-capability image must carry the pinned base digest in its label, or it is stopped", bashOpts, () => {
+  const bad = runInstall([], { wizard: true, wizardConfig: FIXTURE(), derived: true, baseLabel: "sha256:" + "1".repeat(64) });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.out, /is not the pinned digest/);
+});
+
+test("install: when AdGuardHome.yaml already exists the setup container is never started (a second run skips the wizard)", bashOpts, () => {
+  const r = runInstall([], { wizard: true, config: "ready", wizardConfig: FIXTURE() });
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.calls, /docker run -d/);
+  assert.equal(r.wizardRan, false);
+  assert.match(r.out, /Admin account: exists/);
+});
+
+test("install: the setup container is removed, and nothing else started, when the wizard is not finished in time, saves the wrong ports, or cannot start", bashOpts, () => {
+  const late = runInstall([], { wizard: true, wizardWait: 3 });
+  assert.notEqual(late.status, 0);
+  assert.match(late.out, /the wizard was not finished within 0 minutes; the setup container was removed and the data volume kept/);
+  assert.ok(late.wizardRan && late.wizardRemoved);
+  assert.doesNotMatch(late.calls, /up -d|docker start/);
+  noDown(late);
+  const wrongPorts = runInstall([], { wizard: true, wizardConfig: FIXTURE(true, undefined, 53) });
+  assert.notEqual(wrongPorts.status, 0);
+  assert.match(wrongPorts.out, /the wizard saved ports/);
+  assert.ok(wrongPorts.wizardRemoved);
+  assert.doesNotMatch(wrongPorts.calls, /up -d|docker start/);
+  const noStart = runInstall([], { wizard: true, wizardRunFails: true });
+  assert.notEqual(noStart.status, 0);
+  assert.match(noStart.out, /could not start the setup container/);
+  assert.doesNotMatch(noStart.calls, /up -d|docker start/);
+  const open = runInstall([], { wizard: true, wizardConfig: FIXTURE(false) });
+  assert.notEqual(open.status, 0, "a wizard that left no login is refused");
+  assert.ok(open.wizardRemoved);
+});
+
+test("install: a setup container with the right name that this script did not make is never touched", bashOpts, () => {
+  const r = runInstall([], { wizard: true, wizardLeftover: true, wizardOwner: "someone-else", wizardConfig: FIXTURE() });
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /a container named adguard-setup-oneoff exists that this script did not make; it was not touched/);
+  assert.equal(r.wizardRemoved, false);
+  assert.doesNotMatch(r.calls, /docker run -d/);
+});
+
+test("fallback image: install.sh builds it, the no-capability copy is what compose runs, and the wizard never gets a bind capability or a wildcard address", () => {
+  const ins = read(`${dir}/install.sh`);
+  assert.match(uncommented(ins), /-f "\$here\/compose\.yml" -f "\$here\/compose\.nocap\.yml" -f "\$here\/compose\.dns\.yml"/);
+  assert.match(read(`${dir}/compose.nocap.yml`), /image: homelab-adguard:v1\.0\.1-nocap/);
+  assert.match(read(`${dir}/image/Dockerfile`), /LABEL homelab\.base-digest="sha256:[0-9a-f]{64}"/);
+  const wizard = ins.slice(ins.indexOf("run_wizard() {"), ins.indexOf("ensure_run_image\nsay"));
+  assert.doesNotMatch(wizard, /NET_BIND_SERVICE|0\.0\.0\.0|--privileged|SYS_ADMIN|--network host/, "the one-off container has no bind capability, no wildcard address");
+  assert.match(wizard, /-p "127\.0\.0\.1:\$web_port:3000"/);
+});
+
 test("install: a first install is loopback-only for the admin page AND DNS (53 onto 5353), nothing added, no sysctl, restart no, nothing on Serve", bashOpts, () => {
   const r = runInstall([]);
   assert.equal(r.status, 0, r.out);
   assert.match(r.calls, /volume=adguard_adguard-data uid=10060 bind=127\.0\.0\.1/);
-  assert.match(r.calls, /docker compose -f \S+\/compose\.yml -f \S+\/compose\.dns\.yml up -d/);
+  assert.match(r.calls, /docker compose -f \S+\/compose\.yml -f \S+\/compose\.nocap\.yml -f \S+\/compose\.dns\.yml up -d/);
   for (const line of [/Starting AdGuard Home \(admin page on loopback; DNS on 127\.0\.0\.1, loopback only\)/, /Answering: HTTP 302/, /DNS: host port 53 \(TCP and UDP\) on 127\.0\.0\.1 only, onto AdGuard's port 5353; listening: 127\.0\.0\.1:53/,
     /DNS is NOT on the Tailscale address yet\. Why: the admin account does not exist yet/, /Admin page listens on: 127\.0\.0\.1:3000/, /Private: Docker publishes 127\.0\.0\.1:3000 and 127\.0\.0\.1:53 \(TCP and UDP\) only/,
     /every capability dropped and none added, no sysctls, no-new-privileges, no devices/, /Image: the pinned digest/, /Restart policy: no/, /User: 10060:10060 \(no account on this machine\)/, /Admin account: not created yet/, /DNS port 5353/]) assert.match(r.out, line);

@@ -7,7 +7,12 @@
 #                      install (or re-check) and verify. Admin page AND DNS on LOOPBACK only. Then open
 #                      http://localhost:3000 on the desktop (through that SSH session) and make the admin account in
 #                      AdGuard's first-run wizard, setting its web port to 3000 and its DNS port to 5353 yourself
-#                      (an unprivileged port inside the container; Docker maps the host's 53 onto it).
+#                      (an unprivileged port inside the container; Docker maps the host's 53 onto it). On a first run (no
+#                      AdGuardHome.yaml yet) this script itself starts a ONE-OFF setup container for that wizard, because
+#                      AdGuard refuses its very first launch unless it is root: root, every capability dropped but
+#                      DAC_OVERRIDE, port 3000 published on 127.0.0.1 ONLY, no DNS port published. It waits for you to finish the
+#                      wizard, stops and removes that container, and only then starts the hardened one (user 10060, no
+#                      capabilities) from the saved settings. If AdGuardHome.yaml already exists the wizard is skipped.
 #   sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x address of the one test device> deploy/homelab/adguard/install.sh --apply-seed
 #                      after the wizard: writes dns-seed.yaml's encrypted upstream resolvers into AdGuard's config, clears
 #                      every other resolver setting, limits who AdGuard answers to that one device, reads the result back
@@ -176,6 +181,13 @@ fi
 current="${recorded:-${in_use:-$default_volume}}"
 image="$(grep -oE 'adguard/adguardhome:[^ ]+@sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1 || true)"
 [ -n "$image" ] || fail "compose.yml names no pinned adguard/adguardhome image; nothing was changed."
+pinned_digest="$(grep -oE 'sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1 || true)"
+[ -n "$pinned_digest" ] || fail "compose.yml names no digest; nothing was changed."
+run_image=homelab-adguard:v1.0.1-nocap # the pinned image with its binary's file capability removed (image/Dockerfile); compose.nocap.yml
+wizard_name=adguard-setup-oneoff
+wizard_wait="${HOMELAB_ADGUARD_WIZARD_WAIT:-1800}" # seconds to wait for the wizard; changed only by the tests
+[[ $wizard_wait =~ ^[0-9]{1,6}$ ]] || fail "HOMELAB_ADGUARD_WIZARD_WAIT must be a number of seconds; nothing was changed."
+wizard_started=0
 docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null \
   || fail "could not download the pinned image $image (is the Lenovo online?); nothing was changed."
 
@@ -288,7 +300,7 @@ fi
 
 # ---- Compose, created resources, cleanup ----
 set_compose() {
-  compose=(docker compose -f "$here/compose.yml" -f "$here/compose.dns.yml")
+  compose=(docker compose -f "$here/compose.yml" -f "$here/compose.nocap.yml" -f "$here/compose.dns.yml")
   set_bind
   export HOMELAB_ADGUARD_DNS_BIND="$dns_bind"
 }
@@ -320,6 +332,7 @@ restore_seed() {
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
+    if [ "$wizard_started" -eq 1 ]; then remove_wizard || true; fi
     record_touched
     if [ -n "$created_c" ] && owned_ct "$created_c"; then
       docker rm -f "$created_c" >/dev/null 2>&1 || true
@@ -373,19 +386,83 @@ check_bindings() {
   done <<<"$want"
 }
 
+# The pinned image's binary carries a file capability (cap_net_bind_service) that makes it fail to start at all once every
+# capability is dropped ("operation not permitted"; seen on a real Docker). image/Dockerfile rewrites the binary without it,
+# from the same pinned digest (recorded in the image's label). Built here, once; proven to start as AdGuard's user with nothing.
+ensure_run_image() {
+  local base
+  base="$(docker image inspect "$run_image" --format '{{index .Config.Labels "homelab.base-digest"}}' 2>/dev/null || true)"
+  if [[ $base != *"$pinned_digest"* ]]; then
+    say "Building the no-capability copy of the pinned image ($run_image; no network, no packages)..."
+    docker build -q -t "$run_image" "$here/image" >/dev/null || fail "could not build $run_image from image/Dockerfile; nothing was started."
+  fi
+  docker run --rm --network none --user "$run_uid:$run_uid" --cap-drop ALL --security-opt no-new-privileges:true --read-only \
+    --entrypoint /opt/adguardhome/AdGuardHome "$run_image" --version >/dev/null 2>&1 \
+    || fail "$run_image does not start as user $run_uid with every capability dropped; nothing was started."
+}
+# Remove the one-off setup container, but only one that carries this script's owner label.
+remove_wizard() {
+  local id
+  id="$(docker ps -a -q --no-trunc --filter "name=^${wizard_name}\$" 2>/dev/null || true)"
+  [ -n "$id" ] || return 0
+  if [ "$(docker inspect "$id" --format '{{index .Config.Labels "homelab.owner"}}' 2>/dev/null)" != "$owner_label" ]; then
+    say "WARNING: a container named $wizard_name exists that this script did not make; it was not touched."
+    return 1
+  fi
+  docker stop "$id" >/dev/null 2>&1 || true
+  docker rm -f "$id" >/dev/null 2>&1 || true
+  [ -z "$(docker ps -a -q --no-trunc --filter "id=$id" 2>/dev/null || echo unknown)" ] || { say "WARNING: could not remove $wizard_name; remove it by hand: sudo docker rm -f $wizard_name"; return 1; }
+}
+# AdGuard refuses its very first launch unless it is root ("you must run it as administrator"), and no-new-privileges stops a
+# file capability helping, so the first-run wizard cannot run in the hardened container. This one-off container is the only
+# thing that runs as root: every capability dropped except DAC_OVERRIDE (it writes into a volume handed to another user), port
+# 3000 published on 127.0.0.1 ONLY (never 0.0.0.0), no DNS port published at all, its own network, bounded memory, CPU and processes.
+# It lives only until you finish the wizard.
+run_wizard() {
+  local waited=0 got=needed
+  say "First run: AdGuard has no settings yet, so there is no admin account. Starting its ONE-OFF setup container (root, one capability, port $web_port on 127.0.0.1 only)..."
+  remove_wizard || fail "could not clear an old setup container; nothing was started."
+  wizard_started=1
+  docker run -d --name "$wizard_name" --label "homelab.owner=$owner_label" --label homelab.wizard=1 --network "$network" \
+    -p "127.0.0.1:$web_port:3000" --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true \
+    --memory 512m --cpus 1 --pids-limit 256 -v "$volume":/data "$run_image" --no-check-update -c /data/conf/AdGuardHome.yaml -w /data/work >/dev/null \
+    || fail "could not start the setup container; nothing was kept."
+  say "Now open http://localhost:$web_port on the desktop (through your SSH session) and finish AdGuard's wizard: admin page on port $web_port, DNS on port $dns_port (NOT 53), then an admin name and a password. I wait up to $((wizard_wait / 60)) minutes."
+  while :; do
+    cfg="$(config_text)"; got="$(account_of "$cfg")"
+    [ "$got" = needed ] || break
+    [ "$waited" -lt "$wizard_wait" ] || { remove_wizard || true; fail "the wizard was not finished within $((wizard_wait / 60)) minutes; the setup container was removed and the data volume kept. Run this script again to start over."; }
+    sleep 3; waited=$((waited + 3))
+  done
+  [ "$got" = ready ] || fail "the wizard left settings that could not be read safely ($got); the setup container was removed. Restore a backup or start over."
+  config_ports_ok "$cfg" || fail "the wizard saved ports '$port_note', not the admin page on $web_port and DNS on $dns_port that Docker publishes; the setup container was removed. Run this script again and set them in the wizard."
+  say "The wizard is finished: the admin account exists. Stopping and removing the setup container..."
+  remove_wizard || fail "the setup container could not be removed; nothing else was started."
+  wizard_started=0
+}
+
+hand_volume() {
+  # Hand the data volume to AdGuard's user before it starts: a one-off root container of the same pinned image, no network,
+  # only the capabilities chown, mkdir and reading any folder need, never following a link.
+  own='u="$1"; mkdir -p /data/conf /data/work; n=$(find /data \( ! -user "$u" -o ! -group "$u" \) | wc -l); [ "$n" -eq 0 ] || chown -hR "$u:$u" /data; echo "$n"'
+  handed="$(docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add DAC_OVERRIDE \
+    --security-opt no-new-privileges:true --read-only -v "$volume":/data --entrypoint sh "$image" -c "$own" sh "$run_uid")" \
+    || fail "could not hand volume $volume to AdGuard's user $run_uid."
+  if [[ $handed =~ ^[0-9]+$ ]] && [ "$handed" -gt 0 ]; then say "Data volume $volume: $handed entries handed to AdGuard's user $run_uid."
+  else say "Data volume $volume: already AdGuard's user $run_uid's."; fi
+}
+ensure_run_image
 say "Creating AdGuard's network, volume and container from the pinned image (not started yet)..."
 "${compose[@]}" up --no-start
 record_touched
 m="$(direct_routing_msg)"
 [ -z "$m" ] || fail "$m. Nothing was started."
-# Hand the data volume to AdGuard's user before it starts: a one-off root container of the same pinned image, no network,
-# only the capabilities chown, mkdir and reading any folder need, never following a link.
-own='u="$1"; mkdir -p /data/conf /data/work; n=$(find /data \( ! -user "$u" -o ! -group "$u" \) | wc -l); [ "$n" -eq 0 ] || chown -hR "$u:$u" /data; echo "$n"'
-handed="$(docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_READ_SEARCH --cap-add DAC_OVERRIDE \
-  --security-opt no-new-privileges:true --read-only -v "$volume":/data --entrypoint sh "$image" -c "$own" sh "$run_uid")" \
-  || fail "could not hand volume $volume to AdGuard's user $run_uid."
-if [[ $handed =~ ^[0-9]+$ ]] && [ "$handed" -gt 0 ]; then say "Data volume $volume: $handed entries handed to AdGuard's user $run_uid."
-else say "Data volume $volume: already AdGuard's user $run_uid's."; fi
+if [ "$mode" = "" ] && [ "$account" = needed ] && [ "${HOMELAB_ADGUARD_WIZARD:-}" != skip ]; then
+  hand_volume # the wizard needs /data/conf and /data/work to exist
+  run_wizard
+  account=ready; decide_dns; set_compose
+fi
+hand_volume
 
 if [ "$mode" = "--apply-seed" ]; then
   # The reviewed seed, checked line by line: only upstream_dns (https, tls or quic) and bootstrap_dns (plain addresses),
@@ -518,9 +595,13 @@ ids_in="$(docker exec "$name" id -u):$(docker exec "$name" id -g)"
 pinned="$(grep -oE 'sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1)"
 image_id="$(docker inspect "$name" --format '{{.Image}}')"
 digests="$(docker image inspect "$image_id" --format '{{join .RepoDigests " "}}')"
+base_label="$(docker image inspect "$image_id" --format '{{index .Config.Labels "homelab.base-digest"}}' 2>/dev/null || true)"
 case "$digests" in
   *"$pinned"*) say "Image: the pinned digest ${pinned:0:19}..." ;;
-  *) fail "the running image ($digests) is not the pinned digest $pinned." ;;
+  *) case "$base_label" in
+       *"$pinned"*) say "Image: $run_image, the pinned digest ${pinned:0:19}... with its binary's file capability removed (image/Dockerfile)." ;;
+       *) fail "the running image ($digests) is not the pinned digest $pinned." ;;
+     esac ;;
 esac
 policy="$(docker inspect "$name" --format '{{.HostConfig.RestartPolicy.Name}}')"
 [ "$policy" = "no" ] || unsafe "restart policy is '$policy', expected no (Docker must not start it before Tailscale has its address)"
