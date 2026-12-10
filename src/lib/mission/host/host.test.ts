@@ -412,9 +412,10 @@ describe("deployment safeguards", () => {
     // Ozo's updates and briefing tables (0038) are empty here too: one root page per table and index.
     const emptyOzoRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name like 'ozo\\_%' escape '\\' or name like 'sqlite\\_autoindex\\_ozo\\_%' escape '\\') and rootpage>0").get()?.n);
     assert.ok(emptyOzoRoots >= 4, String(emptyOzoRoots));
-    // Viewer devices (0031): the table and its primary-key autoindex, empty here.
-    const emptyViewerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name = 'viewer_devices' or name like 'sqlite\\_autoindex\\_viewer\\_devices%' escape '\\') and rootpage>0").get()?.n);
-    assert.equal(emptyViewerRoots, 2);
+    // Viewer devices (0031) and companion credentials (0045) add two tables with primary-key autoindexes, empty here, and
+    // the one-row host identity table.
+    const emptyViewerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name in ('viewer_devices', 'companion_credentials', 'host_identity') or name like 'sqlite\\_autoindex\\_viewer\\_devices%' escape '\\' or name like 'sqlite\\_autoindex\\_companion\\_credentials%' escape '\\') and rootpage>0").get()?.n);
+    assert.equal(emptyViewerRoots, 5);
     const schemaSpill = 4;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);

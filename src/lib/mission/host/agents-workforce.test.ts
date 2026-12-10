@@ -278,3 +278,22 @@ it("cloud providers are blocked by default with every reason, and a commissioned
     assert.match((await on.workforce("scout")).messages.at(-1).content, /Cloud reply/);
   } finally { on.close(); rmSync(secretsDir, { recursive: true, force: true }); }
 });
+
+it("a task released by an approval never moves to its fallback model: what was approved runs, or nothing does", async () => {
+  const f = await fixture();
+  try {
+    await f.setup();
+    await f.call("agents/providers/cloud-anthropic", "PUT", cloudPresets()[1]);
+    await f.call("agents/agents/scout/profile", "PUT", f.profile({ preferred: { providerId: "cloud-anthropic", modelId: "claude-model" }, fallback: { providerId: "fixture", modelId: "fixture-model" } }));
+    const a = await f.json(await f.call("agents/agents/scout/chat", "POST", { message: "Needs an approval first" }));
+    const ap = await f.json(await f.call("agents/approvals", "POST", { taskId: a.id, action: "publish" }));
+    assert.equal((await f.task(a.id)).state, "awaiting_approval");
+    assert.equal((await f.call(`agents/approvals/${ap.id}/decide`, "POST", { grant: true })).status, 200);
+    await f.call("agents/dispatch", "POST", {});
+    const t = await f.task(a.id);
+    assert.equal(t.state, "blocked", "the approved route is refused, so nothing runs");
+    assert.equal(t.route.providerId, "cloud-anthropic", "the route that was approved is kept");
+    assert.match(t.note ?? t.stateNote ?? "", /approved for cloud-anthropic\/claude-model/);
+    assert.ok(!(await f.state()).events.some((e: any) => e.taskId === a.id && e.kind === "fallback"));
+  } finally { f.close(); }
+});

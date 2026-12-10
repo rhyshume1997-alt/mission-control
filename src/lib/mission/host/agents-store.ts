@@ -607,6 +607,7 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
       const r = db.prepare("select detail from agent_events where task_id=? and kind='reservation' order by seq desc limit 1").get(taskId);
       return r ? String(r.detail) : null;
     },
+    approvedForRoute: (taskId: string) => !!db.prepare("select 1 from agent_approvals where task_id=? and state in ('granted','used') limit 1").get(taskId),
     /** `taskState` says whether a pending approval can be decided now: only while its task is waiting for approval. */
     approvals: () => db.prepare("select a.*, t.state as task_state from agent_approvals a left join agent_tasks t on t.id = a.task_id order by a.created_at desc limit 200").all().map((a) => ({ id: String(a.id), taskId: String(a.task_id), action: String(a.action), state: a.state === "pending" && Number(a.expires_at) < clock() ? "expired" : String(a.state), expiresAt: Number(a.expires_at), taskState: String(a.task_state ?? "") })),
 

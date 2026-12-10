@@ -46,6 +46,12 @@ type Context = {
   allowed: (user: SessionUser) => boolean;
   read: () => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /**
+   * Set for a device acting for the operator (the interactive companion). Enforced here, not only by the device's route:
+   * chat only (status, models, list, create, read, generate, cancel), never saved memory, never a conversation that uses
+   * memory, never the agent-activity digest, and no settings, memory, rename or deletion routes.
+   */
+  device?: boolean;
 };
 
 type Generation = {
@@ -299,6 +305,21 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
       }
 
       try {
+        if (ctx.device) {
+          const deviceRoute =
+            area === "status" || area === "models"
+              ? method === "GET" && !id
+              : area === "conversations" &&
+                (!id
+                  ? method === "GET" || method === "POST"
+                  : !action
+                    ? method === "GET"
+                    : method === "POST" && (action === "generate" || action === "cancel"));
+          if (!deviceRoute) return ctx.json({ error: "not_found" }, 404);
+          // A conversation that uses saved memory, or ever did, does not exist for a device.
+          if (id && (idSchema.parse(id), !store.memoryFree(owner, id)))
+            return ctx.json({ error: "ozo_not_found" }, 404);
+        }
         if (area === "status" && method === "GET" && !id) {
           return ctx.json({
             inferenceConfigured: !!options.provider,
@@ -359,10 +380,13 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
                   .string()
                   .max(128)
                   .parse(ctx.url.searchParams.get("q") ?? ""),
+                ctx.device === true,
               ),
             );
-          if (!id && method === "POST")
-            return ctx.json(store.saveChat(owner, chatInput.parse(await body())), 201);
+          if (!id && method === "POST") {
+            const input = chatInput.parse(await body());
+            return ctx.json(store.saveChat(owner, ctx.device ? { ...input, useMemory: false } : input), 201);
+          }
           if (id) idSchema.parse(id);
           if (id && !action) {
             if (method === "GET") return ctx.json(store.turns(owner, id, page()));
@@ -389,6 +413,8 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
           }
           if (id && action === "generate" && method === "POST") {
             const input = turnInput.parse(await body());
+            if (ctx.device && (input.memories.length || input.agentActivity))
+              return ctx.json({ error: "memory_not_allowed" }, 400);
             const duplicate = store.existing(owner, id, input);
             if (duplicate) return ctx.json({ ...duplicate, duplicate: true });
             const provider = options.provider;
@@ -419,6 +445,8 @@ export function createOzo(db: DatabaseSync, dataDir: string, options: OzoOptions
                   activity = null;
                 }
               }
+              // Checked again with nothing awaited before the turn begins: memory may have been switched on meanwhile.
+              if (ctx.device && !store.memoryFree(owner, id)) return ctx.json({ error: "ozo_not_found" }, 404);
               const run = store.begin(owner, id, input, selected, activity);
               return stream(
                 ctx,

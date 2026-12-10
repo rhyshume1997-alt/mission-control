@@ -246,7 +246,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     const verdict = routeVerdict(t, agent.templateId, template, mode, t.route);
     if (verdict.ok || verdict.defer) return verdict;
     // The fallback is tried only from the preferred route, never escalates local work to a cloud provider, and is fully rechecked.
+    // A task released by an approval never moves to another model silently: what was approved is what runs, or nothing.
     if (sameRoute(t.route, profile.preferred) && fallbackAllowed(t.route, profile.fallback)) {
+      if (store.approvedForRoute(t.id)) return { ok: false, reason: `${verdict.reason}; this task was approved for ${t.route.providerId}/${t.route.modelId}, so its fallback needs a new approval` };
       const second = routeVerdict(t, agent.templateId, template, mode, profile.fallback);
       if (second.ok) {
         store.setRoute(t.id, profile.fallback, `Preferred route ${t.route.providerId}/${t.route.modelId} refused (${verdict.reason}); using fallback ${profile.fallback.providerId}/${profile.fallback.modelId}.`);

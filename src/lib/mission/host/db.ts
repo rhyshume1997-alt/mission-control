@@ -15,6 +15,7 @@ import { viewerDeviceMigration } from "./viewer-devices.ts";
 import { windowsSecurityMigration } from "./windows-security-store.ts";
 import { sysMigration } from "./sys-store.ts";
 import { agentParallelMigration, planDispatchMigration, planMigration } from "./plans-migration.ts";
+import { companionCredentialMigration } from "./companion-credentials.ts";
 import { executionMigration, executionResearchMigration, importMigration, memorySharingMigration, workspaceMigration } from "./workspace-migration.ts";
 
 export const MIGRATIONS: { name: string; sql: string }[] = [
@@ -566,6 +567,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   ozoResumeMigration,
   // Creative hand-offs to the owner's video project (0042). 0040 and 0041 are on other branches.
   ozoCreativeMigration,
+  // Interactive companion credentials and the host identity (0045). 0043 and 0044 are on another branch.
+  companionCredentialMigration,
 ];
 
 export function databasePath(config: HostConfig): string {
