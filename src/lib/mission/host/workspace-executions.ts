@@ -14,6 +14,8 @@ import { executorIds, gpuExecutors, resourcesSchema, type ExecutorId } from "../
  * no shell, an allow-listed tool set and a per-job permission profile. This module only links a chat to that chain,
  * shows its live state, and writes the result back into the chat (where it is indexed, so later chats can find it).
  */
+/** How long one delegated chain may run. Part of what a companion approval is bound to. */
+export const chainTimeoutMs = 30 * 60_000;
 export const executors = ["claude_code", "codex", "gemini", "grok", "chatgpt", "opencode"] as const;
 export type ExecutorName = (typeof executors)[number];
 export const executorLabel: Record<ExecutorName, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini (Antigravity)", grok: "Grok Build", chatgpt: "ChatGPT", opencode: "OpenCode (local Qwen)" };
@@ -283,7 +285,7 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       try {
         ({ rootTaskId } = port.delegate(user, {
           agentId: targets.agentId, title: input.objective.replace(/\s+/g, " ").slice(0, 100), objective: input.creative ? creativeBrief(input.objective) : input.context && !input.approved ? `${input.objective}${String.fromCharCode(10, 10)}${input.context}` : input.objective, project, repo: repo?.id ?? null, baseBranch: route.baseBranch,
-          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: 30 * 60_000,
+          profile: input.profile, author: input.author, reviewer: input.reviewer, authorModel: route.authorModel, reviewerModel: route.reviewerModel, maxRevisions: input.maxRevisions, timeoutMs: chainTimeoutMs,
           ...(input.approved ? { approval: input.approved.digest } : {}),
           ...(input.session && !input.approved ? { session: input.session } : {}),
           ...(input.creative ? { creative: input.creative } : {}),

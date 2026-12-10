@@ -446,7 +446,7 @@ it("upgrades an existing database: the new table is added, everything already th
   const file = join(dataDir, "mission.sqlite");
   const old = new DatabaseSync(file);
   old.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
-  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql"];
+  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql", "0046_companion_work.sql"];
   for (const m of MIGRATIONS.filter((x) => !added.includes(x.name))) {
     old.exec(m.sql);
     old.prepare("insert into schema_migrations (name, applied_at) values (?, ?)").run(m.name, 1);
@@ -474,7 +474,7 @@ it("upgrades an existing database: the new table is added, everything already th
   // Opening it again applies nothing new.
   const again = boot(dataDir, clock, { operatorPassword: undefined });
   try {
-    assert.equal((again.db.prepare("select count(*) as n from schema_migrations where name in ('0031_viewer_devices.sql', '0045_companion_credentials.sql')").get() as { n: number }).n, 2);
+    assert.equal((again.db.prepare("select count(*) as n from schema_migrations where name in ('0031_viewer_devices.sql', '0045_companion_credentials.sql', '0046_companion_work.sql')").get() as { n: number }).n, 3);
     assert.equal((again.db.prepare("select count(*) as n from host_identity").get() as { n: number }).n, 1, "the identity is created once");
   } finally { again.close(); }
 });

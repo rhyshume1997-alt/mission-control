@@ -8,6 +8,7 @@ import { createExecutions, ExecutionNotFound, ExecutionRefused, executors as exe
 import { createPlans, PlanNotFound } from "./workspace-plans.ts";
 import { planTools } from "../workspace/plan.ts";
 import { createRelay } from "./workspace-relay.ts";
+import { createCompanionWork } from "./companion-work.ts";
 import { createCreative } from "./workspace-creative.ts";
 import { createOzoRouting } from "./workspace-ozo.ts";
 import type { OzoLocal } from "./ozo-local.ts";
@@ -152,6 +153,8 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     creativeProjects: options.creative?.projects ?? [],
     renderBusy: options.creative?.renderBusy ?? (() => null),
   }) : null;
+  // The companion work scope: a thin, allow-listed bridge to the same executions and relay, for a named desktop device.
+  const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod }) : null;
   const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
@@ -362,6 +365,7 @@ ${esc(body)}
 
   return {
     store,
+    companionWork,
     /** Read-only, for the office: replies being written now, by which adapter. No content. */
     missions,
     /**

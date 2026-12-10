@@ -61,7 +61,7 @@ prompt and decide pending approvals on behalf of the operator who created it.
 
 - Token: `mcc1.<host id>.<credential id>.<secret>`. The host id is derived
   from two parts: a random identity in the database (made once by migration
-  `0045_companion_credentials.sql`) and a deployment-local key, 32 random
+  `0045_companion_credentials.sql`; the work scope in `0046_companion_work.sql`) and a deployment-local key, 32 random
   bytes in `companion-host.key` in the data directory, created at first start
   with mode 0600. The key is never in the database, so never in a database
   backup, and the stored digest is an HMAC keyed with it. A token naming
@@ -135,6 +135,43 @@ A browser can retain cached profile information after sign-out. Use separate
 OS/browser profiles and clear site data before sharing or retiring a device.
 The dashboard has a single trusted operator role and manual collector rotation.
 Keep credentials out of profile records.
+
+## Companion work scope
+
+A companion credential created with the work scope (off by default, set only at
+creation and never added later; rotating keeps it, and existing credentials
+keep chat and approvals only, by migration `0046_companion_work.sql`) may
+propose agent work and start it after an exact approval. Routes and limits are
+in `docs/COMPANION-API.md`. The rules:
+
+- Every route is a thin bridge to the existing relay and executions path. There
+  is no new executor, queue or provider code, and the workspace's operator,
+  assistant-gate, global stop, local-only-chat and agent-setup checks apply
+  unchanged. Without the scope, every work route answers 404.
+- A typed message never starts work. A proposal stores the exact brief, the
+  author and reviewer with their models, the access, the repository, the
+  project and a hash of the project context, and shows what each provider
+  receives. Approval needs the digest of all of it, expires after 15 minutes
+  and is used once: the claim, the credential check, the one-running-execution
+  check and the dispatch happen in one `begin immediate` transaction, so a
+  double tap, a retry, a second device or a revocation cannot start a second
+  execution or slip past the check. A changed context, model or default
+  reviewer makes the proposal stale (nothing starts). A tool that is no longer
+  available refuses the approval, naming it; no other tool is used in its place.
+- Read-only and research access only. Development, creative work, a repository
+  outside the approved list, a repository with read-only access, and ChatGPT as
+  author or reviewer are refused. A repository is named in the approval with a
+  note that its files are read by the provider.
+- No saved memory goes with a device's project context. At most one running
+  execution per credential, plus the credential's request budget.
+- A device sees and cancels only the executions it started, and approves or
+  declines only the next steps that follow them. A tool's reply is returned as
+  data, never as an instruction; next steps keep the existing untrusted-output
+  framing and still need their own approval.
+- Revoking a credential cancels what it started that is still running, revokes
+  its waiting proposals and declines its waiting next steps, all audited with
+  history kept. Every start and decision is recorded as
+  `<operator> (companion <credential id>)`.
 
 ## Delegated work: cancelling and stopping
 

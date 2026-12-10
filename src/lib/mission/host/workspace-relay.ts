@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { writeAudit, type SessionUser } from "./auth.ts";
-import { ExecutionRefused, type ExecutionRow, type Executions } from "./workspace-executions.ts";
+import { ExecutionRefused, routeFor, type ExecutionRow, type Executions } from "./workspace-executions.ts";
 import type { Plans } from "./workspace-plans.ts";
 import type { Projects } from "./workspace-projects.ts";
 import { newSessionNote, resumeNote, resumeRefusals, type RecentItem } from "../workspace/projects.ts";
@@ -62,7 +62,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
    * and what the chat will say about the session. Null context for a chat with no project. `withContext` is false for a
    * hop, whose text the owner approved exactly and to which nothing is added.
    */
-  const handoffFor = (owner: string, chatId: string, tool: RelayTool, kind: string, withContext: boolean, exclude?: string, access: { profile: Profile; repo: string | null } = { profile: "read_only", repo: null }) => {
+  const handoffFor = (owner: string, chatId: string, tool: RelayTool, kind: string, withContext: boolean, exclude?: string, access: { profile: Profile; repo: string | null } = { profile: "read_only", repo: null }, memories = true) => {
     if (!projects) return null;
     const recent: RecentItem[] = [];
     if (withContext) {
@@ -72,7 +72,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
         try { recent.push({ who: relayLabel[e.author], asked: (e.objective.split(NL + "---")[0] ?? "").trim(), reply: source(owner, e.id).reply }); } catch { /* no reply to summarise */ }
       }
     }
-    const ctx = withContext ? projects.context(owner, chatId, recent) : null;
+    const ctx = withContext ? projects.context(owner, chatId, recent, { memories }) : null;
     const projectId = ctx?.projectId ?? null;
     // Sessions the worker reported for earlier jobs are kept first, so a follow-up sees the latest one.
     if (projectId && kind === "follow-up") capture(owner, chatId);
@@ -87,15 +87,17 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const sessionNote = asked ? resumeNote(relayLabel[tool], asked.at, null, false) : newSessionNote(relayLabel[tool], prior, summarised, refusal);
     return { projectId, text: ctx?.text ?? null, contextNote, sessionNote, prior, resume: asked, session: stable ? { key: projectId!, resumeId: asked?.sessionId ?? null } : null };
   };
-  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string } = {}) => {
+  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string; memories?: boolean; /** An explicit reviewer (or none), decided by the caller. Read-only work with a named reviewer is still reviewed. */ reviewer?: RelayTool | null } = {}) => {
     if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
     // ChatGPT through OpenCode is read-only for now: no repository, no edits.
     if (a.author === "chatgpt" && (a.profile === "develop" || a.repo)) throw new ExecutionRefused("ChatGPT is read-only for now: it can read and answer, but it cannot work in a repository or edit files.");
     mustBeInstalled(a.author);
     // Decided here from the access, never from the request: read-only with no repository runs as one step with no second tool;
     // anything else keeps an independent reviewer (and `Executions.start` refuses a missing reviewer for it as well).
-    const reviewer = a.profile === "read_only" && !a.repo ? null : reviewerFor(a.author, a.reviewer);
-    const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude, { profile: a.profile, repo: a.repo });
+    const reviewer = opts.reviewer !== undefined ? opts.reviewer : a.profile === "read_only" && !a.repo ? null : reviewerFor(a.author, a.reviewer);
+    // Nothing is swapped for a tool that is not there: a named reviewer that is missing refuses the whole job.
+    if (reviewer && opts.reviewer !== undefined) mustBeInstalled(reviewer);
+    const hand = handoffFor(user.id, chatId, a.author, kind, opts.context !== false, opts.exclude, { profile: a.profile, repo: a.repo }, opts.memories !== false);
     const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: hand?.text ?? null, ...(hand?.session ? { session: hand.session } : {}) });
     if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: hand.text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: hand.session?.key ?? null });
     writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
@@ -231,6 +233,31 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
   };
 
   return {
+    /**
+     * Companion work (a desktop device): the reviewer a proposal would use. A named one is kept as it is; otherwise read-only
+     * work with no repository has none, and anything else gets the relay's usual independent reviewer.
+     */
+    chooseReviewer(author: RelayTool, named: RelayTool | null, profile: Profile, repo: string | null): RelayTool | null {
+      if (named) return named;
+      return profile === "read_only" && !repo ? null : reviewerFor(author);
+    },
+    /**
+     * Companion work: everything a proposal binds, worked out now and changing nothing. Refuses (naming the tool) when the
+     * author or the reviewer is not available, and never picks another tool in its place. No saved memory goes with it.
+     */
+    prepareWork(user: SessionUser, chatId: string, a: { author: RelayTool; reviewer: RelayTool | null; profile: Profile; repo: string | null }) {
+      guard(user);
+      mustBeInstalled(a.author);
+      if (a.reviewer) mustBeInstalled(a.reviewer);
+      const hand = handoffFor(user.id, chatId, a.author, "sent", true, undefined, { profile: a.profile, repo: a.repo }, false);
+      const route = routeFor(executions.targets(), a.author, a.reviewer ?? a.author);
+      return { text: hand?.text ?? null, contextNote: hand?.contextNote ?? "This chat has no project, so no project context went with it.", projectId: hand?.projectId ?? null, authorModel: route.authorModel, reviewerModel: a.reviewer ? route.reviewerModel : null };
+    },
+    /** Companion work, after the exact approval: the stored brief to the stored author, with the stored reviewer, no saved memory. */
+    startWork(user: SessionUser, chatId: string, a: { author: RelayTool; reviewer: RelayTool | null; objective: string; repo: string | null; profile: Profile }) {
+      guard(user);
+      return start(user, chatId, { author: a.author, objective: a.objective, repo: a.repo, profile: a.profile }, "sent", { memories: false, reviewer: a.reviewer });
+    },
     /**
      * The owner's own words. A named tool ("hand this to Codex: ...") starts a job at once with exactly those words.
      * With no tool named, Ozo proposes one tool and the exact brief, and nothing runs until the owner approves it.

@@ -56,7 +56,7 @@ import { createBriefingRouter } from "./ozo-updates-router.ts";
 import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
-import { companionActor, createCompanionCredentials, companionScopes } from "./companion-credentials.ts";
+import { companionActor, companionScopesFor, createCompanionCredentials } from "./companion-credentials.ts";
 import { companionApprovals, decideForCompanion } from "./companion-approvals.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
@@ -1143,11 +1143,13 @@ async function companionCredentials(ctx: Ctx, request: Request, path: string, me
   if (isResponse(user)) return user;
   if (path === "/api/v1/companion-credentials" && method === "GET") return json({ hostId: ctx.companion.hostId(), credentials: ctx.companion.list(user.id) });
   if (method !== "POST") return json({ error: "not_found" }, 404);
-  const body = (await readJson(request, 2048)) as { name?: unknown; expiresInDays?: unknown };
+  const body = (await readJson(request, 2048)) as { name?: unknown; expiresInDays?: unknown; work?: unknown };
   if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   if (path === "/api/v1/companion-credentials") {
     if (body.expiresInDays !== undefined && typeof body.expiresInDays !== "number") return json({ error: "invalid_expiry" }, 400);
-    const created = ctx.companion.create({ name: typeof body.name === "string" ? body.name : "", expiresInDays: body.expiresInDays as number | undefined }, user);
+    // The work scope is set here and nowhere else: rotating keeps it, and nothing can add it to a credential later.
+    if (body.work !== undefined && typeof body.work !== "boolean") return json({ error: "invalid_work" }, 400);
+    const created = ctx.companion.create({ name: typeof body.name === "string" ? body.name : "", expiresInDays: body.expiresInDays as number | undefined, work: body.work === true }, user);
     if ("error" in created) return json({ error: created.error }, created.error === "capacity" ? 409 : created.error === "unavailable" ? 503 : 400);
     return json(created, 201);
   }
@@ -1157,7 +1159,12 @@ async function companionCredentials(ctx: Ctx, request: Request, path: string, me
     if ("error" in rotated) return json({ error: rotated.error }, { not_found: 404, not_creator: 403, expired: 409, unavailable: 503 }[rotated.error]);
     return json(rotated);
   }
-  if (action?.[2] === "revoke") return ctx.companion.revoke(action[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  if (action?.[2] === "revoke") {
+    if (!ctx.companion.revoke(action[1]!, user.email)) return json({ error: "not_found" }, 404);
+    // Work it started stops with it: running executions are cancelled, waiting proposals and next steps are withdrawn.
+    try { ctx.workspace.companionWork?.revoked(action[1]!, user.email); } catch (error) { writeAudit(ctx.db, user.email, "Companion work could not be fully withdrawn", `${action[1]!}: ${error instanceof Error ? error.message : "unknown"}`); }
+    return json({ ok: true });
+  }
   return json({ error: "not_found" }, 404);
 }
 
@@ -1193,7 +1200,7 @@ async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string
   };
   const route = path.slice("/api/v1/companion/".length);
   if (route === "session" && method === "GET") {
-    return json({ hostId: ctx.companion.hostId(), credential: { id: auth.credential.id, name: auth.credential.name, expiresAt: auth.credential.expiresAt }, scopes: companionScopes });
+    return json({ hostId: ctx.companion.hostId(), credential: { id: auth.credential.id, name: auth.credential.name, expiresAt: auth.credential.expiresAt }, scopes: companionScopesFor(auth.credential) });
   }
   if (route === "approvals" && method === "GET") {
     if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
@@ -1210,6 +1217,15 @@ async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string
     if (!user) return json({ error: "unauthorised" }, 401);
     const decided = decideForCompanion(ctx.db, { approvalId: decide[1]!, grant: body.grant, version: body.version, actor: user.email, credentialId: auth.credential.id, now: (ctx.config.now ?? Date.now)() });
     return decided.ok ? json({ ok: true }) : json({ error: decided.error }, decided.status);
+  }
+  if (route.startsWith("work/")) {
+    // Without the work scope every work route is simply not there. Then the same gates the workspace applies.
+    if (!auth.credential.canWork || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+    const worker = acting();
+    if (!worker || !ctx.platform.allowed("assistant", worker)) return json({ error: "not_found" }, 404);
+    const work = ctx.workspace.companionWork;
+    if (!work) return json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
+    return await work.handle({ route: route.slice("work/".length), method, url, credentialId: auth.credential.id, acting, json, body: () => (method === "POST" ? readJson(request, 16384) : Promise.resolve({})) });
   }
   if (route.startsWith("ozo/")) {
     const sub = route.slice("ozo/".length);
