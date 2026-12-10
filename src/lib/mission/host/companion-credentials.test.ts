@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -751,4 +751,68 @@ it("a key without its revocation list is not used: nothing is issued or accepted
     assert.equal((await second.raw("companion-credentials", "POST", second.admin, { name: "New" })).status, 503);
     assert.equal(existsSync(join(first.dataDir, companionRevokedFile)), false, "not silently recreated empty");
   } finally { second.close(); }
+});
+
+// ---- Independent review, second pass (Codex, 10 December 2026) ----
+
+it("through the host: an approval that expired unanswered keeps the task waiting, one from an earlier attempt does not, and the Agents page follows the same rule", async () => {
+  const clock = { t: T0 };
+  const f = await host(clock);
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    const made = await json(await f.raw("companion-credentials", "POST", f.admin, { name: "Desk PC" }));
+    const bearer = { authorization: `Bearer ${made.token}`, "x-mc-request": "1" };
+    await f.raw("agents/gates", "PUT", f.op, { register: true, schedule: true, execute: true });
+    await f.raw("agents/agents", "POST", f.op, { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await f.raw("agents/budgets", "PUT", f.op, { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const newTask = async (title: string) => json(await f.raw("agents/tasks", "POST", f.op, { agentId: "builder", title, input: "x", budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-codex", modelId: "default" }, review: { reviewer: "owner" } }));
+    const state = (id: string) => (f.h.db.prepare("select state from agent_tasks where id = ?").get(id) as { state: string }).state;
+    const listed = async (id: string) => (await json(await f.raw("companion/approvals", "GET", bearer))).approvals.find((a: any) => a.id === id);
+
+    // Expired unanswered: running out the clock is not consent.
+    const a = await newTask("Two approvals, one lapses");
+    const keep = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: a.id, action: "send_message" }));
+    const lapse = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: a.id, action: "publish" }));
+    f.h.db.prepare("update agent_approvals set expires_at = ? where id = ?").run(clock.t - 1, lapse.id);
+    assert.equal((await f.raw(`companion/approvals/${keep.id}/decide`, "POST", bearer, { grant: true, version: (await listed(keep.id)).version })).status, 200);
+    assert.equal(state(a.id), "awaiting_approval");
+
+    // A pending record from an earlier attempt does not strand a current grant.
+    const b = await newTask("Old record");
+    const current = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: b.id, action: "publish" }));
+    f.h.db.prepare("insert into agent_approvals values (?,?,?,?,?,?,?,null,null)").run("ap-oldattempt01", b.id, "send_message", createHash("sha256").update(`${b.id}|send_message|7`).digest("hex"), "pending", clock.t - 10, clock.t + 3_600_000);
+    assert.equal((await f.raw(`companion/approvals/${current.id}/decide`, "POST", bearer, { grant: true, version: (await listed(current.id)).version })).status, 200);
+    assert.equal(state(b.id), "queued");
+
+    // The Agents page: a grant with another approval still pending leaves the task waiting; the last grant releases it.
+    const c = await newTask("Web, two approvals");
+    const one = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: c.id, action: "send_message" }));
+    const two = await json(await f.raw("agents/approvals", "POST", f.op, { taskId: c.id, action: "publish" }));
+    assert.equal((await f.raw(`agents/approvals/${one.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    assert.equal(state(c.id), "awaiting_approval");
+    assert.equal((await f.raw(`agents/approvals/${two.id}/decide`, "POST", f.op, { grant: true })).status, 200);
+    assert.equal(state(c.id), "queued");
+  } finally { f.close(); }
+});
+
+it("a key with no list is fine when nothing was ever issued under it, and a revocation is never refused when the list cannot be written", async () => {
+  const clock = { t: T0 };
+  const first = await host(clock);
+  first.close();
+  rmSync(join(first.dataDir, companionRevokedFile));
+  const second = await host(clock, { dataDir: first.dataDir });
+  const made = (await (await second.raw("companion-credentials", "POST", second.admin, { name: "Desk PC" })).json()) as { token: string; credential: { id: string } };
+  assert.ok(made.token, "nothing had been issued, so the list was created and the key is used");
+  assert.equal((await second.raw("companion/session", "GET", { authorization: `Bearer ${made.token}` })).status, 200);
+  second.close();
+
+  // The list becomes unreadable: nothing is accepted, and a revocation still goes through and says the list was not written.
+  writeFileSync(join(first.dataDir, companionRevokedFile), "not a list\n");
+  const third = await host(clock, { dataDir: first.dataDir });
+  try {
+    assert.equal((await third.raw("companion/session", "GET", { authorization: `Bearer ${made.token}` })).status, 401);
+    assert.equal((await third.raw(`companion-credentials/${made.credential.id}/revoke`, "POST", third.admin, {})).status, 200);
+    const audit = third.h.db.prepare("select detail from audit_log where action = 'Companion credential revoked' order by id desc limit 1").get() as { detail: string };
+    assert.match(audit.detail, /revocation list could not be written/);
+  } finally { third.close(); }
 });

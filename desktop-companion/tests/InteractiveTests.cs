@@ -298,6 +298,9 @@ namespace MissionControlCompanion.Tests
             Eq("task", withRoute.Kind, "the kind is read");
             True(withRoute.ShownInFull, "shown in full: may be granted here");
             True(!a.Task.ShownInFull, "a cut-short brief: refuse only, grant in Mission Control");
+            Eq("1 min 59 s", TaskSummary.Duration(119000), "a time limit is never rounded down");
+            Eq("10 min", TaskSummary.Duration(600000), "whole minutes");
+            Eq("1 s", TaskSummary.Duration(1), "under a second reads as one second, not nothing");
             Throws<FormatException>(() => CompanionParse.Approvals("{\"nope\":[]}"), "no approvals array");
 
             var convs = CompanionParse.Conversations("{\"rows\":[{\"id\":\"c-1\",\"title\":\"FIXTURE chat\",\"updated_at\":1765100000000,\"model\":\"m\"},{\"id\":\"bad id\",\"title\":\"x\"}],\"next\":true}");

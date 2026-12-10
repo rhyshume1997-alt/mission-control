@@ -168,9 +168,11 @@ they were asked for, oldest first, at most 50.
   agent, the brief, the kind, the model route, the budget, the settings
   (`params`), the time limit and the retries. A change to any of them after
   the list was read gets `409 stale`.
-- A task can wait for more than one approval. A grant releases it only when it
-  was the last one pending; until then the task keeps waiting and the others
-  stay listed. A refusal cancels the task.
+- A task can wait for more than one approval. A grant releases it only when
+  every other approval asked for on the same attempt was granted; one still
+  pending, or one that expired unanswered, keeps it waiting. Records from an
+  earlier attempt do not count. A refusal cancels the task. The Agents page
+  follows the same rule.
 - Show the action, the agent, the title, the model route, the budget, the time
   limit and retries, the brief and the settings before offering a decision.
   When the brief or the settings are cut short (`inputTruncated`,

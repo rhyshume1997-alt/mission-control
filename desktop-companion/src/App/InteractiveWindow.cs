@@ -349,7 +349,7 @@ namespace MissionControlCompanion
             return "Action: " + a.Action + "\nAgent: " + t.AgentId + "\nTask: " + t.Title + "\nState: " + t.State.Replace('_', ' ') + (t.StateNote.Length > 0 ? " (" + t.StateNote + ")" : "") +
                 (t.Route.Length > 0 ? "\nModel: " + t.Route : "") + (t.Kind.Length > 0 ? "\nKind: " + t.Kind : "") +
                 (t.Budget.Length > 0 ? "\nBudget: " + (t.BudgetId.Length > 0 ? t.BudgetId + " " : "") + t.Budget : "") +
-                (t.TimeoutMs > 0 ? "\nTime limit: " + Math.Max(1, t.TimeoutMs / 60000) + " min" : "") + (t.MaxAttempts > 0 ? "; tries: " + t.MaxAttempts : "") +
+                (t.TimeoutMs > 0 ? "\nTime limit: " + TaskSummary.Duration(t.TimeoutMs) : "") + (t.MaxAttempts > 0 ? "; tries: " + t.MaxAttempts : "") +
                 "\nAsked: " + When(a.RequestedAt) + "; expires " + When(a.ExpiresAt) + "\n\nBrief" + (t.InputTruncated ? " (first 600 characters)" : "") + ":\n" + t.Input +
                 (t.Params.Length > 0 && t.Params != "{}" ? "\n\nSettings" + (t.ParamsTruncated ? " (first 600 characters)" : "") + ":\n" + t.Params : "") +
                 (t.ShownInFull ? "" : "\n\nPart of this is cut short here, so it can only be refused from here: open it in Mission Control to read all of it and grant it there.");

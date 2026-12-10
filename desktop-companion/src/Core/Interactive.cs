@@ -216,6 +216,14 @@ namespace MissionControlCompanion.Core
         /// companion can still refuse, but granting needs Mission Control, where all of it can be read.
         /// </summary>
         public bool ShownInFull { get { return !InputTruncated && !ParamsTruncated; } }
+
+        /// <summary>A time limit as shown: never rounded down, so it never reads shorter than it is ("1 min 59 s", "10 min").</summary>
+        public static string Duration(long ms)
+        {
+            long s = (ms + 999) / 1000, m = s / 60, r = s % 60;
+            if (m == 0) return s + " s";
+            return r == 0 ? m + " min" : m + " min " + r + " s";
+        }
     }
 
     public sealed class ApprovalItem

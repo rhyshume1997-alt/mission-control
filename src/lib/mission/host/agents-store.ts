@@ -69,6 +69,15 @@ export const tokenConsuming = (providerId: string) => providerId.startsWith("wor
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** Persistence and transactional rules for agents, the task queue, budgets, approvals, stop, recovery and audit. */
+/**
+ * How many other approvals asked for on this task's current attempt are not granted: pending (expired or not) or expired.
+ * A denied one never counts here, because a denial cancels the task. Shared by the Agents page and the companion.
+ */
+export function blockingApprovals(db: DatabaseSync, taskId: string, exceptId: string, attempt: number): number {
+  const rows = db.prepare("select action, digest from agent_approvals where task_id = ? and id <> ? and state in ('pending', 'expired')").all(taskId, exceptId) as { action: string; digest: string }[];
+  return rows.filter((a) => a.digest === sha(`${taskId}|${a.action}|${attempt}`)).length;
+}
+
 export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.now) {
   let depth = 0;
   /**
@@ -524,7 +533,12 @@ export function createAgentsStore(db: DatabaseSync, clock: () => number = Date.n
         }
         db.prepare("update agent_approvals set state=?, decided_by=?, decided_at=? where id=?").run(grant ? "granted" : "denied", user.email, clock(), approvalId);
         const t = requireTask(String(a.task_id));
-        if (t.state === "awaiting_approval") setState(t, grant ? "queued" : "cancelled", grant ? "Approval granted." : "Approval denied.", grant ? {} : { finished: clock() });
+        // As from the companion: a grant releases the task only when no other approval for this attempt is still needed.
+        const others = grant && t.state === "awaiting_approval" ? blockingApprovals(db, t.id, approvalId, t.attempt) : 0;
+        if (others > 0) {
+          db.prepare("update agent_tasks set state_note=? where id=? and state='awaiting_approval'").run(`Approval granted for ${String(a.action)}; ${others} more still needed.`, t.id);
+          event(t.id, "approval", `Approval granted for ${String(a.action)}; ${others} more still needed.`);
+        } else if (t.state === "awaiting_approval") setState(t, grant ? "queued" : "cancelled", grant ? "Approval granted." : "Approval denied.", grant ? {} : { finished: clock() });
         writeAudit(db, user.email, grant ? "Agent approval granted" : "Agent approval denied", `${approvalId} ${a.action}`);
       });
     },
