@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../../deploy/n8n/workflows", import.meta.url));
-const list = (dir: string) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(dir, e.name)) : e.name.endsWith(".json") ? [join(dir, e.name)] : []));
+const list = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(dir, e.name)) : e.name.endsWith(".json") ? [join(dir, e.name)] : []));
 const files = list(root);
 const load = (f: string) => ({ file: f, text: readFileSync(f, "utf8"), json: JSON.parse(readFileSync(f, "utf8")) as Record<string, any> });
 const SAFE_NODES = new Set(["n8n-nodes-base.manualTrigger", "n8n-nodes-base.set", "n8n-nodes-base.noOp", "n8n-nodes-base.stickyNote"]);
