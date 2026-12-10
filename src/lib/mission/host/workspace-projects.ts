@@ -59,7 +59,7 @@ export function createProjects(db: DatabaseSync, store: WorkspaceStore, clock: (
       const project = store.project(owner, chat.projectId);
       const memories = chat.memory && options.memories !== false ? store.memories(owner, { projectId: project.id, enabledOnly: true, cloudOnly: true }).filter((m) => m.scope === "project" && m.projectId === project.id) : [];
       const text = projectContext({ name: project.name, instructions: project.instructions, preferences: memories.map((m) => m.text), recent });
-      const note = options.memories === false ? "Only this project's instructions and a short recent summary. A desktop device never sends saved preferences." : chat.memory ? "Only this project's instructions, its preferences you approved for cloud tools, and a short recent summary. Nothing from other projects." : "This chat has memory switched off, so no preferences went with it.";
+      const note = options.memories === false ? "Only this project's instructions. A desktop device sends no saved preferences and no earlier replies from the chat." : chat.memory ? "Only this project's instructions, its preferences you approved for cloud tools, and a short recent summary. Nothing from other projects." : "This chat has memory switched off, so no preferences went with it.";
       return { projectId: project.id, text, note };
     },
     record(owner: string, h: Omit<Handoff, "createdAt" | "resumeSession" | "resumeAt" | "sessionFolder"> & { resumeSession?: string | null; resumeAt?: number | null; sessionFolder?: string | null; createdAt?: number }) {

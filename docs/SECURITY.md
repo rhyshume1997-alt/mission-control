@@ -163,6 +163,21 @@ in `docs/COMPANION-API.md`. The rules:
   off because no executor can yet be held to reading and searching only (Codex's
   read-only sandbox still allows shell commands); `GET work/repos` returns an
   empty list with the reason.
+- Only a tool the worker is shown to hold to reading may do device work, as
+  author, reviewer or next step (`deviceTools` in `companion-work.ts`). Today
+  that is Claude Code alone: its read-only and research jobs get only Read, Glob
+  and Grep (and web search and fetch for research), with Bash, Edit and Write
+  denied by `--disallowedTools` (`claudeToolPolicy`, `executors.ts`). A read
+  outside its working folder needs a permission a headless run cannot give; that
+  part rests on Claude Code's own default and is reported as a refused call, not
+  proved by a live test here. Codex (its read-only sandbox runs commands and reads
+  anywhere), Gemini (the worker may use the older CLI, and the host cannot tell
+  which), Grok (nothing keeps it to its folder) and ChatGPT are refused, naming the
+  tool and the reason. Research needs a second cleared tool to check it, so with
+  one cleared tool only read-only, single-step work is possible. `GET work/tools`
+  lists both sets. A single step carries no approval digest to the worker: it is
+  built from the stored proposal in the approval transaction, notes on it are
+  refused, and there is no later step to change.
 - The context is the project's own instructions only: no saved memory and no
   earlier replies from the chat. For a reviewed chain the approval travels with
   the task (the plan-approval mechanism) and the worker recomputes it at every
@@ -180,8 +195,18 @@ in `docs/COMPANION-API.md`. The rules:
   its waiting proposals and declines its waiting next steps, in the same
   transaction as the revocation, all audited with history kept. Repeating the
   revoke and the start-up check finish a withdrawal that was cut short, and the
-  worker claim refuses any step of a revoked credential's chain. A next step
-  approved on the web from this work is recorded under the same credential. Every start and decision is recorded as
+  worker claim refuses any step of a revoked credential's chain. If a running
+  step cannot be stopped, the revoke answers `503 withdrawal_incomplete`
+  (`revoked: true`, how many are still running), the marker stays, and the lease
+  start, renewal, logs, checkpoint and result, the successor step and the claim
+  all refuse that chain; a marker that cannot be read counts as revoked. A next
+  step approved on the web from this work is recorded under the same credential.
+  The shared next-step approval (web, typed yes and device alike) checks the
+  credential, the tool and the running limit before it claims the step, and a
+  suggestion is not made for a revoked device's work. A web suggestion replaces
+  only a web step; a device's waiting step is replaced only from its own lineage.
+  Deleting a chat first stops its running plans and chains, and if one cannot be
+  stopped the chat is kept and the delete is an error. Every start and decision is recorded as
   `<operator> (companion <credential id>)`.
 
 ## Delegated work: cancelling and stopping

@@ -138,6 +138,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const spawnStep: Spawn = (chain, next) => {
     const root = store.task(chain.rootTaskId);
     if (!root) throw new AgentsError(409, "review_root_missing");
+    // No later step is created for work whose device has been revoked (or whose marker cannot be read).
+    if (chainMarker(chain.rootTaskId) !== "ok") throw new AgentsError(409, "companion_credential_revoked");
     const actor = { id: "review-chain", email: chain.createdBy || "scheduler", role: "operator", sessionId: "", expiresAt: 0, preview: false } as SessionUser;
     const { params: keepParams, input } = chainStepTask(root, next);
     // A chain whose first step was sized by the estimator sizes each later step for its own tool and role. A chain the
@@ -989,12 +991,17 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
    * Work a companion device started stops with its credential: a step of a chain whose credential has been revoked is never
    * handed to a worker (at claim, and so for a review or revision step created after the revocation as well).
    */
-  function revokedChain(t: TaskRow): boolean {
-    const root = reviews.forTask(t.id)?.rootTaskId ?? t.id;
+  function chainMarker(rootTaskId: string): "ok" | "revoked" | "unknown" {
     try {
-      return db.prepare("select 1 from companion_work_executions c join companion_credentials k on k.id = c.credential_id where c.root_task_id = ? and k.revoked_at is not null").get(root) !== undefined;
-    } catch { return false; }
+      const rows = db.prepare("select k.revoked_at from companion_work_executions c join companion_credentials k on k.id = c.credential_id where c.root_task_id = ?").all(rootTaskId) as { revoked_at: number | null }[];
+      return rows.some((r) => r.revoked_at !== null) ? "revoked" : "ok";
+    } catch { return "unknown"; }
   }
+  /** Fails closed: a marker that cannot be read counts as revoked, so nothing goes on running on a guess. */
+  const chainMarked = (t: TaskRow): "revoked" | "unknown" | null => {
+    const marker = chainMarker(reviews.forTask(t.id)?.rootTaskId ?? t.id);
+    return marker === "ok" ? null : marker;
+  };
 
   function jobFor(t: TaskRow): QueueJob {
     const executor = executorOf(t.route.providerId)!;
@@ -1013,7 +1020,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       prompt = said.content;
     } else ({ prompt, messages } = workerPrompt(template, t));
     const params = conversation === null ? workerParams.parse(t.params) : {};
-    if (conversation === null && revokedChain(t)) throw new Error("the device that started this work has been revoked");
+    const marked = conversation === null ? chainMarked(t) : null;
+    if (marked) throw new Error(marked === "revoked" ? "the device that started this work has been revoked" : "whether the device that started this work is still allowed could not be checked");
     if (conversation === null && "approval" in params && params.approval) checkApproval(t, params.approval);
     return {
       taskId: t.id, attempt: t.attempt, executor, model: workerModel(t.route.modelId), title: t.title.slice(0, 120),
@@ -1050,6 +1058,11 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       lease?.release(taskId);
       const t = store.task(taskId);
       if (!t || t.state !== "running" || t.attempt !== attempt) return;
+      // A result for work whose device has been revoked is not recorded and starts no next step.
+      if (conversationOf(t) === null && chainMarked(t)) {
+        try { store.fail(taskId, "failed", "the device that started this work was revoked, so the result was not recorded", false); } catch (error) { if (!(error instanceof AgentsError)) throw error; }
+        return;
+      }
       const executor = executorOf(t.route.providerId);
       const local = executor !== null && gpuExecutors.includes(executor);
       const tokens = result.usage.inputTokens !== null && result.usage.outputTokens !== null ? result.usage.inputTokens + result.usage.outputTokens : null;
@@ -1096,7 +1109,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     },
     cancelled(taskId, attempt) {
       const t = store.task(taskId);
-      const gone = !t || t.state !== "running" || t.attempt !== attempt || store.stopped();
+      // A chain whose device has been revoked (or whose marker cannot be read) counts as cancelled at every lease check: start, renewal, logs, checkpoint and result.
+      const gone = !t || t.state !== "running" || t.attempt !== attempt || store.stopped() || (conversationOf(t) === null && chainMarked(t) !== null);
       if (gone) lease?.release(taskId);
       return gone;
     },

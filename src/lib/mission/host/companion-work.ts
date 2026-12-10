@@ -23,6 +23,7 @@ import { parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } f
  *   Revoking the credential cancels what it started, in the same transaction that revokes it.
  * - No saved memory and no earlier replies go with the context, and no tool is ever swapped for another.
  */
+// This migration was finalised before its first release: no installation ran an earlier form of it, so it is edited in place.
 export const companionWorkMigration = {
   name: "0046_companion_work.sql",
   sql: `
@@ -66,6 +67,28 @@ export const companionWorkMigration = {
 
 /** Each step may run this long, a failed step is tried at most once more, and a reviewed chain has up to four steps (work, review, revision, review). */
 export const companionWorkLimits = { proposalMs: 15 * 60_000, running: 1, waiting: 10, timeoutMs: chainTimeoutMs, attempts: 2, reviewedSteps: 4 } as const;
+
+type ToolClearance = { ok: true; basis: string } | { ok: false; why: string };
+/**
+ * Which tools may do work started from a device, as author, reviewer or next step. A tool is cleared only when the worker
+ * itself stops it running commands and reading files outside its own working folder in the read-only and research modes,
+ * shown by a code reference. Everything else is refused, naming the tool and the reason, until that is enforced.
+ */
+export const deviceTools: Record<RelayTool, ToolClearance> = {
+  claude_code: { ok: true, basis: "workers/desktop/executors.ts claudeToolPolicy gives a read-only or research job only Read, Glob and Grep (and web search and fetch for research), passes --allowedTools with it and --disallowedTools for Bash, Edit and Write; a read outside the working folder needs a permission a headless run cannot give, and any refused call is reported (permission_denials) and logged as a security event" },
+  codex: { ok: false, why: "its read-only mode still lets it run commands and read files anywhere on the desktop, and the worker has no setting that stops that (executors.ts codexArgs passes only --sandbox read-only)" },
+  gemini: { ok: false, why: "the worker may run it through the older Gemini CLI, whose plan mode is not shown to block commands or reads outside its folder, and the host cannot tell which command-line tool the worker uses (Antigravity's deny rules in agyArgs would block them, but not every worker uses it)" },
+  grok: { ok: false, why: "its default mode refuses only what needs approval, and the worker has nothing that stops it reading outside its folder or running a command that needs none (executors.ts grokMode)" },
+  chatgpt: { ok: false, why: "ChatGPT does not do work started from a device" },
+};
+type Role = "do the work" | "review the work" | "take the next step";
+/** The reason a tool may not be used for device work in this role, naming it; null when it may. */
+export const toolRefusalIn = (table: Record<RelayTool, ToolClearance>, tool: string, role: Role): string | null => {
+  if (!(relayTools as readonly string[]).includes(tool)) return `${tool} cannot be used for work started from a device.`;
+  const c = table[tool as RelayTool];
+  return c.ok ? null : `${relayLabel[tool as RelayTool]} cannot ${role} for a device: ${c.why}.`;
+};
+export const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(deviceTools, tool, role);
 
 const providerOf: Record<string, string> = { claude_code: "Anthropic", codex: "OpenAI", gemini: "Google", grok: "xAI", chatgpt: "OpenAI" };
 const accessText = { read_only: "Read only: it can answer and read, and changes nothing.", research: "Research: it can read the web, and changes nothing." } as const;
@@ -128,11 +151,16 @@ export type CompanionWorkDeps = {
   executions: Executions;
   relay: Relay;
   projects: Projects;
+  /** For tests only: replaces the clearance of named tools, to exercise the reviewed-chain mechanics. Production uses `deviceTools`. */
+  clearance?: Partial<Record<RelayTool, ToolClearance>>;
 };
 
 export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
   const { store, executions, relay, projects } = deps;
   const clock = deps.clock;
+  const table: Record<RelayTool, ToolClearance> = { ...deviceTools, ...deps.clearance };
+  const clearedTools = (): RelayTool[] => relayTools.filter((t) => table[t].ok);
+  const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(table, tool, role);
   const audit = (actor: string, action: string, detail: string) => writeAudit(db, actor, action, detail);
   const immediate = <T>(body: () => T): T => {
     if (db.isTransaction) return body();
@@ -195,7 +223,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       project: extra.project ?? (r.project_id ? { id: String(r.project_id), name: (() => { try { return store.project(String(r.owner), String(r.project_id)).name; } catch { return ""; } })() } : null),
       brief: String(r.brief), contextHash: String(r.context_hash),
       context: (r.context_text as string) ?? null, contextNote: extra.contextNote ?? "",
-      limits: { ...workLimitsView(reviewer), note: `Each step may run up to ${companionWorkLimits.timeoutMs / 60_000} minutes and a step that fails is tried at most once more. A reviewed chain can take up to ${stepsFor(reviewer)} steps, so it can run for up to ${(stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000} minutes in all, before any second attempt.` },
+      limits: { ...workLimitsView(reviewer), retries: companionWorkLimits.attempts - 1, excludesRetriesAndQueue: true, note: `Each step may run up to ${companionWorkLimits.timeoutMs / 60_000} minutes. A step that fails is tried at most ${companionWorkLimits.attempts - 1} more time. ${reviewer ? `A reviewed chain can take up to ${stepsFor(reviewer)} steps, so ${(stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000} minutes in all` : `This is one step, so ${companionWorkLimits.timeoutMs / 60_000} minutes in all`}, but that total leaves out any retry (each step can be tried ${companionWorkLimits.attempts} times) and any time spent waiting for the desktop to pick the job up. There is no later step after a single step, so nothing else is sent after it.` },
+      deviceTools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t] })),
       maxRevisions: reviewer ? 1 : 0,
       sends: sends({ author, reviewer, repo: (r.repo as string) ?? null }),
     };
@@ -203,6 +232,31 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
 
   const api = {
     projects(owner: string) { return { projects: store.projects(owner).map((p) => ({ id: p.id, name: p.name })) }; },
+    /** The tools that may do device work, and the others with the reason each is refused. */
+    tools() {
+      return { tools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t], basis: (table[t] as { basis: string }).basis })), refused: relayTools.filter((t) => !table[t].ok).map((t) => ({ tool: t, label: relayLabel[t], why: (table[t] as { why: string }).why })) };
+    },
+    /** Whether an execution is work a device started. A lookup that fails counts as yes, so the stricter rules apply. */
+    isWork(executionId: string): boolean {
+      try { return db.prepare("select 1 from companion_work_executions where execution_id = ?").get(executionId) !== undefined; } catch { return true; }
+    },
+    /**
+     * The guard every approval and suggestion of a next step passes, on the web, by typed yes or from a device: null when the
+     * step is not from device work or may go ahead, otherwise the reason. The credential must still be valid, the tool cleared,
+     * and (at approval) the device must have no other work running. A lookup that fails refuses.
+     */
+    hopCheck(sourceExecution: string, to: RelayTool | null, stage: "suggest" | "approve"): string | null {
+      try {
+        const c = db.prepare("select credential_id from companion_work_executions where execution_id = ?").get(sourceExecution) as Row | undefined;
+        if (!c) return null;
+        const credentialId = String(c.credential_id);
+        const k = db.prepare("select user_id from companion_credentials where id = ?").get(credentialId) as Row | undefined;
+        if (!k || !credentialOk(credentialId, String(k.user_id))) return "The device that started this work has been revoked or can no longer start work, so no next step can start from it.";
+        if (to) { const why = toolRefusal(to, "take the next step"); if (why) return why; }
+        if (stage === "approve" && liveRoots(credentialId).length >= companionWorkLimits.running) return "This device already has work running. Wait for it to finish or stop it first.";
+        return null;
+      } catch { return "Whether this next step is allowed could not be checked, so it was not started."; }
+    },
     /** Repository work from a device is off for now: no executor can yet be held to reading and searching only. */
     repos() { return { repos: [] as { id: string; project: string }[], reason: "Repository work is not available from a device yet: the tools that read a repository can also run commands, and that cannot be limited here. Ask for research with no repository." }; },
 
@@ -211,7 +265,10 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       if (!gates()) throw new Refusal(404, "not_found", "Not available.");
       const named = parseNamedTool(input.text);
       if (!named) throw new Refusal(400, "name_a_tool", "Name the tool that should do the work, for example \"Get Claude to ...\" or \"Ask Codex to ...\".");
-      if (named.tool === "chatgpt") throw new Refusal(400, "author_not_allowed", "ChatGPT cannot do work started from a device. Name Claude, Codex, Gemini or Grok.");
+      if (clearedTools().length === 0) throw new Refusal(400, "no_tool_cleared", "No tool can be held to reading only yet, so work cannot be started from a device.");
+      if (named.tool === "chatgpt") throw new Refusal(400, "author_not_allowed", `ChatGPT cannot do work started from a device. Name ${clearedTools().map((t) => relayLabel[t]).join(" or ")}.`);
+      const authorWhy = toolRefusal(named.tool, "do the work");
+      if (authorWhy) throw new Refusal(400, "tool_not_cleared", `${authorWhy} Name ${clearedTools().map((t) => relayLabel[t]).join(" or ")} instead.`);
       if (named.objective.trim().length < 2) throw new Refusal(400, "say_what", `Say what you want ${relayLabel[named.tool]} to do, after its name.`);
       if (named.objective.length > relayLimits.brief) throw new Refusal(400, "brief_too_long", "That brief is too long to send.");
       const profile = input.profile ?? "read_only";
@@ -221,8 +278,12 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       const reviewerNamed = namedReviewer(input.text);
       if (reviewerNamed === "chatgpt") throw new Refusal(400, "reviewer_not_allowed", "ChatGPT cannot review work started from a device.");
       if (reviewerNamed && reviewerNamed === named.tool) throw new Refusal(400, "reviewer_same", "The reviewer must be a different tool from the one doing the work.");
+      if (reviewerNamed) { const why = toolRefusal(reviewerNamed, "review the work"); if (why) throw new Refusal(400, "tool_not_cleared", why); }
+      // Research needs a second tool to check it; if none is cleared, say so rather than picking one that is not.
+      if (!reviewerNamed && profile !== "read_only" && !clearedTools().some((t) => t !== named.tool)) throw new Refusal(400, "no_reviewer_cleared", "Research needs a second tool to check it, and no other tool is cleared for work started from a device. Ask for read-only work with no reviewer.");
       const reviewer = relay.chooseReviewer(named.tool, reviewerNamed, profile, repo);
       if (reviewer === "chatgpt" || reviewer === named.tool) throw new Refusal(400, "reviewer_not_allowed", "That reviewer cannot be used.");
+      if (reviewer) { const why = toolRefusal(reviewer, "review the work"); if (why) throw new Refusal(400, "tool_not_cleared", why); }
       if (!relayTools.includes(named.tool)) throw new Refusal(400, "author_not_allowed", "That tool cannot be used.");
       const now = clock();
       const owner = user.id;
@@ -278,6 +339,11 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         const author = String(p.author) as RelayTool;
         const storedReviewer = (p.reviewer as string) ?? null;
         const repo = (p.repo as string) ?? null;
+        // Re-checked at approval: a tool that is not cleared never starts, whatever was stored.
+        const authorWhy = toolRefusal(author, "do the work");
+        if (authorWhy) return fail(409, "tool_not_cleared", authorWhy);
+        const reviewerWhy = storedReviewer ? toolRefusal(storedReviewer, "review the work") : null;
+        if (reviewerWhy) return fail(409, "tool_not_cleared", reviewerWhy);
         // A reviewer the owner did not name is picked again now. If a different tool would be picked, nothing is swapped silently.
         if (Number(p.reviewer_named) !== 1) {
           const pick = relay.chooseReviewer(author, null, profile, repo);
@@ -378,7 +444,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         const h = db.prepare("select * from ws_hops where id = ? and owner = ?").get(hopId, user.id) as Row | undefined;
         if (!h || !ownsExecution(credentialId, String(h.source_execution))) return fail(404, "not_found", "That proposal was not found.");
         // The same tool rules as a proposal: ChatGPT never does work started from a device.
-        if (!relayTools.includes(String(h.to_tool) as RelayTool) || h.to_tool === "chatgpt") return fail(409, "refused", `${relayLabel[String(h.to_tool) as RelayTool] ?? String(h.to_tool)} cannot do work started from a device.`);
+        const hopWhy = toolRefusal(String(h.to_tool), "take the next step");
+        if (hopWhy) return fail(409, "refused", hopWhy);
         if (liveRoots(credentialId).length >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
         const execution = relay.hops.approve(user, hopId, input.digest);
         link(execution.id, credentialId, execution.rootTaskId, "hop", hopId);
@@ -417,15 +484,17 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
      * History stays. Safe to run again: it only acts on what is still live. Run in the transaction that revokes the credential,
      * again when an operator repeats the revoke, and at start.
      */
-    revoked(credentialId: string, revokedBy: string): { cancelled: number; proposals: number; hops: number } {
+    revoked(credentialId: string, revokedBy: string): { cancelled: number; failed: number; proposals: number; hops: number } {
       const c = db.prepare("select c.user_id, c.name, u.email from companion_credentials c join users u on u.id = c.user_id where c.id = ?").get(credentialId) as Row | undefined;
-      if (!c) return { cancelled: 0, proposals: 0, hops: 0 };
+      if (!c) return { cancelled: 0, failed: 0, proposals: 0, hops: 0 };
       const actor = `${String(c.email).slice(0, 120 - ` (companion ${credentialId})`.length)} (companion ${credentialId})`;
       const owner: SessionUser = { id: String(c.user_id), email: actor, role: "operator", sessionId: `companion:${credentialId}`, expiresAt: clock() + 60_000, preview: false };
       return immediate(() => {
         let cancelled = 0;
+        let failed = 0;
         for (const root of liveRoots(credentialId)) {
           try { executions.cancelRoot(owner, root); cancelled++; audit(actor, "Execution stopped", `${root} (credential revoked by ${revokedBy})`); } catch (err) {
+            failed++;
             audit(actor, "Execution could not be stopped", `${root} (credential revoked): ${err instanceof Error ? err.message : "unknown"}`);
           }
         }
@@ -433,7 +502,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         const proposals = Number(db.prepare("update companion_work_proposals set state = 'revoked', decided_at = ? where credential_id = ? and state = 'proposed'").run(t, credentialId).changes);
         const hops = Number(db.prepare("update ws_hops set state = 'declined', decided_at = ? where state = 'proposed' and source_execution in (select execution_id from companion_work_executions where credential_id = ?)").run(t, credentialId).changes);
         if (cancelled || proposals || hops) audit(actor, "Companion work revoked", `${credentialId}: ${cancelled} running stopped, ${proposals} proposals revoked, ${hops} next steps declined (revoked by ${revokedBy})`);
-        return { cancelled, proposals, hops };
+        return { cancelled, failed, proposals, hops };
       });
     },
     /** At start: finish the withdrawal for any revoked credential that still has live work, in case an earlier one was cut short. */
@@ -465,6 +534,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     try {
       if (method === "GET" && route === "projects") return json(api.projects(need().id));
       if (method === "GET" && route === "repos") { need(); return json(api.repos()); }
+      if (method === "GET" && route === "tools") { need(); return json(api.tools()); }
       if (method === "POST" && route === "propose") {
         const input = proposeSchema.parse(await ctx.body());
         return json(api.propose(need(), id, input, gates), 201);

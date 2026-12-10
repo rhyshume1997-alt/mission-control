@@ -4,6 +4,7 @@ import { writeAudit, type SessionUser } from "./auth.ts";
 import { ExecutionRefused, routeFor, type ExecutionRow, type Executions } from "./workspace-executions.ts";
 import type { Plans } from "./workspace-plans.ts";
 import type { Projects } from "./workspace-projects.ts";
+import { reviewLimits } from "../agents/review.ts";
 import { newSessionNote, resumeNote, resumeRefusals, type RecentItem } from "../workspace/projects.ts";
 import { followUpBrief, forwardBrief, hopFraming, hopLimit, isPlainYes, parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
 
@@ -27,7 +28,14 @@ const NL = String.fromCharCode(10);
 type Row = Record<string, unknown>;
 export type Hop = { id: string; chatId: string; sourceExecution: string; hopNo: number; to: RelayTool; toLabel: string; brief: string; digest: string; state: "proposed" | "approved" | "declined" | "superseded"; executionId: string | null; limit: number };
 
-export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null, clock: () => number = Date.now, projects: Projects | null = null, onHopStarted: (sourceExecution: string, child: ExecutionRow) => void = () => {}) {
+/**
+ * What the relay asks of companion work (a desktop device's work) when a next step is suggested or approved, on the web or on
+ * the device alike: whether an execution is such work, and the reason a next step from it may not be taken (null if it may).
+ */
+export type CompanionHops = { isWork(executionId: string): boolean; check(sourceExecution: string, to: RelayTool | null, stage: "suggest" | "approve"): string | null };
+const noCompanion: CompanionHops = { isWork: () => false, check: () => null };
+
+export function createRelay(db: DatabaseSync, executions: Executions, plans: Plans | null, clock: () => number = Date.now, projects: Projects | null = null, onHopStarted: (sourceExecution: string, child: ExecutionRow) => void = () => {}, companion: CompanionHops = noCompanion) {
   const guard = (user: SessionUser) => {
     // The routes already hide the workspace from everyone but the owner; this keeps the rule in the module as well.
     if (user.role !== "operator" || user.preview) throw new ExecutionRefused("Only the owner can send work to the agents.");
@@ -163,16 +171,25 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const at = hopsDone(e.id);
     if (at.done >= hopLimit) throw new ExecutionRefused(`That was the ${hopLimit}rd step from your message. Write a new message to go further.`);
     const from = e.author as RelayTool;
-    const others = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== from);
+    // A next step from a device's work is never suggested once its credential is revoked, and only to a tool cleared for device work.
+    const credentialWhy = companion.check(e.id, null, "suggest");
+    if (credentialWhy) throw new ExecutionRefused(credentialWhy);
+    const installedOthers = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== from);
+    const others = installedOthers.filter((t) => companion.check(e.id, t, "suggest") === null);
     const next = to ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
-    if (!next || !others.includes(next)) throw new ExecutionRefused("No other tool is available on an online desktop worker now to pass this to.");
+    if (to && !others.includes(to)) { const why = companion.check(e.id, to, "suggest"); if (why) throw new ExecutionRefused(why); }
+    if (!next || !others.includes(next)) throw new ExecutionRefused(installedOthers.length > 0 && others.length === 0 ? (companion.check(e.id, installedOthers[0]!, "suggest") ?? "No other tool is available on an online desktop worker now to pass this to.") : "No other tool is available on an online desktop worker now to pass this to.");
     const brief = forwardBrief({ from, reply, note: hopFraming });
     const hopNo = at.done + 1;
     const id = randomUUID();
     const t = clock();
     immediate(() => {
-      // A device's suggestion replaces only a waiting one from its own lineage, never another's in the same chat.
-      db.prepare("update ws_hops set state = 'superseded', decided_at = ? where owner = ? and chat_id = ? and state = 'proposed' and (? = 0 or origin = ?)").run(t, user.id, chatId, lineageOnly ? 1 : 0, at.origin);
+      // Among ordinary web steps a new suggestion replaces the one waiting in the chat. When either side is a device's work, it
+      // replaces only a waiting step from its own lineage, so neither surface can displace the other's.
+      const newIsDevice = lineageOnly || companion.isWork(e.id);
+      for (const w of db.prepare("select id, origin, source_execution from ws_hops where owner = ? and chat_id = ? and state = 'proposed'").all(user.id, chatId) as Row[]) {
+        if (w.origin === at.origin || (!newIsDevice && !companion.isWork(String(w.source_execution)))) db.prepare("update ws_hops set state = 'superseded', decided_at = ? where id = ? and state = 'proposed'").run(t, w.id as string);
+      }
       db.prepare("insert into ws_hops (id, owner, chat_id, source_execution, origin, hop_no, to_tool, brief, digest, state, execution_id, created_at, decided_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', null, ?, null)")
         .run(id, user.id, chatId, e.id, at.origin, hopNo, next, brief, hopDigest(e.id, next, brief, hopNo), t);
     });
@@ -184,6 +201,10 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (hop.state !== "proposed") throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
     if (digest !== hop.digest) throw new ExecutionRefused("The proposal changed since you looked at it. Read it again before approving.");
     return immediate(() => {
+      // Before the row is claimed, for the web, the typed yes and a device alike: a revoked device's work, a tool not cleared for
+      // device work, or a device that already has work running starts nothing.
+      const why = companion.check(hop.sourceExecution, hop.to, "approve");
+      if (why) throw new ExecutionRefused(why);
       const claimed = db.prepare("update ws_hops set state = 'approved', decided_at = ? where id = ? and owner = ? and state = 'proposed' and digest = ?").run(clock(), id, user.id, digest);
       if (Number(claimed.changes) !== 1) throw new ExecutionRefused("That proposal is no longer waiting for your approval.");
       // The text is the stored, approved text; the reply is read again only to be sure it still exists, and is not re-inserted.
@@ -265,6 +286,13 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       mustBeInstalled(a.author);
       if (a.reviewer) mustBeInstalled(a.reviewer);
       const hand = handoffFor(user.id, chatId, a.author, "sent", true, undefined, { profile: a.profile, repo: a.repo }, false);
+      // The reviewer receives the brief and the context as one text of at most reviewLimits.briefChars. If they are longer, it
+      // would not see all of what the approval says it sees, so nothing is proposed.
+      const sentText = a.context !== undefined ? a.context : hand?.text ?? null;
+      if (a.reviewer) {
+        const length = sentText ? a.objective.length + 2 + sentText.length : a.objective.length;
+        if (length > reviewLimits.briefChars) throw new ExecutionRefused(`The brief and the project context come to ${length} characters, and ${relayLabel[a.reviewer]} reviews at most ${reviewLimits.briefChars}, so it would not see all of it. Shorten the brief, or ask without a reviewer.`);
+      }
       const targets = executions.targets();
       const route = routeFor(targets, a.author, a.reviewer ?? a.author);
       const rebuilt = hand?.text ?? null;

@@ -213,6 +213,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     ozoLocalHandle = ozoLocal;
     workspace = createWorkspace(db, {
       ozoLocal,
+      ...(config.companionClearance ? { companionClearance: config.companionClearance } : {}),
       creative: { projects: config.creativeProjects ?? ["RDH Coaching"], renderBusy: config.creativeRenderBusy ?? createRenderDetector() },
       secretsDir,
       prices: () => anthropicPrices,
@@ -1171,11 +1172,21 @@ async function companionCredentials(ctx: Ctx, request: Request, path: string, me
     const own = !db.isTransaction;
     if (own) db.exec("begin immediate");
     let fresh = false;
+    // The marker (revoked_at) is durable whatever happens to the withdrawal: a failure to stop running work is reported, never
+    // hidden, and the worker routes refuse every step of the chain while the marker stands.
+    let stillRunning = 0;
+    let withdrawalError: string | null = null;
     try {
       fresh = ctx.companion.revoke(id, user.email);
-      try { ctx.workspace.companionWork?.revoked(id, user.email); } catch (error) { writeAudit(db, user.email, "Companion work could not be fully withdrawn", `${id}: ${error instanceof Error ? error.message : "unknown"}. Revoke it again to finish.`); }
+      try { stillRunning = ctx.workspace.companionWork?.revoked(id, user.email).failed ?? 0; } catch (error) {
+        withdrawalError = error instanceof Error ? error.message : "unknown";
+        writeAudit(db, user.email, "Companion work could not be fully withdrawn", `${id}: ${withdrawalError}. Revoke it again to finish.`);
+      }
       if (own) db.exec("commit");
     } catch (error) { if (own && db.isTransaction) db.exec("rollback"); throw error; }
+    if (stillRunning > 0 || withdrawalError !== null) {
+      return json({ error: "withdrawal_incomplete", revoked: true, stillRunning, message: "The device is revoked, but not all of its work could be stopped. Every step of that work is refused from now on. Revoke it again to finish stopping it." }, 503);
+    }
     return json(fresh ? { ok: true } : { ok: true, repeated: true });
   }
   return json({ error: "not_found" }, 404);

@@ -316,6 +316,7 @@ gates, budgets, stop and cancel as work started on the web.
 |---|---|
 | `GET work/projects` | `{ projects: [{ id, name }] }` and nothing else |
 | `GET work/repos` | Always `{ repos: [], reason }` for now: repository work is not offered from a device |
+| `GET work/tools` | `{ tools, refused }`: the tools cleared for device work (today Claude Code only) with the code that enforces it, and the others with the reason each is refused |
 | `POST work/propose` | Body `{ text, projectId?, repo?, profile? }`. Stores a proposal and starts nothing. `201 { proposal }` |
 | `POST work/approve` | Body `{ proposalId, digest }`. Starts it, once. `201 { execution }` |
 | `POST work/proposals/<id>/refuse` | Drops a waiting proposal |
