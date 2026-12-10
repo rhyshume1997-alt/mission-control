@@ -43,7 +43,7 @@ Ozo is finished and reviewed. ChatGPT said SHIP on 10 Dec. It's on `claude/ozo-i
 ## 4. At the PC
 
 0. **Desktop hand-off (PR #27).** ~~Install Claude Code where the worker can see it~~: done on 10 Dec, at your request. Claude Code 2.1.337 is installed outside the app, and the read-only check passed 12 of 12 from the worker's own scheduled task. What's left:
-   1. Merge https://github.com/rhyshume1997-alt/mission-control/pull/27. ChatGPT said SHIP. Tell Claude "merge PR 27".
+   1. ~~Merge PR #27~~: merged on 10 Dec at 23:35 (c50db74). All 7 CI checks passed.
    2. After the merge, Claude sets the worker's Claude command to the full path of that `claude.exe` (no extra arguments), updates and restarts the worker, then runs one small test job. Nothing is deployed before you say so.
 1. **Desktop companion:** when it's ready, run it once. Windows may ask whether to allow it. Then link it to Mission Control with the read-only code that Settings shows.
 2. **First creative test (about 15 minutes, when you're not editing):** open DaVinci Resolve with a new, empty project. Then tell Claude "creative test". Claude makes a disposable copy of RDH Video Studio with two test clips, and asks Ozo to put them on a timeline. You approve the card. Nothing touches your real projects or footage.
