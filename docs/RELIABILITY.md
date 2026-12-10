@@ -25,8 +25,9 @@ gone. In particular:
   disk or container whose figures fail is "not checked", never "fine";
 - a disk or container that drops out of the list leaves its problem open (Docker lists running containers only, so
   a container that stopped cannot be told apart from one that was removed);
-- disk and container figures count only from a sample taken within the heartbeat limit, timed by when the collector
-  took it, not when it arrived. A sample stamped more than five minutes in the future is not used;
+- disk and container figures come from the newest sample by when the collector took it, not when it arrived, so a
+  sample that arrives late never replaces a newer one, after a restart too. They count only if that sample was taken
+  within the heartbeat limit. A sample stamped more than five minutes in the future is never chosen;
 - each reading counts once: checking the same stored sample again every minute does not move recovery on, and a
   reading taken before the last one counted (a delayed sample arriving late) is ignored, whether it shows a problem or
   not: a late clear reading cannot start recovery before the last known problem, and a late problem reading cannot

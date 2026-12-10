@@ -262,6 +262,31 @@ describe("health watch on a real database", () => {
     assert.deepEqual(w.tick().map((p) => p.kind), ["resolved"]);
   });
 
+  it("the newest sample by collection time is used, so a late one changes nothing, even after a restart", async () => {
+    const healthy = { storage: [{ mount: "/", usedBytes: 10 * GB, totalBytes: 100 * GB }], docker: [] };
+    const critical = { storage: [{ mount: "/", usedBytes: 99 * GB, totalBytes: 100 * GB }], docker: [] };
+    // A subject that has never had a problem: a late critical sample taken five minutes before the newest healthy one.
+    let now = Date.now();
+    lenovoSample(now, healthy);
+    assert.deepEqual(watch(() => now).tick(), []);
+    now += 60_000;
+    lenovoSample(now, critical);
+    host.db.prepare("update telemetry set collected_at = ? where received_at = ?").run(now - 6 * 60_000, now);
+    assert.equal(readHealthFacts(host.db, dir, () => "ok", now).lenovo!.storage![0]!.usedBytes, 10 * GB);
+    assert.deepEqual(watch(() => now).tick(), [], "a fresh watch (a restart) is not fooled either");
+    // A problem that resolved, a restart, then a late critical sample from before the newest healthy one.
+    now += 60_000; lenovoSample(now, critical);
+    const w = watch(() => now);
+    assert.equal(w.tick().length, 1);
+    for (let m = 1; m <= 17; m++) { now += 60_000; lenovoSample(now, healthy); w.tick(); }
+    assert.equal((await rows())[0]!.severity, "info", "resolved");
+    const newestHealthy = now;
+    now += 60_000; lenovoSample(now, critical);
+    host.db.prepare("update telemetry set collected_at = ? where received_at = ?").run(newestHealthy - 5 * 60_000, now);
+    assert.deepEqual(watch(() => now).tick(), [], "the late sample does not reopen it after a restart");
+    assert.equal((await rows())[0]!.severity, "info");
+  });
+
   it("a sample stamped in the future is not used, and a delayed one counts from when it was taken", () => {
     const now = Date.now();
     lenovoSample(now, full);

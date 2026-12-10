@@ -72,10 +72,18 @@ export function readHealthFacts(db: DatabaseSync, dataDir: string, storageBudget
     .prepare("select id, interval_sec, last_heartbeat_at from collectors where inventory_id = 'lenovo' and revoked_at is null order by created_at desc limit 1")
     .get() as { id: string; interval_sec: number; last_heartbeat_at: number | null } | undefined;
   if (row) {
-    const sample = db.prepare("select payload, received_at, collected_at from telemetry where collector_id = ? order by received_at desc limit 1").get(row.id) as { payload: string; received_at: number; collected_at: number } | undefined;
+    // The newest sample by when it was taken, not when it arrived: a sample that arrives late never replaces a newer one,
+    // whatever the watch remembers (so this holds across restarts, and for subjects that have never had a problem).
+    // One stamped in the future is never chosen. The collector keeps at most 200 samples, so the sort is cheap.
+    const sample = db
+      .prepare(
+        `select payload, received_at, collected_at from telemetry
+         where collector_id = ? and collected_at <= received_at + ? and collected_at <= ?
+         order by collected_at desc, received_at desc limit 1`,
+      )
+      .get(row.id, CLOCK_SKEW_MS, now + CLOCK_SKEW_MS) as { payload: string; received_at: number; collected_at: number } | undefined;
     let lists: Pick<Lenovo, "storage" | "docker" | "rejected"> = { storage: null, docker: null, rejected: { disks: [], containers: [] } };
-    // A sample counts from when it was taken, not when it arrived; one stamped in the future is not used at all.
-    const takenAt = sample && Number.isFinite(sample.collected_at) && sample.collected_at <= Math.min(sample.received_at, now) + CLOCK_SKEW_MS ? Math.min(sample.collected_at, sample.received_at) : null;
+    const takenAt = sample && Number.isFinite(sample.collected_at) ? Math.min(sample.collected_at, sample.received_at) : null;
     if (sample && takenAt !== null) {
       try { lists = sampleLists(JSON.parse(sample.payload)); } catch { /* an unreadable sample carries nothing */ }
     }
