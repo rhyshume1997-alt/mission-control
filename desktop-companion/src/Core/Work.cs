@@ -42,6 +42,10 @@ namespace MissionControlCompanion.Core
         public WorkTool Author, Reviewer;
         public WorkLimits Limits;
         public int MaxRevisions;
+        /// <summary>The rules for device work the approval binds: their version and a short fingerprint (empty when the server sent none).</summary>
+        public int PolicyVersion; public string PolicyFingerprint = "";
+        /// <summary>The token budget the approval binds. Reserved, not a hard ceiling: TokenCap is -1 when none is set, and 0 with HasSpend false when the server sent nothing.</summary>
+        public bool HasSpend; public long TokenCap, StepCeiling; public string SpendNote = "";
         public List<WorkSend> Sends = new List<WorkSend>();
         /// <summary>The brief and the context reached us whole and unaltered, so what is shown is exactly what would be sent.</summary>
         public bool BriefInFull, ContextInFull;
@@ -83,6 +87,7 @@ namespace MissionControlCompanion.Core
     public static class WorkParse
     {
         public const int MaxBrief = 20000, MaxContext = 60000, MaxReplyText = 64000, MaxReceives = 600;
+        static readonly Regex FingerprintRx = new Regex("^[0-9a-f]{12}$", RegexOptions.CultureInvariant);
         static readonly Regex ProposalIdRx = new Regex("^cw-[0-9a-f]{16}$", RegexOptions.CultureInvariant);
         static readonly Regex DigestRx = new Regex("^[0-9a-f]{64}$", RegexOptions.CultureInvariant);
         static readonly Regex HopDigestRx = new Regex("^[0-9a-f]{16,64}$", RegexOptions.CultureInvariant);
@@ -193,6 +198,21 @@ namespace MissionControlCompanion.Core
                 Note = UntrustedText.Line(Json.Str(lim, "note"), 500),
             };
             w.MaxRevisions = Small(p, "maxRevisions", 100);
+            var pol = Json.Obj(Json.Get(p, "policy"));
+            if (pol != null)
+            {
+                w.PolicyVersion = Small(pol, "version", 100000);
+                var fp = Json.Str(pol, "fingerprint");
+                w.PolicyFingerprint = fp != null && FingerprintRx.IsMatch(fp) ? fp : "";
+            }
+            var spend = Json.Obj(Json.Get(p, "spend"));
+            if (spend != null)
+            {
+                w.HasSpend = true;
+                w.TokenCap = Json.Get(spend, "tokenCap") == null ? -1 : (long)Math.Max(0, Math.Min(1e12, Json.Num(spend, "tokenCap", 0)));
+                w.StepCeiling = (long)Math.Max(0, Math.Min(1e12, Json.Num(spend, "maxStepReservation", 0)));
+                w.SpendNote = UntrustedText.Line(Json.Str(spend, "note"), 600);
+            }
             var sends = Json.Arr(Json.Get(p, "sends"));
             if (sends != null)
                 foreach (var o in sends)
@@ -299,6 +319,9 @@ namespace MissionControlCompanion.Core
         /// <summary>The Work tab exists only when the credential's own session lists the "work" scope. Without it there is no tab at all.</summary>
         public static bool ShowTab(SessionInfo s) { return s != null && s.Work; }
 
+        /// <summary>The window title says "work" only when this credential has the work scope.</summary>
+        public static string WindowTitle(SessionInfo s) { return "Mission Control companion: " + (ShowTab(s) ? "Ozo, approvals and work" : "Ozo and approvals"); }
+
         public const string AfterApproval = "the job starts once, on your desktop worker, and runs under the limits above. You can watch it here and stop it. Nothing has started yet, and nothing starts unless you press Approve.";
         public const string NoRepo = "Repository access is not available from this device.";
         public const string StaleMessage = "This changed since you saw it. Ask again.";
@@ -365,6 +388,14 @@ namespace MissionControlCompanion.Core
             b.Append(".\n");
             if (p.Limits.Note.Length > 0) b.Append("    ").Append(p.Limits.Note).Append('\n');
             if (p.MaxRevisions > 0) b.Append("Revisions: up to ").Append(p.MaxRevisions).Append(".\n");
+            b.Append("Rules for device work: ").Append(p.PolicyFingerprint.Length > 0 ? "version " + p.PolicyVersion + ", fingerprint " + p.PolicyFingerprint + ". The server refuses to start this if they change before it begins." : "not reported by the server.").Append('\n');
+            if (!p.HasSpend) b.Append("Token budget: not reported by the server.\n");
+            else
+            {
+                b.Append("Token budget (reserved, not a hard ceiling): ").Append(p.TokenCap < 0 ? "no limit is set for this agent, so nothing can start" : "your limit for this agent is " + p.TokenCap.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("en-GB")) + " tokens")
+                    .Append("; each step reserves up to ").Append(p.StepCeiling.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("en-GB"))).Append(" tokens before it starts.\n");
+                if (p.SpendNote.Length > 0) b.Append("    ").Append(p.SpendNote).Append('\n');
+            }
             b.Append("Expires: ").Append(When(p.ExpiresAt));
             if (p.ExpiresAt > 0) b.Append(nowMs >= p.ExpiresAt ? " (already expired)" : " (in " + Math.Max(1, (p.ExpiresAt - nowMs + 59999) / 60000) + " min)");
             b.Append("\n\nWhat happens after you approve: ").Append(AfterApproval).Append("\n");

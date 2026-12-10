@@ -91,7 +91,7 @@ export function characterFor(adapter: string | null, model: string | null): stri
 }
 
 export type WorkerReport = { online: boolean; executors: { id: string; verified: boolean; models: string[] }[] };
-export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Test hook only: which tools are cleared for companion work. */ companionClearance?: Record<string, { ok: true; basis: string } | { ok: false; why: string }>; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal; /** Creative hand-offs to the owner's video project: which projects count as creative, and the render check. */ creative?: { projects: string[]; renderBusy: () => Promise<string | null> | string | null } };
+export type WorkspaceOptions = { adapters: Adapter[]; prices: () => Record<string, Price>; secretsDir: string; clock?: () => number; workers?: () => WorkerReport[]; tools?: Tool[]; runMissions?: boolean; executions?: ExecutionPort; /** Test hook only: which tools are cleared for companion work. */ companionClearance?: Record<string, { ok: true; basis: string } | { ok: false; why: string }>; /** Test hook only: next steps from device work (off in this version). */ companionHops?: boolean; /** Ozo's small local model, when this host has a local runtime. */ ozoLocal?: OzoLocal; /** Creative hand-offs to the owner's video project: which projects count as creative, and the render check. */ creative?: { projects: string[]; renderBusy: () => Promise<string | null> | string | null } };
 
 /**
  * Other ways to reach a provider, besides a direct API key. Each runs through the desktop worker, which only runs
@@ -156,7 +156,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     renderBusy: options.creative?.renderBusy ?? (() => null),
   }) : null;
   // The companion work scope: a thin, allow-listed bridge to the same executions and relay, for a named desktop device.
-  const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod, ...(options.companionClearance ? { clearance: options.companionClearance } : {}) }) : null;
+  const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod, ...(options.companionHops ? { hops: true } : {}), ...(options.companionClearance ? { clearance: options.companionClearance } : {}) }) : null;
   companionWorkRef = companionWork;
   const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
@@ -262,7 +262,18 @@ ${esc(body)}
     try {
       const chat = store.chat(owner, chatId);
       const all = store.messages(owner, chatId);
-      const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim());
+      // What a desktop device's work said never goes to a model on a later ordinary message: not its reply, and not the
+      // request that started it. The owner still sees both in the chat; only the history sent onward leaves them out.
+      const fromDevice = new Set<string>();
+      if (executions) {
+        for (const e of executions.list(owner, chatId)) if (e.replyId && companionWorkRef?.isWork(e.id)) fromDevice.add(e.replyId);
+        for (const m of all) {
+          if (!fromDevice.has(m.id) || !m.parentId) continue;
+          const siblings = all.filter((x) => x.parentId === m.parentId);
+          if (siblings.every((x) => fromDevice.has(x.id))) fromDevice.add(m.parentId);
+        }
+      }
+      const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim() && !fromDevice.has(m.id));
       const latest = thread[thread.length - 1];
       if (!latest || latest.role !== "user") throw new AdapterError("bad_request", "There is no question to answer.");
       const { list } = await modelOptions(owner);

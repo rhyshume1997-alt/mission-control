@@ -7,7 +7,8 @@ import type { Relay } from "./workspace-relay.ts";
 import type { Projects } from "./workspace-projects.ts";
 import { NotFound, type WorkspaceStore } from "./workspace-store.ts";
 import { parseNamedTool, relayLabel, relayLimits, relayTools, type RelayTool } from "../workspace/relay.ts";
-import { claudeToolPolicy, isolationWidening } from "../../../../workers/desktop/executors.ts";
+import { deviceWorkMaxTurns } from "../workers/protocol.ts";
+import { claudePolicyFingerprint } from "../../../../workers/desktop/executors.ts";
 
 /**
  * The companion work scope: a named device may ask for agent work, see exactly what would be sent, and start it only
@@ -59,7 +60,12 @@ export const companionWorkMigration = {
       root_task_id text not null,
       origin text not null check (origin in ('proposal','hop')),
       origin_id text not null,
-      created_at integer not null
+      created_at integer not null,
+      -- What the owner approved: the host policy fingerprint, the worker-side Claude isolation fingerprint and the agent's token cap.
+      -- A step is claimed only while the host still has the same policy and cap, and only by a worker reporting the same Claude fingerprint.
+      policy text not null,
+      claude_policy text not null,
+      token_cap integer
     ) strict;
     create index companion_work_executions_credential on companion_work_executions (credential_id);
     create index companion_work_executions_root on companion_work_executions (root_task_id);
@@ -67,9 +73,10 @@ export const companionWorkMigration = {
 };
 
 /** Each step may run this long, a failed step is tried at most once more, and a reviewed chain has up to four steps (work, review, revision, review). */
-export const companionWorkLimits = { proposalMs: 15 * 60_000, running: 1, waiting: 10, timeoutMs: chainTimeoutMs, attempts: 2, reviewedSteps: 4 } as const;
+export const companionWorkLimits = { proposalMs: 15 * 60_000, running: 1, waiting: 10, timeoutMs: chainTimeoutMs, attempts: 2, reviewedSteps: 4, maxTurns: deviceWorkMaxTurns } as const;
 
-type ToolClearance = { ok: true; basis: string } | { ok: false; why: string };
+/** `why` is plain English for the owner; `technical` is the code-level reason (kept here and in docs/SECURITY.md, never shown to the owner). `permanent`: not "yet". */
+type ToolClearance = { ok: true; basis: string } | { ok: false; why: string; technical?: string; permanent?: boolean };
 /**
  * Which tools may do work started from a device, as author, reviewer or next step. A tool is cleared only when the worker
  * itself stops it running commands and reading files outside its own working folder in the read-only and research modes,
@@ -77,17 +84,19 @@ type ToolClearance = { ok: true; basis: string } | { ok: false; why: string };
  */
 export const deviceTools: Record<RelayTool, ToolClearance> = {
   claude_code: { ok: true, basis: "workers/desktop/executors.ts: a read-only or research job runs with claudeToolPolicy (only Read, Glob and Grep, plus web search and fetch for research) and claudeIsolationArgs (--restricted, --strict-mcp-config, --disable-slash-commands, --tools). Shown live on 10 December 2026 with Claude Code 2.1.337: no read outside the job folders (absolute path, junction, Glob or Grep), no shell, no write, no MCP tool; refused calls appear in permission_denials and are logged as security events" },
-  codex: { ok: false, why: "its read-only mode still lets it run commands and read files anywhere on the desktop, and the worker has no setting that stops that (executors.ts codexArgs passes only --sandbox read-only)" },
-  gemini: { ok: false, why: "the worker may run it through the older Gemini CLI, whose plan mode is not shown to block commands or reads outside its folder, and the host cannot tell which command-line tool the worker uses (Antigravity's deny rules in agyArgs would block them, but not every worker uses it)" },
-  grok: { ok: false, why: "its default mode refuses only what needs approval, and the worker has nothing that stops it reading outside its folder or running a command that needs none (executors.ts grokMode)" },
-  chatgpt: { ok: false, why: "ChatGPT does not do work started from a device" },
+  codex: { ok: false, why: "its read-only mode can still run commands on your PC", technical: "its read-only mode still lets it run commands and read files anywhere on the desktop, and the worker has no setting that stops that (executors.ts codexArgs passes only --sandbox read-only)" },
+  gemini: { ok: false, why: "it cannot yet be held to reading only on your PC, so it could run commands or read files outside the project", technical: "the worker may run it through the older Gemini CLI, whose plan mode is not shown to block commands or reads outside its folder, and the host cannot tell which command-line tool the worker uses (Antigravity's deny rules in agyArgs would block them, but not every worker uses it)" },
+  grok: { ok: false, why: "its default mode can still read files outside the project and run commands on your PC", technical: "its default mode refuses only what needs approval, and the worker has nothing that stops it reading outside its folder or running a command that needs none (executors.ts grokMode)" },
+  chatgpt: { ok: false, why: "it is not a tool a device can start work with", permanent: true, technical: "ChatGPT does not do work started from a device" },
 };
 type Role = "do the work" | "review the work" | "take the next step";
 /** The reason a tool may not be used for device work in this role, naming it; null when it may. */
 export const toolRefusalIn = (table: Record<RelayTool, ToolClearance>, tool: string, role: Role): string | null => {
   if (!(relayTools as readonly string[]).includes(tool)) return `${tool} cannot be used for work started from a device.`;
   const c = table[tool as RelayTool];
-  return c.ok ? null : `${relayLabel[tool as RelayTool]} cannot ${role} for a device: ${c.why}.`;
+  if (c.ok) return null;
+  const instead = relayTools.filter((t) => t !== tool && table[t].ok).map((t) => (relayLabel[t] === "Claude Code" ? "Claude" : relayLabel[t]));
+  return `${relayLabel[tool as RelayTool]} can't ${role} for a device${c.permanent ? "" : " yet"}, because ${c.why}.${instead.length ? ` Ask ${instead.join(" or ")} instead.` : ""}`;
 };
 export const toolRefusal = (tool: string, role: Role): string | null => toolRefusalIn(deviceTools, tool, role);
 
@@ -104,10 +113,19 @@ export const policyFingerprint = (table: Record<RelayTool, ToolClearance>): stri
   sha(JSON.stringify({
     v: policyVersion,
     clearance: relayTools.map((t) => [t, roles.map((role) => toolRefusalIn(table, t, role))]),
-    capability: "claude_isolation_v1",
-    claudeTools: (["read_only", "research"] as const).map((p) => [p, claudeToolPolicy(p, undefined)]),
-    refusedArguments: [...isolationWidening].sort(),
+    // The worker-side half (capability, isolation flags, tool lists, refused arguments): a worker must report the same value.
+    claude: claudePolicyFingerprint(),
   }));
+
+/**
+ * The statement of what the token figure means, word for word (the desktop shows it as sent). X is what one step reserves,
+ * N the approved turn count and M the step timeout; all three are bound in the approval digest.
+ */
+export const spendNote = (s: { stepCeiling: number }): string =>
+  `This task has a reserved token budget of ${s.stepCeiling.toLocaleString("en-GB")} tokens a step. Actual usage may exceed this reservation. Execution is limited by the approved turn count (${companionWorkLimits.maxTurns}) and timeout (${companionWorkLimits.timeoutMs / 60_000} minutes). Final usage is calculated after completion.`;
+
+/** Next steps from device work are off in this version. The code behind them stays, dormant. */
+export const hopsOffMessage = "Next steps from device work are not available in this version.";
 
 const providerOf: Record<string, string> = { claude_code: "Anthropic", codex: "OpenAI", gemini: "Google", grok: "xAI", chatgpt: "OpenAI" };
 const accessText = { read_only: "Read only: it can answer and read, and changes nothing.", research: "Research: it can read the web, and changes nothing." } as const;
@@ -145,7 +163,7 @@ export const workLimitsView = (reviewer: string | null) => ({ stepMinutes: compa
  */
 export const workDigest = (f: Fields): string =>
   sha(JSON.stringify({
-    v: 3, policy: f.policy, tokenCap: f.tokenCap, stepCeiling: f.stepCeiling, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
+    v: 4, maxTurns: companionWorkLimits.maxTurns, policy: f.policy, tokenCap: f.tokenCap, stepCeiling: f.stepCeiling, proposal: f.proposalId, expiresAt: f.expiresAt, credential: f.credential, chat: f.chat, project: f.project, agent: f.agentId, author: f.author, reviewer: f.reviewer,
     authorModel: f.authorModel, reviewerModel: f.reviewerModel, authorDefaultModel: f.authorModel === null, reviewerDefaultModel: f.reviewer ? f.reviewerModel === null : null,
     profile: f.profile, repo: f.repo, repoProject: f.repoProject, brief: f.brief, contextHash: f.contextHash, dispatch: f.dispatch,
     stepTimeoutMs: companionWorkLimits.timeoutMs, maxSteps: stepsFor(f.reviewer), chainMaxMs: stepsFor(f.reviewer) * companionWorkLimits.timeoutMs, attempts: companionWorkLimits.attempts, maxRevisions: f.reviewer ? 1 : 0,
@@ -154,6 +172,8 @@ export const workDigest = (f: Fields): string =>
 const toolNames = "claude code|claude|codex|gemini|antigravity|grok build|grok|chatgpt";
 const aliases: Record<string, RelayTool> = { "claude code": "claude_code", claude: "claude_code", codex: "codex", gemini: "gemini", antigravity: "gemini", "grok build": "grok", grok: "grok", chatgpt: "chatgpt" };
 // "... then send it to Codex to review", "then have Codex check it", "... reviewed by Codex".
+/** "Claude: read the notes" is read as "Get Claude to read the notes". Only for work started from a device; the web chat's own parser is unchanged. */
+export const leadingTool = (text: string): string => text.replace(new RegExp(`^\\s*(${toolNames})\\s*:\\s+(?=\\S)`, "i"), "Get $1 to ");
 const thenReview = new RegExp(`\\bthen\\b[^]*?\\b(${toolNames})(?![a-z0-9])[^]*?\\b(?:review|check)`, "i");
 const reviewedBy = new RegExp(`\\b(?:review|check)(?:ed)?\\s+(?:it\\s+|this\\s+)?(?:by|with)\\s+(${toolNames})(?![a-z0-9])`, "i");
 /** The second tool the owner named for the review, if any. */
@@ -174,6 +194,8 @@ export type CompanionWorkDeps = {
   projects: Projects;
   /** For tests only: replaces the clearance of named tools, to exercise the reviewed-chain mechanics. Production uses `deviceTools`. */
   clearance?: Partial<Record<RelayTool, ToolClearance>>;
+  /** For tests only: switches the dormant next-step code on. In this version next steps from device work are off. */
+  hops?: boolean;
 };
 
 export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
@@ -214,8 +236,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       .map((r) => String(r.root_task_id)).filter((root) => { const s = executions.chainState(root); return s !== null && !ended.has(s); });
   const proposal = (id: string) => db.prepare("select * from companion_work_proposals where id = ?").get(id) as Row | undefined;
   const expire = (id: string) => { db.prepare("update companion_work_proposals set state = 'expired', decided_at = ? where id = ? and state = 'proposed'").run(clock(), id); };
-  const link = (executionId: string, credentialId: string, rootTaskId: string, origin: "proposal" | "hop", originId: string) =>
-    db.prepare("insert or ignore into companion_work_executions (execution_id, credential_id, root_task_id, origin, origin_id, created_at) values (?, ?, ?, ?, ?, ?)").run(executionId, credentialId, rootTaskId, origin, originId, clock());
+  const link = (executionId: string, credentialId: string, rootTaskId: string, origin: "proposal" | "hop", originId: string, approved: { policy: string; claudePolicy: string; tokenCap: number | null }) =>
+    db.prepare("insert or ignore into companion_work_executions (execution_id, credential_id, root_task_id, origin, origin_id, created_at, policy, claude_policy, token_cap) values (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(executionId, credentialId, rootTaskId, origin, originId, clock(), approved.policy, approved.claudePolicy, approved.tokenCap);
 
   /** One chat for a device that works with no project, made the way an Ozo project chat is. */
   const companionChat = (owner: string, credentialId: string): string => {
@@ -250,7 +272,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       context: (r.context_text as string) ?? null, contextNote: extra.contextNote ?? "",
       limits: { ...workLimitsView(reviewer), retries: companionWorkLimits.attempts - 1, excludesRetriesAndQueue: true, note: `Each step may run up to ${companionWorkLimits.timeoutMs / 60_000} minutes. A step that fails is tried at most ${companionWorkLimits.attempts - 1} more time. ${reviewer ? `A reviewed chain can take up to ${stepsFor(reviewer)} steps, so ${(stepsFor(reviewer) * companionWorkLimits.timeoutMs) / 60_000} minutes in all` : `This is one step, so ${companionWorkLimits.timeoutMs / 60_000} minutes in all`}, but that total leaves out any retry (each step can be tried ${companionWorkLimits.attempts} times) and any time spent waiting for the desktop to pick the job up. There is no later step after a single step, so nothing else is sent after it.` },
       policy: { version: policyVersion, fingerprint: policyNow().slice(0, 12) },
-      spend: { ...spendNow(fresh.agentId), perStepNote: "Each step reserves tokens against the owner's limit for this agent before it starts, and is refused if that would pass the limit. Nothing else spends on its behalf.", maxStepReservation: spendNow(fresh.agentId).stepCeiling },
+      spend: { ...spendNow(fresh.agentId), maxTurns: companionWorkLimits.maxTurns, timeoutMinutes: companionWorkLimits.timeoutMs / 60_000, maxStepReservation: spendNow(fresh.agentId).stepCeiling, note: spendNote(spendNow(fresh.agentId)) },
       deviceTools: clearedTools().map((t) => ({ tool: t, label: relayLabel[t] })),
       maxRevisions: reviewer ? 1 : 0,
       sends: sends({ author, reviewer, repo: (r.repo as string) ?? null }),
@@ -276,6 +298,8 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
       try {
         const c = db.prepare("select credential_id from companion_work_executions where execution_id = ?").get(sourceExecution) as Row | undefined;
         if (!c) return null;
+        // Version 1: no next step is suggested, listed or approved for work started from a device, on the web or from the device.
+        if (deps.hops !== true) return hopsOffMessage;
         const credentialId = String(c.credential_id);
         const k = db.prepare("select user_id from companion_credentials where id = ?").get(credentialId) as Row | undefined;
         if (!k || !credentialOk(credentialId, String(k.user_id))) return "The device that started this work has been revoked or can no longer start work, so no next step can start from it.";
@@ -290,19 +314,20 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
     /** Works out and stores a proposal. Starts nothing, sends nothing, and changes no project data. */
     propose(user: SessionUser, credentialId: string, input: z.infer<typeof proposeSchema>, gates: Gates = open) {
       if (!gates()) throw new Refusal(404, "not_found", "Not available.");
-      const named = parseNamedTool(input.text);
+      const typed = leadingTool(input.text);
+      const named = parseNamedTool(typed);
       if (!named) throw new Refusal(400, "name_a_tool", "Name the tool that should do the work, for example \"Get Claude to ...\" or \"Ask Codex to ...\".");
       if (clearedTools().length === 0) throw new Refusal(400, "no_tool_cleared", "No tool can be held to reading only yet, so work cannot be started from a device.");
-      if (named.tool === "chatgpt") throw new Refusal(400, "author_not_allowed", `ChatGPT cannot do work started from a device. Name ${clearedTools().map((t) => relayLabel[t]).join(" or ")}.`);
+      if (named.tool === "chatgpt") throw new Refusal(400, "author_not_allowed", toolRefusal("chatgpt", "do the work") ?? "ChatGPT can't do work for a device.");
       const authorWhy = toolRefusal(named.tool, "do the work");
-      if (authorWhy) throw new Refusal(400, "tool_not_cleared", `${authorWhy} Name ${clearedTools().map((t) => relayLabel[t]).join(" or ")} instead.`);
+      if (authorWhy) throw new Refusal(400, "tool_not_cleared", authorWhy);
       if (named.objective.trim().length < 2) throw new Refusal(400, "say_what", `Say what you want ${relayLabel[named.tool]} to do, after its name.`);
       if (named.objective.length > relayLimits.brief) throw new Refusal(400, "brief_too_long", "That brief is too long to send.");
       const profile = input.profile ?? "read_only";
       if (profile !== "read_only" && profile !== "research") throw new Refusal(400, "profile_not_allowed", "Only read-only and research access can be started from a device. Development stays on the web.");
       const repo = input.repo ?? null;
       if (repo) throw new Refusal(400, "repo_not_available", "Repository work is not available from a device yet. Ask for read-only or research work with no repository.");
-      const reviewerNamed = namedReviewer(input.text);
+      const reviewerNamed = namedReviewer(typed);
       if (reviewerNamed === "chatgpt") throw new Refusal(400, "reviewer_not_allowed", "ChatGPT cannot review work started from a device.");
       if (reviewerNamed && reviewerNamed === named.tool) throw new Refusal(400, "reviewer_same", "The reviewer must be a different tool from the one doing the work.");
       if (reviewerNamed) { const why = toolRefusal(reviewerNamed, "review the work"); if (why) throw new Refusal(400, "tool_not_cleared", why); }
@@ -397,7 +422,7 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         if (Number(claimed.changes) !== 1) return fail(409, "already_used", "That proposal was already approved and started once.");
         const execution = relay.startWork(user, String(p.chat_id), { author, reviewer: storedReviewer as RelayTool | null, objective: String(p.brief), repo, profile, context: storedContext, approved: fresh.approved });
         db.prepare("update companion_work_proposals set execution_id = ? where id = ?").run(execution.id, p.id as string);
-        link(execution.id, credentialId, execution.rootTaskId, "proposal", String(p.id));
+        link(execution.id, credentialId, execution.rootTaskId, "proposal", String(p.id), { policy: now.policy, claudePolicy: claudePolicyFingerprint(), tokenCap: now.tokenCap });
         audit(user.email, "Companion work approved", `${p.id} started ${execution.id}`);
         return { ok: true, value: { execution, proposalId: String(p.id) } };
       });
@@ -471,12 +496,15 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
         if (!credentialOk(credentialId, user.id)) return fail(401, "unauthorised", "This credential cannot be used.");
         const h = db.prepare("select * from ws_hops where id = ? and owner = ?").get(hopId, user.id) as Row | undefined;
         if (!h || !ownsExecution(credentialId, String(h.source_execution))) return fail(404, "not_found", "That proposal was not found.");
+        if (deps.hops !== true) return fail(409, "refused", hopsOffMessage);
         // The same tool rules as a proposal: ChatGPT never does work started from a device.
         const hopWhy = toolRefusal(String(h.to_tool), "take the next step");
         if (hopWhy) return fail(409, "refused", hopWhy);
         if (liveRoots(credentialId).length >= companionWorkLimits.running) return fail(409, "busy", "This device already has work running. Wait for it to finish or stop it first.");
         const execution = relay.hops.approve(user, hopId, input.digest);
-        link(execution.id, credentialId, execution.rootTaskId, "hop", hopId);
+        // Already linked by the relay's adopt hook, with the policy and cap its source was approved under; this only makes sure.
+        const src = db.prepare("select policy, claude_policy, token_cap from companion_work_executions where execution_id = ?").get(String(h.source_execution)) as Row;
+        link(execution.id, credentialId, execution.rootTaskId, "hop", hopId, { policy: String(src.policy), claudePolicy: String(src.claude_policy), tokenCap: src.token_cap === null ? null : Number(src.token_cap) });
         audit(user.email, "Companion hop approved", `${hopId} started ${execution.id}`);
         return { ok: true, value: { execution } };
       });
@@ -502,8 +530,9 @@ export function createCompanionWork(db: DatabaseSync, deps: CompanionWorkDeps) {
      * credential stops it. Called inside the transaction that starts the step.
      */
     adopt(sourceExecutionId: string, childExecutionId: string, rootTaskId: string): void {
-      const c = db.prepare("select credential_id from companion_work_executions where execution_id = ?").get(sourceExecutionId) as Row | undefined;
-      if (c) link(childExecutionId, String(c.credential_id), rootTaskId, "hop", sourceExecutionId);
+      // A next step carries the policy and cap its source was approved under, so it cannot start under rules that have since changed.
+      const c = db.prepare("select credential_id, policy, claude_policy, token_cap from companion_work_executions where execution_id = ?").get(sourceExecutionId) as Row | undefined;
+      if (c) link(childExecutionId, String(c.credential_id), rootTaskId, "hop", sourceExecutionId, { policy: String(c.policy), claudePolicy: String(c.claude_policy), tokenCap: c.token_cap === null ? null : Number(c.token_cap) });
     },
 
     /**

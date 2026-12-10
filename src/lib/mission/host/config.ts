@@ -32,6 +32,8 @@ export type HostConfig = {
   /** Names of the Ozo projects whose chats count as creative (MC_OZO_CREATIVE_PROJECTS, comma separated). Default: RDH Coaching. */
   creativeProjects?: string[];
   /** Test hook only: replaces which tools are cleared for companion work, to exercise the reviewed-chain mechanics. Never set from the environment. */
+  /** Test hook only: switches on next steps from device work, which are off in this version. */
+  companionHops?: boolean;
   companionClearance?: Record<string, { ok: true; basis: string } | { ok: false; why: string }>;
   /** Test seam: the render check for creative hand-offs. Production looks for a Remotion render in the process list. */
   creativeRenderBusy?: () => Promise<string | null> | string | null;

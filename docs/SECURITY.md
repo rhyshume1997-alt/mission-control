@@ -243,28 +243,67 @@ in `docs/COMPANION-API.md`. The rules:
   (`policyVersion`, shown in the proposal with a short fingerprint, is bumped when
   the meaning of those inputs changes). It is recomputed at approve time; a
   difference answers 409 `stale`.
-- Token spend: every step of a delegated chain reserves tokens against the owner's
-  limit for the agent's budget in the same transaction that claims it, and is
-  refused if the reservation would pass the limit, so a device chain cannot spend
-  beyond that cap; one step reserves at most 200,000 tokens. The cap (null when
-  none is set, which refuses every step) and that ceiling are part of the digest and
-  shown in the proposal, so changing the cap after the owner looked makes the
-  proposal stale. Time is bounded by the per-step and whole-chain limits, also in
-  the digest. Turns inside a tool run are bounded only by those limits and by the
-  tokens reserved.
-- Accepted residual risks: a log upload for a revoked chain answers "stop" but does
-  not itself end the lease (the next check, result or expiry does); and the
-  effective model a worker applies when the tool's own default is used is set on the
-  desktop (the proposal says so) and is not bound.
-- A read-only or research Claude job is not launched if the worker's configured
-  prefix arguments contain any of `--add-dir`, `--mcp-config`, `--settings`,
-  `--setting-sources`, `--allowedTools`, `--tools`, `--disallowedTools`,
-  `--permission-mode`, `--plugin-dir`, `--bare`, `--safe-mode`, a session-selection flag (`--resume`,
-  `-r`, `--continue`, `-c`, `--session-id`, `--fork-session`) or a bypass flag (also in
-  `--flag=value` form). Session selection stays with the worker itself; the worker logs a "Security: refusing to launch" line.
-  Residual risk: the worker's `command` is configured by the owner and trusted. A
-  wrapper script in its place could drop the flags, and nothing here can see that.
-  The refused-call log line names only the tool and its target (capped), never
+- Token spend is a reserved budget, not a hard ceiling. The proposal says, word for
+  word: "This task has a reserved token budget of X. Actual usage may exceed this
+  reservation. Execution is limited by the approved turn count (N) and timeout (M
+  minutes). Final usage is calculated after completion." N (20) is sent with the job
+  as `maxTurns` and the worker uses the smaller of it and its own limit; N and M are
+  bound in the digest (version 4). Every step of a delegated chain reserves tokens against the owner's limit for the agent's budget in the
+  same transaction that claims it, and is refused if the reservation would pass the
+  limit; one step reserves at most 200,000 tokens. Actual use is settled after the
+  run and can exceed the reservation (the overrun is recorded and charged as far as
+  the limit allows). It is bounded by the approved `--max-turns` and the step
+  timeout (30 minutes), and recorded after the run. The cap (null when none is set, which refuses every step) and the per-step
+  ceiling are in the digest and shown in the proposal, so changing the cap after
+  the owner looked makes the proposal stale.
+- Dispatch re-check. The approved policy fingerprint, the worker-side Claude
+  isolation fingerprint and the token cap are stored with the chain (a next step
+  inherits its source's). At claim, inside the reservation transaction, the host
+  compares its current fingerprint and the agent's current cap with the approved
+  ones; a difference fails the step with a plain reason and the cap is never
+  silently changed. A device Claude step is given only to a worker that reports, at
+  claim, the same isolation fingerprint (computed from its real isolation flags,
+  tool lists and refused arguments) and its Claude Code version; otherwise it waits
+  for an updated worker.
+- The refusal an owner sees for an uncleared tool is plain English ("Codex can't do
+  the work for a device yet, because its read-only mode can still run commands on
+  your PC. Ask Claude instead."). The code-level reasons stay in `deviceTools` (the
+  `technical` field: `executors.ts` `codexArgs` passes only `--sandbox read-only`;
+  Gemini may run through the older CLI and the host cannot tell which; `grokMode`
+  refuses only what needs approval) and in this document, never in the message.
+  Work can also be typed as "Claude: read the notes", which is read as "Get Claude
+  to read the notes" for device work only; the web chat's parser is unchanged.
+- Device replies are also never sent to a model by an ordinary chat message: the
+  device's reply and the request that started it stay visible to the owner but are
+  left out of the history sent to any model adapter, with chat memory on or off.
+- Next steps (hops) from device work are off in this version. No next step is
+  suggested, listed or approved for work started from a device: the web suggestion
+  says "Next steps from device work are not available in this version.", the
+  device's hop list is empty and an approval (on the device, on the web or by typed
+  yes) is refused with the same words. The code stays, dormant, behind a test-only
+  switch.
+- Revocation timing. A log upload for a revoked or unreadable chain stores
+  nothing, does not renew or extend the lease, and answers `cancel: true`; a
+  heartbeat that lists the lease does not extend it either, and nothing more can be
+  claimed. The lease itself is not ended by the upload: it ends at the next check,
+  result or expiry (an accepted residual risk), and expiry is at most 90 seconds (the lease length) after its
+  last renewal, so the worst case is 90 seconds from the last renewal before the
+  revoke.
+- A read-only or research Claude job is built in one fixed, reviewed form (the
+  isolation flags in `claudeIsolationArgs`). The worker's configured prefix
+  arguments must be empty, or a single path to a script (ending in `.js`, `.mjs` or
+  `.cjs`) for a command such as `node.exe` that runs the CLI's entry file. Anything
+  else refuses the launch with a "Security: refusing to launch" log line naming the
+  arguments. The earlier list of widening flags (`--add-dir`, `--mcp-config`,
+  `--settings`, `--tools`, `--permission-mode`, the session-selection flags and the
+  bypass flags) is kept as a second check. Session selection stays with the worker.
+- Accepted residual risks: the worker's `command` itself is owner-configured and
+  trusted (a wrapper script in its place could drop the flags, and nothing here can
+  see that); the hop digest (when hops are switched on) binds the tool, the brief,
+  the profile and the hop number but not the agent, model, limits or executor
+  policy; and the effective model a worker applies when the tool's own default is
+  used is set on the desktop (the proposal says so) and is not bound.
+- The refused-call log line names only the tool and its target (capped), never
   content; a live run on 10 December 2026 found the canary in no output, log line
   or security event. Every start and decision is recorded as
   `<operator> (companion <credential id>)`.

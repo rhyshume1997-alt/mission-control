@@ -113,12 +113,16 @@ export const admissiblePair = z.strictObject({ executor: z.enum(executorIds), mo
  * `claude_isolation_v1`: the worker launches read-only and research Claude Code jobs with the isolation flags (claudeIsolationArgs).
  * Work started from a desktop device on Claude Code is leased only to a worker that declares it.
  */
+/** The turn limit approved for work started from a desktop device (shown in the proposal and bound in its digest). */
+export const deviceWorkMaxTurns = 20;
 export const workerCapabilities = ["start_check", "resume_sessions", "creative_workspace", "claude_isolation_v1"] as const;
 export type WorkerCapability = (typeof workerCapabilities)[number];
 export const claimRequest = z.strictObject({
   resources: resourcesSchema,
   admissible: z.array(admissiblePair).max(40),
   capabilities: z.array(z.enum(workerCapabilities)).max(8).optional(),
+  /** What this worker really does to hold Claude Code to reading (a fingerprint of its own isolation code) and the Claude Code version it found. */
+  policy: z.strictObject({ claude: z.string().regex(/^[0-9a-f]{64}$/), claudeVersion: z.string().max(80).nullable() }).optional(),
 });
 
 export const messageSchema = z.strictObject({ role: z.enum(["system", "user", "assistant"]), content: z.string().max(workerLimits.messageChars) });
@@ -154,6 +158,8 @@ export const jobSchema = z.strictObject({
    * worker's allow-listed test commands, only inside the job's own git worktree. Never more than the worker's own config allows.
    */
   profile: z.enum(jobProfiles).optional(),
+  /** Work started from a desktop device: the most turns the tool may take, fixed when the owner approved it. The worker uses the smaller of this and its own limit. */
+  maxTurns: z.number().int().min(1).max(200).optional(),
   /** The last checkpoint of an earlier attempt, so interrupted work can continue (for example a Claude Code session id). */
   resume: checkpointPayload.nullable(),
   /**

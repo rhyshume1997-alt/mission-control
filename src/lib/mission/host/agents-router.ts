@@ -21,7 +21,7 @@ import { describeSchedule, dueSlot, fallbackAllowed, groupSchema, planChat, prop
 import { buildCloudRequest, cloudBlockers, cloudPresets, cloudVendors, costMicro, isCloudVendor, parseCloudReply } from "../agents/cloud-api.ts";
 import type { InferenceLease } from "./inference-lease.ts";
 import type { QueueJob, WorkerQueue, ClaimFilter } from "./worker-store.ts";
-import { accessNote, executorIds, jobProfiles, sessionKeySchema, validSessionId, subscriptionExecutors, gpuExecutors, workerLimits, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
+import { accessNote, executorIds, jobProfiles, sessionKeySchema, validSessionId, subscriptionExecutors, gpuExecutors, workerLimits, deviceWorkMaxTurns, type ExecutorId, type JobProfile } from "../workers/protocol.ts";
 import { readSecret } from "./business-live.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 import { untrustedText } from "../agents/policy.ts";
@@ -60,6 +60,8 @@ export type AgentsOptions = {
   workerLive?: boolean;
   /** Whether a tool may run work started from a desktop device (the companion work clearance). Default: Claude Code only. */
   deviceToolCleared?: (tool: string) => boolean;
+  /** The host's current fingerprint of the device-work policy; a step approved under another is not started. */
+  devicePolicy?: () => string;
   /** Test hook only: a local double for the guarded cloud client. */
   cloudFetcher?: Fetcher;
   /** Directory of owner-placed credential files. A cloud provider's key is the file `agents.<provider id>`. */
@@ -903,6 +905,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
   const isDeviceRoot = (rootTaskId: string): boolean => {
     try { return db.prepare("select 1 from companion_work_executions where root_task_id = ?").get(rootTaskId) !== undefined; } catch { return true; }
   };
+  /** The owner's token limit for an agent's delegated steps now (null when none is set). */
+  const agentTokenCap = (agentId: string): number | null => { const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens"); return b ? b.limit : null; };
   const deviceToolCleared = options.deviceToolCleared ?? ((tool: string) => tool === "claude_code");
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
@@ -923,6 +927,21 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     if (conversationOf(t) === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id)) {
       if (!deviceToolCleared(executor)) return { ok: false, reason: `${executor} is not cleared for work started from a device` };
       const profile = (t.params as { profile?: string }).profile ?? "read_only";
+      // What the owner approved must still be what this host enforces; checked here, inside the claim transaction.
+      let approved: { policy: string; claude_policy: string; token_cap: number | null } | undefined;
+      try { approved = db.prepare("select policy, claude_policy, token_cap from companion_work_executions where root_task_id = ?").get(reviews.forTask(t.id)?.rootTaskId ?? t.id) as typeof approved; } catch {
+        const why = "whether the device that started this work is still allowed could not be checked";
+        db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
+        return { ok: false, reason: why, defer: true };
+      }
+      if (!approved) return { ok: false, reason: "the approval this work started under cannot be read, so it was not started" };
+      if (options.devicePolicy?.() !== approved.policy) return { ok: false, reason: "the rules for work started from a device changed after you approved it, so it was not started. Ask again to see the current rules." };
+      if (agentTokenCap(t.agentId) !== (approved.token_cap === null ? null : Number(approved.token_cap))) return { ok: false, reason: "the token cap for this work changed after you approved it, so it was not started. Ask again to see the new cap." };
+      if (executor === "claude_code" && profile !== "develop" && filter.policy?.claude !== approved.claude_policy) {
+        const why = "Waiting: no desktop worker whose Claude Code isolation matches what you approved is online. Update the desktop worker.";
+        db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
+        return { ok: false, reason: `${why}${filter.policy?.claudeVersion ? ` (this worker has Claude Code ${filter.policy.claudeVersion})` : ""}`, defer: true };
+      }
       if (executor === "claude_code" && profile !== "develop" && !filter.capabilities.includes("claude_isolation_v1")) {
         const why = "Waiting: no desktop worker that holds Claude Code to reading only is online. Update the desktop worker.";
         db.prepare("update agent_tasks set state_note=? where id=? and state='queued'").run(why, t.id);
@@ -1053,6 +1072,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       ownerInitiated: ownerInitiated(t),
       // Least privilege: read-only unless the owner asked for development (reviews are forced read-only in spawnStep).
       profile: params.profile ?? "read_only",
+      ...(conversation === null && isDeviceRoot(reviews.forTask(t.id)?.rootTaskId ?? t.id) ? { maxTurns: deviceWorkMaxTurns } : {}),
       ...("sessionKey" in params && params.sessionKey ? { sessionKey: params.sessionKey } : {}),
       ...("resumeSessionId" in params && params.resumeSessionId && validSessionId(executor, params.resumeSessionId) ? { resumeSessionId: params.resumeSessionId } : {}),
     };
@@ -1180,7 +1200,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     /** What bounds a delegated chain's token spend: the owner's limit on the agent's budget (every step reserves against it atomically at claim) and the most one step may reserve. */
     budgetFor(agentId: string) {
       const b = store.budgets().find((x) => x.id === `agent-${agentId}` && x.dimension === "tokens");
-      return { tokenLimit: b ? b.limit : null, stepCeiling: reservationLimits.ceiling };
+      return { tokenLimit: agentTokenCap(agentId), stepCeiling: reservationLimits.ceiling };
     },
     previewBriefs(input: { agentId: string; objective: string; title?: string; project: string; repo: string | null; profile: "read_only" | "research" | "develop" }): { author: string; reviewer: string; revision: string } | null {
       const agent = store.agents().find((a) => a.id === input.agentId);

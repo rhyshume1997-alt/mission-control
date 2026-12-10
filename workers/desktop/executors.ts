@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { validSessionId, type ExecutorId, type ExecutorInfo, type Job, type Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
@@ -150,11 +150,29 @@ export function claudeToolPolicy(profile: Job["profile"], configured: string[] |
  * - `--disable-slash-commands` turns off skills and commands.
  * A refused call is reported in the result's `permission_denials`, which the worker logs as a security event.
  */
+/**
+ * A fingerprint of what this worker really does to hold a read-only or research Claude Code job: the isolation flags and the
+ * tool lists it launches with, for each profile, and the launch arguments it refuses. The worker reports it at claim and the
+ * host computes the same value from its own copy of this code, so a worker that differs is not given device Claude work.
+ */
+export function claudePolicyFingerprint(): string {
+  const profiles = (["read_only", "research"] as const).map((p) => { const policy = claudeToolPolicy(p, undefined); return [p, policy.tools, policy.denied, claudeIsolationArgs(p, policy.tools)]; });
+  return createHash("sha256").update(JSON.stringify({ capability: "claude_isolation_v1", profiles, refusedArguments: [...isolationWidening].sort() })).digest("hex");
+}
 export const isolationWidening = new Set(["--add-dir", "--mcp-config", "--settings", "--setting-sources", "--allowedtools", "--allowed-tools", "--tools", "--disallowedtools", "--disallowed-tools", "--permission-mode", "--plugin-dir", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--safe-mode", "--permission-prompt-tool", "--resume", "-r", "--continue", "-c", "--session-id", "--fork-session"]);
 /**
  * The configured prefix arguments of a read-only or research Claude Code job that would widen or replace the isolation
  * (or are a bypass), in both `--flag value` and `--flag=value` forms. A job with any of them is not launched.
  */
+/**
+ * What a restricted (read-only or research) Claude Code launch accepts as configured prefix arguments: none, or a single path
+ * to a script (ending in .js, .mjs or .cjs, not starting with a dash) for a command such as node.exe that runs the CLI's
+ * entry file. Every other argument is refused, so the launch is the fixed, reviewed form built here and nothing the owner's
+ * configuration adds can change what the job may do. Returns the arguments that are not accepted.
+ */
+export function restrictedPrefixRefusals(prefixArgs: string[]): string[] {
+  return prefixArgs.filter((a, i) => !(i === 0 && prefixArgs.length === 1 && !a.startsWith("-") && !a.includes("=") && /\.(c|m)?js$/i.test(a)));
+}
 export function isolationConflicts(prefixArgs: string[]): string[] {
   return prefixArgs.filter((a) => isolationWidening.has(a.split("=")[0]!.toLowerCase()) || bypassFlags.test(a));
 }
@@ -249,13 +267,14 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
       const want: ResumeWant = own ? { id: null, skip: null } : resumeWanted(ctx.job);
       const once = async (resumeId: string | null, started: (continued: boolean) => void): Promise<ExecResult> => {
         if (!creative && ctx.job.profile !== "develop") {
-          const conflicts = isolationConflicts(c.prefixArgs);
+          // Allowlist first (only a script path), then the denylist as a second check.
+          const conflicts = [...new Set([...restrictedPrefixRefusals(c.prefixArgs), ...isolationConflicts(c.prefixArgs)])];
           if (conflicts.length) {
-            ctx.log(`Security: refusing to launch: the configured Claude Code arguments (${conflicts.join(" ")}) would widen or replace the read-only isolation`);
-            throw new ExecError("the configured Claude Code arguments would widen the read-only isolation, so the job was not started", false);
+            ctx.log(`Security: refusing to launch: the configured Claude Code arguments (${conflicts.join(" ")}) are not allowed for a read-only or research job. Only a single script path is accepted, so the job runs in its fixed isolated form`);
+            throw new ExecError("the configured Claude Code arguments are not allowed for a read-only job, so it was not started", false);
           }
         }
-        const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(c.maxTurns), "--add-dir", ctx.dirs.out, ...(ctx.creative?.readOnlyDirs ?? []), "--allowedTools", ...tools];
+        const args = [...c.prefixArgs, "-p", "--output-format", "stream-json", "--verbose", "--max-turns", String(Math.min(c.maxTurns, ctx.job.maxTurns ?? c.maxTurns)), "--add-dir", ctx.dirs.out, ...(ctx.creative?.readOnlyDirs ?? []), "--allowedTools", ...tools];
         if (denied.length) args.push("--disallowedTools", ...denied);
         // Read-only and research jobs run isolated (see claudeIsolationArgs); develop and creative work keep their own policy.
         if (!creative) args.push(...claudeIsolationArgs(ctx.job.profile, tools));

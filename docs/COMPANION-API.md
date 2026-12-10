@@ -322,8 +322,8 @@ gates, budgets, stop and cancel as work started on the web.
 | `POST work/proposals/<id>/refuse` | Drops a waiting proposal |
 | `GET work/executions/<id>` | State, progress, final reply and each step's state. Only an execution this credential started |
 | `POST work/executions/<id>/cancel` | Stops it, through the same cancel as the web. Same limit |
-| `GET work/hops?executionId=` | Next steps proposed after that execution. Listing sends nothing |
-| `POST work/hops/<id>/approve` | Body `{ digest }`. Starts one read-only step |
+| `GET work/hops?executionId=` | Next steps proposed after that execution. Listing sends nothing. In this version next steps from device work are off, so the list is always empty |
+| `POST work/hops/<id>/approve` | Body `{ digest }`. Not available in this version: always `409 refused`, "Next steps from device work are not available in this version." |
 | `POST work/hops/<id>/decline` | Declines it |
 
 **Propose.** The tool that does the work comes from the words, as in "Get Claude
@@ -348,14 +348,26 @@ default model), the access, the project, the full `brief`, the full `context` te
 receives (`sends`; the reviewer also receives the brief, the context and the
 author's output), the per-step time limit and the whole-chain maximum
 (`limits`: up to 4 steps for a reviewed chain), `expiresAt` (15 minutes) and the
-`digest`. Show the brief, the context and the limits in full before offering
-Approve.
+`digest`. It also has `policy` (`version` and a short `fingerprint` of the rules for
+device work) and `spend` (`tokenCap`, `maxStepReservation` and a `note`). The cap is a
+reserved budget, not a hard ceiling: each step reserves tokens against it before
+it starts and is refused if that would pass the cap, but actual use is limited by
+the approved turn count (`spend.maxTurns`, also sent with the job) and the minutes a
+step may run (`spend.timeoutMinutes`), both bound in the digest, and is recorded
+after the run, so it can be more than the reservation. `spend.note` is the exact
+statement to show. Show the brief, the context, the
+limits, the policy version, the cap and the per-step reservation in full before
+offering Approve.
 
 **Approve.** The `digest` covers the proposal's own id and expiry, the credential,
 chat, project, the receiving agent, author and reviewer, both models (and whether
 each is the tool's default), the access, the brief, a hash of the context, the
 digest of every text the chain's steps receive, the per-step timeout, the
-whole-chain maximum, the attempts and the number of revisions. The context text
+whole-chain maximum, the attempts, the number of revisions, the policy fingerprint
+and the token cap and per-step reservation ceiling. The policy and cap are stored
+with the chain and checked again when each step is claimed: a step is not started
+if the host's rules or the cap have changed since the approval, and a Claude step
+goes only to a worker that reports the same isolation fingerprint. The context text
 that was shown is stored and is what is sent. Everything is checked inside one
 transaction with the claim and the start, and the start only writes rows in the
 same database, so a crash leaves either nothing or the whole start. For a reviewed

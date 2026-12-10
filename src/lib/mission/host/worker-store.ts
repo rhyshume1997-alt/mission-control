@@ -21,7 +21,7 @@ export { workerStartSql } from "./rc3-migration.ts";
 
 /** A job as the agents store hands it out. Lease fields and the resume checkpoint are added here. */
 export type QueueJob = Omit<Job, "leaseId" | "leaseToken" | "leaseExpiresAt" | "resume">;
-export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; model: string | null }[]; /** What the worker declared it supports (see workerCapabilities). */ capabilities: string[] };
+export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; model: string | null }[]; /** What the worker declared it supports (see workerCapabilities). */ capabilities: string[]; /** The worker's own Claude Code isolation fingerprint and CLI version, when it reported them. */ policy?: { claude: string; claudeVersion: string | null } };
 /**
  * What the agents store must provide. `claim` must be atomic (take one queued, approved, in-budget task matching the filter
  * and mark it running for this attempt) and must return null under the global stop. `fail` and `complete` must ignore a task
@@ -290,7 +290,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       if (activeLeases(worker.id).length >= MAX_ACTIVE_PER_WORKER) return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       if (body.admissible.length === 0) return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       const pairs = body.admissible.map((p) => ({ executor: p.executor, model: p.model }));
-      const taken = queue.claim({ workerId: worker.id, pairs, capabilities: body.capabilities ?? [] });
+      const taken = queue.claim({ workerId: worker.id, pairs, capabilities: body.capabilities ?? [], ...(body.policy ? { policy: body.policy } : {}) });
       if (!taken) return { job: null, retryAfterMs: workerLimits.heartbeatMs * 2 };
       // Second line of defence: the queue is trusted to filter, but authority is re-checked here.
       if (subscriptionExecutors.includes(taken.executor) && !taken.ownerInitiated) {

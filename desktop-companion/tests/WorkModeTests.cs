@@ -25,6 +25,7 @@ namespace MissionControlCompanion.Tests
                 "\"access\":{\"profile\":\"read_only\",\"text\":\"Read only: it can answer and read, and changes nothing.\"},\"repo\":null,\"agent\":null,\"project\":{\"id\":\"p-1\",\"name\":\"FIXTURE site\"}," +
                 "\"brief\":" + Json.Quote(brief) + ",\"contextHash\":\"" + new string('e', 64) + "\",\"context\":" + (context == null ? "null" : Json.Quote(context)) + ",\"contextNote\":\"The project's own instructions only.\"," +
                 "\"limits\":{\"stepMinutes\":10,\"steps\":4,\"chainMaxMinutes\":40,\"attempts\":2,\"note\":\"Each step may run up to 10 minutes.\"},\"maxRevisions\":1," +
+                "\"policy\":{\"version\":1,\"fingerprint\":\"0a1b2c3d4e5f\"},\"spend\":{\"tokenCap\":2000000,\"maxStepReservation\":200000,\"note\":\"This task has a reserved token budget of 200,000 tokens a step. Actual usage may exceed this reservation. Execution is limited by the approved turn count (20) and timeout (30 minutes). Final usage is calculated after completion.\"}," +
                 "\"sends\":[{\"role\":\"work\",\"tool\":\"codex\",\"label\":\"Codex\",\"provider\":\"OpenAI\",\"receives\":\"Your brief and the project context.\"},{\"role\":\"review\",\"tool\":\"claude_code\",\"label\":\"Claude\",\"provider\":\"Anthropic\",\"receives\":\"Your brief, the context and the work.\"}]}}";
         }
 
@@ -134,6 +135,37 @@ namespace MissionControlCompanion.Tests
             Eq(null, hf.TryApprove(h), "a lost answer does not free it");
             hf.Finished(h.Id, ApiProblem.WorkBusy);
             True(hf.CanApprove(h), "busy frees it for a deliberate second try");
+        }
+
+        static void Test_Work_ProposalShowsThePolicyVersionTheTokenCapAndTheStepReservationBeforeApprove()
+        {
+            var p = WorkParse.Proposal(ProposalJson("FIXTURE brief", "ctx", FarFuture));
+            True(p.PolicyVersion == 1 && p.PolicyFingerprint == "0a1b2c3d4e5f", "the policy version and fingerprint are read");
+            True(p.HasSpend && p.TokenCap == 2000000 && p.StepCeiling == 200000, "the cap and the per-step reservation are read");
+            var card = WorkView.Proposal(p, 1);
+            foreach (var need in new[] { "version 1", "0a1b2c3d4e5f", "2,000,000 tokens", "200,000 tokens", "reserved, not a hard ceiling", "This task has a reserved token budget of 200,000 tokens a step. Actual usage may exceed this reservation. Execution is limited by the approved turn count (20) and timeout (30 minutes). Final usage is calculated after completion." })
+                True(card.Contains(need), "the card shows: " + need);
+            True(card.IndexOf("Rules for device work") < card.IndexOf("What happens after you approve"), "they come before the approval wording");
+            var none = WorkParse.Proposal(ProposalJson("b", null, FarFuture).Replace("\"tokenCap\":2000000", "\"tokenCap\":null"));
+            True(none.TokenCap == -1 && WorkView.Proposal(none, 1).Contains("no limit is set"), "no cap is said plainly");
+            var bad = WorkParse.Proposal(ProposalJson("b", null, FarFuture).Replace("0a1b2c3d4e5f", "<b>nope</b>"));
+            True(bad.PolicyFingerprint == "", "a fingerprint that is not twelve hex digits is not shown as one");
+            var old = WorkParse.Proposal(ProposalJson("b", null, FarFuture).Replace("\"policy\":{\"version\":1,\"fingerprint\":\"0a1b2c3d4e5f\"},", "").Replace("\"spend\":{\"tokenCap\":2000000,\"maxStepReservation\":200000,\"note\":\"This task has a reserved token budget of 200,000 tokens a step. Actual usage may exceed this reservation. Execution is limited by the approved turn count (20) and timeout (30 minutes). Final usage is calculated after completion.\"},", ""));
+            True(WorkView.Proposal(old, 1).Contains("not reported by the server"), "a server that sends neither says so rather than showing nothing");
+        }
+
+        static void Test_Work_WindowTitleSaysWorkOnlyWithTheWorkScope()
+        {
+            Eq("Mission Control companion: Ozo and approvals", WorkView.WindowTitle(null), "no session yet");
+            Eq("Mission Control companion: Ozo and approvals", WorkView.WindowTitle(new SessionInfo { Work = false }), "no work scope");
+            Eq("Mission Control companion: Ozo, approvals and work", WorkView.WindowTitle(new SessionInfo { Work = true }), "with the work scope");
+        }
+
+        static void Test_Work_TheExampleOnTheWorkTabIsOneTheServerAccepts()
+        {
+            var src = System.IO.File.ReadAllText(System.IO.Path.Combine(repoRoot, "desktop-companion", "src", "App", "InteractiveWindow.Work.cs"));
+            True(src.Contains("Get Claude to read the notes in the project and summarise them"), "the example names the tool the way the server parses it");
+            True(!src.Contains("Claude: read the notes"), "and not the refused form");
         }
 
         static void Test_Work_ServerTextIsPlainAndHiddenCharactersBlockApproval()

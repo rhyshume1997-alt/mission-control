@@ -75,7 +75,7 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
   - Closing the window, or quitting the companion, stops only a reply this window is still receiving (by closing that
     connection). Agent tasks, missions and anything else keep running on Mission Control.
 - **Work** (a third tab, shown only when the interactive credential was created with the work scope; without it there is
-  no Work tab at all). Type a read-only request that names Claude ("Claude: read the notes in the project and summarise them"; the other tools are refused for work started from a device, and Mission Control says why), pick a
+  no Work tab at all). Type a read-only request that names Claude ("Get Claude to read the notes in the project and summarise them"; the other tools are refused for work started from a device, and Mission Control says why), pick a
   project if you like, and press **Ask**. Mission Control answers with a proposal and starts nothing. The card shows, as
   plain text and before any button: author and reviewer, their models (or "the tool's own default model"), the access, the
   project, the full brief, the full project context, what each provider receives, the per-step and whole-chain time limits,

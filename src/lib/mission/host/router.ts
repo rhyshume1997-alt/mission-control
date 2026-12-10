@@ -57,6 +57,7 @@ import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
 import { companionActor, companionScopesFor, createCompanionCredentials } from "./companion-credentials.ts";
+import { deviceTools, policyFingerprint } from "./companion-work.ts";
 import { companionApprovals, decideForCompanion } from "./companion-approvals.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
@@ -163,6 +164,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       inference,
       cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
       workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
+      devicePolicy: () => policyFingerprint({ ...deviceTools, ...(config.companionClearance as object | undefined) } as never),
       deviceToolCleared: (tool) => { const c = (config.companionClearance as Record<string, { ok: boolean }> | undefined)?.[tool]; return c ? c.ok : tool === "claude_code"; },
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
@@ -215,6 +217,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     workspace = createWorkspace(db, {
       ozoLocal,
       ...(config.companionClearance ? { companionClearance: config.companionClearance } : {}),
+      ...(config.companionHops ? { companionHops: true } : {}),
       creative: { projects: config.creativeProjects ?? ["RDH Coaching"], renderBusy: config.creativeRenderBusy ?? createRenderDetector() },
       secretsDir,
       prices: () => anthropicPrices,

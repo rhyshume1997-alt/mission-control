@@ -52,7 +52,7 @@ namespace MissionControlCompanion
         {
             this.client = client;
             this.missionControlUrl = missionControlUrl;
-            Text = "Mission Control companion: Ozo, approvals and work";
+            Text = WorkView.WindowTitle(null);
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Segoe UI", 9f);
@@ -186,6 +186,7 @@ namespace MissionControlCompanion
             if (!info.Approvals) { approvalStatus.Text = "This credential is not allowed to decide approvals."; refresh.Enabled = false; }
             if (info.Chat) LoadConversations(true);
             if (info.Approvals) { LoadApprovals(); approvalsTimer.Start(); }
+            Text = WorkView.WindowTitle(info);
             if (WorkView.ShowTab(info)) StartWork();
         }
 

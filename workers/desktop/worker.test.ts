@@ -11,11 +11,11 @@ import { validSessionId, type Resources } from "../../src/lib/mission/workers/pr
 import { startTestServer } from "../../src/lib/mission/workers/test-server.ts";
 import { createClient, ServerError } from "./client.ts";
 import { configSchema, type WorkerConfig } from "./config.ts";
-import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeToolPolicy, isolationConflicts, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
+import { agyArgs, agyToolLine, assertNoBypass, buildExecutors, claudeIsolationArgs, claudeToolPolicy, isolationConflicts, restrictedPrefixRefusals, codexArgs, ExecError, grokMode, grokToolLine, resumeWanted } from "./executors.ts";
 import { stableSessionDir } from "./workspace.ts";
 import { securityEventsFile, type SecurityEvent } from "./security-events.ts";
 import { killTree, NotLaunched, runProcess } from "./process.ts";
-import { createWorker } from "./worker.ts";
+import { createWorker, workerCommit, workerIdentityLine } from "./worker.ts";
 
 /**
  * End to end against the real worker routes and store (fake task queue), with stub command-line tools and a stub Ollama.
@@ -429,6 +429,21 @@ it("configured Claude Code arguments that widen or replace the isolation are fou
   }
 });
 
+it("the worker logs one line naming its commit, the Claude Code version and its capabilities, with no secrets", () => {
+  assert.equal(workerIdentityLine("a1b2c3d", "2.1.337 (Claude Code)", ["start_check", "claude_isolation_v1"]), "Worker a1b2c3d, Claude Code 2.1.337 (Claude Code), capabilities: start_check, claude_isolation_v1");
+  assert.match(workerIdentityLine("not-a-hash; rm", null, ["start_check"]), /^Worker unknown, Claude Code not found, capabilities: start_check$/);
+  assert.match(workerCommit(), /^([0-9a-f]{7,12}|unknown)$/);
+});
+
+it("a restricted Claude Code launch accepts no configured arguments except one script path; everything else is refused", () => {
+  assert.deepEqual(restrictedPrefixRefusals([]), []);
+  assert.deepEqual(restrictedPrefixRefusals(["C:\\tools\\claude\\cli.js"]), []);
+  assert.deepEqual(restrictedPrefixRefusals(["/opt/claude/cli.mjs"]), []);
+  for (const bad of [["--model", "sonnet"], ["-p"], ["cli.js", "--model"], ["cli.js", "other.js"], ["--settings=x.js"], ["C:\\x\\run.exe"], ["a=b.js"], ["--resume"], ["x"]]) {
+    assert.ok(restrictedPrefixRefusals(bad).length > 0, JSON.stringify(bad));
+  }
+});
+
 it("a read-only Claude Code job whose configured arguments would widen the isolation is not launched; a develop job is", async () => {
   const stub = join(root, "claude-widen-stub.js");
   writeFileSync(stub, `
@@ -766,7 +781,10 @@ writeFileSync(resumeStub, `
   if (kind === "grok") go();
   else { process.stdin.on("data", (c) => (stdin += c)); process.stdin.on("end", go); }
 `);
-const stubbed = (kind: string, extra: object = {}) => ({ enabled: true, command: process.execPath, prefixArgs: [resumeStub, kind], ...extra });
+// A restricted Claude launch accepts only one script path as a prefix argument, so Claude's stub gets a wrapper that adds its kind.
+const claudeWrapper = join(root, "resume-claude-wrapper.js");
+writeFileSync(claudeWrapper, `process.argv.splice(2, 0, "claude"); require(${JSON.stringify(resumeStub)});`);
+const stubbed = (kind: string, extra: object = {}) => ({ enabled: true, command: process.execPath, prefixArgs: kind === "claude" ? [claudeWrapper] : [resumeStub, kind], ...extra });
 const allStubs = (): WorkerConfig["executors"] => ({ claude_code: stubbed("claude", { maxTurns: 5 }), codex: stubbed("codex"), gemini: stubbed("agy", { cli: "antigravity", maxTurns: 5 }), grok: stubbed("grok", { maxTurns: 5 }) } as WorkerConfig["executors"]);
 const callsFor = (key: string) => (existsSync(resumeCalls) ? readFileSync(resumeCalls, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; args: string[]; cwd: string }) : []).filter((c) => c.cwd.includes(key));
 let jobNo = 0;
