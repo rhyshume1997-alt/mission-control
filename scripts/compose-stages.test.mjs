@@ -12,6 +12,9 @@ import { loadConfig } from "../src/lib/mission/host/config.ts";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const hasCompose = spawnSync("docker", ["compose", "version"], { encoding: "utf8" }).status === 0;
+// These install-host.sh checks need real POSIX file modes (a 600 env file, a 700 credential folder). NTFS under Git Bash reports every file as
+// 644 or 755, so they cannot pass there; on Windows they are SKIPPED (not run) with that reason, and they run on Linux and macOS.
+const posixOnly = process.platform === "win32" ? { skip: "needs real POSIX file modes; NTFS reports 644/755 (NOT RUN on Windows)" } : null;
 const opts = { skip: hasCompose ? false : "docker compose is not installed" };
 const ORIGIN = "https://lenovo.example.ts.net";
 const DESKTOP = "11111111-1111-4111-8111-111111111111";
@@ -20,7 +23,11 @@ const SWITCHES = ["MC_HARDWARE_LIVE", "MC_AI_RUNTIME_LIVE", "MC_AI_ACTIONS_LIVE"
 
 const tmp = mkdtempSync(join(tmpdir(), "mc-stage-"));
 const envFile = (name, text) => { const p = join(tmp, name); writeFileSync(p, text, { mode: 0o600 }); chmodSync(p, 0o600); return p; };
-const clean = { PATH: process.env.PATH, HOME: tmp };
+// The tests render with a deliberately stripped environment, so no MC_* switch from the developer's shell can leak in. On Windows
+// the Docker CLI finds its Compose plugin through the system folders named by these variables (they hold no settings of ours),
+// so those few are passed through; without them `docker compose` is "unknown shorthand flag -f" before any file is read.
+const SYSTEM_VARS = process.platform === "win32" ? ["SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "ALLUSERSPROFILE", "COMSPEC"] : [];
+const clean = { PATH: process.env.PATH, HOME: tmp, ...Object.fromEntries(SYSTEM_VARS.filter((k) => process.env[k]).map((k) => [k, process.env[k]])) };
 function render(file, extra = [], env = clean) {
   const args = ["compose", ...(file ? ["--env-file", file] : []), "-f", "deploy/docker-compose.yml", ...extra, "config", "--format", "json"];
   const r = spawnSync("docker", args, { cwd: repo, env, encoding: "utf8" });
@@ -162,7 +169,7 @@ MC_OZO_OLLAMA_VERSION=0.40.21
 // ---- install-host.sh: validation only (MC_DRY_RUN=1 never starts anything) ----
 const install = (extra, env = {}) => spawnSync("bash", ["deploy/install-host.sh"], { cwd: repo, env: { ...clean, MC_DRY_RUN: "1", ...env, ...extra }, encoding: "utf8" });
 
-test("install-host.sh dry run prints every effective switch and the data volume, and starts nothing", hasCompose ? {} : opts, () => {
+test("install-host.sh dry run prints every effective switch and the data volume, and starts nothing", posixOnly ?? (hasCompose ? {} : opts), () => {
   const r = install({ MC_ENV_FILE: envFile("i0.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\n`) });
   assert.equal(r.status, 0, r.stderr);
   for (const s of [...SWITCHES, "MC_HARDWARE_COLLECTORS", "MC_AI_HARDWARE_DEVICE", "MC_OZO_INFERENCE"]) assert.match(r.stdout, new RegExp(`${s}:`));
@@ -170,7 +177,7 @@ test("install-host.sh dry run prints every effective switch and the data volume,
   assert.match(r.stdout, /Dry run: nothing was started/);
 });
 
-test("install-host.sh refuses a group-readable env file, one inside the checkout, a missing origin and a conflicting exported switch", hasCompose ? {} : opts, () => {
+test("install-host.sh refuses a group-readable env file, one inside the checkout, a missing origin and a conflicting exported switch", posixOnly ?? (hasCompose ? {} : opts), () => {
   const open = envFile("i1.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\n`);
   chmodSync(open, 0o644);
   assert.match(install({ MC_ENV_FILE: open }).stderr, /must not be readable by group or others/);
@@ -184,7 +191,7 @@ test("install-host.sh refuses a group-readable env file, one inside the checkout
   assert.match(conflict.stderr, /MC_AGENTS_LIVE is exported/);
 });
 
-test("install-host.sh refuses an unsafe credential directory", hasCompose ? {} : opts, () => {
+test("install-host.sh refuses an unsafe credential directory", posixOnly ?? (hasCompose ? {} : opts), () => {
   const file = envFile("i3.env", `MC_PUBLIC_ORIGIN=${ORIGIN}\n`);
   const open = join(tmp, "creds-open");
   mkdirSync(open, { mode: 0o755 });
@@ -193,7 +200,7 @@ test("install-host.sh refuses an unsafe credential directory", hasCompose ? {} :
   assert.match(install({ MC_ENV_FILE: file, MC_SECRETS_HOST_DIR: "relative/dir" }).stderr, /absolute path/);
 });
 
-test("install-host.sh refuses an unsafe Ozo certificate directory", hasCompose ? {} : opts, () => {
+test("install-host.sh refuses an unsafe Ozo certificate directory", posixOnly ?? (hasCompose ? {} : opts), () => {
   const file = envFile("i4.env", `MC_PUBLIC_ORIGIN=${ORIGIN}
 `);
   const open = join(tmp, "ozo-open");
