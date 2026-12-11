@@ -124,6 +124,10 @@ The new shaders cost more CPU time at Low and Ambient (3.8 and 6.2 ms, from shad
 | Extra VRAM | under 500 MB | under 1 GB | not separated from the browser (whole-machine delta 170 to 380 MB per run) | not proven |
 | Static idle | 0 frames | 0 frames | 0 frames in 3 s | met |
 
+## Owner approval
+
+On 2026-12-11 the owner reviewed the pass-2 planet, Universe home and glass tablet screenshots and said: "like it". That is visual approval for this direction only. Expanding to other worlds still waits for the technical gate on PR 41 (CI and the journey-honesty ruling).
+
 ## Universe home (experimental, off by default)
 
 Mission Control can open on the full-screen realistic Universe, with the dashboard as a glass "virtual tablet" floating over it.
