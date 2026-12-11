@@ -18,12 +18,17 @@ import { surfaceScale, seedOf } from "@/lib/mission/universe/noise";
 import type { UniverseEdge, UniverseGraph, UniverseNode } from "@/lib/mission/universe/model";
 import { PortraitCache } from "./portrait-cache";
 import { homePoint, stepWalker, visitPoint, type TravelPlan, type Walker } from "@/lib/mission/universe/travel";
+import { SHIP_STYLES } from "@/lib/mission/universe/art";
+import { shipLevel, type Beacon, type ShipView } from "@/lib/mission/universe/ships";
+import { facilitiesFor } from "@/lib/mission/universe/closeup";
 
 export type SceneStats = { cpuMsAvg: number; cpuMsP95: number; frames: number; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; fps: number };
-export type SceneOptions = { reducedMotion: boolean; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void; onContextLost?: () => void };
+export type SceneOptions = { reducedMotion: boolean; /** Ships are drawn as flat icons and their models are never fetched. */ lowResource?: boolean; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void; onContextLost?: () => void };
 /** Level 0 is the detailed model with landmarks, 1 the light surface, 2 the lightest (distant worlds). */
 type ModelParts = { levels: [THREE.Object3D[], THREE.Object3D[], THREE.Object3D[]]; level: 0 | 1 | 2 };
 type Body = { node: UniverseNode; place: Placement; group: THREE.Group; spin: THREE.Object3D | null; pip: THREE.Mesh | null; radius: number; planned: boolean; label: HTMLElement; procedural: THREE.Object3D | null; parts: ModelParts | null; own: { dispose(): void }[] };
+/** A ship: its models (detailed and light), a flat icon for far away or low-resource mode, and where it is resting. */
+type ShipSprite = { id: string; root: THREE.Group; levels: [THREE.Object3D[], THREE.Object3D[]]; icon: THREE.Sprite; view: ShipView; pos: Vec3; walker: Walker; size: number; loaded: boolean; level: 0 | 1 | 2 };
 type CharacterSprite = { id: string; sprite: THREE.Sprite; walker: Walker; plan: TravelPlan | null; home: Vec3; ready: boolean };
 
 /** Worlds are drawn this much larger than their layout radius, so they read as places rather than dots at system zoom. */
@@ -115,6 +120,13 @@ export class UniverseScene {
   private frameDone = false;
   private models = new Map<string, Promise<THREE.Object3D | null>>();
   private glowTextures = new Map<number, THREE.Texture>();
+  private ships = new Map<string, ShipSprite>();
+  private beacons: { node: string; mesh: THREE.Mesh; demo: boolean }[] = [];
+  private shipIcon: THREE.Texture | null = null;
+  private beaconMats: { real: THREE.MeshBasicMaterial; demo: THREE.MeshBasicMaterial; geo: THREE.SphereGeometry } | null = null;
+  /** The world being visited in a close-up, or null at system view. */
+  private closeup: string | null = null;
+  private stage: { group: THREE.Group; owner: Body; own: { dispose(): void }[]; labels: { el: HTMLElement; pos: THREE.Vector3 }[] } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, private host: HTMLElement, private opts: SceneOptions) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: false });
@@ -487,7 +499,7 @@ export class UniverseScene {
     const list: { b: Body; d: number }[] = [];
     for (const b of this.bodies.values()) if (b.parts && b.group.visible) list.push({ b, d: this.camera.position.distanceTo(b.group.position) });
     list.sort((x, y) => x.d - y.d);
-    list.forEach(({ b, d }, i) => this.setDetail(b, i < MAX_NEAR && d < b.radius * NEAR_RADII ? 0 : d > b.radius * FAR_RADII ? 2 : 1));
+    list.forEach(({ b, d }, i) => this.setDetail(b, this.closeup ? 0 : i < MAX_NEAR && d < b.radius * NEAR_RADII ? 0 : d > b.radius * FAR_RADII ? 2 : 1));
   }
 
   /** Removes a world and frees what it made. Cached or shared model resources are never touched here. */
@@ -513,7 +525,7 @@ export class UniverseScene {
     const buckets: Record<"solid" | "dashed" | "interrupted" | "dotted", Bucket> = { solid: { pts: [], cols: [] }, dashed: { pts: [], cols: [] }, interrupted: { pts: [], cols: [] }, dotted: { pts: [], cols: [] } };
     for (const e of this.graph.edges) {
       const a = this.bodies.get(e.from), b = this.bodies.get(e.to);
-      if (!a || !b || !this.isVisible(a.node) || !this.isVisible(b.node)) continue;
+      if (!a || !b || !this.isVisible(a.node) || !this.isVisible(b.node) || this.closeup) continue;
       const look = EDGE_LOOK[e.kind];
       const c = new THREE.Color(look.colour);
       const bk = buckets[look.dash];
@@ -576,7 +588,7 @@ export class UniverseScene {
   }
 
   setExpanded(ids: Set<string>) { this.expanded = ids; this.syncVisibility(); this.rebuildEdges(); this.wake(); }
-  private syncVisibility() { for (const b of this.bodies.values()) b.group.visible = this.isVisible(b.node); }
+  private syncVisibility() { for (const b of this.bodies.values()) b.group.visible = this.isVisible(b.node) && (!this.closeup || b.node.id === this.closeup); }
   setSelected(id: string | null) { this.selected = id; this.wake(); }
 
   setPlans(plans: TravelPlan[]) {
@@ -616,6 +628,199 @@ export class UniverseScene {
       this.wake();
     });
   }
+
+
+  // ---- ships and beacons ----
+  private iconTexture(): THREE.Texture {
+    if (this.shipIcon) return this.shipIcon;
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d")!;
+    g.fillStyle = "#ffffff";
+    g.beginPath(); g.moveTo(32, 6); g.lineTo(54, 56); g.lineTo(32, 44); g.lineTo(10, 56); g.closePath(); g.fill();
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    this.shipIcon = t;
+    this.shared.push(t);
+    return t;
+  }
+
+  /** A docked ship rests on a pad beside its home world, opposite the resident character. */
+  private dockPoint(home: Body): Vec3 {
+    const r = home.radius, p = home.group.position;
+    return { x: p.x - r * 1.45, y: p.y + r * 0.35, z: p.z + r * 1.05 };
+  }
+
+  setShips(views: ShipView[]) {
+    if (this.disposed) return;
+    const keep = new Set(views.map((v) => v.ship));
+    for (const [id, s] of this.ships) if (!keep.has(id as never)) this.freeShip(s, id);
+    for (const v of views) {
+      let s = this.ships.get(v.ship);
+      const home = this.bodies.get(v.home);
+      if (!home) continue;
+      if (!s) {
+        const style = SHIP_STYLES[v.ship]!;
+        const mat = new THREE.SpriteMaterial({ map: this.iconTexture(), color: style.accent, transparent: true, depthTest: false, opacity: 0.95 });
+        const icon = new THREE.Sprite(mat);
+        icon.renderOrder = 6;
+        icon.visible = false;
+        const root = new THREE.Group();
+        root.visible = false;
+        this.scene.add(root, icon);
+        const pos = this.dockPoint(home);
+        s = { id: v.ship, root, levels: [[], []], icon, view: v, pos, walker: { pos: { ...pos }, phase: "home" }, size: 3.2 * style.scale, loaded: false, level: 2 };
+        this.ships.set(v.ship, s);
+        if (!this.opts.lowResource) void this.loadShip(s);
+      }
+      s.view = v;
+    }
+    this.wake();
+  }
+
+  private async loadShip(s: ShipSprite) {
+    const template = await this.modelFor(`/universe/ship_${s.id}.glb`);
+    if (this.disposed || !template || this.ships.get(s.id) !== s) return;
+    const root = template.clone(true);
+    root.scale.setScalar(s.size / 2);
+    root.traverse((o) => { if (/_LOD0$/.test(o.name)) s.levels[0].push(o); else if (/_LOD1$/.test(o.name)) s.levels[1].push(o); });
+    if (!s.levels[0].length) return;
+    s.root.add(root);
+    s.loaded = true;
+    this.wake();
+  }
+
+  private freeShip(s: ShipSprite, id: string) {
+    this.scene.remove(s.root, s.icon);
+    (s.icon.material as THREE.SpriteMaterial).dispose();
+    this.ships.delete(id);
+  }
+
+  setBeacons(list: Beacon[]) {
+    if (this.disposed) return;
+    for (const b of this.beacons) this.scene.remove(b.mesh);
+    this.beacons = [];
+    if (!this.beaconMats) {
+      const geo = new THREE.SphereGeometry(0.55, 10, 8);
+      this.beaconMats = { geo, real: new THREE.MeshBasicMaterial({ color: 0xffb02e }), demo: new THREE.MeshBasicMaterial({ color: 0x8a7a55, transparent: true, opacity: 0.45 }) };
+      this.shared.push(geo, this.beaconMats.real, this.beaconMats.demo);
+    }
+    for (const b of list) {
+      const mesh = new THREE.Mesh(this.beaconMats.geo, b.demo ? this.beaconMats.demo : this.beaconMats.real);
+      mesh.userData.node = b.node;
+      this.scene.add(mesh);
+      this.beacons.push({ node: b.node, mesh, demo: b.demo });
+    }
+    this.wake();
+  }
+
+  /** Ships are posed by what the records say: docked at home, or beside the destination while a journey is recorded. */
+  private advanceShips(dt: number, t: number, ambient: boolean) {
+    for (const s of this.ships.values()) {
+      const home = this.bodies.get(s.view.home);
+      const at = this.bodies.get(s.view.at);
+      if (!home) continue;
+      const dock = this.dockPoint(home);
+      let goal = dock;
+      if (s.view.status === "in_transit" && at && at.group.visible) {
+        const v = visitPoint(pos3(home.group), { ...at.place, pos: pos3(at.group) });
+        goal = { x: v.x + 1.8, y: v.y + 0.9, z: v.z + 0.6 };
+      }
+      // Reduced motion: no tween. The ship simply is where the record says.
+      s.walker = this.opts.reducedMotion ? { pos: { ...goal }, phase: s.view.status === "in_transit" ? "there" : "home" } : stepWalker(s.walker, dock, s.view.status === "in_transit" ? goal : null, dt, 20);
+      const bob = ambient && s.walker.phase !== "outbound" ? Math.sin(t * 1.3 + dock.x) * 0.08 : 0;
+      s.root.position.set(s.walker.pos.x, s.walker.pos.y + bob, s.walker.pos.z);
+      s.icon.position.copy(s.root.position);
+      // Nose toward where it is heading; docked ships face outward from their world.
+      const target = s.walker.phase === "outbound" ? goal : s.walker.phase === "returning" ? dock : { x: s.walker.pos.x + (s.walker.pos.x - home.group.position.x), y: s.walker.pos.y, z: s.walker.pos.z + (s.walker.pos.z - home.group.position.z) };
+      if (!(Math.abs(target.x - s.walker.pos.x) < 1e-3 && Math.abs(target.z - s.walker.pos.z) < 1e-3)) s.root.lookAt(target.x, s.walker.pos.y, target.z);
+      const visible = home.group.visible && (!this.closeup || this.closeup === s.view.home || this.closeup === s.view.at);
+      const d = this.camera.position.distanceTo(s.root.position);
+      const level = !visible ? 2 : shipLevel(d, s.size, { lowResource: this.opts.lowResource || !s.loaded });
+      s.level = level;
+      s.root.visible = visible && level < 2;
+      s.levels[0].forEach((o) => { o.visible = level === 0; });
+      s.levels[1].forEach((o) => { o.visible = level === 1; });
+      s.icon.visible = visible && level === 2;
+      const k = Math.max(2.2, d * 0.028);
+      s.icon.scale.set(k, k, 1);
+      (s.icon.material as THREE.SpriteMaterial).opacity = s.view.available ? 0.95 : 0.35;
+      (s.icon.material as THREE.SpriteMaterial).color.setHex(SHIP_STYLES[s.id]!.accent);
+    }
+    for (const b of this.beacons) {
+      const body = this.bodies.get(b.node);
+      b.mesh.visible = !!body && body.group.visible && (!this.closeup || this.closeup === b.node);
+      if (!body) continue;
+      b.mesh.position.set(body.group.position.x + body.radius * 0.9, body.group.position.y + body.radius * 1.7 + 1, body.group.position.z);
+      b.mesh.scale.setScalar(!b.demo && ambient ? 1 + 0.3 * Math.sin(t * 4) : 1);
+    }
+  }
+
+  // ---- planet close-up ----
+  /** Flies in to a world and shows its facilities as miniature scenery. Everything else is hidden until `exitCloseup`. */
+  enterCloseup(id: string) {
+    const b = this.bodies.get(id);
+    if (!b || this.disposed) return;
+    this.exitCloseup(true);
+    this.closeup = id;
+    const group = new THREE.Group();
+    const own: { dispose(): void }[] = [];
+    const labels: { el: HTMLElement; pos: THREE.Vector3 }[] = [];
+    const style = styleFor(b.node.style);
+    const facilities = facilitiesFor(b.node.style);
+    const seed = seedOf(id);
+    const mat = new THREE.MeshStandardMaterial({ color: style.accent, roughness: 0.6, metalness: 0.15, emissive: new THREE.Color(style.glow), emissiveIntensity: 0.3 });
+    own.push(mat);
+    const dir = new THREE.Vector3(0.18, 0.42, 0.89).normalize();
+    const side = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+    const up = new THREE.Vector3().crossVectors(dir, side).normalize();
+    const q = new THREE.Quaternion(), yAxis = new THREE.Vector3(0, 1, 0);
+    facilities.forEach((f, i) => {
+      const spread = facilities.length > 1 ? i / (facilities.length - 1) - 0.5 : 0;
+      const n = dir.clone().addScaledVector(side, spread * 0.95).addScaledVector(up, (i % 2 ? 0.14 : -0.1)).normalize();
+      const { scale } = surfaceScale(n.x, n.y, n.z, seed, style.roughness);
+      const size = b.radius * 0.2;
+      const mesh = new THREE.Mesh(landmarkGeometry(f.shape), mat);
+      mesh.position.copy(n).multiplyScalar(b.radius * scale * 0.97);
+      q.setFromUnitVectors(yAxis, n);
+      mesh.quaternion.copy(q);
+      mesh.scale.setScalar(size);
+      group.add(mesh);
+      const el = document.createElement("span");
+      el.className = "universe-label universe-facility";
+      el.setAttribute("aria-hidden", "true");
+      el.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;display:none";
+      el.textContent = f.name;
+      this.labelLayer.appendChild(el);
+      labels.push({ el, pos: mesh.position.clone().addScaledVector(n, size * 2.2) });
+    });
+    b.group.add(group);
+    this.stage = { group, owner: b, own, labels };
+    this.controls.minDistance = b.radius * 1.3;
+    this.controls.maxDistance = b.radius * 8;
+    this.syncVisibility();
+    this.rebuildEdges();
+    const target = new THREE.Vector3();
+    b.group.getWorldPosition(target);
+    this.flyTo(target, b.radius * 2.7, false, 0.3, dir);
+  }
+
+  exitCloseup(silent = false) {
+    if (this.stage) {
+      this.stage.owner.group.remove(this.stage.group);
+      this.stage.own.forEach((d) => d.dispose());
+      this.stage.labels.forEach((l) => l.el.remove());
+      this.stage = null;
+    }
+    if (!this.closeup) return;
+    this.closeup = null;
+    this.controls.minDistance = 6;
+    this.controls.maxDistance = 560;
+    this.syncVisibility();
+    this.rebuildEdges();
+    if (!silent) this.wake();
+  }
+  get inCloseup(): string | null { return this.closeup; }
 
   /** The default view: a gentle tilt from the front-left, so near worlds sit low and large and far ones sit high and small. */
   frameAll(instant = false) {
@@ -685,6 +890,10 @@ export class UniverseScene {
     cancelAnimationFrame(this.raf);
     this.observers.forEach((f) => f());
     this.controls.dispose();
+    this.exitCloseup(true);
+    for (const [id, sh] of [...this.ships]) this.freeShip(sh, id);
+    for (const b of this.beacons) this.scene.remove(b.mesh);
+    this.beacons = [];
     this.clearEdges();
     this.disposables.forEach((d) => d.dispose());
     for (const p of this.models.values()) void p.then((m) => m?.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry.dispose(); (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((x) => x.dispose()); } }));
@@ -792,6 +1001,7 @@ export class UniverseScene {
       c.walker = this.opts.reducedMotion ? { pos: { ...(destPoint ?? home) }, phase: destPoint ? "there" : "home" } : stepWalker(c.walker, home, destPoint, dt);
       const bob = ambient && plan?.activity === "decorative-idle" ? Math.sin(t * 1.6 + c.home.x) * 0.12 : 0;
       c.sprite.position.set(c.walker.pos.x, c.walker.pos.y + bob, c.walker.pos.z);
+      c.sprite.visible = !this.closeup || plan?.home === this.closeup;
       (c.sprite.material as THREE.SpriteMaterial).opacity = c.ready ? (plan?.activity === "decorative-idle" ? 0.62 : 1) : 0;
     }
     for (const bead of this.beads) {
@@ -799,8 +1009,9 @@ export class UniverseScene {
       if (!a || !b) continue;
       bead.mesh.position.lerpVectors(a.group.position, b.group.position, ambient ? (t * 0.35) % 1 : 0.5);
     }
+    this.advanceShips(dt, t, ambient);
     const sel = this.selected ? this.bodies.get(this.selected) : null;
-    this.reticle.visible = !!sel && sel.group.visible;
+    this.reticle.visible = !!sel && sel.group.visible && !this.closeup;
     if (sel) {
       this.reticle.position.copy(sel.group.position);
       this.reticle.scale.setScalar(sel.radius * 1.35 + 0.8);
@@ -823,6 +1034,14 @@ export class UniverseScene {
     const W = this.host.clientWidth, H = this.host.clientHeight;
     const p = new THREE.Vector3();
     this.edgeLabel.style.display = "none";
+    if (this.stage) {
+      for (const f of this.stage.labels) {
+        const w = this.stage.owner.group.localToWorld(f.pos.clone()).project(this.camera);
+        if (w.z > 1) { f.el.style.display = "none"; continue; }
+        f.el.style.display = "";
+        f.el.style.transform = `translate(${((w.x * 0.5 + 0.5) * W).toFixed(1)}px,${((-w.y * 0.5 + 0.5) * H).toFixed(1)}px) translate(-50%, -100%)`;
+      }
+    }
     type Cand = { b: Body; x: number; y: number; lift: number; dist: number; prio: number; text: string };
     const cands: Cand[] = [];
     for (const b of this.bodies.values()) {

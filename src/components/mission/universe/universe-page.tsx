@@ -4,10 +4,13 @@ import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
 import { STATE_HEX } from "@/lib/mission/universe/art";
-import { chooseRenderer, detectEnvironment, type RendererPreference } from "@/lib/mission/universe/fallback";
+import { chooseRenderer, detectEnvironment, lowResource, type RendererPreference } from "@/lib/mission/universe/fallback";
+import { buildCloseup } from "@/lib/mission/universe/closeup";
+import { planBeacons, planShips } from "@/lib/mission/universe/ships";
+import { buildTraffic, sinceText, type TrafficBoard } from "@/lib/mission/universe/traffic";
 import { layoutUniverse } from "@/lib/mission/universe/layout";
 import { buildUniverse, isSolidEdge, type UniverseNode } from "@/lib/mission/universe/model";
-import { searchUniverse } from "@/lib/mission/universe/search";
+import { SEARCH_KIND_LABEL, searchUniverse } from "@/lib/mission/universe/search";
 import { planTravel } from "@/lib/mission/universe/travel";
 import type { SceneStats } from "./universe-scene";
 import { Universe2D } from "./universe-2d";
@@ -15,7 +18,7 @@ import { useUniverseFacts } from "./use-universe-data";
 
 const Universe3D = lazy(() => import("./universe-3d"));
 
-export function UniversePage({ fixture = false, initialRenderer, focus: initialFocus, tablet = false }: { fixture?: boolean; initialRenderer?: "2d" | "3d"; focus?: string; tablet?: boolean }) {
+export function UniversePage({ fixture = false, initialRenderer, focus: initialFocus, tablet = false, view: initialView }: { fixture?: boolean; initialRenderer?: "2d" | "3d"; focus?: string; tablet?: boolean; view?: "traffic" }) {
   const { facts, loading } = useUniverseFacts(fixture);
   // Read in an effect, never during render, so the server's HTML and the first client render agree.
   const [env, setEnv] = useState<ReturnType<typeof detectEnvironment> | null>(null);
@@ -37,6 +40,26 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
   const reduced = env?.reducedMotion ?? false;
   const node = graph?.nodes.find((n) => n.id === selected) ?? null;
   const hits = graph ? searchUniverse(graph, query) : [];
+  const ships = useMemo(() => (graph && facts ? planShips(graph, facts, plans) : []), [graph, facts, plans]);
+  const beacons = useMemo(() => (graph && facts ? planBeacons(graph, facts) : []), [graph, facts]);
+  const traffic = useMemo(() => (graph && facts ? buildTraffic(graph, facts, plans) : null), [graph, facts, plans]);
+  const [view, setView] = useState<"map" | "traffic">(initialView === "traffic" ? "traffic" : "map");
+  const [closeupId, setCloseupId] = useState<string | null>(null);
+  const closeup = useMemo(() => (graph && facts && closeupId ? buildCloseup(graph, facts, closeupId) : null), [graph, facts, closeupId]);
+  const enterRef = useRef<HTMLButtonElement | null>(null);
+  const low = env ? lowResource(env) : false;
+  const showView = (v: "map" | "traffic") => {
+    setView(v);
+    const u = new URL(window.location.href);
+    if (v === "traffic") u.searchParams.set("view", "traffic"); else u.searchParams.delete("view");
+    window.history.replaceState(null, "", u);
+  };
+  useEffect(() => {
+    if (!closeupId) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { setCloseupId(null); enterRef.current?.focus(); } };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [closeupId]);
 
   useEffect(() => {
     if (!showStats) return;
@@ -53,9 +76,19 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
     if (id && graph?.nodes.some((n) => n.parent === id)) setExpanded((old) => new Set(old).add(id));
   };
   const back = () => {
+    if (closeupId) { setCloseupId(null); return; }
     if (node?.parent) return choose(node.parent);
     setSelected(null);
     setFocus(null);
+  };
+  /** A search result focuses the camera (or the 2D map) on the world and opens its panel. */
+  const pickHit = (id: string) => {
+    const n = graph?.nodes.find((x) => x.id === id);
+    if (n?.parent) setExpanded((old) => new Set(old).add(n.parent!));
+    setCloseupId(null);
+    setView("map");
+    choose(id);
+    setQuery("");
   };
   const crumbs: UniverseNode[] = [];
   for (let n: UniverseNode | undefined | null = node; n; n = n.parent ? graph?.nodes.find((x) => x.id === n!.parent) : null) crumbs.unshift(n);
@@ -79,16 +112,13 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
           </nav>
         </div>
         <div className="relative ml-auto min-w-[12rem] flex-1 sm:max-w-xs">
-          <label className="sr-only" htmlFor="universe-search">Search services, agents and projects</label>
-          <input id="universe-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search services, agents, projects" className="h-10 w-full rounded-2xl border border-border bg-surface px-3 text-sm text-fg" autoComplete="off" />
+          <label className="sr-only" htmlFor="universe-search">Search agents, projects, services and businesses</label>
+          <input id="universe-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search agents, projects, services, businesses" className="h-10 w-full rounded-2xl border border-border bg-surface px-3 text-sm text-fg" autoComplete="off"
+            onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) { e.preventDefault(); pickHit(hits[0].id); } else if (e.key === "Escape") setQuery(""); }} />
           {query && (
             <ul className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-2xl border border-border bg-surface p-1 text-sm shadow-card" role="listbox" aria-label="Search results">
               {hits.length === 0 ? <li className="px-3 py-2 text-muted">Nothing found.</li> : hits.map((h) => (
-                <li key={h.id}><button type="button" className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left hover:bg-surface-2" onClick={() => {
-                  const n = graph?.nodes.find((x) => x.id === h.id);
-                  if (n?.parent) setExpanded((old) => new Set(old).add(n.parent!));
-                  choose(h.id); setQuery("");
-                }}><span>{h.label}</span><span className="text-xs text-muted">{h.kind} · {h.why}</span></button></li>
+                <li key={h.id}><button type="button" className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left hover:bg-surface-2" onClick={() => pickHit(h.id)}><span>{h.label}</span><span className="text-xs text-muted">{SEARCH_KIND_LABEL[h.kind]} · {h.why}</span></button></li>
               ))}
             </ul>
           )}
@@ -98,6 +128,7 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
           <select id="universe-renderer" value={pref} onChange={(e) => { setFailed(null); setPref(e.target.value as RendererPreference); }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg">
             <option value="auto">Automatic</option><option value="3d">3D</option><option value="2d">Simple map</option>
           </select>
+          <button type="button" className="h-10 rounded-2xl border border-border bg-surface px-3 text-fg" aria-pressed={view === "traffic"} data-testid="traffic-toggle" onClick={() => showView(view === "traffic" ? "map" : "traffic")}>{view === "traffic" ? "Show map" : `Traffic control${traffic?.visible && traffic.journeys.length ? ` (${traffic.journeys.length})` : ""}`}</button>
           <button type="button" className="h-10 rounded-2xl border border-border bg-surface px-3 text-fg" onClick={back}>{selected ? "Back" : "Reset view"}</button>
           {!tablet && <Link to="/universe" search={{ mode: "tablet" }} className="h-10 content-center rounded-2xl border border-border bg-surface px-3 text-fg">Universe mode</Link>}
         </div>
@@ -109,20 +140,23 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
 
       <div className={`grid min-w-0 gap-3 ${tablet ? "flex-1 lg:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>
         <div className="grid min-w-0 content-start gap-2">
+        {view === "traffic" && traffic ? <TrafficPanel board={traffic} now={facts?.now ?? Date.now()} onPick={pickHit} /> : (
         <div className={`relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[60dvh]" : "h-[58dvh] min-h-[360px]"}`}>
           {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "3d" ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the 3D view…</p>}>
-              <Universe3D graph={graph} placements={placements} plans={plans} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced} onSelect={choose} onFail={setFailed}
+              <Universe3D graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} closeup={closeupId} lowResource={low} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced} onSelect={choose} onFail={setFailed}
                 onStats={(read) => { readStats.current = read; }} />
             </Suspense>
-          ) : <Universe2D graph={graph} placements={placements} plans={plans} selected={selected} expanded={expanded} focus={focus} onSelect={choose} />}
+          ) : <Universe2D graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} selected={selected} expanded={expanded} focus={focus} onSelect={choose} />}
           {graph?.fixture && <div className="pointer-events-none absolute left-3 top-3 rounded-full border border-warn bg-black/70 px-3 py-1 text-xs font-semibold text-warn">FIXTURE DATA</div>}
           {showStats && stats && <pre data-testid="universe-stats" className="absolute bottom-2 left-2 rounded-lg bg-black/70 p-2 text-[10px] text-white">{`cpu ${stats.cpuMsAvg.toFixed(2)} ms (p95 ${stats.cpuMsP95.toFixed(2)})\nfps ${stats.fps.toFixed(0)}  calls ${stats.drawCalls}  tris ${stats.triangles}\ndpr ${stats.pixelRatio}`}</pre>}
         </div>
+        )}
           <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />
         </div>
         <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
-          {node && graph ? <Detail node={node} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
+          {closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => { setCloseupId(null); window.setTimeout(() => enterRef.current?.focus(), 0); }} />
+          : node && graph ? <Detail node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
               <p className="text-fg font-medium">Pick a world.</p>
               <p>Click a world, choose one below, or search. The camera flies to it and this panel shows what Mission Control actually knows.</p>
@@ -172,7 +206,7 @@ function Legend({ kinds: present }: { kinds: string[] }) {
   );
 }
 
-function Detail({ node, graph, plans, expanded, toggle, onPick }: { node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
+function Detail({ node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
   const plan = plans.find((p) => p.character === node.character);
   const moons = graph.nodes.filter((n) => n.parent === node.id);
   const edges = graph.edges.filter((e) => e.from === node.id || e.to === node.id);
@@ -220,8 +254,81 @@ function Detail({ node, graph, plans, expanded, toggle, onPick }: { node: Univer
         </section>
       )}
       <div className="flex flex-wrap gap-2">
+        {canEnter && node.backing !== "planned" && <button type="button" ref={enterRef} data-testid="enter-world" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={() => onEnter(node.id)}>Enter {node.label}</button>}
         {node.links.map((l) => <Link key={l.to + l.label} to={l.to} className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-surface-2">{l.label}</Link>)}
       </div>
+    </div>
+  );
+}
+
+
+function TrafficPanel({ board, now, onPick }: { board: TrafficBoard; now: number; onPick: (id: string) => void }) {
+  const note = board.provenance === "real" ? null : "Demonstration or unverified data: these records are not from a verified host, so none of this is real work.";
+  return (
+    <section aria-label="Space traffic control" className="grid min-w-0 gap-4 rounded-3xl border border-border bg-surface p-4" data-testid="traffic-panel">
+      <div>
+        <h2 className="text-base font-semibold">Space traffic control</h2>
+        <p className="text-xs text-muted">What the host has recorded. A ship travels only while a running task names a project, a worker holds a lease on it, or a review is recorded. Where a ship is drawn says nothing about progress, so none is shown.</p>
+        {note && <p role="note" className="mt-2 rounded-xl border border-border bg-surface-2 px-3 py-2 text-xs text-muted">{note}</p>}
+      </div>
+      {!board.visible ? <p className="text-sm text-muted" data-testid="traffic-hidden">Only the operator sees journeys, reviews and approvals. Sign in as the operator to see them.</p> : (<>
+        <section aria-labelledby="stc-journeys">
+          <h3 id="stc-journeys" className="text-xs font-semibold uppercase tracking-wide text-muted">Active journeys</h3>
+          {board.journeys.length === 0 ? <p className="mt-1 text-sm" data-testid="traffic-empty">{board.emptyText}</p> : (
+            <div className="mt-1 overflow-x-auto">
+              <table className="w-full text-left text-sm" data-testid="traffic-journeys">
+                <thead className="text-xs text-muted"><tr><th scope="col" className="py-1 pr-3">Agent</th><th scope="col" className="pr-3">From</th><th scope="col" className="pr-3">To</th><th scope="col" className="pr-3">Reason record</th><th scope="col" className="pr-3">Since</th><th scope="col">Status</th></tr></thead>
+                <tbody>{board.journeys.map((j) => (
+                  <tr key={j.id} className="border-t border-border align-top">
+                    <th scope="row" className="py-1.5 pr-3 font-medium">{j.agent}</th>
+                    <td className="pr-3"><button type="button" className="underline-offset-2 hover:underline" onClick={() => onPick(j.from)}>{j.fromLabel}</button></td>
+                    <td className="pr-3"><button type="button" className="underline-offset-2 hover:underline" onClick={() => onPick(j.to)}>{j.toLabel}</button></td>
+                    <td className="pr-3 break-words">{j.record}{j.demo ? <span className="block text-xs text-muted">Demonstration, not real work</span> : null}</td>
+                    <td className="pr-3">{j.since === null ? "No time recorded" : `${j.sinceKind === "updated" ? "Updated" : "Started"} ${sinceText(j.since, now)}`}</td>
+                    <td>{j.label}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>)}
+        </section>
+        <section aria-labelledby="stc-avail">
+          <h3 id="stc-avail" className="text-xs font-semibold uppercase tracking-wide text-muted">Agent availability</h3>
+          <ul className="mt-1 grid gap-1 text-sm sm:grid-cols-2" data-testid="traffic-availability">{board.availability.map((a) => (
+            <li key={a.ship} className="rounded-xl border border-border px-3 py-1.5"><span className="font-medium">{a.agent}</span> <span className="text-muted">· {a.presence} · {a.where}</span>{a.pendingApprovals > 0 && <span className="ml-1 rounded-full border border-warn px-1.5 text-xs text-warn">{a.pendingApprovals} approval{a.pendingApprovals === 1 ? "" : "s"} waiting</span>}<span className="block text-xs text-muted">{a.reason}</span></li>))}</ul>
+        </section>
+        <section aria-labelledby="stc-reviews">
+          <h3 id="stc-reviews" className="text-xs font-semibold uppercase tracking-wide text-muted">Recorded handoffs and reviews</h3>
+          {board.reviews.length === 0 ? <p className="mt-1 text-sm text-muted">No recorded reviews or handoffs.</p> : <ul className="mt-1 grid gap-1 text-sm" data-testid="traffic-reviews">{board.reviews.map((r) => <li key={r.id} className="break-words">Review {r.id}: {r.author} to {r.reviewer}, {r.state}, revision {r.revisions}, updated {sinceText(r.updatedAt, now)}{r.demo ? " (demonstration)" : ""}</li>)}</ul>}
+        </section>
+      </>)}
+    </section>
+  );
+}
+
+function CloseupPanel({ closeup, graph, plans, ships, onBack }: { closeup: NonNullable<ReturnType<typeof buildCloseup>>; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; ships: ReturnType<typeof planShips>; onBack: () => void }) {
+  const heading = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => { heading.current?.focus(); }, [closeup.node]);
+  const node = graph.nodes.find((n) => n.id === closeup.node);
+  const plan = plans.find((p) => p.character === closeup.resident);
+  const docked = ships.filter((s) => s.home === closeup.node && s.status === "docked").map((s) => s.label);
+  return (
+    <div className="grid gap-3 text-sm" data-testid="closeup-panel">
+      <div className="flex items-start justify-between gap-2">
+        <h2 ref={heading} tabIndex={-1} className="text-base font-semibold outline-none">{closeup.label}: close-up</h2>
+        <button type="button" onClick={onBack} data-testid="back-to-system" className="rounded-xl border border-border px-3 py-1.5 text-xs font-medium hover:bg-surface-2">Back to system</button>
+      </div>
+      {node && <p className="flex items-center gap-1.5 text-xs"><span aria-hidden className="size-2.5 rounded-full" style={{ background: STATE_HEX[node.state] }} /><span className="font-medium">{node.stateLabel}</span><span className="text-muted">· {node.source === "none" ? "no source" : `${node.source} data`}</span></p>}
+      <p className="text-xs text-muted">{closeup.note}</p>
+      {closeup.resident && <p>Resident: {closeup.resident[0]!.toUpperCase()}{closeup.resident.slice(1)}{plan ? ` (${plan.activity === "decorative-idle" ? "idle, decoration not work" : plan.activity})` : ""}.{docked.length ? ` Docked here: ${docked.join(", ")}.` : ""}</p>}
+      <section aria-label="Facilities">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Facilities (scenery)</h3>
+        <ul className="mt-1 flex flex-wrap gap-1.5">{closeup.facilities.map((f) => <li key={f.name} className="rounded-full border border-border px-2.5 py-0.5 text-xs">{f.name}</li>)}</ul>
+      </section>
+      {closeup.sections.map((l) => (
+        <section key={l.title}>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">{l.title}</h3>
+          {l.items.length === 0 ? <p className="text-muted">{l.empty ?? "None."}</p> : <ul className="mt-1 grid gap-1">{l.items.map((i, k) => <li key={k} className="break-words">{i.tone && i.tone !== "note" ? <span aria-hidden className="mr-1.5 inline-block size-2 rounded-full" style={{ background: STATE_HEX[i.tone] }} /> : null}{i.text}</li>)}</ul>}
+        </section>
+      ))}
     </div>
   );
 }

@@ -45,3 +45,6 @@ export function detectEnvironment(win: Window = window): Environment {
     smallTouch: !!win.matchMedia?.("(pointer: coarse)").matches && Math.min(win.innerWidth, win.innerHeight) < 600,
   };
 }
+
+/** Weak devices and data saving show ships as flat icons instead of loading and drawing the models. */
+export const lowResource = (env: Environment): boolean => env.saveData || (env.deviceMemory !== null && env.deviceMemory <= 2) || (env.cores !== null && env.cores <= 2);

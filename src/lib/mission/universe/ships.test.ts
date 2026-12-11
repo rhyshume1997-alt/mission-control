@@ -6,6 +6,7 @@ import { buildCloseup, facilitiesFor } from "./closeup.ts";
 import { sampleFacts } from "./fixtures.ts";
 import { buildUniverse } from "./model.ts";
 import { searchUniverse } from "./search.ts";
+import { lowResource } from "./fallback.ts";
 import { planBeacons, planShips, shipLevel, SHIP_IDS, shipTarget } from "./ships.ts";
 import { buildTraffic, NO_JOURNEYS, sinceText } from "./traffic.ts";
 import { planTravel } from "./travel.ts";
@@ -34,7 +35,6 @@ describe("ships: travel only on honest journey records", () => {
   it("never moves a ship because an agent is connected, available or idle", () => {
     const facts = sampleFacts({ activity: "none" });
     const s = setup(facts);
-    assert.ok(s.g.statuses.some((x) => x.presence === "live" || x.presence === "idle" || x.presence === "available" as never) || true);
     assert.equal(s.ships.filter((v) => v.status === "in_transit").length, 0);
     // A task that is merely queued or awaiting approval does not move it either.
     const busy = setup();
@@ -163,7 +163,7 @@ describe("space traffic control", () => {
     const t = buildTraffic(s.g, s.facts, s.plans);
     assert.equal(t.availability.length, s.ships.length);
     assert.equal(t.reviews.length, 1);
-    assert.deepEqual([t.reviews[0]!.author, t.reviewer ?? t.reviews[0]!.reviewer], ["Claude", "ChatGPT"]);
+    assert.deepEqual([t.reviews[0]!.author, t.reviews[0]!.reviewer], ["Claude", "ChatGPT"]);
     assert.equal(t.availability.find((a) => a.ship === "claude")!.docked, false);
     assert.equal(t.availability.find((a) => a.ship === "chatgpt")!.pendingApprovals, 1);
     assert.equal(t.availability.find((a) => a.ship === "meta")!.docked, true);
@@ -240,5 +240,16 @@ describe("planet close-up", () => {
     assert.match(c.note, /nothing to enter/);
     for (const id of ["claude", "chatgpt", "gemini", "grok", "qwen", "meta", "sys", "ozo", "energy", "machine"]) assert.ok(facilitiesFor(id).length > 0, id);
     assert.equal(buildCloseup(buildUniverse(f), f, "nope:x"), null);
+  });
+});
+
+describe("low-resource mode", () => {
+  const env = { webgl: true, reducedMotion: false, saveData: false, deviceMemory: 8, cores: 8, smallTouch: false };
+  it("shows icons on weak devices and when data saving is on, and not otherwise", () => {
+    assert.equal(lowResource(env), false);
+    assert.equal(lowResource({ ...env, saveData: true }), true);
+    assert.equal(lowResource({ ...env, deviceMemory: 2 }), true);
+    assert.equal(lowResource({ ...env, cores: 2 }), true);
+    assert.equal(lowResource({ ...env, deviceMemory: null, cores: null }), false);
   });
 });
