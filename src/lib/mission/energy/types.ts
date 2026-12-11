@@ -3,12 +3,13 @@
  * whose inputs are missing is "unavailable" with the reason, never a guess.
  *
  *  measured             a reading from a meter or sensor, or a total of such readings
+ *  derived              worked out from named measurements by arithmetic alone, with no assumption (for example a total of two meters)
  *  component_telemetry  a part's own power report (CPU, GPU). It is NOT what the wall socket supplies.
  *  estimate             worked out from measured readings and stated assumptions (for example a cost from kWh and a tariff)
  *  forecast             a prediction of something that has not happened (upcoming prices, a recommended window)
  *  scenario             an illustrative what-if (a battery that is not installed). Not a promise.
  */
-export const LABELS = ["measured", "component_telemetry", "estimate", "forecast", "scenario"] as const;
+export const LABELS = ["measured", "derived", "component_telemetry", "estimate", "forecast", "scenario"] as const;
 export type Label = (typeof LABELS)[number];
 
 export type Available = { available: true; label: Label; value: number; unit: string; assumptions: string[]; method: string; asOf: number | null };

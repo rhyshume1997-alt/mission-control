@@ -217,7 +217,7 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
       lists, links: [{ label: id === "sys" ? "Open Security" : id === "ozo" ? "Open Ozo" : "Open Agents and tasks", to: AGENT_TO[id] ?? "/agents" }, ...(approvals.length ? [{ label: "Open Approvals", to: "/approvals" }] : []), { label: "Open the Office", to: "/office" }],
       aliases: [id, status?.presence ?? ""].filter(Boolean),
     });
-    if (id === "ozo" && o && o.demonstration.length) {
+    if (id === "ozo" && operator && o && o.demonstration.length) {
       n.lists.push({ title: "Demonstration records (not real)", items: o.demonstration.map((d) => ({ text: `${d.name}: ${d.detail}`, tone: "note" as const })) });
     }
   }
