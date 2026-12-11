@@ -21,7 +21,7 @@ const sha = (file) => createHash("sha256").update(readFileSync(file)).digest("he
 export function trackedFiles(root = ".") {
   /** @type {(dir: string, ext: string[]) => string[]} */
   const list = (dir, ext) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter((f) => ext.some((e) => f.endsWith(e))).sort().map((f) => `${dir}/${f}`) : []);
-  return [...list("public/universe", [".glb"]), ...list("art/universe/renders", [".webp", ".blend"])];
+  return [...list("public/universe", [".glb"]), ...list("public/universe/real", [".glb"]), ...list("art/universe/renders", [".webp", ".blend"]), ...list("art/universe/renders/real", [".webp", ".blend"])];
 }
 /** @param {string} root */
 export function buildManifest(root = ".") {
