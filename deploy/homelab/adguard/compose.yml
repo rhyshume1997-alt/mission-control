@@ -1,0 +1,83 @@
+# AdGuard Home: an isolated DNS test for ONE device, over Tailscale. Prepared by Mission Control's agents, not yet run.
+# The owner installs it (needs sudo) with install.sh beside this file:
+#
+#   sudo deploy/homelab/adguard/install.sh
+#
+# This file publishes the admin page (and the first-run wizard) on 127.0.0.1:3000 and nothing else. DNS is published by
+# compose.dns.yml, which install.sh always adds, and which starts on LOOPBACK (127.0.0.1:53) only. It moves to the
+# Lenovo's Tailscale address only when every one of these holds (validate.sh, the one validator): the admin account
+# exists, the config's allowlist names exactly one valid Tailscale device and its upstreams are the reviewed encrypted
+# ones, Docker's direct-routing protection is on, the owner has confirmed the Tailscale grant (--confirm-grant), and a
+# correlated client-source probe (--check-clients) found the device's own address, with unexpired evidence for this very
+# container. A restart, a restore or a changed config
+# therefore never opens DNS beyond loopback by itself.
+#
+# Private by design:
+# - Its own Docker network (adguard_adguard), not host networking: it shares nothing with Mission Control, Kuma, Jellyfin
+#   or n8n. It may reach the internet, because it has to ask its upstream resolvers (encrypted: see dns-seed.yaml).
+# - Admin web page: 127.0.0.1:3000 only. Reach it through an SSH tunnel, or publish it to the tailnet with
+#   install.sh --serve (never Funnel, no router port forwarding).
+# - Not root: its own user and group, 10060:10060 by default, an id that is no account on the Lenovo (install.sh checks,
+#   and hands the data volume to it before AdGuard starts). EVERY capability dropped, none added, and no sysctl:
+#   AdGuard listens on the unprivileged port 5353 INSIDE the container (you set that in the wizard) and Docker maps the
+#   host's port 53 onto it, so nothing needs the privilege to bind a low port. no-new-privileges. No Docker socket,
+#   nothing from the host mounted. (If the image's binary refuses to start with every capability dropped, see
+#   INTEGRATION-CHECKLIST.md, "If it will not start".)
+# - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
+# - The admin account is made by the owner in AdGuard's own first-run wizard. Nothing here sets a password.
+# - Labelled homelab.owner, so install.sh only ever touches (stops, removes after a failed first run) what carries it.
+name: adguard
+services:
+  adguard:
+    # v1.0.1 is the "latest" tag on Docker Hub on 7 December 2026 (published 2 December 2026; image label
+    # org.opencontainers.image.version v1.0.1, revision 7a5e3850720d4479be09824b5663c08bcb0e897d). The digest is the
+    # multi-platform index for that tag, read from the Docker Hub registry on the same day.
+    image: adguard/adguardhome:v1.0.1@sha256:53ab56791bd418ba6675f8a57ff48e4c24333cfe01dd522af9373d33527ce54d
+    user: "${HOMELAB_ADGUARD_UID:-10060}:${HOMELAB_ADGUARD_UID:-10060}"
+    # One volume, /data, holds both the settings (conf/AdGuardHome.yaml) and the working files (work/: query log,
+    # statistics, filter lists). The image's own default paths are /opt/adguardhome/conf and /work, two volumes; one is
+    # easier to back up and restore. The binary itself stays in the image.
+    command: ["--no-check-update", "-c", "/data/conf/AdGuardHome.yaml", "-w", "/data/work"]
+    labels:
+      homelab.owner: mission-control-homelab-adguard
+    networks:
+      - adguard
+    ports:
+      - "127.0.0.1:3000:3000/tcp"
+    volumes:
+      - data:/data
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # The admin page (or the first-run wizard) answering. busybox wget is in the image.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    # Not "unless-stopped": Docker could start it at boot before Tailscale has its address, and an address that is not
+    # there yet must never matter. homelab-adguard.service (README.md, "Start at boot") starts it once the recorded
+    # Tailscale address is back.
+    restart: "no"
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  adguard:
+    name: adguard_adguard
+    enable_ipv6: false
+    labels:
+      homelab.owner: mission-control-homelab-adguard
+volumes:
+  data:
+    # Settings, the admin account (a password hash, set by you in the wizard), query log, statistics and filter lists.
+    # Fixed name; install.sh sets HOMELAB_ADGUARD_DATA_VOLUME only to move AdGuard onto a restored copy
+    # (README.md, "Restore"). Never removed by install.sh on any path.
+    name: ${HOMELAB_ADGUARD_DATA_VOLUME:-adguard_adguard-data}

@@ -1,0 +1,62 @@
+# ntfy: private push notifications for the homelab (Mission Control, Uptime Kuma, n8n, backups). PREPARED, not installed: no
+# installer exists yet on purpose; see README.md here for the owner steps. Run for real once on a PC in throwaway Docker.
+#
+# Private by design:
+# - 127.0.0.1:2586 only; the tailnet reaches it through Tailscale Serve (never Funnel, no router port forward).
+# - Its own network (ntfy_ntfy). Deny-all by default: nobody, not even on the tailnet, can read or publish without a login
+#   (auth-default-access: deny-all in server.yml). No sign-up. No attachments. No Docker socket.
+# - The image is pinned by version and digest. Unprivileged id 10070, read-only root, every capability dropped.
+name: ntfy
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+    command: ["serve"]
+    user: "10070:10070"
+    networks:
+      - ntfy
+    ports:
+      - "127.0.0.1:2586:2586"
+    environment:
+      TZ: Europe/London
+    volumes:
+      - data:/var/lib/ntfy
+      - type: bind
+        source: ${HOMELAB_NTFY_CONFIG_DIR:-/etc/homelab-ntfy}/server.yml
+        target: /etc/ntfy/server.yml
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,uid=10070,gid=10070,mode=1777
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --tries=1 -O - http://127.0.0.1:2586/v1/health | grep -Eq '\"healthy\" *: *true'"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: ntfy
+networks:
+  ntfy:
+    name: ntfy_ntfy
+    enable_ipv6: false
+    labels:
+      homelab.installer: ntfy
+volumes:
+  data:
+    # The user and token database and the message cache. Fixed name; never removed by anything here.
+    name: ${HOMELAB_NTFY_DATA_VOLUME:-ntfy_ntfy-data}

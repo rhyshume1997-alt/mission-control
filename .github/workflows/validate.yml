@@ -49,3 +49,33 @@ jobs:
           MC_CHECK: ${{ matrix.check }}
       - run: node scripts/smoke-production.mjs
         if: matrix.check == 'build'
+
+  homelab-scripts:
+    # The homelab scripts are written for Linux (real POSIX file modes, flock, ss). This job runs their tests on Linux, including the four
+    # install-host.sh tests that are marked NOT RUN on Windows, and fails if any of them is skipped.
+    name: homelab scripts (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22.23.5'
+          cache: npm
+      - run: npm ci --no-audit
+      - name: Show the platform the tests run on
+        run: |
+          uname -a
+          openssl version
+          docker compose version
+          command -v flock ss python3
+      - name: compose-stages (the four POSIX-mode install-host.sh tests must run, not skip)
+        run: |
+          set -o pipefail
+          node --test --test-reporter=spec scripts/compose-stages.test.mjs | tee "$RUNNER_TEMP/compose-stages.txt"
+          for t in "dry run prints every effective switch" "refuses a group-readable env file" "refuses an unsafe credential directory" "refuses an unsafe Ozo certificate directory"; do
+            grep -F "✔ install-host.sh $t" "$RUNNER_TEMP/compose-stages.txt" || { echo "NOT RUN OR FAILED on Linux: install-host.sh $t"; exit 1; }
+          done
+          ! grep -E "^ℹ skipped [1-9]" "$RUNNER_TEMP/compose-stages.txt"
+      - name: Homelab and backup script tests
+        run: node --test --test-reporter=spec scripts/homelab-platform.test.mjs scripts/volume-scripts.test.mjs scripts/homelab-compose.test.mjs scripts/homelab-jellyfin.test.mjs scripts/homelab-searxng.test.mjs scripts/homelab-stirling-pdf.test.mjs scripts/homelab-n8n.test.mjs scripts/homelab-umami.test.mjs scripts/homelab-adguard.test.mjs

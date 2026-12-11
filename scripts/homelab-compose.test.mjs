@@ -70,6 +70,9 @@ const stubs = {
   "volume inspect"*Labels*) echo "${"$"}{SC_PROJECT:-<no value>}";;
   "volume inspect"*) case " ${"$"}{SC_VOLUMES:-uptime-kuma_kuma-data} " in *" $3 "*) exit 0;; *) exit 1;; esac;;
   "run "*) [ "$SC_HAS_DB" != 0 ];;
+  "stop "*) rm -f "$SC_DIR/up";;
+  *"{{.Id}}"*) echo uptime-kuma-uptime-kuma-1;;
+  *Config.Labels*) echo "${"$"}{SC_LABELS:-uptime-kuma/uptime-kuma}";;
   *"volume="*) printf '%s\n' uptime-kuma-uptime-kuma-1 $SC_VOLUME_USERS;;
   *Destination*) if [ -f "$SC_DIR/up" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/up" ] && [ -n "$UPTIME_KUMA_DATA_VOLUME" ]; then echo "$UPTIME_KUMA_DATA_VOLUME"; else echo "${"$"}{SC_IN_USE:-uptime-kuma_kuma-data}"; fi;;
   *" logs"*) echo "(logs)";;
@@ -116,7 +119,7 @@ function runInstall(args, s = {}) {
     SC_CONTAINER_UID: String(s.containerUid ?? 1000), SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "302",
     SC_DB_SETUP: s.dbSetup ? "true" : "false", SC_ACCOUNT: s.account ?? "ready", SC_BEFORE: s.before ?? MC, SC_AFTER: s.after ?? BOTH,
     UPTIME_KUMA_STATE_DIR: `${dir}/state`, SC_PROJECT: s.project ?? "", SC_HAS_DB: s.hasDb === false ? "0" : "1",
-    SC_VOLUME_USERS: s.volumeUsers ?? "",
+    SC_VOLUME_USERS: s.volumeUsers ?? "", SC_LABELS: s.labels ?? "",
     UPTIME_KUMA_SERVE_BACKUP_DIR: `${dir}/backups`, SC_VOLUMES: s.volumes ?? "", SC_IN_USE: s.inUse ?? "",
     SC_UP_VOLUME: s.upVolume ?? "", UPTIME_KUMA_DATA_VOLUME: s.useVolume ?? "",
   };
@@ -245,7 +248,7 @@ test("install script: --serve withdraws Kuma's address if Funnel is on", bashOpt
 test("install script: --stop keeps the container and the data, and gives the backup command for the volume in use", bashOpts, () => {
   const r = runInstall(["--stop"], { existed: true });
   assert.equal(r.status, 0);
-  assert.match(r.calls, /compose .* stop\n/);
+  assert.match(r.calls, /^docker stop uptime-kuma-uptime-kuma-1$/m);
   assert.doesNotMatch(r.calls, /down|volume rm/);
   assert.match(r.out, /container and its data volume \(uptime-kuma_kuma-data\) are kept/);
   assert.match(r.out, /sudo MC_DATA_VOLUME=uptime-kuma_kuma-data deploy\/volume-backup\.sh ~\/kuma-backups/);
@@ -254,7 +257,7 @@ test("install script: --stop keeps the container and the data, and gives the bac
   const none = runInstall(["--stop"]);
   assert.equal(none.status, 0);
   assert.match(none.out, /not installed here; nothing to stop/);
-  assert.doesNotMatch(none.calls, /compose .* stop/);
+  assert.doesNotMatch(none.calls, /docker stop/);
 });
 
 test("install script: records the verified volume, and moves onto a restored copy only when it is safe", bashOpts, () => {
@@ -298,4 +301,14 @@ test("install script: records the verified volume, and moves onto a restored cop
   assert.notEqual(wrong.status, 0);
   assert.match(wrong.out, /its data is not on volume uptime-kuma_kuma-data/);
   assert.equal(wrong.state, null);
+});
+
+test("install script: a container that only carries Kuma's name is never stopped or changed", bashOpts, () => {
+  const stop = runInstall(["--stop"], { existed: true, labels: "web/app" });
+  assert.notEqual(stop.status, 0);
+  assert.match(stop.out, /was not made from this compose\.yml \(Compose labels: web\/app\)/);
+  assert.doesNotMatch(stop.calls, /docker stop|compose .* (stop|down|up)/);
+  const again = runInstall([], { existed: true, labels: "other/uptime-kuma" });
+  assert.notEqual(again.status, 0);
+  assert.doesNotMatch(again.calls, /docker stop|compose .* (stop|down|up)/);
 });

@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<tv generator-info-name="fixture">
+<channel id="a.example"><display-name>A</display-name><icon src="https://logos.example.test/a.png"/></channel>
+<programme start="20261210180000 +0000" stop="20261210190000 +0000" channel="a.example"><title>Show</title></programme>
+</tv>

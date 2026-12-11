@@ -1,0 +1,10 @@
+# Intel hardware transcoding (Quick Sync / VA-API) for Jellyfin. install.sh adds this file only when the Lenovo has
+# /dev/dri/renderD128; without it Jellyfin transcodes in software. Not privileged, no extra capabilities: Jellyfin's
+# user gets the one render device and joins the group that owns it on the host, read by install.sh from the device
+# itself (the render group's number differs between machines).
+services:
+  jellyfin:
+    devices:
+      - /dev/dri/renderD128:/dev/dri/renderD128
+    group_add:
+      - "${JELLYFIN_RENDER_GID:?install.sh sets this from the group that owns /dev/dri/renderD128}"

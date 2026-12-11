@@ -1,0 +1,6 @@
+# Used by install.sh together with compose.yml: the pinned image with its binary's file capability removed (image/Dockerfile),
+# because the stock binary will not start with every capability dropped. install.sh builds it (docker build -t homelab-adguard:v1.0.1-nocap
+# deploy/homelab/adguard/image) and checks it starts as AdGuard's user with nothing before using it.
+services:
+  adguard:
+    image: homelab-adguard:v1.0.1-nocap
