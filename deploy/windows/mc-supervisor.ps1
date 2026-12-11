@@ -74,7 +74,11 @@ public static class McJob {
 
 # One supervisor per name. A restart that arrives while the previous tree is still dying waits for it.
 $wait = if ($cfg.lockWaitSeconds) { [int]$cfg.lockWaitSeconds } else { 30 }
-$mutex = New-Object System.Threading.Mutex($false, "Local\MissionControl.Supervisor.$name")
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+  $scope = [Convert]::ToBase64String($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($logDir).ToUpperInvariant()))).Replace('/', '_')
+} finally { $sha.Dispose() }
+$mutex = New-Object System.Threading.Mutex($false, "Local\MissionControl.Supervisor.$name.$scope")
 $owned = $false
 try { $owned = $mutex.WaitOne([TimeSpan]::FromSeconds($wait)) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
 if (-not $owned) {

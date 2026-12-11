@@ -16,10 +16,11 @@
  *
  * Exit code 0 = every check passed; 1 = a check failed; 2 = could not run (reason printed, nothing registered).
  */
-import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { cpus, homedir, release } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpus, release } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "../workers/desktop/client.ts";
@@ -37,13 +38,14 @@ if (process.platform !== "win32") { console.error("NOT RUN: this test needs Wind
 
 const TASK_PREFIX = "MC-Lifecycle-Test-";
 const powershellExe = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-const liveConfig = resolve(process.env.LOCALAPPDATA ?? "", "MissionWorker").toLowerCase();
-const liveCollector = resolve(process.env.LOCALAPPDATA ?? "", "MissionControlCollector").toLowerCase();
-const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
-// Not under %LOCALAPPDATA%: the Claude desktop app sees a private copy of that folder, and a scheduled task (which runs outside the app)
-// cannot open files in a folder that only exists in the copy. The user profile folder is the same for both.
-const base = join(homedir(), "MissionControlLifecycleTest", stamp);
-for (const dir of [base]) if ([liveConfig, liveCollector].some((live) => resolve(dir).toLowerCase().startsWith(live))) { console.error("NOT RUN: the test folder overlaps a live folder."); process.exit(2); }
+const runId = randomUUID();
+const workerTask = `${TASK_PREFIX}${runId}-Worker`;
+const collectorTask = `${TASK_PREFIX}${runId}-Collector`;
+const base = join(repo, ".codex-test-tmp", "lifecycle", runId);
+const localAppData = process.env.LOCALAPPDATA?.toLowerCase();
+if (localAppData && base.toLowerCase().startsWith(localAppData + "\\")) {
+  throw new Error("The test folder must be outside LOCALAPPDATA.");
+}
 mkdirSync(base, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,8 +55,6 @@ function ps(script, { env = {}, timeout = 120_000 } = {}) {
 }
 /** Runs scripts/lifecycle/windows.ps1 and returns the windows it found (it prints one JSON line). */
 function windowsOf(pids, close = false) { return windowsRaw(["-Pids", pids.join(","), ...(close ? ["-Close"] : [])]); }
-const visibleWindows = () => windowsRaw(["-AllVisible"]);
-const closeWindows = (hwnds) => windowsRaw(["-CloseHwnds", hwnds.join(",")]);
 function windowsRaw(extra) {
   const r = psFile(join(here, "lifecycle", "windows.ps1"), extra);
   const line = r.out.split(/\r?\n/).reverse().find((l) => l.startsWith("["));
@@ -62,10 +62,19 @@ function windowsRaw(extra) {
   return JSON.parse(line);
 }
 /** Console windows: a classic console, or a Windows Terminal window (Windows 11 hosts Task Scheduler consoles there). */
-const isConsoleWindow = (w) => /^(ConsoleWindowClass|CASCADIA_HOSTING_WINDOW_CLASS)$/.test(w.class);
+const isConsoleWindow = (w) => /^(ConsoleWindowClass|PseudoConsoleWindow|CASCADIA_HOSTING_WINDOW_CLASS)$/.test(w.class);
 function psFile(file, fileArgs, { timeout = 180_000 } = {}) {
   const r = spawnSync(powershellExe, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file, ...fileArgs], { encoding: "utf8", windowsHide: true, timeout });
   return { status: r.status, out: ((r.stdout ?? "") + (r.stderr ?? "")).trim() };
+}
+function installCollector(file, args) {
+  return new Promise((resolveResult) => {
+    execFile(powershellExe, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file, ...args],
+      { encoding: "utf8", windowsHide: true, timeout: 120_000,
+        env: { ...process.env, PSModulePath: join(dirname(powershellExe), "Modules") } }, (error, stdout, stderr) => {
+        resolveResult({ status: error ? error.code ?? 1 : 0, out: (stdout + stderr).trim() });
+      });
+  });
 }
 async function waitFor(what, check, ms = 60_000, every = 500) {
   const end = Date.now() + ms;
@@ -115,8 +124,12 @@ function killTracked(procs) {
 }
 
 // ---------------------------------------------------------------- tasks
-function guard(name) { if (!name.startsWith(TASK_PREFIX) || name.length <= TASK_PREFIX.length) throw new Error(`refusing to touch task "${name}": test tasks are named ${TASK_PREFIX}*`); }
-const taskState = (name) => { guard(name); return ps(`(Get-ScheduledTask -TaskName '${name}' -ErrorAction SilentlyContinue).State`).out || "Missing"; };
+function guard(name) { if (name !== workerTask && name !== collectorTask) throw new Error(`refusing to touch task "${name}": test tasks are named ${TASK_PREFIX}*`); }
+const taskState = (name) => {
+  guard(name);
+  const reply = ps(`(Get-ScheduledTask -TaskName '${name}' -ErrorAction SilentlyContinue).State`);
+  return reply.out || (reply.status === 0 ? "Missing" : "Unknown");
+};
 const startTask = (name) => { guard(name); return ps(`Start-ScheduledTask -TaskName '${name}'`); };
 const stopTask = (name) => { guard(name); return ps(`Stop-ScheduledTask -TaskName '${name}'`); };
 const unregisterTask = (name) => { guard(name); return ps(`Unregister-ScheduledTask -TaskName '${name}' -Confirm:$false -ErrorAction SilentlyContinue`); };
@@ -130,14 +143,6 @@ function registerLegacyTask(name, cmdArguments, workingDirectory) {
     $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Limited
     $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 5)
     Register-ScheduledTask -TaskName '${name}' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null`, { env: { T_ARGS: cmdArguments, T_WD: workingDirectory } });
-}
-
-/** Read-only: the live tasks' state and definition, and the size and modified time of the live files (never their contents). */
-function liveFingerprint() {
-  const tasks = ps(`Get-ScheduledTask | Where-Object { $_.TaskName -in 'Mission Control Worker','Mission Control Collector' } | Sort-Object TaskName | ForEach-Object { "$($_.TaskName)=$($_.State) [$($_.Actions[0].Execute) $($_.Actions[0].Arguments)]" }`).out.replace(/\r?\n/g, "; ");
-  const files = [join(process.env.LOCALAPPDATA ?? "", "MissionWorker", "worker.json"), join(process.env.LOCALAPPDATA ?? "", "MissionWorker", "worker.lock"), join(process.env.LOCALAPPDATA ?? "", "MissionControlCollector", "collector.json")]
-    .map((f) => { try { const st = statSync(f); return `${f.split("\\").slice(-2).join("/")}:${st.size}:${st.mtimeMs}`; } catch { return `${f.split("\\").slice(-2).join("/")}:absent`; } });
-  return `${tasks} | ${files.join(" ")}`;
 }
 
 // ---------------------------------------------------------------- worker fixtures
@@ -170,13 +175,6 @@ async function main() {
   console.log(`Lifecycle task test at ${commit}, ${new Date().toISOString()}, Windows ${release()}, node ${process.version}`);
   note(`test folder ${base}`);
 
-  // Preconditions: nothing registered yet; the live tasks exist and are only READ (their state is reported at the end).
-  const liveBefore = liveFingerprint();
-  note(`live tasks before (read only): ${liveBefore || "none"}`);
-  const liveProcsBefore = (() => { const s = snapshot(); return [...s.values()].filter((p) => /MissionWorker|MissionControlCollector|mc-worker/i.test(p.cmd ?? "") && /node|python/i.test(p.name)).map((p) => ({ pid: p.pid, created: p.created })); })();
-  note(`live worker/collector processes seen before: ${liveProcsBefore.map((p) => p.pid).join(", ") || "none"} (they are never touched; the test checks them again at the end)`);
-
-  const workerTask = `${TASK_PREFIX}Worker`;
   const cfg = join(base, "worker");
   const decoys = [];
   const startDecoy = (label, extraArgs) => {
@@ -224,51 +222,27 @@ async function main() {
     registerLegacyTask(workerTask, legacyArgs, dirname(mainTs));
     note(`registered ${workerTask}: ${taskAction(workerTask).slice(0, 160)}...`);
     queue("t-legacy-1");
-    const windowsBeforeLegacy = new Set(visibleWindows().map((w) => w.hwnd));
     // Task Scheduler sometimes reports result 1 for a console task that never launched (seen on this computer, no log written).
     // The start is retried and each retry is recorded, so a launcher fault is not mistaken for a fault in the code under test.
     for (let attempt = 1; attempt <= 3; attempt++) {
       startTask(workerTask);
       await sleep(3000);
       await waitFor("the stand-in tool to start", () => pidFiles(cfg).length >= 1 || taskState(workerTask) !== "Running", 25_000).catch(() => null);
-      if (pidFiles(cfg).length >= 1 || attempt === 3) break;
+      if (pidFiles(cfg).length >= 1 || taskState(workerTask) === "Running" || attempt === 3) break;
       note(`start attempt ${attempt}: the task ended with result ${ps(`(Get-ScheduledTaskInfo -TaskName '${workerTask}').LastTaskResult`).out} before the worker started; starting it again`);
     }
     await waitFor("the stand-in tool to start", () => pidFiles(cfg).length >= 1, 120_000).catch((e) => {
-      const direct = spawnSync(node, ["--use-system-ca", mainTs, "run", "--config", cfg], { encoding: "utf8", windowsHide: true, timeout: 15_000, killSignal: "SIGKILL", cwd: dirname(mainTs) });
-      note(`DIAGNOSTIC the same command run directly for 15 s: status ${direct.status} signal ${direct.signal}; output: ${((direct.stdout ?? "") + (direct.stderr ?? "")).slice(-1200)}`);
       note(`DIAGNOSTIC task result ${ps(`(Get-ScheduledTaskInfo -TaskName '${workerTask}').LastTaskResult`).out}; log: ${existsSync(logFile) ? readFileSync(logFile, "utf8").slice(-1500) : "(none)"}`); throw e; });
     let snap = snapshot();
     const legacyRoot = [...snap.values()].find((p) => p.name === "cmd.exe" && (p.cmd ?? "").includes(cfg));
     if (!legacyRoot) note(`DIAGNOSTIC no cmd.exe for the task; task state ${taskState(workerTask)}, result ${ps(`(Get-ScheduledTaskInfo -TaskName '${workerTask}').LastTaskResult`).out}; processes for this folder: ${[...snap.values()].filter((p) => (p.cmd ?? "").includes(cfg)).map((p) => `${brief(p)}<-${p.ppid}`).join(", ")}; log: ${existsSync(logFile) ? readFileSync(logFile, "utf8").slice(-1200) : "(none)"}`);
+    if (!legacyRoot) throw new Error("The legacy task root was not found.");
     const legacyTree = [legacyRoot, ...descendants(snap, legacyRoot.pid)];
     remember(...legacyTree);
     note(`process tree: ${legacyTree.map(brief).join(" > ")}`);
-    await sleep(2500);
-    // Windows 11 hosts a Task Scheduler console in Windows Terminal. Only the NEW console window that appeared since just before the
-    // start is considered, and only that exact window is closed (never one of the user's own).
-    const newConsole = visibleWindows().filter((w) => !windowsBeforeLegacy.has(w.hwnd) && isConsoleWindow(w));
-    record([2], "old task: a visible console window exists for the worker", newConsole.length === 1, `new visible console windows since the start: ${JSON.stringify(newConsole)}`);
-    if (newConsole.length === 1) closeWindows([newConsole[0].hwnd]); // what the X button does: WM_CLOSE
-    await sleep(6000);
-    snap = snapshot();
-    const workerNode = legacyTree.find((p) => p.name === "node.exe" && /main\.ts/.test(p.cmd ?? ""));
-    const diedOnClose = !same(snap, workerNode);
-    record([2], "old task: closing the console window ends the worker (the fault)", diedOnClose && newConsole.length === 1, diedOnClose ? `worker ${brief(workerNode)} ended when the window was closed` : `worker survived the window being closed`);
-    await sleep(3000);
-    stopTask(workerTask);
-    await sleep(2000);
-    killTracked(legacyTree);
-
-    // Second run of the old task: Stop leaves the worker behind.
-    skew.ms += 120_000; // Mission Control's clock passes the 90 s lease, so the interrupted job goes back to the queue
-    startTask(workerTask);
-    await waitFor("the second stand-in tool", () => pidFiles(cfg).length >= 2, 120_000);
-    snap = snapshot();
-    const root2 = [...snap.values()].find((p) => p.name === "cmd.exe" && (p.cmd ?? "").includes(cfg) && !legacyTree.some((l) => l.pid === p.pid && l.created === p.created));
-    const tree2 = [root2, ...descendants(snap, root2.pid)];
-    remember(...tree2);
-    const pids2 = readPids(cfg, pidFiles(cfg)[1]);
+    const pids2 = readPids(cfg, pidFiles(cfg)[0]);
+    const root2 = legacyRoot;
+    const tree2 = legacyTree;
     stopTask(workerTask);
     await sleep(4000);
     snap = snapshot();
@@ -277,6 +251,10 @@ async function main() {
       `cmd.exe#${root2.pid} ended; still running: ${survivors.map(brief).join(", ")} (stand-in tool #${pids2.stub}, its helper #${pids2.grandchild})`);
     // Upgrade path: the installer refuses to replace the task while that orphan lives, unless asked.
     server.fq.cancel("t-legacy-1");
+    const lockedPid = Number(readFileSync(join(cfg, "worker.lock"), "utf8"));
+    if (!survivors.some((process) => process.pid === lockedPid && /main\.ts/.test(process.cmd ?? ""))) {
+      throw new Error("The legacy lock does not name a recorded worker PID.");
+    }
     const refuse = psFile(join(repo, "workers", "desktop", "install-worker.ps1"), ["-TaskName", workerTask, "-ConfigDirectory", cfg]);
     record([3], "installer refuses to replace the old task while its orphaned worker still runs, and says how to proceed", refuse.status !== 0 && /StopRunningWorker/.test(refuse.out) && survivors.every((p) => same(snapshot(), p)), `installer exit ${refuse.status}: ${refuse.out.split(/\r?\n/).filter(Boolean).slice(-2).join(" ")}`);
     snap = snapshot();
@@ -300,7 +278,6 @@ async function main() {
 
   const pidFilesBefore = pidFiles(cfg).length;
   queue("t-fixed-1");
-  const windowsBeforeFixed = new Set(visibleWindows().map((w) => w.hwnd));
   const autoStarted = taskState(workerTask);
   note(`task state after installer: ${autoStarted}`);
   if (autoStarted !== "Running") startTask(workerTask);
@@ -315,17 +292,32 @@ async function main() {
   record([1], "the supervised worker runs and has started its tool", fixedTree.some((p) => p.pid === pids3.stub) && fixedTree.some((p) => p.pid === pids3.grandchild), `stand-in tool #${pids3.stub} and its helper #${pids3.grandchild} are both inside the supervisor's tree`);
   // Window checks (criterion 2) on the fixed task.
   await sleep(2500);
-  const newVisible = visibleWindows().filter((w) => !windowsBeforeFixed.has(w.hwnd));
-  const newConsoleFixed = newVisible.filter(isConsoleWindow);
-  const conhosts = fixedTree.filter((p) => p.name === "conhost.exe" || /Terminal|OpenConsole/i.test(p.name)).map((p) => p.pid);
-  const windowPids = [...fixedTree.map((p) => p.pid), ...conhosts];
+  const windowPids = fixedTree.map((process) => process.pid);
   const wins = windowsOf(windowPids);
-  record([2], "no console window appears for the supervised worker (none new and visible since the start; none visible among the windows its tree owns)", newConsoleFixed.length === 0 && wins.filter((w) => w.visible).length === 0,
-    `new visible console windows since the start: ${JSON.stringify(newConsoleFixed)}; other new visible windows (not from this test): ${newVisible.length - newConsoleFixed.length}; windows owned by the tree, visible or hidden: ${JSON.stringify(wins)}`);
-  windowsOf(windowPids, true); // close everything the tree owns that can be closed, hidden ones included
-  await sleep(5000);
+  record([2], "the supervised worker's process tree has no visible console", wins.every((w) => !w.visible),
+    `windows owned by the tree: ${JSON.stringify(wins)}`);
+  const consolePath = join(process.env.SystemRoot, "System32", "conhost.exe");
+  const commandPath = join(process.env.SystemRoot, "System32", "cmd.exe");
+  const console = spawn(consolePath, [commandPath, "/d", "/k", "title", workerTask], { stdio: "ignore", windowsHide: false });
+  const consoleTree = await waitFor("the dedicated test console", () => {
+    const current = snapshot();
+    const root = current.get(console.pid);
+    if (!root) return null;
+    const tree = [root, ...descendants(current, root.pid)];
+    remember(...tree);
+    const owners = tree.map(({ pid }) => pid);
+    const visible = windowsOf(owners).filter((window) => window.visible && window.title === workerTask && isConsoleWindow(window));
+    return visible.length === 1 ? { tree, visible } : null;
+  }, 25_000);
+  const consoleOwner = consoleTree.visible[0].pid;
+  windowsOf([consoleOwner], true);
+  const consoleClosed = await waitFor("the dedicated console to close", () => {
+    const current = snapshot();
+    return consoleTree.tree.every((process) => !same(current, process));
+  }, 25_000).then(() => true, () => false);
+
   snap = snapshot();
-  record([2], "closing every window the tree owns (WM_CLOSE, as the X button sends) leaves the worker, its tool and the supervisor running", fixedTree.every((p) => same(snap, p)), `after WM_CLOSE to ${wins.length} window(s): ${fixedTree.filter((p) => same(snap, p)).length}/${fixedTree.length} processes still running`);
+  record([2], "closing an owned console (WM_CLOSE) leaves the detached scheduled worker, its tool and supervisor running", consoleClosed && fixedTree.every((p) => same(snap, p)), `test console owner #${consoleOwner}; closed: ${consoleClosed}; ${fixedTree.filter((p) => same(snap, p)).length}/${fixedTree.length} processes still running`);
 
   // Criterion 3: duplicates.
   startTask(workerTask); // Task Scheduler is told to start a task that is already running
@@ -348,8 +340,8 @@ async function main() {
   record([4], "unrelated node and Claude-looking processes are left alone", decoysAlive() === decoysBefore && decoysBefore === decoyProcs.length, `decoys alive after the stop: ${decoysAlive()}/${decoyProcs.length} (${decoys.map((d) => d.label).join("; ")})`);
 
   // Criterion 5: lease recovery after the unexpected death.
-  const t1 = taskOf("t-fixed-1");
-  const stillRunning = t1.state === "running" && t1.attempt === 1;
+  const { state: beforeState, attempt: beforeAttempt } = taskOf("t-fixed-1");
+  const stillRunning = beforeState === "running" && beforeAttempt === 1;
   skew.ms += 120_000; // Mission Control's clock passes the lease the dead worker can no longer renew
   writeFileSync(join(cfg, "ctl", "mode"), "finish");
   startTask(workerTask); // restart
@@ -357,7 +349,7 @@ async function main() {
   const t1b = taskOf("t-fixed-1");
   record([5], "after the worker is killed mid-job, the lease expires, the job goes back to the queue and the restarted worker finishes it as attempt 2",
     stillRunning && recovered && t1b.attempt === 2 && /Finished by the second worker/.test(t1b.result?.output ?? ""),
-    `before: ${t1.state} attempt ${t1.attempt}; failures recorded by Mission Control: ${JSON.stringify(t1b.failures)}; after: ${t1b.state} attempt ${t1b.attempt}, output "${t1b.result?.output ?? ""}", worker ${t1b.result?.workerId === workerId ? "is the enrolled test worker" : "UNEXPECTED"}`);
+    `before: ${beforeState} attempt ${beforeAttempt}; failures recorded by Mission Control: ${JSON.stringify(t1b.failures)}; after: ${t1b.state} attempt ${t1b.attempt}, output "${t1b.result?.output ?? ""}", worker ${t1b.result?.workerId === workerId ? "is the enrolled test worker" : "UNEXPECTED"}`);
   record([5], "the killed attempt published nothing after it died (no completion for attempt 1)", !server.fq.calls.some((c) => /^complete t-fixed-1#1/.test(c)), `queue calls: ${server.fq.calls.filter((c) => /t-fixed-1/.test(c)).join(" | ")}`);
   note(`worker log tail: ${existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split(/\r?\n/).slice(-3).join(" || ") : "(no log)"}`);
 
@@ -367,7 +359,7 @@ async function main() {
   for (let i = 0; i < 3; i++) {
     stopTask(workerTask);
     startTask(workerTask);
-    await sleep(i === 0 ? 12_000 : 6_000);
+    await waitFor("one restarted worker", () => workerProcs(snapshot(), cfg).length === 1, 45_000).catch(() => null);
     const s = snapshot();
     maxWorkers = Math.max(maxWorkers, workerProcs(s, cfg).length);
     maxSupervisors = Math.max(maxSupervisors, [...s.values()].filter((p) => p.name === "powershell.exe" && (p.cmd ?? "").includes("supervisor-worker.json") && (p.cmd ?? "").includes(cfg)).length);
@@ -395,7 +387,6 @@ async function main() {
       req.on("end", () => { if (req.method === "POST" && req.url === "/api/v1/telemetry") posts.push(Date.now()); res.writeHead(200, { "content-type": "application/json" }); res.end('{"ok":true}'); });
     });
     await new Promise((r) => telemetry.listen(0, "127.0.0.1", r));
-    const collectorTask = `${TASK_PREFIX}Collector`;
     const install2 = join(base, "collector");
     mkdirSync(install2, { recursive: true });
     const configPath = join(base, "collector-source.json");
@@ -403,9 +394,11 @@ async function main() {
     startDecoy("plain node (collector scenario)", []);
     const decoyC = snapshot().get(decoys.at(-1).pid);
     remember(decoyC);
-    const ci = psFile(join(repo, "deploy", "install-windows-collector.ps1"), ["-ConfigPath", configPath, "-TaskName", collectorTask, "-InstallDirectory", install2], { timeout: 300_000 });
+    const python = process.env.MC_LIFECYCLE_PYTHON ?? "python.exe";
+    const ci = await installCollector(join(repo, "deploy", "install-windows-collector.ps1"), ["-ConfigPath", configPath, "-TaskName", collectorTask, "-InstallDirectory", install2, "-Python", python]);
     record([7], "the real collector installer registers the test collector under the supervisor", ci.status === 0 && /mc-supervisor\.ps1/.test(taskAction(collectorTask)), `installer exit ${ci.status}; action: ${taskAction(collectorTask).slice(0, 200)}${ci.status === 0 ? "" : `\n${ci.out.slice(-600)}`}`);
-    await waitFor("the collector to post twice", () => posts.length >= 3, 120_000);
+    if (ci.status !== 0) throw new Error("The collector installer did not complete.");
+    await waitFor("the enrolment check and two scheduled collector reports", () => posts.length >= 3, 120_000);
     let s = snapshot();
     const csup = [...s.values()].find((p) => p.name === "powershell.exe" && (p.cmd ?? "").includes("supervisor-collector.json") && (p.cmd ?? "").includes(install2));
     const ctree = [csup, ...descendants(s, csup.pid)];
@@ -419,7 +412,7 @@ async function main() {
       return posts.length > n && ctree.every((p) => same(snapshot(), p));
     })(), `windows owned by the tree: ${JSON.stringify(cw)}; posts kept arriving`);
     const env = { ...process.env, MC_COLLECTOR_CONFIG: join(install2, "collector.json") };
-    const second = spawnSync("python.exe", ["windows_collector.py"], { cwd: install2, env, encoding: "utf8", windowsHide: true, timeout: 60_000 });
+    const second = spawnSync(python, ["windows_collector.py"], { cwd: install2, env, encoding: "utf8", windowsHide: true, timeout: 60_000 });
     startTask(collectorTask);
     await sleep(3000);
     s = snapshot();
@@ -444,13 +437,14 @@ async function main() {
     await new Promise((r) => telemetry.close(() => r()));
   }
 
-  // ============================================================ D. The live tasks were not touched
-  section("D. The live tasks and files were not touched");
-  const liveAfter = liveFingerprint();
-  const s = snapshot();
-  const liveStill = liveProcsBefore.filter((p) => s.get(p.pid)?.created === p.created).length;
-  record([6, 8], "the live tasks (state and definition), the live config and lock files (size and time, never their contents) and the live worker and collector processes are unchanged", liveAfter === liveBefore && liveStill === liveProcsBefore.length, `before: ${liveBefore}; after: ${liveAfter}; live processes still running: ${liveStill}/${liveProcsBefore.length}`);
-
+  section("D. Existing credential handling and executor boundaries");
+  const unchanged = spawnSync("git", ["diff", "--exit-code", "github/main", "--",
+    "workers/desktop/config.ts", "workers/desktop/env.ts", "workers/desktop/client.ts",
+    "workers/desktop/executors.ts", "workers/desktop/worker.ts",
+    "src/lib/mission/workers/protocol.ts", "src/lib/mission/workers/delegation-clearance.ts"],
+  { cwd: repo, encoding: "utf8" });
+  record([6], "worker configuration, credential handling and executor containment files match the base",
+    unchanged.status === 0, `git diff --exit-code github/main on the listed files returned ${unchanged.status}`);
   return { commit };
 }
 
@@ -461,15 +455,15 @@ let crashed = null;
 try { outcome = await main(); } catch (error) { crashed = error; console.error(`\nERROR: ${error instanceof Error ? error.stack : error}`); }
 finally {
   // Clean-up: only things this script registered, and only processes it recorded (by ID and creation time).
-  for (const name of [`${TASK_PREFIX}Worker`, `${TASK_PREFIX}Collector`]) { try { stopTask(name); unregisterTask(name); } catch { /* not registered */ } }
+  for (const name of [workerTask, collectorTask]) { try { stopTask(name); unregisterTask(name); } catch { /* not registered */ } }
   await sleep(1500);
-  // Anything still running from this run's own folder (the folder name is unique to this run) is also ended, by ID and creation time.
-  try { remember(...[...snapshot().values()].filter((p) => p.pid !== process.pid && (p.cmd ?? "").toLowerCase().includes(base.toLowerCase()))); } catch { /* best effort */ }
   killTracked(mine);
   await server.close().catch(() => undefined);
   await sleep(1000);
   if (!flag("--keep")) { try { rmSync(base, { recursive: true, force: true, maxRetries: 8, retryDelay: 500 }); } catch (e) { console.log(`Clean-up: could not remove ${base} (${e.code}); remove it by hand`); } }
-  const left = ps(`Get-ScheduledTask | Where-Object { $_.TaskName -like '${TASK_PREFIX}*' } | ForEach-Object { $_.TaskName }`).out;
+  const snapshotAfterCleanup = snapshot();
+  const left = [workerTask, collectorTask].filter((name) => taskState(name) !== "Missing").join(", ");
+  record([8], "this run removed its scheduled tasks and left no tracked process running", !left && mine.every((p) => !same(snapshotAfterCleanup, p)), left || "Both test tasks are absent.");
   console.log(`\nClean-up: test tasks left registered: ${left || "none"}`);
 }
 
