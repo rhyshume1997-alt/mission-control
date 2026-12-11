@@ -67,7 +67,7 @@ Each row is a 10 s window with the camera moving between worlds and the demo shi
 | Ambient | 11.2 | 99.8 | 2.14 (1.8) | 1.66 (2.05) | 100 | 31,960 | 95 | 51 | 1.0 | 1.0 |
 | Static | 26.0 while moving; 0 frames in 3 s idle | 49.2 | 1.79 (1.8) | 1.44 (2.1) | 64 | 34,424 | 95 | 50 | 1.0 | 1.3 |
 
-Caveats, stated plainly. Headless Edge delivered about 45 fps for the 60 fps profiles (an empty page measured 74 to 78 rAF per second in the same browser), so the 60 fps targets were not demonstrated here; only the 30, 12 and idle behaviours match their targets. VRAM delta is the whole browser process against the baseline before launch (173 to 376 MB), not the Universe alone. The GPU timer reading is unreliable under heavy contention (it read 0.17 ms with the GPU saturated). Per-frame figures are for this one scene on one machine; a tablet was not measured on real hardware (only an 820x1180 viewport).
+Caveats, stated plainly. The 45 fps for the 60 fps profiles in this first table came from a frame-cap bug (fixed in pass 2, see below); the pass 2 table shows 60 fps. VRAM delta is the whole browser process against the baseline before launch (173 to 376 MB), not the Universe alone. The GPU timer reading is unreliable under heavy contention (it read 0.17 ms with the GPU saturated). Per-frame figures are for this one scene on one machine; a tablet was not measured on real hardware (only an 820x1180 viewport).
 
 Concurrent workload (`report-concurrent.json`): High profile alone 44.9 fps, frame p95 33.8 ms; with 8 busy CPU loops plus a deliberately heavy GPU shader page (nvidia-smi 99% GPU) it fell to 34.3 fps, p95 54.1 ms. CPU time per frame barely changed (1.57 to 1.80 ms); the loss is GPU contention. A local llama.cpp model was not used (nothing was run or installed for this).
 
@@ -82,6 +82,59 @@ Other checks: Skip button and Escape end a camera move at once; reduced motion s
 - `src/lib/mission/universe/real/real.test.ts`: 25 subtests (renderer choice, profile selection, camera transition timing and skip, ship acceleration, braking, bounded banking, docking only at the journey destination, no travel without a record, access).
 - Universe suites together: 118 pass, 0 fail. `tsc --noEmit` is clean.
 - `npm run test:mission` did not finish here: `workers/desktop/worker.test.ts` hangs on this machine while the internet is down, in a clean main checkout as well as on this branch (I stopped waiting after about 25 minutes). By subtest name, the only differences between the two partial runs were three worker tests (refused tool calls, lease hand-back, version check) that failed on this branch and passed on main; those run `claude` executables, nothing in this change touches them, and they hung rather than failed when run alone, so I could not show them passing. The other failures match main (the known Windows baseline).
+
+## Pass 2: visuals, checks and Universe home
+
+### Visual changes (Claude's world and Claude's ship only; geometry budgets unchanged)
+
+- Planet: clouds are now a separate rotating shell whose density is computed (domain-warped formations, broken fine edges, thin wisps, self-shadowing), not a painted band texture. The same density field is projected along the sun direction onto the surface, so cloud shadows sit under the clouds. The atmosphere is a separate shell with single scattering along the view ray (8 samples, Rayleigh and Mie phase functions, optical depth, a reddened sun near the terminator). Ocean has Fresnel reflection and a sun glint (project world; Claude's world has no sea). City lights only on the night side and hidden under cloud. Multi-scale terrain noise on top of the baked maps when close.
+- Ship (Blender, no downloads, 20,272 / 3,880 / 1,412 triangles, unchanged): matte painted hull (no metal, no clearcoat), darker brushed-alloy structural frames, dark heat-affected engine housings (a new `Engine_Housing` material), rough steel joints, darker heat tiles, dark reflective canopy. New tileable alloy texture (streaks, bolt heads, rippled welds), weld beads added along plate seams, and per-panel roughness variation. Texture count in the GLB rises from 6 to 9 (1024 WebP).
+- Lighting and composition: one sun, stronger (4.2), less ambient and environment reflection, a three-layer star field of varied size, brightness and tint on pure black, no nebula and no lens flare. Bloom stays on real emissives only. Labels are smaller and hide when the camera is close to their own world; the ship's label is "Claude ship (demo)" when the journey is a demonstration. A small "i" control holds the explanatory text; the view controls fade when idle. The FIXTURE badge and banner are always visible. The timing overlay is hidden unless `?stats=overlay`.
+
+### Checks (browser, Edge, 1440x900, evidence in the session scratchpad `real-evidence/`)
+
+- Journey records (`report-regress.json` and the journey run): with the ship departing, making the record stale (no record id), interrupted (agent unavailable) or removed each sent the ship home through `returning` to `docked` at home; it never reached `docking` at the destination. Restoring the record made it depart again. (This also fixed a bug: the ship used to be teleported home when its record went away.)
+- Hidden tab: frames while hidden 0 for 3 s (simulated by overriding `document.hidden`; headless has no real tab switching); frames resume when visible.
+- Repeated renderer switches (12 cycles Realistic to 3D or Simple map and back): `renderer.info` identical after every cycle (113 geometries, 24 textures), JS heap bounded (46 to 62 MB). nvidia-smi VRAM for the whole machine ranged 3.0 to 3.5 GB with no upward trend (3,513 first, 3,059 last). That figure includes everything else on the machine, so it is a trend check, not a per-scene cost.
+- Frame pacing: the 45 fps seen earlier was my own frame-cap code. It waited for "time since last frame is at least 15 ms" on a 77 to 84 Hz refresh, which skipped every other refresh. Pacing now follows a running schedule. Result in the same browser: 60.2 fps (p95 26.8 ms) headless and 60.1 fps (p95 18.9 ms) headed, GPU p95 about 2.5 ms in both. The "GPU 2.6 ms but 33 ms frames" gap was therefore pacing, not GPU load.
+- Cinematic softness: Cinematic ran at render scale 0.7 only because adaptive resolution saw 45 fps against its 45 fps floor. After the pacing fix it holds 1.0 (screenshots `cinematic-adaptive.png` and `cinematic-native.png` are identical in render scale). Adaptive resolution was the cause.
+- Ship close-up draw calls: 365 at Cinematic and High, 138 at Balanced (overview 256 and 114). That is about 120 per scene pass, and Cinematic and High draw three passes (shadow, bloom, main). Not changed in this pass. Options, in order of value: draw the bloom pass from a coarse occluder LOD of the ship, merge the ship's small parts per material, and skip the shadow pass for the ship when it is far away.
+- Representative workload: no llama.cpp or Qwen model was run (nothing was installed). The earlier CPU and GPU busy-loop run stands (High 44.9 to 34.3 fps with the GPU saturated; that run used the old pacing).
+
+### Re-measured profiles after the pacing fix (headless, 1440x900, 10 s of camera moves, fixture ship in transit)
+
+| Profile | fps | frame p95 ms | CPU ms avg | draw calls | triangles | nvidia-smi GPU % mean |
+|---|---|---|---|---|---|---|
+| Cinematic | 60.5 | 27.1 | 1.54 | 200 | 134,839 | 3.1 |
+| High | 52.3 | 20.7 | 1.60 | 204 | 136,087 | 2.9 |
+| Balanced | 59.7 | 18.8 | 1.10 | 93 | 61,180 | 2.8 |
+| Low | 30.1 | 44.3 | 3.81 | 88 | 40,324 | 1.2 |
+| Ambient | 12.0 | 97.7 | 6.18 | 93 | 49,892 | 1.1 |
+| Static | 30.1 while moving, 0 frames idle | 46.1 | 3.72 | 93 | 58,388 | 3.6 |
+
+The new shaders cost more CPU time at Low and Ambient (3.8 and 6.2 ms, from shader compile and uniform work in short runs). One High run read 52 fps (a one-off dip; Cinematic with the same work read 60.5). Texture memory is unchanged (175 MB calculated at 2k, 95 MB at 1k) plus the ship's three alloy textures (about 17 MB calculated).
+
+### Against the provisional full-Universe targets (calculated)
+
+| | Balanced target | Cinematic target | Slice, measured (Balanced / Cinematic) | Verdict |
+|---|---|---|---|---|
+| Visible triangles | 150k | 500k | 61k / 135k (ship close-up 56k / 153k) | within, for the slice; 24 worlds at LOD1 add about 55k |
+| Draw calls | 150 | 350 | 93 to 138 / 200 to 365 | Balanced within; Cinematic ship close-up is over (365) |
+| Calculated textures | 256 MB | 512 MB | 95 MB / 175 MB (+17) | within; all 24 worlds at 2k would not be (1.3 GB), see the plan above |
+| Extra VRAM | under 500 MB | under 1 GB | not separated from the browser (whole-machine delta 170 to 380 MB per run) | not proven |
+| Static idle | 0 frames | 0 frames | 0 frames in 3 s | met |
+
+## Universe home (experimental, off by default)
+
+Mission Control can open on the full-screen realistic Universe, with the dashboard as a glass "virtual tablet" floating over it.
+
+- Turn it on in Settings (a checkbox; this browser only) or open `/?home=universe`. `/?home=classic` always gives the classic layout and the HUD has a "Classic layout" button, so it is one click away. Off unless asked for. Without WebGL, on a weak device (data saver, 2 GB or less memory, 2 or fewer cores) or without the realistic view available, the classic layout is used automatically.
+- The tablet shows the real pages (Home, Approvals, Agents, Office, Projects, Systems, Settings, filtered by the same module and role rules as the sidebar). Each page is the existing route loaded in a frame marked `?embed=1`; chrome is hidden by CSS and nothing is forked, so data logic, sessions and roles are exactly the pages' own. The Actual/Demo switch stays visible in the frame, and the tablet header repeats the data mode and the FIXTURE badge.
+- Dock left, right or full (remembered). Escape closes it (also from inside the frame), `T` or `Alt+T` opens or closes it. The glass is dark (about 88% opaque with a blur) so text keeps AA contrast over bright planets; the scanline and edge glow are faint.
+- Clicking a world, the station or the ship only opens its page to read (`pageForNode`); nothing is sent from the scene. Work still starts only through the existing approval flows in the pages.
+- While the tablet is open the scene is held back: a side dock caps it at 30 fps with no bloom and 0.7 render scale, a full dock at 12 fps. Measured 60.5 fps closed, 30.0 side-docked, 12.0 full. A hidden tab renders nothing (0 frames in 2.5 s with the tablet open).
+- Evidence: `home-1-fullscreen.png`, `home-2-tablet-right.png`, `home-3-tablet-left.png`, `home-4-tablet-full.png`, `home-5-tablet-820x1180.png`, `home-viewer.png`, `universe-home-demo.webm`, `report-home.json`. Checks run: setting off by default; the setting turns it on; full screen with no sidebar; FIXTURE banner and Demo badge visible on the scene and the tablet; no non-GET request after a scene click; no session shows only the station and the pages' own gating; no-WebGL falls back to the classic layout; tests in `home.test.ts`.
+- Not done: a real touch tablet, a per-page deep link for each moon or system world (any non-agent, non-project world opens Home), and keeping the camera state when the profile changes.
 
 ## Projected full-Universe budget (CALCULATED from the slice, not measured)
 

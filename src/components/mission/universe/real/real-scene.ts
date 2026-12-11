@@ -19,13 +19,12 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
-import { BACKDROP } from "@/lib/mission/universe/art";
 import type { UniverseGraph, UniverseNode } from "@/lib/mission/universe/model";
 import type { Placement } from "@/lib/mission/universe/layout";
 import type { TravelPlan } from "@/lib/mission/universe/travel";
 import type { Beacon, ShipView } from "@/lib/mission/universe/ships";
 import { type OrbitPose, planTransition, poseToPosition, positionToPose, sampleTransition, type TransitionPlan } from "@/lib/mission/universe/real/camera";
-import { adaptScale, effectivePixelRatio, frameIntervalMs, shouldRun, type AdaptState, type Profile } from "@/lib/mission/universe/real/profiles";
+import { adaptScale, effectivePixelRatio, shouldRun, type AdaptState, type Profile } from "@/lib/mission/universe/real/profiles";
 import { initialMotion, makePath, poseAt, stepMotion, type MotionState, type ShipPath } from "@/lib/mission/universe/real/ship-motion";
 import { facilityGlow, pickSlice, planetLod, planetShadowFactor, realShipLod, realStationLod, shipJourney, type Slice } from "@/lib/mission/universe/real/slice";
 import type { SceneStats } from "../universe-scene";
@@ -567,7 +566,7 @@ export class RealScene {
     for (const [id, pl] of [...this.planets]) if (id !== s.claude?.id && id !== s.project?.id) this.removePlanet(id, pl);
     if (!s.claude && this.ship) this.removeShip();
     if (!s.station && this.station) this.removeStation();
-    for (const [id, pl] of this.planets) { pl.glow = facilityGlow(pl.node.state, pl.node.backing); pl.mat.uniforms.uCityGlow!.value = pl.glow; }
+    for (const [, pl] of this.planets) { pl.glow = facilityGlow(pl.node.state, pl.node.backing); pl.mat.uniforms.uCityGlow!.value = pl.glow; }
     if (s.claude && !this.ship && !this.loading.has("ship")) void this.buildShip();
     this.pathKey = "";
     this.updateShip();
@@ -814,11 +813,11 @@ export class RealScene {
   private loop = (now: number) => {
     this.raf = 0;
     if (!this.running) return;
-    const cap = this.profile.frameCap;
+    const cap = this.behind === "full" ? 12 : this.behind === "side" && this.profile.frameCap ? Math.min(30, this.profile.frameCap) : this.profile.frameCap;
     const onChangeOnly = cap === null || this.opts.reducedMotion;
     const busy = this.animating();
     if (onChangeOnly && !this.dirty && !busy) { this.running = false; return; } // idle: no scheduled frames until something changes
-    const interval = cap ? frameIntervalMs(this.profile) : 1000 / 30;
+    const interval = cap ? 1000 / cap : 1000 / 30;
     // Pacing by a running schedule, not "time since the last frame": on a display whose refresh does not divide the cap evenly
     // (for example 77 or 144 Hz against 60), the second rule skips every other refresh and undershoots the cap badly.
     if (this.nextAt && now < this.nextAt - 1) { this.raf = requestAnimationFrame(this.loop); return; }
@@ -891,7 +890,7 @@ export class RealScene {
   private render() {
     this.renderer.info.reset();
     const t = this.gpuBegin();
-    if (this.composerBloom && this.composerFinal) {
+    if (this.composerBloom && this.composerFinal && !this.behind) {
       for (const b of this.bloomItems) {
         const m = b.obj as THREE.Mesh;
         b.wasVisible = b.obj.visible;
@@ -936,7 +935,7 @@ export class RealScene {
   // ---------------------------------------------------------------------------------------------- housekeeping
   private resize() {
     const w = Math.max(1, this.host.clientWidth), h = Math.max(1, this.host.clientHeight);
-    const pr = effectivePixelRatio(window.devicePixelRatio || 1, this.profile, this.adapt.scale);
+    const pr = effectivePixelRatio(window.devicePixelRatio || 1, this.profile, this.adapt.scale) * (this.behind ? 0.7 : 1);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -1007,6 +1006,12 @@ export class RealScene {
   /** Evidence only: pins the render scale (turns adaptive resolution off) so native and adapted output can be compared. */
   debugLockScale(v: number) { this.adaptLocked = true; this.adapt = { scale: v, over: 0, under: 0 }; this.lastScaleApplied = v; this.resize(); }
   private adaptLocked = false;
+  /** While the tablet panel is open over the scene it is held back: a lighter frame cap, no bloom, a smaller render scale (a full-width dock is the lightest). */
+  setBehind(mode: null | "side" | "full") {
+    if (mode === this.behind) return;
+    this.behind = mode; this.resize(); this.wake();
+  }
+  private behind: null | "side" | "full" = null;
   debugRunning() { return { running: this.running, frames: this.frames, raf: this.raf !== 0 }; }
 
   getStats(): RealStats {

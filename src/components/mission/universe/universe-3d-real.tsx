@@ -8,7 +8,7 @@ import type { SceneStats } from "./universe-scene";
 import { RealScene } from "./real/real-scene";
 
 export type Universe3DRealProps = {
-  graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; selected: string | null; expanded: Set<string>; focus: string | null; reducedMotion: boolean; profile: Profile; ships: ShipView[]; beacons: Beacon[]; closeup: string | null; showStats: boolean;
+  graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; selected: string | null; expanded: Set<string>; focus: string | null; reducedMotion: boolean; profile: Profile; ships: ShipView[]; beacons: Beacon[]; closeup: string | null; showStats: boolean; behind?: null | "side" | "full";
   onSelect: (id: string | null) => void; onStats?: (read: (() => SceneStats) | null) => void; onFail: (why: string) => void; onNote?: (note: string | null) => void; onContextLost?: () => void;
 };
 type DebugWindow = { __universeCamera?: () => unknown; __universeSnapshot?: () => string; __universeReal?: unknown };
@@ -36,6 +36,7 @@ export default function Universe3DReal(p: Universe3DRealProps) {
       w.__universeCamera = () => s.cameraDebug(); w.__universeSnapshot = () => s.snapshot();
       w.__universeReal = { state: () => s.debugState(), stats: () => s.getStats(), resetStats: () => s.resetStats(), focus: (id: string | null, instant?: boolean) => s.focusNode(id, instant), skip: () => s.skip(), inspectShip: () => s.inspectShip(), fly: () => s.flyAroundStation(), context: (a: "lose" | "restore") => s.debugContext(a), shipRecord: (m: "restore" | "removed" | "stale" | "interrupted") => s.debugShipRecord(m), hidden: () => s.debugRunning(), lockScale: (v: number) => s.debugLockScale(v) };
     }
+    s.setBehind(latest.current.behind ?? null);
     s.setGraph(latest.current.graph, latest.current.placements);
     s.setShips(latest.current.ships);
     s.setPlans(latest.current.plans);
@@ -53,6 +54,7 @@ export default function Universe3DReal(p: Universe3DRealProps) {
   useEffect(() => { scene.current?.setShips(p.ships); }, [p.ships, p.graph]);
   useEffect(() => { if (p.closeup) scene.current?.enterCloseup(p.closeup); else scene.current?.exitCloseup(); }, [p.closeup]);
   useEffect(() => { scene.current?.setSelected(p.selected); }, [p.selected]);
+  useEffect(() => { scene.current?.setBehind(p.behind ?? null); }, [p.behind]);
   useEffect(() => { if (!p.closeup) scene.current?.focusNode(p.focus); }, [p.focus, p.closeup]);
   return (
     <div ref={host} className="relative size-full min-h-[320px] overflow-hidden bg-[#02030a]" data-testid="universe-3d-real">

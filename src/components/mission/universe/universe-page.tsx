@@ -23,7 +23,7 @@ const Universe3D = lazy(() => import("./universe-3d"));
 const Universe3DReal = lazy(() => import("./universe-3d-real"));
 const PROFILE_KEY = "mc.universe.profile";
 
-export function UniversePage({ fixture = false, initialRenderer, initialProfile, focus: initialFocus, tablet = false, view: initialView }: { fixture?: boolean; initialRenderer?: "2d" | "3d" | "real"; initialProfile?: ProfileId; focus?: string; tablet?: boolean; view?: "traffic" }) {
+export function UniversePage({ fixture = false, initialRenderer, initialProfile, focus: initialFocus, tablet = false, view: initialView, immersive = false, onOpenPage, behind = null }: { immersive?: boolean; onOpenPage?: (nodeId: string) => void; behind?: null | "side" | "full"; fixture?: boolean; initialRenderer?: "2d" | "3d" | "real"; initialProfile?: ProfileId; focus?: string; tablet?: boolean; view?: "traffic" }) {
   const { facts, loading } = useUniverseFacts(fixture);
   // Read in an effect, never during render, so the server's HTML and the first client render agree.
   const [env, setEnv] = useState<ReturnType<typeof detectEnvironment> | null>(null);
@@ -88,6 +88,8 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   }, [showStats]);
 
   const choose = (id: string | null) => {
+    // In Universe home a click on a world opens its page in the tablet. It only opens a page to read: nothing starts from the scene.
+    if (immersive && id) onOpenPage?.(id);
     setSelected(id);
     setFocus(id);
     if (id && graph?.nodes.some((n) => n.parent === id)) setExpanded((old) => new Set(old).add(id));
@@ -119,8 +121,9 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         : null;
 
   return (
-    <div className={tablet ? "flex min-h-dvh flex-col gap-3 p-3" : "flex min-w-0 flex-col gap-3"} data-testid="universe-page" data-mode={tablet ? "tablet" : "page"}>
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className={immersive ? "fixed inset-0 bg-black text-white" : tablet ? "flex min-h-dvh flex-col gap-3 p-3" : "flex min-w-0 flex-col gap-3"} data-testid="universe-page" data-mode={immersive ? "home" : tablet ? "tablet" : "page"}>
+      {immersive && banner && <p role="note" data-testid="home-banner" className="pointer-events-none absolute left-1/2 top-3 z-20 max-w-[90vw] -translate-x-1/2 rounded-full border border-warn bg-black/80 px-4 py-1 text-center text-xs font-semibold text-warn">{banner.text}</p>}
+      {!immersive && <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold">Universe <span className="rounded-full border border-border px-2 py-0.5 align-middle text-xs font-normal text-muted">Experimental</span></h1>
           <nav aria-label="Where you are" className="flex flex-wrap items-center gap-1 text-xs text-muted">
@@ -156,21 +159,21 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
           <button type="button" className="h-10 rounded-2xl border border-border bg-surface px-3 text-fg" onClick={back}>{selected ? "Back" : "Reset view"}</button>
           {!tablet && <Link to="/universe" search={{ mode: "tablet" }} className="h-10 content-center rounded-2xl border border-border bg-surface px-3 text-fg">Universe mode</Link>}
         </div>
-      </header>
+      </header>}
 
-      {banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
-      {graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
-      {choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} This view shows Ozo's station, Claude's world and one project world; the other worlds are in the list and the standard views.</p>}
+      {!immersive && banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
+      {!immersive && graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
+      {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} This view shows Ozo's station, Claude's world and one project world; the other worlds are in the list and the standard views.</p>}
       {realNote && <p role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted" data-testid="real-note">{realNote}</p>}
-      {choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
+      {!immersive && choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
 
-      <div className={`grid min-w-0 gap-3 ${tablet ? "flex-1 lg:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>
-        <div className="grid min-w-0 content-start gap-2">
+      <div className={immersive ? "absolute inset-0" : `grid min-w-0 gap-3 ${tablet ? "flex-1 lg:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>
+        <div className={immersive ? "size-full" : "grid min-w-0 content-start gap-2"}>
         {view === "traffic" && traffic ? <TrafficPanel board={traffic} now={facts?.now ?? Date.now()} onPick={pickHit} /> : (
-        <div className={`relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[60dvh]" : "h-[58dvh] min-h-[360px]"}`}>
+        <div className={immersive ? "relative size-full overflow-hidden" : `relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[60dvh]" : "h-[58dvh] min-h-[360px]"}`}>
           {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "real" && profileChoice ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the realistic view…</p>}>
-              <Universe3DReal key={profileChoice.profile.id} graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} closeup={closeupId} profile={profileChoice.profile} showStats={showStats} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced}
+              <Universe3DReal behind={behind} key={profileChoice.profile.id} graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} closeup={closeupId} profile={profileChoice.profile} showStats={showStats} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced}
                 onSelect={choose} onNote={setRealNote} onStats={(read) => { readStats.current = read; }}
                 onFail={(why) => { setPref("3d"); setFailed(null); setRealNote(`${why} The standard 3D view is shown instead.`); }}
                 onContextLost={() => { setFailed("The realistic view lost its graphics context and did not recover, so the simple map is shown."); }} />
@@ -185,9 +188,9 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
           {showStats && stats && (overlayWanted || choice?.mode !== "real") && <pre data-testid="universe-stats" className="absolute bottom-2 left-2 rounded-lg bg-black/70 p-2 text-[10px] text-white">{`cpu ${stats.cpuMsAvg.toFixed(2)} ms (p95 ${stats.cpuMsP95.toFixed(2)})\nfps ${stats.fps.toFixed(0)}  calls ${stats.drawCalls}  tris ${stats.triangles}\ndpr ${stats.pixelRatio}`}</pre>}
         </div>
         )}
-          <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />
+          {!immersive && <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />}
         </div>
-        <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
+        {!immersive && <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
           {closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
           : node && graph ? <Detail node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
@@ -197,7 +200,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
               <p>{graph ? `${graph.nodes.filter((n) => !n.parent).length} worlds. ${graph.edges.filter((e) => isSolidEdge(e.kind)).length} real links; ${graph.edges.filter((e) => !isSolidEdge(e.kind)).length} others (not verified, interrupted, planned or demonstration).` : ""}</p>
             </div>
           )}
-        </aside>
+        </aside>}
       </div>
     </div>
   );

@@ -317,3 +317,9 @@ html[data-sidebar="narrow"] aside[data-mc-sidebar]:not([data-ready]) {
 .universe-label[data-state="unverified"] { border-color: #e0a93a; }
 .universe-edge-label { font: 500 11px/1.2 system-ui, sans-serif; color: #e8ecf6; background: rgb(5 7 15 / 0.8); border-radius: 6px; padding: 2px 6px; white-space: nowrap; }
 .universe-edge-label[data-kind="planned"] { color: #aab4c8; font-style: italic; }
+
+/* Inside the Universe home tablet (an iframe marked by __root.tsx): same pages, no navigation chrome. The Actual/Demo switch in the header stays. */
+html[data-embed="1"], html[data-embed="1"] body, html[data-embed="1"] .bg-bg { background: transparent !important; }
+html[data-embed="1"] aside[data-mc-sidebar], html[data-embed="1"] nav[aria-label="Quick navigation"], html[data-embed="1"] a[href="/onboarding"], html[data-embed="1"] a[href="#main"] { display: none !important; }
+html[data-embed="1"] header.sticky { background: rgba(4, 9, 20, 0.6); backdrop-filter: blur(6px); }
+html[data-embed="1"] header.sticky a[aria-label="Mission Control home"] > span:last-child { display: none; }
