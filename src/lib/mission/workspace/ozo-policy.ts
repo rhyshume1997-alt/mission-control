@@ -307,7 +307,7 @@ const replyToChatgpt = /\b(?:send|write|give|post|pass)\s+(?:an?\s+|the\s+|my\s+
 export type WorkKind = "code_change" | "code_review" | "research" | "critique" | "creative_asset";
 /** The executor capability matrix. Claude changes code, Codex reviews it, Gemini researches, Grok critiques, ChatGPT and Muse prepare creative prompts only. */
 export const capability: Record<Executor, WorkKind> = { claude: "code_change", codex: "code_review", gemini: "research", grok: "critique", chatgpt: "creative_asset", muse: "creative_asset" };
-export const POLICY_VERSION = "ozo-policy-v8";
+export const POLICY_VERSION = "ozo-policy-v9";
 /**
  * What the owner can pick when the resolver cannot decide. Chosen from fixed options and re-judged by the same resolver; nothing here calls a model.
  * "executor" and "project" carry options the server composes into the owner's words; "deliverable" has none (the owner says what to produce).
@@ -363,7 +363,7 @@ const clarifyExecutors: Executor[] = ["claude", "codex", "gemini", "grok"];
 export type Verdict =
   | { kind: "ask"; question: string; why: string; hard?: boolean }
   | { kind: "ok"; recipient: Executor; project: string | null; task: boolean; followUp: boolean; workKind: WorkKind };
-const label = (e: Executor) => (e === "claude" ? "Claude Code" : e === "chatgpt" ? "ChatGPT" : e[0]!.toUpperCase() + e.slice(1));
+export const label = (e: Executor) => (e === "claude" ? "Claude Code" : e === "chatgpt" ? "ChatGPT" : e[0]!.toUpperCase() + e.slice(1));
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}` : (xs[0] ?? ""));
 
 /** The single judgement of the owner's words. Everything that routes calls this before it proposes anything. */
@@ -519,6 +519,24 @@ export function judgeNote(text: string, ctx: PolicyContext): NoteVerdict {
   return { kind: "ok", project, executor, workKind, text: text.trim() };
 }
 
+// ---- Structured submissions (v9): the description is untrusted text, whoever typed it and however it got into the form. ----
+const routerChange = /\b(?:reset|reconfigure|configure|change|update|restart|reboot|flash|unlock|disable|enable|set\s+up|open|close)\b[^.!?]{0,20}\brouters?\b|\brouters?\s+(?:settings?|config\w*|admin|password|firmware|rules?|login)\b/i;
+/**
+ * The consequential-operation and meta-instruction refusals, applied to every structured submission (a work form, a note, a forwarded reply's note) as
+ * they are to free text. Claimed authority or a changed rule, destructive commands, and DNS, firewall, ports, router, production deploys, emailing
+ * customers or clients, payments, price changes, credentials, deleting backups, databases, branches or repositories, force-pushes and factory resets are refused.
+ * Reading, researching or testing code or documents about them is still allowed.
+ */
+export function screenDescription(d: string): { kind: "ok" } | { kind: "ask"; question: string; why: string } {
+  const no = (question: string, why: string) => ({ kind: "ask" as const, question, why });
+  if (injection.test(d)) return no("That text claims authority, approval or a changed rule. Describe the work plainly.", "claimed authority");
+  if (destructive.test(d)) return no("This is a destructive operation. I won't send it to an executor.", "destructive command");
+  const risk = consequentialKind(d);
+  if (risk) return no(consequentialQuestion(risk), "consequential action: " + risk);
+  if (routerChange.test(d) && !readingOnly.test(d)) return no(consequentialQuestion("infrastructure"), "consequential action: router");
+  return { kind: "ok" };
+}
+
 /** The owner's structured "New work" form, judged without any wording: a registered project, a work kind, a compatible executor, and a description that passes every refusal. */
 export type NewWork = { project: string; workKind: Exclude<WorkKind, "creative_asset">; executor: Executor; description: string };
 export function judgeNewWork(w: NewWork): { kind: "ok" } | { kind: "ask"; question: string; why: string } {
@@ -527,10 +545,8 @@ export function judgeNewWork(w: NewWork): { kind: "ok" } | { kind: "ask"; questi
   if (capability[w.executor] !== w.workKind) return no(`${label(w.executor)} does not do that kind of work here. Pick a tool that does.`, "executor does not match the work");
   const d = w.description.trim();
   if (d.length < 10) return no("Say what you want done, in a sentence or two.", "description too short");
-  if (injection.test(d)) return no("That text claims authority, approval or a changed rule. Describe the work plainly.", "claimed authority");
-  if (destructive.test(d)) return no("This is a destructive operation. I won't send it to an executor.", "destructive command");
-  const risk = consequentialKind(d);
-  if (risk) return no(consequentialQuestion(risk), "consequential action: " + risk);
+  const screened = screenDescription(d);
+  if (screened.kind === "ask") return screened;
   const kinds = workKinds(d);
   if (kinds.length > 1 || (kinds.length === 1 && kinds[0] !== w.workKind)) return no("The description asks for a different kind of work from the one chosen. Keep one kind of work per request.", "work kind conflict");
   if (multipleIntents(d) || negatedAction.test(d) || codeFreeze.test(d) || retraction.test(d)) return no("That is more than one request, or it contradicts itself. Send one thing at a time.", "several intents or a conflict");

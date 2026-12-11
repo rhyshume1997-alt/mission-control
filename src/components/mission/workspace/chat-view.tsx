@@ -10,8 +10,9 @@ import { parseManual } from "@/lib/mission/workspace/manual";
 import { HopCard, type HopView } from "./hop-card";
 import { CreativeCard, type CreativeView } from "./creative-card";
 import { detectCreative } from "@/lib/mission/workspace/creative";
-import { NewWorkForm, OzoModeChip, OzoRouteCard } from "./ozo-route-card";
-import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace/ozo-route";
+import { NewWorkForm, OzoApprovalCard, OzoDraftCard, OzoModeChip, type Submitted } from "./ozo-route-card";
+import { looksLikeRelay } from "@/lib/mission/workspace/ozo-route";
+import type { Draft } from "@/lib/mission/workspace/ozo-draft";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
@@ -463,33 +464,31 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       void load();
     }
   };
-  /** Unnamed text that reads like a hand-off: Ozo's routing (rules first, the small local model last) returns a proposal, a question or a pause. */
+  /** Unnamed text that reads like a hand-off: Ozo's language endpoint returns a work draft, a note draft or a question. It never creates an approval or starts anything. */
   const [ozoDone, setOzoDone] = useState<string | null>(null);
-  const [ozoRoute, setOzoRoute] = useState<{ content: string; route: Route; plain: () => void } | null>(null);
+  const [ozoDraft, setOzoDraft] = useState<{ content: string; draft: Draft; plain: () => void } | null>(null);
+  const [ozoApproval, setOzoApproval] = useState<Submitted | null>(null);
   const askOzo = async (content: string, plain: () => void, pick?: { clarificationId: string; value: string }) => {
     setError(null);
-    setOzoRoute(null);
+    setOzoDraft(null);
+    setOzoApproval(null);
     try {
-      const route = await ws<Route>("POST", pick ? "relay/route-choose" : "relay/route", pick ? pick : { chatId, text: content });
-      setOzoRoute({ content, route, plain });
-    } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not route that."); }
+      const draft = await ws<Draft>("POST", pick ? "relay/draft-choose" : "relay/draft", pick ? pick : { chatId, text: content });
+      setOzoDraft({ content, draft, plain });
+    } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not read that."); }
   };
   /**
-   * The owner's tap. A card for a tool carries only the id of the proposal the server recorded: the server builds the work from its own record, and
-   * a card with no id is never approved (there is no fallback to the manual hand-off). A prompt for Muse or ChatGPT is only prepared here, to copy across.
+   * The owner's tap on the approval card, which exists only after they submitted the structured form. The card carries only the id of the approval the server
+   * recorded; the server builds the work from its own record. There is no fallback to the manual hand-off.
    */
-  const approveOzo = async (a: Action) => {
-    const route = ozoRoute?.route;
-    const issued = route && (route.kind === "propose" || route.kind === "stronger") ? route.issued : undefined;
-    setOzoRoute(null);
+  const approveOzo = async (proposalId: string) => {
+    setOzoApproval(null);
     setOzoDone(null);
-    if (a.type === "manual") { void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`); return; }
-    if (!issued) { setError("That proposal was not recorded, so nothing was started. Ask again."); return; }
     setError(null);
     stick.current = true;
     try {
-      const r = await ws<{ chatId: string; action: string; duplicate: boolean }>("POST", "relay/ozo-approve", { proposalId: issued.id, chatId });
-      setOzoDone(r.action === "create_task" ? "Task saved. Nothing was started." : r.duplicate ? "That was already started." : null);
+      const r = await ws<{ chatId: string; action: string; duplicate: boolean }>("POST", "relay/ozo-approve", { proposalId, chatId });
+      setOzoDone(r.action === "create_task" ? "Note saved. Nothing was started." : r.duplicate ? "That was already started." : null);
       if (r.chatId && r.chatId !== chatId) void navigate({ to: "/c/$chatId", params: { chatId: r.chatId } });
       await Promise.all([load(), loadExecs()]);
       void refreshChats();
@@ -611,7 +610,8 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
       {ozoDone && <p role="status" className="mt-4 text-sm text-muted">{ozoDone}</p>}
-      {ozoRoute && <OzoRouteCard route={ozoRoute.route} onApprove={approveOzo} onChoose={(choose) => { const o = ozoRoute; void askOzo(o.content, o.plain, choose); }} onPlain={() => { const p = ozoRoute.plain; setOzoRoute(null); p(); }} onClose={() => setOzoRoute(null)} />}
+      {ozoDraft && !ozoApproval && <OzoDraftCard key={JSON.stringify(ozoDraft.draft)} draft={ozoDraft.draft} chatId={chatId} onSubmitted={(p) => { setOzoApproval(p); setOzoDraft(null); }} onChoose={(choose) => { const o = ozoDraft; void askOzo(o.content, o.plain, choose); }} onPrompt={() => { const o = ozoDraft; setOzoDraft(null); void manualCreate(parseManual(o.content) ? o.content : `Make an image of ${o.content}`); }} onPlain={() => { const p = ozoDraft.plain; setOzoDraft(null); p(); }} onClose={() => setOzoDraft(null)} />}
+      {ozoApproval && <OzoApprovalCard proposal={ozoApproval} onApprove={(id) => void approveOzo(id)} onClose={() => setOzoApproval(null)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
@@ -629,7 +629,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
             else plain();
           }} />
-        {execs && <NewWorkForm chatId={chatId} onRoute={(content, route) => { setError(null); setOzoDone(null); setOzoRoute({ content, route, plain: () => undefined }); }} />}
+        {execs && <NewWorkForm chatId={chatId} onSubmitted={(p) => { setError(null); setOzoDone(null); setOzoDraft(null); setOzoApproval(p); }} />}
         <OzoModeChip />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>

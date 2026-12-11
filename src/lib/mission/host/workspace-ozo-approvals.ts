@@ -3,8 +3,8 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
 import { ExecutionRefused, type Executions } from "./workspace-executions.ts";
 import type { Relay } from "./workspace-relay.ts";
-import { handOffText, resolveRoute, type Facts, type Issued, type Route, type RouteContext } from "../workspace/ozo-route.ts";
-import { capability, judgeNewWork, POLICY_VERSION, type Clarification, type Executor, type NewWork, type WorkKind } from "../workspace/ozo-policy.ts";
+import { handOffText } from "../workspace/ozo-route.ts";
+import { capability, judgeNewWork, label, POLICY_VERSION, screenDescription, type Executor, type WorkKind } from "../workspace/ozo-policy.ts";
 import { parseNamedTool, type RelayTool } from "../workspace/relay.ts";
 
 type Row = Record<string, unknown>;
@@ -16,6 +16,18 @@ export type ProposalRecord = {
   context: { replyId: string | null; project: string | null; tool: Executor | null; workKind: WorkKind | null }; policyVersion: string; issuedAt: number; expiresAt: number;
   state: ProposalState; result: ApprovalResult | null; executionId: string | null;
 };
+/**
+ * The structured form a submission arrives as (v9). Free text never becomes this by itself: only the owner's own submit of the form, whatever its fields held,
+ * is judged here from its fields alone. `access` can only be "read_only"; there is no field for a repository, a profile or an approval.
+ */
+export type Submission =
+  | { operation: "work"; chatId: string; project: string; workKind: Exclude<WorkKind, "creative_asset">; executor: Executor; description: string; access: "read_only"; forwardedExecutionId?: string | null }
+  | { operation: "note"; chatId: string; project: string; description: string; access: "read_only" };
+export type Submitted = { ok: true; proposal: { id: string; expiresAt: number; project: string; projectId: string; operation: "delegate" | "note"; executor: Executor | null; workKind: WorkKind | null; action: "send" | "forward_last" | "create_task"; text: string; access: "read_only"; summary: string } } | { ok: false; message: string; unavailable?: boolean };
+/** The exact words an executor is given for one kind of work. Read-only code work is "prepare suggested changes": nothing is implemented or edited. */
+export const workText = (executor: Executor, workKind: WorkKind, description: string): string =>
+  handOffText(tool(executor), workKind === "code_change" ? `Prepare suggested changes only, without editing anything: ${description.trim()}` : description.trim());
+const SENDABLE: readonly string[] = ["claude", "codex", "gemini", "grok"];
 /** How long a card can be approved. A card left on screen for longer must be asked for again. */
 export const proposalLifetimeMs = 10 * 60 * 1000;
 export type ApprovalResult = { action: "send" | "forward_last" | "create_task"; executionId: string | null; taskId: string | null; chatId: string };
@@ -42,10 +54,14 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
   projectIds: (owner: string, name: string) => string[];
   /** The Ozo conversation of a project (made the first time), so the work lands where the project's work is kept. */
   projectChat: (owner: string, projectId: string) => string;
+  /** Whether this chat exists and belongs to this owner. */
+  chatKnown: (owner: string, chatId: string) => boolean;
   /** The project a chat belongs to (an id), or null. */
   chatProject: (owner: string, chatId: string) => string | null;
   lastReply: (user: SessionUser, chatId: string) => Last | null;
   blocked?: (owner: string, chatId: string, text: string) => string | null;
+  /** Containment clearance (delegation-clearance.ts is the one table): why this tool may not be given work, or null when it may. */
+  restricted: (executor: Executor) => string | null;
   /** Test hook: throws at one of the two interruption points, as a crash would. */
   fault?: (point: Fault) => void;
 }) {
@@ -62,19 +78,17 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
     const r = db.prepare("select * from ws_ozo_proposals where id = ? and owner = ?").get(id, owner) as Row | undefined;
     return r ? from(r) : null;
   };
-  const ctxOf = (last: Last | null, forced?: ProposalRecord["forced"]): RouteContext => ({ hasLastReply: last !== null, lastProject: last?.project ?? null, lastExecutor: last?.tool ?? null, lastWorkKind: last?.workKind ?? null, ...(forced ? { forced } : {}) });
   // A process that stopped between the claim and the saved result left proposals claimed. Whether their work exists is not known, so they are uncertain and never repeated.
   db.prepare("update ws_ozo_proposals set state = 'uncertain', finished_at = ? where state = 'claimed'").run(deps.clock());
 
-  const insert = (user: SessionUser, chatId: string, p: Omit<ProposalRecord, "id" | "operatorId" | "chatId" | "state" | "result" | "executionId" | "issuedAt" | "expiresAt" | "policyVersion" | "repo" | "profile" | "creativeOnly">): Issued => {
+  const insert = (user: SessionUser, chatId: string, p: Omit<ProposalRecord, "id" | "operatorId" | "chatId" | "state" | "result" | "executionId" | "issuedAt" | "expiresAt" | "policyVersion" | "repo" | "profile" | "creativeOnly">): { id: string; expiresAt: number } => {
     const issuedAt = deps.clock(), id = `${randomUUID()}${randomBytes(8).toString("hex")}`;
     const base = { ...p, id, operatorId: user.id, chatId, repo: null, profile: "read_only" as const, creativeOnly: false, policyVersion: POLICY_VERSION, issuedAt, expiresAt: issuedAt + proposalLifetimeMs };
     db.prepare("insert into ws_ozo_proposals (id, owner, chat_id, project_id, project_name, repo, profile, creative_only, operation, source, executor, work_kind, action, text_sent, forwarded_execution_id, forwarded_content, original, forced, context_reply_id, context_project, context_tool, context_work_kind, policy_version, issued_at, expires_at, integrity, state) values (?, ?, ?, ?, ?, null, 'read_only', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')")
       .run(id, user.id, chatId, base.projectId, base.project, base.operation, base.source, base.executor, base.workKind, base.action, base.text, base.forwardedExecutionId, base.forwardedContent, base.original, base.forced ? JSON.stringify(base.forced) : null,
         base.context.replyId, base.context.project, base.context.tool, base.context.workKind, POLICY_VERSION, issuedAt, base.expiresAt, integrityOf(base));
-    return { id, expiresAt: base.expiresAt, destinationProjectId: base.projectId };
+    return { id, expiresAt: base.expiresAt };
   };
-  const refuse = (question: string): Route => ({ kind: "ask", by: "rules", question });
   const recordedIntegrity = (id: string) => (db.prepare("select integrity from ws_ozo_proposals where id = ?").get(id) as Row | undefined)?.integrity;
 
   /** Verify every stored field against what the server can still see. Returns the reason, or null when the record is sound. */
@@ -90,71 +104,77 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
     if ((last?.id ?? null) !== rec.context.replyId || (last?.project ?? null) !== rec.context.project || (last?.tool ?? null) !== rec.context.tool || (last?.workKind ?? null) !== rec.context.workKind) return "This chat has moved on since I made that proposal. Ask again and approve the new one.";
     if (rec.operation === "note") {
       if (rec.action !== "create_task") return "That note proposal does not describe a note. Ask again.";
-    } else {
-      if (rec.action !== "send" && rec.action !== "forward_last") return "That proposal's action is not one I start. Ask again.";
-      if (!rec.executor || !rec.workKind || capability[rec.executor] !== rec.workKind) return "That proposal's tool does not do that kind of work. Ask again.";
-      if (rec.action === "send") { const n = parseNamedTool(rec.text); if (!n || executorOf(n.tool) !== rec.executor) return "That proposal's text does not read back as one tool. Ask again."; }
-      if (rec.action === "forward_last") {
-        if (!last || last.id !== rec.forwardedExecutionId || sha(last.reply) !== sha(rec.forwardedContent ?? "")) return "The reply I was going to send has changed. Ask again.";
-        if (deps.chatProject(user.id, rec.chatId) !== rec.projectId) return "The reply I was going to send belongs to a different project from the one proposed, so nothing was sent. Start the work in that project instead.";
-      }
+      if (rec.text.trim().length < 3 || rec.text !== rec.original) return "That note no longer matches the form. Ask again.";
+      const n = screenDescription(rec.text);
+      return n.kind === "ask" ? n.question : null;
     }
-    // The owner's words, resolved again against the chat as it is now, must give the same proposal.
-    if (rec.source === "form") {
-      const j = judgeNewWork({ project: rec.project, workKind: rec.workKind as NewWork["workKind"], executor: rec.executor as Executor, description: rec.original });
+    if (rec.action !== "send" && rec.action !== "forward_last") return "That proposal's action is not one I start. Ask again.";
+    if (!rec.executor || !SENDABLE.includes(rec.executor) || !rec.workKind || capability[rec.executor] !== rec.workKind) return "That proposal's tool does not do that kind of work. Ask again.";
+    // Containment: a tool that has not passed verification is never started, whatever the record says. Never swapped for another tool.
+    const held = deps.restricted(rec.executor);
+    if (held) return held;
+    if (rec.source !== "form") return "That proposal was not made from the form. Ask again.";
+    if (rec.action === "send") {
+      const n = parseNamedTool(rec.text);
+      if (!n || executorOf(n.tool) !== rec.executor) return "That proposal's text does not read back as one tool. Ask again.";
+      // The description is untrusted text: the same refusals as free text apply again at the tap.
+      const j = judgeNewWork({ project: rec.project, workKind: rec.workKind as Exclude<WorkKind, "creative_asset">, executor: rec.executor, description: rec.original });
       if (j.kind === "ask") return j.question;
-      if (rec.text !== handOffText(tool(rec.executor!), rec.original.trim())) return "That proposal's text no longer matches the form. Ask again.";
+      if (rec.text !== workText(rec.executor, rec.workKind, rec.original)) return "That proposal's text no longer matches the form. Ask again.";
       return null;
     }
-    const r = resolveRoute(rec.original, ctxOf(last, rec.forced));
-    if (r.kind === "ask") return r.question;
-    if (r.kind === "paused" || !r.facts) return "Your words no longer give the same proposal. Ask again.";
-    const f = r.facts, a = r.action;
-    const text = a.type === "note" ? a.text : a.type === "send" ? handOffText(a.to, a.text) : a.type === "forward_last" ? a.note : null;
-    if (f.operation !== rec.operation || f.executor !== rec.executor || f.workKind !== rec.workKind || f.destination !== rec.project || (f.action === "create_task" ? "create_task" : f.action) !== rec.action || text !== rec.text) return "Your words no longer give the same proposal. Ask again.";
+    if (!last || last.id !== rec.forwardedExecutionId || sha(last.reply) !== sha(rec.forwardedContent ?? "")) return "The reply I was going to send has changed. Ask again.";
+    if (deps.chatProject(user.id, rec.chatId) !== rec.projectId) return "The reply I was going to send belongs to a different project from the one proposed, so nothing was sent. Start the work in that project instead.";
+    if (rec.text !== rec.original) return "That proposal's note no longer matches the form. Ask again.";
+    if (rec.text.trim()) { const n = screenDescription(rec.text); if (n.kind === "ask") return n.question; }
     return null;
   };
 
   return {
     /**
-     * Record a proposal and give back what the card needs to approve it. Only a proposal the resolver confirms is recorded, and only against exactly one
-     * project of that name. A creative prompt is never recorded: that path only prepares a local prompt (\`prepare_prompt\`).
+     * The ONLY way a proposal comes into being: the owner's explicit submission of the structured form. Everything is judged from the fields, never from wording:
+     * exactly one project of that name, read-only access, a tool that does that kind of work and has passed containment verification, a description that passes
+     * every refusal (it is untrusted text), and for a forwarded reply the reply that is still the latest in this project's chat. The record it writes is
+     * immutable (an integrity value covers every field), expires, and can be approved once. A submission starts nothing.
      */
-    issue(user: SessionUser, chatId: string, text: string, route: Route, forced?: ProposalRecord["forced"]): Route {
+    submit(user: SessionUser, s: Submission): Submitted {
       guard(user);
-      if ((route.kind !== "propose" && route.kind !== "stronger") || !route.facts || route.action.type === "manual") return route;
-      const f: Facts = route.facts, a = route.action;
-      const last = deps.lastReply(user, chatId);
-      if (!f.destination) return refuse("Which project is that for?");
-      const ids = deps.projectIds(user.id, f.destination);
-      if (ids.length !== 1) return refuse(ids.length === 0 ? `${f.destination} is not set up as a project here yet, so I cannot send work to it.` : `There is more than one project called ${f.destination}, so I cannot tell which you mean.`);
+      const no = (message: string, unavailable = false): Submitted => ({ ok: false, message, ...(unavailable ? { unavailable } : {}) });
+      if ((s as { access?: string }).access !== "read_only") return no("Access can only be read only.");
+      const ids = deps.projectIds(user.id, s.project);
+      if (ids.length !== 1) return no(ids.length === 0 ? `${s.project} is not set up as a project here yet, so I cannot send work to it.` : `There is more than one project called ${s.project}, so I cannot tell which you mean.`);
+      const projectId = ids[0]!;
+      if (!deps.chatKnown(user.id, s.chatId)) return no("That chat is not available.");
+      const last = deps.lastReply(user, s.chatId);
       const context = { replyId: last?.id ?? null, project: last?.project ?? null, tool: last?.tool ?? null, workKind: last?.workKind ?? null };
-      const common = { projectId: ids[0]!, project: f.destination, source: "route" as const, original: text, forced: forced ?? null, context, forwardedExecutionId: null, forwardedContent: null };
-      let issued: Issued;
-      if (a.type === "note") issued = insert(user, chatId, { ...common, operation: "note", executor: f.executor, workKind: f.workKind, action: "create_task", text: a.text });
-      else if (a.type === "forward_last") {
-        if (!last) return refuse("Which reply do you mean? There is no reply from a tool in this chat yet.");
-        if (last.project !== f.destination || deps.chatProject(user.id, chatId) !== ids[0]) return refuse("That reply belongs to a different project from the one you named. To send work to another project, say what the work is.");
-        issued = insert(user, chatId, { ...common, operation: "delegate", executor: f.executor, workKind: f.workKind, action: "forward_last", text: a.note, forwardedExecutionId: last.id, forwardedContent: last.reply });
-      } else {
-        const body = handOffText(a.to, a.text), named = parseNamedTool(body);
-        if (!named || named.tool !== a.to || named.objective.trim() !== a.text.trim()) return refuse("I could not word that so it goes to one tool exactly as you wrote it. Say which tool, and what you want it to do.");
-        issued = insert(user, chatId, { ...common, operation: "delegate", executor: f.executor, workKind: f.workKind, action: "send", text: body });
+      const common = { projectId, project: s.project, source: "form" as const, forced: null, context };
+      if (s.operation === "note") {
+        const text = s.description.trim();
+        if (text.length < 3) return no("Say what the note is, in a few words.");
+        const n = screenDescription(text);
+        if (n.kind === "ask") return no(n.question);
+        const rec = insert(user, s.chatId, { ...common, original: text, forwardedExecutionId: null, forwardedContent: null, operation: "note", executor: null, workKind: null, action: "create_task", text });
+        return { ok: true, proposal: { id: rec.id, expiresAt: rec.expiresAt, project: s.project, projectId, operation: "note", executor: null, workKind: null, action: "create_task", text, access: "read_only", summary: `Save a note for ${s.project}: "${text}". Nothing is started and no reminder is scheduled.` } };
       }
-      return { ...route, issued };
-    },
-    /** The "New work" form: a project, a kind of work, a compatible tool and a description, validated on the server and recorded like any other proposal. */
-    newWork(user: SessionUser, chatId: string, w: NewWork): Route {
-      guard(user);
-      const j = judgeNewWork(w);
-      if (j.kind === "ask") return refuse(j.question);
-      const ids = deps.projectIds(user.id, w.project);
-      if (ids.length !== 1) return refuse(`${w.project} is not set up as exactly one project here, so I cannot send work to it.`);
-      const last = deps.lastReply(user, chatId);
-      const description = w.description.trim();
-      const issued = insert(user, chatId, { projectId: ids[0]!, project: w.project, source: "form", original: description, forced: null, forwardedExecutionId: null, forwardedContent: null, operation: "delegate", executor: w.executor, workKind: w.workKind, action: "send", text: handOffText(tool(w.executor), description), context: { replyId: last?.id ?? null, project: last?.project ?? null, tool: last?.tool ?? null, workKind: last?.workKind ?? null } });
-      const action = { type: "send" as const, to: tool(w.executor), text: description };
-      return { kind: "propose", by: "keywords", project: w.project, summary: `Ask ${w.executor}: "${description}"`, action, facts: { operation: "delegate", executor: w.executor, workKind: w.workKind, destination: w.project, profile: "read_only", action: "send" }, issued };
+      if (!SENDABLE.includes(s.executor)) return no("Pick one of Claude Code, Codex, Gemini or Grok.");
+      const held = deps.restricted(s.executor);
+      if (held) return no(`Submission unavailable: ${held}`, true);
+      const description = s.description.trim();
+      const j = judgeNewWork({ project: s.project, workKind: s.workKind, executor: s.executor, description });
+      if (s.forwardedExecutionId) {
+        if (j.kind === "ask" && description.length > 0 && j.why !== "description too short") return no(j.question);
+        if (!last || last.id !== s.forwardedExecutionId) return no("The reply you meant is no longer the latest in this chat. Ask again.");
+        if (last.project !== s.project || deps.chatProject(user.id, s.chatId) !== projectId) return no("That reply belongs to a different project from the one you named. To send work to another project, say what the work is.");
+        if (capability[s.executor] !== s.workKind) return no(`${label(s.executor)} does not do that kind of work here. Pick a tool that does.`);
+        if (description) { const n = screenDescription(description); if (n.kind === "ask") return no(n.question); }
+        const rec = insert(user, s.chatId, { ...common, original: description, forwardedExecutionId: last.id, forwardedContent: last.reply, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "forward_last", text: description });
+        return { ok: true, proposal: { id: rec.id, expiresAt: rec.expiresAt, project: s.project, projectId, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "forward_last", text: description, access: "read_only", summary: `Send the last reply to ${label(s.executor)} (${s.workKind === "code_change" ? "prepare suggested changes" : s.workKind.replace("_", " ")}, read only)${description ? `, with your note: "${description}"` : ""}.` } };
+      }
+      if (j.kind === "ask") return no(j.question);
+      const text = workText(s.executor, s.workKind, description), named = parseNamedTool(text);
+      if (!named || executorOf(named.tool) !== s.executor) return no("I could not word that so it goes to one tool exactly as you wrote it. Check the description.");
+      const rec = insert(user, s.chatId, { ...common, original: description, forwardedExecutionId: null, forwardedContent: null, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "send", text });
+      return { ok: true, proposal: { id: rec.id, expiresAt: rec.expiresAt, project: s.project, projectId, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "send", text, access: "read_only", summary: `Ask ${label(s.executor)} (${s.workKind === "code_change" ? "prepare suggested changes" : s.workKind.replace("_", " ")}, read only) for ${s.project}: "${description}"` } };
     },
     get(user: SessionUser, id: string): ProposalRecord | null { guard(user); return find(user.id, id); },
     /**
@@ -214,29 +234,6 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
       deps.fault?.("after_execute");
       db.prepare("update ws_ozo_proposals set state = 'completed', result = ?, execution_id = ?, finished_at = ? where id = ? and state = 'claimed'").run(JSON.stringify(result), executionId, deps.clock(), rec.id);
       return { ok: true, duplicate: false, result };
-    },
-    /** Record a question and its valid options, so the pick is checked against the record. */
-    recordClarification(user: SessionUser, chatId: string, original: string, c: Clarification): string {
-      guard(user);
-      const last = deps.lastReply(user, chatId), id = `${randomUUID()}${randomBytes(6).toString("hex")}`, t = deps.clock();
-      db.prepare("insert into ws_ozo_clarifications (id, owner, chat_id, original, missing, options, context_reply_id, context_project, context_tool, context_work_kind, issued_at, expires_at, state) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')")
-        .run(id, user.id, chatId, original, c.missing, JSON.stringify(c.options), last?.id ?? null, last?.project ?? null, last?.tool ?? null, last?.workKind ?? null, t, t + proposalLifetimeMs);
-      return id;
-    },
-    /** A pick from a recorded question: valid only once, only for an option on the record, only while the chat is as it was. The result feeds the resolver as a pick, never as words. */
-    takeClarification(user: SessionUser, id: string, value: string): { ok: true; chatId: string; original: string; forced: { executor?: Executor; project?: string } } | { ok: false; message: string } {
-      guard(user);
-      const r = db.prepare("select * from ws_ozo_clarifications where id = ? and owner = ?").get(id, user.id) as Row | undefined;
-      if (!r) return { ok: false, message: "I have no record of that question. Ask again." };
-      if (String(r.state) !== "open" || deps.clock() >= Number(r.expires_at)) return { ok: false, message: "That question has expired or was already answered. Ask again." };
-      const options = JSON.parse(String(r.options)) as Array<{ value: string }>;
-      if (!options.some((o) => o.value === value)) return { ok: false, message: "That is not one of the options I offered." };
-      const chatId = String(r.chat_id), last = deps.lastReply(user, chatId);
-      if ((last?.id ?? null) !== ((r.context_reply_id as string) ?? null) || (last?.tool ?? null) !== ((r.context_tool as string) ?? null)) return { ok: false, message: "This chat has moved on since I asked. Ask again." };
-      const used = db.prepare("update ws_ozo_clarifications set state = 'used' where id = ? and state = 'open'").run(id);
-      if (Number(used.changes) !== 1) return { ok: false, message: "That question was already answered." };
-      const missing = String(r.missing);
-      return { ok: true, chatId, original: String(r.original), forced: missing === "project" ? { project: value } : { executor: value as Executor } };
     },
     /** The notes approved in a chat, newest first. A note has no execution. */
     tasks(user: SessionUser, chatId: string) {
