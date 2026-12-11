@@ -121,6 +121,60 @@ async function main() {
     check("the background refreshes ran and were all GET", gets > before, `${before} GET before, ${gets} after`);
     check("no query string carries battery inputs", calls.every((c) => !/battery/i.test(c.url)));
     check("the what-if result stays on screen across refreshes", (await page2.locator("text=Assumed: ").count()) > 0 || (await page2.locator("body").innerText()).includes("Assumed"));
+    // Stale what-if answers must never show. POSTs are delayed on purpose so responses arrive late or out of order.
+    const submitOn = async (pg: Page, kwh: string, cost = "") => {
+      await pg.getByLabel("Capacity (kWh)").fill(kwh);
+      await pg.getByLabel(/Installed cost/).fill(cost);
+      await pg.getByRole("button", { name: "Work it out" }).click();
+    };
+    const open = async (delayFor: (kwh: number) => number, hits: { kwh: number; done: boolean }[]) => {
+      const pg = await ctx.newPage();
+      await pg.route(/\/api\/v1\/energy/, async (route) => {
+        const req = route.request();
+        if (req.method() !== "POST") return route.continue();
+        const kwh = (req.postDataJSON() as { batteryKwh: number }).batteryKwh;
+        const hit = { kwh, done: false };
+        hits.push(hit);
+        await new Promise((r) => setTimeout(r, delayFor(kwh)));
+        await route.continue();
+        hit.done = true;
+      });
+      await pg.goto(`${BASE}/energy?demo=1`, { waitUntil: "domcontentloaded" });
+      await pg.getByLabel("Capacity (kWh)").waitFor({ timeout: 90_000 });
+      return pg;
+    };
+    const settle = async (hits: { done: boolean }[]) => { for (let i = 0; i < 40 && !(hits.length > 0 && hits.every((h) => h.done)); i++) await new Promise((r) => setTimeout(r, 500)); await new Promise((r) => setTimeout(r, 1500)); };
+    const text = (pg: Page) => pg.evaluate(() => document.body.textContent ?? "");
+    {
+      const hits: { kwh: number; done: boolean }[] = [];
+      const pg = await open(() => 5000, hits);
+      await submitOn(pg, "6", "3000");
+      await pg.getByRole("button", { name: "Back to real data" }).click(); // leave Demo while the answer is still on its way
+      await pg.locator("text=Not configured").first().waitFor({ timeout: 60_000 });
+      await settle(hits);
+      check("a late Demo what-if answer does not appear in Actual", hits.length === 1 && hits[0]!.done && (await pg.locator('[data-testid=scenario-at]').count()) === 0 && !/Battery: 6 kWh/.test(await text(pg)));
+      await pg.close();
+    }
+    {
+      const hits: { kwh: number; done: boolean }[] = [];
+      const pg = await open((k) => (k === 4 ? 6000 : 0), hits);
+      await submitOn(pg, "4", "2000"); // slow
+      await submitOn(pg, "9", "2000"); // fast, and later
+      await settle(hits);
+      const t = await text(pg);
+      check("with answers in reverse order only the latest submission shows", hits.length === 2 && /Battery: 9 kWh/.test(t) && !/Battery: 4 kWh/.test(t));
+      check("the retained result says when it was calculated", await pg.locator('[data-testid=scenario-at]').isVisible());
+      await pg.close();
+    }
+    {
+      const hits: { kwh: number; done: boolean }[] = [];
+      const pg = await open(() => 5000, hits);
+      await submitOn(pg, "7", "2500");
+      await submitOn(pg, "", ""); // clear while the request is pending
+      await settle(hits);
+      check("clearing while a request is pending leaves nothing shown", hits.length === 1 && (await pg.locator('[data-testid=scenario-at]').count()) === 0 && !/Battery: 7 kWh/.test(await text(pg)));
+      await pg.close();
+    }
     check("no uncaught page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   } finally {
     await browser.close();

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Panel, PageIntro, formatWhen } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
@@ -98,7 +98,7 @@ function BarChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
   );
 }
 
-function Body({ p, onDemo, onReal, onScenario, scnError }: { p: Payload; onDemo: () => void; onReal: () => void; onScenario: (kwh: string, cost: string) => void; scnError: string | null }) {
+function Body({ p, onDemo, onReal, onScenario, scnError, scnAt }: { p: Payload; onDemo: () => void; onReal: () => void; onScenario: (kwh: string, cost: string) => void; scnError: string | null; scnAt: number | null }) {
   const v = p.view;
   const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
   const [grain, setGrain] = useState<Grain>("daily");
@@ -202,6 +202,7 @@ function Body({ p, onDemo, onReal, onScenario, scnError }: { p: Payload; onDemo:
           <Button size="sm" variant="secondary" type="submit">Work it out</Button>
           <span className="text-xs text-subtle">Hypothetical: nothing is bought or changed. Your numbers are sent privately and are not saved to your account or configuration.</span>
         </form>
+        {scnAt !== null && <p className="text-xs text-subtle" data-testid="scenario-at">Calculated at {new Date(scnAt).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })}. Refreshes of this page do not recalculate it; press the button again to update it.</p>}
         {scnError && <p role="alert" className="text-sm text-bad" data-testid="scenario-error">{scnError}</p>}
         {v.battery.scenarios ? <ul className="divide-y divide-border">{v.battery.scenarios.map((s) => <div key={s.mode}><h3 className="pt-2 text-sm font-medium">{s.mode === "solar_only" ? "Store surplus solar only" : "Store surplus solar and cheap grid power"}</h3><FigureRow name="Saving per year" f={s.savedPerYear} /><FigureRow name="Payback" f={s.paybackYears} /></div>)}</ul> : <p className="text-sm text-subtle">Needs half-hourly import and export history.</p>}
       </Panel>
@@ -215,7 +216,11 @@ export function EnergyPage(): ReactNode {
   const operator = session.role === "operator";
   const [mode, setMode] = useState<"real" | "demo">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "real"));
   // The what-if result from ONE submitted POST. Background refreshes below are always GET and never re-send the inputs.
-  const [scnBattery, setScnBattery] = useState<EnergyView["battery"] | null>(null);
+  // The result is tied to the data mode it was calculated for and to a request generation, so a late or superseded response can never show.
+  const [scn, setScn] = useState<{ battery: EnergyView["battery"]; at: number; mode: "real" | "demo" } | null>(null);
+  const scnGen = useRef(0);
+  const scnCtl = useRef<AbortController | null>(null);
+  const resetScenario = () => { scnGen.current += 1; scnCtl.current?.abort(); scnCtl.current = null; setScn(null); setScnError(null); };
   const [scnError, setScnError] = useState<string | null>(null);
   const [state, setState] = useState<{ s: "loading" } | { s: "failed"; text: string } | { s: "ready"; p: Payload }>({ s: "loading" });
   useEffect(() => {
@@ -230,19 +235,26 @@ export function EnergyPage(): ReactNode {
     const t = setInterval(() => void load(), 30_000);
     return () => { abort.abort(); clearInterval(t); };
   }, [operator, mode]);
+  // Leaving the mode, or losing operator access, drops any result and cancels any request still on its way.
+  useEffect(() => { resetScenario(); return () => { scnGen.current += 1; scnCtl.current?.abort(); }; // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, operator]);
   // One calculation is one POST. The result is kept here; nothing re-sends it.
   const submitScenario = (k: string, c: string) => {
-    setScnError(null);
-    if (k.trim() === "" && c.trim() === "") { setScnBattery(null); return; }
+    resetScenario(); // supersedes anything pending; a late answer to an earlier submission is ignored
+    if (k.trim() === "" && c.trim() === "") return;
+    const gen = scnGen.current, ctl = new AbortController(), forMode = mode;
+    scnCtl.current = ctl;
+    const live = () => scnGen.current === gen && !ctl.signal.aborted;
     const body = { batteryKwh: k.trim() === "" ? null : Number(k), ...(c.trim() === "" ? {} : { batteryCostGbp: Number(c) }) };
-    void fetch(mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy", { credentials: "same-origin", method: "POST", headers: { "x-mc-request": "1", "content-type": "application/json" }, body: JSON.stringify(body) })
+    void fetch(forMode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy", { credentials: "same-origin", method: "POST", headers: { "x-mc-request": "1", "content-type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal })
       .then(async (r) => {
-        if (r.status === 400) { const j = (await r.json().catch(() => null)) as { reason?: string } | null; setScnError(j?.reason ?? "Those battery numbers were refused."); setScnBattery(null); return; }
-        if (!r.ok) { setScnError("The what-if could not be worked out."); return; }
+        if (r.status === 400) { const j = (await r.json().catch(() => null)) as { reason?: string } | null; if (live()) setScnError(j?.reason ?? "Those battery numbers were refused."); return; }
+        if (!r.ok) { if (live()) setScnError("The what-if could not be worked out."); return; }
         const p = asPayload(await r.json());
-        if (p) setScnBattery(p.view.battery); else setScnError("The what-if was not in the expected shape.");
+        if (!live()) return;
+        if (p) setScn({ battery: p.view.battery, at: Date.now(), mode: forMode }); else setScnError("The what-if was not in the expected shape.");
       })
-      .catch(() => setScnError("The what-if could not be worked out."));
+      .catch(() => { if (live()) setScnError("The what-if could not be worked out."); });
   };
   return (
     <div className="space-y-4">
@@ -250,7 +262,7 @@ export function EnergyPage(): ReactNode {
       {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
         : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
         : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
-        : <Body p={scnBattery ? { ...state.p, view: { ...state.p.view, battery: scnBattery } } : state.p} onDemo={() => { setScnBattery(null); setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setScnBattery(null); setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={submitScenario} />}
+        : <Body p={scn && scn.mode === mode ? { ...state.p, view: { ...state.p.view, battery: scn.battery } } : state.p} scnAt={scn && scn.mode === mode ? scn.at : null} onDemo={() => { resetScenario(); setState({ s: "loading" }); setMode("demo"); }} onReal={() => { resetScenario(); setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={submitScenario} />}
     </div>
   );
 }
