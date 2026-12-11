@@ -14,7 +14,9 @@ import type { Executor } from "../workspace/ozo-policy.ts";
 export type LanguageDeps<S extends Operator> = {
   db: DatabaseSync; clock: () => number;
   /** Read-only: the latest delivered reply in the chat, as plain data. */
-  lastReply: (user: S, chatId: string) => (LastReplyRef & { project: string | null }) | null;
+  lastReply: (user: S, chatId: string) => (NonNullable<LastReplyRef> & { reply?: string }) | null;
+  /** Read-only: whether this chat is private to the owner's computer. */
+  chatPrivate: (owner: string, chatId: string) => boolean;
   /** Read-only: how many of this owner's projects have exactly this name. */
   projectCount: (owner: string, name: string) => number;
   /** Read-only: whether a tool has passed containment verification. */
@@ -26,7 +28,8 @@ export function createOzoLanguage<S extends Operator>(deps: LanguageDeps<S>) {
   const ctxOf = (last: ReturnType<LanguageDeps<S>["lastReply"]>, forced?: { executor?: Executor; project?: string }): RouteContext =>
     ({ hasLastReply: last !== null, lastProject: last?.project ?? null, lastExecutor: last?.tool ?? null, lastWorkKind: (last?.workKind ?? null) as RouteContext["lastWorkKind"], ...(forced ? { forced } : {}) });
   const finish = (user: S, chatId: string, text: string, last: ReturnType<LanguageDeps<S>["lastReply"]>, forced?: { executor?: Executor; project?: string }): Draft => {
-    const d = buildDraft(text, ctxOf(last, forced), deps.cleared, last?.id ?? null);
+    if (deps.chatPrivate(user.id, chatId)) return { kind: "clarification", question: "This conversation is private to your computer, so nothing from it can be handed to a tool or saved into a project. Start a normal chat to do that.", prefill: null, localPrompt: false };
+    const d = buildDraft(text, ctxOf(last, forced), deps.cleared, last?.id ?? null, last ? { executor: last.tool, project: last.project, reply: last.reply ?? "" } : null);
     if (d.kind === "clarification" && d.clarify && d.clarify.options.length) return { ...d, clarify: { ...d.clarify, id: clarifications.record(user.id, chatId, text, d.clarify, last) } };
     // Say early when a project is not exactly one project here. The submission checks this again, and nothing is recorded now.
     if (d.kind === "work_draft" && d.project && deps.projectCount(user.id, d.project) !== 1) return { ...d, unavailable: d.unavailable ?? `${d.project} is not set up as exactly one project here, so this cannot be submitted.` } as WorkDraft;

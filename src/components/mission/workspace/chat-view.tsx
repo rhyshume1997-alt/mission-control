@@ -10,7 +10,7 @@ import { parseManual } from "@/lib/mission/workspace/manual";
 import { HopCard, type HopView } from "./hop-card";
 import { CreativeCard, type CreativeView } from "./creative-card";
 import { detectCreative } from "@/lib/mission/workspace/creative";
-import { NewWorkForm, OzoApprovalCard, OzoDraftCard, OzoModeChip, type Submitted } from "./ozo-route-card";
+import { NewWorkForm, OzoApprovalCard, OzoDraftCard, OzoModeChip, SavedNotes, type Submitted } from "./ozo-route-card";
 import { looksLikeRelay } from "@/lib/mission/workspace/ozo-route";
 import type { Draft } from "@/lib/mission/workspace/ozo-draft";
 import { cn } from "@/lib/utils";
@@ -468,26 +468,31 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
   const [ozoDone, setOzoDone] = useState<string | null>(null);
   const [ozoDraft, setOzoDraft] = useState<{ content: string; draft: Draft; plain: () => void } | null>(null);
   const [ozoApproval, setOzoApproval] = useState<Submitted | null>(null);
+  const draftSeq = useRef(0);
+  const [notesTick, setNotesTick] = useState(0);
   const askOzo = async (content: string, plain: () => void, pick?: { clarificationId: string; value: string }) => {
     setError(null);
     setOzoDraft(null);
     setOzoApproval(null);
+    const mine = ++draftSeq.current; // only the newest request may show a draft: an older answer that arrives late is dropped
     try {
       const draft = await ws<Draft>("POST", pick ? "relay/draft-choose" : "relay/draft", pick ? pick : { chatId, text: content });
+      if (mine !== draftSeq.current) return;
       setOzoDraft({ content, draft, plain });
-    } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not read that."); }
+    } catch (e) { if (mine === draftSeq.current) setError(e instanceof ApiError ? e.message : "Ozo could not read that."); }
   };
   /**
    * The owner's tap on the approval card, which exists only after they submitted the structured form. The card carries only the id of the approval the server
    * recorded; the server builds the work from its own record. There is no fallback to the manual hand-off.
    */
   const approveOzo = async (proposalId: string) => {
-    setOzoApproval(null);
     setOzoDone(null);
     setError(null);
     stick.current = true;
     try {
       const r = await ws<{ chatId: string; action: string; duplicate: boolean }>("POST", "relay/ozo-approve", { proposalId, chatId });
+      setOzoApproval(null);
+      if (r.action === "create_task") setNotesTick((n) => n + 1);
       setOzoDone(r.action === "create_task" ? "Note saved. Nothing was started." : r.duplicate ? "That was already started." : null);
       if (r.chatId && r.chatId !== chatId) void navigate({ to: "/c/$chatId", params: { chatId: r.chatId } });
       await Promise.all([load(), loadExecs()]);
@@ -610,8 +615,8 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
       {ozoDone && <p role="status" className="mt-4 text-sm text-muted">{ozoDone}</p>}
-      {ozoDraft && !ozoApproval && <OzoDraftCard key={JSON.stringify(ozoDraft.draft)} draft={ozoDraft.draft} chatId={chatId} onSubmitted={(p) => { setOzoApproval(p); setOzoDraft(null); }} onChoose={(choose) => { const o = ozoDraft; void askOzo(o.content, o.plain, choose); }} onPrompt={() => { const o = ozoDraft; setOzoDraft(null); void manualCreate(parseManual(o.content) ? o.content : `Make an image of ${o.content}`); }} onPlain={() => { const p = ozoDraft.plain; setOzoDraft(null); p(); }} onClose={() => setOzoDraft(null)} />}
-      {ozoApproval && <OzoApprovalCard proposal={ozoApproval} onApprove={(id) => void approveOzo(id)} onClose={() => setOzoApproval(null)} />}
+      {ozoDraft && !ozoApproval && <OzoDraftCard key={JSON.stringify(ozoDraft.draft)} draft={ozoDraft.draft} chatId={chatId} onSubmitted={(p) => { draftSeq.current++; setOzoApproval(p); setOzoDraft(null); }} onChoose={(choose) => { const o = ozoDraft; void askOzo(o.content, o.plain, choose); }} onPrompt={() => { const o = ozoDraft; setOzoDraft(null); void manualCreate(parseManual(o.content) ? o.content : `Make an image of ${o.content}`); }} onPlain={() => { const p = ozoDraft.plain; setOzoDraft(null); p(); }} onClose={() => setOzoDraft(null)} />}
+      {ozoApproval && <OzoApprovalCard proposal={ozoApproval} onApprove={(id) => approveOzo(id)} onClose={() => setOzoApproval(null)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
@@ -629,7 +634,8 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
             else plain();
           }} />
-        {execs && <NewWorkForm chatId={chatId} onSubmitted={(p) => { setError(null); setOzoDone(null); setOzoDraft(null); setOzoApproval(p); }} />}
+        {execs && <SavedNotes refresh={notesTick} />}
+        {execs && <NewWorkForm chatId={chatId} onSubmitted={(p) => { draftSeq.current++; setError(null); setOzoDone(null); setOzoDraft(null); setOzoApproval(p); }} />}
         <OzoModeChip />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>

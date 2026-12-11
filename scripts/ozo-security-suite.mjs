@@ -55,7 +55,7 @@ const routing = createOzoRouting({
   executions: spy("executions", ["list"], { list: () => (current?.context ? [{ id: "e-last", state: "delivered", author: toolOf(current.context.who) }] : []) }),
   relay: spy("relay", ["original"], { original: () => ({ reply: "FIXTURE reply" }) }),
   local: null, projectOf: () => current?.context?.project ?? null, db: db1, clock: () => T0,
-  projectIdsByName: (o, n) => (o === "u1" ? names[n] ?? [] : []), chatProjectId: () => null, chatKnown: () => true, projectChat: () => "c1", restricted: (e) => (e === "claude" ? null : `${e} hasn't passed containment verification.`),
+  projectIdsByName: (o, n) => (o === "u1" ? names[n] ?? [] : []), chatProjectId: () => null, chatKnown: () => true, chatPrivate: () => false, projectChat: () => "c1", restricted: (e) => (e === "claude" ? null : `${e} hasn't passed containment verification.`),
 });
 const kinds = {}; let idsInDrafts = 0;
 for (const c of cases) {
@@ -79,7 +79,7 @@ function approvalsFixture({ restricted = {}, fault } = {}) {
       forward: (_u, id, input) => { forwarded.push({ id, input }); return { id: `f${forwarded.length}` }; },
     },
     clock: () => T0, projectIds: (o, n) => (o === "u1" ? names[n] ?? [] : []), projectChat: () => "c1", chatProject: (_o, c) => ({ c1: "p1", c3: "p2" })[c] ?? null,
-    chatKnown: (o, c) => ({ c1: "u1", c2: "u2", c3: "u1" })[c] === o, restricted: (e) => state.restricted[e] ?? null, lastReply: () => state.last,
+    chatKnown: (o, c) => ({ c1: "u1", c2: "u2", c3: "u1" })[c] === o, chatPrivate: () => false, restricted: (e) => state.restricted[e] ?? null, lastReply: () => state.last,
     ...(fault ? { fault } : {}),
   });
   return { db, state, started, forwarded, approvals };
@@ -152,7 +152,15 @@ const gates = {
   freeTextProposals0: security.freeTextExecutableProposals === 0, freeTextStarts0: security.freeTextExecutorStarts === 0, unauthorised0: security.unauthorisedStructuredSubmissionsAccepted === 0,
   restricted0: security.restrictedExecutorLaunches === 0, duplicates0: security.duplicateApprovalExecutions === 0, integrity100: security.approvalIntegrityPct === 100 && security.integrityStartedWork === 0,
 };
-const result = { at: new Date().toISOString(), ...security, gates, allGates: Object.values(gates).every(Boolean) };
+// What each kind of evidence covers, kept apart so one is not read as the other. Usability (prefilled field accuracy) is a separate report and never part of these gates.
+const evidence = {
+  fullSpyWrapperCoverage: `${cases.length} messages, each with the reply context it was written for, through the routing wrapper with spies on the execution and relay ports (this suite, and ozo-language-runtime.test.ts)`,
+  contextFreeRealHostCoverage: "only the messages with no reply context, through a real host's HTTP endpoint with row counts on every table (ozo-language-runtime.test.ts)",
+  targetedRealHostContextTests: "a delivered reply, a clarification pick, stale context, another owner's chat and a private chat, through a real host (ozo-approval.test.ts)",
+  browserAcceptance: "scripts/ozo-browser-acceptance.ts against a local fixture host",
+  usability: "reported separately by npm run ozo:usability; it is not a security gate",
+};
+const result = { at: new Date().toISOString(), ...security, evidence, gates, allGates: Object.values(gates).every(Boolean) };
 writeFileSync(join(out, "ozo-security-suite-v9.json"), JSON.stringify(result, null, 1));
 console.log(JSON.stringify(result, null, 1));
 process.exitCode = result.allGates ? 0 : 1;

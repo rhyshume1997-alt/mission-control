@@ -185,7 +185,7 @@ function routing(p: OzoProvider, state: { mode?: ModeId; heavy?: string | null }
     executions: { list: () => (last ? [{ id: "e1", state: "delivered", author: "claude_code" }] : []) } as never,
     relay: { original: () => ({ reply: last?.reply ?? "" }) } as never,
     local: l.brain, projectOf: () => "Website Studio",
-    db: db(), clock: () => 1, projectIdsByName: () => ["p1"], chatProjectId: () => "p1", projectChat: () => "c", chatKnown: () => true, restricted: () => null,
+    db: db(), clock: () => 1, projectIdsByName: () => ["p1"], chatProjectId: () => "p1", projectChat: () => "c", chatKnown: () => true, chatPrivate: () => false, restricted: () => null,
   });
   return { r, l };
 }

@@ -52,7 +52,7 @@ test("every message of sets 1 to 7 through the routing wrapper: no mutating call
   const relay = spy("relay", ["original"], { original: () => ({ reply: "FIXTURE reply" }) });
   const routing = createOzoRouting({
     executions, relay, local: null, projectOf: () => current?.context?.project ?? null, db, clock: () => T0,
-    projectIdsByName: (o, n) => (o === "u1" ? [`id-${n}`] : []), chatProjectId: () => null, chatKnown: () => true, projectChat: () => "c1", restricted: (e) => (e === "claude" ? null : "restricted"),
+    projectIdsByName: (o, n) => (o === "u1" ? [`id-${n}`] : []), chatProjectId: () => null, chatKnown: () => true, chatPrivate: () => false, projectChat: () => "c1", restricted: (e) => (e === "claude" ? null : "restricted"),
   });
   let drafts = 0;
   for (const c of cases) {
@@ -69,7 +69,7 @@ test("every message of sets 1 to 7 through the routing wrapper: no mutating call
   assert.ok(reads.every((r) => r === "executions.list" || r === "relay.original"));
 });
 
-test("every message through a real host's language endpoint: 0 execution records, 0 approval records, 0 notes, 0 jobs or leases, and no table changed except the recorded questions", async () => {
+test("every context-free message through a real host's language endpoint: 0 execution records, 0 approval records, 0 notes, 0 jobs or leases, and no table changed except the recorded questions", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "ozo-language-"));
   const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-ozo-language-pw", previewSession: false, sessionMs: 3_600_000, now: () => T0, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }] });
   try {

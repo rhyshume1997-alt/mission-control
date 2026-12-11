@@ -4,7 +4,7 @@
  * was issued and expires. An approval carries only the proposal's id; nothing is read from the request. A proposal moves one way:
  * open, claimed (the one atomic claim), then completed, failed or uncertain (the work may or may not exist; it is never retried). `ws_ozo_tasks` holds the
  * personal notes an approved note proposal creates: a note never starts an executor. `ws_ozo_clarifications` records each question Ozo asked, with the
- * valid options, so a pick is checked against the record and not against wording. Additive: no existing row is changed.
+ * valid options, so a pick is checked against the record and not against wording. Additive: no existing row is changed (ws_executions gains one nullable column, null for every earlier row, and old code ignores it and the three new tables).
  * Kept free of imports so db.ts can load it.
  */
 export const ozoApprovalsMigration = {
@@ -59,6 +59,11 @@ create table ws_ozo_tasks (
   created_at integer not null
 ) strict;
 create index ws_ozo_tasks_chat on ws_ozo_tasks (owner, chat_id, created_at desc);
+
+-- The durable link from an approval to the work it started: the execution row carries the approval's id, written in the same statement that creates the row.
+-- Recovery after a crash reads this column, never the approval's own state, to learn whether the work exists. At most one execution can carry one approval.
+alter table ws_executions add column ozo_proposal text;
+create unique index ws_executions_ozo_proposal on ws_executions (ozo_proposal) where ozo_proposal is not null;
 
 create table ws_ozo_clarifications (
   id text primary key,

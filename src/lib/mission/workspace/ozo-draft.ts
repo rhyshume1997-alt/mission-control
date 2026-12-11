@@ -30,8 +30,10 @@ export type WorkDraft = {
   /** Permitted alternative operations the owner may pick; none is chosen for them. */
   alternatives: Alternative[];
   note: string;
+  /** For a carried-on reply: where it came from and what it says, so the owner reads it before submitting. The destination is `project`. */
+  source: { executor: Executor | null; project: string | null; preview: string; truncated: boolean } | null;
 };
-export type NoteDraft = { kind: "note_draft"; project: string; description: string; access: "read_only"; note: string };
+export type NoteDraft = { kind: "note_draft"; project: string; description: string; access: "read_only"; note: string; /** Why this cannot be submitted (a private conversation). */ unavailable: string | null };
 export type Prefill = { project: string | null; workKind: WorkKindForm | null; executor: Executor | null; description: string };
 export type ClarificationDraft = { kind: "clarification"; question: string; clarify?: Clarification; prefill: Prefill | null; /** Creative work: the owner can have a prompt prepared locally, which starts nothing. */ localPrompt: boolean };
 export type Draft = WorkDraft | NoteDraft | ClarificationDraft;
@@ -51,7 +53,9 @@ const prefillOf = (text: string): Prefill => {
   return { project: named.length === 1 ? named[0]! : null, workKind: workKind ?? (executor ? (capability[executor] as WorkKindForm) : null), executor, description: text.trim() };
 };
 
-export function buildDraft(text: string, ctx: RouteContext, cleared: Clearance, replyId: string | null): Draft {
+export type ReplySource = { executor: Executor | null; project: string | null; reply: string };
+const PREVIEW = 1500;
+export function buildDraft(text: string, ctx: RouteContext, cleared: Clearance, replyId: string | null, source: ReplySource | null = null): Draft {
   const r = resolveRoute(text, ctx);
   if (r.kind === "paused") return { kind: "clarification", question: r.message, prefill: null, localPrompt: false };
   if (r.kind === "ask") {
@@ -60,7 +64,7 @@ export function buildDraft(text: string, ctx: RouteContext, cleared: Clearance, 
   }
   const f = r.facts, a = r.action;
   if (!f) return { kind: "clarification", question: "I could not read that as one request. Say which project, which tool and what you want done.", prefill: null, localPrompt: false };
-  if (f.operation === "note" && a.type === "note" && f.destination) return { kind: "note_draft", project: f.destination, description: a.text, access: "read_only", note: "A note starts nothing and schedules no reminder. Any time you mention stays in the note." };
+  if (f.operation === "note" && a.type === "note" && f.destination) return { kind: "note_draft", project: f.destination, description: a.text, access: "read_only", unavailable: null, note: "A note starts nothing and schedules no reminder. Any time you mention stays in the note." };
   if (f.operation === "prompt") return { kind: "clarification", question: "That is creative work. I can prepare a prompt for you to copy across yourself. Nothing is sent, started or published.", prefill: null, localPrompt: true };
   const workKind = f.workKind && f.workKind !== "creative_asset" ? f.workKind : null, executor = f.executor;
   const description = a.type === "send" ? a.text : a.type === "forward_last" ? a.note : "";
@@ -73,6 +77,7 @@ export function buildDraft(text: string, ctx: RouteContext, cleared: Clearance, 
   return {
     kind: "work_draft", project: f.destination, workKind, executor, description, access: "read_only", forwardedExecutionId: a.type === "forward_last" ? replyId : null, missing, unavailable,
     alternatives: unavailable ? alternativesFor(workKind, cleared) : [],
+    source: a.type === "forward_last" && source ? { executor: source.executor, project: source.project, preview: source.reply.slice(0, PREVIEW), truncated: source.reply.length > PREVIEW } : null,
     note: a.type === "forward_last" ? "This carries the last reply on, with your note." : "Nothing is submitted or approved until you submit this form and then approve the card it gives you.",
   };
 }

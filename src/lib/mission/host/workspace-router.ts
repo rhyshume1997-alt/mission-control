@@ -163,6 +163,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
     projectIdsByName: (owner, name) => store.projects(owner).filter((p) => p.name === name).map((p) => p.id),
     chatProjectId: (owner, chatId) => { try { return store.chat(owner, chatId).projectId ?? null; } catch { return null; } },
     chatKnown: (owner, chatId) => { try { store.chat(owner, chatId); return true; } catch { return false; } },
+    chatPrivate: (owner, chatId) => { try { return store.chat(owner, chatId).localOnly; } catch { return false; } },
     restricted: (executor) => (isRestricted(executor === "claude" ? "claude_code" : executor, options.companionClearance) ? `${executor === "claude" ? "Claude Code" : executor[0]!.toUpperCase() + executor.slice(1)} hasn't passed containment verification.` : null),
     projectChat: (owner, projectId) => projectsMod.ozoChat(owner, projectId).id,
     blocked: (owner, chatId, text) => (creative?.detect(owner, chatId, text) ? "That is creative work in your video project, which has its own approval. Send it from the project's own conversation." : null),
@@ -603,6 +604,7 @@ ${esc(body)}
             const input = z.strictObject({ clarificationId: z.string().min(16).max(120), value: z.string().min(1).max(80) }).parse(await body());
             return ctx.json(ozoRouting.chooseDraft(user, input.clarificationId, input.value));
           }
+          if (ozoRouting && rid === "ozo-notes" && method === "GET") return ctx.json({ notes: ozoRouting.notes(user) });
           if (ozoRouting && rid === "clearance" && method === "GET") return ctx.json(ozoRouting.clearance(user));
           // The explicit structured submission (the work form or the note form): the only thing that records an approval. Judged again from its fields alone; starts nothing.
           if (ozoRouting && rid === "submit-work" && method === "POST") {

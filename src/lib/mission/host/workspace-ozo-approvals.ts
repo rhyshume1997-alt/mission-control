@@ -6,6 +6,7 @@ import type { Relay } from "./workspace-relay.ts";
 import { handOffText } from "../workspace/ozo-route.ts";
 import { capability, judgeNewWork, label, POLICY_VERSION, screenDescription, type Executor, type WorkKind } from "../workspace/ozo-policy.ts";
 import { parseNamedTool, type RelayTool } from "../workspace/relay.ts";
+import { ozoRetentionDays, purgeOzoRecords } from "./ozo-retention.ts";
 
 type Row = Record<string, unknown>;
 export type ProposalState = "open" | "claimed" | "completed" | "failed" | "uncertain";
@@ -23,7 +24,11 @@ export type ProposalRecord = {
 export type Submission =
   | { operation: "work"; chatId: string; project: string; workKind: Exclude<WorkKind, "creative_asset">; executor: Executor; description: string; access: "read_only"; forwardedExecutionId?: string | null }
   | { operation: "note"; chatId: string; project: string; description: string; access: "read_only" };
-export type Submitted = { ok: true; proposal: { id: string; expiresAt: number; project: string; projectId: string; operation: "delegate" | "note"; executor: Executor | null; workKind: WorkKind | null; action: "send" | "forward_last" | "create_task"; text: string; access: "read_only"; summary: string } } | { ok: false; message: string; unavailable?: boolean };
+/** What the owner sees of a forwarded reply before approving: where it came from, where it goes, and the reply itself (cut to a preview). */
+export type ForwardPreview = { sourceExecutor: Executor | null; sourceProject: string | null; destinationProject: string; preview: string; truncated: boolean };
+export const previewLimit = 1500;
+export const previewOf = (reply: string): { preview: string; truncated: boolean } => ({ preview: reply.length > previewLimit ? reply.slice(0, previewLimit) : reply, truncated: reply.length > previewLimit });
+export type Submitted = { ok: true; proposal: { forward?: ForwardPreview; id: string; expiresAt: number; project: string; projectId: string; operation: "delegate" | "note"; executor: Executor | null; workKind: WorkKind | null; action: "send" | "forward_last" | "create_task"; text: string; access: "read_only"; summary: string } } | { ok: false; message: string; unavailable?: boolean };
 /** The exact words an executor is given for one kind of work. Read-only code work is "prepare suggested changes": nothing is implemented or edited. */
 export const workText = (executor: Executor, workKind: WorkKind, description: string): string =>
   handOffText(tool(executor), workKind === "code_change" ? `Prepare suggested changes only, without editing anything: ${description.trim()}` : description.trim());
@@ -56,6 +61,10 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
   projectChat: (owner: string, projectId: string) => string;
   /** Whether this chat exists and belongs to this owner. */
   chatKnown: (owner: string, chatId: string) => boolean;
+  /** Whether this chat is private to the owner's computer (local only). Nothing from it is ever handed to a tool or saved into a project. */
+  chatPrivate: (owner: string, chatId: string) => boolean;
+  /** The project an Ozo-approved execution was made for, as the approval recorded it. Moving a chat later never changes it. */
+  retentionDays?: number;
   /** The project a chat belongs to (an id), or null. */
   chatProject: (owner: string, chatId: string) => string | null;
   lastReply: (user: SessionUser, chatId: string) => Last | null;
@@ -78,8 +87,35 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
     const r = db.prepare("select * from ws_ozo_proposals where id = ? and owner = ?").get(id, owner) as Row | undefined;
     return r ? from(r) : null;
   };
-  // A process that stopped between the claim and the saved result left proposals claimed. Whether their work exists is not known, so they are uncertain and never repeated.
-  db.prepare("update ws_ozo_proposals set state = 'uncertain', finished_at = ? where state = 'claimed'").run(deps.clock());
+  /** The execution that carries this approval's id, if one was ever written. This is the durable link: it is written in the same statement as the execution row. */
+  const linkedExecution = (id: string): { id: string; chatId: string } | null => {
+    const r = db.prepare("select id, chat_id from ws_executions where ozo_proposal = ?").get(id) as Row | undefined;
+    return r ? { id: String(r.id), chatId: String(r.chat_id) } : null;
+  };
+  /**
+   * An approval that was claimed (or left uncertain) may already have its work. The persisted execution row is the evidence: if it carries this approval's id the approval is
+   * completed with that execution, and nothing is started. Otherwise nothing proves the work exists, and the approval stays uncertain. It is never retried either way.
+   */
+  const reconcile = (rec: ProposalRecord): ApprovalResult | null => {
+    if (rec.state !== "claimed" && rec.state !== "uncertain") return null;
+    if (rec.action === "create_task") return null;
+    const e = linkedExecution(rec.id);
+    if (!e) return null;
+    const result: ApprovalResult = { action: rec.action, executionId: e.id, taskId: null, chatId: e.chatId };
+    db.prepare("update ws_ozo_proposals set state = 'completed', result = ?, execution_id = ?, finished_at = coalesce(finished_at, ?) where id = ? and state in ('claimed', 'uncertain')").run(JSON.stringify(result), e.id, deps.clock(), rec.id);
+    return result;
+  };
+  // A process that stopped between the claim and the saved result left approvals claimed. The persisted execution rows say which of them started work: those are completed
+  // with their execution, and the rest are uncertain. Nothing is ever started again.
+  for (const r of db.prepare("select * from ws_ozo_proposals where state = 'claimed'").all() as Row[]) {
+    const rec = from(r);
+    if (!reconcile(rec)) db.prepare("update ws_ozo_proposals set state = 'uncertain', finished_at = ? where id = ? and state = 'claimed'").run(deps.clock(), rec.id);
+  }
+  for (const r of db.prepare("select * from ws_ozo_proposals where state = 'uncertain' and execution_id is null and action != 'create_task'").all() as Row[]) reconcile(from(r));
+  let lastPurge = deps.clock();
+  purgeOzoRecords(db, deps.clock(), deps.retentionDays ?? ozoRetentionDays);
+  /** Retention also runs once a day while the host stays up (on the next submission), not only at start-up. */
+  const purgeDaily = () => { const t = deps.clock(); if (t - lastPurge >= 24 * 3600 * 1000) { lastPurge = t; purgeOzoRecords(db, t, deps.retentionDays ?? ozoRetentionDays); } };
 
   const insert = (user: SessionUser, chatId: string, p: Omit<ProposalRecord, "id" | "operatorId" | "chatId" | "state" | "result" | "executionId" | "issuedAt" | "expiresAt" | "policyVersion" | "repo" | "profile" | "creativeOnly">): { id: string; expiresAt: number } => {
     const issuedAt = deps.clock(), id = `${randomUUID()}${randomBytes(8).toString("hex")}`;
@@ -95,6 +131,7 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
   const verify = (user: SessionUser, rec: ProposalRecord, last: Last | null): string | null => {
     if (recordedIntegrity(rec.id) !== integrityOf(rec)) return "That proposal was altered after I made it, so nothing was started. Ask again.";
     if (rec.policyVersion !== POLICY_VERSION) return "My rules have changed since that proposal. Ask again.";
+    if (deps.chatPrivate(user.id, rec.chatId)) return "That conversation is private to your computer, so nothing from it can be handed to a tool. Start a normal chat.";
     if (rec.repo !== null) return "That proposal carries a repository, which Ozo never sends work to. Ask again.";
     if (rec.profile !== "read_only") return "That proposal does not have read-only access, so nothing was started. Ask again.";
     if (rec.creativeOnly) return "That proposal is marked creative-only, which is not something I start. Ask again.";
@@ -138,6 +175,7 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
      * immutable (an integrity value covers every field), expires, and can be approved once. A submission starts nothing.
      */
     submit(user: SessionUser, s: Submission): Submitted {
+      purgeDaily();
       guard(user);
       const no = (message: string, unavailable = false): Submitted => ({ ok: false, message, ...(unavailable ? { unavailable } : {}) });
       if ((s as { access?: string }).access !== "read_only") return no("Access can only be read only.");
@@ -145,6 +183,7 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
       if (ids.length !== 1) return no(ids.length === 0 ? `${s.project} is not set up as a project here yet, so I cannot send work to it.` : `There is more than one project called ${s.project}, so I cannot tell which you mean.`);
       const projectId = ids[0]!;
       if (!deps.chatKnown(user.id, s.chatId)) return no("That chat is not available.");
+      if (deps.chatPrivate(user.id, s.chatId)) return no("That conversation is private to your computer, so nothing from it can be handed to a tool or saved into a project. Start a normal chat.");
       const last = deps.lastReply(user, s.chatId);
       const context = { replyId: last?.id ?? null, project: last?.project ?? null, tool: last?.tool ?? null, workKind: last?.workKind ?? null };
       const common = { projectId, project: s.project, source: "form" as const, forced: null, context };
@@ -168,7 +207,7 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
         if (capability[s.executor] !== s.workKind) return no(`${label(s.executor)} does not do that kind of work here. Pick a tool that does.`);
         if (description) { const n = screenDescription(description); if (n.kind === "ask") return no(n.question); }
         const rec = insert(user, s.chatId, { ...common, original: description, forwardedExecutionId: last.id, forwardedContent: last.reply, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "forward_last", text: description });
-        return { ok: true, proposal: { id: rec.id, expiresAt: rec.expiresAt, project: s.project, projectId, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "forward_last", text: description, access: "read_only", summary: `Send the last reply to ${label(s.executor)} (${s.workKind === "code_change" ? "prepare suggested changes" : s.workKind.replace("_", " ")}, read only)${description ? `, with your note: "${description}"` : ""}.` } };
+        return { ok: true, proposal: { forward: { sourceExecutor: last.tool, sourceProject: last.project, destinationProject: s.project, ...previewOf(last.reply) }, id: rec.id, expiresAt: rec.expiresAt, project: s.project, projectId, operation: "delegate", executor: s.executor, workKind: s.workKind, action: "forward_last", text: description, access: "read_only", summary: `Send the last reply to ${label(s.executor)} (${s.workKind === "code_change" ? "prepare suggested changes" : s.workKind.replace("_", " ")}, read only)${description ? `, with your note: "${description}"` : ""}.` } };
       }
       if (j.kind === "ask") return no(j.question);
       const text = workText(s.executor, s.workKind, description), named = parseNamedTool(text);
@@ -187,6 +226,7 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
       if (!rec) return { ok: false, message: "I have no record of that proposal, so nothing was started. Ask again." };
       if (shownInChat !== undefined && shownInChat !== rec.chatId) return { ok: false, message: "That proposal belongs to a different chat, so nothing was started." };
       if (rec.state === "completed") return rec.result ? { ok: true, duplicate: true, result: rec.result } : { ok: false, state: "uncertain", message: "That proposal is marked done but I have no result for it, so I will not repeat it. Check the conversation." };
+      if (rec.state === "claimed" || rec.state === "uncertain") { const found = reconcile(rec); if (found) return { ok: true, duplicate: true, result: found }; }
       if (rec.state === "claimed") { db.prepare("update ws_ozo_proposals set state = 'uncertain', finished_at = ? where id = ? and state = 'claimed'").run(deps.clock(), rec.id); return { ok: false, state: "uncertain", message: "An earlier approval of that proposal did not finish. It may already have started, so I will not repeat it. Check the conversation." }; }
       if (rec.state === "uncertain") return { ok: false, state: "uncertain", message: "An earlier approval of that proposal did not finish. It may already have started, so I will not repeat it. Check the conversation." };
       if (rec.state === "failed") return { ok: false, state: "failed", message: "That proposal was already tried and could not be done. Ask again." };
@@ -216,11 +256,11 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
       let executionId: string;
       try {
         if (rec.action === "forward_last") {
-          const e = deps.relay.forward(user, rec.forwardedExecutionId!, { to: tool(rec.executor!), note: rec.text, profile: "read_only" });
+          const e = deps.relay.forward(user, rec.forwardedExecutionId!, { to: tool(rec.executor!), note: rec.text, profile: "read_only" }, { ozoProposal: rec.id });
           executionId = e.id;
           result = { action: "forward_last", executionId, taskId: null, chatId: rec.chatId };
         } else {
-          const r = deps.relay.send(user, target, { text: rec.text, repo: null, profile: "read_only" });
+          const r = deps.relay.send(user, target, { text: rec.text, repo: null, profile: "read_only" }, { ozoProposal: rec.id });
           if (r.kind !== "started") { db.prepare("update ws_ozo_proposals set state = 'failed', finished_at = ? where id = ?").run(deps.clock(), rec.id); return { ok: false, state: "failed", message: "That was not started as one named tool, so nothing ran." }; }
           executionId = r.execution.id;
           result = { action: "send", executionId, taskId: null, chatId: target };
@@ -240,6 +280,24 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
       guard(user);
       return (db.prepare("select id, chat_id, project_id, executor, work_kind, text, state, created_at from ws_ozo_tasks where owner = ? and chat_id = ? order by created_at desc, rowid desc limit 100").all(user.id, chatId) as Row[])
         .map((r) => ({ id: String(r.id), chatId: String(r.chat_id), projectId: (r.project_id as string) ?? null, executor: (r.executor as string) ?? null, workKind: (r.work_kind as string) ?? null, text: String(r.text), state: String(r.state), createdAt: Number(r.created_at) }));
+    },
+    /** The project an Ozo-approved execution was made for, as recorded when it was approved. A chat moved to another project later does not change it. */
+    verifiedProject(owner: string, executionId: string): string | null {
+      const r = db.prepare("select project_name from ws_ozo_proposals where owner = ? and execution_id = ? and state = 'completed' and operation = 'delegate'").get(owner, executionId) as Row | undefined;
+      return r ? String(r.project_name) : null;
+    },
+    /** The preview of a forwarded reply on a recorded approval, for the card (the owner's own record, never another owner's). */
+    forwardPreview(user: SessionUser, id: string): ForwardPreview | null {
+      guard(user);
+      const rec = find(user.id, id);
+      if (!rec || rec.action !== "forward_last") return null;
+      return { sourceExecutor: rec.context.tool, sourceProject: rec.context.project, destinationProject: rec.project, ...previewOf(rec.forwardedContent ?? "") };
+    },
+    /** The notes saved so far, newest first, with the project each is for. */
+    notes(user: SessionUser) {
+      guard(user);
+      return (db.prepare("select t.id, t.text, t.created_at, t.state, p.name project from ws_ozo_tasks t left join ws_projects p on p.id = t.project_id where t.owner = ? order by t.created_at desc, t.rowid desc limit 100").all(user.id) as Row[])
+        .map((r) => ({ id: String(r.id), text: String(r.text), project: (r.project as string) ?? null, state: String(r.state), createdAt: Number(r.created_at) }));
     },
     /** The verified kind of work of an Ozo-approved execution, or null when this execution did not come from an approved delegation. */
     verifiedKind(owner: string, executionId: string): WorkKind | null {

@@ -23,7 +23,7 @@ import { createOzoLanguage } from "./workspace-ozo-language.ts";
  */
 export function createOzoRouting(deps: {
   executions: Executions; relay: Relay; local: OzoLocal | null; projectOf: (owner: string, chatId: string) => string | null;
-  db: DatabaseSync; clock: () => number; projectIdsByName: (owner: string, name: string) => string[]; chatProjectId: (owner: string, chatId: string) => string | null; chatKnown: (owner: string, chatId: string) => boolean; projectChat: (owner: string, projectId: string) => string;
+  db: DatabaseSync; clock: () => number; projectIdsByName: (owner: string, name: string) => string[]; chatProjectId: (owner: string, chatId: string) => string | null; chatKnown: (owner: string, chatId: string) => boolean; chatPrivate: (owner: string, chatId: string) => boolean; projectChat: (owner: string, projectId: string) => string;
   blocked?: (owner: string, chatId: string, text: string) => string | null;
   /** Whether a tool may be given work (the containment clearance table). */
   restricted: (executor: Executor) => string | null;
@@ -33,15 +33,16 @@ export function createOzoRouting(deps: {
   const lastReply = (user: SessionUser, chatId: string) => {
     const e = deps.executions.list(user.id, chatId).find((x) => x.state === "delivered" && isRelayTool(x.author));
     if (!e) return null;
-    try { return { id: e.id, tool: (e.author === "claude_code" ? "claude" : e.author) as Executor, workKind: approvalsRef?.verifiedKind(user.id, e.id) ?? null, who: relayLabel[e.author as keyof typeof relayLabel], project: deps.projectOf(user.id, chatId), reply: deps.relay.original(user, e.id).reply }; } catch { return null; }
+    try { return { id: e.id, tool: (e.author === "claude_code" ? "claude" : e.author) as Executor, workKind: approvalsRef?.verifiedKind(user.id, e.id) ?? null, who: relayLabel[e.author as keyof typeof relayLabel], project: approvalsRef?.verifiedProject(user.id, e.id) ?? deps.projectOf(user.id, chatId), reply: deps.relay.original(user, e.id).reply }; } catch { return null; }
   };
   let approvalsRef: ReturnType<typeof createOzoApprovals> | null = null;
-  const approvals = createOzoApprovals(deps.db, { executions: deps.executions, relay: deps.relay, clock: deps.clock, projectIds: deps.projectIdsByName, chatProject: deps.chatProjectId, chatKnown: deps.chatKnown, projectChat: deps.projectChat, restricted: deps.restricted, lastReply: (u, c) => { const l = lastReply(u, c); return l ? { id: l.id, tool: l.tool, project: l.project, reply: l.reply, workKind: l.workKind } : null; }, ...(deps.blocked ? { blocked: deps.blocked } : {}) });
+  const approvals = createOzoApprovals(deps.db, { executions: deps.executions, relay: deps.relay, clock: deps.clock, projectIds: deps.projectIdsByName, chatProject: deps.chatProjectId, chatKnown: deps.chatKnown, chatPrivate: deps.chatPrivate, projectChat: deps.projectChat, restricted: deps.restricted, lastReply: (u, c) => { const l = lastReply(u, c); return l ? { id: l.id, tool: l.tool, project: l.project, reply: l.reply, workKind: l.workKind } : null; }, ...(deps.blocked ? { blocked: deps.blocked } : {}) });
   approvalsRef = approvals;
   // The language half is given read-only functions and plain data, never the executions, the relay or the approvals.
   const language = createOzoLanguage<SessionUser>({
     db: deps.db, clock: deps.clock,
-    lastReply: (u, c) => { const l = lastReply(u, c); return l ? { id: l.id, tool: l.tool, project: l.project, workKind: l.workKind } : null; },
+    lastReply: (u, c) => { const l = lastReply(u, c); return l ? { id: l.id, tool: l.tool, project: l.project, workKind: l.workKind, reply: l.reply } : null; },
+    chatPrivate: (owner, chatId) => deps.chatPrivate(owner, chatId),
     projectCount: (owner, name) => deps.projectIdsByName(owner, name).length,
     cleared: (e) => deps.restricted(e) === null,
   });
@@ -90,6 +91,8 @@ export function createOzoRouting(deps: {
     approve: approvals.approve,
     tasks: approvals.tasks,
     proposal: approvals.get,
+    notes: approvals.notes,
+    forwardPreview: approvals.forwardPreview,
     cancel(user: SessionUser) { guard(user); deps.local?.cancel(); },
   };
 }

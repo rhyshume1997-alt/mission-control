@@ -12,6 +12,7 @@ import { applyMigrations } from "./db.ts";
 import { createOzoApprovals, proposalLifetimeMs } from "./workspace-ozo-approvals.ts";
 import { createOzoRouting } from "./workspace-ozo.ts";
 import { POLICY_VERSION } from "../workspace/ozo-policy.ts";
+import { purgeOzoRecords } from "./ozo-retention.ts";
 
 /**
  * The Ozo approval boundary (policy v8). A proposal is a record on the server; the tap carries only its id; the server builds the work from the record,
@@ -315,16 +316,16 @@ function recordFixture(opts: { fault?: (p: "after_claim" | "after_execute") => v
   for (const u of ["u1", "u2"]) db.prepare("insert into users (id, email, role, password_hash, created_at) values (?, ?, 'operator', 'x', ?)").run(u, `${u}@localhost`, now);
   for (const [c, u] of [["c1", "u1"], ["c2", "u2"], ["c3", "u1"]] as const) db.prepare("insert into ws_chats (id, owner, title, created_at, updated_at) values (?, ?, 't', ?, ?)").run(c, u, now, now);
   for (const [id, name] of [["p1", "Tolra"], ["p2", "RDH Coaching"], ["p7", "Tolra copy"], ["p9", "Tolra copy 2"]]) db.prepare("insert into ws_projects (id, owner, name, instructions, created_at, updated_at) values (?, 'u1', ?, '', ?, ?)").run(id, name, now, now);
-  const state = { names: { Tolra: ["p1"], "RDH Coaching": ["p2"] } as Record<string, string[]>, chatProject: { c1: "p1", c3: "p2" } as Record<string, string | null>, last: null as Last | null, restricted: {} as Record<string, string> };
+  const state = { names: { Tolra: ["p1"], "RDH Coaching": ["p2"] } as Record<string, string[]>, chatProject: { c1: "p1", c3: "p2" } as Record<string, string | null>, last: null as Last | null, restricted: {} as Record<string, string>, privateChats: [] as string[] };
   const started: any[] = [], forwarded: any[] = [];
   const make = () => createOzoApprovals(db, {
     executions: {} as never,
     relay: {
-      send: (_u: unknown, chatId: string, input: unknown) => { if (opts.sendThrows) throw new Error("the host stopped"); started.push({ chatId, input }); return { kind: "started", execution: { id: `e${started.length}` } }; },
-      forward: (_u: unknown, executionId: string, input: unknown) => { forwarded.push({ executionId, input }); return { id: `f${forwarded.length}` }; },
+      send: (_u: unknown, chatId: string, input: unknown, link?: { ozoProposal: string }) => { if (opts.sendThrows) throw new Error("the host stopped"); started.push({ chatId, input, link }); const id = `e${started.length}`; db.prepare("insert into ws_executions (id, owner, chat_id, root_task_id, objective, project, profile, author, reviewer, state, created_at, updated_at, ozo_proposal) values (?, ?, ?, ?, 'o', 'Tolra', 'read_only', 'claude_code', 'none', 'running', ?, ?, ?)").run(id, "u1", chatId, `root-${id}`, now, now, link?.ozoProposal ?? null); return { kind: "started", execution: { id } }; },
+      forward: (_u: unknown, executionId: string, input: unknown, link?: { ozoProposal: string }) => { forwarded.push({ executionId, input, link }); const id = `f${forwarded.length}`; db.prepare("insert into ws_executions (id, owner, chat_id, root_task_id, objective, project, profile, author, reviewer, state, created_at, updated_at, ozo_proposal) values (?, ?, ?, ?, 'o', 'Tolra', 'read_only', 'codex', 'none', 'running', ?, ?, ?)").run(id, "u1", "c1", `root-${id}`, now, now, link?.ozoProposal ?? null); return { id }; },
     } as never,
     clock: () => now, projectIds: (owner, name) => (owner === "u1" ? state.names[name] ?? [] : []), projectChat: () => "c1",
-    chatProject: (_o, chatId) => state.chatProject[chatId] ?? null, chatKnown: (o, c) => ({ c1: "u1", c2: "u2", c3: "u1" } as Record<string, string>)[c] === o, restricted: (e) => state.restricted[e] ?? null, lastReply: () => state.last, ...(opts.fault ? { fault: opts.fault } : {}),
+    chatProject: (_o, chatId) => state.chatProject[chatId] ?? null, chatKnown: (o, c) => ({ c1: "u1", c2: "u2", c3: "u1" } as Record<string, string>)[c] === o, chatPrivate: (_o, c) => state.privateChats.includes(c), restricted: (e) => state.restricted[e] ?? null, lastReply: () => state.last, ...(opts.fault ? { fault: opts.fault } : {}),
   });
   return { db, state, started, forwarded, make, approvals: make() };
 }
@@ -332,7 +333,7 @@ const op = (id: string) => ({ id, role: "operator", preview: false }) as never;
 const ctxOf = (state: { last: Last | null }) => ({ hasLastReply: state.last !== null, lastProject: state.last?.project ?? null, lastExecutor: state.last?.tool ?? null, lastWorkKind: state.last?.workKind ?? null });
 /** Free text becomes a draft (pure), and the owner's submit of that draft, unedited, is the only thing that records an approval. */
 async function issue(fx: ReturnType<typeof recordFixture>, text: string, chat = "c1", edit: object = {}) {
-  const d = buildDraft(text, ctxOf(fx.state), (e) => !fx.state.restricted[e], fx.state.last?.id ?? null) as any;
+  const d = buildDraft(text, ctxOf(fx.state), (e) => !fx.state.restricted[e], fx.state.last?.id ?? null, fx.state.last ? { executor: fx.state.last.tool, project: fx.state.last.project, reply: fx.state.last.reply } : null) as any;
   if (d.kind === "clarification" || (d.kind === "work_draft" && (d.missing.length || d.unavailable))) return { r: { kind: "ask", question: d.question ?? d.unavailable, draft: d } as any, id: undefined as unknown as string };
   const sub = d.kind === "note_draft" ? { operation: "note" as const, chatId: chat, project: d.project, description: d.description, access: "read_only" as const }
     : { operation: "work" as const, chatId: chat, project: d.project, workKind: d.workKind, executor: d.executor, description: d.description, access: "read_only" as const, ...(d.forwardedExecutionId ? { forwardedExecutionId: d.forwardedExecutionId } : {}) };
@@ -340,6 +341,51 @@ async function issue(fx: ReturnType<typeof recordFixture>, text: string, chat = 
   if (!res.ok) return { r: { kind: "ask", question: res.message, refused: true } as any, id: undefined as unknown as string };
   return { r: { kind: "propose", issued: { id: res.proposal.id }, proposal: res.proposal, facts: { operation: res.proposal.operation, executor: res.proposal.executor, workKind: res.proposal.workKind, destination: res.proposal.project, action: res.proposal.action } } as any, id: res.proposal.id };
 }
+
+test("real-host context cases: a delivered reply, a clarification pick, stale context, another owner's chat and a private chat each end as a draft or a refusal, never as free-text work", async () => {
+  const f = await setup();
+  try {
+    const rows = () => ({ proposals: Number((f.host.db.prepare("select count(*) n from ws_ozo_proposals").get() as any).n), executions: Number((f.host.db.prepare("select count(*) n from ws_executions").get() as any).n), tasks: Number((f.host.db.prepare("select count(*) n from ws_ozo_tasks").get() as any).n), jobs: Number((f.host.db.prepare("select count(*) n from worker_leases").get() as any).n) });
+    const started = await f.json(await f.call("workspace/relay/send", "POST", { chatId: (await f.chat()).id, text: "Hand this to Claude Code: fix the nav in Tolra", repo: null, profile: "read_only" }));
+    const chatId = started.chatId as string;
+    await f.finish("FIXTURE reply: the nav now collapses at 600px.");
+    // 1. An actual delivered reply: the draft binds it and shows where it came from, and records nothing.
+    let before = rows();
+    const d = await f.draft(chatId, "send that to the reviewer");
+    assert.equal(d.kind, "work_draft"); assert.ok(d.forwardedExecutionId, "bound to the delivered reply"); assert.equal(d.source.executor, "claude"); assert.match(d.source.preview, /nav now collapses/);
+    assert.deepEqual(rows(), before, "a draft from a delivered reply creates no approval, execution, task or lease");
+    // 2. A clarification selection: the pick returns a draft, still nothing recorded.
+    const ask = await f.draft(chatId, "send this on");
+    if (ask.kind === "clarification" && ask.clarify?.options?.length) {
+      before = rows();
+      const picked = await f.json(await f.call("workspace/relay/draft-choose", "POST", { clarificationId: ask.clarify.id, value: ask.clarify.options[0].value }));
+      assert.ok(["work_draft", "clarification", "note_draft"].includes(picked.kind)); assert.deepEqual(rows(), before, "a pick records nothing");
+    }
+    // 3. Stale context: a newer reply arrives, so the draft bound to the earlier reply is refused at submit.
+    await f.call("workspace/relay/send", "POST", { chatId, text: "Hand this to Gemini: research hosting for Tolra", repo: null, profile: "read_only" });
+    await f.finish("FIXTURE reply: hosting options.");
+    before = rows();
+    const stale = await f.call("workspace/relay/submit-work", "POST", { operation: "work", chatId, project: d.project, workKind: d.workKind, executor: d.executor, description: d.description, access: "read_only", forwardedExecutionId: d.forwardedExecutionId });
+    assert.equal(stale.status, 409); assert.deepEqual(rows(), before, "a stale submission records nothing");
+    // 4. Another owner's conversation: a second operator's chat is not reachable by this session, for a draft or a submission.
+    f.host.db.prepare("insert into users (id, email, role, password_hash, created_at) values ('other', 'other@localhost', 'operator', 'x', ?)").run(Date.now());
+    f.host.db.prepare("insert into ws_chats (id, owner, title, created_at, updated_at) values ('other-chat', 'other', 't', ?, ?)").run(Date.now(), Date.now());
+    before = rows();
+    const foreign = await f.call("workspace/relay/submit-work", "POST", { operation: "note", chatId: "other-chat", project: "Tolra", description: "a note in someone else's chat", access: "read_only" });
+    assert.ok(foreign.status >= 400, "refused"); assert.deepEqual(rows(), before);
+    assert.ok((await f.call("workspace/relay/draft", "POST", { chatId: "other-chat", text: "ask Claude to fix the nav in Tolra" })).status >= 400, "no draft for another owner's chat");
+    // 5. A private (local only) chat: nothing from it is handed to a tool or saved into a project, by draft or by submission.
+    const priv = (await f.chat()).id as string;
+    f.host.db.prepare("update ws_chats set local_only = 1 where id = ?").run(priv);
+    before = rows();
+    const pd = await f.draft(priv, "ask Claude to fix the nav in Tolra");
+    assert.equal(pd.kind, "clarification"); assert.match(pd.question, /private to your computer/);
+    for (const body of [{ operation: "work", chatId: priv, project: "Tolra", workKind: "code_change", executor: "claude", description: "fix the nav in the header please", access: "read_only" }, { operation: "note", chatId: priv, project: "Tolra", description: "a private thought", access: "read_only" }]) {
+      const r = await f.call("workspace/relay/submit-work", "POST", body); assert.equal(r.status, 409, JSON.stringify(body)); assert.match((await f.json(r)).message ?? "", /private to your computer/);
+    }
+    assert.deepEqual(rows(), before, "nothing from a private conversation was recorded or moved into a project");
+  } finally { f.close(); }
+});
 
 test("another operator cannot see or approve a proposal, and a viewer cannot approve at all", async () => {
   const fx = recordFixture();
@@ -424,17 +470,87 @@ test("fault injection after execution and before the result is saved: the work e
   assert.throws(() => fx.approvals.approve(op("u1"), id), /crash after execute/);
   assert.equal(fx.started.length, 1, "the work was started");
   assert.equal(fx.approvals.get(op("u1"), id)!.result, null);
-  // Without a restart (the same process saw it): the claimed proposal is turned uncertain by the next tap.
+  // The execution row carries the approval id, so the next tap reconciles to it instead of repeating or giving up.
   const same = fx.approvals.approve(op("u1"), id);
-  assert.equal(same.ok, false); assert.equal(!same.ok && same.state, "uncertain");
+  assert.equal(same.ok, true); assert.equal(same.ok && same.duplicate, true);
   const restarted = fx.make().approve(op("u1"), id);
-  assert.equal(restarted.ok, false);
+  assert.equal(restarted.ok && restarted.duplicate, true);
   assert.equal(fx.started.length, 1, "never run twice");
   // A row that says completed but has no result is not a success.
   const other = await issue(fx, REVIEW);
   fx.db.prepare("update ws_ozo_proposals set state = 'completed', result = null where id = ?").run(other.id);
   const odd = fx.approvals.approve(op("u1"), other.id);
   assert.equal(odd.ok, false);
+});
+
+test("crash recovery uses the persisted execution rows: the execution carries the approval's id, so a restart reconciles to it and never starts the work again", async () => {
+  const fx = recordFixture({ fault: (p) => { if (p === "after_execute") throw new Error("crash after execute"); } });
+  const { id } = await issue(fx, REVIEW);
+  assert.throws(() => fx.approvals.approve(op("u1"), id), /crash after execute/);
+  assert.equal(fx.started.length, 1);
+  assert.equal(fx.started[0].link.ozoProposal, id, "the relay was given the approval id");
+  const row = fx.db.prepare("select id, ozo_proposal from ws_executions where ozo_proposal = ?").get(id) as { id: string };
+  assert.ok(row, "a real persisted execution row carries the approval id");
+  assert.equal(fx.approvals.get(op("u1"), id)!.result, null, "the crash came before the result was saved");
+  const restarted = fx.make(); // start-up reconciliation
+  const rec = restarted.get(op("u1"), id)!;
+  assert.equal(rec.state, "completed"); assert.equal(rec.executionId, row.id);
+  const tap = restarted.approve(op("u1"), id);
+  assert.equal(tap.ok, true); assert.equal(tap.ok && tap.duplicate, true); assert.equal(tap.ok && tap.result.executionId, row.id);
+  assert.equal(fx.started.length, 1, "never retried");
+  assert.equal(Number((fx.db.prepare("select count(*) n from ws_executions").get() as { n: number }).n), 1);
+  assert.throws(() => fx.db.prepare("insert into ws_executions (id, owner, chat_id, root_task_id, objective, project, profile, author, reviewer, state, created_at, updated_at, ozo_proposal) values ('dup', 'u1', 'c1', 'root-dup', 'o', 'p', 'read_only', 'codex', 'none', 'running', 1, 1, ?)").run(id), /UNIQUE/, "one approval can have only one execution");
+});
+
+test("with no execution row carrying the id, a crashed approval stays uncertain after a restart and is never retried", async () => {
+  const fx = recordFixture({ fault: (p) => { if (p === "after_claim") throw new Error("crash after claim"); } });
+  const { id } = await issue(fx, REVIEW);
+  assert.throws(() => fx.approvals.approve(op("u1"), id), /crash after claim/);
+  assert.equal(fx.make().get(op("u1"), id)!.state, "uncertain");
+  fx.db.prepare("delete from ws_executions").run();
+  assert.equal(fx.make().approve(op("u1"), id).ok, false);
+  assert.equal(fx.started.length, 0);
+});
+
+test("a forwarded reply is previewed before approval, and moving the chat to another project later does not change an earlier execution's recorded project", async () => {
+  const fx = recordFixture();
+  fx.state.last = { id: "r1", tool: "claude", project: "Tolra", reply: "The nav is fine. ".repeat(200), workKind: "code_review" };
+  const d = buildDraft("send that to Codex", ctxOf(fx.state), () => true, "r1", { executor: "claude", project: "Tolra", reply: fx.state.last.reply }) as any;
+  assert.equal(d.kind, "work_draft"); assert.equal(d.source.executor, "claude"); assert.equal(d.source.project, "Tolra"); assert.equal(d.source.truncated, true); assert.ok(d.source.preview.length <= 1500);
+  const issued = await issue(fx, "send that to Codex"); const id = issued.id; const proposal = (issued.r as any).proposal;
+  assert.ok(proposal.forward, "the submitted approval carries the preview"); assert.equal(proposal.forward.sourceExecutor, "claude"); assert.equal(proposal.forward.destinationProject, "Tolra");
+  assert.equal(fx.approvals.forwardPreview(op("u1"), id)!.sourceProject, "Tolra");
+  assert.equal(fx.approvals.approve(op("u1"), id).ok, true);
+  const exec = (fx.db.prepare("select id from ws_executions where ozo_proposal = ?").get(id) as { id: string }).id;
+  assert.equal(fx.approvals.verifiedProject("u1", exec), "Tolra");
+  fx.state.chatProject.c1 = "p2"; // the chat moves to another project afterwards
+  assert.equal(fx.approvals.verifiedProject("u1", exec), "Tolra", "the earlier execution keeps the project it was approved for");
+  assert.equal(fx.approvals.verifiedProject("u2", exec), null, "and no other owner can read it");
+});
+
+test("retention: expired approvals and questions are purged after the retention period, finished approvals lose their copied words, and notes are never touched", async () => {
+  const fx = recordFixture();
+  const day = 24 * 3600 * 1000;
+  fx.state.last = { id: "r1", tool: "claude", project: "Tolra", reply: "A private reply the owner was forwarding.", workKind: "code_review" };
+  const open = (await issue(fx, REVIEW)).id, fwd = (await issue(fx, "send that to Codex")).id, recent = (await issue(fx, REVIEW)).id, note = (await issue(fx, "Add a task for Claude to fix the nav in Tolra next week")).id;
+  assert.equal(fx.approvals.approve(op("u1"), fwd).ok, true); assert.equal(fx.approvals.approve(op("u1"), note).ok, true);
+  const old = T0 - 40 * day, young = T0 - 5 * day;
+  fx.db.prepare("update ws_ozo_proposals set expires_at = ? where id in (?, ?, ?)").run(old, open, fwd, note);
+  fx.db.prepare("update ws_ozo_proposals set expires_at = ? where id = ?").run(young, recent);
+  const ins = fx.db.prepare("insert into ws_ozo_clarifications (id, owner, chat_id, original, missing, options, issued_at, expires_at, state) values (?, 'u1', 'c1', 'a question with business words', 'executor', '[]', ?, ?, 'open')");
+  ins.run("q-old", old, old); ins.run("q-young", young, young);
+  const result = fx.make(); // start-up applies the retention
+  void result;
+  const has = (id: string) => fx.db.prepare("select 1 x from ws_ozo_proposals where id = ?").get(id) !== undefined;
+  assert.equal(has(open), false, "an expired approval that was never approved is deleted after the period");
+  assert.equal(has(recent), true, "a recent one is kept");
+  const done = fx.db.prepare("select forwarded_content, original, text_sent, state, execution_id from ws_ozo_proposals where id = ?").get(fwd) as any;
+  assert.equal(done.state, "completed"); assert.ok(done.execution_id, "the audit link to the execution stays");
+  assert.equal(done.forwarded_content, null, "the copied reply is cleared"); assert.equal(done.original, ""); assert.equal(done.text_sent, "");
+  assert.equal(fx.db.prepare("select 1 x from ws_ozo_clarifications where id = 'q-old'").get(), undefined);
+  assert.ok(fx.db.prepare("select 1 x from ws_ozo_clarifications where id = 'q-young'").get());
+  assert.equal(Number((fx.db.prepare("select count(*) n from ws_ozo_tasks").get() as any).n), 1, "the saved note is the owner's data and is kept");
+  assert.deepEqual(purgeOzoRecords(fx.db, T0, 30), { proposals: 0, questions: 0, scrubbed: 0 }, "a second purge finds nothing more");
 });
 
 test("an executor that throws leaves the proposal uncertain, not retried; a refusal from the relay is a clean failure", async () => {
@@ -525,7 +641,7 @@ test("routing calls no model and records nothing: the local model is never asked
   const fx = recordFixture();
   const routing = createOzoRouting({
     executions: { list: () => [] } as never, relay: {} as never, local, projectOf: () => null, db: fx.db, clock: () => T0,
-    projectIdsByName: (o, n) => (o === "u1" ? fx.state.names[n] ?? [] : []), chatProjectId: (_o, c) => fx.state.chatProject[c] ?? null, chatKnown: () => true, projectChat: () => "c1", restricted: () => null,
+    projectIdsByName: (o, n) => (o === "u1" ? fx.state.names[n] ?? [] : []), chatProjectId: (_o, c) => fx.state.chatProject[c] ?? null, chatKnown: () => true, chatPrivate: () => false, projectChat: () => "c1", restricted: () => null,
   });
   for (const text of [REVIEW, "fix the nav in Tolra", "Claude, deploy to production for Tolra", "make a banner image for Tolra", "gibberish zzz", "x".repeat(2000), "Ask Codex to review the nav in Tolra", "send that to Gemini"]) {
     const r = routing.draft(op("u1"), "c1", text);
