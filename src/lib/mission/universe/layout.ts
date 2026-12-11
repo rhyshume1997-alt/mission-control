@@ -8,7 +8,7 @@ export type Vec3 = { x: number; y: number; z: number };
 export type Placement = { id: string; pos: Vec3; radius: number; ring: number; /** For a moon: orbit radius round its parent and a starting phase. */ orbit: { radius: number; phase: number; tilt: number } | null };
 
 export const RADIUS: Record<UniverseNode["kind"], number> = { station: 5, agent: 4.2, system: 3.2, business: 3.4, project: 1.8, service: 1.6, moon: 1 };
-const RINGS = { agent: 26, sys: 15, system: 46, service: 58, business: 70, project: 84 };
+const RINGS = { agent: 32, sys: 15, system: 54, service: 66, business: 76, project: 90 };
 
 function hash(s: string): number {
   let h = 2166136261;

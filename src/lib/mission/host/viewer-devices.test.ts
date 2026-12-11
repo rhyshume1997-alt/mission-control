@@ -229,7 +229,7 @@ it("through the host: only a signed-in operator with the request header creates,
     const { token: enrolment } = await json(await call("workers/enrolment", "POST", {}));
     const enrolled = await json(await raw(host, "workers/enrol", "POST", { "content-type": "application/json" }, JSON.stringify({ token: enrolment, name: marker("workername") })));
     const worker = (path: string, body: object) => raw(host, `workers/${path}`, "POST", { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" }, JSON.stringify(body));
-    const running = await call("agents/tasks", "POST", { agentId: "builder", title: marker("title"), input: `Do this: ${marker("brief")}`, budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { repo: marker("repo") }, review: { reviewer: "owner" } });
+    const running = await call("agents/tasks", "POST", { agentId: "builder", title: marker("title"), input: `Do this: ${marker("brief")}`, budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { repo: marker("repo"), project: marker("project") }, review: { reviewer: "owner" } });
     assert.equal(running.status, 201);
     await worker("heartbeat", { resources: resources(clock.t), executors: [{ id: "claude_code", version: "test", verified: true, models: [] }], running: [] });
     const job = (await json(await worker("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
@@ -239,6 +239,14 @@ it("through the host: only a signed-in operator with the request header creates,
     assert.ok(approval.status < 300, `${approval.status} ${await approval.clone().text()} ${JSON.stringify(waiting)}`);
     const officeText = await (await call("office/state")).text();
     assert.ok(officeText.includes(marker("title")), "the operator's own office view has the title, so the check below means something");
+    // The task-to-project map is operator-only: the operator gets it; no other principal gets the route, and the companion feed never carries the map.
+    const mapOf = (text: string) => (JSON.parse(text) as { taskProjects?: Record<string, string> }).taskProjects;
+    assert.deepEqual(Object.values(mapOf(officeText) ?? {}), [marker("project")], "operator: yes");
+    assert.equal((await raw(host, "office/state", "GET", { cookie: viewerCookie })).status, 404, "ordinary viewer: no");
+    assert.equal((await raw(host, "office/state", "GET", { authorization: `Bearer ${token}` })).status, 404, "viewer-device token: no");
+    assert.equal((await raw(host, "office/state", "GET", { authorization: `Bearer cc-${"a".repeat(40)}` })).status, 404, "a companion-style credential: no");
+    assert.equal((await raw(host, "office/state", "GET", {})).status, 404, "unauthenticated: no");
+    assert.equal((await raw(host, "office/companion", "GET", { authorization: `Bearer ${token}` }).then((r) => r.text())).includes("taskProjects"), false, "the companion feed carries no task-to-project map");
 
     // The companion route.
     const companion = (headers: Record<string, string> = {}, method = "GET") => raw(host, "office/companion", method, headers);

@@ -5,7 +5,8 @@ import type { UniverseEdge, UniverseGraph } from "@/lib/mission/universe/model";
 import type { TravelPlan } from "@/lib/mission/universe/travel";
 import { homePoint, visitPoint } from "@/lib/mission/universe/travel";
 
-const EDGE: Record<UniverseEdge["kind"], string> = { operational: "#6fe3b0", task: "#ffd479", handoff: "#ff9bd6", planned: "#7d8aa0" };
+import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
+const hexOf = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 const portrait = (id: string) => (id === "sys" ? "/characters/v0.1/sys/sys-still.png" : `/characters/v0.1/characters/${id}.png`);
 
 /**
@@ -73,9 +74,9 @@ export function Universe2D({ graph, placements, plans, selected, expanded, focus
           if (!a || !b) return null;
           const hot = selected === e.from || selected === e.to;
           return (
-            <line key={e.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE[e.kind]} strokeWidth={(hot ? 2.4 : e.kind === "planned" ? 1 : 1.7) * (v.span / 420)}
-              strokeDasharray={e.kind === "planned" ? `${v.span / 90} ${v.span / 110}` : undefined} opacity={e.kind === "planned" ? 0.55 : 0.9} data-edge-kind={e.kind}>
-              <title>{`${e.kind === "planned" ? "Planned: " : ""}${e.label}`}</title>
+            <line key={e.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={hexOf(EDGE_LOOK[e.kind].colour)} strokeWidth={(hot ? 2.4 : e.kind === "planned" ? 1 : 1.7) * (v.span / 420)}
+              strokeDasharray={EDGE_LOOK[e.kind].dash === "dotted" ? `${v.span / 400} ${v.span / 110}` : EDGE_LOOK[e.kind].dash === "dashed" ? `${v.span / 90} ${v.span / 110}` : EDGE_LOOK[e.kind].dash === "interrupted" ? `${v.span / 40} ${v.span / 100}` : undefined} opacity={EDGE_LOOK[e.kind].opacity} data-edge-kind={e.kind}>
+              <title>{`${EDGE_LOOK[e.kind].word}: ${e.label}`}</title>
             </line>
           );
         })}

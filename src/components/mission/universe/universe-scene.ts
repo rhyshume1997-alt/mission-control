@@ -12,27 +12,28 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BACKDROP, STATE_COLOURS, styleFor, type LandmarkShape, type WorldStyle } from "@/lib/mission/universe/art";
+import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
 import { extent, framingDistance, moonPosition, type Placement, type Vec3 } from "@/lib/mission/universe/layout";
 import { surfaceScale, seedOf } from "@/lib/mission/universe/noise";
 import type { UniverseEdge, UniverseGraph, UniverseNode } from "@/lib/mission/universe/model";
 import { homePoint, stepWalker, visitPoint, type TravelPlan, type Walker } from "@/lib/mission/universe/travel";
 
 export type SceneStats = { cpuMsAvg: number; cpuMsP95: number; frames: number; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; fps: number };
-export type SceneOptions = { reducedMotion: boolean; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void };
-type ModelParts = { far: THREE.Object3D[]; near: THREE.Object3D[]; nearOn: boolean };
-type Body = { node: UniverseNode; place: Placement; group: THREE.Group; spin: THREE.Object3D | null; pip: THREE.Mesh | null; radius: number; planned: boolean; label: HTMLElement; procedural: THREE.Object3D | null; parts: ModelParts | null };
+export type SceneOptions = { reducedMotion: boolean; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void; onContextLost?: () => void };
+/** Level 0 is the detailed model with landmarks, 1 the light surface, 2 the lightest (distant worlds). */
+type ModelParts = { levels: [THREE.Object3D[], THREE.Object3D[], THREE.Object3D[]]; level: 0 | 1 | 2 };
+type Body = { node: UniverseNode; place: Placement; group: THREE.Group; spin: THREE.Object3D | null; pip: THREE.Mesh | null; radius: number; planned: boolean; label: HTMLElement; procedural: THREE.Object3D | null; parts: ModelParts | null; own: { dispose(): void }[] };
 type CharacterSprite = { id: string; sprite: THREE.Sprite; walker: Walker; plan: TravelPlan | null; home: Vec3; ready: boolean };
 
 /** Worlds are drawn this much larger than their layout radius, so they read as places rather than dots at system zoom. */
-const WORLD_SCALE = 1.45;
+const WORLD_SCALE = 1.35;
 /** Planets whose Blender model exists (public/universe/planet_<style>.glb). Anything else stays procedural. */
 const MODEL_STYLES = new Set(["claude", "chatgpt", "codex", "gemini", "grok", "qwen", "meta", "machine", "cloud", "network", "energy", "home", "automation", "media", "security", "knowledge", "notifications", "business"]);
 /** How big a station model is, in scene units (the model is about 3.4 wide). */
-const STATION_SCALE: Record<string, number> = { "agent:ozo": 3.1, "agent:sys": 2.5 };
+const STATION_SCALE: Record<string, number> = { "agent:ozo": 4.2, "agent:sys": 2.6 };
 /** Only the nearest few worlds draw their detailed model, and only when the camera is within this many radii. */
-const MAX_NEAR = 4, NEAR_RADII = 16;
+const MAX_NEAR = 4, NEAR_RADII = 16, FAR_RADII = 22;
 const AMBIENT_FPS = 30, IDLE_FPS = 8, IDLE_AFTER_MS = 90_000;
-const EDGE_COLOUR: Record<UniverseEdge["kind"], number> = { operational: 0x6fe3b0, task: 0xffd479, handoff: 0xff9bd6, planned: 0x7d8aa0 };
 const v3 = (v: Vec3) => new THREE.Vector3(v.x, v.y, v.z);
 const pos3 = (o: THREE.Object3D): Vec3 => ({ x: o.position.x, y: o.position.y, z: o.position.z });
 
@@ -102,6 +103,10 @@ export class UniverseScene {
   private frames = 0;
   private fpsWindow: number[] = [];
   private disposables: { dispose(): void }[] = [];
+  /** Textures shared between worlds: freed once, when the scene goes. */
+  private shared: { dispose(): void }[] = [];
+  /** Set for good by dispose(): late loads and late wake-ups check it and do nothing. */
+  private disposed = false;
   private observers: (() => void)[] = [];
   private textures = new Map<string, THREE.Texture>();
   private downAt: { x: number; y: number } | null = null;
@@ -123,7 +128,7 @@ export class UniverseScene {
     this.controls.enableDamping = !opts.reducedMotion;
     this.controls.dampingFactor = 0.08;
     this.controls.minDistance = 6;
-    this.controls.maxDistance = 330;
+    this.controls.maxDistance = 560;
     this.controls.zoomSpeed = 0.8;
     this.controls.screenSpacePanning = true;
     this.controls.addEventListener("change", () => this.wake());
@@ -166,6 +171,9 @@ export class UniverseScene {
       const id = this.pick(e.clientX, e.clientY);
       if (id !== this.hovered) { this.hovered = id; canvas.style.cursor = id ? "pointer" : "grab"; this.opts.onHover?.(id); this.wake(); }
     };
+    const lost = (e: Event) => { e.preventDefault(); if (!this.disposed) this.opts.onContextLost?.(); };
+    canvas.addEventListener("webglcontextlost", lost);
+    this.observers.push(() => canvas.removeEventListener("webglcontextlost", lost));
     canvas.addEventListener("pointerdown", down);
     canvas.addEventListener("pointerup", up);
     canvas.addEventListener("pointermove", move);
@@ -279,7 +287,7 @@ export class UniverseScene {
 
   private makeRing(radius: number, colour: number): THREE.Object3D {
     const group = new THREE.Group();
-    for (const [a, b, o] of [[1.45, 1.75, 0.5], [1.82, 2.1, 0.3]] as const) {
+    for (const [a, b, o] of [[1.35, 1.58, 0.5], [1.64, 1.8, 0.3]] as const) {
       const g = new THREE.RingGeometry(radius * a, radius * b, 72);
       const m = new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity: o, side: THREE.DoubleSide, depthWrite: false });
       const mesh = new THREE.Mesh(g, m);
@@ -319,7 +327,7 @@ export class UniverseScene {
     const haloTex = glowTexture("#ffe2a8cc", "#ffe2a800");
     const haloMat = new THREE.SpriteMaterial({ map: haloTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.9 });
     const halo = new THREE.Sprite(haloMat);
-    halo.scale.set(22, 22, 1);
+    halo.scale.set(34, 34, 1);
     g.add(new THREE.Mesh(coreGeo, coreMat), ring, spokes, windows, halo);
     g.userData.spin = ring;
     this.disposables.push(coreGeo, coreMat, ringGeo, ringMat, spokeGeo, spokeMat, winGeo, winMat, haloTex, haloMat);
@@ -360,6 +368,7 @@ export class UniverseScene {
   }
 
   private makeBody(node: UniverseNode, place: Placement): Body {
+    const mark = this.disposables.length;
     const style = styleFor(node.style);
     const planned = node.backing === "planned";
     const group = new THREE.Group();
@@ -386,7 +395,7 @@ export class UniverseScene {
       this.makeLandmarks(style, radius, seedOf(node.id), node.kind === "moon" ? Math.min(8, style.landmarkCount) : style.landmarkCount).forEach((o) => planet.add(o));
       if (node.kind !== "moon" && node.kind !== "project" && node.kind !== "service") group.add(this.makeAtmosphere(radius, style.glow));
       if (node.kind !== "project" && node.kind !== "service") group.add(this.makeGlow(radius, style.glow, node.kind === "moon" ? 0.22 : 0.4));
-      if (style.ring !== null && node.kind !== "moon") group.add(this.makeRing(radius, style.ring));
+      if (style.ring !== null && node.kind === "agent") group.add(this.makeRing(radius, style.ring));
     }
     // A state pip above the world, so state is visible at a distance. The label says it in words.
     const pipGeo = new THREE.OctahedronGeometry(Math.max(0.35, radius * 0.14));
@@ -405,7 +414,9 @@ export class UniverseScene {
     label.dataset.kind = node.kind;
     label.addEventListener("click", (e) => { e.stopPropagation(); this.opts.onSelect(node.id); });
     this.labelLayer.appendChild(label);
-    const body: Body = { node, place, group, spin, pip, radius, planned, label, procedural, parts: null };
+    // What this world made for itself (geometry, materials, small textures) is kept with it, so removing it frees exactly that.
+    const own = this.disposables.splice(mark);
+    const body: Body = { node, place, group, spin, pip, radius, planned, label, procedural, parts: null, own };
     if (isStation) void this.attachModel(body, `/universe/station_${node.id.slice(6)}.glb`, STATION_SCALE[node.id] ?? 3);
     else if (!planned && MODEL_STYLES.has(node.style)) void this.attachModel(body, `/universe/planet_${node.style}.glb`, radius);
     return body;
@@ -418,7 +429,7 @@ export class UniverseScene {
       const hexs = `#${colour.toString(16).padStart(6, "0")}`;
       tex = glowTexture(`${hexs}cc`, `${hexs}00`);
       this.glowTextures.set(colour, tex);
-      this.disposables.push(tex);
+      this.shared.push(tex);
     }
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending });
     this.disposables.push(mat);
@@ -440,16 +451,17 @@ export class UniverseScene {
   /** Swaps the procedural stand-in for the Blender model once it has loaded. A failed load changes nothing. */
   private async attachModel(body: Body, url: string, scale: number) {
     const template = await this.modelFor(url);
-    if (!template || this.bodies.get(body.node.id) !== body) return;
+    if (this.disposed || !template || this.bodies.get(body.node.id) !== body) return;
     const root = template.clone(true);
     root.scale.setScalar(scale);
-    const far: THREE.Object3D[] = [], near: THREE.Object3D[] = [];
+    const levels: ModelParts["levels"] = [[], [], []];
     root.traverse((o) => {
-      if (/_LOD1$/.test(o.name)) far.push(o);
-      else if (/_LOD0$/.test(o.name) || /^(Landmarks|Glow)_/.test(o.name)) near.push(o);
-      else if (/_LOD2$/.test(o.name) || /^Ring_/.test(o.name)) o.visible = false;
+      if (/_LOD2$/.test(o.name)) levels[2].push(o);
+      else if (/_LOD1$/.test(o.name)) levels[1].push(o);
+      else if (/_LOD0$/.test(o.name) || /^(Landmarks|Glow)_/.test(o.name)) levels[0].push(o);
+      else if (/^Ring_/.test(o.name)) o.visible = false;
     });
-    if (!near.length) return;
+    if (!levels[0].length) return;
     if (body.procedural) { body.group.remove(body.procedural); body.procedural = null; }
     if (body.node.id === "agent:ozo" || body.node.id === "agent:sys") {
       // Keep the halo and the radar sweep; the model replaces the hull.
@@ -458,27 +470,32 @@ export class UniverseScene {
       body.spin = root;
     }
     body.group.add(root);
-    body.parts = { far, near, nearOn: true };
-    this.setDetail(body, false);
+    body.parts = { levels, level: 1 };
+    this.setDetail(body, 1, true);
     this.wake();
   }
 
-  private setDetail(b: Body, near: boolean) {
-    if (!b.parts) return;
-    b.parts.nearOn = near;
-    b.parts.near.forEach((o) => { o.visible = near; });
-    b.parts.far.forEach((o) => { o.visible = !near; });
+  private setDetail(b: Body, level: 0 | 1 | 2, force = false) {
+    if (!b.parts || (!force && b.parts.level === level)) return;
+    b.parts.level = level;
+    b.parts.levels.forEach((objs, i) => objs.forEach((o) => { o.visible = i === level; }));
   }
 
-  /** The nearest few worlds show their detailed model and landmarks; the rest stay on the light level of detail. */
+  /** The nearest few worlds show their detailed model and landmarks; middling ones the light surface; distant ones the lightest. */
   private updateDetail() {
     const list: { b: Body; d: number }[] = [];
     for (const b of this.bodies.values()) if (b.parts && b.group.visible) list.push({ b, d: this.camera.position.distanceTo(b.group.position) });
     list.sort((x, y) => x.d - y.d);
-    list.forEach(({ b, d }, i) => {
-      const near = i < MAX_NEAR && d < b.radius * NEAR_RADII;
-      if (near !== b.parts!.nearOn) this.setDetail(b, near);
-    });
+    list.forEach(({ b, d }, i) => this.setDetail(b, i < MAX_NEAR && d < b.radius * NEAR_RADII ? 0 : d > b.radius * FAR_RADII ? 2 : 1));
+  }
+
+  /** Removes a world and frees what it made. Cached or shared model resources are never touched here. */
+  private freeBody(b: Body) {
+    this.scene.remove(b.group);
+    b.own.forEach((d) => d.dispose());
+    b.own = [];
+    b.parts = null;
+    b.label.remove();
   }
 
   private clearEdges() {
@@ -491,35 +508,40 @@ export class UniverseScene {
   private rebuildEdges() {
     this.clearEdges();
     if (!this.graph) return;
-    const solid: number[] = [], solidCol: number[] = [], dashed: number[] = [], dashedCol: number[] = [];
+    type Bucket = { pts: number[]; cols: number[] };
+    const buckets: Record<"solid" | "dashed" | "interrupted" | "dotted", Bucket> = { solid: { pts: [], cols: [] }, dashed: { pts: [], cols: [] }, interrupted: { pts: [], cols: [] }, dotted: { pts: [], cols: [] } };
     for (const e of this.graph.edges) {
       const a = this.bodies.get(e.from), b = this.bodies.get(e.to);
       if (!a || !b || !this.isVisible(a.node) || !this.isVisible(b.node)) continue;
-      const c = new THREE.Color(EDGE_COLOUR[e.kind]);
-      const pts = e.kind === "planned" ? dashed : solid, cols = e.kind === "planned" ? dashedCol : solidCol;
-      pts.push(a.group.position.x, a.group.position.y, a.group.position.z, b.group.position.x, b.group.position.y, b.group.position.z);
-      cols.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      const look = EDGE_LOOK[e.kind];
+      const c = new THREE.Color(look.colour);
+      const bk = buckets[look.dash];
+      bk.pts.push(a.group.position.x, a.group.position.y, a.group.position.z, b.group.position.x, b.group.position.y, b.group.position.z);
+      bk.cols.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      // A bead travels only along a real recorded task or handoff.
       if (e.kind === "task" || e.kind === "handoff") {
-        const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), new THREE.MeshBasicMaterial({ color: EDGE_COLOUR[e.kind] }));
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.55, 8, 6), new THREE.MeshBasicMaterial({ color: look.colour }));
         this.scene.add(mesh);
         this.beads.push({ from: e.from, to: e.to, mesh });
       }
     }
-    const make = (pts: number[], cols: number[], dash: boolean) => {
-      if (!pts.length) return;
+    const make = (bk: Bucket, dash: [number, number] | null, opacity: number) => {
+      if (!bk.pts.length) return;
       const g = new THREE.BufferGeometry();
-      g.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
-      g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+      g.setAttribute("position", new THREE.Float32BufferAttribute(bk.pts, 3));
+      g.setAttribute("color", new THREE.Float32BufferAttribute(bk.cols, 3));
       const m = dash
-        ? new THREE.LineDashedMaterial({ vertexColors: true, dashSize: 1.4, gapSize: 1.2, transparent: true, opacity: 0.55 })
-        : new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 });
+        ? new THREE.LineDashedMaterial({ vertexColors: true, dashSize: dash[0], gapSize: dash[1], transparent: true, opacity })
+        : new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity });
       const l = new THREE.LineSegments(g, m);
       if (dash) l.computeLineDistances();
       this.scene.add(l);
       this.edgeLines.push(l);
     };
-    make(solid, solidCol, false);
-    make(dashed, dashedCol, true);
+    make(buckets.solid, null, 0.9);
+    make(buckets.dashed, [1.4, 1.2], 0.8);
+    make(buckets.interrupted, [3.2, 1.6], 0.95);
+    make(buckets.dotted, [0.25, 1.1], 0.5);
   }
 
   private isVisible(n: UniverseNode): boolean {
@@ -528,11 +550,12 @@ export class UniverseScene {
 
   // ---- public API ----
   setGraph(graph: UniverseGraph, placements: Map<string, Placement>) {
+    if (this.disposed) return;
     this.graph = graph;
     this.placements = placements;
     const keep = new Set(graph.nodes.map((n) => n.id));
     for (const [id, b] of this.bodies) {
-      if (!keep.has(id)) { this.scene.remove(b.group); b.label.remove(); this.bodies.delete(id); }
+      if (!keep.has(id)) { this.freeBody(b); this.bodies.delete(id); }
     }
     for (const n of graph.nodes) {
       const place = placements.get(n.id);
@@ -542,7 +565,7 @@ export class UniverseScene {
         old.node = n;
         continue;
       }
-      if (old) { this.scene.remove(old.group); old.label.remove(); }
+      if (old) this.freeBody(old);
       this.bodies.set(n.id, this.makeBody(n, place));
     }
     this.syncVisibility();
@@ -575,7 +598,7 @@ export class UniverseScene {
       c.plan = p;
       c.home = homePoint(homeBody.place);
     }
-    for (const [id, c] of this.characters) if (!plans.some((p) => p.character === id)) { this.scene.remove(c.sprite); this.characters.delete(id); }
+    for (const [id, c] of this.characters) if (!plans.some((p) => p.character === id)) { this.scene.remove(c.sprite); (c.sprite.material as THREE.SpriteMaterial).dispose(); this.characters.delete(id); }
     this.wake();
   }
 
@@ -587,7 +610,7 @@ export class UniverseScene {
       mat.opacity = 1;
       mat.needsUpdate = true;
       const img = t.image as { width: number; height: number };
-      const h = c.id === "ozo" ? 5.5 : 4.4;
+      const h = c.id === "ozo" ? 9 : 7.2;
       c.sprite.scale.set(h * (img.width / img.height), h, 1);
       c.ready = true;
       this.wake();
@@ -599,7 +622,22 @@ export class UniverseScene {
 
   /** The default view: a gentle tilt from the front-left, so near worlds sit low and large and far ones sit high and small. */
   frameAll(instant = false) {
-    this.flyTo(new THREE.Vector3(0, 0, 0), extent(this.placements) * 2.0 * (this.camera.aspect < 1 ? 1 / Math.pow(this.camera.aspect, 0.7) : 1), instant, 0.5, new THREE.Vector3(0.3, 0.5, 0.81));
+    this.flyTo(new THREE.Vector3(0, 0, 0), this.fitDistance(), instant, 0.5, new THREE.Vector3(0.3, 0.5, 0.81));
+  }
+
+  /** How far back the camera must be for every top-level world (and its ring) to sit inside the view with a margin. */
+  private fitDistance(): number {
+    const dir = new THREE.Vector3(0.3, 0.5, 0.81).normalize();
+    const elev = Math.asin(dir.y);
+    let rx = 20, rz = 20;
+    for (const b of this.bodies.values()) {
+      if (b.node.parent || !b.group.visible) continue;
+      rx = Math.max(rx, Math.abs(b.group.position.x) + b.radius * 1.5);
+      rz = Math.max(rz, Math.abs(b.group.position.z) + b.radius * 1.5);
+    }
+    const tanV = Math.tan((this.camera.fov * Math.PI) / 360), tanH = tanV * Math.max(0.3, this.camera.aspect);
+    const needX = rx / tanH, needY = (rz * Math.sin(elev) + 14) / tanV;
+    return Math.max(60, 1.1 * Math.max(needX, needY) + rz * 0.3);
   }
 
   focusNode(id: string | null, instant = false) {
@@ -644,6 +682,8 @@ export class UniverseScene {
   resetStats() { this.cpu = []; this.fpsWindow = []; this.frames = 0; }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.running = false;
     cancelAnimationFrame(this.raf);
     this.observers.forEach((f) => f());
@@ -652,7 +692,13 @@ export class UniverseScene {
     this.disposables.forEach((d) => d.dispose());
     for (const p of this.models.values()) void p.then((m) => m?.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry.dispose(); (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((x) => x.dispose()); } }));
     this.textures.forEach((t) => t.dispose());
-    for (const b of this.bodies.values()) b.label.remove();
+    for (const b of this.bodies.values()) { b.own.forEach((d) => d.dispose()); b.label.remove(); b.parts = null; }
+    this.shared.forEach((d) => d.dispose());
+    this.bodies.clear();
+    this.characters.clear();
+    this.models.clear();
+    this.graph = null;
+    this.scene.clear();
     this.labelLayer.remove();
     this.renderer.dispose();
   }
@@ -687,7 +733,7 @@ export class UniverseScene {
     return best;
   }
 
-  private wake() { this.dirty = true; this.lastInteraction = performance.now(); this.syncLoop(); }
+  private wake() { if (this.disposed) return; this.dirty = true; this.lastInteraction = performance.now(); this.syncLoop(); }
 
   private syncLoop() {
     const want = this.visible && this.onScreen;
@@ -788,8 +834,8 @@ export class UniverseScene {
       if (p.z > 1) continue;
       const dist = this.camera.position.distanceTo(b.group.position);
       // Small things name themselves only when close or picked, so the whole-system view stays readable.
-      const small = b.node.kind === "moon" || b.node.kind === "project" || b.node.kind === "service";
-      if (small && !(dist < 70 || this.selected === b.node.id || this.hovered === b.node.id || b.node.parent === this.selected)) continue;
+      const small = b.node.kind === "moon" || b.node.kind === "project" || b.node.kind === "service" || b.node.kind === "business";
+      if (small && !(dist < 55 || this.selected === b.node.id || this.hovered === b.node.id || b.node.parent === this.selected)) continue;
       const plan = this.characters.get(b.node.character ?? "")?.plan;
       const note = plan ? (plan.activity === "away" || plan.activity === "working" ? " · working" : plan.activity === "waiting" ? " · waiting" : "") : "";
       const lift = Math.round(Math.min(46, (b.radius * 520) / Math.max(dist, 1) + 14));
