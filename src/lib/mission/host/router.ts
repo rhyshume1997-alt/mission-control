@@ -1119,6 +1119,8 @@ function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
     sys: ctx.sysStore.office(),
     // Counts for the tablet kiosk: numbers only.
     kiosk: kioskCounts(ctx.db, now),
+    // The project each unfinished task was given, by task id, for the Universe. Names only; the same record the companion's click panel reads.
+    taskProjects: Object.fromEntries(ctx.agents.projectsOfOpenTasks()),
   } as unknown as OfficeSnapshot & Record<string, unknown>;
 }
 

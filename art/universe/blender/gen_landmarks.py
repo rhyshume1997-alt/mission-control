@@ -44,7 +44,7 @@ def scatter_landmarks(name, planet_obj, radius, count):
         a = rng.uniform(0.0, math.tau)
         r = math.sqrt(1.0 - z * z)
         normal = Vector((r * math.cos(a), r * math.sin(a), z))
-        size = radius * rng.uniform(0.035, 0.07)
+        size = radius * rng.uniform(0.06, 0.11)
         hit = planet_obj.closest_point_on_mesh(normal * radius * 2.0)  # (result, location, normal, index)
         location = hit[1] if hit[0] else normal * radius
         up = Vector((0, 0, 1))

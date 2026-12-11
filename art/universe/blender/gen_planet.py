@@ -35,7 +35,7 @@ def make_planet(name, radius=1.0, lod="LOD0", with_ring=True):
         return tuple(base[i] * (1.0 - height * 0.55) + accent[i] * height * 0.55 for i in range(3)) + (1.0,)
 
     paint_vertices(obj, surface_colour)
-    obj.data.materials.append(material(f"{name}_surface", s["base"], "surface"))
+    obj.data.materials.append(material(f"{name}_surface", s["base"], "surface", vertex_colour=True))
 
     objects = [obj]
     count = int(s["landmark_count"] * spec["max_landmarks_factor"])
