@@ -187,8 +187,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     if (credentialWhy) throw new ExecutionRefused(credentialWhy);
     const installedOthers = executions.targets().installed.filter((t): t is RelayTool => isTool(t) && t !== from);
     const others = installedOthers.filter((t) => companion.check(e.id, t, "suggest") === null);
-    // The owner's choice: ChatGPT checks replies once it is signed in. Until then Codex, then Claude Code.
-    const next = to ?? others.find((t) => t === "chatgpt") ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
+    const next = to ?? others.find((t) => t === "codex") ?? others.find((t) => t === "claude_code") ?? others[0];
     if (to && !others.includes(to)) { const why = companion.check(e.id, to, "suggest"); if (why) throw new ExecutionRefused(why); }
     if (!next || !others.includes(next)) throw new ExecutionRefused(installedOthers.length > 0 && others.length === 0 ? (companion.check(e.id, installedOthers[0]!, "suggest") ?? "No other tool is available on an online desktop worker now to pass this to.") : "No other tool is available on an online desktop worker now to pass this to.");
     const brief = forwardBrief({ from, reply, note: hopFraming });
