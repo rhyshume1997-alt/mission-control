@@ -84,7 +84,7 @@ async function setup(opts: { restricted?: boolean } = {}) {
   const executions = async (chatId: string) => (await json(await call(`workspace/executions?chatId=${chatId}`))).executions as any[];
   const tasks = async (chatId: string) => (await json(await call(`workspace/relay/ozo-tasks?chatId=${chatId}`))).tasks as any[];
   const all = async () => { let n = 0; const rows: any[] = []; for (const c of (await json(await call("workspace/chats"))).chats as any[]) { rows.push(...await executions(c.id)); n++; } return rows; };
-  return { host, clock, call, json, claim, complete, finish, chat, projectId, projectChat, route, draft, submitDraft, approve, executions, tasks, all, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  return { host, dataDir, clock, call, json, claim, complete, finish, chat, projectId, projectChat, route, draft, submitDraft, approve, executions, tasks, all, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 type F = Awaited<ReturnType<typeof setup>>;
 const REVIEW = "review this pull request for bugs in Tolra";
@@ -166,6 +166,51 @@ test("forward_last sends the bound content: the reply the proposal was made for,
     assert.equal(stale.status, 409);
     assert.equal((await f.executions(chatId)).filter((e) => e.author === "grok").length, 0, "nothing went to Grok");
   } finally { f.close(); }
+});
+
+const proposalState = (db: DatabaseSync, id: string) => db.prepare("select state from ws_ozo_proposals where id = ?").get(id)?.state;
+
+test("a closed scheduling gate fails the approval before creating work", async () => {
+  const f = await setup();
+  const db = new DatabaseSync(join(f.dataDir, "mission.sqlite"));
+  try {
+    const c = await f.chat();
+    const proposal = await f.route(c.id, REVIEW);
+    assert.equal(proposal.kind, "propose");
+    const tap = { proposalId: proposal.issued.id, chatId: c.id };
+    assert.equal((await f.call("agents/gates", "PUT", { register: true, schedule: false, execute: true })).status, 200);
+    const res = await f.approve(tap);
+    assert.equal(res.status, 409);
+    const refusal = await f.json(res);
+    assert.equal(proposalState(db, tap.proposalId), "failed");
+    assert.match(refusal.message, /scheduling gate is closed/);
+    assert.equal((await f.json(await f.call("agents/state"))).tasks.length, 0);
+    assert.equal((await f.all()).length, 0);
+    assert.equal((await f.call("agents/gates", "PUT", { register: true, schedule: true, execute: true })).status, 200);
+    assert.equal((await f.approve(tap)).status, 409);
+    assert.equal(proposalState(db, tap.proposalId), "failed");
+    assert.equal((await f.all()).length, 0);
+  } finally { db.close(); f.close(); }
+});
+
+test("an interruption after task creation leaves one task and an uncertain approval", async () => {
+  const f = await setup();
+  const db = new DatabaseSync(join(f.dataDir, "mission.sqlite"));
+  try {
+    const c = await f.chat();
+    const proposal = await f.route(c.id, REVIEW);
+    assert.equal(proposal.kind, "propose");
+    const tap = { proposalId: proposal.issued.id, chatId: c.id };
+    db.exec("create trigger interrupt_execution before insert on ws_executions begin select raise(abort, 'interrupted before execution was recorded'); end");
+    assert.equal((await f.approve(tap)).status, 409);
+    assert.equal(proposalState(db, tap.proposalId), "uncertain");
+    assert.equal((await f.json(await f.call("agents/state"))).tasks.length, 1);
+    db.exec("drop trigger interrupt_execution");
+    assert.equal((await f.approve(tap)).status, 409);
+    assert.equal(proposalState(db, tap.proposalId), "uncertain");
+    assert.equal((await f.json(await f.call("agents/state"))).tasks.length, 1);
+    assert.equal((await f.all()).length, 0);
+  } finally { db.close(); f.close(); }
 });
 
 test("a duplicate approval returns the first result and never runs twice, one after another or at the same time", async () => {
@@ -495,6 +540,7 @@ test("state machine: open, claimed, completed; a duplicate returns the stored re
   const b = fx.approvals.approve(op("u1"), id);
   assert.ok(b.ok && b.duplicate && b.result.executionId === "e1");
   assert.equal(fx.started.length, 1);
+  assert.deepEqual(fx.db.prepare("select id from ws_executions where ozo_proposal = ?").all(id).map((row) => row.id), ["e1"]);
 });
 
 test("fault injection after the claim and before execution: nothing ran, the proposal is uncertain after a restart and is never retried", async () => {
