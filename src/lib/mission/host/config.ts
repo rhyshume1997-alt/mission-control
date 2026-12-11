@@ -73,6 +73,8 @@ export type HostConfig = {
   /** Test hooks only: a local double for the Home Assistant client, or recorded-shape fixture states (never real). */
   homeFetcher?: import("./integration-http.ts").Fetcher;
   homeFixtureStates?: unknown;
+  /** Allow the clearly labelled energy demonstration preview. Only ever on in a preview or simulated host (MC_ENERGY_DEMO=1). */
+  energyDemo?: boolean;
   /** Run the agent scheduler and dispatcher ticker. On in a production build only; tests opt in explicitly. */
   agentsTicker?: boolean;
 };
@@ -141,6 +143,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
     home: homeFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),
+    energyDemo: env.MC_ENERGY_DEMO === "1" && (previewSession || env.MC_PLATFORM_SIMULATION === "1"),
     n8n: n8nFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
   };
