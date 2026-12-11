@@ -35,7 +35,8 @@ def render_to(path, objects, preset="hero", size=640, samples=24):
     cam = bpy.data.objects.new("cam", cam_data)
     bpy.context.collection.objects.link(cam)
     r = 1.0
-    d = spec["distance"] * r
+    ringed = any(o.name.startswith("Ring_") for o in objects)
+    d = spec["distance"] * r * (1.65 if ringed else 1.0)
     el, az = math.radians(spec["elevation_deg"]), math.radians(spec["azimuth_deg"])
     cam.location = (d * math.cos(el) * math.sin(az), -d * math.cos(el) * math.cos(az), d * math.sin(el))
     cam.rotation_euler = (Vector((0, 0, 0)) - cam.location).to_track_quat("-Z", "Y").to_euler()

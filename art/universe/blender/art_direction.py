@@ -1,7 +1,6 @@
 """Shared art direction for the Ozo Universe Blender pipeline.
 
-NOT RUN. NOT RENDERED. Blender is not installed on the machine this was written on, so nothing in this folder has been
-executed and no Blender asset exists. See docs/UNIVERSE-ASSETS.md for the command to run once Blender is installed.
+Ran under Blender 5.3.1 (see docs/UNIVERSE-ASSETS.md for the command and what was produced).
 
 The palette below mirrors src/lib/mission/universe/art.ts (a unit test checks the colours match). Change both together.
 Colours are 0xRRGGBB. The scripts convert them to linear RGB for Blender.
@@ -38,30 +37,30 @@ MATERIALS = {
     "surface": {"metallic": 0.0, "roughness": 0.85},
     "building": {"metallic": 0.1, "roughness": 0.6},
     "emissive_window": {"emission_strength": 3.0},
-    "metal": {"metallic": 0.9, "roughness": 0.35},
+    "metal": {"metallic": 0.3, "roughness": 0.45},
     "ring": {"metallic": 0.0, "roughness": 0.9, "alpha": 0.7},
     "atmosphere": {"alpha": 0.25, "emission_strength": 1.2},
 }
 
 # Soft key and rim light, as used in the renders and mirrored by the three.js scene.
 LIGHTING_RIG = {
-    "key": {"type": "SUN", "energy": 3.5, "colour": 0xFFF0D8, "rotation_deg": (-40.0, 25.0, 0.0)},
+    "key": {"type": "SUN", "energy": 3.5, "colour": 0xFFF0D8, "rotation_deg": (55.0, 0.0, -35.0)},
     "rim": {"type": "SUN", "energy": 1.6, "colour": 0x7FB0FF, "rotation_deg": (-20.0, 180.0, 0.0)},
-    "fill": {"type": "WORLD", "colour": 0x05070F, "strength": 0.4},
+    "fill": {"type": "WORLD", "colour": 0x05070F, "strength": 0.9},
 }
 
 # Camera presets for hero renders and thumbnails. Distances are in multiples of the planet radius.
 CAMERA_PRESETS = {
-    "hero": {"lens_mm": 50.0, "distance": 7.6, "elevation_deg": 18.0, "azimuth_deg": 35.0},
-    "thumbnail": {"lens_mm": 50.0, "distance": 8.0, "elevation_deg": 12.0, "azimuth_deg": 20.0},
+    "hero": {"lens_mm": 50.0, "distance": 4.6, "elevation_deg": 18.0, "azimuth_deg": 35.0},
+    "thumbnail": {"lens_mm": 50.0, "distance": 4.2, "elevation_deg": 12.0, "azimuth_deg": 20.0},
     "system": {"lens_mm": 35.0, "distance": 60.0, "elevation_deg": 55.0, "azimuth_deg": 0.0},
 }
 
 # Level of detail. Ratios are the Decimate modifier's collapse ratio; faces are rough targets for the Unit-radius planet.
 LOD = {
     "LOD0": {"ico_subdivisions": 5, "decimate_ratio": 1.0, "max_landmarks_factor": 1.0},
-    "LOD1": {"ico_subdivisions": 5, "decimate_ratio": 0.25, "max_landmarks_factor": 0.5},
-    "LOD2": {"ico_subdivisions": 5, "decimate_ratio": 0.06, "max_landmarks_factor": 0.0},
+    "LOD1": {"ico_subdivisions": 5, "decimate_ratio": 0.4, "max_landmarks_factor": 0.5},
+    "LOD2": {"ico_subdivisions": 5, "decimate_ratio": 0.12, "max_landmarks_factor": 0.0},
 }
 
 EXPORT = {
