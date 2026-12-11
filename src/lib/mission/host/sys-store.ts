@@ -9,6 +9,7 @@ import { CLASSIFICATIONS, RULESET_VERSION, SEVERITIES, ruleById, severityRank, t
 import { parseSourcesReading, portKey, type SourcesReading } from "../sys/sources.ts";
 import type { SecurityReading } from "../sys/windows-security.ts";
 import type { Observation } from "../sys/monitoring.ts";
+import { observatoryView, radarView } from "./sys-radar.ts";
 import { AUTOMATION_LIMITS, DEFAULT_AUTOMATION, INVESTIGATION_OPS, PLAYBOOK, worthNotifying, type InvestigationOp, type SysAutomation } from "../sys/automation.ts";
 
 /**
@@ -107,8 +108,9 @@ export function ingestSysSources(db: DatabaseSync, collectorId: string, input: u
     db.prepare(
       `delete from sys_source_readings where collector_id = ? and id in (
          select id from sys_source_readings where collector_id = ? order by received_at desc, id desc limit -1 offset ?)
-       and id is not (select id from sys_source_readings where collector_id = ? and state = 'ok' order by received_at desc, id desc limit 1)`,
-    ).run(collectorId, collectorId, sysLimits.readingsPerCollector, collectorId);
+       and id is not (select id from sys_source_readings where collector_id = ? and state = 'ok' order by received_at desc, id desc limit 1)
+       and id is not (select id from sys_source_readings where collector_id = ? and state = 'ok' and json_extract(payload, '$.tailnet.state') = 'ok' order by received_at desc, id desc limit 1)`,
+    ).run(collectorId, collectorId, sysLimits.readingsPerCollector, collectorId, collectorId);
     db.exec("release sys_sources");
   } catch {
     db.exec("rollback to sys_sources");
@@ -440,6 +442,8 @@ export function createSysStore(db: DatabaseSync, options: {
   refusals?: RefusalCounter;
   /** Fixture or preview data: never notify anyone or queue an investigation. */
   fixture?: boolean;
+  /** What the radar says its data is: real, fixture (a preview host) or simulated. Defaults to real. */
+  provenance?: "real" | "fixture" | "simulated";
   /** For tests: called inside the evaluation's transaction, after the inputs were read. */
   duringRun?: () => void;
 }) {
@@ -600,6 +604,9 @@ export function createSysStore(db: DatabaseSync, options: {
       db.prepare("insert into sys_incident_events (incident_id, at, actor, event, note) values (?, ?, ?, ?, ?)").run(id, now, user.email, to, untrustedText(note, 300));
       writeAudit(db, user.email, "Sys incident updated", `${id} ${to}`);
     },
+    /** Read only: the radar's contacts and the observatory, from records already held. Never evaluates, collects or writes. */
+    radar() { return radarView(db, clock(), options.provenance ?? "real"); },
+    observatory() { return observatoryView(db, clock(), options.provenance ?? "real"); },
     /** The office's key: whether a genuine open incident exists and its highest severity. No free text. */
     office(): SysOfficeSignal {
       const rows = db.prepare("select severity, classification from sys_incidents where state = 'open'").all();

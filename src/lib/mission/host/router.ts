@@ -283,6 +283,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       refusals,
       // Preview and simulated hosts hold fixtures: they never notify anyone or queue an investigation.
       fixture: config.previewSession || config.platformSimulation === true,
+      provenance: config.platformSimulation === true ? "simulated" : config.previewSession ? "fixture" : "real",
       // Called only for incidents Sys's automation chose (genuine, medium or above or a confirmed threat, within the
       // hourly cap). Title and summary are Sys's own words; collector text stays in the evidence.
       notify: (incident, kind) => {
