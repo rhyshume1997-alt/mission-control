@@ -1,0 +1,9 @@
+{
+  "machineLearning": { "enabled": false },
+  "newVersionCheck": { "enabled": false },
+  "storageTemplate": { "enabled": false },
+  "server": { "externalDomain": "" },
+  "oauth": { "enabled": false },
+  "notifications": { "smtp": { "enabled": false } },
+  "reverseGeocoding": { "enabled": false }
+}

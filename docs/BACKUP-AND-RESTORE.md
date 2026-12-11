@@ -105,3 +105,16 @@ re-encrypted by these scripts.
    the backup. If every passphrase fails, the data in that backup is unrecoverable by design. Fall back to an older or unencrypted backup,
    or rebuild from the project files.
 5. Rehearsed on a PC with real Docker: `bash scripts/rehearse-encrypted-backup.sh` (throwaway volumes only).
+
+## Homelab service data, and versioned backups with restic
+
+- **One service at a time, encrypted, cold:** `deploy/homelab/backup/homelab-backup.sh <service>` (encryption is required; uses the passphrase rules above) and
+  `homelab-restore.sh <service> <backup.tgz.enc> <new-volume>`, which refuses any live service volume, any volume a variable points at, and any existing volume.
+  Services and their volumes: `deploy/homelab/backup/volumes.tsv`. Umami uses its own `pg_dump` scripts.
+- **Versioned and de-duplicated: restic** in a pinned container: `restic-backup.sh <repository-folder> <volume>...` (new snapshot each run; sources
+  mounted read-only; password file kept outside the repository; **never deletes or prunes**), `restic-backup.sh --check <repository-folder>`, and
+  `restic-restore.sh <repository-folder> <snapshot|latest> <source-volume> <new-volume>` (into a new, empty volume only). Retention (`forget`/`prune`) is
+  deliberately not scripted: it is a separate decision, to be run by you with the repository's password.
+- Rehearsals with real Docker on a PC, throwaway volumes only: `scripts/rehearse-encrypted-backup.sh` (15 checks) and `scripts/rehearse-restic-backup.sh` (16 checks).
+- The restic repository password has the same key-recovery rule as above: lose it and the repository cannot be opened. Keep it apart from the repository.
+- What is NOT backed up by these: Jellyfin's media folder and cache, container images, anything outside the named volumes, and hot (running) databases.

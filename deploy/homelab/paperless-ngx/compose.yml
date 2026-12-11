@@ -1,0 +1,163 @@
+# Paperless-ngx: scanned and digital documents, with search. PREPARED, not installed; no installer yet.
+# One instance per kind of data (HOMELAB_INSTANCE=personal or business): its own project, network, database, volumes, secrets file and port.
+#   sudo HOMELAB_INSTANCE=personal docker compose -f deploy/homelab/paperless-ngx/compose.yml up -d     # OWNER APPROVAL REQUIRED (README.md)
+#
+# Private by design:
+# - 127.0.0.1 only (default 8010); Tailscale Serve is the way in (never Funnel).
+# - Named volumes only. The "consume" folder is a volume of its own (an in-tray): NOTHING on the host is watched, scanned, moved or
+#   indexed. Paperless imports only what you put in that in-tray, and it removes the copy it was given once imported, so give it copies.
+# - OCR runs inside the container (Tesseract). No cloud OCR, no outside AI, no e-mail fetching, no remote user header.
+# - Secrets come from a root-only env file: /etc/homelab-paperless-<instance>/env.
+name: paperless-${HOMELAB_INSTANCE:-personal}
+services:
+  webserver:
+    # 3.5.1, the newest release tag on GitHub Container Registry on 11 December 2026 (digest: the multi-platform index).
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9
+    networks:
+      - paperless
+    ports:
+      - "127.0.0.1:${HOMELAB_PAPERLESS_PORT:-8010}:8000"
+    env_file:
+      - path: ${HOMELAB_PAPERLESS_ENV_FILE:-/etc/homelab-paperless-personal/env}
+        required: true
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBHOST: db
+      PAPERLESS_DBNAME: paperless
+      PAPERLESS_DBUSER: paperless
+      PAPERLESS_URL: ${HOMELAB_PAPERLESS_URL:-http://localhost:8010}
+      # Django refuses any Host it is not told about. The tailnet name people use, plus the loopback names the health check and Serve use.
+      PAPERLESS_ALLOWED_HOSTS: ${HOMELAB_PAPERLESS_HOST:-localhost},127.0.0.1
+      PAPERLESS_TIME_ZONE: Europe/London
+      PAPERLESS_OCR_LANGUAGE: eng
+      PAPERLESS_CONSUMER_RECURSIVE: "false"
+      PAPERLESS_CONSUMER_DELETE_DUPLICATES: "false"
+      PAPERLESS_EMAIL_TASK_CRON: disable
+      PAPERLESS_ENABLE_HTTP_REMOTE_USER: "false"
+      PAPERLESS_TASK_WORKERS: "1"
+      PAPERLESS_THREADS_PER_WORKER: "2"
+      PAPERLESS_WEBSERVER_WORKERS: "1"
+      USERMAP_UID: "1000"
+      USERMAP_GID: "1000"
+    volumes:
+      - data:/usr/src/paperless/data
+      - media:/usr/src/paperless/media
+      - consume:/usr/src/paperless/consume
+      - export:/usr/src/paperless/export
+    depends_on:
+      db:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "http://127.0.0.1:8000/api/"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 240s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    # The image's s6 start-up runs as root, prepares folders and drops to USERMAP_UID: the same pattern, and the same reasoning, as Stirling PDF.
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: paperless-ngx
+  db:
+    image: postgres:16.16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+    networks:
+      - paperless
+    env_file:
+      - path: ${HOMELAB_PAPERLESS_ENV_FILE:-/etc/homelab-paperless-personal/env}
+        required: true
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: paperless-ngx
+  broker:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    networks:
+      - paperless
+    user: "999:999"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: paperless-ngx
+networks:
+  paperless:
+    name: paperless_${HOMELAB_INSTANCE:-personal}
+    enable_ipv6: false
+volumes:
+  data:
+    name: paperless_${HOMELAB_INSTANCE:-personal}_data
+  media:
+    # The documents themselves. Fixed name per instance; never removed by anything here.
+    name: paperless_${HOMELAB_INSTANCE:-personal}_media
+  consume:
+    name: paperless_${HOMELAB_INSTANCE:-personal}_consume
+  export:
+    name: paperless_${HOMELAB_INSTANCE:-personal}_export
+  db:
+    name: paperless_${HOMELAB_INSTANCE:-personal}_db

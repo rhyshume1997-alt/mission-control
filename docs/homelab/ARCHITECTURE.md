@@ -75,3 +75,18 @@ container never listens on an interface the router or the LAN could reach.
 Proved with real images on a PC: Kuma and Jellyfin healthy with a read-only root and a working health check; Jellyfin's `/media` mount
 read-only; SearXNG's start-up fetches gone; backup and restore scripts (see `docs/BACKUP-AND-RESTORE.md`). Not proved: anything on
 the Lenovo, any Tailscale Serve entry, Quick Sync (no `/dev/dri` on that PC), the hardware transcode overlay, real Live TV.
+
+## Added 11 December 2026 (prepared, not installed)
+
+| Service | Memory limit | Doc |
+|---|---:|---|
+| ntfy | 128 MB | `deploy/homelab/ntfy/README.md` |
+| Nextcloud (app, PostgreSQL, cache) | 1536 MB | `docs/homelab/PERSONAL-CLOUD.md` |
+| Immich (server, PostgreSQL, cache; no machine learning) | 2432 MB | same |
+| Paperless-ngx (app, PostgreSQL, cache) | 1920 MB | same |
+
+All eleven services' limits together are 14.0 GB: the fits check will refuse that on a 16 GB machine already using memory. Enable only what you use.
+Added capabilities beyond Stirling's: the Nextcloud and Paperless apps and the three PostgreSQL containers add the small sets listed in
+`scripts/homelab-platform.test.mjs` (the test fails on any other), for the same reason as Stirling: the images start as root, prepare
+their folders, then drop to an unprivileged user. Considered and not prepared: Dockge, Dozzle, Beszel (`MONITORING-TOOLS.md`). Network and VPN design:
+`NETWORK.md`. Remote desktop (design only): `REMOTE-DESKTOP.md`.

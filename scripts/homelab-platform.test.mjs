@@ -118,7 +118,8 @@ test("resource budget: every compose limit is in the table and the table has no 
   const sum = (p) => [...code(p).matchAll(/mem_limit:\s*\d+[mg]/g)].map((m) => mb(m[0])).reduce((a, b) => a + b, 0);
   const files = { "mission-control": "deploy/docker-compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml",
     n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
-    searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", ntfy: "deploy/homelab/ntfy/compose.yml" };
+    searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", ntfy: "deploy/homelab/ntfy/compose.yml",
+    nextcloud: "deploy/homelab/nextcloud/compose.yml", immich: "deploy/homelab/immich/compose.yml", "paperless-ngx": "deploy/homelab/paperless-ngx/compose.yml" };
   assert.deepEqual([...rows.keys()].sort(), Object.keys(files).sort());
   for (const [svc, f] of Object.entries(files)) assert.equal(rows.get(svc), sum(f), `${svc} budget equals its compose mem_limit`);
 });
@@ -205,13 +206,22 @@ const SERVICES = {
   "mission-control": "deploy/docker-compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml",
   n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
   searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml",
-  ntfy: "deploy/homelab/ntfy/compose.yml",
+  ntfy: "deploy/homelab/ntfy/compose.yml", nextcloud: "deploy/homelab/nextcloud/compose.yml", immich: "deploy/homelab/immich/compose.yml",
+  "paperless-ngx": "deploy/homelab/paperless-ngx/compose.yml",
 };
 // Documented exceptions, each with its reason in docs/homelab/ARCHITECTURE.md. Anything not listed here must follow the rule.
 const EXCEPT = {
   hostNetwork: new Set(["uptime-kuma"]), // must reach services that listen only on the Lenovo's loopback
   restartNo: new Set(["adguard"]), // DNS is started by homelab-adguard.service only after Docker and Tailscale are up
-  capAdd: { "stirling-pdf": ["CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"] },
+  // keyed by "service/container"; every container not listed here adds none
+  capAdd: {
+    "stirling-pdf/stirling-pdf": ["CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"],
+    "nextcloud/app": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "NET_BIND_SERVICE", "SETGID", "SETUID"],
+    "nextcloud/db": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+    "paperless-ngx/webserver": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+    "paperless-ngx/db": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+    "immich/db": ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"],
+  },
   noReadOnly: new Set(["umami", "n8n", "adguard", "stirling-pdf"]), // not (yet) shown to run with a read-only root; reasons in ARCHITECTURE.md
 };
 // Service blocks: [name, text] for each entry under "services:" (two-space indent).
@@ -225,7 +235,7 @@ const all = Object.entries(SERVICES).flatMap(([svc, f]) => blocks(read(f)).map((
 
 test("architecture: every service in every file was found (guards the parser itself)", () => {
   assert.deepEqual([...new Set(all.map((x) => x.svc))].sort(), Object.keys(SERVICES).sort());
-  assert.ok(all.length >= 9, `found ${all.length} containers (umami has two)`);
+  assert.ok(all.length >= 18, `found ${all.length} containers (umami has two)`);
 });
 test("architecture: images are pinned by exact version and digest, or by digest, never latest", () => {
   for (const { f, name, b } of all) {
@@ -255,7 +265,7 @@ test("architecture: every container has mem_limit, cpus, a health check, restart
 test("architecture: capability additions match the written allow-list exactly; nothing else adds any", () => {
   for (const { svc, f, name, b } of all) {
     const added = (b.match(/cap_add:\s*\n((?:\s+- [A-Z_]+\n?)+)/)?.[1].match(/[A-Z_]{3,}/g) ?? []).sort();
-    assert.deepEqual(added, EXCEPT.capAdd[svc] ?? [], `${f}/${name}`);
+    assert.deepEqual(added, EXCEPT.capAdd[`${svc}/${name}`] ?? [], `${f}/${name}`);
   }
 });
 test("architecture: ports are published on 127.0.0.1 (or an address the installer must supply), never on every interface", () => {
