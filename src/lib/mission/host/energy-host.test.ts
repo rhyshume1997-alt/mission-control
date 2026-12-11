@@ -159,6 +159,17 @@ describe("GET /api/v1/energy", () => {
       assert.equal(r.node("house").watts.available, true);
       assert.equal(r.node("house").watts.value, 1250 + 2100);
     });
+    it("only the battery charge is configured (no power entity): the battery is still installed and the house load is withheld with the reason", async () => {
+      const { battery, ...entities } = (home as any).entities;
+      const { power: _p, ...socOnly } = battery;
+      const r = await get(fx("ha-states.fixture.json"), { ...home, entities: { ...entities, battery: socOnly } } as typeof home);
+      assert.equal(r.node("battery").name, "Battery");
+      assert.equal(r.node("battery").futureBattery, false);
+      assert.equal(r.node("battery").watts.available, false);
+      assert.equal(r.node("house").watts.available, false);
+      assert.match(r.node("house").watts.reason, /Battery power is not available/);
+      assert.equal(r.body.view.battery.installed, true);
+    });
     it("explicitly not installed (no battery entity configured): a 0 W contribution is allowed", async () => {
       const { battery: _drop, ...entities } = (home as any).entities;
       const r = await get(fx("ha-states.fixture.json"), { ...home, entities } as typeof home);
