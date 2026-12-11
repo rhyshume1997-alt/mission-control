@@ -160,6 +160,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   const session = usePlatformSession();
   const visibleNav = navEntries
     .filter((item) => !item.module || moduleVisible(item.module, session.modules))
+    .filter((item) => !item.operatorOnly || session.role === "operator")
     .map((item) => item.to === "/assistant"
       ? { ...item, label: moduleLabel("assistant", session.modules?.find((entry) => entry.id === "assistant")?.configuration) }
       : item);
