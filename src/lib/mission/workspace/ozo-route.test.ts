@@ -16,7 +16,7 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
 });
 
 test("explicit commands are deterministic: the model is never needed for them", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does in Tolra"]) {
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra", "ask ChatGPT what lowStock does in Tolra"]) {
     assert.equal(ruleRoute(t, true, "Tolra")?.kind, "deterministic", t);
   }
 });
@@ -82,9 +82,9 @@ test("uncertainty is a question, never a guess", () => {
 });
 
 test("needs a stronger model: a proposal to hand the owner's own words to Claude Code, which the owner approves", () => {
-  const bad = modelRoute(null, "please pass that on and untangle this long thing", true, "Tolra");
+  const bad = modelRoute(null, "please pass that on and fix this long thing", true, "Tolra");
   assert.equal(bad.kind, "stronger");
-  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on and untangle this long thing" });
+  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on and fix this long thing" });
   const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
   assert.equal(noTask.kind, "stronger");
 });

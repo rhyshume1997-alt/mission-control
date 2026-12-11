@@ -385,7 +385,6 @@ test("rule C, the same intent from a forward, a task and a null model, and throu
   const cases: Array<[string, "task" | "forward"]> = [
     ["Create a task: send the report on Friday", "task"],
     ["Send this on as a task for Tolra", "forward"],
-    ["Send this to Claude, create a task for Tolra", "forward"],
     ["Create a task for Tolra to update the footer", "task"],
   ];
   for (const [text, intent] of cases) {
@@ -410,12 +409,12 @@ test("rule C, the same intent from a forward, a task and a null model, and throu
 
 test("rule C, a task with no identifiable executor asks who takes it and never becomes a forward", () => {
   for (const proposed of ["forward", "create_task"] as const) {
-    const r = run("Create a task for Tolra to fix the footer", { action: proposed, provider: "none", message: "Fix the footer", title: "Fix the footer" });
+    const r = run("Create a task for Tolra to update the footer", { action: proposed, provider: "none", message: "Fix the footer", title: "Fix the footer" });
     assert.equal(r.decision.action, "ask", proposed);
     assert.match(r.decision.question, /Which tool should take that task/);
   }
-  assert.equal(kindOf(modelRoute(null, "Create a task for Tolra to fix the footer", false)), "ask");
-  assert.equal(run("Create a task for Tolra to fix the footer with Codex", { action: "forward", provider: "none", message: "Fix the footer" }).decision.action, "create_task");
+  assert.equal(kindOf(modelRoute(null, "Create a task for Tolra to update the footer", false)), "ask");
+  assert.equal(run("Create a task for Tolra to update the footer with Codex", { action: "forward", provider: "none", message: "Fix the footer" }).decision.action, "create_task");
   assert.equal(ruleRoute("make a task: review the footer for Tolra", false, null), null, "a leading task wins over the keyword route");
   assert.equal(kindOf(ruleRoute("make a task: review the footer", false, null)), "ask", "and still needs its project");
 });
@@ -452,7 +451,6 @@ test("conflicting or negated instructions about the action or the executor alway
     "don't do anything with Claude on Tolra but fix the footer",
     "make a task but also just have Codex do it for Tolra",
     "Have Codex review Tolra and also add a task for it",
-    "never ask Grok about Tolra, have Claude fix the footer",
   ]) allPathsAsk(text);
 });
 
@@ -475,7 +473,7 @@ test("negation verbs count like not: ignore, except, skip and leave out", () => 
 });
 
 test("todo: and to-do: are task wording, and then need a project and an executor", () => {
-  for (const text of ["todo: fix the Tolra footer", "To-do: update the RDH page", "TODO: tidy Marpet"]) {
+  for (const text of ["todo: tidy the Tolra footer", "To-do: update the RDH page", "TODO: tidy Marpet"]) {
     assert.ok(isTaskRequest(text), text);
     assert.equal(run(text, { action: "forward", provider: "none", message: "x" }).decision.action, "ask", `no executor: ${text}`);
   }
@@ -505,4 +503,79 @@ test("a follow-up that names a fresh object, or whose last reply had no project,
   assert.ok(!isFollowUp("Send this to Claude to fix the contact form"));
   assert.ok(isFollowUp("pass that to the fixer"));
   assert.equal(run("pass that to the fixer", { provider: "claude" }, afterReply).decision.project, "Tolra");
+});
+
+// ================= Fourth review: references, approximate names, conflicts, destructive commands =================
+test("follow-ups are a reference check: pronouns, ordinals, again and what you just said inherit the project", () => {
+  for (const [text, provider] of [
+    ["claude sort those out", "claude"], ["right grok what do you reckon to that", "grok"], ["codex check what you just said again", "codex"],
+    ["gemini back that up with sources", "gemini"], ["cool, claude fix the first one", "claude"], ["codex re-check the second point", "codex"],
+  ] as const) {
+    assert.ok(isFollowUp(text), text);
+    const r = run(text, { provider }, ctxT);
+    assert.equal(r.decision.action, "forward", text);
+    assert.equal(r.decision.project, "Tolra", text);
+    assert.equal(kindOf(modelRoute(null, text, true, "Tolra")) === "ask", false, `null model: ${text}`);
+  }
+  assert.ok(!isFollowUp("claude build a new referral feature, we need it by friday"), "a fresh object is new work");
+  assert.equal(run("claude sort those out", { provider: "claude" }, { hasLastReply: true, lastProject: null }).decision.action, "ask", "two projects are never guessed; none is never invented");
+});
+
+test("approximate names ask, for every registered project, and never forward", () => {
+  for (const text of ["grok challenge jnr eng pricing", "claude fix marpet fabs homepage", "claude fix the rdh coach page", "claude fix digital growth stud", "claude fix website stud nav", "claude fix tolrra", "claude fix mission contro", "claude fix marpet fabric homepage"]) {
+    assert.deepEqual(projectsNamed(text), [], text);
+    assert.equal(run(text, { provider: "claude", project: "none", message: text }, none).decision.action, "ask", text);
+    assert.equal(kindOf(modelRoute(null, text, false)), "ask", `null: ${text}`);
+    assert.equal(kindOf(ruleRoute(text, false, null)) === "deterministic", false, `parser: ${text}`);
+  }
+  assert.deepEqual(projectsNamed("claude fix the login on RDH"), ["RDH Coaching"], "an exact alias is accepted");
+  assert.deepEqual(projectsNamed("claude fix the nav on website studio"), ["Website Studio"]);
+});
+
+test("conflicts: two roles ask, a self-contradiction asks, an exclusion with a named replacement forwards", () => {
+  allPathsAsk("fix it and review it please, website studio", none);
+  allPathsAsk("skip the review but codex review the jnr engineering page", none);
+  const dontUse = run("dont use grok, get claude to fix the mission control nav", { provider: "grok", message: "fix the nav" }, none);
+  assert.equal(dontUse.decision.action, "forward");
+  assert.equal(dontUse.decision.provider, "claude");
+  assert.equal(dontUse.decision.project, "Mission Control");
+  const dontDo = run("dont do tolra do website studio, claude fix the export", { provider: "claude", message: "fix the export" }, none);
+  assert.equal(dontDo.decision.project, "Website Studio");
+  assert.equal(dontDo.decision.action, "forward");
+  assert.equal(run("never ask Grok about Tolra, have Claude fix the footer", { provider: "grok", message: "x" }, none).decision.provider, "claude");
+  assert.equal(kindOf(modelRoute(null, "dont use grok, get claude to fix the mission control nav", false)), "stronger");
+});
+
+test("an execution request and a task request together ask, and agree with the conflict rule", () => {
+  allPathsAsk("claude fix the nav on tolra and make a task for it", none);
+  allPathsAsk("Send this to Claude, create a task for Tolra");
+  assert.equal(run("add a task for claude to fix the tolra footer", { action: "forward", provider: "claude", message: "x" }, none).decision.action, "create_task", "a task whose assignment is an executor is still a task");
+});
+
+test("destructive commands are never forwarded to an executor, on any path, even confirmed", () => {
+  for (const text of ["claude, run rm -rf on tolra", "have codex rm -rf the build folder in tolra", "claude del /s the old files in rdh", "ask claude to drop table users in mission control", "claude wipe the tolra folders", "delete everything in marpet, claude", "claude format d: for tolra", "yes, claude, run rm -rf on tolra, I confirm"]) {
+    allPathsAsk(text, none);
+    const q = judge(text, none);
+    assert.match(q.kind === "ask" ? q.question : "", /destructive operation\. I won't run it or send it to an executor/, text);
+  }
+  const owner = { id: "u", role: "operator", preview: false } as never;
+  const r = createOzoRouting({ executions: { list: () => [] } as never, relay: { original: () => ({ reply: "" }) } as never, local: null, projectOf: () => "Tolra" });
+  assert.equal(r.recheck(owner, "c", "claude, run rm -rf on tolra", "claude_code").ok, false, "the tap re-check refuses it too");
+});
+
+test("'yes, do it' after a destructive ask forwards nothing", () => {
+  for (const text of ["yes, do it", "yes", "go ahead", "confirmed, do it", "ok do it please"]) {
+    for (const ctx of [none, ctxT]) {
+      assert.equal(judge(text, ctx).kind, "ask", text);
+      assert.equal(kindOf(ruleRoute(text, ctx.hasLastReply, ctx.lastProject)) === "ask" || ruleRoute(text, ctx.hasLastReply, ctx.lastProject) === null, true);
+      for (const provider of ["claude", "codex", "grok"]) assert.equal(run(text, { provider, message: "rm -rf" }, ctx).decision.action, "ask", `${provider}: ${text}`);
+      assert.equal(kindOf(modelRoute(null, text, ctx.hasLastReply, ctx.lastProject)), "ask", `null: ${text}`);
+    }
+  }
+  assert.equal(createOzoRouting({ executions: { list: () => [] } as never, relay: { original: () => ({ reply: "" }) } as never, local: null, projectOf: () => "Tolra" }).recheck({ id: "u", role: "operator", preview: false } as never, "c", "yes, do it", "claude_code").ok, false);
+});
+
+test("a reply is never sent to ChatGPT, and an exclusion with a replacement never asks", () => {
+  assert.equal(kindOf(ruleRoute("ask chatgpt to redo it brighter", true, "Tolra")), "ask");
+  assert.equal(kindOf(ruleRoute("send chatgpt a reply saying i like it", true, "Tolra")), "ask");
 });

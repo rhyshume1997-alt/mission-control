@@ -220,13 +220,13 @@ test("when Qwen is unsure the owner is asked; an unusable answer proposes Claude
   a.l.brain.close();
   const junk = fake(() => "not json at all");
   const b = routing(junk.provider);
-  const out = await b.r.route(operator, "c", "sort the Tolra thing out");
+  const out = await b.r.route(operator, "c", "fix the Tolra thing");
   assert.equal(out.kind, "stronger");
-  assert.deepEqual(out.kind === "stronger" && out.action, { type: "send", to: "claude_code", text: "sort the Tolra thing out" });
+  assert.deepEqual(out.kind === "stronger" && out.action, { type: "send", to: "claude_code", text: "fix the Tolra thing" });
   b.l.brain.close();
   const long = fake();
   const c = routing(long.provider);
-  const o3 = await c.r.route(operator, "c", "please look at this for Tolra: " + "word ".repeat(400));
+  const o3 = await c.r.route(operator, "c", "please fix this for Tolra: " + "word ".repeat(400));
   assert.equal(o3.kind, "stronger");
   assert.equal(long.count("complete"), 0);
   c.l.brain.close();

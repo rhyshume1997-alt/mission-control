@@ -114,9 +114,9 @@ export type Action =
   | { type: "manual"; target: ManualTarget; text: string };
 export type Route =
   | { kind: "deterministic"; why: string; to: RelayTool | ManualTarget; project: string | null }
-  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action }
+  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action; task?: boolean }
   | { kind: "ask"; question: string; by: "keywords" | "model" | "rules" }
-  | { kind: "stronger"; summary: string; why: string; action: Action }
+  | { kind: "stronger"; summary: string; why: string; action: Action; project: string | null; task: boolean }
   | { kind: "paused"; message: string; reason: string };
 
 const NO_REPLY = "Which reply do you mean? There is no reply from a tool in this chat yet. Name the tool and say what you want, for example \"ask Codex to review src/stock.js\".";
@@ -146,7 +146,7 @@ export function ruleRoute(text: string, hasLastReply: boolean, lastProject: stri
   if (task) return null;
   // A reply cannot be sent to ChatGPT, and an explicit tool outranks a keyword's role guess ("claude put that image on the page" is code work for Claude).
   if (fwd?.to === "chatgpt") return askOf("ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.");
-  if (!named && !fwd && !manual && v.recipient !== null && providerTool[keywordProvider[k!]] !== (v.recipient === "claude" ? "claude_code" : v.recipient)) return null;
+  if (!named && !fwd && !manual && v.recipient !== null && keywordProvider[k!] !== v.recipient) return null;
   if (named || fwd || manual) return { kind: "deterministic", why: "The message names its tool, so it goes the ordinary way.", to: named?.tool ?? fwd?.to ?? manual!.target, project: v.project };
   const provider = keywordProvider[k!];
   if (refersToLastReply(text)) {
@@ -163,20 +163,26 @@ export function ruleRoute(text: string, hasLastReply: boolean, lastProject: stri
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
 export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null): Route {
-  const stronger = (why: string, to: RelayTool = "claude_code"): Route => {
+  const stronger = (why: string, to: RelayTool = "claude_code", project: string | null = null, task = false): Route => {
     const action: Action = { type: "send", to, text: text.trim() };
-    return { kind: "stronger", why, summary: `${why} Hand it to ${relayLabel[to]} instead? ${describe(action)}`, action };
+    return { kind: "stronger", why, summary: `${why} Hand it to ${relayLabel[to]} instead? ${describe(action)}`, action, project, task };
   };
   if (!proposed) {
     // No usable model answer is not a way round the policy: the owner's words go through the same three rules first,
     // with Claude Code as the stand-in executor only when the owner named nobody.
     const own = text.trim();
-    const stand: Decision = { action: "forward", provider: isTaskRequest(text) ? "none" : "claude", project: "none", message: own, question: "", title: "", priority: "normal", needsOther: false };
+    const stand: Decision = { action: "forward", provider: "none", project: "none", message: own, question: "", title: "", priority: "normal", needsOther: false };
     const checked = applyPolicy(stand, text, { hasLastReply, lastProject });
     if (checked.forcedAsk) return { kind: "ask", by: "rules", question: checked.decision.question };
-    const to = providerTool[checked.decision.provider];
+    const c = checked.decision, project = c.project === "none" ? null : c.project, isTask = c.action === "create_task";
+    if (c.provider === "chatgpt") {
+      const picture = own.replace(/^(?:please\s+)?(?:can you\s+)?(?:make|create|generate|draw|design|produce)\s+(?:me\s+)?(?:an?\s+)?/i, "");
+      const action: Action = { type: "manual", target: "chatgpt_image", text: picture || own };
+      return { kind: "propose", by: "keywords", project, summary: describe(action), action, task: isTask };
+    }
+    const to = providerTool[c.provider];
     if (!to) return { kind: "ask", by: "rules", question: "My small local model could not make sense of that. Which tool should I use: Claude Code, Codex, Gemini or Grok?" };
-    return stronger(to === "claude_code" ? "My small local model could not make sense of that." : `My small local model could not make sense of that, but you asked for ${relayLabel[to]}.`, to);
+    return stronger(to === "claude_code" ? "My small local model could not make sense of that." : `My small local model could not make sense of that, but you asked for ${relayLabel[to]}.`, to, project, isTask);
   }
   // The model proposes; the policy layer decides (ozo-policy.ts). Everything below reads the checked decision only.
   const policy = applyPolicy(proposed, text, { hasLastReply, lastProject });
@@ -202,7 +208,7 @@ export function modelRoute(proposed: Decision | null, text: string, hasLastReply
     else if (hasLastReply) action = { type: "forward_last", to, note: "" };
     else return { kind: "ask", by: "rules", question: NO_REPLY };
   }
-  return { kind: "propose", by: "model", project, summary: describe(action), action };
+  return { kind: "propose", by: "model", project, summary: describe(action), action, task: d.action === "create_task" };
 }
 
 // ---- Plain words when the small model cannot be used ----
