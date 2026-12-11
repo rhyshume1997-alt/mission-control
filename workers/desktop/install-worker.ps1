@@ -56,10 +56,10 @@ if ($legacy) {
   Stop-McProcessTree -RootPid ([int]$legacy.ProcessId)
 }
 
-# cmd.exe is used only to redirect output to the log file. The worker itself never runs a shell.
+# The supervisor starts Node directly and captures its output in the worker log.
 $runArguments = if ($PSBoundParameters.ContainsKey('ConfigDirectory')) { "run --config `"$configDir`"" } else { 'run' }
-$arguments = "/d /c `"`"$NodePath`" $NodeArguments `"$main`" $runArguments >> `"$log`" 2>&1`""
-$action = New-McSupervisedAction -Name 'worker' -Exe "$env:SystemRoot\System32\cmd.exe" -Arguments $arguments -WorkingDirectory (Split-Path $main) -SupervisorScript $supervisor -StateDirectory $logDir
+$arguments = "$NodeArguments `"$main`" $runArguments"
+$action = New-McSupervisedAction -Name 'worker' -Exe $NodePath -Arguments $arguments -WorkingDirectory (Split-Path $main) -SupervisorScript $supervisor -StateDirectory $logDir -OutputFile $log
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `

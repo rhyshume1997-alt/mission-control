@@ -43,6 +43,8 @@ if ($name -notmatch '^[A-Za-z0-9._-]{1,40}$' -or -not [IO.Path]::IsPathRooted([s
 
 Add-Type -TypeDefinition @'
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 public static class McJob {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr attributes, string jobName);
@@ -53,6 +55,30 @@ public static class McJob {
   [StructLayout(LayoutKind.Sequential)] struct BASIC { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
   [StructLayout(LayoutKind.Sequential)] struct IOC { public ulong a, b, c, d, e, f; }
   [StructLayout(LayoutKind.Sequential)] struct EXTENDED { public BASIC Basic; public IOC Io; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
+  public static int Run(ProcessStartInfo startInfo, string outputFile, Action<int> started) {
+    bool capture = !String.IsNullOrEmpty(outputFile);
+    startInfo.RedirectStandardOutput = capture;
+    startInfo.RedirectStandardError = capture;
+    using (var writer = capture ? new StreamWriter(new FileStream(outputFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) : null)
+    using (var child = new Process { StartInfo = startInfo }) {
+      if (writer != null) {
+        writer.AutoFlush = true;
+        DataReceivedEventHandler append = (sender, line) => {
+          if (line.Data != null) lock (writer) writer.WriteLine(line.Data);
+        };
+        child.OutputDataReceived += append;
+        child.ErrorDataReceived += append;
+      }
+      child.Start();
+      if (capture) {
+        child.BeginOutputReadLine();
+        child.BeginErrorReadLine();
+      }
+      started(child.Id);
+      child.WaitForExit();
+      return child.ExitCode;
+    }
+  }
   static IntPtr job = IntPtr.Zero; // Held for the life of this process. The only handle to the job: closing it ends the tree.
   /// <summary>Creates a kill-on-close job and puts the calling process in it. Returns "ok" or a description of what failed.</summary>
   public static string EnterKillOnCloseJob() {
@@ -102,10 +128,10 @@ try {
   if ($cfg.workingDirectory) { $psi.WorkingDirectory = [string]$cfg.workingDirectory }
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
-  $child = [System.Diagnostics.Process]::Start($psi)
-  Write-SupervisorLog "started '$name': child $($child.Id), kill-on-close job active"
-  $child.WaitForExit()
-  $code = $child.ExitCode
+  $code = [McJob]::Run($psi, [string]$cfg.outputFile, [Action[int]]{
+    param([int]$childPid)
+    Write-SupervisorLog "started '$name': child $childPid, kill-on-close job active"
+  })
   Write-SupervisorLog "'$name' exited with code $code; ending anything it left behind"
   exit $code
 } finally {

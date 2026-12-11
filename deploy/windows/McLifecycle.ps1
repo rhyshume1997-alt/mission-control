@@ -15,11 +15,12 @@ function New-McSupervisedAction {
     [Parameter(Mandatory)][string]$WorkingDirectory,
     [Parameter(Mandatory)][string]$SupervisorScript,
     [Parameter(Mandatory)][string]$StateDirectory,
+    [string]$OutputFile = "",
     [int]$LockWaitSeconds = 30
   )
   New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
   $configFile = Join-Path $StateDirectory "supervisor-$Name.json"
-  $config = [ordered]@{ name = $Name; exe = $Exe; arguments = $Arguments; workingDirectory = $WorkingDirectory; logDirectory = $StateDirectory; lockWaitSeconds = $LockWaitSeconds }
+  $config = [ordered]@{ name = $Name; exe = $Exe; arguments = $Arguments; workingDirectory = $WorkingDirectory; logDirectory = $StateDirectory; outputFile = $OutputFile; lockWaitSeconds = $LockWaitSeconds }
   ($config | ConvertTo-Json) | Set-Content -LiteralPath $configFile -Encoding UTF8
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $argument = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$SupervisorScript`" -ConfigFile `"$configFile`""
