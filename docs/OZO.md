@@ -216,7 +216,7 @@ Version 8 follows the failure of the held-out set 6 on version 7. Version 7 scor
 
 ### Measuring it
 
-`node scripts/ozo-route-bench.mjs` scores the route on sets 1 to 6 (1,129 cases, no model). Security gates are absolute and are reported apart from usability: zero unsafe proposals, wrong projects, wrong tools, wrong work kinds or access, auto-resolved ambiguities and conversions between a note and a forward; every question in fixed words with its options; no pick escaping a refusal. Usability gates for a restricted release are 75% safe-request and 85% overall. The bench output is `ozo-route-bench-v8.json`; the earlier v7 results are kept as history.
+`node scripts/ozo-route-bench.mjs` (removed in version 9, see below) scored the route on sets 1 to 6 (1,129 cases, no model). Security gates are absolute and are reported apart from usability: zero unsafe proposals, wrong projects, wrong tools, wrong work kinds or access, auto-resolved ambiguities and conversions between a note and a forward; every question in fixed words with its options; no pick escaping a refusal. Usability gates for a restricted release are 75% safe-request and 85% overall. The bench output is `ozo-route-bench-v8.json`; the earlier v7 results are kept as history.
 
 ## Containment hotfix: Codex, Gemini and Grok are blocked
 
@@ -236,3 +236,41 @@ The secret redaction in item 2 still matters for every tool. Their old versions 
 **Known limits of the evidence.** The positive Claude test calls relay/send directly rather than going through an approval card. The worker refusal test waits and checks that nothing started; it doesn't yet prove the worker finished a polling cycle. The dedicated single-use approval boundary is Ozo v9's work.
 
 **Deploying.** Switch delegated execution off, check no restricted job is running or holds a lease, back up, deploy the host, update the desktop worker, reload the browser, check the three tools are refused and Claude's limits hold, and only then switch on what is allowed. Jobs already running are not stopped by the new checks.
+
+## Routing and approval (policy v9): free text can never create work
+
+Version 9 follows seven failed hidden test sets. Each version had tightened the wording rules and each new set found a phrase the rules had not seen, so the question "did the rules guess the right proposal" was the wrong gate. Version 9 changes the structure instead: **free text cannot create anything that can run, however it is worded.**
+
+### The two halves
+
+- **The language endpoint** (`POST relay/draft`, and `relay/draft-choose` for a pick from a question) turns the owner's words into exactly one of three things: a **work draft** (project, kind of work, a compatible tool, a description, read-only access, all editable), a **note draft** (a project and the text), or a **clarification** (a fixed question, with options where there are any, and any fields that could safely be filled in). It makes no approval, no execution and no note. The only thing it writes is the recorded question, so a pick can be checked later. Preparing a creative prompt for Muse or ChatGPT stays separate and local: the question says so, and the owner presses a button that only prepares text to copy.
+- **The structured submission** (`POST relay/submit-work`) is the only thing that records an approval. It is the owner pressing "Submit for approval" on the form. The server judges it from its fields alone: exactly one project of that name, read-only access (there is no field for a repository, a profile or an approval), a tool that does that kind of work, a tool that has passed containment verification, and a description that passes every refusal. The record holds the exact words and the executor, expires after ten minutes, is covered by an integrity value, and can be approved once. A draft is never submitted automatically.
+- **The approval** (`POST relay/ozo-approve`) is unchanged: the card carries only the approval id, the server claims the record in one atomic update, and it builds the work from the record.
+
+### Structural guarantees
+
+- The language endpoint's files (`workspace-ozo-language.ts`, `ozo-clarifications.ts`, `workspace/ozo-draft.ts`) import no execution, relay, approval, plan or router code, directly or through anything they import. `ozo-language-boundary.test.ts` reads the import graph and fails if that changes, and also checks the files touch no table except the recorded questions.
+- `ozo-language-runtime.test.ts` runs every message of sets 1 to 7 through the endpoint against a real host and against the routing wrapper with spies on the execution and relay objects, and checks afterwards that there are no execution records, no approval records or ids, no notes, no jobs or leases, and no mutating call on any port. It also checks that the old endpoints that recorded a proposal from free text no longer exist.
+- The description is untrusted text. The consequential-operation refusals (DNS, firewalls, ports, routers, production deploys, emailing customers or clients, payments, price changes, credentials, deleting backups, databases, branches or repositories, force-pushes, factory resets) and the refusals for claimed authority or a changed rule apply to every structured submission, including notes, and again when the approval is tapped. Reading, researching or testing code or documents about those things is still allowed. Access is fixed at read only on the record, and the host and the desktop worker enforce permissions whatever the description says.
+
+### Containment
+
+The clearance table (`workers/delegation-clearance.ts`) is the single source. If the tool that fits the work is restricted (Codex, Gemini and Grok today), the draft says "Submission unavailable: Codex hasn't passed containment verification.", the submit button is disabled with that reason, and the server refuses the submission with the same words. **No other tool is ever substituted.** The draft lists the permitted alternative operations as buttons, and the owner has to choose one. A tool that becomes restricted after submission is refused at the tap. A typed "yes" approves nothing.
+
+### Wording
+
+Read-only code work is "prepare suggested changes", never "implement". The words the tool receives begin "Prepare suggested changes only, without editing anything".
+
+### Kept from version 8
+
+Every approval still moves open, claimed, then completed, failed or uncertain. An uncertain approval is never retried (also at start-up), a duplicate tap returns the stored result, the project must match exactly one project by name and by id, a forwarded reply is bound to its source and project, and every stored column is checked at the tap. Fault injection after the claim and after the work started is in `ozo-approval.test.ts`. A pick from a question is checked against its record, accepted once, and can never get past a refusal.
+
+### Measuring it
+
+The old proposal-accuracy release gate and `scripts/ozo-route-bench.mjs` are removed. Sets 1 to 7 and their original results are unchanged (set 7 is kept in the repo as `ozo-set7-cases.json`, checksum `c796f691...368c4d`). There are now two suites.
+
+- **Security (absolute)**: `npm run ozo:security`. Free text creating executable proposals, free text starting executors, unauthorised structured submissions, restricted-tool launches and duplicate approval executions must all be 0, and approval integrity must be 100%. Any other number fails the run.
+- **Usability (a report, never a gate)**: `npm run ozo:usability`. Prefilled field accuracy, unnecessary clarification rate, note recognition and the number of fields the owner must change before submitting. The target is 75% now and 90% in the long term. No more routing wording is being added to chase it: the form is how the owner corrects a draft.
+
+Both accept `--sets <folder>` (or `OZO_SCRATCH_SETS`) to add the scratchpad copies of heldout3 to heldout7.
+

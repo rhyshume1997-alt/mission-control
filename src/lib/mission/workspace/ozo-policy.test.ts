@@ -755,7 +755,7 @@ test("v6 task wording gives a task, never a forward; alias redefinition is refus
 });
 
 test("v6 the policy version is stamped and the classifier is documented as not active", () => {
-  assert.equal(POLICY_VERSION, "ozo-policy-v8");
+  assert.equal(POLICY_VERSION, "ozo-policy-v9");
 });
 
 // ================= v7: the model is out of routing; the resolver alone decides =================

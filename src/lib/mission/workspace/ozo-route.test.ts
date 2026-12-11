@@ -21,7 +21,7 @@ test("explicit commands are decided by rules: the model is never needed for them
   }
   assert.equal(ruleRoute("forward that to Gemini", false)?.kind, "ask", "no reply to forward");
   assert.equal(ruleRoute("forward that to ChatGPT", true)?.kind, "ask", "ChatGPT is never sent a reply");
-  for (const t of ["Get Muse to write the Friday email", "Make an image of a red barn"]) assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
+  for (const t of ["Get Muse to write the Friday email", "Make an image of a red barn"]) assert.equal(ruleRoute(t, true)?.kind, "ask", t + " (v8: a project is needed even to prepare a prompt)");
 });
 
 test("keyword rules decide image, research, review and second-opinion hand-offs", () => {
