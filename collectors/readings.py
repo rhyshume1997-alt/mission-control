@@ -276,5 +276,63 @@ def open_hwinfo_windows():
         kernel.CloseHandle(handle)
 
 
+# ---- read-only process-name checks (no command lines, no window titles, no process ids leave the machine) ----
+RESOLVE_NAMES = ("resolve.exe",)
+
+
+def process_names_windows() -> set | None:
+    """Lower-case executable names of the running processes, from the toolhelp snapshot: one in-process call, no
+    subprocess. None when the snapshot cannot be taken."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessEntry)]
+    kernel.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessEntry)]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    snap = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return None
+    names: set = set()
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(ProcessEntry)
+        ok = kernel.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            names.add(entry.szExeFile.lower())
+            ok = kernel.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snap)
+    return names
+
+
+def process_group(running: set | None, game_names: tuple, at: int) -> dict:
+    """DaVinci Resolve and "a game" as yes/no readings. `game_names` is the owner's own list (MC_GAME_PROCESSES);
+    with none configured, "a game is running" is reported unavailable, never as "no"."""
+    if running is None:
+        return {"source": "windows_processes", "at": at, "state": "unavailable", "reason": "The process list could not be read",
+                "values": {}, "missing": {"app.resolve": "unavailable", "app.game": "unavailable"}}
+    values = {"app.resolve": 1 if any(n in running for n in RESOLVE_NAMES) else 0}
+    group = {"source": "windows_processes", "at": at, "state": "live", "values": values}
+    if game_names:
+        values["app.game"] = 1 if any(n in running for n in game_names) else 0
+    else:
+        values["app.game"] = None
+        group["missing"] = {"app.game": "unavailable"}
+    return group
+
+
+def parse_game_names(text: str | None) -> tuple:
+    return tuple(sorted({n.strip().lower() for n in (text or "").split(",") if re.fullmatch(r"[A-Za-z0-9._ -]{1,60}\.exe", n.strip())}))[:40]
+
+
 def now_ms() -> int:
     return int(time.time() * 1000)

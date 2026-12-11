@@ -151,6 +151,32 @@ class HwinfoShm(unittest.TestCase):
         self.assertIn(status, ("absent", "denied", "error", "unstable", "ok"))
 
 
+class ProcessChecks(unittest.TestCase):
+    def test_resolve_yes_no_and_game_needs_the_owners_list(self):
+        g = R.process_group({"resolve.exe", "chrome.exe"}, (), NOW)
+        self.assertEqual(g["values"]["app.resolve"], 1)
+        self.assertIsNone(g["values"]["app.game"], "no list configured: unknown, not 'no'")
+        self.assertEqual(g["missing"]["app.game"], "unavailable")
+        g = R.process_group({"chrome.exe", "eldenring.exe"}, ("eldenring.exe",), NOW)
+        self.assertEqual((g["values"]["app.resolve"], g["values"]["app.game"]), (0, 1))
+
+    def test_unreadable_process_list_is_unavailable(self):
+        g = R.process_group(None, ("a.exe",), NOW)
+        self.assertEqual(g["state"], "unavailable")
+        self.assertEqual(g["values"], {})
+
+    def test_game_list_is_validated(self):
+        self.assertEqual(R.parse_game_names("Foo.exe, bar.exe, ../evil, nope"), ("bar.exe", "foo.exe"))
+        self.assertEqual(R.parse_game_names(None), ())
+
+    def test_real_snapshot_finds_this_python(self):
+        import sys
+        if sys.platform != "win32":
+            self.skipTest("Windows only")
+        names = R.process_names_windows()
+        self.assertTrue(names and any(n.startswith("python") for n in names))
+
+
 class WindowsCollectorIntegration(unittest.TestCase):
     def setUp(self):
         import windows_collector
@@ -183,10 +209,10 @@ class WindowsCollectorIntegration(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(R, "open_hwinfo_windows", return_value=("absent", None)):
             groups = self.w._collect_readings("GPU, 40, 5, 30, 100, 200, 1000, 2000, 0, 40\n")
-        self.assertEqual([g["source"] for g in groups], ["nvidia_smi", "hwinfo"])
-        self.assertEqual(groups[1]["reason"], "HWiNFO shared memory not enabled")
+        self.assertEqual([g["source"] for g in groups], ["nvidia_smi", "windows_processes", "hwinfo"])
+        self.assertEqual(groups[2]["reason"], "HWiNFO shared memory not enabled")
         with patch.object(R, "open_hwinfo_windows", side_effect=OSError("boom")):
-            self.assertEqual([g["source"] for g in self.w._collect_readings(None)], ["nvidia_smi"])
+            self.assertEqual([g["source"] for g in self.w._collect_readings(None)], ["nvidia_smi", "windows_processes"])
 
 
 if __name__ == "__main__":

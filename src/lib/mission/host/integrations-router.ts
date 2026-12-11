@@ -53,7 +53,7 @@ export function createIntegrations(db: DatabaseSync, config: HostConfig, deps: {
     };
   }
 
-  return async function handle(ctx: Context): Promise<Response> {
+  async function handle(ctx: Context): Promise<Response> {
     const { request, json } = ctx;
     if (!ctx.operator()) return json({ error: "not_found" }, 404);
     if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405, new Headers({ allow: "GET" }));
@@ -70,6 +70,8 @@ export function createIntegrations(db: DatabaseSync, config: HostConfig, deps: {
     } catch {
       return json({ error: "internal" }, 500);
     }
-  };
+  }
+  /** The same overview the operator route returns, for the restricted tablet feed (which keeps only counts and states). */
+  return Object.assign(handle, { overview: async () => buildOverview(await facts()) });
 }
 export type IntegrationsHandler = ReturnType<typeof createIntegrations>;

@@ -78,6 +78,11 @@ def _collect_readings(gpu_text: str | None) -> list:
     except Exception:  # noqa: BLE001 - isolation boundary
         pass
     try:
+        groups.append(readings_model.process_group(readings_model.process_names_windows(),
+                                                   readings_model.parse_game_names(os.environ.get("MC_GAME_PROCESSES")), readings_model.now_ms()))
+    except Exception:  # noqa: BLE001 - isolation boundary
+        pass
+    try:
         groups.append(readings_model.hwinfo_group(readings_model.open_hwinfo_windows, readings_model.now_ms()))
     except Exception:  # noqa: BLE001 - isolation boundary
         pass

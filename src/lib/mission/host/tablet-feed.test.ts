@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { createMissionHost } from "./router.ts";
+
+/**
+ * Route auth for the restricted tablet feed (GET /api/v1/tablet/feed): a signed-in viewer can read it and cannot act;
+ * anyone else is refused. Also checks what the feed holds, end to end through a real host on a disposable data folder.
+ */
+const OPERATOR = { email: "operator@localhost", password: "tablet-feed-test-operator-pw" };
+const VIEWER = { email: "tablet@localhost", password: "tablet-feed-test-viewer-pw" };
+
+async function setup(patch: Record<string, unknown> = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), "tablet-feed-"));
+  const clock = { now: Date.parse("2026-12-10T12:00:00.000Z") };
+  const host = createMissionHost({ dataDir, operatorEmail: OPERATOR.email, operatorPassword: OPERATOR.password, previewSession: false, sessionMs: 3_600_000 * 24, now: () => clock.now, ...patch });
+  const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) =>
+    host.handle(new Request(`http://localhost${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
+  const login = async (who: typeof OPERATOR) => (await raw("/api/v1/auth/login", "POST", { "x-mc-request": "1" }, who)).headers.get("set-cookie")!.split(";")[0]!;
+  const opCookie = await login(OPERATOR);
+  const made = await raw("/api/v1/admin/viewers", "POST", { "x-mc-request": "1", cookie: opCookie }, VIEWER);
+  assert.equal(made.status, 200);
+  const viewerCookie = await login(VIEWER);
+  const as = (cookie: string) => (path: string, method = "GET", body?: unknown) => raw(path, method, { "x-mc-request": "1", "sec-fetch-site": "same-origin", cookie }, body);
+  return { host, raw, clock, dir: dataDir, operator: as(opCookie), viewer: as(viewerCookie), opCookie, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+}
+
+async function addCollector(f: Awaited<ReturnType<typeof setup>>, name: string, platform: string, inventoryId: string) {
+  const r = await f.operator("/api/v1/collectors", "POST", { name, platform, inventoryId, intervalSec: 30 });
+  assert.equal(r.status, 200);
+  const { token } = (await r.json()) as { token: string };
+  return async (body: unknown) => { f.clock.now += 5_000; return f.raw("/api/v1/telemetry", "POST", { authorization: `Bearer ${token}` }, body); };
+}
+
+describe("the tablet feed: who may read it", () => {
+  it("refuses an anonymous caller, a forged cookie and non-session credentials", async () => {
+    const f = await setup();
+    try {
+      for (const headers of [{} as Record<string, string>, { cookie: "mc_session=forged" }, { authorization: "Bearer " + "A".repeat(43) }, { authorization: "Bearer vd-0123456789abcdef." + "B".repeat(43) }]) {
+        const r = await f.raw("/api/v1/tablet/feed", "GET", headers);
+        assert.equal(r.status, 401, JSON.stringify(headers));
+        assert.deepEqual(await r.json(), { error: "unauthorised" });
+      }
+    } finally { f.close(); }
+  });
+
+  it("lets a viewer and an operator read it, with the same body, uncached", async () => {
+    const f = await setup();
+    try {
+      const v = await f.viewer("/api/v1/tablet/feed");
+      assert.equal(v.status, 200);
+      assert.equal(v.headers.get("cache-control"), "no-store");
+      const vb = (await v.json()) as { schema: number; workstation: { status: string } };
+      assert.equal(vb.schema, 1);
+      assert.equal(vb.workstation.status, "not_connected");
+      const o = await f.operator("/api/v1/tablet/feed");
+      assert.equal(o.status, 200);
+      assert.deepEqual(Object.keys(await o.json()).sort(), Object.keys(vb).sort());
+    } finally { f.close(); }
+  });
+
+  it("is read-only: every other method is refused and nothing in the database changes", async () => {
+    const f = await setup();
+    try {
+      const count = () => (f.host.db.prepare("select (select count(*) from audit_log) a, (select count(*) from telemetry) t, (select count(*) from users) u").get() as { a: number; t: number; u: number });
+      const before = count();
+      for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+        for (const call of [f.viewer, f.operator]) {
+          const r = await call("/api/v1/tablet/feed", method, { anything: 1 });
+          assert.equal(r.status, 405, method);
+          assert.equal(r.headers.get("allow"), "GET");
+        }
+      }
+      await f.viewer("/api/v1/tablet/feed");
+      assert.deepEqual(count(), before);
+    } finally { f.close(); }
+  });
+
+  it("a viewer still cannot act anywhere else: the feed grants no extra reach", async () => {
+    const f = await setup();
+    try {
+      assert.equal((await f.viewer("/api/v1/collectors", "POST", { name: "x", platform: "windows", intervalSec: 30 })).status, 403);
+      assert.equal((await f.viewer("/api/v1/admin/viewers", "POST", { email: "z@localhost", password: "a-long-enough-password" })).status, 403);
+      assert.equal((await f.viewer("/api/v1/office/state")).status, 404);
+      assert.equal((await f.viewer("/api/v1/integrations/overview")).status, 404);
+      assert.equal((await f.viewer("/api/v1/viewer-devices")).status, 404);
+      assert.equal((await f.viewer("/api/v1/companion-credentials")).status, 404);
+      assert.equal((await f.viewer("/api/v1/hardware")).status, 404);
+    } finally { f.close(); }
+  });
+
+  it("the companion's viewer-device token is not accepted here and its own scope is unchanged", async () => {
+    const f = await setup();
+    try {
+      const made = await f.operator("/api/v1/viewer-devices", "POST", { name: "Desktop companion" });
+      assert.equal(made.status, 201);
+      const { token } = (await made.json()) as { token: string };
+      assert.equal((await f.raw("/api/v1/tablet/feed", "GET", { authorization: `Bearer ${token}` })).status, 401);
+      assert.equal((await f.raw("/api/v1/office/companion", "GET", { authorization: `Bearer ${token}` })).status, 200);
+    } finally { f.close(); }
+  });
+});
+
+describe("the tablet feed: what it holds", () => {
+  const telemetry = (over: Record<string, unknown> = {}) => ({
+    hostname: "desktop-secret-hostname", collectedAt: "2026-12-10T12:00:00Z", cpu: { percent: 22, tempC: null }, memory: { usedBytes: 8e9, totalBytes: 32e9 },
+    storage: [{ mount: "C:", usedBytes: 40, totalBytes: 100 }], network: { rxBytesPerSec: 2000, txBytesPerSec: 500 },
+    gpu: { name: "RTX", utilPercent: 9, tempC: 41, powerW: 38, vramUsedBytes: 4e9, vramTotalBytes: 16e9, source: "nvidia-smi" }, errors: [],
+    readings: [
+      { source: "nvidia_smi", at: Date.parse("2026-12-10T12:00:00Z"), state: "live", values: { "gpu.clock": 1100, "gpu.hotspot": null }, missing: { "gpu.hotspot": "unsupported" } },
+      { source: "hwinfo", at: Date.parse("2026-12-10T12:00:00Z"), state: "unavailable", reason: "HWiNFO shared memory not enabled", values: {}, missing: { "cpu.temp": "unavailable", "pump.rpm": "unavailable", "coolant.temp": "unavailable" } },
+    ], ...over,
+  });
+
+  it("carries a posted workstation's readings with source, unit and time, and HWiNFO's absence", async () => {
+    const f = await setup();
+    try {
+      const post = await addCollector(f, "Workstation", "windows", "workstation");
+      f.clock.now = Date.parse("2026-12-10T12:00:10Z");
+      assert.equal((await post(telemetry({ collectedAt: new Date(f.clock.now - 3000).toISOString() }))).status, 200);
+      const feed = (await (await f.viewer("/api/v1/tablet/feed")).json()) as any;
+      const w = feed.workstation;
+      assert.equal(w.status, "current");
+      const by = (k: string) => w.readings.find((r: any) => r.key === k);
+      assert.equal(by("gpu.util").value, 9);
+      assert.equal(by("gpu.util").source, "nvidia_smi");
+      assert.equal(by("gpu.clock").value, 1100);
+      assert.equal(by("gpu.hotspot").availability, "unsupported");
+      for (const k of ["cpu.temp", "pump.rpm", "coolant.temp"]) { assert.equal(by(k).availability, "unavailable"); assert.equal(by(k).value, null); assert.equal(by(k).reason, "HWiNFO shared memory not enabled"); }
+      assert.ok(feed.briefing.some((b: any) => /HWiNFO shared memory not enabled/.test(b.text)));
+    } finally { f.close(); }
+  });
+
+  it("when the collector falls silent the readings go stale and carry no current value", async () => {
+    const f = await setup();
+    try {
+      const post = await addCollector(f, "Workstation", "windows", "workstation");
+      f.clock.now = Date.parse("2026-12-10T12:00:10Z");
+      await post(telemetry({ collectedAt: new Date(f.clock.now - 3000).toISOString() }));
+      f.clock.now += 30 * 60_000;
+      const w = ((await (await f.viewer("/api/v1/tablet/feed")).json()) as any).workstation;
+      assert.notEqual(w.status, "current");
+      for (const r of w.readings.filter((x: any) => x.availability === "stale")) assert.equal(r.value, null);
+      assert.ok(w.readings.some((r: any) => r.availability === "stale"));
+      assert.ok(w.readings.every((r: any) => r.availability !== "live"));
+    } finally { f.close(); }
+  });
+
+  it("holds no secrets, titles or identifiers: no hostname, token, email, password or container name", async () => {
+    const f = await setup();
+    try {
+      const post = await addCollector(f, "Lenovo", "ubuntu", "lenovo");
+      f.clock.now = Date.parse("2026-12-10T12:00:10Z");
+      await post(telemetry({ docker: [{ name: "nextcloud-secret-name", status: "Up 1 hour", health: "healthy" }], collectedAt: new Date(f.clock.now - 3000).toISOString() }));
+      const text = await (await f.viewer("/api/v1/tablet/feed")).text();
+      for (const forbidden of ["desktop-secret-hostname", "nextcloud-secret-name", OPERATOR.email, OPERATOR.password, VIEWER.email, VIEWER.password, "token", "password", "secret", "authorization"]) {
+        assert.equal(text.toLowerCase().includes(forbidden.toLowerCase()), false, forbidden);
+      }
+      assert.ok(text.length < 60_000, `feed is ${text.length} bytes`);
+      const lenovo = (JSON.parse(text) as any).lenovo;
+      assert.equal(lenovo.readings.find((r: any) => r.key === "docker.running").value, 1);
+    } finally { f.close(); }
+  });
+
+  it("applies the owner's thresholds file, and reports a broken one without failing", async () => {
+    const f = await setup();
+    try {
+      const post = await addCollector(f, "Workstation", "windows", "workstation");
+      f.clock.now = Date.parse("2026-12-10T12:00:10Z");
+      await post(telemetry({ collectedAt: new Date(f.clock.now - 3000).toISOString(), gpu: { name: "RTX", utilPercent: 9, tempC: 90, powerW: 38, vramUsedBytes: 4e9, vramTotalBytes: 16e9, source: "nvidia-smi" } }));
+      let w = ((await (await f.viewer("/api/v1/tablet/feed")).json()) as any).workstation;
+      assert.equal(w.readings.find((r: any) => r.key === "gpu.temp").level, "no_threshold");
+      writeFileSync(join(f.dir, "telemetry-thresholds.json"), JSON.stringify({ "gpu.temp": { warnAbove: 80, criticalAbove: 88, reliability: "high" } }));
+      f.clock.now += 5_000;
+      w = ((await (await f.viewer("/api/v1/tablet/feed")).json()) as any).workstation;
+      assert.equal(w.readings.find((r: any) => r.key === "gpu.temp").level, "critical");
+      writeFileSync(join(f.dir, "telemetry-thresholds.json"), "{ not json");
+      f.clock.now += 5_000;
+      const bad = (await (await f.viewer("/api/v1/tablet/feed")).json()) as any;
+      assert.match(bad.thresholdProblems[0], /not valid JSON/);
+      assert.equal(bad.workstation.readings.find((r: any) => r.key === "gpu.temp").level, "no_threshold");
+    } finally { f.close(); }
+  });
+
+  it("a collector cannot smuggle an unknown sensor, a made-up source or a relabelled temperature", async () => {
+    const f = await setup();
+    try {
+      const post = await addCollector(f, "Workstation", "windows", "workstation");
+      f.clock.now = Date.parse("2026-12-10T12:00:10Z");
+      await post(telemetry({ collectedAt: new Date(f.clock.now - 3000).toISOString(), readings: [{ source: "evil", at: f.clock.now, state: "live", values: { "cpu.temp": 10 } }, { source: "hwinfo", at: f.clock.now, state: "live", values: { "evil.sensor": 1, "coolant.temp": 30 }, labels: { "coolant.temp": "CPU temperature" } }] }));
+      const w = ((await (await f.viewer("/api/v1/tablet/feed")).json()) as any).workstation;
+      assert.equal(w.readings.find((r: any) => r.key === "cpu.temp").value, null);
+      assert.equal(w.readings.find((r: any) => r.key === "coolant.temp").label, "Coolant temperature");
+      assert.equal(w.readings.some((r: any) => r.key === "evil.sensor"), false);
+    } finally { f.close(); }
+  });
+});

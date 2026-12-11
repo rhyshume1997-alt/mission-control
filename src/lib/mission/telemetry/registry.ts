@@ -3,7 +3,7 @@
  * so a collector cannot relabel a number (a coolant temperature can never turn up as a CPU temperature) and an unknown
  * key is dropped instead of shown. Pure: no HTTP, database or browser code.
  */
-export type Unit = "%" | "°C" | "W" | "MHz" | "B" | "B/s" | "RPM" | "s" | "count";
+export type Unit = "%" | "°C" | "W" | "MHz" | "B" | "B/s" | "RPM" | "s" | "count" | "flag";
 export type SensorGroup = "cpu" | "gpu" | "memory" | "storage" | "network" | "cooling" | "system";
 export type SensorDef = { label: string; unit: Unit; group: SensorGroup };
 
@@ -15,6 +15,7 @@ export const SOURCES = {
   hwinfo: "HWiNFO shared memory",
   linux_proc: "Linux (/proc and df)",
   docker: "Docker",
+  windows_processes: "Windows process list",
   host_clock: "Mission Control",
 } as const;
 export type SourceId = keyof typeof SOURCES;
@@ -46,6 +47,8 @@ export const SENSORS: Record<string, SensorDef> = {
   "sys.uptime": { label: "Uptime", unit: "s", group: "system" },
   "docker.running": { label: "Containers running", unit: "count", group: "system" },
   "docker.total": { label: "Containers listed", unit: "count", group: "system" },
+  "app.resolve": { label: "DaVinci Resolve running", unit: "flag", group: "system" },
+  "app.game": { label: "A game is running", unit: "flag", group: "system" },
   "docker.unhealthy": { label: "Containers unhealthy", unit: "count", group: "system" },
 };
 
