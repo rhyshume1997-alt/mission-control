@@ -21,6 +21,12 @@ export function UniverseHome({ fixture }: { fixture: boolean }) {
   const dataMode = useMission((s) => s.dataMode);
   const session = usePlatformSession();
   const panelRef = useRef<HTMLDivElement | null>(null);
+  // Keyboard users: focus moves into the tablet when it opens and returns to the Dashboard button when it closes.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open) { wasOpen.current = true; queueMicrotask(() => panelRef.current?.querySelector<HTMLElement>('[data-testid="tablet-close"]')?.focus()); }
+    else if (wasOpen.current) { wasOpen.current = false; queueMicrotask(() => document.querySelector<HTMLElement>('[data-testid="home-open-tablet"]')?.focus()); }
+  }, [open]);
   useEffect(() => { try { const d = window.localStorage.getItem(DOCK_KEY); if (isDock(d)) setDock(d); } catch { /* storage may be blocked */ } }, []);
   const chooseDock = (d: Dock) => { setDock(d); try { window.localStorage.setItem(DOCK_KEY, d); } catch { /* not saved */ } };
   const openPage = useCallback((to: string) => { setPath(to); setOpen(true); }, []);
@@ -32,13 +38,13 @@ export function UniverseHome({ fixture }: { fixture: boolean }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape" && open) { setOpen(false); return; }
-      if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && (e.altKey || !typing(e.target)) && !(e.target instanceof HTMLButtonElement && !e.altKey)) { e.preventDefault(); setOpen((o) => !o); }
+      if ((e.key === "t" || e.key === "T") && !e.ctrlKey && !e.metaKey && (e.altKey || !typing(e.target))) { e.preventDefault(); setOpen((o) => !o); }
     };
     const msg = (e: MessageEvent) => { if (e.origin !== window.location.origin) return; const d = e.data as { mcTablet?: string } | null; if (d?.mcTablet === "close") setOpen(false); else if (d?.mcTablet === "toggle") setOpen((o) => !o); };
     window.addEventListener("keydown", key); window.addEventListener("message", msg);
     return () => { window.removeEventListener("keydown", key); window.removeEventListener("message", msg); };
   }, [open]);
-  const place = dock === "full" ? "inset-3 sm:inset-5" : dock === "left" ? "bottom-3 left-3 top-3 w-[min(46rem,calc(100vw-1.5rem))] sm:bottom-5 sm:left-5 sm:top-5" : "bottom-3 right-3 top-3 w-[min(46rem,calc(100vw-1.5rem))] sm:bottom-5 sm:right-5 sm:top-5";
+  const place = dock === "full" ? "inset-x-3 bottom-3 top-14 sm:inset-x-5 sm:bottom-5 sm:top-14" : dock === "left" ? "bottom-3 left-3 top-3 w-[min(46rem,calc(100vw-1.5rem))] sm:bottom-5 sm:left-5 sm:top-5" : "bottom-3 right-3 top-3 w-[min(46rem,calc(100vw-1.5rem))] sm:bottom-5 sm:right-5 sm:top-5";
   return (
     <div className="fixed inset-0 overflow-hidden bg-black text-white" data-testid="universe-home">
       <UniversePage immersive fixture={fixture} initialRenderer="real" behind={behindMode(open, dock)} onOpenPage={(id) => openPage(pageForNode(id))} />

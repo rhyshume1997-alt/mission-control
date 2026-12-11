@@ -124,13 +124,35 @@ The new shaders cost more CPU time at Low and Ambient (3.8 and 6.2 ms, from shad
 | Extra VRAM | under 500 MB | under 1 GB | not separated from the browser (whole-machine delta 170 to 380 MB per run) | not proven |
 | Static idle | 0 frames | 0 frames | 0 frames in 3 s | met |
 
-## Journey gap alternative (prepared, not the default)
+## When journey evidence goes away (ruled by ChatGPT: hold, never return)
 
-Today, when a journey record goes stale, is interrupted or is removed, the ship flies home ("returning", then "docked"). That animates a trip no record shows. The alternative is built behind `?journeyGap=hold` (default unchanged, awaiting a ruling): the ship holds where it was last shown, dims, its label reads "Claude ship: journey record unavailable", and it fades out after about 5 seconds (instantly with reduced motion). If the record returns it resumes from where it was held. Browser check (`report-hold.json`): position fixed at the same value for 9 s for stale and removed, label correct, resume works, reduced motion holds with the label. To make it the default, change the initial value of `journeyGap` in `real-scene.ts` to "hold".
+An absent record never implies completion, return or arrival. The automatic return-and-dock is removed. The ship's states:
+
+| Evidence | Ship |
+|---|---|
+| Fresh, active record | Animates towards the recorded destination; confirmed arrival animates the docking. |
+| Stale (record exists but is unusable) | Holds position, dims, engine glow and exhaust off, label "Claude ship: stale". |
+| Interrupted (agent unavailable) | Holds, dims, label "interrupted" with the recorded reason in the tooltip, caption and live region. |
+| Removed (record gone) | Holds about 2.5 s, then fades out over about 2.5 s; label "unavailable". |
+| Evidence returns | Resumes from the new state at once. |
+| No journey | The existing idle look at home. |
+| Reduced motion | Immediate: dims at once, a removed record hides at once; the status text stays in the label, caption and live region. |
+
+Limit: the ship view carries no explicit "arrival confirmed" or "interrupted" field, so these are read from what the view does show (in transit but unusable, or unavailable agent, or docked after being away). Browser evidence: `report-journey.json` (stale, interrupted and removed, normal and reduced motion; position held, never docks or returns, restore resumes).
+
+## Universe home checks (second pass, `report-home2.json`, `report-switching.json`)
+
+- Keyboard: Tab reaches the scene labels, the view buttons, "Dashboard" and "Classic layout". Enter or `T` opens the tablet and moves focus to its Close button; Escape closes it and returns focus to "Dashboard". Universe home fills the window but does not use the browser Fullscreen API, so there is no fullscreen to exit; "Classic layout" leaves it.
+- Readability: the glass is 88% opaque dark with a 24 px blur. Worst case (white behind it) the panel is about rgb(35,39,50), which gives white text roughly 15:1 contrast (calculated). Screenshots over the planet: `home-2-tablet-right.png`, `home-3-tablet-left.png`.
+- FIXTURE visible: the scene banner and badge are always on screen; with the tablet docked full, the tablet starts below the banner, and its own FIXTURE badge and Demo or Actual badge are visible (the check reported the banner as covered only because it ignores pointer events).
+- One renderer: one canvas in the page, none in the tablet frame, one WebGL context. Polling: the only periodic request seen in 20 s was /api/v1/health, 1 with the tablet closed and 2 with it open. The extra one is the tablet's page doing its own health check, a known cost of showing the real pages in a frame.
+- Switching Home, classic, standard 3D, 2D and realistic, 10 cycles with garbage collection forced: geometries 114 and textures 40 every cycle; JS heap 16.0 to 21.0 MB, flattening (about 0.1 MB per cycle by the end).
+- Viewer (no session): home and realistic show only the station; tablet tabs follow the sidebar rules.
+- Off by default: a fresh browser context opens the classic layout, nothing stored. The setting is stored per browser (localStorage), not in the signed-in profile, so a fresh login on another browser also starts with it off.
 
 ## Owner approval
 
-On 2026-12-11 the owner reviewed the pass-2 planet, Universe home and glass tablet screenshots and said: "like it". That is visual approval for this direction only. Expanding to other worlds still waits for the technical gate on PR 41 (CI and the journey-honesty ruling).
+On 2026-12-11 the owner reviewed the pass-2 planet, Universe home and glass tablet screenshots and said: "like it". This is preliminary visual approval, not final interactive acceptance. Expanding to other worlds still waits for the technical gate on PR 41 (CI and the journey-honesty ruling).
 
 ## Universe home (experimental, off by default)
 

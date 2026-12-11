@@ -116,13 +116,19 @@ export class RealScene {
   private pathKey = "";
   private pathHome = "";
   /**
-   * What to draw when a journey record goes stale, is interrupted or is removed while the ship is away from home.
-   * "return" (default, current): the ship flies home. "hold" (the honest alternative, awaiting a ruling): it holds its position, dims,
-   * says "Journey record unavailable", then fades out (instantly with reduced motion). If the record comes back it resumes.
+   * When the evidence for a journey goes away the ship NEVER flies home, docks or arrives: an absent record implies no completion,
+   * return or arrival. It holds where it was last drawn, dims, and says why: "stale" (a record exists but is unusable), "interrupted"
+   * (the agent is unavailable; the recorded reason is shown) or "unavailable" (the record is gone: held briefly, then faded out).
+   * Reduced motion: instant (no fade tween); the status stays in the label, caption and live region.
    */
-  private journeyGap: "return" | "hold" = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("journeyGap") === "hold" ? "hold" : "return";
   private gapT = 0;
-  debugJourneyGap(mode: "return" | "hold") { this.journeyGap = mode; this.gapT = 0; this.setShipFade(1); this.updateShipLabel(); this.dirty = true; this.wake(); }
+  /** Which gap the ship is in, from the evidence now (null when a journey record backs it or the ship is at home). */
+  private gapKind(): null | "stale" | "interrupted" | "unavailable" {
+    const j = shipJourney(this.shipView ?? undefined); const v = this.shipView;
+    if (j.active || this.motion.s <= 0.5 || !this.ship) return null;
+    if (v && v.status === "in_transit") return v.available ? "stale" : "interrupted";
+    return "unavailable";
+  }
   private setShipFade(f: number) {
     const sh = this.ship; if (!sh) return;
     sh.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (!m) return; for (const x of Array.isArray(m) ? m : [m]) { const mm = x as THREE.MeshStandardMaterial; if (f < 1 && !mm.userData.fadeBase) mm.userData.fadeBase = { t: mm.transparent, o: mm.opacity }; const b = mm.userData.fadeBase as { t: boolean; o: number } | undefined; if (!b) continue; mm.transparent = f < 1 ? true : b.t; mm.opacity = b.o * f; if (f >= 1) delete mm.userData.fadeBase; } });
@@ -621,8 +627,16 @@ export class RealScene {
     const j = shipJourney(v ?? undefined);
     const dest = j.destination ? this.graph?.nodes.find((n) => n.id === j.destination)?.label ?? "an undrawn world" : null;
     const full = !v ? "Claude ship" : j.active ? `Claude ship: ${this.motion.dockedAt === "destination" ? "docked at" : "in transit to"} ${dest}${j.demo ? " (demonstration)" : ""}` : `Claude ship: docked${v.available ? "" : " (not connected)"}`;
-    const gapNow = this.journeyGap === "hold" && !j.active && this.motion.s > 0.5 && this.motion.dockedAt === null;
-    if (gapNow) { l.el.textContent = "Claude ship: journey record unavailable"; l.el.title = "Journey record unavailable. The ship is held where it was last shown and is not moving."; this.caption.dataset.ship = l.el.title; if (this.liveRegion.textContent !== l.el.title) this.liveRegion.textContent = l.el.title; return; }
+    const gk = this.gapKind();
+    if (gk) {
+      const why = gk === "stale" ? "stale: the journey record is no longer current" : gk === "interrupted" ? `interrupted: ${v?.reason ?? "the agent is unavailable"}` : "unavailable: the journey record is gone";
+      l.el.textContent = `Claude ship: ${gk}`;
+      l.el.title = `Claude ship ${why}. The ship is held where it was last shown and is not moving.`;
+      this.caption.textContent = `${l.el.title} Realistic (beta): an absent record never means the ship returned or arrived.`;
+      this.caption.dataset.ship = l.el.title;
+      if (this.liveRegion.textContent !== l.el.title) this.liveRegion.textContent = l.el.title;
+      return;
+    }
     l.el.textContent = j.active && j.demo ? "Claude ship (demo)" : "Claude ship";
     l.el.title = full;
     this.caption.textContent = `${full}. Realistic (beta): camera, spin, clouds and engine glow are decoration; a ship moves only while a journey record backs it.`;
@@ -652,8 +666,8 @@ export class RealScene {
     const eps = this.shipEndpoints(j.active ? j.destination : null);
     if (!eps) return;
     const destKnown = !!(j.active && eps.dest);
-    // When the record goes away the existing path is kept, so the ship visibly flies home along it instead of being teleported.
-    if (!destKnown && this.path && this.pathHome === eps.home.toArray().join(",") || (this.journeyGap === "hold" && !destKnown && this.path && this.motion.s > 0.5)) { this.updateShipLabel(); this.dirty = true; this.wake(); return; }
+    // When the record goes away the existing path is kept and the ship holds on it (it is never sent home or shown arriving).
+    if (!destKnown && this.path && this.motion.s > 0.5) { this.updateShipLabel(); this.dirty = true; this.wake(); return; }
     this.pathHome = eps.home.toArray().join(",");
     const key = `${destKnown ? j.destination : "-"}|${eps.home.toArray().join(",")}|${eps.dest?.toArray().join(",") ?? ""}`;
     if (key !== this.pathKey) {
@@ -669,26 +683,34 @@ export class RealScene {
     this.dirty = true; this.wake();
   }
 
+  private dimShipLights(k: number) {
+    const sh = this.ship; if (!sh) return;
+    for (const n of ["Engine_Glow", "Dock_Lights", "Nav_Strobe", "Nav_Red", "Nav_Green", "Work_Lights", "Window_Glow"]) for (const m of sh.mats.get(n) ?? []) m.emissiveIntensity = k;
+    sh.exhaust.forEach((m) => { m.visible = false; });
+  }
+
   private stepShip(dt: number) {
     const sh = this.ship;
     if (!sh || !this.path) return;
     const j = shipJourney(this.shipView ?? undefined);
     const active = !!(j.active && this.planets.has(j.destination ?? ""));
     const before = this.motion.phase;
-    const away = this.motion.s > 0.5 && this.motion.dockedAt === null;
-    const gap = this.journeyGap === "hold" && !active && away;
+    const gap = !active ? this.gapKind() : null;
     if (gap) {
-      // No record backs this journey: hold position and fade out. Nothing is drawn moving or arriving.
+      // No record backs this journey: hold position. Nothing is drawn moving, returning or arriving. Dim; a removed record then fades out.
+      const first = this.gapT === 0;
       this.gapT += dt;
-      this.motion = { ...this.motion, v: 0, thrusting: false, docking: false };
-      this.setShipFade(this.opts.reducedMotion ? 0 : Math.max(0, 1 - Math.max(0, this.gapT - 2.5) / 2.5) * 0.45);
+      this.motion = { ...this.motion, v: 0, bank: 0, thrusting: false, docking: false, phase: "holding" };
+      const dim = 0.55;
+      const fade = gap === "unavailable" ? (this.opts.reducedMotion ? 0 : Math.max(0, 1 - Math.max(0, this.gapT - 2.5) / 2.5)) : 1;
+      this.setShipFade(dim * fade);
       this.thrustLevel = 0;
-      if (before !== "holding") this.motion = { ...this.motion, phase: "holding" };
-      this.updateShipLabel(); this.dirty = true;
-      return;
+      this.dimShipLights(0.2);
+      if (first) this.updateShipLabel();
+      this.dirty = true;
+      return; // the ship stays exactly where it was last drawn
     }
-    if (this.gapT > 0) { this.gapT = 0; this.setShipFade(1); }
-    if (this.journeyGap === "hold" && !active && !away) { /* at home with no record: nothing to hold */ }
+    if (this.gapT > 0) { this.gapT = 0; this.setShipFade(1); this.updateShipLabel(); }
     this.motion = stepMotion(this.motion, this.path, { active, allowMotion: this.motionAllowed() }, dt);
     const pose = poseAt(this.path, this.motion);
     sh.group.position.set(pose.pos.x, pose.pos.y, pose.pos.z);
@@ -1065,7 +1087,7 @@ export class RealScene {
   resetStats() { this.cpu = []; this.frameDeltas = []; this.gpu = []; this.fpsWindow = []; this.frames = 0; }
   /** For the evidence scripts: camera state, the ship's motion state (no progress figure) and what is loaded. */
   cameraDebug() { return { distance: this.camera.position.distanceTo(this.controls.target), tweening: !!this.transition, target: this.controls.target.toArray(), view: this.view.kind }; }
-  debugState() { return { motion: { ...this.motion }, journey: shipJourney(this.shipView ?? undefined), loaded: { ...this.loadedFlags }, planets: [...this.planets.keys()], labels: [...this.labels.keys()], lost: this.lost, running: this.running, frames: this.frames }; }
+  debugState() { return { shipVisible: this.ship?.group.visible ?? null, gap: this.gapKind(), motion: { ...this.motion }, journey: shipJourney(this.shipView ?? undefined), loaded: { ...this.loadedFlags }, planets: [...this.planets.keys()], labels: [...this.labels.keys()], lost: this.lost, running: this.running, frames: this.frames }; }
   snapshot(): string { this.frame(0, performance.now()); return this.canvas.toDataURL("image/png"); }
 
   dispose() {

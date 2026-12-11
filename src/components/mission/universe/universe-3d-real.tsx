@@ -34,7 +34,7 @@ export default function Universe3DReal(p: Universe3DRealProps) {
     const w = window as unknown as DebugWindow;
     if (p.showStats) {
       w.__universeCamera = () => s.cameraDebug(); w.__universeSnapshot = () => s.snapshot();
-      w.__universeReal = { state: () => s.debugState(), stats: () => s.getStats(), resetStats: () => s.resetStats(), focus: (id: string | null, instant?: boolean) => s.focusNode(id, instant), skip: () => s.skip(), inspectShip: () => s.inspectShip(), fly: () => s.flyAroundStation(), context: (a: "lose" | "restore") => s.debugContext(a), shipRecord: (m: "restore" | "removed" | "stale" | "interrupted") => s.debugShipRecord(m), hidden: () => s.debugRunning(), lockScale: (v: number) => s.debugLockScale(v), journeyGap: (m: "return" | "hold") => s.debugJourneyGap(m) };
+      w.__universeReal = { state: () => s.debugState(), stats: () => s.getStats(), resetStats: () => s.resetStats(), focus: (id: string | null, instant?: boolean) => s.focusNode(id, instant), skip: () => s.skip(), inspectShip: () => s.inspectShip(), fly: () => s.flyAroundStation(), context: (a: "lose" | "restore") => s.debugContext(a), shipRecord: (m: "restore" | "removed" | "stale" | "interrupted") => s.debugShipRecord(m), hidden: () => s.debugRunning(), lockScale: (v: number) => s.debugLockScale(v) };
     }
     s.setBehind(latest.current.behind ?? null);
     s.setGraph(latest.current.graph, latest.current.placements);
