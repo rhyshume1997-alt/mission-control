@@ -1,0 +1,41 @@
+# Draft only. A later Mission Control approval is required before any pilot.
+name: homelab-n8n-draft
+
+services:
+  n8n:
+    profiles: [draft]
+    image: n8nio/n8n:3.4.5@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d
+    networks: [isolated]
+    environment:
+      DB_TYPE: sqlite
+      GENERIC_TIMEZONE: Europe/London
+      TZ: Europe/London
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Supply a dedicated key from the homelab secret store}
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_SECURE_COOKIE: "true"
+      N8N_PUBLIC_API_DISABLED: "true"
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      NODES_EXCLUDE: '["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger","n8n-nodes-base.readWriteFile","n8n-nodes-base.code"]'
+    volumes:
+      - data:/home/node/.n8n
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:5678/healthz', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    restart: "no"
+
+networks:
+  isolated:
+    internal: true
+
+volumes:
+  data:
