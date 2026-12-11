@@ -77,7 +77,8 @@ test("Jellyfin: renders as Docker Compose sees it, with and without the Intel GP
     assert.equal(plain.volumes.config.name, "jellyfin_jellyfin-config");
     const m = svc.volumes.find((v) => v.target === "/media");
     assert.equal(m.read_only, true);
-    assert.equal(m.bind.create_host_path, false);
+    // Older Compose releases (2.33) leave a false value out of the rendered output, so the file itself is checked too.
+    assert.ok(m.bind.create_host_path === false || (m.bind.create_host_path === undefined && /create_host_path: false/.test(readFileSync(join(repo, "deploy/homelab/jellyfin/compose.yml"), "utf8"))));
     assert.ok(!svc.volumes.some((v) => String(v.source).includes("docker.sock")));
     const gpu = render("compose.yml", "compose.intel-gpu.yml").services.jellyfin;
     assert.deepEqual(gpu.devices.map((d) => `${d.source}:${d.target}`), ["/dev/dri/renderD128:/dev/dri/renderD128"]);
