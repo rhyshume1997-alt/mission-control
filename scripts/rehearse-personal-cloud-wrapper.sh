@@ -7,7 +7,6 @@
 # there before). It refuses to start if any of those names already exists, so it can never touch something that was already there.
 # On Windows there is no `ss`; a small stand-in built on netstat is put first on PATH for the run.
 set -uo pipefail
-export MSYS_NO_PATHCONV=1
 here=$(cd "$(dirname "$0")/.." && pwd)
 win() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf %s "$1"; fi; }
 T=$(mktemp -d); umask 077
@@ -42,9 +41,15 @@ mk() { # service instance
     immich) printf 'POSTGRES_PASSWORD=%s\nDB_PASSWORD=%s\n' "$P" "$P";;
   esac > "$d/env"
 }
+remove_all() { # service instance: containers of the compose project, its network, and ONLY the named volumes derived from the instance (compose interpolation needs variables, so docker is used directly)
+  local svc=$1 inst=$2 c n v
+  for c in $(docker ps -aq --filter "label=com.docker.compose.project=$svc-$inst"); do docker rm -f -v "$c" >/dev/null 2>&1; done
+  for n in $(docker network ls -q --filter "label=com.docker.compose.project=$svc-$inst"); do docker network rm "$n" >/dev/null 2>&1; done
+  for v in $(volnames "$svc" "$inst"); do docker volume rm "$v" >/dev/null 2>&1; done
+}
 cleanup() {
   for sp in "${specs[@]}"; do svc=${sp%%:*}; inst=${sp##*:}
-    docker compose -f "$(win "$here/deploy/homelab/$svc/compose.yml")" -p "$svc-$inst" down -v >/dev/null 2>&1
+    remove_all "$svc" "$inst"
   done
   rm -rf "$T"
 }
@@ -57,33 +62,33 @@ if [ ${#specs[@]} -ge 2 ] && [ "${specs[0]%%:*}" = "${specs[1]%%:*}" ]; then
   bash "$here/deploy/homelab/personal-cloud.sh" "$s" "$b" up >/dev/null 2>&1 && fail "a copy of the other instance's secrets was accepted" || pass "a copy of the other instance's secrets was refused"
   mv "$T/etc/homelab-$s-$b/env.own" "$T/etc/homelab-$s-$b/env"
 fi
-# 3. up
+finish() { local svc=$1 inst=$2 # a second `up` of a running instance is accepted (its own port holder), then down: one stack at a time
+  bash "$here/deploy/homelab/personal-cloud.sh" "$svc" "$inst" up >/dev/null 2>&1 && pass "$svc $inst: a second up (re-run) is accepted" || fail "$svc $inst: re-run refused"
+  bash "$here/deploy/homelab/personal-cloud.sh" "$svc" "$inst" down >/dev/null 2>&1 && pass "$svc $inst: down" || fail "$svc $inst: down failed"
+  [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$svc-$inst")" ] && pass "$svc $inst: containers removed by down" || fail "$svc $inst: containers remain after down"
+  kept=0; for v in $(volnames "$svc" "$inst" | sed 1d); do docker volume ls -q | grep -qx "$v" && kept=$((kept+1)); done
+  [ "$kept" -ge 2 ] && pass "$svc $inst: volumes kept by down ($kept)" || fail "$svc $inst: volumes missing after down"
+}
+# 3. up (one stack at a time: each is taken down before the next starts)
 for sp in "${specs[@]}"; do svc=${sp%%:*}; inst=${sp##*:}; port=${PORT[$sp]}
   echo "== up $svc $inst"
   docker compose version >/dev/null 2>&1 || { echo "no docker compose"; exit 4; }
   out=$(bash "$here/deploy/homelab/personal-cloud.sh" "$svc" "$inst" up 2>&1) && pass "$svc $inst: up" || { fail "$svc $inst: up: $(echo "$out" | tail -3)"; continue; }
   ok=0
   for i in $(seq 1 60); do sleep 10
-    ps=$(docker compose -f "$(win "$here/deploy/homelab/$svc/compose.yml")" -p "$svc-$inst" ps --format '{{.Name}} {{.Health}} {{.State}}' 2>/dev/null)
+    ps=$(docker ps --filter "label=com.docker.compose.project=$svc-$inst" --format '{{.Names}} {{.Status}}' 2>/dev/null | tr -d '\r')
     [ "$(printf %s "$ps" | grep -c .)" -ge 3 ] || continue
-    [ -z "$(printf %s "$ps" | grep -v ' healthy running' || true)" ] && { ok=1; break; }
+    ! printf '%s\n' "$ps" | grep -vq ' Up ' && ! printf '%s\n' "$ps" | grep -qE 'starting|unhealthy' && printf '%s\n' "$ps" | grep -q '(healthy)' && { ok=1; break; }
   done
   [ $ok = 1 ] && pass "$svc $inst: every container healthy" || { fail "$svc $inst: not all healthy"; printf '%s\n' "$ps"; }
   code=$(curl -s -o /dev/null -w '%{http_code}' -m 15 "http://127.0.0.1:$port${URL[$svc]}"); case $code in 200|301|302|401|403) pass "$svc $inst: answers on loopback (HTTP $code)";; *) fail "$svc $inst: HTTP $code";; esac
-  docker compose -f "$(win "$here/deploy/homelab/$svc/compose.yml")" -p "$svc-$inst" ps --format '{{.Publishers}}' | grep -v '^\[\]$' | grep -q '0\.0\.0\.0\|::' && fail "$svc $inst: published beyond loopback" || pass "$svc $inst: published on 127.0.0.1 only"
-  if [ "$svc" = nextcloud ]; then echo "info: trusted proxies = $(docker exec "$svc-$inst-app-1" printenv TRUSTED_PROXIES)"; fi
-done
-# 4. a second `up` of a running instance is accepted (its own port holder), then down
-for sp in "${specs[@]}"; do svc=${sp%%:*}; inst=${sp##*:}
-  bash "$here/deploy/homelab/personal-cloud.sh" "$svc" "$inst" up >/dev/null 2>&1 && pass "$svc $inst: a second up (re-run) is accepted" || fail "$svc $inst: re-run refused"
-  bash "$here/deploy/homelab/personal-cloud.sh" "$svc" "$inst" down >/dev/null 2>&1 && pass "$svc $inst: down" || fail "$svc $inst: down failed"
-  [ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$svc-$inst")" ] && pass "$svc $inst: containers removed by down" || fail "$svc $inst: containers remain after down"
-  kept=0; for v in $(volnames "$svc" "$inst" | sed 1d); do docker volume ls -q | grep -qx "$v" && kept=$((kept+1)); done
-  [ "$kept" -ge 2 ] && pass "$svc $inst: volumes kept by down ($kept)" || fail "$svc $inst: volumes missing after down"
+  docker ps --filter "label=com.docker.compose.project=$svc-$inst" --format '{{.Ports}}' | tr -d '\r' | grep -q '0\.0\.0\.0\|\[::\]' && fail "$svc $inst: published beyond loopback" || pass "$svc $inst: published on 127.0.0.1 only"
+  if [ "$svc" = nextcloud ]; then echo "info: trusted proxies = $(docker exec "$svc-$inst-app-1" printenv TRUSTED_PROXIES 2>&1 | head -1)"; fi
+  finish "$svc" "$inst"
 done
 # 5. remove exactly what these runs made
 for sp in "${specs[@]}"; do svc=${sp%%:*}; inst=${sp##*:}
-  docker compose -f "$(win "$here/deploy/homelab/$svc/compose.yml")" -p "$svc-$inst" down -v >/dev/null 2>&1
+  remove_all "$svc" "$inst"
   left=0; for v in $(volnames "$svc" "$inst"); do docker volume ls -q | grep -qx "$v" && left=$((left+1)); done
   [ $left = 0 ] && pass "$svc $inst: its volumes removed afterwards" || fail "$svc $inst: $left volumes left"
 done

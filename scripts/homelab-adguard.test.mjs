@@ -481,9 +481,10 @@ function stubDir(tmp) {
 function setup(s) {
   const tmp = mkdtempSync(join(tmpdir(), "adguard-install-")).replaceAll("\\", "/");
   const state = `${tmp}/state`;
-  const installDir = s.seed === undefined ? join(repo, dir) : `${tmp}/copy`;
+  const installDir = s.seed === undefined ? join(repo, dir) : `${tmp}/deploy/homelab/adguard`; // the same depth as the real folder, so ../../restore-guard.sh resolves
   if (s.seed !== undefined) {
-    mkdirSync(installDir);
+    mkdirSync(installDir, { recursive: true });
+    copyFileSync(join(repo, "deploy/restore-guard.sh"), `${tmp}/deploy/restore-guard.sh`);
     for (const f of COPIES) copyFileSync(join(repo, dir, f), join(installDir, f));
     write(join(installDir, "dns-seed.yaml"), s.seed);
   }

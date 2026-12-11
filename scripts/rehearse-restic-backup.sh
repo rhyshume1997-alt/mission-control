@@ -9,6 +9,9 @@ win() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf %s "
 pass() { echo "PASS: $*"; }; fail() { echo "FAIL: $*"; fails=$((fails+1)); }
 cleanup() { docker volume rm "$SRC" "$SRC2" "$id-restored" "$id-restored2" "$id-wrongkey" "$id-damaged" >/dev/null 2>&1; rm -rf "$T"; }
 trap cleanup EXIT; umask 077
+# Git Bash on Windows has no flock; a stand-in that always succeeds is put first on PATH for this one-process rehearsal only (it proves nothing about locking).
+if ! command -v flock >/dev/null; then mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 0\n' > "$T/bin/flock"; chmod +x "$T/bin/flock"; export PATH="$T/bin:$PATH"; echo "note: no flock here; using a stand-in (locking is not exercised in this run)"; fi
+export HOMELAB_LOCK_DIR="$T" HOMELAB_RESTORE_STATE_DIR="$T/state"
 mkdir -p "$T/keys" "$T/repo"; printf 'restic-%s-passphrase\n' "$$" > "$T/keys/pw"; printf 'wrong-%s-passphrase-x\n' "$$" > "$T/keys/wrong"
 chmod 600 "$T/keys/pw" "$T/keys/wrong"
 REPO=$(win "$T/repo"); PW=$(win "$T/keys/pw"); WRONG=$(win "$T/keys/wrong")
@@ -32,7 +35,6 @@ out=$(bash "$B/restic-restore.sh" "$REPO" latest "$SRC" "$id-restored" 2>&1) && 
 got=$(docker run --rm -v "$id-restored":/r:ro alpine:3.20 sh -c 'cat /r/db.sqlite /r/sub/key; stat -c "%u:%g %a" /r/db.sqlite; ls /r')
 echo "$got" | grep -q workflow-v2 && pass "restored the latest version of the file" || fail "content: $got"
 echo "$got" | grep -q RESTORE-INCOMPLETE && fail "an old-style marker file was left in the data" || pass "no marker file in the restored data (state is kept outside it)"
-export HOMELAB_RESTORE_STATE_DIR="$T/state"
 grep -q '^complete ' "$T/state/$id-restored.state" 2>/dev/null && pass "restore state is complete (kept outside the volume)" || fail "no complete state recorded"
 ( . "$B/../../restore-guard.sh"; die() { echo "$*" >&2; exit 1; }; rg_usable "$id-restored" ) >/dev/null 2>&1 && pass "an installer's check accepts the complete restore" || fail "complete restore refused by rg_usable"
 # a volume that has its OWN top-level data folder (the old move-up pattern collided here)

@@ -427,7 +427,8 @@ test("restic scripts: pinned image, read-only source mounts, password by file, a
   assert.match(b, /RESTIC_PASSWORD_FILE=\/pw/);
   const r = code("deploy/homelab/backup/restic-restore.sh");
   assert.match(r, /-v "\$repo":\/repo:ro/, "the repository is read-only during a restore");
-  assert.match(r, /already exists; nothing is overwritten/);
+  assert.match(r, /rg_new_volume/); // the guard refuses an existing name: "already exists ... nothing is overwritten"
+  assert.match(readFileSync(join(repo, "deploy/restore-guard.sh"), "utf8"), /already exists\. Choose a name that is not in use; nothing is overwritten/);
   // P1 hardening: no network, no live-volume override, a failed docker ps is not "nothing running", the same password checks both ways
   for (const f of ["restic-backup.sh", "restic-restore.sh"]) {
     const t = code(`deploy/homelab/backup/${f}`);
@@ -485,7 +486,7 @@ exit 0
   let r = run(["nextcloud", "business", "up"]);
   assert.notEqual(r.status, 0); assert.match(r.stderr, /never falls back to the 'personal' secrets/); assert.doesNotMatch(calls(), /docker compose /);
   // 2. credentials copied from the other instance: refused whether the whole file or just one password is shared; short ones too
-  writeFileSync(business, readFileSync(personal));
+  writeFileSync(business, readFileSync(personal), { mode: 0o600 });
   r = run(["nextcloud", "business", "up"]);
   assert.notEqual(r.status, 0); assert.match(r.stderr, /same value as/); assert.doesNotMatch(calls(), /docker compose /);
   writeFileSync(business, `POSTGRES_PASSWORD=${pw("b1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("p2")}\n`, { mode: 0o600 });

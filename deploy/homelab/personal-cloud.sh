@@ -47,7 +47,10 @@ if [[ $act == up ]]; then
   [[ -f $env_file && ! -L $env_file ]] || die "$env_file does not exist (or is a link). Create it first (docs/homelab/PERSONAL-CLOUD.md); a '$inst' instance never falls back to the '$other' secrets."
   case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
     got=$(stat -c '%a %u' "$env_file") || die "could not read $env_file's owner"
-    [[ $got == "600 0" || $got == "400 0" ]] || die "$env_file must be owned by root with mode 600 or 400 (it is: $got)";; esac
+    want_uid=0
+    # HOMELAB_PERSONAL_CLOUD_ETC is only for tests and rehearsals on a developer machine (the Lenovo never sets it): there the invoking user may own the file.
+    [[ -z ${HOMELAB_PERSONAL_CLOUD_ETC:-} ]] || want_uid=$(id -u)
+    [[ $got == "600 $want_uid" || $got == "400 $want_uid" ]] || die "$env_file must be owned by $([[ $want_uid == 0 ]] && echo root || echo "user $want_uid") with mode 600 or 400 (it is: $got)";; esac
   grep -qE '^HOMELAB_INSTANCE=' "$env_file" && ! grep -qxF "HOMELAB_INSTANCE=$inst" "$env_file" && die "$env_file names a different instance; refusing."
   # Independent credentials: no secret-like value (PASSWORD, PASS, SECRET, KEY, TOKEN) in this file may equal ANY secret-like value in any OTHER
   # homelab secrets file (this service's other instance, or another service's), and each must be at least 12 characters. Values are never printed.

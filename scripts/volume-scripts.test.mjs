@@ -67,8 +67,8 @@ function sandbox() {
   mkdirSync(bin);
   writeFileSync(join(bin, "docker"), SHIM);
   chmodSync(join(bin, "docker"), 0o755);
-  // Git Bash has no flock; there a stand-in is used (FAKE_LOCK_HELD=1 makes it report "someone else holds the lock"). Linux uses the real one.
-  if (spawnSync("bash", ["-c", "command -v flock"]).status !== 0) { writeFileSync(join(bin, "flock"), `#!/usr/bin/env bash\n[ "$FAKE_LOCK_HELD" != 1 ]\n`); chmodSync(join(bin, "flock"), 0o755); }
+  // A stand-in flock is always used, so FAKE_LOCK_HELD=1 can say "someone else holds the lock" on any platform (the real lock is exercised in the Docker rehearsals).
+  writeFileSync(join(bin, "flock"), `#!/usr/bin/env bash\n[ "$FAKE_LOCK_HELD" != 1 ]\n`); chmodSync(join(bin, "flock"), 0o755);
   const store = join(root, "store");
   mkdirSync(join(store, "vol"), { recursive: true });
   // MSYS2_ARG_CONV_EXCL: Git Bash on Windows would otherwise rewrite "/data" and "/backup" before they reach the stand-in.
