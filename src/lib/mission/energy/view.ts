@@ -206,7 +206,7 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
     for (const x of h.import ?? []) if (x.complete && x.kwh !== null) { const k = Math.floor(x.start / HOUR_MS) * HOUR_MS; const e = hourly.get(k) ?? { kwh: 0, n: 0 }; e.kwh += x.kwh; e.n += 1; hourly.set(k, e); }
     const hrs = [...hourly.entries()].filter(([, e]) => e.n === 2).map(([startMs, e]) => ({ startMs, kwh: e.kwh })).sort((p, q) => p.startMs - q.startMs);
     const split = now - 24 * HOUR_MS;
-    unusual = detectUnusual(hrs.filter((x) => x.startMs < split), hrs.filter((x) => x.startMs >= split), "hourly grid import from the stored readings (hours with both half-hour readings)");
+    unusual = detectUnusual(hrs.filter((x) => x.startMs < split), hrs.filter((x) => x.startMs >= split), demo ? "hourly grid import from demonstration readings (hours with both half-hour readings)" : "hourly grid import from the stored readings (hours with both half-hour readings)");
     // Only days with a complete, priced import record enter the projection. Export revenue is used only when it can be stated for the day.
     const useExport = Boolean(tariff?.export && h.export);
     for (const bkt of bucketise(series, tariff, day, monthBounds(now).startMs, Math.min(cap, today.startMs))) {
@@ -228,7 +228,7 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
     generatedAt: now, dataThrough: (h?.import ?? []).reduce<number | null>((m, x) => (x.complete && x.kwh !== null && (m === null || x.end > m) ? x.end : m), null), status, statusText, demo, readAt: readings.readAt, nodes, flows, telemetry, today: todaySum, last7, charts,
     historyNote: hasHistory ? null : "No energy history is stored yet. Home Assistant is read for current values only, so history, costs and the monthly bill appear when half-hourly readings are available.",
     cheapest: upcomingCheapest(tariff, now), recommendations: recs, unusual, bill, billForecast, wall: { workstation: ws, server: sv }, devices, advice,
-    battery: { installed: batteryInstalled, scenarios, note: batteryInstalled ? "A battery is configured. The scenarios below compare a different size." : "No battery is installed. These are illustrative scenarios built from your own history, not quotes." },
+    battery: { installed: batteryInstalled, scenarios, note: demo ? "These scenarios use invented demonstration history." : batteryInstalled ? "A battery is configured. The scenarios below compare a different size." : "No battery is installed. These are illustrative scenarios built from your own history, not quotes." },
     tariffName: tariff?.name ?? null, tariffSource: tariff?.source ?? null,
   };
 }
