@@ -57,11 +57,13 @@ export const REGISTER_COVERED_BY_OVERVIEW: Readonly<Record<string, string>> = {
   "smart-plugs": "electricity",
   sunshine: "sunshine",
 };
-export const coveredByOverview = (registerId: string): string | null => REGISTER_COVERED_BY_OVERVIEW[registerId] ?? null;
+export const coveredByOverview = (registerId: string): string | null => (Object.hasOwn(REGISTER_COVERED_BY_OVERVIEW, registerId) ? REGISTER_COVERED_BY_OVERVIEW[registerId]! : null);
 
 /** What a polled page holds. After one success a failed refresh makes it stale; it never silently shows old data as current. */
 export type Loaded<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; value: T; okAt: number; stale: boolean };
 export type Outcome<T> = { ok: true; value: T; at: number } | { ok: false };
+/** A manual retry keeps the last good response, so a failed retry shows it as stale instead of throwing it away. */
+export const beginRetry = <T>(prev: Loaded<T>): Loaded<T> => (prev.state === "ready" ? prev : { state: "loading" });
 export function applyOutcome<T>(prev: Loaded<T>, outcome: Outcome<T>): Loaded<T> {
   if (outcome.ok) return { state: "ready", value: outcome.value, okAt: outcome.at, stale: false };
   return prev.state === "ready" ? { ...prev, stale: true } : { state: "failed" };

@@ -77,3 +77,19 @@ describe("a failed refresh after a success is stale, and recovers", () => {
     assert.deepEqual(applyOutcome<string>({ state: "loading" }, { ok: false }), { state: "failed" });
   });
 });
+
+describe("hardening and retry", () => {
+  it("coveredByOverview ignores inherited object keys", () => {
+    for (const k of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) assert.equal(coveredByOverview(k), null, k);
+    assert.equal(coveredByOverview("n8n"), "n8n");
+  });
+  it("a manual retry keeps the last good response, so a failed retry shows stale", async () => {
+    const { applyOutcome, beginRetry } = await import("./present.ts");
+    let s = applyOutcome<string>({ state: "loading" }, { ok: true, value: "a", at: 5 });
+    s = beginRetry(s);
+    assert.equal(s.state, "ready");
+    s = applyOutcome(s, { ok: false });
+    assert.deepEqual(s, { state: "ready", value: "a", okAt: 5, stale: true });
+    assert.deepEqual(beginRetry<string>({ state: "failed" }), { state: "loading" });
+  });
+});

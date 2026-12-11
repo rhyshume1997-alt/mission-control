@@ -16,7 +16,7 @@ Home Assistant, electricity usage and tariff, solar and battery, the Sunshine/Mo
 ## What you must supply
 
 1. **Home Assistant address.** `https://...`, or `http://` to a private or Tailscale address literal such as `http://192.168.1.20:8123`. A name over plain `http` (for example `homeassistant.local`) is refused. Reach it over your LAN or tailnet only.
-2. **A long-lived access token**, made for this alone (your Home Assistant profile, Security, Long-lived access tokens). Put it alone in a file readable only by the Mission Control service account (mode 0600), for example `/etc/mission-control/ha-token`. **Use a dedicated, non-admin Home Assistant user for this token** (not your own account): a token acts as the user who made it, so an admin token could do far more than Mission Control ever asks. Create the user, give it access only to the entities you list, make the token while signed in as that user, and revoke it if unused. Mission Control only ever sends GET to `/api/states`, but the token's real reach is set in Home Assistant, not here.
+2. **A long-lived access token**, made for this alone (your Home Assistant profile, Security, Long-lived access tokens). Put it alone in a file readable only by the Mission Control service account (mode 0600), for example `/etc/mission-control/ha-token`. **Use a dedicated Home Assistant user for this token, never your own account or an administrator.** A token acts as the user who made it. Be clear about what a non-admin user can do: in a standard Home Assistant setup a user in the default Users group can read **and control every entity**, and a user in the Read-only group can read every entity. Neither is limited to the few entities Mission Control uses. Put the dedicated user in the **Read-only group at the least**. Limiting it to specific entities needs a custom permission policy in Home Assistant, which is set there, not here. Mission Control only ever sends GET to `/api/states`, but the token's real reach is whatever Home Assistant grants it. Make the token while signed in as that user, and revoke it if unused. Mission Control only ever sends GET to `/api/states`, but the token's real reach is set in Home Assistant, not here.
 3. **A configuration file** (no secrets), for example `/etc/mission-control/home.json`:
 
 ```json
@@ -54,7 +54,12 @@ Preview and simulation hosts ignore both. A bad configuration file stops the hos
 
 ## How fresh a reading must be
 
-Freshness comes from each sensor's own `last_updated` in Home Assistant, shown on the page as "sensor last changed ...", never from when Mission Control fetched it. A reading older than its limit is not shown as current and counts as a failed check (so that group goes Degraded, never Operational): power 15 minutes, energy counters and battery charge 2 hours, on/off states 24 hours. A time more than 5 minutes in the future is refused. A sensor that never changes (for example solar power sitting at exactly 0 W overnight) will read as stale, so make Home Assistant refresh it.
+Freshness comes from Home Assistant's own times for each sensor, never from when Mission Control fetched it. **Fetching `/api/states` does not refresh any sensor's times**: a fetch of an old state is still an old state.
+
+* The page shows `last_updated` as "sensor last changed" (and `last_reported`, when Home Assistant provides it).
+* Freshness is judged on `last_reported` when it is present, because a steady sensor (for example solar power reporting 0 W overnight) keeps reporting while `last_updated` does not move. If `last_reported` is absent, the cautious fallback is `last_updated`, and the reason says so. If neither is recent enough, the reading is stale.
+* A reading older than its limit is not shown as current and counts as a failed check (so that group goes Degraded, never Operational): power 15 minutes, energy counters and battery charge 2 hours, on/off states 24 hours. A time more than 5 minutes in the future is refused.
+* On the energy page each reading is judged on its own time, so one old sensor never hides the fresh ones.
 
 A missing or unusable token file means no request is sent, so Home Assistant shows "Configured but unverified" with the reason, not Degraded.
 

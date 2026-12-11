@@ -182,3 +182,29 @@ describe("Ozo boundary", () => {
     assert.deepEqual(s.facts, []);
   });
 });
+
+describe("energy freshness is per reading", () => {
+  const MIN = 60_000;
+  const live = (r: Parameters<typeof buildEnergyView>[0]["readings"]) => buildEnergyView({ now: NOW, source: "home_assistant", readings: r, tariff: null });
+  const watts = (v: ReturnType<typeof buildEnergyView>, id: string) => v.nodes.find((n) => n.id === id)!.watts;
+  it("a 12-minute-old power reading is available (it passes Home Assistant's 15-minute rule)", () => {
+    const v = live({ readAt: NOW - 12 * MIN, gridW: 300, solarW: 100, updatedAt: { gridW: NOW - 12 * MIN, solarW: NOW - 12 * MIN } });
+    assert.equal(v.status, "live");
+    assert.ok(watts(v, "grid").available && watts(v, "solar").available);
+  });
+  it("one fresh and one older-but-allowed reading are both available", () => {
+    const v = live({ readAt: NOW - 14 * MIN, gridW: 300, solarW: 100, updatedAt: { gridW: NOW - 14 * MIN, solarW: NOW - MIN } });
+    assert.ok(watts(v, "grid").available && watts(v, "solar").available);
+  });
+  it("one too-old reading does not blank the others, and the status says how many are missing", () => {
+    const v = live({ readAt: NOW - MIN, gridW: 300, solarW: 100, updatedAt: { gridW: NOW - 16 * MIN, solarW: NOW - MIN } });
+    assert.equal(watts(v, "grid").available, false);
+    assert.ok(watts(v, "solar").available);
+    assert.equal(v.status, "live");
+    assert.match(v.statusText, /1 of 2 readings are too old/);
+  });
+  it("when every reading is too old the status is stale", () => {
+    const v = live({ readAt: NOW - 20 * MIN, gridW: 300, solarW: 100, updatedAt: { gridW: NOW - 20 * MIN, solarW: NOW - 30 * MIN } });
+    assert.equal(v.status, "stale");
+  });
+});

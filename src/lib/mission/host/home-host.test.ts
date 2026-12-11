@@ -159,3 +159,32 @@ describe("home integrations in the five-state model", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe("losing the Home Assistant token invalidates the evidence", () => {
+  for (const [name, start] of [["after a successful read", "ok"], ["after a failed read", "refused"]] as const) {
+    it(`unverified with the real reason, no new request and no new attempt, ${name}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "home-lost-"));
+      const tokenFile = join(dir, "token");
+      writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+      const mode = { current: start as "ok" | "down" | "refused" };
+      const f = await setup({ home: { home, tokenFile } }, mode);
+      try {
+        const first = find((await f.overview()).body, "home-assistant");
+        assert.equal(first.state, start === "ok" ? "operational" : "degraded");
+        const calls = f.calls.length;
+        assert.ok(calls > 0);
+        rmSync(tokenFile);
+        f.clock.now += 31_000;
+        const { body } = await f.overview();
+        for (const id of ["home-assistant", "electricity", "solar-battery", "sunshine"]) {
+          const s = find(body, id);
+          assert.equal(s.state, "unverified", id);
+          assert.equal(s.lastVerifiedAt, null, id);
+        }
+        assert.match(find(body, "home-assistant").reason, /token file is missing/);
+        assert.deepEqual(body.home.groups.flatMap((g: any) => g.readings), []);
+        assert.equal(f.calls.length, calls, "no request is sent without a token");
+      } finally { f.close(); rmSync(dir, { recursive: true, force: true }); }
+    });
+  }
+});

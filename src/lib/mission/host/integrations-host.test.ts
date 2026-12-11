@@ -231,3 +231,31 @@ describe("n8n through the host", () => {
     assert.throws(() => loadConfig({ MC_N8N_URL: "http://n8n.example.test:5678" } as never), /not accepted/);
   });
 });
+
+describe("losing the n8n key invalidates the evidence", () => {
+  for (const [name, start] of [["after a successful read", "ok"], ["after a failed read", "refused"]] as const) {
+    it(`unverified with the real reason, no new request and no new attempt, ${name}`, async () => {
+      const dir = mkdtempSync(join(tmpdir(), "n8n-lost-"));
+      const file = join(dir, "key");
+      writeFileSync(file, `${KEY}\n`, { mode: 0o600 });
+      const f = await setup({ n8n: { baseUrl: BASE, apiKeyFile: file } });
+      f.mode.current = start;
+      try {
+        const first = service((await f.get("integrations/overview")).body, "n8n");
+        assert.equal(first.state, start === "ok" ? "operational" : "degraded");
+        const calls = f.fake.calls.length;
+        assert.ok(calls > 0);
+        rmSync(file);
+        f.clock.now += 31_000;
+        const after = service((await f.get("integrations/overview")).body, "n8n");
+        assert.equal(after.state, "unverified", "a removed key never leaves it looking healthy");
+        assert.match(after.reason, /API key file is missing/);
+        assert.equal(after.lastVerifiedAt, null, "the old success time must not make the current state look verified");
+        assert.equal(f.fake.calls.length, calls, "no request is sent without a key");
+        f.clock.now += 31_000;
+        assert.equal(service((await f.get("integrations/overview")).body, "n8n").state, "unverified");
+        assert.equal(f.fake.calls.length, calls);
+      } finally { f.close(); rmSync(dir, { recursive: true, force: true }); }
+    });
+  }
+});

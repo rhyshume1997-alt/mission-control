@@ -58,6 +58,8 @@ export type N8nReading = {
   keyScope: { scope: KeyScope; reason: string } | null;
   /** When the data in `view` was read. */
   readAt: number | null;
+  /** The last time a full read worked, kept for history even when the credential has since gone. Never used for the status. */
+  lastSuccessAt: number | null;
   /** Why it is not working, without any secret. */
   failure: string | null;
   address: string | null;
@@ -73,6 +75,8 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
     view: null as AutomationView | null, readAt: null as number | null, failure: null as string | null,
     /** Why no request was sent (an unusable credential). A request that was never sent is not a failed check. */
     blocked: null as string | null,
+    /** The last time a full read worked. History only: it never feeds the status. */
+    lastSuccessAt: null as number | null,
   };
   let inFlight: Promise<void> | null = null;
 
@@ -88,7 +92,12 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
     const now = clock();
     const key = readN8nKey(config!);
     // No request reaches n8n without a usable key, so nothing is recorded as an attempt: the service stays "configured but unverified", not degraded.
-    if (!key.ok) { state.blocked = key.reason; state.view = null; return; }
+    if (!key.ok) {
+      // Losing the credential invalidates every piece of health evidence: nothing about the service is known now. The last success time is kept apart, for history only.
+      state.blocked = key.reason; state.view = null; state.attemptAt = null; state.attemptOk = null; state.contactAt = null; state.readAt = null; state.failure = null;
+      state.workflows = { ok: null, at: null }; state.executions = { ok: null, at: null };
+      return;
+    }
     state.blocked = null;
     state.attemptAt = now;
     const w = await guarded(base, key.key, { id: "workflows", method: "GET", url: workflowsUrl(base), rule: "owner_service" });
@@ -103,7 +112,7 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
     if (!w.ok) reasons.push(failureText(w)); else if (wp && !wp.ok) reasons.push(wp.error);
     if (!e.ok) { const t = failureText(e); if (!reasons.includes(t)) reasons.push(t); } else if (ep && !ep.ok) reasons.push(ep.error);
     if (wp?.ok && ep?.ok) {
-      state.attemptOk = true; state.failure = null; state.readAt = at;
+      state.attemptOk = true; state.failure = null; state.readAt = at; state.lastSuccessAt = at;
       state.view = buildAutomationView(wp.rows, ep.rows, at, { truncated: wp.more || ep.more });
     } else {
       state.attemptOk = false; state.failure = reasons.join("; "); state.view = null;
@@ -122,7 +131,7 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
         configured: config !== null, provenance: config ? "real" : "none", lastAttemptAt: state.attemptAt, lastAttemptOk: state.attemptOk,
         lastContactAt: state.contactAt, lastWorkingAt: null, checks, failureReason: state.failure, notCheckedBecause: state.blocked, problem: null, staleAfterMs: N8N_STALE_MS,
       },
-      view: state.attemptOk ? state.view : null, keyScope: config ? KEY_SCOPE_UNCHECKED : null, readAt: state.readAt, failure: state.failure, address: config ? new URL(config.baseUrl).origin : null,
+      view: state.attemptOk ? state.view : null, keyScope: config ? KEY_SCOPE_UNCHECKED : null, readAt: state.readAt, lastSuccessAt: state.lastSuccessAt, failure: state.failure, address: config ? new URL(config.baseUrl).origin : null,
     };
   };
 

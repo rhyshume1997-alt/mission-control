@@ -24,7 +24,7 @@ describe("Home Assistant state parsing (recorded-shape fixture)", () => {
 
 describe("Home Assistant readings", () => {
   it("normalises units: kW to W, Wh to kWh", () => {
-    assert.deepEqual(readEntity(states, "a", "sensor.solar_power", "Solar", "power"), { id: "a", label: "Solar", ok: true, value: 2100, unit: "W", reason: null, updatedAt: Date.parse("2026-12-10T11:59:00+00:00") });
+    assert.deepEqual(readEntity(states, "a", "sensor.solar_power", "Solar", "power"), { id: "a", label: "Solar", ok: true, value: 2100, unit: "W", reason: null, updatedAt: Date.parse("2026-12-10T11:59:00+00:00"), reportedAt: null, liveAt: Date.parse("2026-12-10T11:59:00+00:00") });
     const wh = new Map(states).set("sensor.e", { entityId: "sensor.e", state: "1500", unit: "Wh", updatedAt: 0 });
     assert.equal(readEntity(wh, "e", "sensor.e", "E", "energy").value, 1.5);
   });
@@ -105,5 +105,40 @@ describe("sensor freshness uses Home Assistant's own last_updated", () => {
     const old = evaluateHome(config, states, Date.parse("2026-12-11T12:00:00Z"));
     const all = old.flatMap((g) => g.readings);
     assert.ok(all.length > 0 && all.every((r) => !r.ok), "a day later every sensor is too old");
+  });
+});
+
+describe("liveness: last_reported when present, last_updated otherwise", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const st = (updatedAgo: number, reportedAgo?: number) => new Map([["sensor.x", { entityId: "sensor.x", state: "0", unit: "W", updatedAt: NOW - updatedAgo, ...(reportedAgo === undefined ? {} : { reportedAt: NOW - reportedAgo }) }]]);
+  it("parses last_reported when HA provides it, and tolerates its absence", () => {
+    const item = (extra: object) => [{ entity_id: "sensor.a", state: "1", attributes: {}, last_updated: "2026-12-10T11:00:00Z", ...extra }];
+    const withIt = parseStates(item({ last_reported: "2026-12-10T11:59:00Z" }));
+    assert.ok(withIt.ok && withIt.states.get("sensor.a")!.reportedAt === Date.parse("2026-12-10T11:59:00Z"));
+    const without = parseStates(item({}));
+    assert.ok(without.ok && without.states.get("sensor.a")!.reportedAt === undefined);
+    assert.equal(parseStates(item({ last_reported: "nope" })).ok, false);
+  });
+  it("a steady sensor that keeps reporting stays fresh though last_updated is hours old", () => {
+    const r = readEntity(st(6 * 3_600_000, 60_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, true);
+    assert.equal(r.updatedAt, NOW - 6 * 3_600_000, "last changed is still what is displayed");
+    assert.equal(r.liveAt, NOW - 60_000);
+  });
+  it("is stale when neither time is recent", () => {
+    const r = readEntity(st(6 * 3_600_000, 2 * 3_600_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, false);
+    assert.match(r.reason!, /last reported 120 minutes ago/);
+  });
+  it("without last_reported it falls back to last_updated and says so", () => {
+    const r = readEntity(st(6 * 3_600_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, false);
+    assert.match(r.reason!, /no last_reported time, so the change time is used/);
+    assert.equal(r.reportedAt, null);
+  });
+  it("a last_reported in the future is refused", () => {
+    const r = readEntity(st(60_000, -30 * 60_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, false);
+    assert.match(r.reason!, /in the future/);
   });
 });

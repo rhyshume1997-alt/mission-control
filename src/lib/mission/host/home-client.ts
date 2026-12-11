@@ -49,6 +49,8 @@ export type HomeReading = {
   /** What a positive battery power value means in the owner's Home Assistant (default: discharging). */
   batteryPositiveMeans?: "discharging" | "charging";
   readAt: number | null;
+  /** The last successful read, kept for history after a credential is lost. Never used for the status. */
+  lastSuccessAt: number | null;
   failure: string | null;
   address: string | null;
 };
@@ -58,7 +60,7 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
   const cacheMs = options.cacheMs ?? HOME_CACHE_MS;
   const fetcher: Fetcher = options.fetcher ?? createFetcher({ vendorHosts: [], timeoutMs: HOME_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 });
   const fixture = options.fixtureStates !== undefined;
-  const st = { attemptAt: null as number | null, attemptOk: null as boolean | null, contactAt: null as number | null, states: null as Map<string, HaState> | null, readAt: null as number | null, failure: null as string | null, blocked: null as string | null };
+  const st = { attemptAt: null as number | null, attemptOk: null as boolean | null, contactAt: null as number | null, states: null as Map<string, HaState> | null, readAt: null as number | null, failure: null as string | null, blocked: null as string | null, lastSuccessAt: null as number | null };
   let inFlight: Promise<void> | null = null;
 
   async function refresh(): Promise<void> {
@@ -68,7 +70,11 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
     else {
       const token = readHaToken(config!.tokenFile);
       // No request reaches Home Assistant without a usable token, so nothing is recorded as an attempt (unverified, not degraded).
-      if (!token.ok) { st.blocked = token.reason; st.failure = null; st.attemptOk = null; st.states = null; return; }
+      if (!token.ok) {
+        // Losing the token invalidates all health evidence; the last success is kept apart, for history only.
+        st.blocked = token.reason; st.failure = null; st.attemptAt = null; st.attemptOk = null; st.contactAt = null; st.readAt = null; st.states = null;
+        return;
+      }
       st.blocked = null;
       st.attemptAt = clock();
       const check = checkHaRequest(cfg.haUrl, "GET", statesUrl(cfg.haUrl));
@@ -79,7 +85,7 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
     }
     const parsed = parseStates(body);
     if (!parsed.ok) { st.attemptOk = false; st.failure = parsed.error; st.states = null; return; }
-    st.attemptOk = true; st.failure = null; st.states = parsed.states; st.contactAt = clock(); st.readAt = st.contactAt;
+    st.attemptOk = true; st.failure = null; st.states = parsed.states; st.contactAt = clock(); st.readAt = st.contactAt; st.lastSuccessAt = st.contactAt;
   }
 
   const reading = (): HomeReading => {
@@ -94,7 +100,7 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
         const checks: CapabilityCheck[] = st.attemptOk ? g.readings.map((x) => ({ id: x.id, label: x.reason ? `${x.label.toLowerCase()} (${x.reason.replace(/\.$/, "")})` : x.label.toLowerCase(), ok: x.ok, at: x.ok ? st.readAt : null })) : g.readings.map((x) => ({ id: x.id, label: x.label.toLowerCase(), ok: null, at: null }));
         return { group: { id: g.id, name: g.name, configured: g.configured }, evidence: { ...base, configured: config !== null && g.configured, checks }, readings: show ? g.readings : [] };
       }),
-      tariff: config?.home.tariff ?? null, batteryPositiveMeans: config?.home.entities.battery?.powerPositiveMeans ?? "discharging", readAt: show ? st.readAt : null, failure: st.failure ?? st.blocked, address: config ? new URL(config.home.haUrl).origin : null,
+      tariff: config?.home.tariff ?? null, batteryPositiveMeans: config?.home.entities.battery?.powerPositiveMeans ?? "discharging", readAt: show ? st.readAt : null, lastSuccessAt: st.lastSuccessAt, failure: st.failure ?? st.blocked, address: config ? new URL(config.home.haUrl).origin : null,
     };
   };
 

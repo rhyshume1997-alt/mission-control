@@ -13,16 +13,18 @@ import { detectUnusual } from "./unusual.ts";
 import { estimateMonthlyBill, type DayCost } from "./bill.ts";
 import { simulateBattery, type BatteryResult, type BatterySpec } from "./battery.ts";
 import type { Tariff } from "./tariff.ts";
+import { FRESH_LIMIT_MS } from "../integrations/home.ts";
 import { rateAt, costOf } from "./tariff.ts";
 import { addDays, dayInfo, HALF_HOUR_MS, HOUR_MS, londonDate, londonParts, monthBounds } from "./time.ts";
 
 export type EnergySource = "none" | "home_assistant" | "demo";
-/** Per-sensor source update times (Home Assistant's own last_updated). readAt is the oldest of them. */
+/** Per-sensor source update times (Home Assistant's own last_updated). readAt is the newest of them (each reading is judged on its own time). */
 export type SensorTimes = Partial<Record<"gridW" | "solarW" | "batteryW" | "evW" | "workstationW" | "serverW", number | null>>;
 export type NowReadings = { readAt: number | null; updatedAt?: SensorTimes; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
 export type History = { import?: Slot[]; export?: Slot[]; solar?: Slot[]; ev?: Slot[]; workstation?: Slot[]; server?: Slot[] };
 export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; failure?: string | null };
-export const FRESH_MS = 10 * 60_000;
+/** The same limit Home Assistant readings are held to (power is the strictest kind). Applied to each reading on its own source time. */
+export const FRESH_MS = FRESH_LIMIT_MS.power;
 
 export type NodeId = "solar" | "grid" | "house" | "ev" | "computers" | "battery";
 export type Node = { id: NodeId; name: string; watts: Figure; note: string | null; futureBattery?: boolean };
@@ -95,15 +97,20 @@ const JOBS: Job[] = [
 export function buildEnergyView(i: EnergyInput): EnergyView {
   const { now, source, readings, tariff } = i;
   const demo = source === "demo";
-  const fresh = readings.readAt !== null && now - readings.readAt <= FRESH_MS && readings.readAt <= now + 5 * 60_000;
-  const any = [readings.gridW, readings.solarW, readings.batteryW, readings.evW, readings.workstationW, readings.serverW].some((v) => typeof v === "number" && Number.isFinite(v));
-  const status: EnergyView["status"] = source === "none" ? "not_configured" : demo ? "demo" : !any ? "unavailable" : fresh ? "live" : "stale";
+  // Freshness is judged for each reading on its own source time, so one old sensor never blanks the fresh ones.
+  const KEYS = ["gridW", "solarW", "batteryW", "evW", "workstationW", "serverW"] as const;
+  const freshOf = (key: keyof SensorTimes) => { const at = readings.updatedAt?.[key] ?? readings.readAt; return at !== null && now - at <= FRESH_MS && at <= now + 5 * 60_000; };
+  const numeric = (key: (typeof KEYS)[number]) => typeof readings[key] === "number" && Number.isFinite(readings[key] as number);
+  const present = KEYS.filter(numeric);
+  const usable = present.filter(freshOf);
+  const any = present.length > 0;
+  const status: EnergyView["status"] = source === "none" ? "not_configured" : demo ? "demo" : !any ? "unavailable" : usable.length > 0 ? "live" : "stale";
   const statusText = status === "not_configured" ? "Not configured. Add Home Assistant energy sensors (see docs/ENERGY.md) and Mission Control will show real readings here."
     : status === "demo" ? "Demonstration preview with invented numbers. It says nothing about your home."
     : status === "unavailable" ? `Home Assistant is configured but gave no usable energy reading${i.failure ? `: ${i.failure}` : "."}`
-    : status === "stale" ? "The latest reading is too old to call current." : "Live readings from Home Assistant.";
+    : status === "stale" ? "Every reading is too old to call current." : usable.length < present.length ? `Live readings from Home Assistant. ${present.length - usable.length} of ${present.length} readings are too old and are not shown.` : "Live readings from Home Assistant.";
 
-  const rd = (v: number | null | undefined, what: string, key: keyof SensorTimes) => reading(v, "measured", what, readings.updatedAt?.[key] ?? readings.readAt, fresh || demo, source);
+  const rd = (v: number | null | undefined, what: string, key: keyof SensorTimes) => reading(v, "measured", what, readings.updatedAt?.[key] ?? readings.readAt, demo || freshOf(key), source);
   const grid = rd(readings.gridW, "Grid power (positive is importing, negative is exporting)", "gridW");
   const solar = rd(readings.solarW, "Solar generation", "solarW");
   const batW = rd(readings.batteryW, "Battery power (positive is discharging into the house, negative is charging)", "batteryW");
@@ -137,7 +144,7 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
   if (b !== null && b !== 0) flows.push(b > 0 ? { from: "battery", to: "house", watts: b, label: "measured" } : { from: "house", to: "battery", watts: -b, label: "measured" });
 
   const tAt = readings.telemetryReadAt ?? readings.readAt;
-  const tFresh = demo || (tAt !== null && now - tAt <= FRESH_MS && tAt <= now + 5 * 60_000);
+  const tFresh = demo || (tAt !== null && now - tAt <= FRESH_MS && tAt <= now + 5 * 60_000); // same per-reading rule as above
   const telemetry = { cpu: reading(readings.cpuW, "component_telemetry", "CPU package power", tAt, tFresh, source), gpu: reading(readings.gpuW, "component_telemetry", "GPU power", tAt, tFresh, source), note: "CPU and GPU power is the part's own report. It is not what the machine draws from the wall and must not be used as its running cost." };
 
   const h = i.history;

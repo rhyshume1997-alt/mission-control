@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Panel, formatWhen } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
-import { ago, applyOutcome, asOverview, stateTone, type Loaded } from "@/lib/mission/integrations/present";
+import { ago, applyOutcome, beginRetry, asOverview, stateTone, type Loaded } from "@/lib/mission/integrations/present";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
 import type { Overview } from "@/lib/mission/integrations/overview";
 import type { AutomationView } from "@/lib/mission/integrations/n8n";
@@ -28,7 +28,7 @@ function useServer<T>(path: string, check: (body: unknown) => T | null, enabled:
     // `check` is a stable module-level function.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, enabled, attempt]);
-  return [result, () => { setResult({ state: "loading" }); setAttempt((n) => n + 1); }];
+  return [result, () => { setResult((old) => beginRetry(old)); setAttempt((n) => n + 1); }];
 }
 
 /** The current time, refreshed every 15 seconds, so "3 minutes ago" keeps growing between loads. */
@@ -38,8 +38,13 @@ function useNow(): number {
   return now;
 }
 
-function StaleNote({ okAt, now }: { okAt: number; now: number }) {
-  return <p role="alert" className="rounded-2xl border border-warn px-4 py-3 text-sm text-warn"><span className="font-medium">Stale. </span>The latest refresh failed, so this is the last successful response, received {formatWhen(okAt)} ({ago(okAt, now)}). It may be out of date.</p>;
+function StaleNote({ okAt, now, onRetry }: { okAt: number; now: number; onRetry: () => void }) {
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl border border-warn px-4 py-3 text-sm text-warn">
+      <p><span className="font-medium">Stale. </span>The latest refresh failed, so this is the last successful response, received {formatWhen(okAt)} ({ago(okAt, now)}). It may be out of date.</p>
+      <Button variant="secondary" onClick={onRetry}>Try again</Button>
+    </div>
+  );
 }
 
 function StateLabel({ state }: { state: keyof typeof STATE_LABELS }) {
@@ -68,13 +73,13 @@ export function IntegrationsOverview() {
   if (!operator) return <Panel title="Services and integrations"><p className="text-sm text-muted">Only the operator can see the services overview.</p></Panel>;
   if (data.state === "loading") return <p role="status" className="text-sm text-muted">Reading the services…</p>;
   if (data.state === "failed") return <Retry onRetry={retry}>The services overview could not be read.</Retry>;
-  return <Body o={data.value} now={now} stale={data.stale ? data.okAt : null} />;
+  return <Body o={data.value} now={now} stale={data.stale ? data.okAt : null} onRetry={retry} />;
 }
 
-function Body({ o, now, stale }: { o: Overview; now: number; stale: number | null }) {
+function Body({ o, now, stale, onRetry }: { o: Overview; now: number; stale: number | null; onRetry: () => void }) {
   return (
     <div className="grid min-w-0 gap-3 [&>*]:min-w-0">
-      {stale !== null ? <StaleNote okAt={stale} now={now} /> : null}
+      {stale !== null ? <StaleNote okAt={stale} now={now} onRetry={onRetry} /> : null}
       {o.simulated ? (
         <p role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm text-muted">
           <span className="font-medium text-fg">Simulation host. </span>
@@ -166,7 +171,7 @@ function Body({ o, now, stale }: { o: Overview; now: number; stale: number | nul
                   <span className="font-medium">{g.name}</span>
                   {g.readings.map((r) => (
                     <span key={r.id} className="block text-xs text-muted break-words">
-                      {r.label}: {r.ok ? (typeof r.value === "boolean" ? (r.value ? "yes" : "no") : `${r.value} ${r.unit ?? ""}`) : `no reading. ${r.reason ?? ""}`}{r.updatedAt !== null && r.updatedAt !== undefined ? ` (sensor last changed ${ago(r.updatedAt, now)}, as Home Assistant reports it)` : ""}
+                      {r.label}: {r.ok ? (typeof r.value === "boolean" ? (r.value ? "yes" : "no") : `${r.value} ${r.unit ?? ""}`) : `no reading. ${r.reason ?? ""}`}{r.updatedAt !== null && r.updatedAt !== undefined ? ` (sensor last changed ${ago(r.updatedAt, now)}${r.reportedAt ? `, last reported ${ago(r.reportedAt, now)}` : ""}, as Home Assistant reports it)` : ""}
                     </span>
                   ))}
                 </li>
@@ -247,7 +252,7 @@ export function N8nCentre() {
   const v = n.view;
   return (
     <div className="grid min-w-0 gap-3 [&>*]:min-w-0">
-      {data.stale ? <StaleNote okAt={data.okAt} now={now} /> : null}
+      {data.stale ? <StaleNote okAt={data.okAt} now={now} onRetry={retry} /> : null}
       <Panel title="n8n connection" extra={<StateLabel state={n.service.state} />}>
         <p className="text-sm text-muted">{n.service.reason}</p>
         {n.configured ? (

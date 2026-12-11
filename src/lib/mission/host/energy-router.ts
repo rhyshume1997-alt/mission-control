@@ -17,16 +17,16 @@ export function createEnergy(config: HostConfig, deps: { home: HomeClient; clock
   async function real(now: number): Promise<EnergyView> {
     const h = await deps.home.read();
     if (!h.configured || h.provenance !== "real") return buildEnergyView({ now, source: "none", readings: { readAt: null }, tariff: null });
-    // Freshness comes from each sensor's own last_updated in Home Assistant, never from when Mission Control fetched it.
+    // Freshness comes from each sensor's own liveness time in Home Assistant (last_reported, else last_updated), never from when Mission Control fetched it. Each reading is judged on its own.
     const pick = (groupId: string, id: string): { v: number; at: number | null } | null => {
       const r = h.groups.find((g) => g.group.id === groupId)?.readings.find((x) => x.id === id);
-      return r && r.ok && typeof r.value === "number" ? { v: r.value, at: r.updatedAt } : null;
+      return r && r.ok && typeof r.value === "number" ? { v: r.value, at: r.liveAt } : null;
     };
     const grid = pick("electricity", "usage-power"), solar = pick("solar-battery", "solar-power"), bat = pick("solar-battery", "battery-power"), soc = pick("solar-battery", "battery-soc");
     const times = [grid, solar, bat].flatMap((p) => (p && p.at !== null ? [p.at] : []));
     const reasons = h.groups.flatMap((g) => g.readings.filter((x) => !x.ok && x.reason).map((x) => `${x.label}: ${x.reason}`));
     const readings: NowReadings = {
-      readAt: times.length ? Math.min(...times) : null,
+      readAt: times.length ? Math.max(...times) : null,
       updatedAt: { gridW: grid?.at ?? null, solarW: solar?.at ?? null, batteryW: bat?.at ?? null },
       gridW: grid?.v ?? null, solarW: solar?.v ?? null,
       batteryW: bat === null ? null : h.batteryPositiveMeans === "charging" ? -bat.v : bat.v,

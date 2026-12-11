@@ -24,12 +24,14 @@ export const homeConfigSchema = z.strictObject({
 });
 export type HomeConfig = z.infer<typeof homeConfigSchema>;
 
-export type HaState = { entityId: string; state: string; unit: string | null; updatedAt: number };
+/** updatedAt is Home Assistant's last_updated (when state or attributes last changed); reportedAt is last_reported (when the sensor last reported, even with no change), when HA provides it. */
+export type HaState = { entityId: string; state: string; unit: string | null; updatedAt: number; reportedAt?: number | null };
 const haItem = z.object({
   entity_id: z.string().regex(/^[a-z_]+\.[a-z0-9_]{1,100}$/),
   state: z.string().max(255),
   attributes: z.record(z.string(), z.unknown()),
   last_updated: z.string().max(40).refine((s) => Number.isFinite(Date.parse(s)), "not a time"),
+  last_reported: z.string().max(40).refine((s) => Number.isFinite(Date.parse(s)), "not a time").nullish(),
 });
 /** Home Assistant's GET /api/states: an array of {entity_id, state, attributes, last_changed, last_updated, context}. */
 export function parseStates(body: unknown): { ok: true; states: Map<string, HaState> } | { ok: false; error: string } {
@@ -38,7 +40,7 @@ export function parseStates(body: unknown): { ok: true; states: Map<string, HaSt
   const states = new Map<string, HaState>();
   for (const e of r.data) {
     const unit = typeof e.attributes.unit_of_measurement === "string" ? e.attributes.unit_of_measurement.slice(0, 20) : null;
-    states.set(e.entity_id, { entityId: e.entity_id, state: e.state, unit, updatedAt: Date.parse(e.last_updated) });
+    states.set(e.entity_id, { entityId: e.entity_id, state: e.state, unit, updatedAt: Date.parse(e.last_updated), ...(e.last_reported ? { reportedAt: Date.parse(e.last_reported) } : {}) });
   }
   return { ok: true, states };
 }
@@ -55,8 +57,13 @@ export function checkHaRequest(baseUrl: string, method: string, target: string):
 }
 export const statesUrl = (baseUrl: string) => `${baseUrl.replace(/\/+$/, "")}/api/states`;
 
-/** `updatedAt` is when Home Assistant says the sensor last changed (its own last_updated), not when Mission Control fetched it. */
-export type Reading = { id: string; label: string; ok: boolean; value: number | string | boolean | null; unit: string | null; reason: string | null; updatedAt: number | null };
+/**
+ * `updatedAt` is Home Assistant's own last_updated (shown as "last changed"). `reportedAt` is its last_reported when provided.
+ * `liveAt` is the liveness time freshness is judged on: last_reported when present (a steady sensor keeps reporting while
+ * last_updated does not move), otherwise last_updated. Nothing here is the time Mission Control fetched the state:
+ * fetching /api/states does not refresh any sensor's times.
+ */
+export type Reading = { id: string; label: string; ok: boolean; value: number | string | boolean | null; unit: string | null; reason: string | null; updatedAt: number | null; reportedAt: number | null; liveAt: number | null };
 type Kind = "power" | "energy" | "percent" | "status";
 /**
  * How old a sensor's own last_updated may be before it stops counting as current. Dynamic readings are strict; slow ones
@@ -69,18 +76,27 @@ const BOUNDS: Record<Kind, [number, number]> = { power: [-100_000, 100_000], ene
 
 /** One entity to one reading. Power in watts, energy in kWh, charge in percent. Anything else is refused, not guessed. */
 export function readEntity(states: Map<string, HaState>, id: string, entity: string | undefined, label: string, kind: Kind, now?: number): Reading {
-  const updatedAt = entity ? (states.get(entity)?.updatedAt ?? null) : null;
-  const bad = (reason: string): Reading => ({ id, label, ok: false, value: null, unit: null, reason, updatedAt });
+  const st0 = entity ? states.get(entity) : undefined;
+  const updatedAt = st0?.updatedAt ?? null;
+  const reportedAt = st0?.reportedAt ?? null;
+  const liveAt = updatedAt === null ? null : Math.max(updatedAt, reportedAt ?? updatedAt);
+  const bad = (reason: string): Reading => ({ id, label, ok: false, value: null, unit: null, reason, updatedAt, reportedAt, liveAt });
   if (!entity) return bad("No entity is named for it.");
   const s = states.get(entity);
   if (!s) return bad("Home Assistant has no such entity.");
   if (s.state === "unavailable" || s.state === "unknown") return bad(`Home Assistant reports it as ${s.state}.`);
   if (now !== undefined) {
-    if (s.updatedAt > now + FUTURE_SKEW_MS) return bad("Its update time is in the future, so the clock cannot be trusted.");
-    if (now - s.updatedAt > FRESH_LIMIT_MS[kind]) return bad(`It last changed ${Math.round((now - s.updatedAt) / 60_000)} minutes ago, which is too old to count as current.`);
+    if (s.updatedAt > now + FUTURE_SKEW_MS || (s.reportedAt ?? 0) > now + FUTURE_SKEW_MS) return bad("Its update time is in the future, so the clock cannot be trusted.");
+    const live = liveAt as number;
+    if (now - live > FRESH_LIMIT_MS[kind]) {
+      const mins = Math.round((now - live) / 60_000);
+      return bad(s.reportedAt != null
+        ? `It last reported ${mins} minutes ago (and last changed ${Math.round((now - s.updatedAt) / 60_000)} minutes ago), which is too old to count as current.`
+        : `It last changed ${mins} minutes ago, which is too old to count as current. Home Assistant gave no last_reported time, so the change time is used, which is the cautious choice for a sensor that rarely changes.`);
+    }
   }
   if (kind === "status") {
-    if (s.state === "on" || s.state === "off") return { id, label, ok: true, value: s.state === "on", unit: null, reason: null, updatedAt };
+    if (s.state === "on" || s.state === "off") return { id, label, ok: true, value: s.state === "on", unit: null, reason: null, updatedAt, reportedAt, liveAt };
     return bad("Its state is not on or off.");
   }
   if (!/^-?\d+(\.\d+)?$/.test(s.state)) return bad("Its state is not a number.");
@@ -97,7 +113,7 @@ export function readEntity(states: Map<string, HaState>, id: string, entity: str
   }
   const [lo, hi] = BOUNDS[kind];
   if (!Number.isFinite(value) || value < lo || value > hi) return bad("Its value is outside a sensible range.");
-  return { id, label, ok: true, value: Math.round(value * 1000) / 1000, unit, reason: null, updatedAt };
+  return { id, label, ok: true, value: Math.round(value * 1000) / 1000, unit, reason: null, updatedAt, reportedAt, liveAt };
 }
 
 export type HomeGroupId = "electricity" | "solar-battery" | "sunshine";
