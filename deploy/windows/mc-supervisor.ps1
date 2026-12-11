@@ -75,7 +75,8 @@ public static class McJob {
         child.BeginErrorReadLine();
       }
       started(child.Id);
-      child.WaitForExit();
+      // A descendant can inherit the pipes. Wait for the child process, independently of pipe EOF.
+      while (!child.WaitForExit(Int32.MaxValue)) { }
       return child.ExitCode;
     }
   }
