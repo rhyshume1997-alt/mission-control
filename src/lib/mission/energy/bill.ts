@@ -31,3 +31,30 @@ export function estimateMonthlyBill(tariff: Tariff | null, days: DayCost[], nowM
       [assumptions[0]!, `Standing charge of ${tariff.standingChargePencePerDay}p a day for ${n} day${n === 1 ? "" : "s"}`, ...(useExport ? [] : ["Export revenue is not included because it cannot be stated for these days"])]),
   };
 }
+
+/**
+ * A monthly bill FORECAST with a range. The central figure is the same projection as the estimate; the range is the
+ * projection with each day's net cost moved up or down by one standard deviation of this month's complete days. It needs
+ * at least five complete days: with fewer the spread says nothing, so the range is unavailable rather than invented.
+ */
+export const MIN_DAYS_FOR_RANGE = 5;
+export function forecastMonthlyBill(tariff: Tariff | null, days: DayCost[], nowMs: number): { central: Figure; low: Figure; high: Figure } {
+  const method = "The month projected from this month's complete days; the range moves the average daily cost by one standard deviation of those days.";
+  const gone = (reason: string) => ({ central: unavailable("forecast", reason, method), low: unavailable("forecast", reason, method), high: unavailable("forecast", reason, method) });
+  if (!tariff) return gone("No tariff has been entered.");
+  const ok = days.filter((d) => Number.isFinite(d.importPence) && (d.exportPence === null || Number.isFinite(d.exportPence)));
+  if (ok.length < MIN_DAYS) return gone(`Needs at least ${MIN_DAYS} complete days of readings this month; there ${ok.length === 1 ? "is" : "are"} ${ok.length}.`);
+  const month = monthBounds(nowMs);
+  const useExport = ok.every((d) => d.exportPence !== null);
+  const net = ok.map((d) => d.importPence - (useExport ? (d.exportPence as number) : 0));
+  const mean = net.reduce((a, x) => a + x, 0) / net.length;
+  const sd = Math.sqrt(net.reduce((a, x) => a + (x - mean) ** 2, 0) / (net.length - 1));
+  const at = (daily: number) => round((tariff.standingChargePencePerDay * month.days + daily * month.days) / 100, 2);
+  const assumptions = [`Based on ${ok.length} complete days so far this month`, "Assumes the rest of the month looks like those days", `Standing charge of ${tariff.standingChargePencePerDay}p a day for all ${month.days} days`, ...(useExport ? [] : ["Export revenue is not deducted because it cannot be stated for these days"]), "A forecast, not a measurement: weather, weekends and holidays will move it"];
+  const central = figure("forecast", at(mean), "GBP", method, assumptions);
+  if (ok.length < MIN_DAYS_FOR_RANGE) {
+    const why = `A range needs at least ${MIN_DAYS_FOR_RANGE} complete days; there are ${ok.length}.`;
+    return { central, low: unavailable("forecast", why, method, assumptions), high: unavailable("forecast", why, method, assumptions) };
+  }
+  return { central, low: figure("forecast", at(Math.max(0, mean - sd)), "GBP", method, [...assumptions, `One standard deviation of daily cost is ${round(sd / 100, 2)} GBP`]), high: figure("forecast", at(mean + sd), "GBP", method, [...assumptions, `One standard deviation of daily cost is ${round(sd / 100, 2)} GBP`]) };
+}

@@ -4,10 +4,12 @@ import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
 import type { Bucket, EnergyView, Flow, Node } from "@/lib/mission/energy/view";
 import type { Figure, Label } from "@/lib/mission/energy/types";
+import { TwinPanel } from "@/components/mission/energy/twin-panel";
+import type { RecLine } from "@/lib/mission/energy/recommendations";
 
-type Payload = { view: EnergyView; ozo: { facts: { text: string; label: string }[]; unavailable: string[]; notice: string }; demoNotice: string | null };
-const LABEL_TEXT: Record<Label, string> = { measured: "Measured", component_telemetry: "Component telemetry", estimate: "Estimate", forecast: "Forecast", scenario: "Illustrative scenario" };
-const LABEL_TONE: Record<Label, string> = { measured: "text-ok", component_telemetry: "text-info", estimate: "text-warn", forecast: "text-info", scenario: "text-muted" };
+type Payload = { view: EnergyView; ozo: { facts: { text: string; label: string }[]; unavailable: string[]; notice: string }; demoNotice: string | null; configError?: string | null };
+const LABEL_TEXT: Record<Label, string> = { measured: "Measured", derived: "Derived", component_telemetry: "Component telemetry", estimate: "Estimate", forecast: "Forecast", scenario: "Illustrative scenario" };
+const LABEL_TONE: Record<Label, string> = { measured: "text-ok", derived: "text-ok", component_telemetry: "text-info", estimate: "text-warn", forecast: "text-info", scenario: "text-muted" };
 
 const asPayload = (b: unknown): Payload | null => {
   const v = (b as { view?: { status?: unknown; nodes?: unknown } } | null)?.view;
@@ -96,10 +98,13 @@ function BarChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
   );
 }
 
-function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: () => void }) {
+function Body({ p, onDemo, onReal, onScenario }: { p: Payload; onDemo: () => void; onReal: () => void; onScenario: (kwh: string, cost: string) => void }) {
   const v = p.view;
   const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
   const [grain, setGrain] = useState<Grain>("daily");
+  const [tab, setTab] = useState<"overview" | "twin">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("tab") === "twin" ? "twin" : "overview"));
+  const [kwh, setKwh] = useState("");
+  const [cost, setCost] = useState("");
   const tone = v.status === "live" ? "text-ok" : v.status === "demo" ? "text-warn" : "text-muted";
   return (
     <div className="space-y-4">
@@ -109,6 +114,19 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
         {v.readAt !== null && <p className="text-xs text-subtle">Last reading {formatWhen(v.readAt)}.</p>}
         {v.status === "not_configured" && <div className="mt-2"><Button size="sm" variant="secondary" onClick={onDemo}>Preview the page with demonstration data</Button></div>}
         <p className="mt-2 text-xs text-subtle">Read only. Mission Control never switches anything on or off and never buys anything.</p>
+      </Panel>
+
+      {p.configError && <p role="alert" className="rounded border border-bad p-3 text-sm text-bad">Your energy file could not be used: {p.configError} Nothing from it is shown.</p>}
+      <div role="tablist" aria-label="Energy views" className="flex gap-2">
+        {([["overview", "Overview"], ["twin", "Twin"]] as const).map(([id, name]) => <Button key={id} size="sm" role="tab" id={`tab-${id}`} aria-selected={tab === id} variant={tab === id ? "default" : "secondary"} onClick={() => setTab(id)}>{name}</Button>)}
+      </div>
+      {tab === "twin" ? <Panel title="Digital twin (illustrative)"><TwinPanel view={v} /></Panel> : <>
+      <Panel title="Advice: cheapest times (a forecast, from your tariff file)" extra={<LabelChip label="forecast" />}>
+        {v.advice.lines.length === 0 ? <p className="text-sm text-muted" data-testid="advice-empty">Not configured. {v.advice.unavailable[0]?.reason ?? "Add a tariff file to see the cheapest times."} See docs/ENERGY.md.</p> : (
+          <ul className="space-y-1" data-testid="advice-lines">{v.advice.lines.map((l: RecLine) => <li key={l.id} className="text-sm">{l.text}{l.priceText ? <span className="text-xs text-subtle"> {l.priceText}</span> : null}</li>)}</ul>
+        )}
+        {v.advice.unavailable.length > 0 && v.advice.lines.length > 0 && <ul className="mt-1 text-xs text-subtle">{v.advice.unavailable.map((u) => <li key={u.name}>{u.name}: {u.reason}</li>)}</ul>}
+        <p className="mt-1 text-xs text-subtle">{v.advice.notice} Forecasts are kept apart from the measured history below.</p>
       </Panel>
 
       <Panel title="Where the energy is going now">
@@ -133,7 +151,7 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
         ) : <p className="text-sm text-muted">{v.historyNote}</p>}
       </Panel>
 
-      <Panel title="Costs">
+      <Panel title="Costs so far (history, not a forecast)">
         {v.last7 ? (
           <div className="grid gap-4 md:grid-cols-2">
             {([["Today so far", v.today], ["Last seven days", v.last7]] as const).flatMap(([title, s]) => (s ? [[title, s] as const] : [])).map(([title, s]) => (
@@ -151,7 +169,16 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
         {v.tariffName && <p className="text-xs text-subtle">Tariff: {v.tariffName} ({v.tariffSource === "owner" ? "entered by you" : "supplier fixture"}).</p>}
       </Panel>
 
-      <Panel title="Recommended times (advice only)">
+      <Panel title="This month: forecast with a range" extra={<LabelChip label="forecast" />}>
+        <ul className="divide-y divide-border"><FigureRow name="Most likely" f={v.billForecast.central} /><FigureRow name="Low end of the range" f={v.billForecast.low} /><FigureRow name="High end of the range" f={v.billForecast.high} /></ul>
+        <p className="text-xs text-subtle">A forecast is a prediction from this month so far. It is never added to the history above.</p>
+      </Panel>
+
+      <Panel title="Running cost of the computers (last seven days)">
+        {v.devices ? <ul className="divide-y divide-border">{(["workstation", "server"] as const).map((k) => <li key={k} className="py-2"><h3 className="text-sm font-medium capitalize">{k} <span className="text-xs font-normal text-subtle">({v.devices![k].basis === "measured" ? "measured at the wall" : v.devices![k].basis === "estimate" ? "estimated from your own assumptions" : "no figure"})</span></h3><ul><FigureRow name="Energy" f={v.devices![k].kwh} /><FigureRow name="Cost" f={v.devices![k].cost} /></ul><p className="text-xs text-subtle">{v.devices![k].note}</p></li>)}</ul> : <p className="text-sm text-muted">Not configured. Map a wall-meter entity or add power assumptions to your energy file. CPU and GPU power is never used for cost.</p>}
+      </Panel>
+
+      <Panel title="Recommended times in detail (advice only)">
         {v.recommendations.length === 0 ? <p className="text-sm text-muted">Enter a tariff to see the cheapest times for charging and heavy jobs.</p> : (
           <ul className="divide-y divide-border">{v.recommendations.map((r) => (
             <li key={r.id} className="py-2"><div className="flex items-baseline justify-between gap-2"><span className="text-sm">{r.name}</span><LabelChip label="forecast" /></div>
@@ -169,8 +196,15 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
 
       <Panel title="Home battery: what if?">
         <p className="text-sm text-muted">{v.battery.note}</p>
+        <form className="my-2 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); onScenario(kwh, cost); }} aria-label="Battery what-if">
+          <label className="text-xs text-muted">Capacity (kWh)<input inputMode="decimal" value={kwh} onChange={(e) => setKwh(e.target.value)} className="ml-1 w-20 rounded border border-border bg-transparent px-1 py-0.5 text-sm" /></label>
+          <label className="text-xs text-muted">Installed cost (£)<input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} className="ml-1 w-24 rounded border border-border bg-transparent px-1 py-0.5 text-sm" /></label>
+          <Button size="sm" variant="secondary" type="submit">Work it out</Button>
+          <span className="text-xs text-subtle">Hypothetical: nothing is bought or changed. Your numbers are not stored.</span>
+        </form>
         {v.battery.scenarios ? <ul className="divide-y divide-border">{v.battery.scenarios.map((s) => <div key={s.mode}><h3 className="pt-2 text-sm font-medium">{s.mode === "solar_only" ? "Store surplus solar only" : "Store surplus solar and cheap grid power"}</h3><FigureRow name="Saving per year" f={s.savedPerYear} /><FigureRow name="Payback" f={s.paybackYears} /></div>)}</ul> : <p className="text-sm text-subtle">Needs half-hourly import and export history.</p>}
       </Panel>
+      </>}
     </div>
   );
 }
@@ -178,26 +212,27 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
 export function EnergyPage(): ReactNode {
   const session = usePlatformSession();
   const operator = session.role === "operator";
-  const [mode, setMode] = useState<"real" | "demo">("real");
+  const [mode, setMode] = useState<"real" | "demo">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "real"));
+  const [scn, setScn] = useState("");
   const [state, setState] = useState<{ s: "loading" } | { s: "failed"; text: string } | { s: "ready"; p: Payload }>({ s: "loading" });
   useEffect(() => {
     if (!operator) return;
     const abort = new AbortController();
-    const load = () => fetch(mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy", { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: abort.signal })
+    const load = () => fetch((mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy?x=1") + scn, { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: abort.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."))))
       .then((b) => { const p = asPayload(b); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
       .catch((e: Error) => { if (!abort.signal.aborted) { if (mode === "demo") setMode("real"); setState((old) => (old.s === "ready" && mode === "real" ? old : { s: "failed", text: e.message })); } });
     void load();
     const t = setInterval(() => void load(), 30_000);
     return () => { abort.abort(); clearInterval(t); };
-  }, [operator, mode]);
+  }, [operator, mode, scn]);
   return (
     <div className="space-y-4">
       <PageIntro kicker="Home" title="Energy" lede="What the house, the solar and the computers use and cost, in plain figures. Every number says whether it was measured, estimated or forecast." />
       {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
         : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
         : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
-        : <Body p={state.p} onDemo={() => { setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setState({ s: "loading" }); setMode("real"); }} />}
+        : <Body p={state.p} onDemo={() => { setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setState({ s: "loading" }); setMode("real"); }} onScenario={(k, c) => { const kk = Number(k), cc = Number(c); setScn(Number.isFinite(kk) && kk > 0 ? `&batteryKwh=${kk}${Number.isFinite(cc) && cc > 0 ? `&batteryCostGbp=${cc}` : ""}` : ""); }} />}
     </div>
   );
 }

@@ -10,7 +10,10 @@ import type { Slot } from "./intervals.ts";
 import { summariseFlows, type FlowSummary } from "./flows.ts";
 import { recommend, upcomingCheapest, type Job, type Recommendation } from "./windows.ts";
 import { detectUnusual } from "./unusual.ts";
-import { estimateMonthlyBill, type DayCost } from "./bill.ts";
+import { estimateMonthlyBill, forecastMonthlyBill, type DayCost } from "./bill.ts";
+import { deviceRunningCost, type DeviceCost } from "./analysis.ts";
+import { buildRecommendations, type RecSet } from "./recommendations.ts";
+import type { DeviceAssumption } from "./config-file.ts";
 import { simulateBattery, type BatteryResult, type BatterySpec } from "./battery.ts";
 import type { Tariff } from "./tariff.ts";
 import { FRESH_LIMIT_MS } from "../integrations/home.ts";
@@ -22,7 +25,7 @@ export type EnergySource = "none" | "home_assistant" | "demo";
 export type SensorTimes = Partial<Record<"gridW" | "solarW" | "batteryW" | "evW" | "workstationW" | "serverW", number | null>>;
 export type NowReadings = { readAt: number | null; updatedAt?: SensorTimes; /** Configuration evidence that a battery exists (its power entity is set up), independent of whether it can be read now. */ batteryConfigured?: boolean; /** Why a configured sensor's value was withheld upstream (stale, unavailable, wrong unit), so the answer can say so. */ withheld?: Partial<Record<keyof SensorTimes, string>>; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
 export type History = { import?: Slot[]; export?: Slot[]; solar?: Slot[]; ev?: Slot[]; workstation?: Slot[]; server?: Slot[] };
-export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; failure?: string | null };
+export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; devices?: { workstation?: DeviceAssumption; server?: DeviceAssumption }; failure?: string | null };
 /** The same limit Home Assistant readings are held to (power is the strictest kind). Applied to each reading on its own source time. */
 export const POWER_FRESH_MS = FRESH_LIMIT_MS.power;
 
@@ -52,6 +55,13 @@ export type EnergyView = {
   recommendations: Recommendation[];
   unusual: ReturnType<typeof detectUnusual> | null;
   bill: { estimate: Figure; soFar: Figure };
+  /** The month as a FORECAST with a range, kept apart from the historical figures above. */
+  billForecast: { central: Figure; low: Figure; high: Figure };
+  /** Wall-meter power of each computer, when a meter is mapped. */
+  wall: { workstation: Figure; server: Figure };
+  /** Running cost of each computer over the last seven days: measured at the wall, or an estimate from the owner's assumptions. */
+  devices: { workstation: DeviceCost; server: DeviceCost } | null;
+  advice: RecSet;
   battery: { installed: boolean; scenarios: BatteryResult[] | null; note: string };
   tariffName: string | null;
   tariffSource: Tariff["source"] | null;
@@ -209,12 +219,15 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
   const bill = { estimate: billed.bill, soFar: billed.soFar };
   const scenarioSpec: BatterySpec = i.batteryScenario ?? { capacityKwh: 5, usableFraction: 0.9, roundTripEfficiency: 0.9, maxPowerKw: 2.5 };
   const scenarios = h?.import && h.export ? (["solar_only", "solar_and_cheap_grid"] as const).map((m) => simulateBattery(scenarioSpec, m, tariff, h.import!, h.export!)) : null;
+  const billForecast = forecastMonthlyBill(tariff, dayCosts, now);
+  const advice = buildRecommendations(tariff, now);
+  const devices = tariff || i.devices ? { workstation: deviceRunningCost("workstation", sevenFrom, todayTo > sevenFrom ? todayTo : today.endMs, tariff, last7 ? { kwh: last7.workstationKwh, cost: last7.workstationCost } : null, i.devices?.workstation), server: deviceRunningCost("server", sevenFrom, todayTo > sevenFrom ? todayTo : today.endMs, tariff, last7 ? { kwh: last7.serverKwh, cost: last7.serverCost } : null, i.devices?.server) } : null;
   const recs = !tariff ? [] : JOBS.map((j) => recommend(j, tariff, now));
 
   return {
     generatedAt: now, dataThrough: (h?.import ?? []).reduce<number | null>((m, x) => (x.complete && x.kwh !== null && (m === null || x.end > m) ? x.end : m), null), status, statusText, demo, readAt: readings.readAt, nodes, flows, telemetry, today: todaySum, last7, charts,
     historyNote: hasHistory ? null : "No energy history is stored yet. Home Assistant is read for current values only, so history, costs and the monthly bill appear when half-hourly readings are available.",
-    cheapest: upcomingCheapest(tariff, now), recommendations: recs, unusual, bill,
+    cheapest: upcomingCheapest(tariff, now), recommendations: recs, unusual, bill, billForecast, wall: { workstation: ws, server: sv }, devices, advice,
     battery: { installed: batteryInstalled, scenarios, note: batteryInstalled ? "A battery is configured. The scenarios below compare a different size." : "No battery is installed. These are illustrative scenarios built from your own history, not quotes." },
     tariffName: tariff?.name ?? null, tariffSource: tariff?.source ?? null,
   };
@@ -246,6 +259,8 @@ export function energySummaryForOzo(v: EnergyView): OzoSummary {
   put("Import today", v.today?.importKwh, "today so far (London day)", (x) => `Import today: ${x.value} kWh`);
   put("Cost today", v.today?.netCost, "today so far (London day)", (x) => `Cost today: £${x.value.toFixed(2)}`);
   put("Estimated monthly bill", v.bill.estimate, "this calendar month (projected)", (x) => `Estimated monthly bill: £${x.value.toFixed(2)}`);
+  const headline = v.advice.lines.find((l) => l.id === "cheapest");
+  if (headline && headline.startMs !== null) facts.push({ text: headline.text, label: "forecast", asOf: v.generatedAt, period: "the next 24 hours", method: "Cheapest contiguous stretch in your tariff file; advice only.", assumptions: headline.assumptions });
   const best = v.recommendations.find((r) => r.id === "ev");
   if (best && !("unavailable" in best) && best.window) facts.push({ text: best.explanation, label: "forecast", asOf: v.generatedAt, period: "the next 24 hours", method: best.method, assumptions: best.assumptions });
   return { facts, unavailable: missing, freshness, notice: v.status === "stale" ? "The readings are stale; say so and give their age." : "Quote the label (measured, estimate, forecast) with each figure and the period it covers. Do not control devices or advise purchases." };

@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { parseEnergyConfig } from "./config-file.ts";
+import { cheapestForEnergy, cheapestForHours, deviceRunningCost, averageWatts } from "./analysis.ts";
+import { forecastMonthlyBill, type DayCost } from "./bill.ts";
+import { buildNtfyMessage, buildRecommendations, inQuietHours } from "./recommendations.ts";
+import { twinFromView, TWIN_TITLE } from "./twin.ts";
+import { buildEnergyView, type EnergyInput } from "./view.ts";
+import { dayInfo, HALF_HOUR_MS } from "./time.ts";
+import { rateAt, parseTariff } from "./tariff.ts";
+import { figure, unavailable } from "./types.ts";
+import { demoHistory, demoTariff } from "./demo.ts";
+
+// Every number here is invented for the test.
+const baseFile = { standingChargePencePerDay: 10, import: { kind: "flat", pencePerKwh: 20 } };
+const must = (x: unknown) => { const r = parseEnergyConfig(x); assert.ok(r.ok, r.ok ? "" : r.error); return r.config; };
+
+describe("energy file", () => {
+  it("accepts a flat tariff and gives defaults without inventing rates", () => {
+    const c = must(baseFile);
+    assert.equal(c.tariff.import.kind, "flat");
+    assert.equal(c.tariff.export, undefined);
+    assert.equal(c.ntfy.enabled, false);
+    assert.equal(c.battery, null);
+  });
+  it("refuses an incomplete file instead of filling gaps", () => {
+    for (const bad of [{ import: { kind: "flat", pencePerKwh: 20 } }, { standingChargePencePerDay: 10 }, { ...baseFile, import: { kind: "flat" } }, { ...baseFile, extra: 1 }]) assert.equal(parseEnergyConfig(bad).ok, false);
+  });
+  it("does not leak file values in its error", () => {
+    const r = parseEnergyConfig({ ...baseFile, import: { kind: "flat", pencePerKwh: 99999 } });
+    assert.ok(!r.ok && !/99999/.test(r.error));
+  });
+  it("handles a time-of-use band that crosses midnight", () => {
+    const c = must({ ...baseFile, import: { kind: "timeOfUse", bands: [{ from: "22:00", to: "06:00", pencePerKwh: 7 }, { from: "06:00", to: "22:00", pencePerKwh: 30 }] } });
+    const at = (iso: string) => rateAt(c.tariff.import, Date.parse(iso));
+    assert.equal(at("2026-06-10T22:30:00Z"), 7); // 23:30 London (summer)
+    assert.equal(at("2026-06-10T23:30:00Z"), 7); // 00:30 London
+    assert.equal(at("2026-06-11T04:30:00Z"), 7); // 05:30 London
+    assert.equal(at("2026-06-11T05:00:00Z"), 30); // 06:00 London
+    assert.equal(at("2026-06-10T20:59:00Z"), 30); // 21:59 London
+  });
+  it("rejects bands with a gap, and half hours that are not aligned", () => {
+    assert.equal(parseEnergyConfig({ ...baseFile, import: { kind: "timeOfUse", bands: [{ from: "00:00", to: "12:00", pencePerKwh: 5 }] } }).ok, false);
+    assert.equal(parseEnergyConfig({ ...baseFile, import: { kind: "halfHourly", slots: [{ start: "2030-01-01T00:10:00Z", pencePerKwh: 5 }] } }).ok, false);
+    assert.equal(parseEnergyConfig({ ...baseFile, import: { kind: "halfHourly", slots: [{ start: "2030-01-01T00:00:00", pencePerKwh: 5 }] } }).ok, false);
+  });
+  it("converts half-hourly prices written with an offset", () => {
+    const c = must({ ...baseFile, import: { kind: "halfHourly", slots: [{ start: "2030-06-01T00:00:00+01:00", pencePerKwh: 5 }] } });
+    assert.equal(rateAt(c.tariff.import, Date.parse("2030-05-31T23:10:00Z")), 5);
+    assert.equal(rateAt(c.tariff.import, Date.parse("2030-06-01T00:10:00Z")), null);
+  });
+});
+
+/** 24 hours of half-hourly prices starting 2030-01-01 00:00 London (= UTC in January). 30p, a 10p block 02:00-05:00 and a single 0p slot at 12:00. */
+const D0 = Date.parse("2030-01-01T00:00:00Z");
+const slotsFor = (n: number, start = D0, price = (i: number) => 30) => Array.from({ length: n }, (_, i) => ({ start: new Date(start + i * HALF_HOUR_MS).toISOString(), pencePerKwh: price(i) }));
+const spiky = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(96, D0, (i) => (i >= 4 && i < 10 ? 10 : i === 24 ? 0 : 30)) } }).tariff;
+
+describe("cheapest windows take the requested duration into account", () => {
+  it("picks the cheapest contiguous 3 hours, not the cheapest single half hour", () => {
+    const r = cheapestForHours(spiky, D0, 3, { count: 1 });
+    assert.ok(r.ok);
+    assert.equal(r.windows[0]!.startMs, D0 + 2 * 3_600_000);
+    assert.equal(r.windows[0]!.endMs, D0 + 5 * 3_600_000);
+    assert.equal(r.windows[0]!.averagePencePerKwh, 10);
+    const one = cheapestForHours(spiky, D0, 0.5, { count: 1 });
+    assert.ok(one.ok && one.windows[0]!.startMs === D0 + 12 * 3_600_000, "a half hour job does take the 0p slot");
+  });
+  it("sizes an energy job from kWh and charge rate", () => {
+    const r = cheapestForEnergy(spiky, D0, 21, 7, { count: 1 });
+    assert.ok(r.ok);
+    assert.equal(r.windows[0]!.endMs - r.windows[0]!.startMs, 3 * 3_600_000);
+    assert.deepEqual(r.costPence, [210]);
+    assert.equal(cheapestForEnergy(spiky, D0, 0, 7).ok, false);
+  });
+  it("uses only known prices and names the gap", () => {
+    const short = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(4) } }).tariff;
+    assert.equal(cheapestForHours(short, D0, 3).ok, false);
+    const r = cheapestForHours(short, D0, 1, { count: 5 });
+    assert.ok(r.ok && r.windows.every((w) => w.endMs <= D0 + 2 * 3_600_000));
+  });
+  it("works on a 23 hour and a 25 hour London day", () => {
+    const spring = dayInfo("2026-03-29"), autumn = dayInfo("2026-10-25");
+    assert.equal(spring.slots, 46);
+    assert.equal(autumn.slots, 50);
+    for (const d of [spring, autumn]) {
+      const t = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(d.slots, d.startMs, (i) => 20 + (i % 7)) } }).tariff;
+      const r = cheapestForHours(t, d.startMs, 1, { horizonHours: 26, count: 100 });
+      assert.ok(r.ok);
+      // Every non-overlapping hour that fits in the real span: 23 or 25 of them at most.
+      assert.ok(r.windows.length <= d.hours && r.windows.length >= d.hours - 3);
+      assert.ok(r.windows.every((w) => w.endMs <= d.endMs));
+    }
+  });
+  it("says a flat tariff has no cheaper time", () => {
+    const flatT = must(baseFile).tariff;
+    const set = buildRecommendations(flatT, D0);
+    assert.match(set.lines[0]!.text, /costs the same/);
+    assert.ok(set.lines.every((l) => l.startMs === null));
+  });
+});
+
+describe("recommendations", () => {
+  it("writes a plain sentence with its source", () => {
+    const set = buildRecommendations(spiky, Date.parse("2029-12-31T20:00:00Z"), [], 3);
+    assert.match(set.lines[0]!.text, /^Cheapest 3 hours (tonight|tomorrow): 02:00 to 05:00 \(from your tariff file\)\./);
+    assert.ok(!/p per kWh/.test(set.lines[0]!.text), "the sentence carries no price");
+    assert.equal(set.lines[0]!.label, "forecast");
+  });
+  it("says so when the file's prices run out", () => {
+    const part = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(20, D0, (i) => (i < 6 ? 30 : 12)) } }).tariff;
+    const set = buildRecommendations(part, D0, [], 3);
+    assert.match(set.lines[0]!.text, /only has prices until 10:00/);
+  });
+  it("gives nothing without a tariff, and no invented advice", () => {
+    const set = buildRecommendations(null, D0);
+    assert.equal(set.lines.length, 0);
+    assert.match(set.unavailable[0]!.reason, /No tariff/);
+  });
+  it("names no action: no control verbs about devices", () => {
+    const text = JSON.stringify(buildRecommendations(spiky, D0));
+    assert.ok(!/\b(switched on|turned on|scheduled for you|I have started|will start)\b/i.test(text));
+  });
+});
+
+describe("notification builder", () => {
+  const set = buildRecommendations(spiky, D0);
+  const on = { enabled: true, includePrices: false, quietFrom: null, quietTo: null };
+  it("never sends and is off by default", () => {
+    const off = buildNtfyMessage(set, { ...on, enabled: false }, D0);
+    assert.ok(!off.ok);
+  });
+  it("leaves out prices unless the owner asked", () => {
+    const a = buildNtfyMessage(set, on, D0);
+    assert.ok(a.ok && !/\bp per kWh|£/.test(a.message.message));
+    const b = buildNtfyMessage(set, { ...on, includePrices: true }, D0);
+    assert.ok(b.ok && /p per kWh|£/.test(b.message.message));
+  });
+  it("respects quiet hours across midnight, in London time", () => {
+    assert.equal(inQuietHours(Date.parse("2026-06-10T22:30:00Z"), "23:00", "07:00"), true); // 23:30 London
+    assert.equal(inQuietHours(Date.parse("2026-06-10T21:30:00Z"), "23:00", "07:00"), false); // 22:30 London
+    assert.equal(inQuietHours(Date.parse("2026-06-10T05:30:00Z"), "23:00", "07:00"), true); // 06:30 London
+    const q = buildNtfyMessage(set, { ...on, quietFrom: "00:00", quietTo: "07:00" }, D0 + 3_600_000);
+    assert.ok(!q.ok && /quiet/.test(q.reason));
+  });
+  it("has nothing to say for a flat tariff", () => {
+    assert.ok(!buildNtfyMessage(buildRecommendations(must(baseFile).tariff, D0), on, D0).ok);
+  });
+});
+
+describe("computer running cost", () => {
+  const t = must(baseFile).tariff;
+  const from = dayInfo("2026-03-29").startMs, to = dayInfo("2026-03-29").endMs;
+  it("uses the real hours of a 23 hour day for an estimate", () => {
+    const r = deviceRunningCost("server", from, to, t, null, { idleWatts: 100 });
+    assert.equal(r.basis, "estimate");
+    assert.ok(r.kwh.available && r.kwh.value === 2.3 && r.kwh.label === "estimate");
+    assert.ok(r.cost.available && r.cost.value === 0.46);
+    assert.ok(r.kwh.available && r.kwh.assumptions.some((a) => /100 W idle/.test(a)));
+  });
+  it("averages idle and loaded power", () => {
+    assert.equal(averageWatts({ idleWatts: 100, loadedWatts: 400, loadedHoursPerDay: 6 }), 175);
+  });
+  it("prefers a mapped wall meter and says so", () => {
+    const m = { kwh: figure("measured", 3, "kWh", "m"), cost: figure("estimate", 0.6, "GBP", "m") };
+    const r = deviceRunningCost("server", from, to, t, m, { idleWatts: 100 });
+    assert.equal(r.basis, "measured");
+    assert.equal(r.kwh, m.kwh);
+  });
+  it("is unavailable, never CPU or GPU power, with no meter and no assumption", () => {
+    const r = deviceRunningCost("workstation", from, to, t, { kwh: unavailable("measured", "x", "m"), cost: unavailable("estimate", "x", "m") }, undefined);
+    assert.equal(r.basis, "unavailable");
+    assert.match(r.note, /CPU and GPU power is not a substitute/);
+  });
+  it("has no cost without a tariff", () => {
+    const r = deviceRunningCost("server", from, to, null, null, { idleWatts: 50 });
+    assert.ok(r.kwh.available && !r.cost.available);
+  });
+});
+
+describe("bill forecast", () => {
+  const days = (n: number, f: (i: number) => number): DayCost[] => Array.from({ length: n }, (_, i) => ({ date: `2026-06-${String(i + 1).padStart(2, "0")}`, importPence: f(i), exportPence: 0 }));
+  const t = must(baseFile).tariff;
+  const now = Date.parse("2026-06-15T12:00:00Z");
+  it("is labelled a forecast with a range around the central figure", () => {
+    const r = forecastMonthlyBill(t, days(7, (i) => 200 + (i % 2) * 100), now);
+    assert.ok(r.central.available && r.low.available && r.high.available);
+    assert.equal(r.central.label, "forecast");
+    assert.ok(r.low.available && r.central.available && r.high.available && r.low.value < r.central.value && r.central.value < r.high.value);
+  });
+  it("gives no range from too few days, and nothing from fewer than three", () => {
+    const r = forecastMonthlyBill(t, days(4, () => 250), now);
+    assert.ok(r.central.available && !r.low.available);
+    assert.ok(!forecastMonthlyBill(t, days(2, () => 250), now).central.available);
+    assert.ok(!forecastMonthlyBill(null, days(9, () => 250), now).central.available);
+  });
+});
+
+describe("digital twin state", () => {
+  const NOW = Date.parse("2026-06-10T12:20:00Z");
+  const T = NOW - 60_000;
+  const view = (readings: EnergyInput["readings"], extra: Partial<EnergyInput> = {}) => buildEnergyView({ now: NOW, source: "home_assistant", tariff: null, readings, ...extra });
+  const link = (s: ReturnType<typeof twinFromView>, id: string) => s.links.find((l) => l.id === id);
+  const comp = (s: ReturnType<typeof twinFromView>, id: string) => s.components.find((c) => c.id === id)!;
+
+  it("animates only measured flows and carries the illustrative title", () => {
+    const s = twinFromView(view({ readAt: T, gridW: 800, solarW: 1500, evW: 3000, updatedAt: { gridW: T, solarW: T, evW: T } }, { hasSolar: true }));
+    assert.equal(s.title, TWIN_TITLE);
+    assert.match(s.title, /Illustrative model, not your actual house layout/);
+    for (const id of ["solar-house", "grid-house", "house-ev"]) assert.ok(link(s, id)!.animate && link(s, id)!.state === "flowing", id);
+    assert.equal(link(s, "grid-house")!.watts, 800);
+    assert.equal(comp(s, "house").category, "estimated");
+    assert.equal(comp(s, "solar").category, "measured");
+    assert.equal(comp(s, "solar").observedAt, T);
+  });
+  it("draws an unmeasured flow grey, labelled Not measured, and never animated", () => {
+    const s = twinFromView(view({ readAt: T, gridW: 800, solarW: 1500, updatedAt: { gridW: T, solarW: T } }, { hasSolar: true }));
+    for (const id of ["house-ev", "house-server", "house-workstation"]) {
+      const l = link(s, id)!;
+      assert.equal(l.state, "not_measured");
+      assert.equal(l.animate, false);
+      assert.equal(l.category, "unmeasured");
+      assert.match(l.caption, /Not measured/);
+    }
+    assert.equal(comp(s, "ev_charger").category, "unmeasured");
+    assert.equal(comp(s, "router").category, "unmeasured");
+  });
+  it("shows export as house to meter, still animated because it is measured", () => {
+    const s = twinFromView(view({ readAt: T, gridW: -600, solarW: 2000, updatedAt: { gridW: T, solarW: T } }, { hasSolar: true }));
+    assert.equal(link(s, "grid-house"), undefined);
+    const l = link(s, "house-grid")!;
+    assert.deepEqual([l.from, l.to, l.watts, l.animate], ["house", "meter", 600, true]);
+  });
+  it("does not draw a stale reading as a flow (each reading is judged on its own time)", () => {
+    const old = NOW - POWER_OLD;
+    const s = twinFromView(view({ readAt: T, gridW: 800, solarW: 1500, updatedAt: { gridW: T, solarW: old } }, { hasSolar: true }));
+    assert.equal(link(s, "solar-house")!.state, "not_measured");
+    assert.equal(link(s, "solar-house")!.animate, false);
+    assert.equal(comp(s, "solar").category, "unmeasured");
+    assert.equal(link(s, "grid-house")!.animate, true);
+    assert.equal(comp(s, "house").category, "unmeasured", "the house load is withheld when solar is stale");
+  });
+  it("removes the link of a source that is not connected", () => {
+    const s = twinFromView(view({ readAt: T, gridW: 800, updatedAt: { gridW: T } }, { hasSolar: false }));
+    assert.equal(link(s, "solar-house"), undefined);
+    assert.equal(comp(s, "solar").category, "illustrative");
+    assert.equal(link(s, "battery-house"), undefined, "no battery installed means no battery link");
+    assert.equal(link(s, "house-battery"), undefined);
+    assert.equal(comp(s, "battery").category, "illustrative");
+  });
+  it("keeps the battery sign convention: positive discharges into the house, negative charges", () => {
+    const mk = (b: number) => twinFromView(view({ readAt: T, gridW: 100, solarW: 500, batteryW: b, batteryConfigured: true, updatedAt: { gridW: T, solarW: T, batteryW: T } }, { hasSolar: true, batteryInstalled: true }));
+    const dis = mk(400);
+    assert.deepEqual([link(dis, "battery-house")!.from, link(dis, "battery-house")!.to, link(dis, "battery-house")!.watts], ["battery", "house", 400]);
+    const chg = mk(-400);
+    assert.deepEqual([link(chg, "house-battery")!.from, link(chg, "house-battery")!.to, link(chg, "house-battery")!.watts], ["house", "battery", 400]);
+    assert.equal(link(chg, "battery-house"), undefined);
+  });
+  it("a configured battery that cannot be read is Not measured, not 0 W", () => {
+    const s = twinFromView(view({ readAt: T, gridW: 100, solarW: 500, batteryConfigured: true, updatedAt: { gridW: T, solarW: T } }, { hasSolar: true }));
+    const l = link(s, "battery-house")!;
+    assert.equal(l.state, "not_measured");
+    assert.equal(l.watts, null);
+    assert.equal(comp(s, "battery").category, "unmeasured");
+    assert.equal(comp(s, "house").category, "unmeasured");
+  });
+  it("marks a demonstration as a fixture", () => {
+    const v = buildEnergyView({ now: NOW, source: "demo", readings: { readAt: T, gridW: 420, solarW: 1850, updatedAt: { gridW: T, solarW: T } }, tariff: demoTariff(), history: demoHistory(NOW) });
+    assert.equal(twinFromView(v).fixture, true);
+    assert.equal(twinFromView(view({ readAt: T, gridW: 1, updatedAt: { gridW: T } })).fixture, false);
+  });
+  it("uses a wall meter, never CPU or GPU power, for computers", () => {
+    const s = twinFromView(view({ readAt: T, gridW: 100, workstationW: 130, cpuW: 40, gpuW: 90, telemetryReadAt: T, updatedAt: { gridW: T, workstationW: T } }));
+    assert.equal(comp(s, "workstation").watts, 130);
+    assert.equal(comp(s, "workstation").category, "measured");
+    assert.equal(comp(s, "server").category, "unmeasured");
+  });
+  it("the tariff parser is separate from the twin: the twin file imports no tariff code", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("./twin.ts", import.meta.url), "utf8");
+    assert.ok(!/from "\.\/(tariff|bill|windows|analysis|recommendations)\.ts"/.test(src));
+    assert.ok(parseTariff);
+  });
+});
+const POWER_OLD = 3_600_000;

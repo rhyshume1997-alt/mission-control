@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import type { RequestSpec, Result } from "../business/live/types.ts";
 import { homeConfigSchema } from "../integrations/home.ts";
 import { loadConfig } from "./config.ts";
+import { parseEnergyConfig } from "../energy/config-file.ts";
 import { createMissionHost } from "./router.ts";
 
 const fx = (n: string): unknown => JSON.parse(readFileSync(new URL(`../integrations/fixtures/${n}`, import.meta.url), "utf8"));
@@ -189,6 +190,63 @@ describe("GET /api/v1/energy", () => {
       const body = JSON.parse(text);
       assert.ok(["live", "stale", "unavailable"].includes(body.view.status), body.view.status);
       for (const n of body.view.nodes) if (n.watts.available) assert.ok(["measured", "estimate"].includes(n.watts.label));
+    } finally { f.close(); }
+  });
+});
+
+describe("energy file and /api/v1/energy/recommendations", () => {
+  // Invented numbers: nothing here is a real price.
+  const file = { standingChargePencePerDay: 10, import: { kind: "timeOfUse", bands: [{ from: "00:00", to: "05:00", pencePerKwh: 6 }, { from: "05:00", to: "24:00", pencePerKwh: 30 }] }, notify: { ntfy: { enabled: true } } };
+  const withFile = () => { const r = parseEnergyConfig(file); assert.ok(r.ok); return { energyConfig: r }; };
+  it("loads the file from MC_ENERGY_CONFIG_FILE and reports a bad one without using it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "energy-file-"));
+    const good = join(dir, "good.json"), bad = join(dir, "bad.json");
+    writeFileSync(good, JSON.stringify(file));
+    writeFileSync(bad, JSON.stringify({ standingChargePencePerDay: 1 }));
+    const live = { MC_DATA_DIR: dir } as Record<string, string>;
+    assert.equal(loadConfig({ ...live, MC_ENERGY_CONFIG_FILE: good } as NodeJS.ProcessEnv).energyConfig?.ok, true);
+    const b = loadConfig({ ...live, MC_ENERGY_CONFIG_FILE: bad } as NodeJS.ProcessEnv).energyConfig;
+    assert.ok(b && !b.ok);
+    assert.equal(loadConfig({ ...live } as NodeJS.ProcessEnv).energyConfig, undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it("gives plain advice, a notification preview and never sends", async () => {
+    const f = await setup(withFile());
+    try {
+      const res = await f.get("/api/v1/energy/recommendations");
+      assert.equal(res.status, 200);
+      const b = (await res.json()) as any;
+      assert.equal(b.sent, false);
+      assert.match(b.advice.lines[0].text, /^Cheapest 3 hours (tonight|tomorrow): 00:00 to 03:00 \(from your tariff file\)/);
+      assert.equal(b.advice.label, "forecast");
+      assert.equal(b.ntfyPreview.ok, true);
+      assert.ok(!/p per kWh/.test(b.ntfyPreview.message.message));
+      assert.equal((await f.get("/api/v1/energy/recommendations", "POST")).status, 405);
+    } finally { f.close(); }
+  });
+  it("the energy page view uses the file's tariff even before Home Assistant exists, and stays Not configured", async () => {
+    const f = await setup(withFile());
+    try {
+      const b = (await (await f.get("/api/v1/energy")).json()) as any;
+      assert.equal(b.view.status, "not_configured");
+      assert.ok(b.view.advice.lines.length > 0);
+      assert.equal(b.view.nodes.every((n: any) => !n.watts.available), true);
+    } finally { f.close(); }
+  });
+  it("reports a bad file and gives no advice", async () => {
+    const f = await setup({ energyConfig: { ok: false, error: "The energy file could not be read as JSON." } });
+    try {
+      const b = (await (await f.get("/api/v1/energy/recommendations")).json()) as any;
+      assert.equal(b.advice.lines.length, 0);
+      assert.match(b.configError, /could not be read/);
+    } finally { f.close(); }
+  });
+  it("is operator only", async () => {
+    const f = await setup(withFile());
+    try {
+      assert.equal((await f.get("/api/v1/energy/recommendations", "GET", false)).status, 404);
+      const viewer = await f.asViewer();
+      assert.equal((await viewer("/api/v1/energy/recommendations")).status, 404);
     } finally { f.close(); }
   });
 });
