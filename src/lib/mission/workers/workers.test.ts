@@ -31,7 +31,8 @@ it("bounds checkpoints and validates jobs strictly", () => {
 it("never runs subscription executors on unattended jobs, whatever the resources", () => {
   const v = admit({ executor: "claude_code", model: null, ownerInitiated: false, resources: res({ ramFreeBytes: 30 * GiB }), running: [], now });
   assert.deepEqual(v, { ok: false, reason: "subscription executors only run jobs the owner started", defer: false });
-  assert.equal(admit({ executor: "codex", model: null, ownerInitiated: true, resources: res(), running: [], now }).ok, true);
+  assert.equal(admit({ executor: "grok", model: null, ownerInitiated: true, resources: res(), running: [], now }).ok, false, "a restricted tool is never admitted (security hotfix)");
+  assert.equal(admit({ executor: "claude_code", model: null, ownerInitiated: true, resources: res(), running: [], now }).ok, true);
 });
 
 it("keeps each mode's RAM headroom and has no force override", () => {
@@ -55,7 +56,7 @@ it("defers on unknown or busy GPU, a second GPU job, stale readings and full con
   assert.ok(deferred(admit({ ...base, resources: res({ vramFreeBytes: 4 * GiB }) })));
   assert.ok(deferred(admit({ ...base, resources: res({ at: now - 120_000 }) })));
   assert.ok(deferred(admit({ ...base, resources: res(), running: [{ executor: "opencode" }] })));
-  assert.ok(deferred(admit({ executor: "codex", model: null, ownerInitiated: true, resources: res(), running: [{ executor: "ollama" }, { executor: "claude_code" }], now })));
+  assert.ok(deferred(admit({ executor: "claude_code", model: null, ownerInitiated: true, resources: res(), running: [{ executor: "ollama" }, { executor: "opencode" }], now })));
   // A CLI job does not need the GPU, so a busy GPU does not stop it.
   assert.equal(admit({ executor: "claude_code", model: null, ownerInitiated: true, resources: res({ gpuUtil: 95 }), running: [{ executor: "ollama" }], now }).ok, true);
   assert.deepEqual(admit({ executor: "ollama", model: null, ownerInitiated: false, resources: res(), running: [], now }), { ok: false, reason: "a local model job must name its model", defer: false });

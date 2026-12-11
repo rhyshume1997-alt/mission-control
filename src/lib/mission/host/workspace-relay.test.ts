@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +23,7 @@ async function setup(limit: number) {
   const clock = { t: T0 };
   const host = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-relay-test-pw", previewSession: false, sessionMs: 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
+    now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
   });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
@@ -52,7 +53,7 @@ async function setup(limit: number) {
   const second = (execRepos = [{ id: "exec-test", project: "exec-test" }]) => {
     const other = createMissionHost({
       dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-relay-test-pw", previewSession: false, sessionMs: 3_600_000,
-      now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos,
+      now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos,
     });
     others.push(other);
     return { host: other, call: (path: string, method = "GET", body?: object) => other.handle(new Request("http://localhost/api/v1/" + path, { method, headers: { "x-mc-request": "1", cookie, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })) };
@@ -362,31 +363,29 @@ it("Ozo proposes the next hop with the exact brief, and nothing is sent until th
   }
 });
 
-it("a plain yes approves only the latest waiting proposal, and is ignored when the proposal has changed", async () => {
+// Deliberate behaviour change (security hotfix): a typed yes used to approve the waiting proposal and start the work. It now approves nothing; the Approve button on the card is the only approval.
+it("a plain yes approves nothing: no execution, no job and no change to the proposal, whatever its id and digest", async () => {
   const f = await setup(2_000_000);
   try {
     const { c } = await answered(f);
     const first = (await f.json(await hopCall(f, "hop-suggest", { chatId: c.id }))).hop;
-    // The owner changes the tool: a new proposal with its own digest replaces the first.
     const second = (await f.json(await hopCall(f, "hop-change", { hopId: first.id, to: "gemini" }))).hop;
-    assert.equal(second.to, "gemini");
-    assert.notEqual(second.digest, first.digest);
-    // A yes that was given while looking at the first proposal is ignored.
-    const stale = await f.json(await hopCall(f, "hop-yes", { chatId: c.id, text: "yes", proposalId: first.id, digest: first.digest }));
-    assert.equal(stale.approved, false);
-    assert.match(stale.reason, /changed since you saw it/);
-    // So is a yes with the right id but a digest that is not the proposal's.
-    assert.equal((await f.json(await hopCall(f, "hop-yes", { chatId: c.id, text: "yes", proposalId: second.id, digest: "f".repeat(16) }))).approved, false);
-    // Words that only begin with yes are not a yes.
+    const before = { tasks: (await f.tasks()).length, executions: f.host.db.prepare("select count(*) n from ws_executions").get()!.n };
+    for (const body of [
+      { chatId: c.id, text: "yes", proposalId: first.id, digest: first.digest },
+      { chatId: c.id, text: "yes", proposalId: second.id, digest: "f".repeat(16) },
+      { chatId: c.id, text: "Send it!", proposalId: second.id, digest: second.digest },
+    ]) {
+      const out = await f.json(await hopCall(f, "hop-yes", body));
+      assert.equal(out.approved, false);
+      assert.equal(out.execution, null);
+      assert.match(out.reason, /tap Approve/);
+    }
+    // Words that only begin with yes are not even a yes.
     assert.equal((await hopCall(f, "hop-yes", { chatId: c.id, text: "yes, and also change the plan", proposalId: second.id, digest: second.digest })).status, 409);
-    assert.equal((await f.tasks()).length, 1, "nothing has been sent");
-    const ok = await f.json(await hopCall(f, "hop-yes", { chatId: c.id, text: "Send it!", proposalId: second.id, digest: second.digest }));
-    assert.equal(ok.approved, true);
-    assert.equal(ok.execution.author, "gemini");
-    assert.equal((await f.tasks()).length, 2);
-    // The yes is used up: the same words do nothing now.
-    assert.equal((await f.json(await hopCall(f, "hop-yes", { chatId: c.id, text: "yes", proposalId: second.id, digest: second.digest }))).approved, false);
-    assert.equal((await f.tasks()).length, 2);
+    assert.equal((await f.tasks()).length, before.tasks, "no job was created");
+    assert.equal(f.host.db.prepare("select count(*) n from ws_executions").get()!.n, before.executions, "no execution row was created");
+    assert.equal(f.host.db.prepare("select state from ws_hops where id = ?").get(second.id)!.state, "proposed", "the proposal is still waiting");
   } finally {
     f.close();
   }

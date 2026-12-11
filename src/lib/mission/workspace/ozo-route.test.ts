@@ -15,10 +15,14 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
   assert.ok(!("needs_other_handoff" in routeSchema.properties));
 });
 
-test("explicit commands are deterministic: the model is never needed for them", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does", "forward that to Gemini", "Get Muse to write the Friday email", "Make an image of a red barn", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does", "forward that to ChatGPT"]) {
-    assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
+// Deliberate behaviour change (security hotfix): a message naming a tool used to be "deterministic" and was sent at once. It is now a proposal the owner approves.
+test("explicit commands never send by themselves: a named tool or a forward is a proposal, only manual prompt preparation stays deterministic", () => {
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does", "forward that to Gemini", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does", "Tell Claude to read the notes"]) {
+    assert.equal(ruleRoute(t, true)?.kind, "propose", t);
   }
+  assert.equal(ruleRoute("forward that to Gemini", false)?.kind, "ask", "no reply to forward");
+  assert.equal(ruleRoute("forward that to ChatGPT", true)?.kind, "ask", "ChatGPT is never sent a reply");
+  for (const t of ["Get Muse to write the Friday email", "Make an image of a red barn"]) assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
 });
 
 test("keyword rules decide image, research, review and second-opinion hand-offs", () => {

@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ async function setup() {
   const open = async () => {
     host = createMissionHost({
       dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000,
-      now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
+      now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
     });
     const res = await raw("auth/login", "POST", { "x-mc-request": "1" }, { email: "operator@localhost", password });
     cookie = res.headers.get("set-cookie")!.split(";")[0]!;

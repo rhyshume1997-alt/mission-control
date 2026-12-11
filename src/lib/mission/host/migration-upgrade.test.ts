@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,7 +46,7 @@ function reread(db: DatabaseSync, before: Map<string, { columns: string[]; rows:
 async function populate(dataDir: string, clock: { t: number }) {
   const host: MissionHost = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
+    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, companionClearance: liftedForTests, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
   });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
@@ -163,7 +164,7 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     conn.close();
 
     // The host starts on the upgraded file and still shows the legacy plans.
-    const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }] });
+    const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true, agentsWorkerLive: true, companionClearance: liftedForTests, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }] });
     try {
       assert.equal(Number((host.db.prepare("select count(*) as n from ws_plans where id like 'legacy-%'").get() as { n: number }).n), 2);
       assert.deepEqual(applyMigrations(host.db), [], "nothing left to apply");

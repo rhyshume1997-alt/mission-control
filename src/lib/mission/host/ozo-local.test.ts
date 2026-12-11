@@ -180,7 +180,10 @@ function routing(p: OzoProvider, state: { mode?: ModeId; heavy?: string | null }
 test("routing order: named tools and keywords never reach the model; an unnamed message does, only in Normal mode", async () => {
   const f = fake(() => JSONOK({ action: "forward", provider: "claude", message: "" }));
   const { r, l } = routing(f.provider, {}, { reply: "I changed the splice logic." });
-  assert.equal((await r.route(operator, "c", "hand this to Codex: review src/stock.js")).kind, "deterministic");
+  // Behaviour change (security hotfix): a named tool is a proposal the owner approves, never an automatic send.
+  const named = await r.route(operator, "c", "hand this to Codex: review src/stock.js");
+  assert.equal(named.kind, "propose");
+  assert.deepEqual(named.kind === "propose" && named.action, { type: "send", to: "codex", text: "review src/stock.js" });
   assert.equal((await r.route(operator, "c", "send that to the reviewer")).kind, "propose");
   assert.equal(f.count("complete"), 0, "no model for explicit commands or keywords");
   const out = await r.route(operator, "c", "give the findings to the one that does the coding");

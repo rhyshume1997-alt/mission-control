@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ const GIB = 1024 ** 3;
 function boot(dataDir: string, clock: { t: number }, host: Partial<HostConfig> = {}) {
   return createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-worker-test-pw", previewSession: false, sessionMs: 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, ...host,
+    now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, ...host,
   });
 }
 
