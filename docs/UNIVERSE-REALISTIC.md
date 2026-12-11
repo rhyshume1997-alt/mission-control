@@ -77,6 +77,12 @@ Context loss and restore (WEBGL_lose_context): lost flag and a visible note appe
 
 Other checks: Skip button and Escape end a camera move at once; reduced motion selects Static, the ship holds mid-route, no camera tween, 0 frames in 3 s idle; a no-session visitor sees only the station (no world names in the page); the Simple map and standard 3D views still load; the tablet viewport auto-selects Balanced and says why.
 
+## Tests
+
+- `src/lib/mission/universe/real/real.test.ts`: 25 subtests (renderer choice, profile selection, camera transition timing and skip, ship acceleration, braking, bounded banking, docking only at the journey destination, no travel without a record, access).
+- Universe suites together: 118 pass, 0 fail. `tsc --noEmit` is clean.
+- `npm run test:mission` did not finish here: `workers/desktop/worker.test.ts` hangs on this machine while the internet is down, in a clean main checkout as well as on this branch (I stopped waiting after about 25 minutes). By subtest name, the only differences between the two partial runs were three worker tests (refused tool calls, lease hand-back, version check) that failed on this branch and passed on main; those run `claude` executables, nothing in this change touches them, and they hung rather than failed when run alone, so I could not show them passing. The other failures match main (the known Windows baseline).
+
 ## Projected full-Universe budget (CALCULATED from the slice, not measured)
 
 Slice at High: about 222 draw calls, 100k triangles, 175 MB of textures for 2 worlds, 1 station and 1 ship. Per world at 2k textures is about 56 MB (calculated: five 2048x1024 maps with mips). Assumptions: 24 worlds (the fixture count) and 8 ships.
