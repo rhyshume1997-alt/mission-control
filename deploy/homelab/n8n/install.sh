@@ -371,6 +371,8 @@ else
 fi
 # compose.yml names the volume and the key file from these.
 export HOMELAB_N8N_DATA_VOLUME="$volume" HOMELAB_N8N_ENV_FILE="$env_file"
+. "$here/../../restore-guard.sh"
+rg_usable "$volume" || fail "volume $volume was made by a restore that is not complete; nothing was changed."
 
 listening="$(ss -ltnH "sport = :$port")" || fail "could not list the ports in use (ss failed); nothing was changed."
 if [ "$existed" -eq 0 ] && [ -n "$listening" ]; then

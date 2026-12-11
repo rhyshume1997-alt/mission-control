@@ -77,6 +77,8 @@ else
   volume="$current"
 fi
 export UPTIME_KUMA_DATA_VOLUME="$volume" # compose.yml names the volume from this
+. "$here/../../restore-guard.sh"
+rg_usable "$volume" || fail "volume $volume was made by a restore that is not complete; nothing was changed."
 
 if [ "$mode" = "--stop" ]; then
   if [ "$existed" -eq 0 ]; then say "Uptime Kuma is not installed here; nothing to stop."; exit 0; fi

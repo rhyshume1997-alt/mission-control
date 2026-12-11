@@ -19,7 +19,7 @@ services you actually want (phases 2 and 3 are pick-and-choose). The household V
 
 1. **Backups and restic.** Set up `homelab-backup.sh` (encrypted cold copies) and `restic-backup.sh` (versioned copies, never pruned by these scripts). Run a backup
    and a restore into a fresh volume on something unimportant. Run `restic-backup.sh --check <repo>` once: opening the repository with the password proves the
-   *password works*; only `--check` proves the *data is intact*. A restore volume that holds `RESTORE-INCOMPLETE-DO-NOT-USE` is **not usable**.
+   *password works*; only `--check` proves the *data is intact*. A restored volume is usable only when its state file under `/var/lib/homelab/restore-state/` says `complete`; every installer refuses one that does not.
 2. **Uptime Kuma** (`deploy/homelab/uptime-kuma/`). Loopback, then Tailscale Serve. Add monitors for what exists so far.
 3. **ntfy** (`deploy/homelab/ntfy/`): private, deny-all, categories and severity. **Leave the iOS relay off** (`upstream-base-url` stays commented out): turning it
    on is its own decision (it makes an outside call to wake the iPhone app). Test a notification to your own phone. Notifications carry no secrets and only link to

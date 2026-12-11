@@ -6,8 +6,10 @@
 # <source-volume-name> picks which volume's files to take from the snapshot (restic stored them under /data/<volume>). The new volume holds
 # a copy of exactly that folder, with the original owners and modes. Wrong password or a damaged repository: restic refuses and the new
 # volume is not created. Nothing existing is overwritten or deleted; if the restore fails part-way the new volume is left for you to inspect
-# (remove it by hand with docker volume rm). Until a restore has finished and been verified, the new volume holds a file named
-# RESTORE-INCOMPLETE-DO-NOT-USE at its top; the script removes it only as its very last step. If you see that file, the volume is NOT usable.
+# (remove it by hand with docker volume rm). Restore STATE is kept outside the volume (deploy/restore-guard.sh: a label with a per-operation id on the
+# volume, and a state file in /var/lib/homelab/restore-state): "incomplete" from creation, "complete" only as the very last step. Every installer
+# refuses a volume that is not complete. The new volume must be created by this run and empty before anything is written; restores are serialised
+# by a lock; a failed Docker query is a refusal.
 # Opening the repository here proves the password works; it is not a full integrity check (that is: restic-backup.sh --check <repo>),
 # though restic restore --verify does compare every restored file with the repository.
 set -euo pipefail
@@ -16,6 +18,7 @@ die() { echo "restic-restore.sh: $*" >&2; exit 1; }
 [[ $# -eq 4 ]] || die "usage: restic-restore.sh <repository-folder> <snapshot-id|latest> <source-volume-name> <new-volume-name>"
 repo=$1; snap=$2; src=$3; new=$4
 here=$(cd "$(dirname "$0")" && pwd)
+source "$here/../../restore-guard.sh"
 pw=${HOMELAB_RESTIC_PASSWORD_FILE:-}
 [[ -n $pw && -f $pw && ! -L $pw ]] || die "set HOMELAB_RESTIC_PASSWORD_FILE to a regular file holding the repository password"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) m=$(stat -c %a "$pw"); [[ $m == 600 || $m == 400 ]] || die "the password file must be mode 600 or 400 (it is $m)";; esac
@@ -27,20 +30,19 @@ case "$pw_abs" in "$repo_abs"/*) die "the password file is inside the repository
 [[ $snap =~ ^([0-9a-f]{8,64}|latest)$ ]] || die "the snapshot must be 'latest' or a hexadecimal snapshot id"
 [[ $new != "$src" ]] || die "the new volume must differ from the source volume ($src)"
 while IFS=$'\t' read -r _ v _; do [[ $v == "$new" ]] && die "'$new' is the live data volume of a homelab service; choose a new name"; done < <(grep -v '^#' "$here/volumes.tsv")
-if docker volume inspect "$new" >/dev/null 2>&1; then die "volume $new already exists; nothing is overwritten"; fi
 # Open the repository and read the snapshot list FIRST: a wrong password or a damaged repository stops here, before anything is created.
 docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true --memory 512m -e RESTIC_REPOSITORY=/repo -e RESTIC_PASSWORD_FILE=/pw -e RESTIC_CACHE_DIR=/tmp/cache --tmpfs /tmp:size=256m -v "$repo":/repo:ro -v "$pw":/pw:ro "$IMAGE" cat config --no-lock >/dev/null 2>&1 || die "restic could not open the repository (wrong password, or the repository is damaged). Nothing was created."
-docker volume create "$new" >/dev/null
-MARK=RESTORE-INCOMPLETE-DO-NOT-USE
-docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges:true --memory 64m -v "$new":/restore --entrypoint sh "$IMAGE" -c "echo 'A restore into this volume did not finish. Do not use it.' > /restore/$MARK" \
-  || die "could not mark $new as incomplete; remove that new volume by hand and try again"
+rg_lock
+rg_new_volume "$new" "$IMAGE" --entrypoint sh
+# Restore into a staging folder inside the new volume whose name cannot collide with the files being restored, then lift them to the top. (The old
+# plan restored under /restore/data and moved up, which collides when the source volume has its own top-level "data" folder.)
+STAGE=.stage-$RG_OP
 docker run --rm --network none --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true --memory 512m \
   -e RESTIC_REPOSITORY=/repo -e RESTIC_PASSWORD_FILE=/pw -e RESTIC_CACHE_DIR=/tmp/cache --tmpfs /tmp:size=256m \
-  -v "$repo":/repo:ro -v "$pw":/pw:ro -v "$new":/restore "$IMAGE" restore "$snap" --no-lock --verify --target /restore --include "/data/$src" \
-  || die "the restore failed part-way; $new is UNUSABLE (it holds $MARK) and is left as it is for you to inspect (remove it by hand when you are sure)"
-# restic keeps the original folder path (/data/<volume>); lift the files up to the top of the new volume, keeping owners and modes.
-# The marker is removed in the same container, and only if the files were lifted successfully (the last command).
+  -v "$repo":/repo:ro -v "$pw":/pw:ro -v "$new":/restore "$IMAGE" restore "$snap" --no-lock --verify --target "/restore/$STAGE" --include "/data/$src" \
+  || { rg_incomplete_notice "$new"; die "the restore failed part-way; $new is UNUSABLE (marked incomplete) and is left as it is for you to inspect"; }
 docker run --rm --network none --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true --memory 64m \
-  -v "$new":/restore --entrypoint sh "$IMAGE" -c 'cd "/restore/data/$1" && n=0 && for f in * .[!.]* ..?*; do [ -e "$f" ] || [ -L "$f" ] || continue; mv "$f" /restore/ && n=$((n+1)); done; [ "$n" -ge 1 ] && rmdir "/restore/data/$1" /restore/data && rm /restore/'"$MARK" sh "$src" \
-  || die "the files were restored but could not be moved to the top of $new; $new is UNUSABLE (it still holds $MARK). They are under /data/$src inside it. Inspect before use."
-echo "Restored the files of $src from snapshot $snap into the new volume $new. Point the service at it with its README's restore variable; $src is untouched."
+  -v "$new":/restore --entrypoint sh "$IMAGE" -c 'cd "/restore/$2/data/$1" && n=0 && for f in * .[!.]* ..?*; do [ -e "$f" ] || [ -L "$f" ] || continue; mv "$f" /restore/ && n=$((n+1)); done; [ "$n" -ge 1 ] && rmdir "/restore/$2/data/$1" "/restore/$2/data" "/restore/$2"' sh "$src" "$STAGE" \
+  || { rg_incomplete_notice "$new"; die "the files were restored but could not be moved to the top of $new; it is UNUSABLE (marked incomplete). They are under /$STAGE/data/$src inside it. Inspect before use."; }
+rg_complete "$new"
+echo "Restored the files of $src from snapshot $snap into the new volume $new, recorded as complete. Point the service at it with its README's restore variable; $src is untouched."

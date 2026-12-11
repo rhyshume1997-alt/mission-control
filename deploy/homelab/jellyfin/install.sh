@@ -112,6 +112,8 @@ else
   volume="$current"
 fi
 export JELLYFIN_CONFIG_VOLUME="$volume" # compose.yml names the volume from this
+. "$here/../../restore-guard.sh"
+rg_usable "$volume" || fail "volume $volume was made by a restore that is not complete; nothing was changed."
 
 # The media folder: given now, or remembered from the last verified install, or read from the existing container.
 recorded_media=""

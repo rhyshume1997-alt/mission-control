@@ -206,6 +206,8 @@ else
   volume="$current"
 fi
 export HOMELAB_ADGUARD_DATA_VOLUME="$volume"
+. "$here/../../restore-guard.sh"
+rg_usable "$volume" || fail "volume $volume was made by a restore that is not complete; nothing was changed."
 
 # ---- Reading AdGuard's config (the typed checker in config-check.py) ----
 cfg="$(config_text)"

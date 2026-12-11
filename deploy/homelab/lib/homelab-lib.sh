@@ -280,6 +280,12 @@ homelab_main() {
       || fail "could not download the pinned image $ref (is the Lenovo online?); nothing was changed."
   done
 
+  # Every named volume this compose file uses must not be a half-restored one (deploy/restore-guard.sh).
+  local here_lib vols v; here_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; . "$here_lib/../../restore-guard.sh"
+  vols="$("${compose[@]}" config --format json | python3 -c 'import json,sys; print("\n".join(v.get("name","") for v in json.load(sys.stdin).get("volumes",{}).values() if v.get("name")))')" \
+    || fail "could not read the compose file's volumes, so I cannot check them for a half-finished restore; nothing was changed."
+  for v in $vols; do rg_usable "$v" || fail "volume $v was made by a restore that is not complete; nothing was changed."; done
+
   trap on_exit EXIT
   say "Creating the network(s), volume(s) and container(s) from the pinned images (not started yet)..."
   "${compose[@]}" up --no-start

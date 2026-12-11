@@ -169,6 +169,7 @@ case "$*" in
   "network ls"*) [ "$SC_PS_FAIL" != 1 ] || exit 1; cat "$n" 2>/dev/null; true;;
   "network inspect"*) echo "${D}{SC_NET_PROJECT:-n8n}";;
   "network rm "*) if [ "$(cat "$n" 2>/dev/null)" = "$3" ]; then rm -f "$n"; else exit 1; fi;;
+  "volume ls -q") printf '%s\n' ${D}{SC_VOLUMES:-};;
   "volume inspect"*Labels*) echo "${D}{SC_PROJECT:-<no value>}";;
   "volume inspect"*) case " $SC_VOLUMES " in *" $3 "*) exit 0;; *) exit 1;; esac;;
   "run "*"--user 0:0 --cap-drop ALL --cap-add CHOWN"*) [ "$SC_CHOWN_FAILS" != 1 ] || exit 1; echo "${D}{SC_HANDED:-0}";;

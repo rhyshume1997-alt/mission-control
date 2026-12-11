@@ -7,13 +7,13 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd); B="$repo_root/deploy/homelab/backup
 id="hlrestic-$$"; SRC="$id-n8n"; SRC2="$id-kuma"; T=$(mktemp -d); fails=0
 win() { if command -v cygpath >/dev/null; then cygpath -m "$1"; else printf %s "$1"; fi; }
 pass() { echo "PASS: $*"; }; fail() { echo "FAIL: $*"; fails=$((fails+1)); }
-cleanup() { docker volume rm "$SRC" "$SRC2" "$id-restored" "$id-wrongkey" "$id-damaged" >/dev/null 2>&1; rm -rf "$T"; }
+cleanup() { docker volume rm "$SRC" "$SRC2" "$id-restored" "$id-restored2" "$id-wrongkey" "$id-damaged" >/dev/null 2>&1; rm -rf "$T"; }
 trap cleanup EXIT; umask 077
 mkdir -p "$T/keys" "$T/repo"; printf 'restic-%s-passphrase\n' "$$" > "$T/keys/pw"; printf 'wrong-%s-passphrase-x\n' "$$" > "$T/keys/wrong"
 chmod 600 "$T/keys/pw" "$T/keys/wrong"
 REPO=$(win "$T/repo"); PW=$(win "$T/keys/pw"); WRONG=$(win "$T/keys/wrong")
 docker volume create "$SRC" >/dev/null; docker volume create "$SRC2" >/dev/null
-docker run --rm -v "$SRC":/d -v "$SRC2":/e alpine:3.20 sh -c 'echo workflow-v1 > /d/db.sqlite; mkdir /d/sub; echo k > /d/sub/key; chown -R 10050:10050 /d; chmod 600 /d/db.sqlite; echo monitor > /e/kuma.db; chown -R 1000:1000 /e'
+docker run --rm -v "$SRC":/d -v "$SRC2":/e alpine:3.20 sh -c 'echo workflow-v1 > /d/db.sqlite; mkdir /d/sub; echo k > /d/sub/key; chown -R 10050:10050 /d; chmod 600 /d/db.sqlite; echo monitor > /e/kuma.db; mkdir -p /e/data/deep; echo nested > /e/data/deep/inner; chown -R 1000:1000 /e'
 export HOMELAB_RESTIC_PASSWORD_FILE="$PW"
 out=$(bash "$B/restic-backup.sh" "$REPO" "$SRC" "$SRC2" 2>&1) && pass "first snapshot" || { fail "backup: $out"; exit 1; }
 docker run --rm -v "$SRC":/d alpine:3.20 sh -c 'echo workflow-v2 > /d/db.sqlite' 
@@ -31,7 +31,16 @@ cp "$T/keys/pw" "$T/repo/pw"; HOMELAB_RESTIC_PASSWORD_FILE="$(win "$T/repo/pw")"
 out=$(bash "$B/restic-restore.sh" "$REPO" latest "$SRC" "$id-restored" 2>&1) && pass "restore into a fresh volume" || fail "restore: $out"
 got=$(docker run --rm -v "$id-restored":/r:ro alpine:3.20 sh -c 'cat /r/db.sqlite /r/sub/key; stat -c "%u:%g %a" /r/db.sqlite; ls /r')
 echo "$got" | grep -q workflow-v2 && pass "restored the latest version of the file" || fail "content: $got"
-echo "$got" | grep -q RESTORE-INCOMPLETE && fail "the incomplete-restore marker was left after a good restore" || pass "no incomplete-restore marker after a complete restore"
+echo "$got" | grep -q RESTORE-INCOMPLETE && fail "an old-style marker file was left in the data" || pass "no marker file in the restored data (state is kept outside it)"
+export HOMELAB_RESTORE_STATE_DIR="$T/state"
+grep -q '^complete ' "$T/state/$id-restored.state" 2>/dev/null && pass "restore state is complete (kept outside the volume)" || fail "no complete state recorded"
+( . "$B/../../restore-guard.sh"; die() { echo "$*" >&2; exit 1; }; rg_usable "$id-restored" ) >/dev/null 2>&1 && pass "an installer's check accepts the complete restore" || fail "complete restore refused by rg_usable"
+# a volume that has its OWN top-level data folder (the old move-up pattern collided here)
+out=$(bash "$B/restic-restore.sh" "$REPO" latest "$SRC2" "$id-restored2" 2>&1) && pass "restore of a volume with its own top-level data folder" || fail "restore2: $out"
+got2=$(docker run --rm -v "$id-restored2":/r:ro alpine:3.20 sh -c 'cat /r/kuma.db /r/data/deep/inner; ls -A /r')
+[ "$got2" = "$(printf 'monitor\nnested\ndata\nkuma.db')" ] && pass "its data folder and file are both kept, nothing extra left behind" || fail "restore2 content: $got2"
+echo "x" > "$T/state/$id-restored2.state"
+( . "$B/../../restore-guard.sh"; die() { echo "$*" >&2; exit 1; }; rg_usable "$id-restored2" ) >/dev/null 2>&1 && fail "a broken state file was accepted" || pass "an installer's check refuses a volume whose state is not complete"
 echo "$got" | grep -q '10050:10050 600' && pass "owner and mode kept (10050:10050, 600)" || fail "owner/mode: $got"
 docker run --rm -v "$SRC":/d:ro alpine:3.20 cat /d/db.sqlite | grep -q workflow-v2 && pass "source volume untouched" || fail "source changed"
 # damage: flip bytes in a data file; open and check must fail
