@@ -413,3 +413,35 @@ describe("project registry and central provenance", () => {
     assert.equal(g.edges.filter((e) => isSolidEdge(e.kind)).length, 0);
   });
 });
+
+describe("business registry, detail provenance and assets", () => {
+  it("keeps a business name that repeats beyond the 12th entry ambiguous, so the project is not absorbed", () => {
+    const facts = sampleFacts();
+    const businesses = Array.from({ length: 12 }, (_, i) => ({ id: `b${i}`, name: `Business ${i}`, integrations: 0 }));
+    businesses.push({ id: "late", name: "Business 0", integrations: 0 });   // the 13th: not drawn, but it shares the first one's name
+    facts.businesses = businesses;
+    facts.projects = [{ id: "p1", name: "Business 0" }];
+    const g = buildUniverse(facts);
+    assert.equal(g.nodes.filter((n) => n.kind === "business").length, 12, "the visual limit stays at 12");
+    assert.ok(g.nodes.some((n) => n.id === "project:p1"), "the project stays separate");
+    assert.equal(g.nodes.find((n) => n.id === "business:b0")!.lists.length, 0);
+    assert.ok(g.projects.some((p) => p.id === "late" && p.node === null), "the undrawn business is registered");
+  });
+  it("normalises detail rows, list tones and list text on a simulated host, not only the node state", () => {
+    const facts = sampleFacts({ simulated: true });
+    facts.overview!.services = facts.overview!.services.map((s) => ({ ...s, state: "operational", source: "real", label: "Operational" }));
+    const g = buildUniverse(facts);
+    for (const n of g.nodes) {
+      for (const r of n.rows) assert.doesNotMatch(`${r.label}=${r.value}`, /^State=(Operational|Connected)$/, n.id);
+      for (const l of n.lists) for (const i of l.items) {
+        assert.ok(i.tone !== "operational" && i.tone !== "connected", `${n.id} ${l.title} ${i.text}`);
+        assert.doesNotMatch(i.text, /: (Operational|Connected)\./, `${n.id} ${i.text}`);
+      }
+      assert.notEqual(n.source, "real", n.id);
+    }
+  });
+  it("matches the committed Universe model files to their manifest", async () => {
+    const { checkManifest } = await import("../../../../scripts/sync-universe-models.mjs");
+    assert.deepEqual(checkManifest("."), []);
+  });
+});

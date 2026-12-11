@@ -5,7 +5,7 @@ import type { ModuleId } from "@/lib/mission/platform/modules";
  * when the session can see that module, exactly as before; this file only changes names, grouping and order.
  */
 export type NavGroup = "Workspace" | "Today" | "Team" | "Machines" | "More";
-export type NavEntry = { to: string; label: string; group: NavGroup; icon: NavIcon; module?: ModuleId; hint: string };
+export type NavEntry = { to: string; label: string; group: NavGroup; icon: NavIcon; module?: ModuleId; hint: string; /** Shown to the operator only. */ operatorOnly?: boolean };
 export type NavIcon =
   | "home" | "chat" | "memory" | "connections" | "missions" | "execution" | "artefacts" | "office" | "approvals" | "activity" | "notifications" | "ozo" | "agents" | "projects" | "automations"
   | "local-ai" | "systems" | "security" | "fleet" | "network" | "backups" | "settings" | "integrations" | "tablet" | "lab" | "docs" | "setup";
@@ -23,6 +23,7 @@ export const navEntries: NavEntry[] = [
   { to: "/artefacts", label: "Artefacts", group: "Workspace", icon: "artefacts", module: "assistant", hint: "Documents from missions and chats, with versions" },
   { to: "/agents", label: "Agents and tasks", group: "Workspace", icon: "agents", module: "agents", hint: "Who is doing what, and the queue" },
   { to: "/approvals", label: "Approvals", group: "Workspace", icon: "approvals", module: "approvals", hint: "Decisions waiting for you" },
+  { to: "/universe", label: "Universe (experimental)", group: "Workspace", icon: "lab", operatorOnly: true, hint: "An experimental 3D map of your agents, systems and projects" },
   { to: "/office", label: "Office", group: "Workspace", icon: "office", hint: "Watch the team at work" },
   { to: "/memory", label: "Memory", group: "Workspace", icon: "memory", module: "assistant", hint: "What Mission Control remembers, and where it came from" },
   { to: "/connections", label: "Connections", group: "Workspace", icon: "connections", module: "assistant", hint: "AI providers, keys, local models and spending limits" },

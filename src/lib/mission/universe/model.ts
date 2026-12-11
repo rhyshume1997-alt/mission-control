@@ -152,8 +152,15 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   if (operator && !office) notices.push("The office state could not be read, so no agent activity is shown.");
   if (operator && !f.projects) notices.push("Projects could not be read (the Projects module may be off for this session), so none are drawn.");
   if (operator && !f.businesses) notices.push("Business workspaces could not be read, so none are drawn.");
-  const services = (operator && o ? o.services : []).filter((s) => s.group !== "business");
-  const businessServices = operator && o ? o.services.filter((s) => s.group === "business") : [];
+  // The provenance policy is applied to the service facts themselves, before any node, row, list or tone is built from them,
+  // so a planet and its detail panel can never disagree about a state.
+  const clampService = (s: ServiceEntry): ServiceEntry => {
+    if (provenance === "real") return s;
+    const verified = s.state === "operational" || s.state === "connected";
+    return { ...s, source: s.source === "real" ? (provenance === "fixture" ? "fixture" : "simulated") : s.source, state: verified ? "unverified" : s.state, label: verified ? STATE_LABELS.unverified : s.label };
+  };
+  const services = (operator && o ? o.services : []).filter((s) => s.group !== "business").map(clampService);
+  const businessServices = operator && o ? o.services.filter((s) => s.group === "business").map(clampService) : [];
 
   const nodes: UniverseNode[] = [];
   const edges: UniverseEdge[] = [];
@@ -305,8 +312,11 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
 
   // ---- Business worlds: the operator only, states and counts only ----
   const businessNodes: UniverseNode[] = [];
+  // Every business is registered, whatever is drawn, so a name that repeats beyond the display limit still counts as ambiguous.
+  const allBusinesses = operator && f.businesses ? f.businesses : [];
+  const MAX_BUSINESSES = 12;
   if (operator && f.businesses) {
-    for (const b of f.businesses.slice(0, 12)) {
+    for (const b of f.businesses.slice(0, MAX_BUSINESSES)) {
       const n = node({
         id: `business:${b.id}`, label: b.name, kind: "business", style: "business", state: "not_configured", source: provenance,
         stateReason: "A business workspace has no health of its own; its integrations are listed on the Integrations page.",
@@ -326,15 +336,15 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
 
   // ---- Projects (the owner's workspace projects) ----
   // Tasks point at projects by stable id first, then by exact name when exactly one project has it. Nothing is fuzzy-matched.
-  const projectIndex: ProjectRef[] = businessNodes.map((b) => ({ id: b.projectKeys[0]!, name: b.projectKeys[1]!, node: b.id }));
+  const projectIndex: ProjectRef[] = allBusinesses.map((b, i) => ({ id: b.id, name: b.name, node: i < MAX_BUSINESSES ? `business:${b.id}` : null }));
   if (operator && f.projects) {
     // A project joins a business only when exactly one business matches it (its id first, then its exact name). More than one
     // match is ambiguous, so the project stays separate rather than being filed under a guess.
     const absorbing = (p: { id: string; name: string }): UniverseNode | null => {
-      const byId = businessNodes.filter((x) => x.projectKeys[0] === p.id);
-      if (byId.length) return byId.length === 1 ? byId[0]! : null;
-      const byName = businessNodes.filter((x) => x.projectKeys[1] === p.name);
-      return byName.length === 1 ? byName[0]! : null;
+      const byId = allBusinesses.filter((x) => x.id === p.id);
+      const hits = byId.length ? byId : allBusinesses.filter((x) => x.name === p.name);
+      if (hits.length !== 1) return null;   // none, or ambiguous (counting businesses that are not drawn)
+      return businessNodes.find((n) => n.id === `business:${hits[0]!.id}`) ?? null;   // a unique but undrawn business absorbs nothing
     };
     const absorbed = new Map<string, UniverseNode>();
     for (const p of f.projects) { const b = absorbing(p); if (b) absorbed.set(p.id, b); }
