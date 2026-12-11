@@ -12,7 +12,7 @@ namespace MissionControlCompanion.Tests
     /// </summary>
     static partial class Program
     {
-        static int passed, failed, hung;
+        static int passed, failed;
         /// <summary>Longest a single test may take (override with --timeout=ms). The slowest real test takes a few seconds.</summary>
         static int TestTimeoutMs = 90000;
         static string current;
@@ -46,15 +46,20 @@ namespace MissionControlCompanion.Tests
                 runner.IsBackground = true;
                 runner.SetApartmentState(System.Threading.ApartmentState.STA);
                 runner.Start();
-                if (!runner.Join(TestTimeoutMs)) { Fail("HUNG: did not finish within " + TestTimeoutMs + " ms (the test thread is abandoned)"); hung++; }
+                if (!runner.Join(TestTimeoutMs))
+                {
+                    // Never carry on beside an abandoned thread: it could still be using the ports and files later tests need.
+                    Fail("HUNG: did not finish within " + TestTimeoutMs + " ms");
+                    Console.WriteLine("FAIL " + current + " (HUNG, exiting at once with code 2)");
+                    Console.Out.Flush();
+                    Environment.Exit(2);
+                }
                 else if (thrown != null) Fail("threw " + thrown.GetType().Name + ": " + thrown.Message);
                 Console.WriteLine((failed == before ? "ok   " : "FAIL ") + current);
             }
             Console.WriteLine();
-            Console.WriteLine("{0} tests, {1} assertions passed, {2} failed{3}", tests.Count, passed, failed, hung > 0 ? ", " + hung + " hung" : "");
-            int code = failed == 0 ? 0 : 1;
-            if (hung > 0) { Console.Out.Flush(); Environment.Exit(code); } // abandoned test threads must not hold the process open
-            return code;
+            Console.WriteLine("{0} tests, {1} assertions passed, {2} failed", tests.Count, passed, failed);
+            return failed == 0 ? 0 : 1;
         }
 
         static void Fail(string msg) { failed++; Console.WriteLine("    " + current + ": " + msg); }
