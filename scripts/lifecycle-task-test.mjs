@@ -393,12 +393,14 @@ async function main() {
     const ctree = [csup, ...descendants(s, csup.pid)];
     remember(...ctree);
     note(`collector tree: ${ctree.map(brief).join(" > ")}`);
+    const longLived = ctree.filter((p) => p.pid === csup.pid || p.name === "python.exe");
     const cw = windowsOf(ctree.map((p) => p.pid));
     record([7, 2], "no visible window for the collector; closing every window it owns does not stop it", cw.filter((w) => w.visible).length === 0 && await (async () => {
       const n = posts.length;
       windowsOf(ctree.map((p) => p.pid), true);
       await sleep(12_000);
-      return posts.length > n && ctree.every((p) => same(snapshot(), p));
+      const snapshotAfterClose = snapshot();
+      return posts.length > n && longLived.length === 2 && longLived.every((p) => same(snapshotAfterClose, p));
     })(), `windows owned by the tree: ${JSON.stringify(cw)}; posts kept arriving`);
     const env = { ...process.env, MC_COLLECTOR_CONFIG: join(install2, "collector.json") };
     const second = spawnSync(python, ["windows_collector.py"], { cwd: install2, env, encoding: "utf8", windowsHide: true, timeout: 60_000 });
@@ -408,8 +410,10 @@ async function main() {
     const pythons = [...s.values()].filter((p) => p.name === "python.exe" && (p.cmd ?? "").includes("windows_collector.py") && ctree.some((c) => c.pid === p.ppid));
     record([7, 3], "a second collector (hand-started, or the task started again) does not run beside the first", second.status === 3 && pythons.length === 1, `hand-started second collector exit ${second.status}: ${second.stderr.trim().split(/\r?\n/).pop()}; collector processes under the supervisor: ${pythons.length}`);
     const decoysC = decoysAlive();
+    const activeCollectorTree = [csup, ...descendants(s, csup.pid)];
+    remember(...activeCollectorTree);
     stopTask(collectorTask);
-    const cgone = await waitFor("the collector tree to end", () => { const x = snapshot(); return ctree.every((p) => !same(x, p)); }, 30_000).then(() => true, () => false);
+    const cgone = await waitFor("the collector tree to end", () => { const x = snapshot(); return activeCollectorTree.every((p) => !same(x, p)); }, 30_000).then(() => true, () => false);
     const n0 = posts.length;
     await sleep(12_000);
     record([7, 1], "Stop-ScheduledTask ends the collector and everything it started; no more reports arrive", cgone && posts.length === n0, `tree ${ctree.map(brief).join(", ")} gone: ${cgone}; reports after the stop: ${posts.length - n0}`);

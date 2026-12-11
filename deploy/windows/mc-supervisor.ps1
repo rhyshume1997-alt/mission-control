@@ -43,8 +43,8 @@ if ($name -notmatch '^[A-Za-z0-9._-]{1,40}$' -or -not [IO.Path]::IsPathRooted([s
 
 Add-Type -TypeDefinition @'
 using System;
-using System.Diagnostics;
-using System.IO;
+using System.ComponentModel;
+using System.Text;
 using System.Runtime.InteropServices;
 public static class McJob {
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObjectW(IntPtr attributes, string jobName);
@@ -55,30 +55,55 @@ public static class McJob {
   [StructLayout(LayoutKind.Sequential)] struct BASIC { public long PerProcessUserTimeLimit; public long PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize; public UIntPtr MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass; public uint SchedulingClass; }
   [StructLayout(LayoutKind.Sequential)] struct IOC { public ulong a, b, c, d, e, f; }
   [StructLayout(LayoutKind.Sequential)] struct EXTENDED { public BASIC Basic; public IOC Io; public UIntPtr ProcessMemoryLimit; public UIntPtr JobMemoryLimit; public UIntPtr PeakProcessMemoryUsed; public UIntPtr PeakJobMemoryUsed; }
-  public static int Run(ProcessStartInfo startInfo, string outputFile, Action<int> started) {
-    bool capture = !String.IsNullOrEmpty(outputFile);
-    startInfo.RedirectStandardOutput = capture;
-    startInfo.RedirectStandardError = capture;
-    using (var writer = capture ? new StreamWriter(new FileStream(outputFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) : null)
-    using (var child = new Process { StartInfo = startInfo }) {
-      if (writer != null) {
-        writer.AutoFlush = true;
-        DataReceivedEventHandler append = (sender, line) => {
-          if (line.Data != null) lock (writer) writer.WriteLine(line.Data);
+  [StructLayout(LayoutKind.Sequential)] struct SecurityAttributes {
+    public int Length; public IntPtr Descriptor; public int Inherit;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct StartupInfo {
+    public int Size; public string Reserved, Desktop, Title;
+    public int X, Y, XSize, YSize, XCount, YCount, Fill, Flags;
+    public short ShowWindow, ReservedSize; public IntPtr ReservedBytes, Input, Output, Error;
+  }
+  [StructLayout(LayoutKind.Sequential)] struct ProcessInfo {
+    public IntPtr Handle, Thread; public int Id, ThreadId;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CreateFileW(string path, uint access, uint share, ref SecurityAttributes attributes,
+    uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool CreateProcessW(string file, StringBuilder command, IntPtr processAttributes,
+    IntPtr threadAttributes, bool inheritHandles, uint flags, IntPtr environment, string directory,
+    ref StartupInfo startup, out ProcessInfo process);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr handle, out int exitCode);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+  public static int Run(string exe, string args, string directory, string outputFile, Action<int> started) {
+    var attributes = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), Inherit = 1 };
+    var invalid = new IntPtr(-1);
+    IntPtr output = CreateFileW(outputFile, 4, 3, ref attributes, 4, 0x80, IntPtr.Zero); // Append, sharing reads.
+    if (output == invalid) throw new Win32Exception();
+    try {
+      IntPtr input = CreateFileW("NUL", 0x80000000, 3, ref attributes, 3, 0x80, IntPtr.Zero);
+      if (input == invalid) throw new Win32Exception();
+      try {
+        var startup = new StartupInfo {
+          Size = Marshal.SizeOf(typeof(StartupInfo)), Flags = 0x100, Input = input, Output = output, Error = output
         };
-        child.OutputDataReceived += append;
-        child.ErrorDataReceived += append;
-      }
-      child.Start();
-      if (capture) {
-        child.BeginOutputReadLine();
-        child.BeginErrorReadLine();
-      }
-      started(child.Id);
-      // A descendant can inherit the pipes. Wait for the child process, independently of pipe EOF.
-      while (!child.WaitForExit(Int32.MaxValue)) { }
-      return child.ExitCode;
-    }
+        ProcessInfo child;
+        var command = new StringBuilder("\"" + exe + "\" " + args);
+        const uint DetachedProcess = 0x8; // No inherited or new console. The job still contains this child.
+        if (!CreateProcessW(exe, command, IntPtr.Zero, IntPtr.Zero, true, DetachedProcess,
+              IntPtr.Zero, directory, ref startup, out child)) throw new Win32Exception();
+        CloseHandle(child.Thread);
+        try {
+          started(child.Id);
+          int exitCode;
+          if (WaitForSingleObject(child.Handle, 0xffffffff) != 0 || !GetExitCodeProcess(child.Handle, out exitCode))
+            throw new Win32Exception();
+          return exitCode;
+        } finally { CloseHandle(child.Handle); }
+      } finally { CloseHandle(input); }
+    } finally { CloseHandle(output); }
   }
   static IntPtr job = IntPtr.Zero; // Held for the life of this process. The only handle to the job: closing it ends the tree.
   /// <summary>Creates a kill-on-close job and puts the calling process in it. Returns "ok" or a description of what failed.</summary>
@@ -123,13 +148,8 @@ try {
   # No console of our own from here on: closing the window that started this script cannot reach us or the child.
   [void][McJob]::FreeConsole()
 
-  $psi = New-Object System.Diagnostics.ProcessStartInfo
-  $psi.FileName = [string]$cfg.exe
-  $psi.Arguments = [string]$cfg.arguments
-  if ($cfg.workingDirectory) { $psi.WorkingDirectory = [string]$cfg.workingDirectory }
-  $psi.UseShellExecute = $false
-  $psi.CreateNoWindow = $true
-  $code = [McJob]::Run($psi, [string]$cfg.outputFile, [Action[int]]{
+  $outputFile = if ($cfg.outputFile) { [string]$cfg.outputFile } else { Join-Path $logDir "$name-output.log" }
+  $code = [McJob]::Run([string]$cfg.exe, [string]$cfg.arguments, [string]$cfg.workingDirectory, $outputFile, [Action[int]]{
     param([int]$childPid)
     Write-SupervisorLog "started '$name': child $childPid, kill-on-close job active"
   })
