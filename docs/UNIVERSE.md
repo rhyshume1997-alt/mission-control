@@ -96,3 +96,30 @@ Screenshots in the scratchpad `universe-evidence\`: `*-3d-whole.png` (whole syst
 with its panel), `*-2d-*.png` (the simple map), `*-fixture-*.png` (labelled fixture set, where Claude is shown travelling to a
 project). Headless Chromium returned stale frames for WebGL canvases, so the 3D screenshots are taken from a frame the page
 renders and reads in the same task (`?stats=1` exposes that hook); the page text around it is a normal screenshot.
+
+## Creative pass 2
+
+- Worlds are Blender models (`public/universe/*.glb`) swapped in over the procedural stand-ins; see `UNIVERSE-ASSETS.md`.
+  Worlds draw 1.45 times their layout radius so they read as places at system zoom.
+- Labels avoid each other: highest priority first (selection, hover, agents, then systems, businesses, services, projects,
+  moons); a colliding label tries its first word, then waits until there is room (closer zoom or hover).
+- The detail panel shows each sentence once (`src/lib/mission/universe/text.ts`), with the activity plan first, then the
+  reason and summary, then readings, lists and connections.
+- Default camera is a gentle tilt from the front left; a soft additive halo sprite per world stands in for bloom; ACES tone
+  mapping at 0.85 exposure.
+- Measured (Edge headless, dev build, simulation host, 27 fps cap): 143 draw calls and about 54.5k triangles at system zoom
+  at 1440 x 900 (a little over the 50k target), 110 calls and 43k at 390 x 844; zoomed onto one world 47 calls and 27k.
+  Evidence: `universe-evidence/v2/` in the session scratchpad.
+
+## Pass 2 measurements (Edge headless, dev build, simulation host, quiet GPU)
+
+| Viewport | Draw calls | Triangles | Render CPU per frame | Frame rate | JS heap |
+| --- | --- | --- | --- | --- | --- |
+| 1440x900 | 143 | 54,504 | 1.8 ms | about 27 | 61 MB |
+| 1340x800 | 143 | 54,504 | 1.8 ms | about 26 | 59 MB |
+| 390x844 | 134 | 50,418 | 1.4 ms | about 26 | 57 MB |
+
+GPU use during capture was 1 to 2 percent (nvidia-smi). The triangle count is slightly over the 50k target at system zoom.
+Screenshots: `universe-evidence\v2\` (before: `v2\before\`). The world-select key art is
+`art/universe/renders/key-art-world-select.webp`. `public/universe/*.glb` (5.9 MB) is committed; regenerate it with the
+commands in `docs/UNIVERSE-ASSETS.md` and copy the GLBs from `art/universe/export/`.

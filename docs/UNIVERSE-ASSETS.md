@@ -3,33 +3,38 @@
 Blender 5.3.1 (portable, installed by the owner at `C:\Users\rhysh\Tools\blender-5.3.1-windows-x64`) was run headless.
 Everything below that says "ran" was run; anything not listed was not.
 
-## What ran
+## What ran (pass 2)
 
 ```
 blender -b --factory-startup -t 4 -P art/universe/blender/build_all.py -- --out art/universe/export --render art/universe/renders
+blender -b --factory-startup -t 4 -P art/universe/blender/key_art.py -- --render art/universe/renders
 ```
 
-- 17 planets, the Codex moon and 2 stations (Ozo, Sys) were generated procedurally from `art_direction.py`: displaced
-  icosphere, vertex colours, scattered landmark buildings, rings. Eevee, 24 samples, 640 px, transparent background.
-- Output: `art/universe/renders/*.webp` (transparent renders), `art/universe/renders/*.blend` (sources, each under 2 MB),
-  `art/universe/export/*.glb` (one per world, LOD0 plus decimated LOD1 and LOD2; 15 MB in total, git-ignored, regenerate with
-  the command above).
-- Wall time for all 20 assets with renders: about 14 s on 4 threads. GPU use stayed at about 2 to 3 percent (nvidia-smi
-  before and after); free RAM before the run was about 5 GB. Peak process memory was not measured.
-- A contact sheet of the renders: `universe-evidence/blender-contact-sheet.png` in the session scratchpad.
+- 17 planets, the Codex moon and 2 stations (Ozo, Sys), generated from `art_direction.py` and `landmarks.py`: a smooth
+  displaced sphere with a palette-ramp surface (seas, land, pale polar caps, or latitude bands for the gas-style worlds),
+  hand-built signature landmarks per world (Claude: workshop domes, crane, arched hall; ChatGPT: hex library towers and a
+  hex lattice; Codex moon: forge and gantry; Gemini: twin spires and prisms; Grok: masts and dish arrays; Qwen: compute
+  grids with glowing seams; Meta: lens ring; Sys: fortified plinth with towers, dishes and shield panels; Ozo: ring
+  habitat, spokes, beacon), toy-scale lit houses and roads of lights as an emissive night layer, and rings.
+- Not done: cloud or haze layers (the scene's atmosphere shell stands in), roads as geometry (they are lights only).
+- Wall time for all 20 assets with renders plus the key art: about 41 s on 4 threads; GPU about 3 percent and free RAM
+  about 3.7 GB before the run.
+- Output: `art/universe/renders/*.webp`, `*.blend` (each under 2 MB), and `key-art-world-select.webp` (1920 x 1080
+  composition of the main worlds). GLBs are copied to `public/universe/` (5.9 MB, LOD0 with landmarks and lights, LOD1
+  and LOD2 surfaces) and are loaded by the scene.
+- Wired in: the scene draws a procedural world first and swaps in the model when it loads (a missing model leaves the
+  procedural world). The atmosphere shell, glow sprite, state pip and ring stay as code overlays. Only the nearest four
+  worlds within 16 radii show LOD0 with landmarks; the rest use LOD1.
 
 ## What did not happen
 
-- **Characters were not rendered.** They are 2D art (sprite atlases); there are no 3D character models to render. The
-  scene uses the existing portraits as billboards.
-- **The GLBs are not wired into the Universe.** The code-built planets in the scene have atmosphere shells, state pips and
-  per-frame moons that the plain GLBs do not, so the GLBs do not beat them yet. The procedural planets remain the
-  renderer; the GLBs and WebP renders are ready for a later pass (for example as the 2D map's world icons).
-- The two stations look weak (flat, over-exposed emission). Treat them as first drafts.
-- No texture bakes, no normal maps, no animation exports.
+- Characters are 2D art, so nothing was rendered for them; the scene uses the portraits as billboards.
+- No texture bakes, normal maps or animation exports. The Blender look is lit differently from the scene, so colours
+  shift slightly in the app (ACES tone mapping at 0.85 exposure).
 
 ## Files
 
-`art/universe/blender/`: `art_direction.py` (palette, materials, lighting rig, camera presets, LOD), `common.py`,
-`gen_planet.py`, `gen_landmarks.py`, `gen_rings.py`, `gen_station.py`, `render.py`, `build_all.py`.
-Use `--only claude ozo` to build a few worlds.
+`art/universe/blender/`: `art_direction.py`, `common.py`, `landmarks.py` (landmark builders and per-world recipes),
+`gen_planet.py`, `gen_rings.py`, `gen_station.py`, `render.py`, `key_art.py`, `build_all.py`.
+Use `--only claude ozo` to build a few worlds. Pass 1 notes (kept for history): 20 assets in about 14 s; random landmark
+scatter; the GLBs were not wired in.

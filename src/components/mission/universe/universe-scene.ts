@@ -1,6 +1,7 @@
 /**
- * The 3D Universe, drawn with three.js procedural geometry. No models or textures are loaded except the character
- * portraits (billboards). Built to be cheap: low-poly displaced icospheres, instanced landmarks, one shell per
+ * The 3D Universe, drawn with three.js. Each world is first drawn procedurally (a displaced icosphere with instanced
+ * landmarks) and is then swapped for its Blender model (public/universe/*.glb, see docs/UNIVERSE-ASSETS.md) when that
+ * loads; if a model is missing the procedural world stays. Built to be cheap: a far and a near level of detail, one shell per
  * atmosphere, no real-time shadows, a capped pixel ratio, an ambient loop that slows when idle and stops when the page
  * is hidden or scrolled away, and an on-demand loop under reduced motion.
  *
@@ -8,6 +9,7 @@
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { BACKDROP, STATE_COLOURS, styleFor, type LandmarkShape, type WorldStyle } from "@/lib/mission/universe/art";
 import { extent, framingDistance, moonPosition, type Placement, type Vec3 } from "@/lib/mission/universe/layout";
@@ -17,9 +19,18 @@ import { homePoint, stepWalker, visitPoint, type TravelPlan, type Walker } from 
 
 export type SceneStats = { cpuMsAvg: number; cpuMsP95: number; frames: number; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; fps: number };
 export type SceneOptions = { reducedMotion: boolean; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void };
-type Body = { node: UniverseNode; place: Placement; group: THREE.Group; spin: THREE.Object3D | null; pip: THREE.Mesh | null; radius: number; planned: boolean; label: HTMLElement };
+type ModelParts = { far: THREE.Object3D[]; near: THREE.Object3D[]; nearOn: boolean };
+type Body = { node: UniverseNode; place: Placement; group: THREE.Group; spin: THREE.Object3D | null; pip: THREE.Mesh | null; radius: number; planned: boolean; label: HTMLElement; procedural: THREE.Object3D | null; parts: ModelParts | null };
 type CharacterSprite = { id: string; sprite: THREE.Sprite; walker: Walker; plan: TravelPlan | null; home: Vec3; ready: boolean };
 
+/** Worlds are drawn this much larger than their layout radius, so they read as places rather than dots at system zoom. */
+const WORLD_SCALE = 1.45;
+/** Planets whose Blender model exists (public/universe/planet_<style>.glb). Anything else stays procedural. */
+const MODEL_STYLES = new Set(["claude", "chatgpt", "codex", "gemini", "grok", "qwen", "meta", "machine", "cloud", "network", "energy", "home", "automation", "media", "security", "knowledge", "notifications", "business"]);
+/** How big a station model is, in scene units (the model is about 3.4 wide). */
+const STATION_SCALE: Record<string, number> = { "agent:ozo": 3.1, "agent:sys": 2.5 };
+/** Only the nearest few worlds draw their detailed model, and only when the camera is within this many radii. */
+const MAX_NEAR = 4, NEAR_RADII = 16;
 const AMBIENT_FPS = 30, IDLE_FPS = 8, IDLE_AFTER_MS = 90_000;
 const EDGE_COLOUR: Record<UniverseEdge["kind"], number> = { operational: 0x6fe3b0, task: 0xffd479, handoff: 0xff9bd6, planned: 0x7d8aa0 };
 const v3 = (v: Vec3) => new THREE.Vector3(v.x, v.y, v.z);
@@ -96,11 +107,15 @@ export class UniverseScene {
   private downAt: { x: number; y: number } | null = null;
   private edgeLabel: HTMLElement;
   private frameDone = false;
+  private models = new Map<string, Promise<THREE.Object3D | null>>();
+  private glowTextures = new Map<number, THREE.Texture>();
 
   constructor(private canvas: HTMLCanvasElement, private host: HTMLElement, private opts: SceneOptions) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.shadowMap.enabled = false;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.85;
     this.scene.background = new THREE.Color(BACKDROP.space);
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.5, 2600);
     this.camera.position.set(0, 120, 170);
@@ -195,7 +210,7 @@ export class UniverseScene {
     const rim = new THREE.DirectionalLight(BACKDROP.rim, 1.1);
     rim.position.set(-80, 20, -90);
     const hemi = new THREE.HemisphereLight(0x8a96c8, 0x1c1410, 0.55);
-    const core = new THREE.PointLight(0xffd9a0, 1400, 0, 1.7);
+    const core = new THREE.PointLight(0xffd9a0, 900, 0, 1.7);
     this.scene.add(key, rim, hemi, core);
   }
 
@@ -327,9 +342,11 @@ export class UniverseScene {
     const dishGeo = new THREE.ConeGeometry(1.5, 0.5, 14, 1, true);
     const dishMat = new THREE.MeshStandardMaterial({ color: 0xc9ced6, metalness: 0.7, roughness: 0.3, side: THREE.DoubleSide });
     const dish = new THREE.Mesh(dishGeo, dishMat);
+    dish.name = "dish";
     dish.position.y = 1.6;
     dish.rotation.x = Math.PI * 0.12;
     radar.add(dish);
+    radar.userData.keep = true;
     const sweepGeo = new THREE.CircleGeometry(11, 20, 0, 0.55);
     const sweepMat = new THREE.MeshBasicMaterial({ color: 0xff6a4a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
     const sweep = new THREE.Mesh(sweepGeo, sweepMat);
@@ -347,7 +364,9 @@ export class UniverseScene {
     const planned = node.backing === "planned";
     const group = new THREE.Group();
     let spin: THREE.Object3D | null = null;
-    const radius = place.radius;
+    let procedural: THREE.Object3D | null = null;
+    const isStation = node.id === "agent:ozo" || node.id === "agent:sys";
+    const radius = isStation ? place.radius : place.radius * WORLD_SCALE;
     if (node.id === "agent:ozo") { const s = this.makeOzoStation(); group.add(s); spin = s.userData.spin as THREE.Object3D; }
     else if (node.id === "agent:sys") { const s = this.makeSysStation(); group.add(s); spin = s.userData.spin as THREE.Object3D; }
     else if (planned) {
@@ -363,8 +382,10 @@ export class UniverseScene {
       this.disposables.push(geo, mat);
       group.add(planet);
       spin = planet;
+      procedural = planet;
       this.makeLandmarks(style, radius, seedOf(node.id), node.kind === "moon" ? Math.min(8, style.landmarkCount) : style.landmarkCount).forEach((o) => planet.add(o));
       if (node.kind !== "moon" && node.kind !== "project" && node.kind !== "service") group.add(this.makeAtmosphere(radius, style.glow));
+      if (node.kind !== "project" && node.kind !== "service") group.add(this.makeGlow(radius, style.glow, node.kind === "moon" ? 0.22 : 0.4));
       if (style.ring !== null && node.kind !== "moon") group.add(this.makeRing(radius, style.ring));
     }
     // A state pip above the world, so state is visible at a distance. The label says it in words.
@@ -384,7 +405,80 @@ export class UniverseScene {
     label.dataset.kind = node.kind;
     label.addEventListener("click", (e) => { e.stopPropagation(); this.opts.onSelect(node.id); });
     this.labelLayer.appendChild(label);
-    return { node, place, group, spin, pip, radius, planned, label };
+    const body: Body = { node, place, group, spin, pip, radius, planned, label, procedural, parts: null };
+    if (isStation) void this.attachModel(body, `/universe/station_${node.id.slice(6)}.glb`, STATION_SCALE[node.id] ?? 3);
+    else if (!planned && MODEL_STYLES.has(node.style)) void this.attachModel(body, `/universe/planet_${node.style}.glb`, radius);
+    return body;
+  }
+
+  /** A soft additive halo: the cheap stand-in for bloom. One shared texture per colour, one sprite per world. */
+  private makeGlow(radius: number, colour: number, opacity: number): THREE.Sprite {
+    let tex = this.glowTextures.get(colour);
+    if (!tex) {
+      const hexs = `#${colour.toString(16).padStart(6, "0")}`;
+      tex = glowTexture(`${hexs}cc`, `${hexs}00`);
+      this.glowTextures.set(colour, tex);
+      this.disposables.push(tex);
+    }
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.disposables.push(mat);
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(radius * 5.4, radius * 5.4, 1);
+    sprite.userData.keep = true;
+    return sprite;
+  }
+
+  private modelFor(url: string): Promise<THREE.Object3D | null> {
+    let p = this.models.get(url);
+    if (!p) {
+      p = new GLTFLoader().loadAsync(url).then((g) => g.scene).catch(() => null);
+      this.models.set(url, p);
+    }
+    return p;
+  }
+
+  /** Swaps the procedural stand-in for the Blender model once it has loaded. A failed load changes nothing. */
+  private async attachModel(body: Body, url: string, scale: number) {
+    const template = await this.modelFor(url);
+    if (!template || this.bodies.get(body.node.id) !== body) return;
+    const root = template.clone(true);
+    root.scale.setScalar(scale);
+    const far: THREE.Object3D[] = [], near: THREE.Object3D[] = [];
+    root.traverse((o) => {
+      if (/_LOD1$/.test(o.name)) far.push(o);
+      else if (/_LOD0$/.test(o.name) || /^(Landmarks|Glow)_/.test(o.name)) near.push(o);
+      else if (/_LOD2$/.test(o.name) || /^Ring_/.test(o.name)) o.visible = false;
+    });
+    if (!near.length) return;
+    if (body.procedural) { body.group.remove(body.procedural); body.procedural = null; }
+    if (body.node.id === "agent:ozo" || body.node.id === "agent:sys") {
+      // Keep the halo and the radar sweep; the model replaces the hull.
+      body.group.children[0]?.children.forEach((c) => { if (!c.userData.keep && !(c instanceof THREE.Sprite)) c.visible = false; if (c.userData.keep) c.getObjectByName("dish")?.removeFromParent(); });
+    } else {
+      body.spin = root;
+    }
+    body.group.add(root);
+    body.parts = { far, near, nearOn: true };
+    this.setDetail(body, false);
+    this.wake();
+  }
+
+  private setDetail(b: Body, near: boolean) {
+    if (!b.parts) return;
+    b.parts.nearOn = near;
+    b.parts.near.forEach((o) => { o.visible = near; });
+    b.parts.far.forEach((o) => { o.visible = !near; });
+  }
+
+  /** The nearest few worlds show their detailed model and landmarks; the rest stay on the light level of detail. */
+  private updateDetail() {
+    const list: { b: Body; d: number }[] = [];
+    for (const b of this.bodies.values()) if (b.parts && b.group.visible) list.push({ b, d: this.camera.position.distanceTo(b.group.position) });
+    list.sort((x, y) => x.d - y.d);
+    list.forEach(({ b, d }, i) => {
+      const near = i < MAX_NEAR && d < b.radius * NEAR_RADII;
+      if (near !== b.parts!.nearOn) this.setDetail(b, near);
+    });
   }
 
   private clearEdges() {
@@ -503,8 +597,9 @@ export class UniverseScene {
     new THREE.TextureLoader().load(url, (t) => { t.colorSpace = THREE.SRGBColorSpace; this.textures.set(url, t); apply(t); }, undefined, () => { /* a missing portrait leaves the world without a figure */ });
   }
 
+  /** The default view: a gentle tilt from the front-left, so near worlds sit low and large and far ones sit high and small. */
   frameAll(instant = false) {
-    this.flyTo(new THREE.Vector3(0, 0, 0), extent(this.placements) * 2.3, instant, 0.62);
+    this.flyTo(new THREE.Vector3(0, 0, 0), extent(this.placements) * 2.0 * (this.camera.aspect < 1 ? 1 / Math.pow(this.camera.aspect, 0.7) : 1), instant, 0.5, new THREE.Vector3(0.3, 0.5, 0.81));
   }
 
   focusNode(id: string | null, instant = false) {
@@ -516,8 +611,8 @@ export class UniverseScene {
     this.flyTo(p, framingDistance(b.radius), instant, 0.38);
   }
 
-  private flyTo(target: THREE.Vector3, distance: number, instant: boolean, elevation: number) {
-    const dir = this.camera.position.clone().sub(this.controls.target);
+  private flyTo(target: THREE.Vector3, distance: number, instant: boolean, elevation: number, fixedDir?: THREE.Vector3) {
+    const dir = fixedDir ? fixedDir.clone() : this.camera.position.clone().sub(this.controls.target);
     if (dir.lengthSq() < 1e-6) dir.set(0, 0.6, 1);
     dir.normalize();
     dir.y = Math.max(dir.y, elevation * 0.8);
@@ -545,7 +640,7 @@ export class UniverseScene {
   /** For the measurement script only: where the camera is. */
   cameraDebug() { return { distance: this.camera.position.distanceTo(this.controls.target), tweening: !!this.tween, target: this.controls.target.toArray() }; }
   /** For the measurement script only: renders once and reads the canvas in the same task, so the image is never stale. */
-  snapshot(): string { this.updateLabels(); this.renderer.render(this.scene, this.camera); return this.canvas.toDataURL("image/png"); }
+  snapshot(): string { this.updateDetail(); this.updateLabels(); this.renderer.render(this.scene, this.camera); return this.canvas.toDataURL("image/png"); }
   resetStats() { this.cpu = []; this.fpsWindow = []; this.frames = 0; }
 
   dispose() {
@@ -555,6 +650,7 @@ export class UniverseScene {
     this.controls.dispose();
     this.clearEdges();
     this.disposables.forEach((d) => d.dispose());
+    for (const p of this.models.values()) void p.then((m) => m?.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry.dispose(); (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((x) => x.dispose()); } }));
     this.textures.forEach((t) => t.dispose());
     for (const b of this.bodies.values()) b.label.remove();
     this.labelLayer.remove();
@@ -612,6 +708,7 @@ export class UniverseScene {
     this.advance(dt, now, ambient);
     this.controls.update();
     const t0 = performance.now();
+    this.updateDetail();
     this.updateLabels();
     this.renderer.render(this.scene, this.camera);
     this.cpu.push(performance.now() - t0);
@@ -637,7 +734,8 @@ export class UniverseScene {
         const parent = this.bodies.get(b.node.parent);
         if (parent) b.group.position.copy(v3(moonPosition(pos3(parent.group), b.place.orbit, t * (0.25 / Math.sqrt(b.place.orbit.radius)))));
       }
-      if (b.spin && ambient) b.spin.rotation.y = b.node.id === "agent:sys" ? t * 1.6 : t * 0.08 + b.place.pos.x;
+      // A modelled world sways instead of turning all the way round, so its landmarks stay on the side facing the camera.
+      if (b.spin && ambient) b.spin.rotation.y = b.node.id === "agent:sys" ? t * 1.6 : b.parts ? Math.sin(t * 0.12 + b.place.pos.x) * 0.55 : t * 0.08 + b.place.pos.x;
       if (b.pip) { b.pip.rotation.y = t * 1.5; b.pip.scale.setScalar(b.node.state === "degraded" && ambient ? 1 + 0.25 * Math.sin(t * 5) : 1); }
     }
     for (const c of this.characters.values()) {
@@ -665,29 +763,68 @@ export class UniverseScene {
     }
   }
 
+  /** How much a label matters when two collide. The selection and agents always win; small things give way first. */
+  private labelPriority(b: Body): number {
+    const id = b.node.id;
+    if (id === this.selected) return 1000;
+    if (id === this.hovered) return 900;
+    if (b.node.kind === "agent" || b.node.kind === "station") return 800;
+    if (b.node.parent && b.node.parent === this.selected) return 700;
+    const base: Record<string, number> = { system: 500, business: 450, service: 250, project: 200, moon: 180 };
+    return (base[b.node.kind] ?? 300) - (b.planned ? 60 : 0);
+  }
+
   private updateLabels() {
     const W = this.host.clientWidth, H = this.host.clientHeight;
     const p = new THREE.Vector3();
     this.edgeLabel.style.display = "none";
+    type Cand = { b: Body; x: number; y: number; lift: number; dist: number; prio: number; text: string };
+    const cands: Cand[] = [];
     for (const b of this.bodies.values()) {
       const l = b.label;
-      if (!b.group.visible) { l.style.display = "none"; continue; }
+      l.style.display = "none";
+      if (!b.group.visible) continue;
       p.copy(b.group.position).project(this.camera);
+      if (p.z > 1) continue;
       const dist = this.camera.position.distanceTo(b.group.position);
       // Small things name themselves only when close or picked, so the whole-system view stays readable.
       const small = b.node.kind === "moon" || b.node.kind === "project" || b.node.kind === "service";
-      const show = p.z <= 1 && (!small || dist < 70 || this.selected === b.node.id || this.hovered === b.node.id || b.node.parent === this.selected);
-      if (!show) { l.style.display = "none"; continue; }
-      l.style.display = "";
-      const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
-      l.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%, calc(-100% - ${Math.round(Math.min(46, (b.radius * 520) / Math.max(dist, 1) + 14))}px))`;
-      l.dataset.active = this.selected === b.node.id ? "1" : "0";
-      l.dataset.state = b.node.state;
-      l.dataset.planned = b.planned ? "1" : "0";
+      if (small && !(dist < 70 || this.selected === b.node.id || this.hovered === b.node.id || b.node.parent === this.selected)) continue;
       const plan = this.characters.get(b.node.character ?? "")?.plan;
       const note = plan ? (plan.activity === "away" || plan.activity === "working" ? " · working" : plan.activity === "waiting" ? " · waiting" : "") : "";
-      const text = `${b.node.label}${b.planned ? " (planned)" : ""}${note}`;
-      if (l.textContent !== text) { l.textContent = text; l.setAttribute("aria-label", `${b.node.label}: ${b.node.stateLabel}${b.planned ? ", planned, not set up" : ""}`); }
+      const lift = Math.round(Math.min(46, (b.radius * 520) / Math.max(dist, 1) + 14));
+      cands.push({ b, x: (p.x * 0.5 + 0.5) * W, y: (-p.y * 0.5 + 0.5) * H, lift, dist, prio: this.labelPriority(b), text: `${b.node.label}${b.planned ? " (planned)" : ""}${note}` });
+    }
+    // Highest priority first. Each label takes its box unless it overlaps one already placed; a lower-priority label that
+    // collides tries a shortened form once, then waits until there is room (closer zoom, or hover).
+    cands.sort((u, v) => v.prio - u.prio || u.dist - v.dist);
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+    const box = (c: Cand, text: string) => {
+      const w = text.length * 6.6 + 22, h = 22;
+      return { x0: c.x - w / 2 - 3, x1: c.x + w / 2 + 3, y0: c.y - c.lift - h - 3, y1: c.y - c.lift + 3 };
+    };
+    const hits = (r: { x0: number; y0: number; x1: number; y1: number }) => placed.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
+    const short = (s: string) => { const w = s.split(" ")[0] ?? s; return w.length > 11 ? `${w.slice(0, 10)}…` : w; };
+    for (const c of cands) {
+      const always = c.prio >= 800;
+      let text = c.text, r = box(c, text);
+      if (!always && hits(r)) {
+        const abbreviated = short(c.b.node.label);
+        const r2 = box(c, abbreviated);
+        if (abbreviated === c.text || hits(r2)) continue;
+        text = abbreviated;
+        r = r2;
+      }
+      placed.push(r);
+      const l = c.b.label;
+      l.style.display = "";
+      l.style.transform = `translate(${c.x.toFixed(1)}px,${c.y.toFixed(1)}px) translate(-50%, calc(-100% - ${c.lift}px))`;
+      l.dataset.active = this.selected === c.b.node.id ? "1" : "0";
+      l.dataset.state = c.b.node.state;
+      l.dataset.planned = c.b.planned ? "1" : "0";
+      if (l.textContent !== text) l.textContent = text;
+      const aria = `${c.b.node.label}: ${c.b.node.stateLabel}${c.b.planned ? ", planned, not set up" : ""}`;
+      if (l.getAttribute("aria-label") !== aria) l.setAttribute("aria-label", aria);
     }
     if (this.selected && this.graph) {
       const e = this.graph.edges.find((x) => (x.from === this.selected || x.to === this.selected) && this.bodies.get(x.from)?.group.visible && this.bodies.get(x.to)?.group.visible && x.kind !== "operational");
