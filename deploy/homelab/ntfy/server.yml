@@ -1,0 +1,30 @@
+# ntfy server settings for the homelab. Copy to /etc/homelab-ntfy/server.yml (root-owned, mode 0644; it holds no secrets), then set
+# base-url to the tailnet address you publish with Tailscale Serve.
+base-url: "https://CHANGE-ME.example.ts.net:10443"
+listen-http: ":2586"
+behind-proxy: true
+
+# Deny by default. Every user and every topic needs an explicit grant; there is no anonymous read or write.
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+enable-signup: false
+enable-login: true
+enable-reservations: false
+
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "72h"
+# No file attachments: a notification is a short line and a link, never a document.
+attachment-cache-dir: ""
+# Web push (browsers) needs a key pair and an outside push service; off.
+web-push-public-key: ""
+
+# OWNER DECISION, left off. For INSTANT iOS push, the iPhone app only wakes for a poke from Apple's push service, which only the
+# ntfy.sh server can send. Setting `upstream-base-url: "https://ntfy.sh"` makes THIS server tell ntfy.sh, for each message, a hash of
+# the topic name and the message ID (not the title, body, tags or attachments, which stay on this server; the app then fetches the
+# content from here). The relay therefore learns that a message exists on some topic at some time, and your server's address.
+# With it off, iOS gets messages only when the app is opened or by iOS background fetch, which can be many minutes late.
+# Android can use ntfy's own connection (or UnifiedPush) with no relay.
+# upstream-base-url: "https://ntfy.sh"
+
+log-level: "info"
+log-format: "text"
