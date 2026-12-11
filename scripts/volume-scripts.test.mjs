@@ -2,7 +2,8 @@
 // The real container runs are not exercised here; what is tested is the decision logic: which volume, refusals, verification, no overwrite.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createDecipheriv, createHash, createHmac, pbkdf2Sync } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -18,18 +19,41 @@ const a = process.argv.slice(2);
 // On Windows (Git Bash) the folders are handed to Git's tar as /c/... paths, which it reads as local files.
 const posix = (p) => (process.platform === "win32" ? p.replace(/^([A-Za-z]):[\\\\/]/, (m, d) => "/" + d.toLowerCase() + "/").replace(/\\\\/g, "/") : p);
 const vol = (n) => store + "/vol/" + n;
-if (a[0] === "volume" && a[1] === "inspect") process.exit(fs.existsSync(vol(a[2])) ? 0 : 1);
-if (a[0] === "volume" && a[1] === "ls") { for (const n of fs.existsSync(store + "/vol") ? fs.readdirSync(store + "/vol") : []) console.log("  " + n); process.exit(0); }
-if (a[0] === "volume" && a[1] === "create") { fs.mkdirSync(vol(a[2]), { recursive: true }); console.log(a[2]); process.exit(0); }
+const label = (n) => { try { return JSON.parse(fs.readFileSync(store + "/labels/" + n + ".json", "utf8")); } catch { return {}; } };
+if (process.env.FAKE_FAIL === "inspect" && a[0] === "volume" && a[1] === "inspect") process.exit(1);
+if (process.env.FAKE_FAIL === "ls" && a[0] === "volume" && a[1] === "ls") process.exit(1);
+if (process.env.FAKE_FAIL === "ps" && a[0] === "ps") process.exit(1);
+if (a[0] === "volume" && a[1] === "inspect") {
+  const name = a[a.length - 1];
+  if (!fs.existsSync(vol(name))) process.exit(1);
+  const f = a.indexOf("--format");
+  if (f >= 0) { const m = /Labels "([^"]+)"/.exec(a[f + 1] || ""); console.log(m ? (label(name)[m[1]] ?? "<no value>") : ""); }
+  process.exit(0);
+}
+if (a[0] === "volume" && a[1] === "ls") {
+  // FAKE_SWAP: "<from>><to>" copies one file over another the first time Docker is asked anything, i.e. AFTER authentication
+  if (process.env.FAKE_SWAP && !fs.existsSync(store + "/swapped")) { const [from, to] = process.env.FAKE_SWAP.split(">"); fs.copyFileSync(from, to); fs.writeFileSync(store + "/swapped", "1"); }
+  for (const n of fs.existsSync(store + "/vol") ? fs.readdirSync(store + "/vol") : []) console.log(a.includes("-q") ? n : "  " + n);
+  process.exit(0);
+}
+if (a[0] === "volume" && a[1] === "create") {
+  const name = a[a.length - 1]; const labels = {};
+  for (let k = 2; k < a.length - 1; k++) if (a[k] === "--label") { const [lk, ...lv] = a[++k].split("="); labels[lk] = lv.join("="); }
+  if (process.env.FAKE_RACE === name && !fs.existsSync(vol(name))) { fs.mkdirSync(vol(name), { recursive: true }); fs.writeFileSync(vol(name) + "/intruder", "x"); } // appears "during preparation"
+  if (!fs.existsSync(vol(name))) { fs.mkdirSync(vol(name), { recursive: true }); fs.mkdirSync(store + "/labels", { recursive: true }); fs.writeFileSync(store + "/labels/" + name + ".json", JSON.stringify(labels)); }
+  console.log(name); process.exit(0);
+}
 if (a[0] === "ps") { const v = (a.find((x) => x.startsWith("volume=")) || "").slice(7); if (process.env.FAKE_RUNNING === v) console.log("abc123"); process.exit(0); }
+if (a[0] === "run" && process.env.FAKE_FAIL_EXTRACT === "1" && a.some((x) => String(x).includes("tar xzf"))) { console.error("fake: extraction failed"); process.exit(1); }
 if (a[0] === "run" && process.env.FAKE_RUN_LOG) { fs.appendFileSync(process.env.FAKE_RUN_LOG, JSON.stringify(a) + "\\n"); process.exit(0); }
 if (a[0] === "run") {
   const map = {}; let i = 1;
   // Git Bash turns "/c/x:/backup" into "C:\\x;C:\\Program Files\\Git\\backup"; undo that on Windows.
   const mount = (spec) => { const s = spec.replace(/[:;]ro$/, ""); if (!s.includes(";")) return s.split(":"); const [src, dst] = s.split(";"); return [posix(src), "/" + dst.split("\\\\").pop()]; };
-  while (a[i] !== undefined && a[i].startsWith("-")) { if (a[i] === "-v") { const [src, dst] = mount(a[i + 1]); map[dst] = src.startsWith("/") ? src : posix(vol(src)); i += 2; } else i++; }
+  while (a[i] !== undefined && a[i].startsWith("-")) { if (a[i] === "-v") { const [src, dst] = mount(a[i + 1]); map[dst] = src.startsWith("/") ? src : posix(vol(src)); i += 2; } else if (["--network", "--entrypoint", "--memory", "--cap-drop", "--cap-add", "--security-opt", "--pids-limit", "--user", "-e"].includes(a[i])) i += 2; else i++; }
   i++; // image
   const sub = (s) => s.replace(/\\/(data|backup)\\b/g, (m) => map[m] || m).replace(/ && chown -R \\d+:\\d+ \\S+/, "");
+  if (a[i] === "sh" && a[i + 1] === "-c" && (a[i + 2] || "").includes("ls -A /data")) { const vArg = a[a.indexOf("-v") + 1] || ""; const d = vol(vArg.split(":")[0]); process.exit(fs.existsSync(d) && fs.readdirSync(d).length === 0 ? 0 : 1); }
   const cmd = a.slice(i).map(sub);
   const r = spawnSync(cmd[0], cmd.slice(1), { stdio: "inherit" });
   process.exit(r.status ?? 1);
@@ -43,13 +67,15 @@ function sandbox() {
   mkdirSync(bin);
   writeFileSync(join(bin, "docker"), SHIM);
   chmodSync(join(bin, "docker"), 0o755);
+  // Git Bash has no flock; there a stand-in is used (FAKE_LOCK_HELD=1 makes it report "someone else holds the lock"). Linux uses the real one.
+  if (spawnSync("bash", ["-c", "command -v flock"]).status !== 0) { writeFileSync(join(bin, "flock"), `#!/usr/bin/env bash\n[ "$FAKE_LOCK_HELD" != 1 ]\n`); chmodSync(join(bin, "flock"), 0o755); }
   const store = join(root, "store");
   mkdirSync(join(store, "vol"), { recursive: true });
   // MSYS2_ARG_CONV_EXCL: Git Bash on Windows would otherwise rewrite "/data" and "/backup" before they reach the stand-in.
-  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_STORE: store, HOME: root, MSYS2_ARG_CONV_EXCL: "/data;/backup" };
+  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_STORE: store, HOME: root, HOMELAB_RESTORE_STATE_DIR: join(root, "restore-state"), HOMELAB_LOCK_DIR: root, TMPDIR: root, MSYS2_ARG_CONV_EXCL: "/data;/backup" };
   const volume = (name, files = {}) => { const d = join(store, "vol", name); mkdirSync(d, { recursive: true }); for (const [f, c] of Object.entries(files)) writeFileSync(join(d, f), c); return d; };
   const sh = (script, args, extra = {}) => spawnSync("bash", [join(repo, "deploy", script), ...args], { env: { ...env, ...extra }, encoding: "utf8" });
-  return { root, store, volume, sh };
+  return { root, store, volume, sh, env };
 }
 const backups = (dir) => (existsSync(dir) ? readdirSync(dir) : []);
 
@@ -142,11 +168,11 @@ test("restore hands files to 1000:1000 by default, to MC_RESTORE_OWNER when give
   };
   const plain = runs({});
   assert.equal(plain.r.status, 0, plain.r.stderr);
-  assert.match(plain.cmds[0].at(-1), / && chown -R 1000:1000 \/data$/, "Mission Control's and Kuma's default is unchanged");
+  assert.match(plain.cmds.at(-1).at(-1), / && chown -R 1000:1000 \/data$/, "Mission Control's and Kuma's default is unchanged");
   assert.match(plain.r.stdout, /files owned by 1000:1000/);
   const own = runs({ MC_RESTORE_OWNER: "10050:10050" });
   assert.equal(own.r.status, 0, own.r.stderr);
-  assert.match(own.cmds[0].at(-1), / && chown -R 10050:10050 \/data$/);
+  assert.match(own.cmds.at(-1).at(-1), / && chown -R 10050:10050 \/data$/);
   for (const bad of ["root", "10050", "10050:10050 /etc", "1;rm:1", "-1:0"]) {
     const r = runs({ MC_RESTORE_OWNER: bad });
     assert.notEqual(r.r.status, 0, bad);
@@ -357,4 +383,109 @@ test("a passphrase file kept elsewhere works end to end and the passphrase is no
   const enc = join(dest, backups(dest).find((f) => f.endsWith(".tgz.enc")));
   const rr = s.sh("volume-restore.sh", [enc, "apart-copy"], env); assert.equal(rr.status, 0, rr.stderr);
   assert.equal(readFileSync(join(s.store, "vol", "apart-copy", "mission.db"), "utf8"), "kept-apart");
+});
+
+// ---------- restore from ONE authenticated copy; fail-closed volume checks; explicit restore state ----------
+const mkEnc = (s, name, content, env) => {
+  s.volume(name, { "mission.db": content });
+  const dest = join(s.root, `bk-${name}`);
+  const r = s.sh("volume-backup.sh", [dest], { ...env, MC_DATA_VOLUME: name });
+  assert.equal(r.status, 0, r.stderr);
+  return join(dest, backups(dest).find((f) => f.endsWith(".tgz.enc")));
+};
+const noTemp = (s) => readdirSync(s.root).filter((f) => f.startsWith("mc-restore.")).length === 0;
+
+test("restore reads ONE private copy: swapping the original after authentication never reaches the volume", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const good = mkEnc(s, "vol-good", "ORIGINAL-CONTENT", env);
+  const evil = mkEnc(s, "vol-evil", "SWAPPED-CONTENT", env); // a valid backup, same passphrase: it would authenticate if it were ever read
+  // The stand-in swaps the file the first time Docker is asked anything, which the script does only AFTER it authenticated the backup.
+  const r = s.sh("volume-restore.sh", [good, "restored-once"], { ...env, FAKE_SWAP: `${evil}>${good}` });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(join(s.store, "swapped")), "positive control: the original really was swapped mid-run");
+  assert.deepEqual(readFileSync(good), readFileSync(evil), "the original path now holds the swapped bytes");
+  assert.equal(readFileSync(join(s.store, "vol", "restored-once", "mission.db"), "utf8"), "ORIGINAL-CONTENT", "only the authenticated copy was restored");
+  assert.ok(noTemp(s), "the private copy is removed afterwards");
+});
+
+test("restore removes its private copy on failure too, and refuses a lock that is held", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-a", "x", env);
+  const fail = s.sh("volume-restore.sh", [enc, "restored-fail"], { ...env, FAKE_FAIL_EXTRACT: "1" });
+  assert.notEqual(fail.status, 0);
+  assert.ok(noTemp(s), "no temporary copy left after a failed extraction");
+  const wrong = s.sh("volume-restore.sh", [enc, "restored-wrong"], { MC_BACKUP_PASSPHRASE: `${phrase()}-no` });
+  assert.notEqual(wrong.status, 0);
+  assert.ok(noTemp(s), "no temporary copy left after an authentication failure");
+  const held = s.sh("volume-restore.sh", [enc, "restored-lock"], { ...env, FAKE_LOCK_HELD: "1" });
+  assert.notEqual(held.status, 0);
+  assert.match(held.stderr, /another restore is running/);
+  assert.equal(existsSync(join(s.store, "vol", "restored-lock")), false);
+});
+
+test("restore fails closed: a failed Docker query is a refusal, never 'the volume does not exist'", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-b", "x", env);
+  for (const [fail, re] of [["ls", /docker volume ls failed/], ["ps", /docker ps failed/]]) {
+    s.volume("mission-control_mission-data", { a: "b" });
+    const r = s.sh("volume-restore.sh", [enc, `restored-${fail}`], { ...env, FAKE_FAIL: fail });
+    assert.notEqual(r.status, 0, fail);
+    assert.match(r.stderr, re, fail);
+    assert.equal(existsSync(join(s.store, "vol", `restored-${fail}`)), false, `${fail}: nothing created`);
+  }
+  const insp = s.sh("volume-restore.sh", [enc, "restored-insp"], { ...env, FAKE_FAIL: "inspect" });
+  assert.notEqual(insp.status, 0);
+  assert.match(insp.stderr, /could not read its label back/);
+});
+
+test("restore refuses a destination that appears while it is preparing: not created by this operation, nothing written", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-c", "REAL", env);
+  const r = s.sh("volume-restore.sh", [enc, "raced"], { ...env, FAKE_RACE: "raced" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /not created by this operation/);
+  assert.deepEqual(readdirSync(join(s.store, "vol", "raced")), ["intruder"], "the other party's volume is exactly as it was: nothing was written to it");
+  assert.equal(existsSync(join(s.root, "restore-state", "raced.state")), false, "no state is left claiming it");
+});
+
+test("restore state lives outside the volume: complete after a good restore, incomplete after a failed one, and installers refuse incomplete", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-d", "x", env);
+  assert.equal(s.sh("volume-restore.sh", [enc, "good-one"], env).status, 0);
+  assert.match(readFileSync(join(s.root, "restore-state", "good-one.state"), "utf8"), /^complete [0-9a-f]{24} /);
+  assert.deepEqual(readdirSync(join(s.store, "vol", "good-one")), ["mission.db"], "no marker file inside the data");
+  assert.notEqual(s.sh("volume-restore.sh", [enc, "bad-one"], { ...env, FAKE_FAIL_EXTRACT: "1" }).status, 0);
+  assert.match(readFileSync(join(s.root, "restore-state", "bad-one.state"), "utf8"), /^incomplete /);
+  const guard = (vol, extra = {}) => spawnSync("bash", ["-c", 'die() { echo "$*" >&2; exit 1; }; source "$1"; rg_usable "$2"', "_", join(repo, "deploy/restore-guard.sh"), vol], { env: { ...s.env, ...extra }, encoding: "utf8" });
+  assert.equal(guard("good-one").status, 0, "a complete restore is usable");
+  const bad = guard("bad-one");
+  assert.notEqual(bad.status, 0, `guard said: ${bad.stdout}${bad.stderr}`); assert.match(bad.stderr, /UNUSABLE/);
+  assert.equal(guard("never-existed").status, 0, "a volume that does not exist yet is not blocked");
+  s.volume("plain-vol", { a: "b" });
+  assert.equal(guard("plain-vol").status, 0, "a volume not made by a restore is not blocked");
+  assert.notEqual(guard("good-one", { FAKE_FAIL: "ls" }).status, 0, "a failed docker query refuses");
+  assert.notEqual(guard("good-one", { HOMELAB_RESTORE_STATE_DIR: join(s.root, "elsewhere") }).status, 0, "a restored volume whose state is missing is refused");
+});
+
+test("independent check (Node, not openssl): the HMAC tag and the AES-256-CBC content of an encrypted backup verify with PBKDF2-HMAC-SHA256", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-e", "independent-check", env);
+  const raw = readFileSync(enc);
+  assert.equal(raw.subarray(0, 8).toString("latin1"), "MCBKENC1");
+  const salt = raw.subarray(8, 16), body = raw.subarray(0, raw.length - 32), tag = raw.subarray(raw.length - 32), ct = raw.subarray(16, raw.length - 32);
+  const inv = Buffer.from(salt.map((b) => 255 ^ b));
+  const macKey = pbkdf2Sync(phrase(), inv, 600000, 48, "sha256").subarray(0, 32);
+  assert.ok(createHmac("sha256", macKey).update(body).digest().equals(tag), "the tag equals an independent HMAC-SHA256 over header and ciphertext");
+  const kd = pbkdf2Sync(phrase(), salt, 600000, 48, "sha256");
+  const d = createDecipheriv("aes-256-cbc", kd.subarray(0, 32), kd.subarray(32, 48));
+  const tgz = Buffer.concat([d.update(ct), d.final()]);
+  assert.equal(gunzipSync(tgz).includes("independent-check"), true, "an independent AES-256-CBC decryption yields the archive");
+  const wrong = createHmac("sha256", pbkdf2Sync(`${phrase()}x`, inv, 600000, 48, "sha256").subarray(0, 32)).update(body).digest();
+  assert.ok(!wrong.equals(tag), "a wrong passphrase does not match");
 });

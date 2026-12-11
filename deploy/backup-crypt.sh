@@ -24,6 +24,15 @@ bc_have_passphrase() { [[ -n ${MC_BACKUP_PASSPHRASE_FILE:-} || -n ${MC_BACKUP_PA
 # Sets bc_pass_arg (a "file:..." or "env:..." reference, never the secret). Returns non-zero with a message on stderr.
 bc_prepare() {
   command -v openssl >/dev/null || { echo "openssl is not installed; it is needed for encrypted backups." >&2; return 1; }
+  # Supported: OpenSSL 1.1.1 or newer (needs enc -pbkdf2 -iter -salt -S and dgst -binary). Tested here with OpenSSL 4.1.0 only; see docs/BACKUP-AND-RESTORE.md.
+  # LibreSSL (the macOS system openssl) and OpenSSL older than 1.1.1 are refused, because their `enc` does not behave the same and a backup you cannot read back is worse than none.
+  local ver; ver=$(openssl version 2>/dev/null) || ver=""
+  if [[ $ver =~ ^OpenSSL\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+    local mj=${BASH_REMATCH[1]} mn=${BASH_REMATCH[2]} pt=${BASH_REMATCH[3]}
+    (( mj > 1 || (mj == 1 && (mn > 1 || (mn == 1 && pt >= 1))) )) || { echo "OpenSSL $mj.$mn.$pt is too old; 1.1.1 or newer is needed for encrypted backups." >&2; return 1; }
+  else
+    echo "unsupported openssl ('${ver:-unknown}'): only OpenSSL 1.1.1 or newer is supported for encrypted backups." >&2; return 1
+  fi
   if [[ -n ${MC_BACKUP_PASSPHRASE_FILE:-} ]]; then
     local f=$MC_BACKUP_PASSPHRASE_FILE
     [[ -f $f && ! -L $f ]] || { echo "MC_BACKUP_PASSPHRASE_FILE must be a regular file, not a link or a missing path." >&2; return 1; }

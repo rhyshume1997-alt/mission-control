@@ -4,6 +4,8 @@
 #
 #   sudo MC_BACKUP_PASSPHRASE_FILE=<file> deploy/homelab/umami/restore-db.sh <backup.dump.enc> [new-database-name]
 #
+# ONE COPY: the backup is copied once into a private 0700 temporary folder; the checksum, the authentication and every decryption read that
+# copy and never the original again, so swapping the original mid-run changes nothing. The folder is removed on success, failure and interruption.
 # ORDER: the checksum is checked, then the file is AUTHENTICATED with the passphrase (a wrong passphrase or any changed
 # byte stops here, before Docker is even asked anything). Only then is it decrypted, and only into a pipe: no readable dump
 # is written to disk. It then checks that pg_restore can read the dump; refuses a database
@@ -21,12 +23,23 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for tool in docker flock sha256sum openssl; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
 exec 9>"${HOMELAB_LOCK_DIR:-/run/lock}/homelab-umami.lock" || fail "could not open the lock file."
 flock -n 9 || fail "the Umami installer or a backup is running; wait for it to finish. Nothing was changed."
-dump="$1"
+orig="$1"
 new="${2:-umami_restore_$(date -u +%Y%m%d_%H%M%S)}"
 [[ $new =~ ^[a-z][a-z0-9_]{0,40}$ ]] || fail "'$new' is not a usable database name (lower case letters, digits, underscore)."
-[ -f "$dump" ] || fail "$dump is not a file."
-[ -f "$dump.sha256" ] || fail "$dump.sha256 is missing; a backup without its checksum is not restored."
-(cd "$(dirname "$dump")" && sha256sum -c --status "$(basename "$dump").sha256") || fail "the checksum does not match; the backup is damaged or changed. Nothing was changed."
+[ -f "$orig" ] || fail "$orig is not a file."
+[ -f "$orig.sha256" ] || fail "$orig.sha256 is missing; a backup without its checksum is not restored."
+work="$(mktemp -d "${TMPDIR:-/tmp}/umami-restore.XXXXXX")" || fail "could not make a private temporary folder; nothing was changed."
+chmod 700 "$work"
+cleanup() { rm -rf -- "$work"; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT TERM HUP
+want="$(awk 'NR==1{print $1}' "$orig.sha256")"
+[[ $want =~ ^[0-9a-f]{64}$ ]] || fail "$orig.sha256 does not hold a SHA-256 sum; nothing was changed."
+dump="$work/backup.copy"
+cp -- "$orig" "$dump" || fail "could not copy the backup; nothing was changed."
+chmod 600 "$dump"
+# From here on only $dump (the private copy) is read.
+[ "$(sha256sum "$dump" | awk '{print $1}')" = "$want" ] || fail "the checksum does not match; the backup is damaged or changed. Nothing was changed."
 
 bc_have_passphrase || fail "no passphrase: set MC_BACKUP_PASSPHRASE_FILE (the file the backup was made with). Nothing was changed."
 bc_prepare || fail "the passphrase could not be used (see above); nothing was changed."

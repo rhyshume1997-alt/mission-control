@@ -5,7 +5,8 @@
 // owners itself on every run, and README.md lists what is NOT MEASURED until the owner runs it.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { TS_BEFORE, goodContainer, hasBash, hasPython, makeHarness, repo } from "./homelab-svc-harness.mjs";
@@ -514,6 +515,21 @@ test("umami restore: a changed dump, a missing checksum, a name that exists or a
   const u = backup();
   rmSync(`${dumpOf(u)}.sha256`);
   assert.match(restore(u.tmp, [dumpOf(u), "ok_name"]).out, /sha256 is missing/);
+});
+
+test("umami restore: reads one private copy; swapping the original after authentication never reaches PostgreSQL, and the copy is removed", bashOpts, () => {
+  const b = backup();
+  const good = dumpOf(b);
+  const evil = join(b.tmp, "backups", "evil.dump.enc");
+  writeFileSync(evil, "not the authenticated bytes");
+  // positive control for the mechanism: the stand-in Docker swaps the file on its first call, which is after the script authenticated it
+  const r = restore(b.tmp, [good, "ok_swap"], { env: { SC_SWAP: `${evil}>${good}` } });
+  assert.equal(r.status, 0, r.out);
+  assert.equal(readFileSync(good, "utf8"), "not the authenticated bytes", "the original really was swapped mid-run");
+  assert.ok(r.state.calls.some((c) => c.includes("pg_restore -U umami -d ok_swap")), "the restore used the authenticated copy and went ahead");
+  assert.deepEqual(Object.keys(r.state.dbs), ["ok_swap"]);
+  const leftovers = readdirSync(process.env.TMPDIR || tmpdir()).filter((f) => f.startsWith("umami-restore."));
+  assert.deepEqual(leftovers, [], "no private copy is left behind");
 });
 
 test("umami restore: a restore that fails part-way drops only the database it created; an empty result is not recommended", bashOpts, () => {

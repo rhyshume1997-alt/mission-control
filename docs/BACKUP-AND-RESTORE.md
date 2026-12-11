@@ -93,6 +93,23 @@ Limits, stated plainly: the passphrase is the only key. Lose it and the backups 
 stops tampering without the passphrase; someone who knows the passphrase can make a valid file. Existing backups are never deleted or
 re-encrypted by these scripts.
 
+### Restore reads one copy, and its state is kept outside the data
+
+A restore first copies the encrypted file into a private (0700) temporary folder, and the checksum, the HMAC tag, the listing and the extraction all read **that
+copy**; the original is never opened again. If someone swaps the original after it was authenticated, the swapped bytes are never decrypted or restored (a test swaps
+it mid-run to prove this). The temporary folder is removed on success, on failure and on interruption. The same applies to `deploy/homelab/umami/restore-db.sh`.
+
+Every restore into a new volume (`volume-restore.sh`, `restic-restore.sh`) also: takes a lock (one restore at a time); refuses if a Docker query fails (a failed
+`docker volume ls` is never read as "it does not exist"); creates the volume itself with a per-operation label (`homelab.restore.op`), reads the label back and checks
+the volume is empty before writing; and records the volume as `incomplete` in `/var/lib/homelab/restore-state/<volume>.state` (outside the data, so it cannot
+collide with restored files), changing it to `complete` only as the very last step. **Every installer refuses a volume made by a restore that is not `complete`.** To
+use a volume whose restore failed, inspect it, and remove it (`docker volume rm`) and restore again; do not edit the state file unless you have checked the contents yourself.
+
+Supported OpenSSL: **1.1.1 or newer** (the format needs `enc -pbkdf2 -iter -salt -S` and `dgst -sha256 -binary`). Tested here with OpenSSL 4.1.0 only (Git for Windows), and an
+independent Node check (PBKDF2-HMAC-SHA256, HMAC-SHA256 and AES-256-CBC from `node:crypto`, not OpenSSL) confirms the tag and the content of a backup made by it, as a
+permanent test. OpenSSL 1.1.1 and 3.x on Linux are expected to work and are **not tested here** (the Linux CI job runs the script tests on the runner's OpenSSL and prints its
+version). LibreSSL (the macOS system `openssl`) and anything older than 1.1.1 are refused by the scripts.
+
 ### Key recovery procedure
 
 1. Keep two copies of the passphrase, on two different devices, neither of them the machine being backed up, and neither inside a backup folder.

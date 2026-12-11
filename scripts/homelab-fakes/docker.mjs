@@ -2,7 +2,7 @@
 // the homelab install-script tests can check WHICH resources survive, not just which messages were printed.
 // Everything it is told to do is recorded in state.calls. Scenario knobs come from SC_* environment variables and from
 // scenario.json (the container templates). It is test code: it never touches a real Docker.
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, copyFileSync } from "node:fs";
 
 const dir = process.env.SC_DIR;
 const statePath = `${dir}/state.json`;
@@ -15,6 +15,8 @@ const out = (s) => process.stdout.write(s.endsWith("\n") || s === "" ? s : s + "
 const nid = () => `${(++state.seq).toString(16).padStart(12, "0")}`;
 const done = (code = 0) => { save(); process.exit(code); };
 state.calls.push(args.join(" "));
+// SC_SWAP="<from>><to>": the first time anything asks Docker, copy one file over another (a swap AFTER a script authenticated its input).
+if (env.SC_SWAP && !state.swapped) { const [from, to] = env.SC_SWAP.split(">"); copyFileSync(from, to); state.swapped = true; }
 const has = (...p) => p.every((x) => args.includes(x));
 const filters = () => args.flatMap((a, i) => (args[i - 1] === "--filter" ? [a] : []));
 const merge = (a, b) => { for (const [k, v] of Object.entries(b ?? {})) { if (v && typeof v === "object" && !Array.isArray(v) && a[k] && typeof a[k] === "object") merge(a[k], v); else a[k] = v; } return a; };
@@ -54,6 +56,7 @@ if (cmd === "compose") {
   const i = args.indexOf("-f");
   const rest = args.slice(i + 2);
   if (args[1] === "version") done(0);
+  if (rest[0] === "config" && rest.includes("--format")) { out(JSON.stringify({ volumes: Object.fromEntries((scen.volumes ?? []).map((v) => [v, { name: v }])) })); done(0); }
   if (rest[0] === "config") { state.configEnv = { ...Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("HOMELAB_"))) }; done(env.SC_CONFIG_FAILS === "1" ? 1 : 0); }
   if (rest[0] === "logs") { out("(logs)"); done(0); }
   if (rest[0] === "down") {
@@ -130,7 +133,8 @@ if (cmd === "stop") {
   c.running = false; done(0);
 }
 if (cmd === "volume") {
-  if (sub === "ls") { const m = filters().find((f) => f.startsWith("name=")); const re = new RegExp(m.slice(5)); for (const v of Object.values(state.volumes)) if (re.test(v.name)) out(v.name); done(0); }
+  if (sub === "ls") { const m = filters().find((f) => f.startsWith("name=")); const re = new RegExp(m ? m.slice(5) : "."); for (const v of Object.values(state.volumes)) if (re.test(v.name)) out(v.name); done(0); }
+  if (sub === "inspect") { const v = Object.values(state.volumes).find((x) => x.name === args[args.length - 1]); if (!v) done(1); out(args.includes("--format") ? (v.labels?.["homelab.restore.op"] ?? "<no value>") : "[]"); done(0); }
   if (sub === "rm") { state.calls.push("FORBIDDEN volume rm"); delete state.volumes[args[2]]; done(0); }
   done(0);
 }
