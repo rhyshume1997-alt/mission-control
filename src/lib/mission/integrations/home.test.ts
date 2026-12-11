@@ -24,7 +24,7 @@ describe("Home Assistant state parsing (recorded-shape fixture)", () => {
 
 describe("Home Assistant readings", () => {
   it("normalises units: kW to W, Wh to kWh", () => {
-    assert.deepEqual(readEntity(states, "a", "sensor.solar_power", "Solar", "power"), { id: "a", label: "Solar", ok: true, value: 2100, unit: "W", reason: null });
+    assert.deepEqual(readEntity(states, "a", "sensor.solar_power", "Solar", "power"), { id: "a", label: "Solar", ok: true, value: 2100, unit: "W", reason: null, updatedAt: Date.parse("2026-12-10T11:59:00+00:00") });
     const wh = new Map(states).set("sensor.e", { entityId: "sensor.e", state: "1500", unit: "Wh", updatedAt: 0 });
     assert.equal(readEntity(wh, "e", "sensor.e", "E", "energy").value, 1.5);
   });
@@ -69,5 +69,41 @@ describe("home configuration and request allowlist", () => {
     for (const [m, u] of [["POST", statesUrl(base)], ["GET", `${base}/api/services/light/turn_on`], ["GET", `${base}/api/states/light.hall`], ["GET", `${base}/api/states?x=1`], ["GET", `${base}/api/config`], ["GET", "https://evil.example.test/api/states"], ["GET", "https://u:p@ha.example.test:8123/api/states"], ["DELETE", `${base}/api/states/light.hall`]] as const) {
       assert.equal(checkHaRequest(base, m, u).ok, false, `${m} ${u}`);
     }
+  });
+});
+
+describe("sensor freshness uses Home Assistant's own last_updated", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const one = (state: string, unit: string, ageMs: number) => new Map([["sensor.x", { entityId: "sensor.x", state, unit, updatedAt: NOW - ageMs }]]);
+  it("fresh readings count, and carry their source update time", () => {
+    const r = readEntity(one("500", "W", 60_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, true);
+    assert.equal(r.updatedAt, NOW - 60_000);
+  });
+  it("an old power reading is not current, even though it was just fetched", () => {
+    const r = readEntity(one("500", "W", 16 * 60_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, false);
+    assert.equal(r.value, null);
+    assert.match(r.reason!, /too old to count as current/);
+    assert.equal(r.updatedAt, NOW - 16 * 60_000, "the source time is still shown");
+  });
+  it("has a limit per kind: energy and battery charge are more lenient than power, on/off most of all", () => {
+    assert.equal(readEntity(one("5", "kWh", 90 * 60_000), "e", "sensor.x", "E", "energy", NOW).ok, true);
+    assert.equal(readEntity(one("5", "kWh", 3 * 3_600_000), "e", "sensor.x", "E", "energy", NOW).ok, false);
+    assert.equal(readEntity(one("50", "%", 90 * 60_000), "s", "sensor.x", "S", "percent", NOW).ok, true);
+    assert.equal(readEntity(one("50", "%", 3 * 3_600_000), "s", "sensor.x", "S", "percent", NOW).ok, false);
+    assert.equal(readEntity(one("on", "", 20 * 3_600_000), "b", "sensor.x", "B", "status", NOW).ok, true, "an on/off state may sit unchanged for hours");
+    assert.equal(readEntity(one("on", "", 30 * 3_600_000), "b", "sensor.x", "B", "status", NOW).ok, false);
+  });
+  it("a reading dated in the future is refused, beyond a small clock skew", () => {
+    assert.equal(readEntity(one("500", "W", -2 * 60_000), "p", "sensor.x", "P", "power", NOW).ok, true);
+    const r = readEntity(one("500", "W", -10 * 60_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, false);
+    assert.match(r.reason!, /in the future/);
+  });
+  it("evaluateHome with a clock marks every stale sensor not ok", () => {
+    const old = evaluateHome(config, states, Date.parse("2026-12-11T12:00:00Z"));
+    const all = old.flatMap((g) => g.readings);
+    assert.ok(all.length > 0 && all.every((r) => !r.ok), "a day later every sensor is too old");
   });
 });

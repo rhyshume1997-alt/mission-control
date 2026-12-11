@@ -54,3 +54,26 @@ describe("overview presentation", () => {
     assert.equal(coveredByOverview("dns"), null);
   });
 });
+
+describe("a failed refresh after a success is stale, and recovers", () => {
+  it("ok, then a 500 (stale, age rising), then ok (current)", async () => {
+    const { applyOutcome, ago } = await import("./present.ts");
+    let s = applyOutcome<string>({ state: "loading" }, { ok: true, value: "a", at: 1_000_000 });
+    assert.deepEqual(s, { state: "ready", value: "a", okAt: 1_000_000, stale: false });
+    s = applyOutcome(s, { ok: false });
+    assert.equal(s.state === "ready" && s.stale, true);
+    assert.ok(s.state === "ready" && s.value === "a" && s.okAt === 1_000_000, "keeps the last good value and its time");
+    const okAt = s.state === "ready" ? s.okAt : 0;
+    assert.equal(ago(okAt, okAt + 10_000), "just now");
+    assert.equal(ago(okAt, okAt + 5 * 60_000), "5 minutes ago");
+    assert.equal(ago(okAt, okAt + 20 * 60_000), "20 minutes ago", "the age is measured against the current time, so it keeps rising");
+    s = applyOutcome(s, { ok: false });
+    assert.equal(s.state === "ready" && s.stale, true);
+    s = applyOutcome(s, { ok: true, value: "b", at: 9_000_000 });
+    assert.deepEqual(s, { state: "ready", value: "b", okAt: 9_000_000, stale: false });
+  });
+  it("a first failure with nothing loaded is a plain failure, not stale", async () => {
+    const { applyOutcome } = await import("./present.ts");
+    assert.deepEqual(applyOutcome<string>({ state: "loading" }, { ok: false }), { state: "failed" });
+  });
+});

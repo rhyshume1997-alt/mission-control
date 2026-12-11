@@ -16,7 +16,7 @@ Home Assistant, electricity usage and tariff, solar and battery, the Sunshine/Mo
 ## What you must supply
 
 1. **Home Assistant address.** `https://...`, or `http://` to a private or Tailscale address literal such as `http://192.168.1.20:8123`. A name over plain `http` (for example `homeassistant.local`) is refused. Reach it over your LAN or tailnet only.
-2. **A long-lived access token**, made for this alone (your Home Assistant profile, Security, Long-lived access tokens). Put it alone in a file readable only by the Mission Control service account (mode 0600), for example `/etc/mission-control/ha-token`. A Home Assistant token acts as the user who made it, so create a limited, non-admin user for it and revoke the token if unused. Mission Control only ever sends GET to `/api/states`, but the token's real reach is set in Home Assistant, not here.
+2. **A long-lived access token**, made for this alone (your Home Assistant profile, Security, Long-lived access tokens). Put it alone in a file readable only by the Mission Control service account (mode 0600), for example `/etc/mission-control/ha-token`. **Use a dedicated, non-admin Home Assistant user for this token** (not your own account): a token acts as the user who made it, so an admin token could do far more than Mission Control ever asks. Create the user, give it access only to the entities you list, make the token while signed in as that user, and revoke it if unused. Mission Control only ever sends GET to `/api/states`, but the token's real reach is set in Home Assistant, not here.
 3. **A configuration file** (no secrets), for example `/etc/mission-control/home.json`:
 
 ```json
@@ -51,6 +51,12 @@ Preview and simulation hosts ignore both. A bad configuration file stops the hos
 | Solar and battery | entities for solar power or energy, battery charge or power | at least one is named |
 | Sunshine and Moonlight host | a Home Assistant `on`/`off` entity that says Sunshine is running (for example a process sensor on the host) | the entity is named |
 | Central notifications | a delivery channel decision. **No external channel exists to configure yet**, so it stays Not configured. Mission Control's in-app notifications are separate and are not an integration. | a channel is built and you set it up |
+
+## How fresh a reading must be
+
+Freshness comes from each sensor's own `last_updated` in Home Assistant, shown on the page as "sensor last changed ...", never from when Mission Control fetched it. A reading older than its limit is not shown as current and counts as a failed check (so that group goes Degraded, never Operational): power 15 minutes, energy counters and battery charge 2 hours, on/off states 24 hours. A time more than 5 minutes in the future is refused. A sensor that never changes (for example solar power sitting at exactly 0 W overnight) will read as stale, so make Home Assistant refresh it.
+
+A missing or unusable token file means no request is sent, so Home Assistant shows "Configured but unverified" with the reason, not Degraded.
 
 ## Checks once you have a token
 

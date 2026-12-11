@@ -41,11 +41,32 @@ async function setup(over: Record<string, unknown> = {}) {
   const cookie = (await raw("auth/login", "POST", { "x-mc-request": "1" }, { email: "operator@localhost", password })).headers.get("set-cookie")!.split(";")[0]!;
   const call = (path: string, method = "GET") => raw(path, method, { "x-mc-request": "1", cookie });
   const get = async (path: string) => { const r = await call(path); return { status: r.status, text: await r.clone().text(), body: (await r.json()) as any }; };
-  return { host, raw, call, get, clock, mode, fake, dir: dataDir, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  const asViewer = async () => {
+    const created = await raw("admin/viewers", "POST", { "x-mc-request": "1", cookie }, { email: "viewer@localhost", password: "isolated-viewer-test-pw" });
+    assert.equal(created.status, 200);
+    const vl = await raw("auth/login", "POST", { "x-mc-request": "1" }, { email: "viewer@localhost", password: "isolated-viewer-test-pw" });
+    const vc = vl.headers.get("set-cookie")!.split(";")[0]!;
+    return (path: string) => raw(path, "GET", { "x-mc-request": "1", cookie: vc });
+  };
+  return { host, raw, call, get, asViewer, clock, mode, fake, dir: dataDir, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 const service = (body: any, id: string) => body.services.find((s: any) => s.id === id);
 
 describe("integrations routes are operator only", () => {
+  it("an authenticated viewer gets 404 with no-store on the overview and the n8n centre", async () => {
+    const f = await setup({ n8n: { baseUrl: BASE, apiKey: KEY } });
+    try {
+      const viewer = await f.asViewer();
+      for (const path of ["integrations/overview", "integrations/n8n"]) {
+        const r = await viewer(path);
+        assert.equal(r.status, 404, path);
+        assert.equal(r.headers.get("cache-control"), "no-store", path);
+        assert.deepEqual(await r.json(), { error: "not_found" });
+      }
+      for (const path of ["integrations/overview", "integrations/n8n"]) assert.equal((await f.call(path)).headers.get("cache-control"), "no-store", `operator ${path}`);
+    } finally { f.close(); }
+  });
+
   it("refuses anyone who is not signed in, on every route and method", async () => {
     const f = await setup();
     try {
@@ -114,7 +135,8 @@ describe("n8n through the host", () => {
       assert.equal(body.automation.summary.workflows, 4);
       assert.equal(body.automation.summary.needsIntervention, 2);
       assert.deepEqual(body.automation.needsAttention.map((w: any) => w.id).sort(), ["wf1", "wf3"]);
-      assert.equal(body.automation.keyScope.scope, "narrow");
+      assert.equal(body.automation.keyScope.scope, "unknown");
+      assert.match(body.automation.keyScope.reason, /Confirm in n8n/);
       assert.ok(f.fake.calls.length >= 2);
       for (const c of f.fake.calls) {
         assert.equal(c.method, "GET");
@@ -143,13 +165,13 @@ describe("n8n through the host", () => {
       const empty = await setup({ n8n: { baseUrl: BASE, apiKeyFile: file } });
       try {
         const { body, text } = await empty.get("integrations/overview");
-        assert.equal(service(body, "n8n").state, "degraded");
+        assert.equal(service(body, "n8n").state, "unverified", "no request reached n8n, so it is unverified, not degraded");
         assert.match(service(body, "n8n").reason, /does not hold a key/);
         assert.equal(empty.fake.calls.length, 0);
         assert.ok(!text.includes(file), "no path in the answer");
       } finally { empty.close(); }
       const missing = await setup({ n8n: { baseUrl: BASE, apiKeyFile: join(dir, "nope") } });
-      try { assert.match(service((await missing.get("integrations/overview")).body, "n8n").reason, /missing/); } finally { missing.close(); }
+      try { const s = service((await missing.get("integrations/overview")).body, "n8n"); assert.equal(s.state, "unverified"); assert.match(s.reason, /missing/); assert.equal(s.lastVerifiedAt, null); assert.equal(missing.fake.calls.length, 0); } finally { missing.close(); }
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -189,13 +211,12 @@ describe("n8n through the host", () => {
     } finally { f.close(); }
   });
 
-  it("flags a key that can read more than it needs, without claiming it can write", async () => {
+  it("only ever requests the workflow and execution lists, never users, variables or other endpoints", async () => {
     const f = await setup({ n8n: { baseUrl: BASE, apiKey: KEY } });
-    f.mode.current = "broad";
     try {
-      const { body } = await f.get("integrations/overview");
-      assert.equal(body.automation.keyScope.scope, "broad");
-      assert.match(body.automation.keyScope.reason, /only workflow and execution read scopes/);
+      await f.get("integrations/overview");
+      const paths = new Set(f.fake.calls.map((c) => new URL(c.url).pathname));
+      assert.deepEqual([...paths].sort(), ["/api/v1/executions", "/api/v1/workflows"]);
     } finally { f.close(); }
   });
 

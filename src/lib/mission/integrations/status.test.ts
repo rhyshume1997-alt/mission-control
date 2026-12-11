@@ -196,3 +196,12 @@ describe("integration status: authentication and capability checks", () => {
     assert.equal(assess(withChecks([{}, {}], { provenance: "simulated" }), NOW).state, "unverified");
   });
 });
+
+describe("a credential that cannot be used", () => {
+  it("is Configured but unverified, not Degraded: no request reached the provider", () => {
+    const a = assess({ ...noEvidence(300_000), configured: true, provenance: "real", notCheckedBecause: "the API key file is missing" }, 1_000_000);
+    assert.equal(a.state, "unverified");
+    assert.match(a.reason, /cannot be checked yet: the API key file is missing/);
+    assert.equal(a.lastVerifiedAt, null);
+  });
+});

@@ -91,6 +91,25 @@ describe("home integrations in the five-state model", () => {
     } finally { real.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it("a sensor that Home Assistant last changed hours ago is not a fresh check, even when the fetch just succeeded", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "home-tok-"));
+    const tokenFile = join(dir, "token");
+    writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
+    const f = await setup({ home: { home, tokenFile } });
+    try {
+      assert.equal(find((await f.overview()).body, "electricity").state, "operational");
+      f.clock.now += 3 * 3_600_000;
+      const { body } = await f.overview();
+      const e = find(body, "electricity");
+      assert.equal(e.state, "degraded");
+      assert.match(e.reason, /too old to count as current/);
+      const power = body.home.groups.find((x: any) => x.id === "electricity").readings.find((r: any) => r.id === "usage-power");
+      assert.equal(power.ok, false);
+      assert.equal(power.updatedAt, Date.parse("2026-12-10T11:59:30+00:00"), "the source update time is shown, not the fetch time");
+      assert.equal(body.home.estimateTodayPence, null, "no cost is estimated from a stale reading");
+    } finally { f.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("an unreachable, refusing or token-less Home Assistant is Degraded with a reason, and shows no readings", async () => {
     const dir = mkdtempSync(join(tmpdir(), "home-tok-"));
     const tokenFile = join(dir, "token");
@@ -115,8 +134,9 @@ describe("home integrations in the five-state model", () => {
     const missing = await setup({ home: { home, tokenFile: join(tmpdir(), "no-such-token-file") } });
     try {
       const s = find((await missing.overview()).body, "home-assistant");
-      assert.equal(s.state, "degraded");
+      assert.equal(s.state, "unverified", "no request reached Home Assistant, so it is unverified, not degraded");
       assert.match(s.reason, /token file is missing/);
+      assert.equal(s.lastVerifiedAt, null);
       assert.equal(missing.calls.length, 0);
     } finally { missing.close(); }
   });

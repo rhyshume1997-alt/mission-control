@@ -57,6 +57,8 @@ export type Evidence = {
   checks?: CapabilityCheck[];
   /** Why the latest attempt failed, in plain English, when it did. */
   failureReason?: string | null;
+  /** Set when no request could be sent (for example a missing credential). Nothing reached the provider, so this is unverified, never degraded. */
+  notCheckedBecause?: string | null;
   /** A plain-English problem the service itself reports, or null. */
   problem: string | null;
   /** How long contact and working evidence stay current. */
@@ -97,7 +99,7 @@ export function assess(evidence: Evidence, now: number): Assessment {
 
   const contact = validOrNull(evidence.lastContactAt);
   const attempt = validOrNull(evidence.lastAttemptAt);
-  if (contact === null && attempt === null) return make("unverified", "Set up, but it has not been checked yet.", null);
+  if (contact === null && attempt === null) return make("unverified", evidence.notCheckedBecause ? `Set up, but it cannot be checked yet: ${evidence.notCheckedBecause}.` : "Set up, but it has not been checked yet.", null);
 
   if (evidence.lastAttemptOk === false && attempt !== null && (contact === null || attempt >= contact)) {
     const why = evidence.failureReason ? `The latest check failed: ${evidence.failureReason}` : "The latest check failed.";

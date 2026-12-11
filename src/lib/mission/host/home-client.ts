@@ -58,17 +58,19 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
   const cacheMs = options.cacheMs ?? HOME_CACHE_MS;
   const fetcher: Fetcher = options.fetcher ?? createFetcher({ vendorHosts: [], timeoutMs: HOME_TIMEOUT_MS, maxBytes: 4 * 1024 * 1024 });
   const fixture = options.fixtureStates !== undefined;
-  const st = { attemptAt: null as number | null, attemptOk: null as boolean | null, contactAt: null as number | null, states: null as Map<string, HaState> | null, readAt: null as number | null, failure: null as string | null };
+  const st = { attemptAt: null as number | null, attemptOk: null as boolean | null, contactAt: null as number | null, states: null as Map<string, HaState> | null, readAt: null as number | null, failure: null as string | null, blocked: null as string | null };
   let inFlight: Promise<void> | null = null;
 
   async function refresh(): Promise<void> {
     const cfg = config!.home;
-    st.attemptAt = clock();
     let body: unknown;
-    if (fixture) body = options.fixtureStates;
+    if (fixture) { st.attemptAt = clock(); body = options.fixtureStates; }
     else {
       const token = readHaToken(config!.tokenFile);
-      if (!token.ok) { st.attemptOk = false; st.failure = token.reason; st.states = null; return; }
+      // No request reaches Home Assistant without a usable token, so nothing is recorded as an attempt (unverified, not degraded).
+      if (!token.ok) { st.blocked = token.reason; st.failure = null; st.attemptOk = null; st.states = null; return; }
+      st.blocked = null;
+      st.attemptAt = clock();
       const check = checkHaRequest(cfg.haUrl, "GET", statesUrl(cfg.haUrl));
       const spec: RequestSpec = { id: "states", method: "GET", url: statesUrl(cfg.haUrl), rule: "owner_service" };
       const r: Result = check.ok ? await fetcher({ ...spec, url: check.url.toString() }, { authorization: `Bearer ${token.token}` }) : { ok: false, status: null, code: "target_refused", ms: 0 };
@@ -82,8 +84,8 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
 
   const reading = (): HomeReading => {
     const provenance = config === null ? "none" : fixture ? "fixture" : "real";
-    const base = { configured: config !== null, provenance, lastAttemptAt: st.attemptAt, lastAttemptOk: st.attemptOk, lastContactAt: st.contactAt, lastWorkingAt: null, failureReason: st.failure, problem: null, staleAfterMs: HOME_STALE_MS } as const;
-    const groups = config ? evaluateHome(config.home, st.states ?? new Map()) : [];
+    const base = { configured: config !== null, provenance, lastAttemptAt: st.attemptAt, lastAttemptOk: st.attemptOk, lastContactAt: st.contactAt, lastWorkingAt: null, failureReason: st.failure, notCheckedBecause: st.blocked, problem: null, staleAfterMs: HOME_STALE_MS } as const;
+    const groups = config ? evaluateHome(config.home, st.states ?? new Map(), clock()) : [];
     const show = provenance === "real" && st.attemptOk === true;
     return {
       configured: config !== null, provenance,
@@ -92,7 +94,7 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
         const checks: CapabilityCheck[] = st.attemptOk ? g.readings.map((x) => ({ id: x.id, label: x.reason ? `${x.label.toLowerCase()} (${x.reason.replace(/\.$/, "")})` : x.label.toLowerCase(), ok: x.ok, at: x.ok ? st.readAt : null })) : g.readings.map((x) => ({ id: x.id, label: x.label.toLowerCase(), ok: null, at: null }));
         return { group: { id: g.id, name: g.name, configured: g.configured }, evidence: { ...base, configured: config !== null && g.configured, checks }, readings: show ? g.readings : [] };
       }),
-      tariff: config?.home.tariff ?? null, batteryPositiveMeans: config?.home.entities.battery?.powerPositiveMeans ?? "discharging", readAt: show ? st.readAt : null, failure: st.failure, address: config ? new URL(config.home.haUrl).origin : null,
+      tariff: config?.home.tariff ?? null, batteryPositiveMeans: config?.home.entities.battery?.powerPositiveMeans ?? "discharging", readAt: show ? st.readAt : null, failure: st.failure ?? st.blocked, address: config ? new URL(config.home.haUrl).origin : null,
     };
   };
 

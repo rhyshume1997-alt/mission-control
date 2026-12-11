@@ -17,7 +17,9 @@ import { rateAt, costOf } from "./tariff.ts";
 import { addDays, dayInfo, HALF_HOUR_MS, HOUR_MS, londonDate, londonParts, monthBounds } from "./time.ts";
 
 export type EnergySource = "none" | "home_assistant" | "demo";
-export type NowReadings = { readAt: number | null; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
+/** Per-sensor source update times (Home Assistant's own last_updated). readAt is the oldest of them. */
+export type SensorTimes = Partial<Record<"gridW" | "solarW" | "batteryW" | "evW" | "workstationW" | "serverW", number | null>>;
+export type NowReadings = { readAt: number | null; updatedAt?: SensorTimes; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
 export type History = { import?: Slot[]; export?: Slot[]; solar?: Slot[]; ev?: Slot[]; workstation?: Slot[]; server?: Slot[] };
 export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; failure?: string | null };
 export const FRESH_MS = 10 * 60_000;
@@ -101,13 +103,13 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
     : status === "unavailable" ? `Home Assistant is configured but gave no usable energy reading${i.failure ? `: ${i.failure}` : "."}`
     : status === "stale" ? "The latest reading is too old to call current." : "Live readings from Home Assistant.";
 
-  const rd = (v: number | null | undefined, what: string) => reading(v, "measured", what, readings.readAt, fresh || demo, source);
-  const grid = rd(readings.gridW, "Grid power (positive is importing, negative is exporting)");
-  const solar = rd(readings.solarW, "Solar generation");
-  const batW = rd(readings.batteryW, "Battery power (positive is discharging into the house, negative is charging)");
-  const ev = rd(readings.evW, "EV charger power");
-  const ws = rd(readings.workstationW, "Workstation power at the wall");
-  const sv = rd(readings.serverW, "Server power at the wall");
+  const rd = (v: number | null | undefined, what: string, key: keyof SensorTimes) => reading(v, "measured", what, readings.updatedAt?.[key] ?? readings.readAt, fresh || demo, source);
+  const grid = rd(readings.gridW, "Grid power (positive is importing, negative is exporting)", "gridW");
+  const solar = rd(readings.solarW, "Solar generation", "solarW");
+  const batW = rd(readings.batteryW, "Battery power (positive is discharging into the house, negative is charging)", "batteryW");
+  const ev = rd(readings.evW, "EV charger power", "evW");
+  const ws = rd(readings.workstationW, "Workstation power at the wall", "workstationW");
+  const sv = rd(readings.serverW, "Server power at the wall", "serverW");
   const num = (f: Figure) => (f.available ? f.value : null);
   const g = num(grid), s = num(solar), b = num(batW);
   const houseKnown = g !== null && (s !== null || i.hasSolar === false);

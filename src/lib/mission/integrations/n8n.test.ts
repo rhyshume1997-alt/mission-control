@@ -100,7 +100,18 @@ describe("n8n automation view", () => {
   });
 });
 
-import { checkN8nRequest, executionsUrl, keyScopeFrom, probeUrls, workflowsUrl } from "./n8n.ts";
+import { checkN8nRequest, executionsUrl, KEY_SCOPE_UNCHECKED, keyScopeFrom, N8N_PROBE_PATHS, probeUrls, workflowsUrl } from "./n8n.ts";
+
+describe("no scope probes", () => {
+  const base = "https://n8n.example.test:5443";
+  it("sends no request to users, variables, tags or projects, and reports the scope as Unknown with a manual step", () => {
+    assert.equal(N8N_PROBE_PATHS.length, 0);
+    assert.deepEqual(probeUrls(base), []);
+    for (const p of ["users", "variables", "tags", "projects"]) assert.equal(checkN8nRequest(base, "GET", `${base}/api/v1/${p}?limit=1`).ok, false, p);
+    assert.equal(KEY_SCOPE_UNCHECKED.scope, "unknown");
+    assert.match(KEY_SCOPE_UNCHECKED.reason, /Confirm in n8n/);
+  });
+});
 
 describe("n8n request allowlist", () => {
   const base = "https://n8n.example.test:5443";
@@ -146,7 +157,8 @@ describe("n8n request allowlist", () => {
   });
 
   it("classifies the key's reach from the probes without claiming proof", () => {
-    assert.equal(keyScopeFrom([403, 403, 404, 401]).scope, "narrow");
+    assert.equal(keyScopeFrom([403, 403, 403, 401]).scope, "narrow");
+    assert.equal(keyScopeFrom([403, 403, 404, 401]).scope, "unknown", "a 404 proves nothing about restriction");
     assert.match(keyScopeFrom([403, 403, 403, 403]).reason, /does not prove/);
     assert.equal(keyScopeFrom([403, 200, 403, 403]).scope, "broad");
     assert.equal(keyScopeFrom([null, null, null, null]).scope, "unknown");

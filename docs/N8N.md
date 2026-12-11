@@ -27,16 +27,20 @@ The address must be `https`, or `http` to a loopback, private or Tailscale addre
 * Never logged, never stored in the database, never returned by any route, and never put in an error message. Failures use fixed wording ("n8n refused the API key").
 * The browser has no way to read, set or test it.
 
+## A missing key is unverified, not degraded
+
+If the key file is missing, empty or unreadable, no request is sent. n8n then shows as "Configured but unverified" with the reason, and no attempt is recorded. Degraded is reserved for a request that was really sent and failed.
+
 ## Read-only is enforced in code, not trusted from the key
 
 The client allows only:
 
 * `GET` on `/api/v1/workflows` and `/api/v1/executions`, with `limit` (1 to 250), `status` (a known execution status) and `includeData=false`. Run data (inputs and outputs) is never requested.
-* `GET` with `limit=1` on four list paths the key does not need (`tags`, `users`, `projects`, `variables`). The answers are discarded. If any returns 200, the centre says the key is broader than needed.
+* Nothing else. There are no scope probes: every other n8n list endpoint (users, variables, tags, projects) returns data this app does not need, and no endpoint checks a key's scope without doing so. The centre therefore reports the key's scope as **Unknown** and asks you to confirm it in n8n.
 
 Everything else is refused before a connection is made: any other method, any other path (so no retry, activate, deactivate or run endpoints), any other host or port, credentials in the address, and any other query parameter. Tests: `n8n.test.ts` ("n8n request allowlist") and `integrations-host.test.ts`.
 
-**This does not prove the key cannot write.** A refusal on four list paths shows the key is narrow, not that it is read-only. Confirm the key's real scope yourself:
+**Mission Control cannot tell what the key can do.** An HTTP 404 would not prove a restriction either. Confirm the key's real scope yourself:
 
 1. In n8n, open Settings, n8n API, and read the key's scopes. Only the workflow-read and execution-read scopes should be ticked.
 2. Prefer a key you made for this alone, so it can be revoked without touching anything else.

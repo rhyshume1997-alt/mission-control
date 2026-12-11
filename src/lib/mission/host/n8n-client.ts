@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { RequestSpec, Result } from "../business/live/types.ts";
-import { buildAutomationView, checkN8nRequest, executionsUrl, keyScopeFrom, parseExecutions, parseWorkflows, probeUrls, workflowsUrl, type AutomationView, type KeyScope } from "../integrations/n8n.ts";
+import { buildAutomationView, checkN8nRequest, executionsUrl, KEY_SCOPE_UNCHECKED, parseExecutions, parseWorkflows, workflowsUrl, type AutomationView, type KeyScope } from "../integrations/n8n.ts";
 import type { CapabilityCheck, Evidence } from "../integrations/status.ts";
 import { createFetcher, type Fetcher } from "./integration-http.ts";
 
@@ -16,7 +16,6 @@ export type N8nKey = { ok: true; key: string } | { ok: false; reason: string };
 
 export const N8N_TIMEOUT_MS = 5_000;
 export const N8N_CACHE_MS = 30_000;
-export const N8N_SCOPE_RECHECK_MS = 3_600_000;
 export const N8N_STALE_MS = 5 * 60_000;
 const KEY_SHAPE = /^[\x21-\x7e]{8,512}$/;
 
@@ -72,7 +71,8 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
     attemptAt: null as number | null, attemptOk: null as boolean | null, contactAt: null as number | null,
     workflows: { ok: null, at: null } as { ok: boolean | null; at: number | null }, executions: { ok: null, at: null } as { ok: boolean | null; at: number | null },
     view: null as AutomationView | null, readAt: null as number | null, failure: null as string | null,
-    scope: null as { scope: KeyScope; reason: string } | null, scopeAt: null as number | null,
+    /** Why no request was sent (an unusable credential). A request that was never sent is not a failed check. */
+    blocked: null as string | null,
   };
   let inFlight: Promise<void> | null = null;
 
@@ -86,9 +86,11 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
   async function refresh(): Promise<void> {
     const base = config!.baseUrl;
     const now = clock();
-    state.attemptAt = now;
     const key = readN8nKey(config!);
-    if (!key.ok) { state.attemptOk = false; state.failure = key.reason; state.view = null; return; }
+    // No request reaches n8n without a usable key, so nothing is recorded as an attempt: the service stays "configured but unverified", not degraded.
+    if (!key.ok) { state.blocked = key.reason; state.view = null; return; }
+    state.blocked = null;
+    state.attemptAt = now;
     const w = await guarded(base, key.key, { id: "workflows", method: "GET", url: workflowsUrl(base), rule: "owner_service" });
     const e = await guarded(base, key.key, { id: "executions", method: "GET", url: executionsUrl(base), rule: "owner_service" });
     const at = clock();
@@ -106,17 +108,7 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
     } else {
       state.attemptOk = false; state.failure = reasons.join("; "); state.view = null;
     }
-    // Check, without trusting the label, whether the key reaches more than it needs. GET list paths only; bodies are dropped.
-    if (state.attemptOk && (state.scopeAt === null || at - state.scopeAt > N8N_SCOPE_RECHECK_MS)) {
-      const statuses: (number | null)[] = [];
-      for (const p of probeUrls(base)) {
-        const r = await guarded(base, key.key, { id: "probe", method: "GET", url: p.url, rule: "owner_service" });
-        statuses.push(r.ok ? r.status : r.status);
       }
-      state.scope = keyScopeFrom(statuses);
-      state.scopeAt = at;
-    }
-  }
 
   const reading = (now: number): N8nReading => {
     const checks: CapabilityCheck[] = [
@@ -128,9 +120,9 @@ export function createN8nClient(config: N8nConfig | null, options: { fetcher?: F
       configured: config !== null,
       evidence: {
         configured: config !== null, provenance: config ? "real" : "none", lastAttemptAt: state.attemptAt, lastAttemptOk: state.attemptOk,
-        lastContactAt: state.contactAt, lastWorkingAt: null, checks, failureReason: state.failure, problem: null, staleAfterMs: N8N_STALE_MS,
+        lastContactAt: state.contactAt, lastWorkingAt: null, checks, failureReason: state.failure, notCheckedBecause: state.blocked, problem: null, staleAfterMs: N8N_STALE_MS,
       },
-      view: state.attemptOk ? state.view : null, keyScope: state.scope, readAt: state.readAt, failure: state.failure, address: config ? new URL(config.baseUrl).origin : null,
+      view: state.attemptOk ? state.view : null, keyScope: config ? KEY_SCOPE_UNCHECKED : null, readAt: state.readAt, failure: state.failure, address: config ? new URL(config.baseUrl).origin : null,
     };
   };
 

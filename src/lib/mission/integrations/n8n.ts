@@ -135,14 +135,14 @@ export function buildAutomationView(workflows: Workflow[], executions: Execution
 
 /**
  * The request allowlist. The "read-only" label on an n8n API key is not trusted: whatever the key could do, this client
- * only ever sends GET to the two list paths below (and, to check the key is not broader than needed, to four more list
- * paths whose answers are discarded). Anything else is refused in code before a connection is made: other methods, other
+ * only ever sends GET to the two list paths below. It sends no scope probes: every other n8n list endpoint (users, variables,
+ * tags, projects) returns data this app does not need, so none is requested. Anything else is refused in code before a connection is made: other methods, other
  * paths (so no `/executions/{id}/retry`, `/workflows/{id}/activate` or any `POST`), other hosts, execution data, and any
  * query parameter not listed.
  */
 export const N8N_READ_PATHS = ["/api/v1/workflows", "/api/v1/executions"] as const;
-/** Read-only list endpoints the key does not need. An answer other than 401/403/404 means the key is broader than it should be. */
-export const N8N_PROBE_PATHS = ["/api/v1/tags", "/api/v1/users", "/api/v1/projects", "/api/v1/variables"] as const;
+/** No probe paths: there is no n8n endpoint that checks a key's scope without also returning unrelated data. */
+export const N8N_PROBE_PATHS = [] as const;
 export type N8nRequestCheck = { ok: true; url: URL; purpose: "read" | "probe" } | { ok: false; reason: string };
 
 export function checkN8nRequest(baseUrl: string, method: string, target: string): N8nRequestCheck {
@@ -174,11 +174,13 @@ export const workflowsUrl = (baseUrl: string) => join(baseUrl, "/api/v1/workflow
 export const executionsUrl = (baseUrl: string) => join(baseUrl, "/api/v1/executions", "limit=100&includeData=false");
 export const probeUrls = (baseUrl: string) => N8N_PROBE_PATHS.map((p) => ({ path: p, url: join(baseUrl, p, "limit=1") }));
 
-/** What the probes say about the key's reach. Only a 401, 403 or 404 counts as "not allowed"; a 200 means more than the minimum. */
+/** The key's reach cannot be proved from outside. If a caller does hold answers from other endpoints: 200 means broader than needed; 401 or 403 is only "refused there"; 404 proves nothing (the endpoint may not exist). */
 export type KeyScope = "narrow" | "broad" | "unknown";
+/** What Mission Control reports when it cannot check: Unknown, with a manual step. */
+export const KEY_SCOPE_UNCHECKED: { scope: KeyScope; reason: string } = { scope: "unknown", reason: "Mission Control does not check this key's scope, because no n8n endpoint can do that without returning unrelated data. Confirm in n8n that the key has only the workflow and execution read scopes (see docs/N8N.md)." };
 export function keyScopeFrom(statuses: (number | null)[]): { scope: KeyScope; reason: string } {
   if (statuses.length === 0 || statuses.every((s) => s === null)) return { scope: "unknown", reason: "The key's reach could not be checked." };
   if (statuses.some((s) => s !== null && s >= 200 && s < 300)) return { scope: "broad", reason: "The key can also read other parts of n8n (tags, users, projects or variables). Make a key with only workflow and execution read scopes." };
-  if (statuses.every((s) => s !== null && (s === 401 || s === 403 || s === 404))) return { scope: "narrow", reason: "The key is refused on other list endpoints. That does not prove it cannot write: confirm its scopes in n8n (see docs/N8N.md)." };
+  if (statuses.every((s) => s === 401 || s === 403)) return { scope: "narrow", reason: "The key is refused on other list endpoints. That does not prove it cannot write: confirm its scopes in n8n (see docs/N8N.md)." };
   return { scope: "unknown", reason: "The key's reach could not be fully checked." };
 }

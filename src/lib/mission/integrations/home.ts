@@ -55,19 +55,32 @@ export function checkHaRequest(baseUrl: string, method: string, target: string):
 }
 export const statesUrl = (baseUrl: string) => `${baseUrl.replace(/\/+$/, "")}/api/states`;
 
-export type Reading = { id: string; label: string; ok: boolean; value: number | string | boolean | null; unit: string | null; reason: string | null };
+/** `updatedAt` is when Home Assistant says the sensor last changed (its own last_updated), not when Mission Control fetched it. */
+export type Reading = { id: string; label: string; ok: boolean; value: number | string | boolean | null; unit: string | null; reason: string | null; updatedAt: number | null };
 type Kind = "power" | "energy" | "percent" | "status";
+/**
+ * How old a sensor's own last_updated may be before it stops counting as current. Dynamic readings are strict; slow ones
+ * (energy counters, battery charge) are more lenient; an on/off state can sit unchanged for a day. A sensor that never
+ * changes (for example solar power at a steady 0 W overnight) will read as stale: make Home Assistant update it, or accept it.
+ */
+export const FRESH_LIMIT_MS: Record<Kind, number> = { power: 15 * 60_000, energy: 2 * 3_600_000, percent: 2 * 3_600_000, status: 24 * 3_600_000 };
+const FUTURE_SKEW_MS = 5 * 60_000;
 const BOUNDS: Record<Kind, [number, number]> = { power: [-100_000, 100_000], energy: [0, 100_000], percent: [0, 100], status: [0, 0] };
 
 /** One entity to one reading. Power in watts, energy in kWh, charge in percent. Anything else is refused, not guessed. */
-export function readEntity(states: Map<string, HaState>, id: string, entity: string | undefined, label: string, kind: Kind): Reading {
-  const bad = (reason: string): Reading => ({ id, label, ok: false, value: null, unit: null, reason });
+export function readEntity(states: Map<string, HaState>, id: string, entity: string | undefined, label: string, kind: Kind, now?: number): Reading {
+  const updatedAt = entity ? (states.get(entity)?.updatedAt ?? null) : null;
+  const bad = (reason: string): Reading => ({ id, label, ok: false, value: null, unit: null, reason, updatedAt });
   if (!entity) return bad("No entity is named for it.");
   const s = states.get(entity);
   if (!s) return bad("Home Assistant has no such entity.");
   if (s.state === "unavailable" || s.state === "unknown") return bad(`Home Assistant reports it as ${s.state}.`);
+  if (now !== undefined) {
+    if (s.updatedAt > now + FUTURE_SKEW_MS) return bad("Its update time is in the future, so the clock cannot be trusted.");
+    if (now - s.updatedAt > FRESH_LIMIT_MS[kind]) return bad(`It last changed ${Math.round((now - s.updatedAt) / 60_000)} minutes ago, which is too old to count as current.`);
+  }
   if (kind === "status") {
-    if (s.state === "on" || s.state === "off") return { id, label, ok: true, value: s.state === "on", unit: null, reason: null };
+    if (s.state === "on" || s.state === "off") return { id, label, ok: true, value: s.state === "on", unit: null, reason: null, updatedAt };
     return bad("Its state is not on or off.");
   }
   if (!/^-?\d+(\.\d+)?$/.test(s.state)) return bad("Its state is not a number.");
@@ -84,14 +97,14 @@ export function readEntity(states: Map<string, HaState>, id: string, entity: str
   }
   const [lo, hi] = BOUNDS[kind];
   if (!Number.isFinite(value) || value < lo || value > hi) return bad("Its value is outside a sensible range.");
-  return { id, label, ok: true, value: Math.round(value * 1000) / 1000, unit, reason: null };
+  return { id, label, ok: true, value: Math.round(value * 1000) / 1000, unit, reason: null, updatedAt };
 }
 
 export type HomeGroupId = "electricity" | "solar-battery" | "sunshine";
 export type HomeGroup = { id: HomeGroupId; name: string; configured: boolean; readings: Reading[] };
 
 /** The groups the owner has mapped, each with its readings, from a validated state list. Unmapped groups are "not configured". */
-export function evaluateHome(config: HomeConfig, states: Map<string, HaState>): HomeGroup[] {
+export function evaluateHome(config: HomeConfig, states: Map<string, HaState>, now?: number): HomeGroup[] {
   const e = config.entities;
   const el = e.electricity;
   const so = e.solar;
@@ -99,14 +112,14 @@ export function evaluateHome(config: HomeConfig, states: Map<string, HaState>): 
   const su = e.sunshine;
   return [
     { id: "electricity", name: "Electricity usage and tariff", configured: Boolean(el?.power || el?.energyToday), readings: [
-      ...(el?.power ? [readEntity(states, "usage-power", el.power, "Power now", "power")] : []),
-      ...(el?.energyToday ? [readEntity(states, "usage-energy", el.energyToday, "Used today", "energy")] : []) ] },
+      ...(el?.power ? [readEntity(states, "usage-power", el.power, "Power now", "power", now)] : []),
+      ...(el?.energyToday ? [readEntity(states, "usage-energy", el.energyToday, "Used today", "energy", now)] : []) ] },
     { id: "solar-battery", name: "Solar and battery", configured: Boolean(so?.power || so?.energyToday || ba?.stateOfCharge || ba?.power), readings: [
-      ...(so?.power ? [readEntity(states, "solar-power", so.power, "Solar power now", "power")] : []),
-      ...(so?.energyToday ? [readEntity(states, "solar-energy", so.energyToday, "Solar today", "energy")] : []),
-      ...(ba?.stateOfCharge ? [readEntity(states, "battery-soc", ba.stateOfCharge, "Battery charge", "percent")] : []),
-      ...(ba?.power ? [readEntity(states, "battery-power", ba.power, "Battery power", "power")] : []) ] },
-    { id: "sunshine", name: "Sunshine and Moonlight host", configured: Boolean(su?.status), readings: su?.status ? [readEntity(states, "sunshine-status", su.status, "Sunshine running", "status")] : [] },
+      ...(so?.power ? [readEntity(states, "solar-power", so.power, "Solar power now", "power", now)] : []),
+      ...(so?.energyToday ? [readEntity(states, "solar-energy", so.energyToday, "Solar today", "energy", now)] : []),
+      ...(ba?.stateOfCharge ? [readEntity(states, "battery-soc", ba.stateOfCharge, "Battery charge", "percent", now)] : []),
+      ...(ba?.power ? [readEntity(states, "battery-power", ba.power, "Battery power", "power", now)] : []) ] },
+    { id: "sunshine", name: "Sunshine and Moonlight host", configured: Boolean(su?.status), readings: su?.status ? [readEntity(states, "sunshine-status", su.status, "Sunshine running", "status", now)] : [] },
   ];
 }
 
