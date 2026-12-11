@@ -282,6 +282,23 @@ export type WorkKind = "code_change" | "code_review" | "research" | "critique" |
 /** The executor capability matrix. Claude changes code, Codex reviews it, Gemini researches, Grok critiques, ChatGPT and Muse prepare creative prompts only. */
 export const capability: Record<Executor, WorkKind> = { claude: "code_change", codex: "code_review", gemini: "research", grok: "critique", chatgpt: "creative_asset", muse: "creative_asset" };
 export const POLICY_VERSION = "ozo-policy-v6";
+/**
+ * The immutable record of one proposal. The host signs it when Ozo proposes, and the approval endpoint re-validates every field before a tap
+ * can start anything: the original words, the context they were judged in, the exact executor and project, the kind of work, the exact text that
+ * will be sent and the policy version. Any material change invalidates the approval.
+ */
+export type SealedProposal = {
+  version: string;
+  original: string;
+  context: { replyId: string | null; project: string | null; tool: Executor | null };
+  executor: Executor;
+  project: string;
+  workKind: WorkKind;
+  action: "send" | "forward_last";
+  task: boolean;
+  /** Exactly what the approval endpoint will be asked to send (the text for a send, the note for a forward of the last reply). */
+  sentText: string;
+};
 const kindLexicon: Record<Exclude<WorkKind, "creative_asset">, RegExp> = {
   // A verb, not a noun: "the fix", "nav bar changes", "the updates" name things, they do not ask for work. Plural noun forms are left out on purpose.
   code_change: /(?<!\b(?:the|a|an|my|our|your|this|that|its|their|some)\s)\b(?:fix(?:ing)?|rebuil(?:d|ds|ding)|build(?:ing)?|rewrit(?:e|ing)|implement(?:ing)?|refactor(?:ing)?|redo|add(?:ing)?|creat(?:e|ing)|remove|tidy|sort|updat(?:e|ing)|upgrad(?:e|ing)|chang(?:e|ing)|tweak(?:ing)?|adjust(?:ing)?|restyle|redesign|optimi[sz]e|rename|replace|swap|resize|align|patch|make|centre|center|widen|convert|extract|split|port|wire|improve|enhance|clean\s+up|set\s+up|hook\s+up|speed\s+up|style)\b|\bturn(?:s|ed|ing)?\s+(?:\w+\s+){0,8}?into\b|\b(?:fixes|builds|updates|changes|adds|creates|rewrites|refactors)\s+(?:the|a|an|our|my|its|this|that|those|these)\b|\b(?:broken|borked)\b|\bwrite\b[^.!?]{0,30}\b(?:code|scripts?|functions?|components?|importers?|exporters?|parsers?|tests?|modules?|class(?:es)?|quer(?:y|ies)|migrations?|endpoints?|html|css|python|javascript|typescript)\b|\b(?:need|needs|want|wants)\b[^.!?]{0,40}\b(?:fixed|built|changed|updated|rewritten|sorted|tidied|rebuilt)\b/i,

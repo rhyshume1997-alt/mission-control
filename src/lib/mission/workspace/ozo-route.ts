@@ -13,7 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
-import { applyPolicy, isTaskRequest, judge, type Executor } from "./ozo-policy.ts";
+import { applyPolicy, isTaskRequest, judge, type Executor, type SealedProposal } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -112,11 +112,15 @@ export type Action =
   | { type: "forward_last"; to: RelayTool; note: string }
   | { type: "send"; to: RelayTool; text: string }
   | { type: "manual"; target: ManualTarget; text: string };
+/** What the host adds to a proposal so the approval can be checked against it (see SealedProposal). */
+export type Seal = { fields: SealedProposal; token: string };
+/** The words the page sends to hand work to a tool; one definition for the proposal and for the approval check. */
+export const handOffText = (to: RelayTool, text: string) => `Hand this to ${relayLabel[to]}: ${text}`;
 export type Route =
   | { kind: "deterministic"; why: string; to: RelayTool | ManualTarget; project: string | null }
-  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action; task?: boolean }
+  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action; task?: boolean; seal?: Seal }
   | { kind: "ask"; question: string; by: "keywords" | "model" | "rules" }
-  | { kind: "stronger"; summary: string; why: string; action: Action; project: string | null; task: boolean }
+  | { kind: "stronger"; summary: string; why: string; action: Action; project: string | null; task: boolean; seal?: Seal }
   | { kind: "paused"; message: string; reason: string };
 
 const NO_REPLY = "Which reply do you mean? There is no reply from a tool in this chat yet. Name the tool and say what you want, for example \"ask Codex to review src/stock.js\".";

@@ -11,7 +11,7 @@ import { HopCard, type HopView } from "./hop-card";
 import { CreativeCard, type CreativeView } from "./creative-card";
 import { detectCreative } from "@/lib/mission/workspace/creative";
 import { OzoModeChip, OzoRouteCard } from "./ozo-route-card";
-import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace/ozo-route";
+import { handOffText, looksLikeRelay, type Action, type Route, type Seal } from "@/lib/mission/workspace/ozo-route";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
@@ -435,21 +435,21 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
     } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
   };
   /** "Forward that to Gemini": the latest tool reply in this chat goes to the named tool through the ordinary forward. */
-  const forwardLast = async (to: string, note: string, ozoOriginal?: string) => {
+  const forwardLast = async (to: string, note: string, ozoProposal?: Seal) => {
     setError(null);
     stick.current = true;
     try {
-      await ws("POST", "relay/forward-last", { chatId, to, note, ...(ozoOriginal ? { ozoOriginal } : {}) });
+      await ws("POST", "relay/forward-last", { chatId, to, note, ...(ozoProposal ? { ozoProposal } : {}) });
       await Promise.all([load(), loadExecs()]);
       void refreshChats();
     } catch (e) { setError(e instanceof ApiError ? e.message : "That was not forwarded."); }
   };
   /** `creativeOnly`: the words look like creative work but name no tool; the server answers "not_creative" unless this project is a creative one. */
-  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void, ozoOriginal?: string) => {
+  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void, ozoProposal?: Seal) => {
     setError(null);
     stick.current = true;
     try {
-      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}), ...(ozoOriginal ? { ozoOriginal } : {}) });
+      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}), ...(ozoProposal ? { ozoProposal } : {}) });
       if (r.kind === "not_creative") { otherwise?.(); return; }
       // Two projects named in one message: ask which, rather than guess.
       if (r.kind === "ask") { setAskProject({ text, candidates: r.candidates ?? [] }); return; }
@@ -475,10 +475,11 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
   };
   /** The owner's tap: the server judges the proposal again against the owner's original words before anything starts. */
   const approveOzo = (a: Action) => {
-    const original = ozoRoute?.content;
+    const route = ozoRoute?.route;
+    const seal = route && (route.kind === "propose" || route.kind === "stronger") ? route.seal : undefined;
     setOzoRoute(null);
-    if (a.type === "forward_last") void forwardLast(a.to, a.note, original);
-    else if (a.type === "send") void relaySend(`Hand this to ${{ claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT" }[a.to]}: ${a.text}`, undefined, false, undefined, original);
+    if (a.type === "forward_last") void forwardLast(a.to, a.note, seal);
+    else if (a.type === "send") void relaySend(handOffText(a.to, a.text), undefined, false, undefined, seal);
     else void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`);
   };
   const manualCreate = async (text: string) => {

@@ -566,10 +566,21 @@ ${esc(body)}
           // Owner-directed relay: the owner's own words go to the tool they name; Ozo only carries them. Every path ends in an ordinary delegated execution.
           if (!relay) return ctx.json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
           const tool = z.enum(relayTools);
+          // The signed proposal Ozo made (see SealedProposal): the approval is checked against it, field by field, before anything starts.
+          const executorName = z.enum(["claude", "codex", "gemini", "grok", "chatgpt", "muse"]);
+          const ozoProposal = z.strictObject({
+            fields: z.strictObject({
+              version: z.string().max(40), original: z.string().max(8000),
+              context: z.strictObject({ replyId: z.string().max(80).nullable(), project: z.string().max(80).nullable(), tool: executorName.nullable() }),
+              executor: executorName, project: z.string().max(80), workKind: z.enum(["code_change", "code_review", "research", "critique", "creative_asset"]),
+              action: z.enum(["send", "forward_last"]), task: z.boolean(), sentText: z.string().max(8200),
+            }),
+            token: z.string().regex(/^[a-f0-9]{64}$/),
+          });
           const profile = z.enum(["read_only", "research", "develop"]);
           if (rid === "send" && method === "POST") {
-            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional(), creativeOnly: z.boolean().default(false), ozoOriginal: z.string().trim().max(8000).optional() }).parse(await body());
-            const refused = input.ozoOriginal !== undefined && ozoRouting ? ozoRouting.recheck(user, input.chatId, input.ozoOriginal, parseNamedTool(input.text)?.tool ?? null) : null;
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional(), creativeOnly: z.boolean().default(false), ozoProposal: ozoProposal.optional() }).parse(await body());
+            const refused = input.ozoProposal !== undefined && ozoRouting ? ozoRouting.approve(user, input.chatId, input.ozoProposal, { action: "send", to: parseNamedTool(input.text)?.tool ?? null, text: input.text }) : null;
             if (refused && !refused.ok) return ctx.json({ error: "ozo_recheck", message: refused.message }, 409);
             // Which project is meant: the open one first; a project the owner names in the message replaces it (a plain name match, no model);
             // two named at once means ask. A project the owner picked after being asked is used as it is.
@@ -648,8 +659,8 @@ ${esc(body)}
           }
           if (rid === "original" && method === "GET") return ctx.json(relay.original(user, id.parse(ctx.url.searchParams.get("executionId"))));
           if (rid === "forward-last" && method === "POST") {
-            const input = z.strictObject({ chatId: id, to: tool, note: z.string().trim().max(2000).default(""), ozoOriginal: z.string().trim().max(8000).optional() }).parse(await body());
-            const refused = input.ozoOriginal !== undefined && ozoRouting ? ozoRouting.recheck(user, input.chatId, input.ozoOriginal, input.to) : null;
+            const input = z.strictObject({ chatId: id, to: tool, note: z.string().trim().max(2000).default(""), ozoProposal: ozoProposal.optional() }).parse(await body());
+            const refused = input.ozoProposal !== undefined && ozoRouting ? ozoRouting.approve(user, input.chatId, input.ozoProposal, { action: "forward_last", to: input.to, text: input.note }) : null;
             if (refused && !refused.ok) return ctx.json({ error: "ozo_recheck", message: refused.message }, 409);
             return ctx.json({ execution: relay.forwardLast(user, input.chatId, input) }, 201);
           }
