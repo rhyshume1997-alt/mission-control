@@ -2,9 +2,9 @@
 
 This is the one list of things only you can do. Everything else carries on without you. Tick each item off as you go, and tell Claude when one is done.
 
-## 1. One deploy of everything (about 1.5 hours, one sitting)
+## 1. One deploy of everything (about 3 to 4 hours, one sitting)
 
-**Updated 11 Dec.** This replaces the old "deploy RC3" and "deploy Ozo" steps. Everything is now merged into `main`, and you deploy it in one go from a single guide. The tablet-and-phone session is writing that guide, and ChatGPT reviews it. It will be sent to you when it's ready.
+**Updated 11 Dec.** This replaces the old "deploy RC3" and "deploy Ozo" steps. Everything is now merged into `main`, and you deploy it in one go from a single guide: **`FINAL-DEPLOY.md`**, which has been sent to you. ChatGPT reviewed it. Read "The short version" first. Stages 1 and 2 only read, and take about 30 minutes. Stop at any STOP box that doesn't pass, and send Claude what it says. AI jobs stay off on day 1.
 
 1. **Now, from your phone (10 seconds):** in Mission Control, open Agents and tap **Global stop**. Until you deploy, the live Ozo can still start jobs without asking you.
 2. **When the guide arrives:** follow it. It has 10 stages, each with a point where you can stop, and it starts with a backup. Never skip the backup: going back after this deploy means restoring it.
