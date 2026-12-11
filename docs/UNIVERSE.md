@@ -123,3 +123,48 @@ GPU use during capture was 1 to 2 percent (nvidia-smi). The triangle count is sl
 Screenshots: `universe-evidence\v2\` (before: `v2\before\`). The world-select key art is
 `art/universe/renders/key-art-world-select.webp`. `public/universe/*.glb` (5.9 MB) is committed; regenerate it with the
 commands in `docs/UNIVERSE-ASSETS.md` and copy the GLBs from `art/universe/export/`.
+
+## Review fixes (pass 3)
+
+**Provenance.** The graph carries `provenance`: `real` only when the services overview was read and says the host is not a
+simulation; `simulated`, `fixture`, or `unknown` (no overview to say). Anything other than `real` clamps every state to
+unverified at best, and the page says so. Activity from a simulation or fixture (running tasks, worker leases, reviews) is
+drawn as `demo` links, labelled "Demonstration", never counted as real links and never given a travelling bead. Character
+journeys on such hosts carry `demo: true` and a "Demonstration (not real work)" reason. A missing overview never promotes
+office activity to real; once the overview returns, the same data becomes real again (tested).
+
+**Link states.** Operational is solid green (a real source, working). Connected is solid blue (real, reachable, not shown
+working). Degraded is interrupted amber-red and its text says it is failing, never "ready". Unverified is dashed. Planned
+is faint dotted. Only operational, connected, task and handoff count as real links. Codex's state does not come from an online
+worker alone: only a channel recorded as ready makes it connected; a worker alone is unverified.
+
+**Authorisation.** `taskProjects` (task id to project reference) is added only on `GET /api/v1/office/state`, the operator
+route. The shared office snapshot, which the companion feed is built from, no longer carries it. The only two callers of the
+snapshot are that route and `/api/v1/office/companion`. Tested for: operator (yes), ordinary viewer, viewer-device token, a
+companion-style credential and no credentials (all 404), and the companion feed (no map). `MC_TABLET_VIEWERS` does not exist
+in this tree, so there is nothing to test for it; the tablet page is the operator's own session.
+
+**Project identity.** A task's project reference is matched by stable project id first, then by an exact name only when exactly
+one project has it. More than one match keeps the character at home with "Destination not verified". No normalised or fuzzy
+matching.
+
+**Render lifecycle.** `dispose()` sets a permanent flag; late model loads and wake-ups check it. A removed world frees its own
+geometry, materials and small textures; cached model templates and shared glow textures are freed once, at dispose. The page
+drops its camera, snapshot and stats hooks on unmount. A lost WebGL context switches to the simple map. Checked with a
+headless Edge script (repeated 3D and 2D switching, switching away mid-load, a sustained run); see TESTING.
+
+**Dependencies added with `three`** (all from `package-lock.json`): `three` and `@types/three` 0.187.0 (MIT), plus transitive
+`@dimforge/rapier3d-compat` 0.12.0 (Apache-2.0), `@tweenjs/tween.js` 23.1.3, `@types/stats.js`, `@types/webxr`, `fflate`,
+`meshoptimizer` (all MIT). The lock diff is saved with the review evidence.
+
+### Pass 3 measurements and lifecycle run (headless Edge, dev build, simulation host)
+
+At system zoom, 1440x900 and 1340x800: 111 to 112 draw calls, 24,948 triangles (the far worlds now use the LOD2 models), about
+28 fps, render CPU about 1.4 ms per frame, JS heap 53 to 75 MB. At 390x844: 112 calls, 24,948 triangles. The frame rates are
+headless and capped at 30; they are not a measure of a real desktop session. GPU use during capture was 1 to 4 percent.
+
+Lifecycle run (`ulife.mjs`, not part of the suite): 8 switches between 3D and the simple map, 6 page loads switched away while
+the models were still loading, then a 105 s sustained run with the 10 s polling on. WebGL geometries stayed at 106 and
+textures at 25 after every remount; JS heap rose and fell between about 49 and 110 MB (garbage collection) with no upward
+trend over the sustained run; there were no page errors. This does not cover a real context loss, which is handled by
+switching to the simple map but was not provoked here.

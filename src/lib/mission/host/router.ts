@@ -506,7 +506,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const session = userFromRequest(ctx, request);
       if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      return json(officeSnapshot(ctx));
+      // The task-to-project map is added here only: this route is the operator's. The shared snapshot (which the companion feed is built from) never carries it.
+      return json({ ...officeSnapshot(ctx), taskProjects: Object.fromEntries(ctx.agents.projectsOfOpenTasks()) });
     }
     if (path === "/api/v1/office/companion") {
       // A viewer device's only route: read-only. Only a viewer-device bearer credential is accepted here; a session
@@ -1146,8 +1147,6 @@ function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
     sys: ctx.sysStore.office(),
     // Counts for the tablet kiosk: numbers only.
     kiosk: kioskCounts(ctx.db, now),
-    // The project each unfinished task was given, by task id, for the Universe. Names only; the same record the companion's click panel reads.
-    taskProjects: Object.fromEntries(ctx.agents.projectsOfOpenTasks()),
   } as unknown as OfficeSnapshot & Record<string, unknown>;
 }
 

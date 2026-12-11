@@ -84,8 +84,8 @@ describe("scene graph: links", () => {
   it("draws every link dashed on a simulated host, since nothing is verified", () => {
     const g = buildUniverse(sampleFacts({ simulated: true }));
     assert.ok(g.edges.length > 0);
-    assert.ok(g.edges.every((e) => e.kind === "planned" || e.kind === "task" || e.kind === "handoff" || e.kind === "operational"));
-    assert.equal(g.edges.filter((e) => e.to === "agent:ozo" && e.kind === "operational").length, 0);
+    assert.ok(g.edges.every((e) => e.kind === "planned" || e.kind === "unverified" || e.kind === "degraded" || e.kind === "demo"));
+    assert.equal(g.edges.filter((e) => isSolidEdge(e.kind)).length, 0);
   });
   it("draws a task link only from a real running task, and a handoff only from a recorded review", () => {
     const g = buildUniverse(real());
@@ -295,4 +295,82 @@ it("dedupeSentences keeps each sentence once, in order, and keeps the array alig
   const { dedupeSentences } = await import("./text.ts");
   const out = dedupeSentences(["Working: reviewing the page. This host is a simulation.", "This host is a simulation. Nothing is connected.", undefined, "Nothing is connected."]);
   assert.deepEqual(out, ["Working: reviewing the page. This host is a simulation.", "Nothing is connected.", "", ""]);
+});
+
+describe("provenance and link states", () => {
+  const activityKinds = ["operational", "task", "handoff"] as const;
+  const activityEdges = (g: UniverseGraph) => g.edges.filter((e) => /^Running "|^Working: |^Review in progress|^Demonstration: /.test(e.label));
+  for (const [name, facts] of [["a busy simulation host", sampleFacts({ simulated: true })], ["busy fixtures", sampleFacts({ fixture: true })]] as const) {
+    it(`never counts ${name} as real links, and labels its travel as a demonstration`, () => {
+      const g = buildUniverse(facts);
+      const acts = activityEdges(g);
+      assert.ok(acts.length >= 3, "the activity is still drawn");
+      for (const e of acts) { assert.equal(e.kind, "demo", e.label); assert.equal(isSolidEdge(e.kind), false); assert.match(e.label, /^Demonstration: /); }
+      assert.equal(g.edges.some((e) => (activityKinds as readonly string[]).includes(e.kind) && /^Running|^Working|^Review/.test(e.label)), false);
+      for (const p of planTravel(g, facts).filter((x) => x.activity !== "decorative-idle")) { assert.equal(p.demo, true, p.character); assert.match(p.reason, /^Demonstration/, p.character); }
+    });
+  }
+  it("does not promote office activity to real when the overview could not be read", () => {
+    const facts = { ...sampleFacts({ simulated: false }), overview: null };
+    const g = buildUniverse(facts);
+    assert.equal(g.provenance, "unknown");
+    assert.equal(g.simulated, true);
+    for (const n of g.nodes) { assert.notEqual(n.source, "real", n.id); assert.ok(n.state !== "operational" && n.state !== "connected", `${n.id} ${n.state}`); }
+    assert.equal(g.edges.filter((e) => isSolidEdge(e.kind)).length, 0);
+    assert.equal(g.edges.some((e) => e.kind === "demo"), false, "no activity link is drawn without an overview");
+    for (const p of planTravel(g, facts)) assert.equal(p.destination === null || p.demo, true);
+  });
+  it("recovers to verified real once the overview is back", () => {
+    const g = buildUniverse(real());
+    assert.equal(g.provenance, "real");
+    assert.equal(g.simulated, false);
+    const kinds = new Set(g.edges.map((e) => e.kind));
+    for (const k of ["operational", "task", "handoff"] as const) assert.ok(kinds.has(k), k);
+    assert.equal(g.edges.some((e) => e.kind === "demo"), false);
+    assert.ok(planTravel(g, real()).every((p) => !p.demo));
+  });
+  it("draws each link the way its own state supports, and does not call a failing link ready", () => {
+    const g = buildUniverse(real());
+    for (const e of g.edges.filter((x) => x.to === "agent:ozo" && x.from !== "agent:sys")) {
+      const n = g.nodes.find((x) => x.id === e.from)!;
+      if (n.backing !== "record") assert.equal(e.kind, "planned", n.id);
+      else if (n.state === "degraded") { assert.equal(e.kind, "degraded", n.id); assert.doesNotMatch(e.label, /can hand it work|Reports to/); }
+      else if (n.state === "operational") assert.equal(e.kind, "operational", n.id);
+      else if (n.state === "connected") assert.equal(e.kind, "connected", n.id);
+      else if (n.state === "unverified") assert.equal(e.kind, "unverified", n.id);
+      else assert.equal(e.kind, "planned", n.id);
+    }
+    assert.ok(g.edges.some((e) => e.kind === "degraded"), "Gemini's blocked channel shows as an interrupted link or another node is degraded");
+  });
+  it("does not make Codex connected from an online worker alone", () => {
+    const facts = sampleFacts();
+    facts.office!.capabilities = facts.office!.capabilities.filter((c) => !/codex/i.test(c.channel));
+    facts.office!.tasks = facts.office!.tasks.filter((t) => !/codex/i.test(`${t.providerId} ${t.modelId}`));
+    const codex = buildUniverse(facts).nodes.find((n) => n.id === "moon:codex")!;
+    assert.equal(codex.state, "unverified");
+    assert.match(codex.stateReason, /no channel records it as ready/);
+  });
+});
+
+describe("project identity", () => {
+  const withProject = (projects: { id: string; name: string }[], key: string) => {
+    const facts = sampleFacts();
+    facts.projects = projects;
+    facts.office!.taskProjects = { "t-claude": key };
+    const g = buildUniverse(facts);
+    return { g, plan: planTravel(g, facts).find((p) => p.character === "claude")! };
+  };
+  it("matches by stable id first", () => {
+    const { plan } = withProject([{ id: "p9", name: "Same" }, { id: "p8", name: "Same" }], "p8");
+    assert.equal(plan.destination, "project:p8");
+  });
+  it("keeps the character at home when an exact name matches more than one project", () => {
+    const { plan } = withProject([{ id: "p9", name: "Same" }, { id: "p8", name: "Same" }], "Same");
+    assert.equal(plan.destination, null);
+    assert.match(plan.reason, /Destination not verified/);
+  });
+  it("does not fuzzy-match names that only look alike", () => {
+    const { plan } = withProject([{ id: "p9", name: "Tolra-site" }], "tolra site");
+    assert.equal(plan.destination?.startsWith("project:") ?? false, false);
+  });
 });

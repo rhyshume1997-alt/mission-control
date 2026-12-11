@@ -15,8 +15,27 @@ import type { Overview, ServiceEntry } from "../integrations/overview.ts";
 import { STATE_LABELS, type IntegrationState } from "../integrations/status.ts";
 
 export type NodeKind = "station" | "agent" | "moon" | "system" | "service" | "business" | "project";
-export type EdgeKind = "operational" | "task" | "handoff" | "planned";
-export const isSolidEdge = (k: EdgeKind) => k !== "planned";
+/**
+ * How a link is drawn and counted:
+ *  operational: solid green, a real record shows it working; connected: solid blue, configured and reachable but not shown
+ *  working; degraded: interrupted, a real record says it is failing; unverified: dashed, nothing confirms it; planned: faint
+ *  dotted, nothing backs it; task and handoff: real recorded work; demo: simulated or fixture activity, never a real link.
+ */
+export type EdgeKind = "operational" | "connected" | "degraded" | "unverified" | "planned" | "task" | "handoff" | "demo";
+/** Only a link a real record backs and that is not failing counts as a real link. */
+export const isSolidEdge = (k: EdgeKind) => k === "operational" || k === "connected" || k === "task" || k === "handoff";
+export type Provenance = "real" | "simulated" | "fixture" | "unknown";
+/** Matches a project reference from a task to a project world by stable id, then by exact name when that is unique. */
+export type ProjectRef = { id: string; name: string; node: string };
+export function resolveProject(projects: readonly ProjectRef[], key: string | undefined): { node: string } | { ambiguous: true } | null {
+  if (!key) return null;
+  const byId = projects.filter((p) => p.id === key);
+  if (byId.length === 1) return { node: byId[0]!.node };
+  if (byId.length > 1) return { ambiguous: true };
+  const byName = projects.filter((p) => p.name === key);
+  if (byName.length === 1) return { node: byName[0]!.node };
+  return byName.length > 1 ? { ambiguous: true } : null;
+}
 
 export type DetailList = { title: string; items: { text: string; tone?: IntegrationState | "note" }[]; empty?: string };
 export type UniverseNode = {
@@ -31,7 +50,7 @@ export type UniverseNode = {
   stateReason: string;
   /** "record": the host has a record of it. "planned": nothing in the host backs it. */
   backing: "record" | "planned";
-  source: "real" | "simulated" | "fixture" | "none";
+  source: Provenance | "none";
   character: CharacterId | null;
   /** Small counters shown on the world. */
   badge: { running: number; waiting: number; approvals: number } | null;
@@ -49,7 +68,11 @@ export type UniverseEdge = { id: string; from: string; to: string; kind: EdgeKin
 export type UniverseGraph = {
   at: number;
   fixture: boolean;
+  /** True whenever the host is not positively known to be real: a simulation, a fixture, or no overview to say. */
   simulated: boolean;
+  provenance: Provenance;
+  /** Every project a task can point at, by stable id and exact name. */
+  projects: ProjectRef[];
   nodes: UniverseNode[];
   edges: UniverseEdge[];
   statuses: CharacterStatus[];
@@ -112,7 +135,9 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   const operator = f.viewer.role === "operator";
   const o = f.overview;
   const office = f.office;
-  const simulated = f.fixture || (o?.simulated ?? false);
+  // Unknown provenance is never promoted: with no overview to say the host is real, nothing is verified.
+  const provenance: Provenance = f.fixture ? "fixture" : !o ? "unknown" : o.simulated ? "simulated" : "real";
+  const simulated = provenance !== "real";
   const notices: string[] = [];
   if (!operator) notices.push("Only the operator sees services, agents, projects and business worlds. Sign in as the operator to see more.");
   if (operator && !o) notices.push("The services overview could not be read, so machines and services are drawn as planned.");
@@ -165,7 +190,7 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
     if (id !== "ozo" && id !== "sys") lists.push({ title: "Ways it can work", items: [...new Set(caps.map((c) => c.channel))].map((c) => ({ text: c })), empty: "No ready channel is recorded." });
     const n = node({
       id: `agent:${id}`, label: AGENT_LABEL[id], kind: station ? "station" : "agent", style: id, character: id,
-      state: derived.state, stateReason: derived.reason, source: f.fixture ? "fixture" : simulated ? "simulated" : "real",
+      state: derived.state, stateReason: derived.reason, source: provenance,
       badge: status ? { running: status.counts.running, waiting: status.counts.waiting, approvals: approvals.length } : null,
       summary: status ? `${status.presence.replaceAll("_", " ")}. ${status.reason}` : derived.reason,
       rows: status ? [{ label: "Availability", value: status.presence.replaceAll("_", " ") }, { label: "Running", value: String(status.counts.running) }, { label: "Waiting", value: String(status.counts.waiting) }, { label: "Queued", value: String(status.counts.queued) }] : [],
@@ -182,13 +207,16 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   const codexChannels = snapshot ? snapshot.capabilities.filter((c) => c.vendor === "chatgpt" && /codex/i.test(c.channel)) : [];
   const codexWorkers = snapshot ? snapshot.workers.filter((w) => w.executors.some((e) => /codex/i.test(e.id))) : [];
   if (operator && (codexTasks.length || codexChannels.length || codexWorkers.length)) {
-    const ready = codexChannels.some((c) => c.status === "ready" || c.status === "demonstrated");
+    const ready = codexChannels.some((c) => c.status === "ready");
+    const demonstrated = codexChannels.some((c) => c.status === "demonstrated");
     const blocked = codexChannels.find((c) => c.status === "blocked");
     const runningNow = codexTasks.filter((t) => t.state === "running").length;
-    const state: IntegrationState = blocked && !ready ? "degraded" : ready || codexWorkers.some((w) => w.online) ? (simulated ? "unverified" : runningNow ? "operational" : "connected") : "not_configured";
+    // An online worker alone never makes it connected: only a channel recorded as ready does.
+    const workerOnly = !ready && codexWorkers.some((w) => w.online);
+    const state: IntegrationState = blocked && !ready ? "degraded" : ready ? (simulated ? "unverified" : runningNow ? "operational" : "connected") : workerOnly || demonstrated ? "unverified" : "not_configured";
     node({
-      id: "moon:codex", label: "Codex", kind: "moon", style: "codex", parent: "agent:chatgpt", state, source: f.fixture ? "fixture" : simulated ? "simulated" : "real",
-      stateReason: blocked && !ready ? blocked.detail.join(" ") || "Blocked." : ready ? "A channel for it is recorded as ready." : "Nothing records it as ready.",
+      id: "moon:codex", label: "Codex", kind: "moon", style: "codex", parent: "agent:chatgpt", state, source: provenance,
+      stateReason: blocked && !ready ? blocked.detail.join(" ") || "Blocked." : ready ? "A channel for it is recorded as ready." : workerOnly ? "A worker that lists it is online, but no channel records it as ready, so it is not verified." : demonstrated ? "Only a demonstration channel records it." : "Nothing records it as ready.",
       summary: "ChatGPT's engineering moon: the Codex coding agent, kept apart from chat.", badge: { running: runningNow, waiting: 0, approvals: 0 },
       rows: [{ label: "Running", value: String(runningNow) }, { label: "Workers with it", value: String(codexWorkers.length) }],
       lists: [{ title: "Tasks", items: codexTasks.slice(0, 8).map((t) => ({ text: `${t.title} (${t.state.replaceAll("_", " ")})` })), empty: "No Codex tasks recorded." }],
@@ -267,10 +295,10 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   if (operator && f.businesses) {
     for (const b of f.businesses.slice(0, 12)) {
       const n = node({
-        id: `business:${b.id}`, label: b.name, kind: "business", style: "business", state: "not_configured", source: f.fixture ? "fixture" : simulated ? "simulated" : "real",
+        id: `business:${b.id}`, label: b.name, kind: "business", style: "business", state: "not_configured", source: provenance,
         stateReason: "A business workspace has no health of its own; its integrations are listed on the Integrations page.",
         summary: `${plural(b.integrations, "integration")} in this workspace. Business data stays in its workspace and is not shown here.`,
-        rows: [{ label: "Integrations", value: String(b.integrations) }], links: [{ label: "Open Businesses", to: "/businesses" }], aliases: ["business", "workspace"], projectKeys: [norm(b.id), norm(b.name)],
+        rows: [{ label: "Integrations", value: String(b.integrations) }], links: [{ label: "Open Businesses", to: "/businesses" }], aliases: ["business", "workspace"], projectKeys: [b.id, b.name],
       });
       businessNodes.push(n);
     }
@@ -284,18 +312,18 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   }
 
   // ---- Projects (the owner's workspace projects) ----
-  const projectNodeFor = new Map<string, string>();
-  const regProject = (n: UniverseNode, keys: string[]) => keys.forEach((k) => projectNodeFor.set(norm(k), n.id));
-  for (const b of businessNodes) regProject(b, b.projectKeys);
+  // Tasks point at projects by stable id first, then by exact name when exactly one project has it. Nothing is fuzzy-matched.
+  const projectIndex: ProjectRef[] = businessNodes.map((b) => ({ id: b.projectKeys[0]!, name: b.projectKeys[1]!, node: b.id }));
   if (operator && f.projects) {
-    const separate = f.projects.filter((p) => !businessNodes.some((b) => b.projectKeys.includes(norm(p.name)) || b.projectKeys.includes(norm(p.id))));
+    const absorbing = (p: { id: string; name: string }) => businessNodes.find((x) => x.projectKeys[0] === p.id || x.projectKeys[1] === p.name);
+    const separate = f.projects.filter((p) => !absorbing(p));
     for (const p of f.projects) {
-      const b = businessNodes.find((x) => x.projectKeys.includes(norm(p.name)) || x.projectKeys.includes(norm(p.id)));
-      if (b) { b.lists.length || b.lists.push({ title: "Projects", items: [] }); b.lists[0]!.items.push({ text: p.name }); regProject(b, [p.id, p.name]); }
+      const b = absorbing(p);
+      if (b) { b.lists.length || b.lists.push({ title: "Projects", items: [] }); b.lists[0]!.items.push({ text: p.name }); projectIndex.push({ id: p.id, name: p.name, node: b.id }); }
     }
     for (const p of separate.slice(0, MAX_PROJECTS)) {
-      const n = node({ id: `project:${p.id}`, label: p.name, kind: "project", style: "project", state: "not_configured", source: f.fixture ? "fixture" : simulated ? "simulated" : "real", stateReason: "A project has no health state; it is a place work happens.", summary: "A workspace project.", links: [{ label: "Open Projects", to: "/projects" }], projectKeys: [norm(p.id), norm(p.name)], aliases: ["project"] });
-      regProject(n, [p.id, p.name]);
+      const n = node({ id: `project:${p.id}`, label: p.name, kind: "project", style: "project", state: "not_configured", source: provenance, stateReason: "A project has no health state; it is a place work happens.", summary: "A workspace project.", links: [{ label: "Open Projects", to: "/projects" }], projectKeys: [p.id, p.name], aliases: ["project"] });
+      projectIndex.push({ id: p.id, name: p.name, node: n.id });
     }
     if (separate.length > MAX_PROJECTS) {
       node({ id: "project:more", label: `+${separate.length - MAX_PROJECTS} more projects`, kind: "project", style: "project", summary: "Not all projects are drawn.", stateReason: "Open Projects for the full list.", lists: [{ title: "Not drawn", items: separate.slice(MAX_PROJECTS).map((p) => ({ text: p.name })) }], links: [{ label: "Open Projects", to: "/projects" }] });
@@ -305,8 +333,8 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   if (snapshot) {
     for (const [taskId, key] of Object.entries(office?.taskProjects ?? {})) {
       const t = snapshot.tasks.find((x) => x.id === taskId);
-      const nid = projectNodeFor.get(norm(key));
-      const n = nid ? nodes.find((x) => x.id === nid) : undefined;
+      const hit = resolveProject(projectIndex, key);
+      const n = hit && "node" in hit ? nodes.find((x) => x.id === hit.node) : undefined;
       if (t && n) {
         let list = n.lists.find((l) => l.title === "Open work");
         if (!list) { list = { title: "Open work", items: [] }; n.lists.push(list); }
@@ -325,43 +353,65 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   }
 
   // ---- Edges ----
-  const real = (n: UniverseNode | undefined) => !!n && n.backing === "record" && n.source === "real" && (n.state === "connected" || n.state === "operational" || n.state === "degraded");
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  /** The link a node's own state supports. Only a real source can be operational or connected; a failure stays a failure. */
+  const linkKind = (n: UniverseNode | undefined): EdgeKind => {
+    if (!n || n.backing !== "record") return "planned";
+    if (n.state === "degraded") return "degraded";
+    if (n.state === "operational" || n.state === "connected") return n.source === "real" ? n.state : "unverified";
+    return n.state === "unverified" ? "unverified" : "planned";
+  };
+  const wording = (kind: EdgeKind, working: string, planned: string): string => {
+    if (kind === "operational") return working;
+    if (kind === "connected") return "Connected; not shown working";
+    if (kind === "degraded") return "Interrupted: it is failing or unreachable";
+    if (kind === "unverified") return "Not verified: nothing confirms this link";
+    return planned;
+  };
   for (const n of nodes) {
     if (n.parent || n.id === "agent:ozo") continue;
     if (n.kind === "project" || n.kind === "business") continue;
     if (n.id === "agent:sys") continue;
-    const link = n.kind === "agent"
-      ? { ok: real(n), operational: "Ozo can hand it work", planned: "Planned or conceptual: no verified channel yet" }
-      : { ok: real(n), operational: "Reports to Mission Control", planned: n.backing === "planned" ? "Planned: not set up" : "Planned: not yet verified" };
-    edge(n.id, "agent:ozo", link.ok ? "operational" : "planned", link.ok ? link.operational : link.planned, n.stateReason || n.summary);
+    const kind = linkKind(n);
+    const text = n.kind === "agent"
+      ? wording(kind, "Ozo can hand it work", "Planned or conceptual: no verified channel yet")
+      : wording(kind, "Reports to Mission Control", n.backing === "planned" ? "Planned: not set up" : "Planned: not yet verified");
+    edge(n.id, "agent:ozo", kind, text, n.stateReason || n.summary);
   }
   const sysStatus = statusOf("sys");
-  const sysConnected = !!sysStatus && sysStatus.presence !== "not_connected" && !simulated;
-  if (byId.has("system:security")) edge("agent:sys", "system:security", sysConnected ? "operational" : "planned", sysConnected ? "Sys reads this monitoring" : "Planned: Sys has no verified source", sysStatus?.reason ?? "No office state.");
-  edge("agent:sys", "agent:ozo", sysConnected ? "operational" : "planned", sysConnected ? "Sys reports to Ozo" : "Planned: Sys has no verified source", sysStatus?.reason ?? "No office state.");
+  const sysKind = linkKind(byId.get("agent:sys"));
+  if (byId.has("system:security")) edge("agent:sys", "system:security", sysKind, wording(sysKind, "Sys reads this monitoring", "Planned: Sys has no verified source"), sysStatus?.reason ?? "No office state.");
+  edge("agent:sys", "agent:ozo", sysKind, wording(sysKind, "Sys reports to Ozo", "Planned: Sys has no verified source"), sysStatus?.reason ?? "No office state.");
   const energy = byId.get("system:energy"), home = byId.get("system:smart-home");
-  if (energy && home) edge(energy.id, home.id, real(energy) && real(home) ? "operational" : "planned", real(energy) && real(home) ? "Readings come from Home Assistant" : "Planned: readings would come from Home Assistant", "Energy readings are read from named Home Assistant entities.");
+  if (energy && home) {
+    const a = linkKind(energy), b = linkKind(home);
+    const order: EdgeKind[] = ["degraded", "planned", "unverified", "connected", "operational"];
+    const kind = order[Math.min(order.indexOf(a), order.indexOf(b))]!;
+    edge(energy.id, home.id, kind, wording(kind, "Readings come from Home Assistant", "Planned: readings would come from Home Assistant"), "Energy readings are read from named Home Assistant entities.");
+  }
   if (snapshot && o) {
+    // Activity is real only on a real host. On a simulation or fixture it is drawn as a demonstration and never counted as a link.
+    const real = provenance === "real";
+    const note = real ? "" : " (Simulated or fixture activity, not a real record.)";
+    const named = (s: string) => (real ? s : `Demonstration: ${s}`);
     for (const t of snapshot.tasks.filter((x) => x.state === "running")) {
       const who = routeCharacter(t);
       if (!who) continue;
       for (const w of o.workerActivity.workers) {
         if (!w.leases.some((l) => l.taskId === t.id)) continue;
         const target = nodeOfService.get(`worker:${w.id}`);
-        if (target) edge(byId.get(target)?.parent ?? target, `agent:${who}`, "operational", `Running "${t.title}"`, `A worker lease on task ${t.id}.`);
+        if (target) edge(byId.get(target)?.parent ?? target, `agent:${who}`, real ? "operational" : "demo", named(`Running "${t.title}"`), `A worker lease on task ${t.id}.${note}`);
       }
-      const key = office?.taskProjects?.[t.id];
-      const pn = key ? projectNodeFor.get(norm(key)) : undefined;
-      if (pn) edge(`agent:${who}`, pn, "task", `Working: ${t.title}`, `Running task ${t.id}.`);
+      const hit = resolveProject(projectIndex, office?.taskProjects?.[t.id]);
+      if (hit && "node" in hit) edge(`agent:${who}`, hit.node, real ? "task" : "demo", named(`Working: ${t.title}`), `Running task ${t.id}.${note}`);
     }
     for (const r of snapshot.reviews.filter((x) => x.state === "in_progress" && x.reviewerRoute)) {
       const a = routeOf(r.authorRoute.providerId, r.authorRoute.modelId), b = routeOf(r.reviewerRoute!.providerId, r.reviewerRoute!.modelId);
-      if (a && b && a !== b) edge(`agent:${a}`, `agent:${b}`, "handoff", "Review in progress", `Recorded review ${r.id}, revision ${r.revisions}.`);
+      if (a && b && a !== b) edge(`agent:${a}`, `agent:${b}`, real ? "handoff" : "demo", named("Review in progress"), `Recorded review ${r.id}, revision ${r.revisions}.${note}`);
     }
   }
 
-  return { at: f.now, fixture: f.fixture, simulated, nodes, edges, statuses, notices };
+  return { at: f.now, fixture: f.fixture, simulated, provenance, projects: projectIndex, nodes, edges, statuses, notices };
 
   function routeOf(providerId: string, modelId: string): CharacterId | null {
     const probe = { id: "", agentId: "", title: "", kind: "", state: "", providerId, modelId, createdAt: 0, startedAt: null, finishedAt: null } as OfficeTask;
