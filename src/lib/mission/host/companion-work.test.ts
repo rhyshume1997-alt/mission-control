@@ -985,7 +985,7 @@ it("a web suggestion never replaces a device's waiting next step, and ordinary w
   } finally { r.close(); }
 });
 
-it("the shared next-step approval, on the web and by typed yes, checks the device's credential, the tool and the running limit before it claims the step", async () => {
+it("the shared next-step approval on the web checks (a typed yes approves nothing) the device's credential, the tool and the running limit before it claims the step", async () => {
   const r = rig(allCleared, [], true);
   try {
     const project = r.ws.store.saveProject("u1", { name: "Site", instructions: "Keep to British English." });
@@ -1000,8 +1000,9 @@ it("the shared next-step approval, on the web and by typed yes, checks the devic
     const refusedWeb = await web(r, "hop-approve", { hopId: hop.id, digest: hop.digest });
     assert.equal(refusedWeb.status, 409);
     assert.match(((await refusedWeb.json()) as any).message, /already has work running/);
+    // Behaviour change (security hotfix): a typed yes never approves, so it never reaches the credential or running-limit checks.
     const refusedYes = await web(r, "hop-yes", { chatId, text: "yes", proposalId: hop.id, digest: hop.digest });
-    assert.equal(refusedYes.status, 409);
+    assert.equal(((await refusedYes.json()) as any).approved, false);
     assert.equal((r.db.prepare("select state from ws_hops where id = ?").get(hop.id) as { state: string }).state, "proposed", "the step was not claimed");
     assert.equal(r.state.delegated.length, delegated, "nothing started");
     // Once the other work has ended, the web approval goes through and is the device's.

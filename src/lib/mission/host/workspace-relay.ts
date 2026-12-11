@@ -266,16 +266,13 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     },
     approve: approveHop,
     /**
-     * A plain "yes" typed in reply to a proposal. It counts only for the latest waiting proposal, and only if the owner
-     * was looking at that proposal (its id and digest are sent with the yes). Otherwise it is ignored and nothing starts.
+     * A plain "yes" typed in reply to a proposal. It no longer approves anything: approval is the Approve button on the card
+     * and nothing else (hotfix: a typed word used to start the work). Nothing is created or started here.
      */
-    yes(user: SessionUser, chatId: string, input: { text: string; proposalId: string; digest: string }): { approved: boolean; reason: string | null; execution: ExecutionRow | null } {
+    yes(user: SessionUser, _chatId: string, input: { text: string; proposalId: string; digest: string }): { approved: boolean; reason: string | null; execution: ExecutionRow | null } {
       guard(user);
       if (!isPlainYes(input.text)) throw new ExecutionRefused("That is not a plain yes, so nothing was approved.");
-      const latest = pendingHop(user.id, chatId);
-      if (!latest) return { approved: false, reason: "Nothing is waiting for your yes.", execution: null };
-      if (latest.id !== input.proposalId || latest.digest !== input.digest) return { approved: false, reason: "The proposal changed since you saw it, so your yes was not used. Read the new one and approve it.", execution: null };
-      return { approved: true, reason: null, execution: approveHop(user, latest.id, latest.digest) };
+      return { approved: false, reason: "A typed yes does not approve work. Read the proposal and tap Approve on it.", execution: null };
     },
   };
 

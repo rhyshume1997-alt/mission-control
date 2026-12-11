@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ async function setup(opts: { develop?: boolean; render?: { seen: string | null }
   const render = opts.render ?? { seen: null };
   const host = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-ozo-creative-test-pw", previewSession: false, sessionMs: 30 * 24 * 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }], execDevelop: opts.develop !== false,
+    now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }], execDevelop: opts.develop !== false,
     creativeProjects: ["RDH Coaching"], creativeRenderBusy: () => render.seen, ozoHeavyApp: () => opts.heavy?.app ?? null,
   }, opts.provider ? { provider: opts.provider } : {});
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>

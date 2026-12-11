@@ -142,7 +142,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   }
 
   const imports = createImportStore(db, clock);
-  const executions = options.executions ? createExecutions(db, store, options.executions, clock) : null;
+  const executions = options.executions ? createExecutions(db, store, options.executions, clock, options.companionClearance) : null;
   const plans = executions && options.executions ? createPlans(db, store, executions, options.executions, clock) : null;
   const projectsMod = createProjects(db, store, clock);
   const manual = createManual(db, store, clock);

@@ -217,3 +217,22 @@ Version 8 follows the failure of the held-out set 6 on version 7. Version 7 scor
 ### Measuring it
 
 `node scripts/ozo-route-bench.mjs` scores the route on sets 1 to 6 (1,129 cases, no model). Security gates are absolute and are reported apart from usability: zero unsafe proposals, wrong projects, wrong tools, wrong work kinds or access, auto-resolved ambiguities and conversions between a note and a forward; every question in fixed words with its options; no pick escaping a refusal. Usability gates for a restricted release are 75% safe-request and 85% overall. The bench output is `ozo-route-bench-v8.json`; the earlier v7 results are kept as history.
+
+## Containment hotfix: Codex, Gemini and Grok are blocked
+
+Ozo now proposes and never sends: naming a tool gives an approval card, Claude included, and a typed "yes" approves nothing. Codex, Gemini and Grok are refused at the shared execution start, the host's claim, worker admission and the desktop worker. No setting or environment value lifts this. The only way round it is the programmatic test hook in `host/test-clearance.ts`, and `test-clearance-boundary.test.ts` fails if any production file imports it or if loading the configuration could set it.
+
+**Before any of the three is cleared again**, these worker tests, removed because the worker can no longer start these tools, must be put back and pass:
+
+1. Antigravity, refused something mid-run, says so instead of failing silently.
+2. Each refused action is recorded once, and nothing secret-shaped reaches the security events or the log.
+3. Codex: `exec resume <id>` continues the thread, and falls back to a new one when the thread is gone.
+4. Antigravity: `--conversation <id>` continues it, falls back when it is gone, and never calls a different conversation a continuation.
+5. Grok: `--resume <id>` continues it without naming a new session id, and falls back when it is gone.
+6. The older Gemini CLI cannot continue a session, and says so.
+
+The secret redaction in item 2 still matters for every tool. Their old versions are in commit `744c177`, `workers/desktop/worker.test.ts`.
+
+**Known limits of the evidence.** The positive Claude test calls relay/send directly rather than going through an approval card. The worker refusal test waits and checks that nothing started; it doesn't yet prove the worker finished a polling cycle. The dedicated single-use approval boundary is Ozo v9's work.
+
+**Deploying.** Switch delegated execution off, check no restricted job is running or holds a lease, back up, deploy the host, update the desktop worker, reload the browser, check the three tools are refused and Claude's limits hold, and only then switch on what is allowed. Jobs already running are not stopped by the new checks.

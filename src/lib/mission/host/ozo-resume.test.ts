@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ async function setup(limit: number, caps: string[] = ["start_check", "resume_ses
   const clock = { t: T0 };
   const host = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-ozo-resume-test-pw", previewSession: false, sessionMs: 30 * 24 * 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
+    now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
   });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
@@ -55,7 +56,7 @@ async function setup(limit: number, caps: string[] = ["start_check", "resume_ses
   const second = (execRepos = [{ id: "exec-test", project: "exec-test" }]) => {
     const other = createMissionHost({
       dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-ozo-resume-test-pw", previewSession: false, sessionMs: 30 * 24 * 3_600_000,
-      now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos,
+      now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos,
     });
     others.push(other);
     return { host: other, call: (path: string, method = "GET", body?: object) => other.handle(new Request("http://localhost/api/v1/" + path, { method, headers: { "x-mc-request": "1", cookie, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined })) };
