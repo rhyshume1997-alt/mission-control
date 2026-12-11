@@ -38,17 +38,17 @@ export function collectorFacts(db: DatabaseSync): CollectorFacts[] {
 /** The owner's thresholds file, re-read only when it changes. A missing file is normal; a bad one is reported, never fatal. */
 export function createThresholdReader(dataDir: string) {
   const file = join(dataDir, THRESHOLD_FILE);
-  let cached: { mtimeMs: number; config: ThresholdConfig; problems: string[] } | null = null;
+  let cached: { mtimeMs: number; size: number; config: ThresholdConfig; problems: string[] } | null = null;
   return (): { config: ThresholdConfig; problems: string[] } => {
     try {
       const st = statSync(file);
       if (st.size > MAX_THRESHOLD_BYTES) return { ...parseThresholds(null), problems: ["The thresholds file is too large and was ignored."] };
-      if (cached && cached.mtimeMs === st.mtimeMs) return cached;
+      if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
       let raw: unknown = null;
       let problems: string[] = [];
       try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { problems = ["The thresholds file is not valid JSON and was ignored."]; }
       const parsed = parseThresholds(raw);
-      cached = { mtimeMs: st.mtimeMs, config: parsed.config, problems: [...problems, ...parsed.errors] };
+      cached = { mtimeMs: st.mtimeMs, size: st.size, config: parsed.config, problems: [...problems, ...parsed.errors] };
       return cached;
     } catch {
       return { ...parseThresholds(null), problems: [] };
