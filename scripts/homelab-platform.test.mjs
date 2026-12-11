@@ -439,7 +439,18 @@ test("restic scripts: pinned image, read-only source mounts, password by file, a
   }
   assert.doesNotMatch(b, /ALLOW_RUNNING/);
   assert.match(b, /users=\$\(docker ps -q [^\n]*\) \|\| die/);
-  assert.match(r, /RESTORE-INCOMPLETE-DO-NOT-USE/);
+  assert.match(r, /rg_new_volume/); assert.match(r, /rg_complete/); assert.doesNotMatch(r, /RESTORE-INCOMPLETE-DO-NOT-USE/);
+});
+
+test("every installer refuses a volume left by a restore that is not complete", () => {
+  for (const f of ["adguard", "jellyfin", "n8n", "uptime-kuma"]) {
+    const t = readFileSync(join(repo, `deploy/homelab/${f}/install.sh`), "utf8");
+    assert.match(t, /restore-guard\.sh/, `${f} sources the guard`);
+    assert.match(t, /rg_usable "\$volume" \|\| fail/, `${f} checks its volume`);
+  }
+  const lib = readFileSync(join(repo, "deploy/homelab/lib/homelab-lib.sh"), "utf8");
+  assert.match(lib, /rg_usable "\$v" \|\| fail/, "the shared installer (searxng, stirling-pdf, umami) checks every compose volume");
+  assert.match(lib, /config --format json/);
 });
 
 // ---------- personal cloud: one instance word derives secrets, port, project, network and storage together ----------
@@ -447,24 +458,43 @@ test("personal-cloud.sh: a business instance never falls back to the personal se
   const pc = join(repo, "deploy/homelab/personal-cloud.sh");
   const dir = mkdtempSync(join(tmpdir(), "pc-"));
   const log = join(dir, "calls.log").replaceAll("\\", "/");
-  writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\necho "docker $*" >> "${log}"\nenv | grep '^HOMELAB_' | sort >> "${log}"\nexit 0\n`);
-  chmodSync(join(dir, "docker"), 0o755);
+  // The stand-in docker answers from environment variables: PS_PROJECT (what the project's own containers publish), PS_ALL, NETS ("id|name|project|subnet" lines), NET_FAIL, PS_FAIL.
+  writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash
+echo "docker $*" >> "${log}"
+env | grep '^HOMELAB_' | sort >> "${log}"
+case "$*" in
+  "ps --filter label=com.docker.compose.project="*) [ "$PS_FAIL" = 1 ] && exit 1; printf '%s' "$PS_PROJECT";;
+  "ps --format"*) [ "$PS_FAIL" = 1 ] && exit 1; printf '%s' "$PS_ALL";;
+  "network ls -q") [ "$NET_FAIL" = ls ] && exit 1; printf '%s' "$NETS" | cut -d'|' -f1;;
+  "network inspect"*) [ "$NET_FAIL" = inspect ] && exit 1; id="\${@: -1}"; printf '%s\\n' "$NETS" | grep "^$id|" | cut -d'|' -f2-4 | tr '|' '|';;
+esac
+exit 0
+`);
+  writeFileSync(join(dir, "ss"), `#!/usr/bin/env bash\nprintf '%s' "$SS_OUT"\n[ "$SS_FAIL" != 1 ]\n`);
+  chmodSync(join(dir, "docker"), 0o755); chmodSync(join(dir, "ss"), 0o755);
   const etc = join(dir, "etc"); mkdirSync(join(etc, "homelab-nextcloud-personal"), { recursive: true }); mkdirSync(join(etc, "homelab-nextcloud-business"), { recursive: true });
   const personal = join(etc, "homelab-nextcloud-personal/env"), business = join(etc, "homelab-nextcloud-business/env");
-  writeFileSync(personal, "POSTGRES_PASSWORD=aaaa\n", { mode: 0o600 });
+  const pw = (tag) => `${tag}-${"x".repeat(8)}-${process.pid}-secretvalue`;
+  writeFileSync(personal, `POSTGRES_PASSWORD=${pw("p1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("p2")}\nNEXTCLOUD_ADMIN_USER=admin\n`, { mode: 0o600 });
   const base = { ...process.env, PATH: `${dir.replaceAll("\\", "/")}:${process.env.PATH}`, HOMELAB_PERSONAL_CLOUD_ETC: etc.replaceAll("\\", "/") };
   for (const k of Object.keys(base)) if (k.startsWith("HOMELAB_") && k !== "HOMELAB_PERSONAL_CLOUD_ETC") delete base[k];
   const run = (args, env = {}) => { try { writeFileSync(log, ""); } catch { /* fresh */ } return spawnSync("bash", [pc, ...args], { encoding: "utf8", env: { ...base, ...env } }); };
   const calls = () => readFileSync(log, "utf8");
+  const goodBusiness = () => writeFileSync(business, `POSTGRES_PASSWORD=${pw("b1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("b2")}\nNEXTCLOUD_ADMIN_USER=admin\n`, { mode: 0o600 });
   // 1. business secrets missing: refused, even though the personal file exists; compose is never called
   let r = run(["nextcloud", "business", "up"]);
-  assert.notEqual(r.status, 0); assert.match(r.stderr, /never falls back to the 'personal' secrets/); assert.doesNotMatch(calls(), /compose/);
-  // 2. identical content to the other instance's file: refused
-  writeFileSync(business, "POSTGRES_PASSWORD=aaaa\n", { mode: 0o600 });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /never falls back to the 'personal' secrets/); assert.doesNotMatch(calls(), /docker compose /);
+  // 2. credentials copied from the other instance: refused whether the whole file or just one password is shared; short ones too
+  writeFileSync(business, readFileSync(personal));
   r = run(["nextcloud", "business", "up"]);
-  assert.notEqual(r.status, 0); assert.match(r.stderr, /identical|same file/); assert.doesNotMatch(calls(), /compose/);
-  // 3. its own secrets: everything is derived together
-  writeFileSync(business, "POSTGRES_PASSWORD=bbbb\n", { mode: 0o600 });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /same value as/); assert.doesNotMatch(calls(), /docker compose /);
+  writeFileSync(business, `POSTGRES_PASSWORD=${pw("b1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("p2")}\n`, { mode: 0o600 });
+  r = run(["nextcloud", "business", "up"]);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /NEXTCLOUD_ADMIN_PASSWORD here has the same value as NEXTCLOUD_ADMIN_PASSWORD in /); assert.ok(!r.stderr.includes(pw("p2")), "the value is never printed");
+  writeFileSync(business, "POSTGRES_PASSWORD=short\n", { mode: 0o600 });
+  assert.match(run(["nextcloud", "business", "up"]).stderr, /shorter than 12 characters/);
+  // 3. its own, independent secrets: everything is derived together
+  goodBusiness();
   r = run(["nextcloud", "business", "up"]);
   assert.equal(r.status, 0, r.stderr);
   const c = calls();
@@ -475,15 +505,29 @@ test("personal-cloud.sh: a business instance never falls back to the personal se
   // 4. a variable that disagrees with the instance is refused, not overridden
   for (const env of [{ HOMELAB_NEXTCLOUD_PORT: "8180" }, { HOMELAB_NEXTCLOUD_ENV_FILE: personal.replaceAll("\\", "/") }, { HOMELAB_INSTANCE: "personal" }]) {
     r = run(["nextcloud", "business", "up"], env);
-    assert.notEqual(r.status, 0, JSON.stringify(env)); assert.match(r.stderr, /unset it/); assert.doesNotMatch(calls(), /compose/);
+    assert.notEqual(r.status, 0, JSON.stringify(env)); assert.match(r.stderr, /unset it/); assert.doesNotMatch(calls(), /docker compose /);
   }
   // 5. unknown instance or service, and a secrets file that names another instance
   assert.match(run(["nextcloud", "prod", "up"]).stderr, /'personal' or 'business'/);
   assert.match(run(["nextcloudd", "personal", "up"]).stderr, /unknown service/);
-  writeFileSync(business, "HOMELAB_INSTANCE=personal\nPOSTGRES_PASSWORD=bbbb\n", { mode: 0o600 });
+  writeFileSync(business, `HOMELAB_INSTANCE=personal\nPOSTGRES_PASSWORD=${pw("b1")}\n`, { mode: 0o600 });
   assert.match(run(["nextcloud", "business", "up"]).stderr, /names a different instance/);
-  // 6. down never removes volumes; paperless and immich get their own ports
-  writeFileSync(business, "POSTGRES_PASSWORD=bbbb\n", { mode: 0o600 });
+  goodBusiness();
+  // 6. the port: held by something else, or not visibly ours, is refused; our own container publishing it (a re-run) is fine; a failed query refuses
+  r = run(["nextcloud", "business", "up"], { SS_OUT: "LISTEN 0 4096 127.0.0.1:8181 0.0.0.0:*" });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /port 8181 is in use and it is not by the 'nextcloud-business' containers/); assert.doesNotMatch(calls(), /docker compose /);
+  r = run(["nextcloud", "business", "up"], { SS_OUT: "LISTEN 0 4096 127.0.0.1:8181 0.0.0.0:*", PS_PROJECT: "127.0.0.1:8181->80/tcp" });
+  assert.equal(r.status, 0, r.stderr);
+  r = run(["nextcloud", "business", "up"], { PS_ALL: "0.0.0.0:8181->80/tcp" });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /a container publishes port 8181 even though nothing is listening/);
+  for (const env of [{ SS_FAIL: "1" }, { PS_FAIL: "1" }]) { r = run(["nextcloud", "business", "up"], env); assert.notEqual(r.status, 0, JSON.stringify(env)); assert.doesNotMatch(calls(), /docker compose /); }
+  // 7. the subnet: a foreign network that overlaps it is refused (even a wider one), a failed network query refuses, and our own network is fine
+  r = run(["nextcloud", "business", "up"], { NETS: "n1|othernet|other|10.231.0.0/16" });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /overlaps 10\.231\.0\.0\/16, which belongs to Docker network 'othernet'/); assert.doesNotMatch(calls(), /docker compose /);
+  for (const NET_FAIL of ["ls", "inspect"]) { r = run(["nextcloud", "business", "up"], { NETS: "n1|othernet|other|192.168.5.0/24", NET_FAIL }); assert.notEqual(r.status, 0, NET_FAIL); assert.match(r.stderr, /docker network (ls|inspect)/); }
+  r = run(["nextcloud", "business", "up"], { NETS: "n1|nextcloud_business|nextcloud-business|10.231.81.0/24\nn2|bridge||172.17.0.0/16" });
+  assert.equal(r.status, 0, r.stderr);
+  // 8. down never removes volumes; paperless and immich get their own ports
   r = run(["nextcloud", "business", "down"]); assert.equal(r.status, 0); assert.doesNotMatch(calls(), / -v|--volumes/);
   r = run(["paperless-ngx", "business", "config"]); assert.equal(r.status, 0); assert.match(calls(), /HOMELAB_PAPERLESS_PORT=8011/);
   r = run(["immich", "personal", "config"]); assert.match(calls(), /HOMELAB_IMMICH_PORT=2283/);

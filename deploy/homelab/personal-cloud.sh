@@ -41,21 +41,61 @@ if [[ $svc == nextcloud ]]; then
   export HOMELAB_NEXTCLOUD_SUBNET=$net.0/24 HOMELAB_NEXTCLOUD_GATEWAY=$net.1
 fi
 if [[ $act == up ]]; then
+  command -v docker >/dev/null || die "docker is not installed"
+  command -v ss >/dev/null || die "ss is not installed, so I cannot see who holds port $port; nothing was started."
+  PY=$(command -v python3 || command -v python) || die "python3 is needed to compare subnets and secrets; nothing was started."
   [[ -f $env_file && ! -L $env_file ]] || die "$env_file does not exist (or is a link). Create it first (docs/homelab/PERSONAL-CLOUD.md); a '$inst' instance never falls back to the '$other' secrets."
   case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *)
     got=$(stat -c '%a %u' "$env_file") || die "could not read $env_file's owner"
     [[ $got == "600 0" || $got == "400 0" ]] || die "$env_file must be owned by root with mode 600 or 400 (it is: $got)";; esac
-  if [[ -e $other_file ]]; then
-    [[ ! $env_file -ef $other_file ]] || die "$env_file and $other_file are the same file; the two instances must have their own secrets."
-    ! cmp -s "$env_file" "$other_file" || die "$env_file is identical to $other_file; the two instances must have their own secrets."
-  fi
   grep -qE '^HOMELAB_INSTANCE=' "$env_file" && ! grep -qxF "HOMELAB_INSTANCE=$inst" "$env_file" && die "$env_file names a different instance; refusing."
-  command -v docker >/dev/null || die "docker is not installed"
-  used=$(docker ps --format '{{.Ports}}') || die "docker ps failed, so I cannot check that port $port is free; nothing was started."
-  grep -qE "127\.0\.0\.1:$port->|:$port->" <<<"$used" && ! docker ps -q --filter "label=com.docker.compose.project=$svc-$inst" | grep -q . && die "port $port is already published by another container; nothing was started."
+  # Independent credentials: no secret-like value (PASSWORD, PASS, SECRET, KEY, TOKEN) in this file may equal ANY secret-like value in any OTHER
+  # homelab secrets file (this service's other instance, or another service's), and each must be at least 12 characters. Values are never printed.
+  others=()
+  for f in "$etc"/homelab-*/env; do [[ -f $f && $f != "$env_file" ]] && others+=("$f"); done
+  "$PY" - "$env_file" "${others[@]}" <<'PYEOF' || die "the secrets in $env_file are not independent of the other instances' (or too short); see above. Nothing was started."
+import re, sys
+def secrets(path):
+    out = {}
+    for line in open(path, encoding="utf-8", errors="replace"):
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line: continue
+        k, v = line.split("=", 1)
+        if re.search(r"PASSWORD|PASS|SECRET|KEY|TOKEN", k.upper()) and not k.upper().endswith("_FILE"): out[k] = v.strip().strip('"').strip("'")
+    return out
+mine = secrets(sys.argv[1])
+bad = False
+for k, v in mine.items():
+    if len(v) < 12: print(f"{k} is shorter than 12 characters", file=sys.stderr); bad = True
+seen = {}
+for other in sys.argv[2:]:
+    for k2, v2 in secrets(other).items(): seen.setdefault(v2, []).append((other, k2))
+for k, v in mine.items():
+    if v and v in seen:
+        for other, k2 in seen[v]: print(f"{k} here has the same value as {k2} in {other}", file=sys.stderr)
+        bad = True
+sys.exit(1 if bad else 0)
+PYEOF
+  # The port: if anything listens on it, it must be THIS instance's own container publishing it on loopback (a re-run), never something else.
+  listeners=$(ss -ltnH "sport = :$port") || die "ss failed, so I cannot see who holds port $port; nothing was started."
+  mine_ports=$(docker ps --filter "label=com.docker.compose.project=$svc-$inst" --format '{{.Ports}}') || die "docker ps failed, so I cannot tell who holds port $port; nothing was started."
+  if [[ -n $listeners ]]; then
+    grep -qF "127.0.0.1:$port->" <<<"$mine_ports" || die "port $port is in use and it is not by the '$svc-$inst' containers (a published port of theirs on 127.0.0.1:$port was not found); nothing was started."
+  elif [[ -n $(docker ps --format '{{.Ports}}' | grep -F ":$port->" || true) ]]; then
+    die "a container publishes port $port even though nothing is listening on it; nothing was started."
+  fi
   if [[ $svc == nextcloud ]]; then
-    nets=$(docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' $(docker network ls -q) 2>/dev/null) || nets=""
-    grep -qF "$net.0/24" <<<"$nets" && ! docker network ls --format '{{.Name}}' | grep -qx "nextcloud_$inst" && die "subnet $net.0/24 is already used by another Docker network; nothing was started."
+    # The subnet: no existing Docker network may overlap it, except this instance's own network (named nextcloud_<instance>, made by this compose project).
+    netids=$(docker network ls -q) || die "docker network ls failed, so I cannot check subnet $net.0/24; nothing was started."
+    for nid in $netids; do
+      info=$(docker network inspect --format '{{.Name}}|{{index .Labels "com.docker.compose.project"}}|{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$nid") || die "docker network inspect $nid failed, so I cannot check subnet $net.0/24; nothing was started."
+      IFS='|' read -r nname nproj nsubs <<<"$info"
+      [[ $nname == "nextcloud_$inst" && $nproj == "nextcloud-$inst" ]] && continue
+      for sub in $nsubs; do
+        "$PY" -c 'import ipaddress,sys; sys.exit(1 if ipaddress.ip_network(sys.argv[1],strict=False).overlaps(ipaddress.ip_network(sys.argv[2])) else 0)' "$sub" "$net.0/24" \
+          || die "subnet $net.0/24 overlaps $sub, which belongs to Docker network '$nname' (not this instance's); nothing was started."
+      done
+    done
   fi
 fi
 args=(compose -f "$here/$svc/compose.yml" -p "$svc-$inst")
