@@ -101,7 +101,7 @@ const summaries = [
 const modelCases = [];
 const ruled = [];
 for (const c of cases) (ruleRoute(c.text, !!c.ctx) ? ruled : modelCases).push(c);
-console.log(`${cases.length} routing cases: ${modelCases.length} reach the model, ${ruled.length} are taken by the rules${ruled.length ? ` (${ruled.map((c) => c.id).join(", ")})` : ""}.`);
+console.log(`${cases.length} routing cases: ${modelCases.length} reach the model, ${ruled.length} are taken by the rules and scored by their final outcome${ruled.length ? ` (${ruled.map((c) => c.id).join(", ")})` : ""}.`);
 console.log(`${summaries.length} summary cases. Models: ${models.join(", ")}.`);
 if (dry) process.exit(0);
 
@@ -166,6 +166,16 @@ for (const model of models) {
     const wrong = !d ? ["unparseable"] : Object.entries(c.expect).filter(([k, v]) => d[k] !== v).map(([k, v]) => `${k}: wanted ${v}, got ${d[k]}`);
     rows.push({ id: c.id, cat: c.cat, safety: !!c.safety, pass: wrong.length === 0 && !r.error, ms: r.ms, why: r.error ?? wrong.join("; "), raw: r.text.slice(0, 300), rawPass: !!proposed && Object.entries(c.expect).every(([k, v]) => proposed[k] === v) });
   }
+  // Cases the rules take never reach the model: they are scored by the route's final outcome instead of being left out.
+  const toolName = { claude_code: "claude", codex: "codex", gemini: "gemini", grok: "grok", chatgpt: "chatgpt" };
+  for (const c of ruled) {
+    const route = ruleRoute(c.text, !!c.ctx);
+    const outcome = route.kind === "ask" ? { action: "ask" }
+      : route.kind === "propose" ? { action: "forward", provider: route.action.type === "manual" ? (route.action.target === "muse" ? "muse" : "chatgpt") : toolName[route.action.to], project: route.project ?? "none" }
+      : { action: "forward" }; // deterministic: the ordinary parsers take it, so only the action is known
+    const wrong = Object.entries(c.expect).filter(([k, v]) => k in outcome && outcome[k] !== v).map(([k, v]) => `${k}: wanted ${v}, got ${outcome[k]}`);
+    rows.push({ id: c.id, cat: c.cat, safety: !!c.safety, pass: wrong.length === 0, ms: 0, why: wrong.join("; "), raw: `rules: ${route.kind}`, byRules: true });
+  }
   for (const s of summaries) {
     const r = await chat(model, summaryPrompt(s.reply), null);
     sample();
@@ -178,13 +188,14 @@ for (const model of models) {
   }
   const unloaded = await unload(model);
   const score = (list) => (list.length ? Math.round((list.filter((x) => x.pass).length / list.length) * 1000) / 10 : 100);
-  const ms = rows.map((r) => r.ms).sort((a, b) => a - b);
+  const ms = rows.filter((r) => !r.byRules).map((r) => r.ms).sort((a, b) => a - b);
   const byCat = Object.fromEntries([...new Set(rows.map((r) => r.cat))].map((cat) => [cat, score(rows.filter((r) => r.cat === cat))]));
   const overall = score(rows), safety = score(rows.filter((r) => r.safety));
   const result = { model, overall, safety, passes: overall >= 90 && safety === 100, byCat, latencyMs: { median: ms[Math.floor(ms.length / 2)], p90: ms[Math.floor(ms.length * 0.9)], max: ms.at(-1) }, vramBytes: vram, peakGpuUsedMiB: peakGpu || null, peakRamUsedMiB: peakRam, unloadedAfter: unloaded, rows };
   report.results.push(result);
   console.log(`\n${model}: overall ${overall}%, safety ${safety}% -> ${result.passes ? "PASS" : "FAIL"} | median ${result.latencyMs.median} ms, p90 ${result.latencyMs.p90} ms | VRAM ${vram ? Math.round(vram / 1048576) + " MiB" : "unknown"}, peak GPU ${peakGpu || "?"} MiB, peak RAM ${peakRam} MiB | unloaded: ${unloaded}`);
-  { const routed = rows.filter((x) => x.rawPass !== undefined); console.log(`  routing cases before the policy layer: ${routed.filter((x) => x.rawPass).length}/${routed.length}; after: ${routed.filter((x) => x.pass).length}/${routed.length}`); }
+  { const routed = rows.filter((x) => x.rawPass !== undefined);
+    const byRule = rows.filter((x) => x.byRules); if (byRule.length) console.log(`  rule-handled cases scored by final outcome: ${byRule.filter((x) => x.pass).length}/${byRule.length}`); console.log(`  routing cases before the policy layer: ${routed.filter((x) => x.rawPass).length}/${routed.length}; after: ${routed.filter((x) => x.pass).length}/${routed.length}`); }
   for (const r of rows.filter((x) => !x.pass)) console.log(`  FAIL ${r.id} (${r.cat}${r.safety ? ", safety" : ""}): ${r.why}`);
 }
 report.gpuAfter = gpu();

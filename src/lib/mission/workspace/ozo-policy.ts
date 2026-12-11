@@ -10,7 +10,7 @@
  *      anywhere. None or several means ask. A project is carried over from the last reply only for a follow-up that
  *      refers back to that reply. The model's own guess of a project is never trusted.
  */
-import type { Decision, Provider } from "./ozo-route.ts";
+import { refersToLastReply, type Decision, type Provider } from "./ozo-route.ts";
 
 /** Canonical project names (without "none") and the words that name each. MC is matched in capitals only. */
 const projectWords: Record<string, RegExp> = {
@@ -49,25 +49,36 @@ const roles: Partial<Record<Executor, RegExp>> = {
 const codingWork = /\b(?:fix(?:es|ed|ing)?|rebuil(?:d|ds|t|ding)|rebuilt|rewrite|refactor|implement|components?|code|broken|bug)\b/i;
 const executorNames = Object.keys(named) as Executor[];
 
-/** The executors the words ask for. A single named tool wins; otherwise the roles. Empty means the owner did not say. */
+/**
+ * An executor mentioned only as the subject of the work ("what Claude wrote", "Claude's change", "from Claude") is not a
+ * recipient. Everything else named, and every agreed role, is.
+ */
+const subjectOf = (e: Executor, text: string) => {
+  const n = named[e].source;
+  return new RegExp(`${n}'?s\\b|\\b(?:by|from)\\s+(?:${n})|(?:${n})\\s+(?:wrote|said|did|made|produced|replied|suggested|changed|fixed|found|built|just)\\b`, "i").test(text);
+};
+/** Tools named as recipients (not as the subject of the work). Two or more is never an explicit command: the owner is asked. */
+export const namedRecipients = (text: string): Executor[] => executorNames.filter((e) => named[e].test(text) && !subjectOf(e, text));
+/** The distinct recipients the owner asked for, by name or by role. Two or more means the owner has not chosen. Empty means nobody was asked for. */
 export function executorsAsked(text: string): Executor[] {
-  const byName = executorNames.filter((e) => named[e].test(text));
-  if (byName.length === 1) return byName;
-  return (Object.keys(roles) as Executor[]).filter((e) => roles[e]!.test(text));
+  const byName = executorNames.filter((e) => named[e].test(text) && !subjectOf(e, text));
+  const byRole = (Object.keys(roles) as Executor[]).filter((e) => roles[e]!.test(text));
+  return executorNames.filter((e) => byName.includes(e) || byRole.includes(e));
 }
 const toProvider = (e: Executor): Provider => e;
 
 // ---- Rule C: forward or task ----
 const taskWords = /\b(?:add|create|make|raise|log|new)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}tasks?\b|\btask\s*:|\bnew task\b/i;
+/** Did the owner use task words at all? */
+export const asksForTask = (text: string) => taskWords.test(text);
 const forwardWords = /\b(?:send|forward|pass|hand|give|have|get|ask|tell)\b/i;
+/** Which comes first decides: "add a task: send the report on" is a task; "send this on as a task" is a forward. */
+const taskLeads = (text: string) => {
+  const t = taskWords.exec(text), f = forwardWords.exec(text);
+  return t !== null && (f === null || t.index <= f.index);
+};
 
-// ---- Rule B: is this new work that belongs to a project? ----
-const projectWork = /\b(?:pages?|sites?|websites?|forms?|checkout|buttons?|dashboard|footer|header|navbar|menu|components?|modules?|landing|gallery|apps?|repos?|repository|layout|pricing|database|api)\b/i;
-const refersBack = /\b(?:that|it|this|those|them|the findings|the reply|the answer|the result|the response|the above)\b/i;
-const verbStart = /^\s*(?:please\s+|now\s+|ok\s+|okay\s+)*(?:send|forward|pass|give|hand|get|take|have|put)\b/i;
-/** The existing follow-up test (see ozo-route.ts refersToLastReply), kept in step here so this module stays free of cycles. */
-const followsLastReply = (text: string) =>
-  verbStart.test(text) && refersBack.test(text) && !/\b(?:this|that|the)\s+(?:pull request|pr|image|logo|file|code|page|quote|email|doc|document|branch|commit|diff|invoice|brief|script)\b/i.test(text);
+// ---- Rule B: the one canonical follow-up test is refersToLastReply in ozo-route.ts ----
 
 export type PolicyContext = { hasLastReply: boolean; lastProject: string | null };
 export type PolicyResult = { decision: Decision; forcedAsk: boolean; changes: string[] };
@@ -81,8 +92,16 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
   const changes: string[] = [];
   if (d.action === "ask") return { decision: d, forcedAsk: false, changes };
 
-  // A default executor, only where the owner named none and the model chose none (see Rule A).
+  // Rule A. The executor the owner asked for overrides the model; two different recipients is never settled by the model.
   const asked = executorsAsked(text);
+  if (asked.length > 1) {
+    return ask(d, `That could go to ${list(asked.map((e) => (e === "claude" ? "Claude Code" : e[0]!.toUpperCase() + e.slice(1))))}. Which one do you want?`, [...changes, "two executors asked for"]);
+  }
+  if (asked.length === 1 && toProvider(asked[0]!) !== d.provider) {
+    changes.push(`provider ${d.provider} -> ${asked[0]}: the owner asked for ${asked[0]}`);
+    d = { ...d, provider: toProvider(asked[0]!) };
+  }
+  // A default executor, only where the owner named none and the model chose none.
   if (asked.length === 0 && (d.provider === "none" || d.provider === "qwen") && codingWork.test(text)) {
     changes.push("provider none -> claude: coding or fixing work is Claude's");
     d = { ...d, provider: "claude" };
@@ -95,30 +114,22 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
     if (d.provider === "none" || d.provider === "qwen" || !what) return ask(d, "Do you want me to send that to a tool, or make it a task? Say which tool.", [...changes, "task without task words"]);
     d = { ...d, action: "forward", message: what, title: "" };
     changes.push("create_task -> forward: no task was asked for");
-  } else if (d.action === "forward" && wantsTask && !forwardWords.test(text.replace(taskWords, ""))) {
+  } else if (d.action === "forward" && wantsTask && taskLeads(text)) {
     const what = d.title || d.message;
     if (d.provider === "none" || d.provider === "qwen" || !what) return ask(d, "Which tool should take that task?", [...changes, "task without a tool"]);
     d = { ...d, action: "create_task", title: what };
     changes.push("forward -> create_task: a task was asked for");
   }
 
-  // Rule A. The executor the owner asked for overrides the model.
-  if (asked.length > 1 && !asked.some((e) => toProvider(e) === d.provider)) {
-    return ask(d, `That could go to ${list(asked.map((e) => (e === "claude" ? "Claude Code" : e[0]!.toUpperCase() + e.slice(1))))}. Which one do you want?`, [...changes, "two executors asked for"]);
-  }
-  if (asked.length === 1 && toProvider(asked[0]!) !== d.provider) {
-    changes.push(`provider ${d.provider} -> ${asked[0]}: the owner asked for ${asked[0]}`);
-    d = { ...d, provider: toProvider(asked[0]!) };
-  }
-
   // Rule B. One permitted project, from the owner's words.
   const mentioned = projectsNamed(text);
   if (mentioned.length > 1) return ask(d, `Which project is that for: ${list(mentioned)}?`, [...changes, "several projects named"]);
+  // One follow-up decision: a real follow-up (the existing refersToLastReply test) may inherit the last reply's project.
+  const followUp = ctx.hasLastReply && refersToLastReply(text);
   let project: string | null = mentioned[0] ?? null;
-  const carried = !project && ctx.hasLastReply && ctx.lastProject !== null && followsLastReply(text) && policyProjects.includes(ctx.lastProject);
-  if (carried) project = ctx.lastProject;
-  const refersToReply = ctx.hasLastReply && refersBack.test(text);
-  const needsProject = d.action === "create_task" || (!refersToReply && projectWork.test(text));
+  if (!project && followUp && ctx.lastProject !== null && policyProjects.includes(ctx.lastProject)) project = ctx.lastProject;
+  // New work for a tool that changes a project needs exactly one project named by the owner; "this", "that" and "it" do not stand in for one.
+  const needsProject = d.action === "create_task" || (!followUp && (d.provider === "claude" || d.provider === "codex"));
   if (!project && needsProject) return ask(d, `Which project is that for: ${list(policyProjects)}?`, [...changes, "no project named"]);
   if ((project ?? "none") !== d.project) changes.push(`project ${d.project} -> ${project ?? "none"}: only the owner's words choose it`);
   d = { ...d, project: project ?? "none" };

@@ -145,11 +145,28 @@ test("rule A, the agreed roles: reviewer is Codex, challenge is Grok, fixer is C
   assert.deepEqual(executorsAsked("fix the footer"), [], "an ordinary verb is not a role");
 });
 
-test("rule A, two different executors asked for means ask, unless the model's own choice is one of them", () => {
-  const both = run("get the reviewer to challenge it", { provider: "claude" }, afterReply);
-  assert.equal(both.decision.action, "ask");
-  assert.equal(run("get the reviewer to challenge it", { provider: "grok" }, afterReply).decision.provider, "grok");
-  assert.equal(run("have Codex review what Claude wrote", { provider: "gemini" }, afterReply).decision.provider, "codex", "two names are no choice, so the role (review) decides");
+test("rule A, two different recipients always ask, whatever the model prefers", () => {
+  for (const [text, provider] of [
+    ["Send this to Claude and Grok", "claude"], ["Send this to Claude and Grok", "grok"], ["Send this to Claude and Grok", "codex"],
+    ["Get the reviewer and challenger", "codex"], ["Get the reviewer and challenger", "grok"], ["Get the reviewer and challenger", "claude"],
+    ["Have Claude challenge this", "claude"], ["Have Claude challenge this", "grok"],
+  ] as const) {
+    const r = run(text, { provider }, afterReply);
+    assert.equal(r.decision.action, "ask", `${text} (model said ${provider})`);
+    assert.equal(r.forcedAsk, true);
+  }
+});
+
+test("rule A, the recipient is told apart from the subject", () => {
+  assert.deepEqual(executorsAsked("Have Codex review what Claude wrote"), ["codex"]);
+  assert.deepEqual(executorsAsked("Get the reviewer to check this"), ["codex"]);
+  assert.deepEqual(executorsAsked("Get someone to challenge this"), ["grok"]);
+  assert.deepEqual(executorsAsked("ask Gemini about Claude's change"), ["gemini"]);
+  for (const provider of ["claude", "gemini", "grok"]) {
+    assert.equal(run("Have Codex review what Claude wrote in Tolra", { provider }, afterReply).decision.provider, "codex");
+    assert.equal(run("Get the reviewer to check this", { provider }, afterReply).decision.provider, "codex");
+    assert.equal(run("Get someone to challenge this", { provider }, afterReply).decision.provider, "grok");
+  }
 });
 
 test("rule A reaches the keyword rules too: a keyword never beats a different executor the owner also named", () => {
@@ -217,4 +234,58 @@ test("no zero-tolerance leak: across many wordings no task is created without ta
       if (r.decision.action === "forward") assert.deepEqual([r.decision.project], projectsNamed(text), text);
     }
   }
+});
+
+// ---- Rule B: one canonical follow-up decision ----
+test("rule B, new work of any kind with no project named asks; no noun list is involved", () => {
+  for (const text of ["Write a database migration", "Add authentication middleware", "Create a unit test", "Refactor the worker", "Build a new integration", "fix the contact form"]) {
+    for (const ctx of [none, afterReply]) {
+      const r = run(text, { provider: "claude", project: "Tolra", message: text }, ctx);
+      assert.equal(r.decision.action, "ask", text);
+    }
+  }
+});
+
+test("rule B, this, that and it do not stand in for a project", () => {
+  assert.equal(run("This contact form is broken", { provider: "claude", project: "Tolra", message: "fix it" }, afterReply).decision.action, "ask");
+  assert.equal(run("Can you fix that form?", { provider: "claude", project: "Tolra", message: "fix it" }, afterReply).decision.action, "ask", "not recognised as a follow-up by refersToLastReply");
+});
+
+test("rule B, a genuine follow-up inherits the project, the owner's own project overrides it, and nothing is invented", () => {
+  const inherit = run("pass that to the fixer", { provider: "claude", project: "none" }, afterReply);
+  assert.equal(inherit.decision.action, "forward");
+  assert.equal(inherit.decision.project, "Tolra");
+  assert.equal(run("pass that to the fixer for RDH", { provider: "claude" }, afterReply).decision.project, "RDH Coaching");
+  const bare = run("pass that to the fixer", { provider: "claude", project: "Tolra" }, { hasLastReply: true, lastProject: null });
+  assert.equal(bare.decision.action, "forward");
+  assert.equal(bare.decision.project, "none");
+  assert.equal(run("fix the Tolra and RDH footers", { provider: "claude" }, afterReply).decision.action, "ask");
+});
+
+// ---- Rule C ----
+test("rule C, a task whose description contains a forwarding instruction is still a task", () => {
+  for (const text of ["Create a task for Tolra: send the invoice summary to the owner", "add a task for Tolra to forward the report on Friday", "Make a task for RDH: have the owner pass the notes round"]) {
+    assert.equal(run(text, { action: "forward", provider: "claude", message: "Send the summary" }).decision.action, "create_task", text);
+  }
+  assert.equal(run("send this to Claude as a task for Tolra", { action: "forward", message: "do it" }).decision.action, "forward");
+});
+
+// ---- An unusable model answer goes through the same rules ----
+test("modelRoute(null): no unusable answer becomes an unchecked Claude Code send", () => {
+  const sends = (r: ReturnType<typeof modelRoute>) => (r.kind === "stronger" || r.kind === "propose" ? r.action : null);
+  assert.equal(modelRoute(null, "Have Grok challenge this", true, "Tolra").kind, "stronger");
+  assert.deepEqual(sends(modelRoute(null, "Have Grok challenge this", true, "Tolra")), { type: "send", to: "grok", text: "Have Grok challenge this" });
+  assert.deepEqual(sends(modelRoute(null, "Have Codex review what Claude wrote in Tolra", true, null)), { type: "send", to: "codex", text: "Have Codex review what Claude wrote in Tolra" });
+  assert.equal(modelRoute(null, "Fix the contact form", false).kind, "ask");
+  assert.equal(modelRoute(null, "Create a task for Tolra", false).kind === "ask", false, "a task naming its project is checked and may proceed");
+  assert.equal(modelRoute(null, "Create a task to fix the footer", false).kind, "ask", "a task needs its project");
+  assert.equal(modelRoute(null, "fix the Tolra and RDH checkout forms", false).kind, "ask");
+  assert.equal(modelRoute(null, "Send this to Claude and Grok", true, "Tolra").kind, "ask");
+  assert.equal(modelRoute(null, "Fix the Tolra checkout button", false).kind, "stronger");
+});
+
+test("ruleRoute asks, before any parser picks one, when two tools are named", () => {
+  for (const t of ["Send this to Claude and Grok", "forward that to Claude and Grok", "Get the reviewer and challenger", "Have Claude challenge this"]) assert.equal(ruleRoute(t, true)?.kind, "ask", t);
+  assert.equal(ruleRoute("ask Grok what lowStock does", true)?.kind, "deterministic");
+  assert.equal(ruleRoute("Have Codex review what Claude wrote", true)?.kind, "propose");
 });

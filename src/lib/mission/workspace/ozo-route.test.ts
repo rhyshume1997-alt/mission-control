@@ -82,15 +82,15 @@ test("uncertainty is a question, never a guess", () => {
 });
 
 test("needs a stronger model: a proposal to hand the owner's own words to Claude Code, which the owner approves", () => {
-  const bad = modelRoute(null, "please untangle this long thing", true);
+  const bad = modelRoute(null, "please pass that on and untangle this long thing", true);
   assert.equal(bad.kind, "stronger");
-  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please untangle this long thing" });
+  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on and untangle this long thing" });
   const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
   assert.equal(noTask.kind, "stronger");
 });
 
 test("the model's needs_other flag is ignored: it never sets it and keyword rules decide", () => {
-  const r = modelRoute(decision({ provider: "claude", message: "fix it", needs_other: true }), "fix it", true);
+  const r = modelRoute(decision({ provider: "claude", message: "fix it", needs_other: true }), "pass that to Claude to fix it", true);
   assert.equal(r.kind, "propose");
 });
 

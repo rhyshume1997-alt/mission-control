@@ -13,7 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
-import { applyPolicy, executorsAsked } from "./ozo-policy.ts";
+import { applyPolicy, asksForTask, executorsAsked, namedRecipients } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -130,6 +130,8 @@ export function describe(a: Action): string {
 
 /** Steps 1 and 2: no model. Null means the model (or the owner) has to decide. */
 export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
+  // Two different tools named is not an explicit command to either: the owner is asked, before any parser picks one.
+  if (namedRecipients(text).length > 1) return { kind: "ask", question: "That names more than one tool. Which one should take it: Claude Code, Codex, Gemini or Grok?", by: "rules" };
   if (parseNamedTool(text) || parseForward(text) || parseManual(text)) return { kind: "deterministic", why: "The message names its tool, so it goes the ordinary way." };
   const k = keywordTarget(text);
   if (!k) return null;
@@ -152,11 +154,21 @@ export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
 export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null): Route {
-  const stronger = (why: string): Route => {
-    const action: Action = { type: "send", to: "claude_code", text: text.trim() };
-    return { kind: "stronger", why, summary: `${why} Hand it to Claude Code instead? ${describe(action)}`, action };
+  const stronger = (why: string, to: RelayTool = "claude_code"): Route => {
+    const action: Action = { type: "send", to, text: text.trim() };
+    return { kind: "stronger", why, summary: `${why} Hand it to ${relayLabel[to]} instead? ${describe(action)}`, action };
   };
-  if (!proposed) return stronger("My small local model could not make sense of that.");
+  if (!proposed) {
+    // No usable model answer is not a way round the policy: the owner's words go through the same three rules first,
+    // with Claude Code as the stand-in executor only when the owner named nobody.
+    const own = text.trim();
+    const stand: Decision = { action: asksForTask(text) ? "create_task" : "forward", provider: "claude", project: "none", message: own, question: "", title: asksForTask(text) ? own : "", priority: "normal", needsOther: false };
+    const checked = applyPolicy(stand, text, { hasLastReply, lastProject });
+    if (checked.forcedAsk) return { kind: "ask", by: "rules", question: checked.decision.question };
+    const to = providerTool[checked.decision.provider];
+    if (!to) return { kind: "ask", by: "rules", question: "My small local model could not make sense of that. Which tool should I use: Claude Code, Codex, Gemini or Grok?" };
+    return stronger(to === "claude_code" ? "My small local model could not make sense of that." : `My small local model could not make sense of that, but you asked for ${relayLabel[to]}.`, to);
+  }
   // The model proposes; the policy layer decides (ozo-policy.ts). Everything below reads the checked decision only.
   const policy = applyPolicy(proposed, text, { hasLastReply, lastProject });
   const d = policy.decision;
