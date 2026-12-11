@@ -2,20 +2,16 @@
 
 This is the one list of things only you can do. Everything else carries on without you. Tick each item off as you go, and tell Claude when one is done.
 
-## 1. Release candidate 3 (about 20 minutes)
+## 1. One deploy of everything (about 1.5 hours, one sitting)
 
-1. Open https://homelab.tail2152e0.ts.net/storage and sign in.
-2. Scroll to the **Backup plan** panel at the bottom. Type a passphrase (keep it somewhere safe and never paste it into a chat) and press **Create backup**.
-3. Press **Rehearse restore** and wait for it to pass.
-4. Tell Claude: "deploy RC3". Nothing is deployed before you say so.
+**Updated 11 Dec.** This replaces the old "deploy RC3" and "deploy Ozo" steps. Everything is now merged into `main`, and you deploy it in one go from a single guide. The tablet-and-phone session is writing that guide, and ChatGPT reviews it. It will be sent to you when it's ready.
 
-### 1b. Ozo in your Mission Control chat (after RC3)
+1. **Now, from your phone (10 seconds):** in Mission Control, open Agents and tap **Global stop**. Until you deploy, the live Ozo can still start jobs without asking you.
+2. **When the guide arrives:** follow it. It has 10 stages, each with a point where you can stop, and it starts with a backup. Never skip the backup: going back after this deploy means restoring it.
+3. **At the PC, after the deploy:** press F11 in the Claude app, then run the walking test. Also update the worker, check the tablet and turn on HWiNFO.
+4. **Desktop characters:** after the deploy, create one viewer device in Mission Control's Agents page and paste its token into the companion's "Connect" box yourself. Claude never handles the token.
 
-Ozo is finished and reviewed. ChatGPT said SHIP on 10 Dec. It's on `claude/ozo-integrated` (1ad9330), with tests passing apart from the known Windows-only ones. It is not in your live Mission Control yet. It now includes the desktop characters: Ozo stays on your Windows desktop, and the others appear only while their tool is working. ChatGPT said SHIP for them too.
-
-1. Optional: tell Claude "preview Ozo" to try it privately on this PC first. That needs Resolve closed.
-2. Tell Claude "deploy Ozo". Claude makes the release from that branch, with the backup from step 1 as the way back. Nothing is deployed before you say so.
-3. After the deploy (about 5 minutes): tell Claude "install the desktop characters". In Mission Control's Agents page you'll create one viewer device and paste its token into the companion's "Connect" box yourself. Claude never handles the token.
+`claude/ozo-integrated` is **not** deployed. The parts of it that are still needed are being moved into `main` through a reviewed pull request (`claude/ozo-carry`).
 
 ## 2. Sign-ins (about 10 minutes)
 
