@@ -33,7 +33,7 @@ def clear_scene():
                 block.remove(item)
 
 
-def material(name, hex_value, kind="surface", emission_hex=None):
+def material(name, hex_value, kind="surface", emission_hex=None, vertex_colour=False):
     """A Principled BSDF material. Vertex colour is added by the generators, so no image textures are needed."""
     spec = MATERIALS.get(kind, MATERIALS["surface"])
     mat = bpy.data.materials.new(name)
@@ -44,7 +44,12 @@ def material(name, hex_value, kind="surface", emission_hex=None):
     bsdf.inputs["Roughness"].default_value = spec.get("roughness", 0.8)
     if "alpha" in spec:
         bsdf.inputs["Alpha"].default_value = spec["alpha"]
-        mat.blend_method = "BLEND" if hasattr(mat, "blend_method") else mat.blend_method
+        if hasattr(mat, "blend_method"):
+            mat.blend_method = "BLEND"
+    if vertex_colour:
+        node = mat.node_tree.nodes.new("ShaderNodeVertexColor")
+        node.layer_name = "Col"
+        mat.node_tree.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
     if emission_hex is not None:
         bsdf.inputs["Emission Color"].default_value = colour(emission_hex)
         bsdf.inputs["Emission Strength"].default_value = spec.get("emission_strength", 1.0)
@@ -103,6 +108,7 @@ def add_decimate_lod(obj, ratio, suffix):
     copy = obj.copy()
     copy.data = obj.data.copy()
     copy.name = f"{obj.name.rsplit('_LOD', 1)[0]}_{suffix}"
+    copy.data.name = copy.name
     bpy.context.collection.objects.link(copy)
     if ratio < 1.0:
         mod = copy.modifiers.new("lod_decimate", "DECIMATE")

@@ -52,8 +52,8 @@ LIGHTING_RIG = {
 
 # Camera presets for hero renders and thumbnails. Distances are in multiples of the planet radius.
 CAMERA_PRESETS = {
-    "hero": {"lens_mm": 85.0, "distance": 4.2, "elevation_deg": 18.0, "azimuth_deg": 35.0},
-    "thumbnail": {"lens_mm": 60.0, "distance": 3.2, "elevation_deg": 12.0, "azimuth_deg": 20.0},
+    "hero": {"lens_mm": 50.0, "distance": 7.6, "elevation_deg": 18.0, "azimuth_deg": 35.0},
+    "thumbnail": {"lens_mm": 50.0, "distance": 8.0, "elevation_deg": 12.0, "azimuth_deg": 20.0},
     "system": {"lens_mm": 35.0, "distance": 60.0, "elevation_deg": 55.0, "azimuth_deg": 0.0},
 }
 
