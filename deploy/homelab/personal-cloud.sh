@@ -84,9 +84,13 @@ PYEOF
   mine_ports=$(docker ps --filter "label=com.docker.compose.project=$svc-$inst" --format '{{.Ports}}') || die "docker ps failed, so I cannot tell who holds port $port; nothing was started."
   if [[ -n $listeners ]]; then
     grep -qF "127.0.0.1:$port->" <<<"$mine_ports" || die "port $port is in use and it is not by the '$svc-$inst' containers (a published port of theirs on 127.0.0.1:$port was not found); nothing was started."
-  elif [[ -n $(docker ps --format '{{.Ports}}' | grep -F ":$port->" || true) ]]; then
-    die "a container publishes port $port even though nothing is listening on it; nothing was started."
+  else
+    all_ports=$(docker ps --format '{{.Ports}}') || die "docker ps failed, so I cannot tell whether a container publishes port $port; nothing was started."
+    if grep -qF ":$port->" <<<"$all_ports"; then die "a container publishes port $port even though nothing is listening on it; nothing was started."; fi
   fi
+  # Never start on a volume left by a restore that did not finish (deploy/restore-guard.sh).
+  . "$here/../restore-guard.sh"
+  rg_usable_compose -f "$here/$svc/compose.yml" -p "$svc-$inst" || die "a volume of this instance was made by a restore that is not complete (see above); nothing was started."
   if [[ $svc == nextcloud ]]; then
     # The subnet: no existing Docker network may overlap it, except this instance's own network (named nextcloud_<instance>, made by this compose project).
     netids=$(docker network ls -q) || die "docker network ls failed, so I cannot check subnet $net.0/24; nothing was started."

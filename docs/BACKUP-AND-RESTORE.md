@@ -105,10 +105,16 @@ the volume is empty before writing; and records the volume as `incomplete` in `/
 collide with restored files), changing it to `complete` only as the very last step. **Every installer refuses a volume made by a restore that is not `complete`.** To
 use a volume whose restore failed, inspect it, and remove it (`docker volume rm`) and restore again; do not edit the state file unless you have checked the contents yourself.
 
-Supported OpenSSL: **1.1.1 or newer** (the format needs `enc -pbkdf2 -iter -salt -S` and `dgst -sha256 -binary`). Tested here with OpenSSL 4.1.0 only (Git for Windows), and an
-independent Node check (PBKDF2-HMAC-SHA256, HMAC-SHA256 and AES-256-CBC from `node:crypto`, not OpenSSL) confirms the tag and the content of a backup made by it, as a
-permanent test. OpenSSL 1.1.1 and 3.x on Linux are expected to work and are **not tested here** (the Linux CI job runs the script tests on the runner's OpenSSL and prints its
-version). LibreSSL (the macOS system `openssl`) and anything older than 1.1.1 are refused by the scripts.
+**Rollback with an older release's installer.** An older installer does not know about restore state. Before using one on a restored volume, run
+`deploy/restore-check.sh <volume>` from the **current** release: it uses the current guard and exits non-zero unless the volume is complete. The state folder
+must be a real directory owned by root and not writable by group or others, or every check refuses. Installers that check (all of them, in this release):
+`install-host.sh` (Mission Control), `personal-cloud.sh` (Nextcloud, Immich, Paperless-ngx), Jellyfin, Uptime Kuma, n8n, AdGuard, SearXNG, Stirling PDF and Umami.
+
+Supported OpenSSL: **3.0 or newer only.** Verified here with OpenSSL 3.0.22 (Linux, in the CI-equivalent container) and 4.1.0 (Git for Windows); an independent Node check
+(PBKDF2-HMAC-SHA256, HMAC-SHA256 and AES-256-CBC from `node:crypto`, not OpenSSL) confirms the tag and the content of a backup made by it, as a permanent test, and
+the Linux CI job runs the script tests on the runner's OpenSSL and prints its version. OpenSSL 1.1.1 is **refused**, not claimed: it and 3.x differ in whether `enc -salt -S`
+writes the `Salted__` header, and creating on one and restoring on the other was not proved. LibreSSL (the macOS system `openssl`) is refused too. A backup made on 3.x
+should be restored on 3.x.
 
 ### Key recovery procedure
 

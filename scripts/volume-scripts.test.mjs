@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createDecipheriv, createHash, createHmac, pbkdf2Sync } from "node:crypto";
 import { gunzipSync } from "node:zlib";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -470,6 +470,59 @@ test("restore state lives outside the volume: complete after a good restore, inc
   assert.equal(guard("plain-vol").status, 0, "a volume not made by a restore is not blocked");
   assert.notEqual(guard("good-one", { FAKE_FAIL: "ls" }).status, 0, "a failed docker query refuses");
   assert.notEqual(guard("good-one", { HOMELAB_RESTORE_STATE_DIR: join(s.root, "elsewhere") }).status, 0, "a restored volume whose state is missing is refused");
+});
+
+test("the emptiness probe fails closed: a helper that starts but whose listing fails is NOT read as an empty volume", cryptOpts, () => {
+  const dir = mkdtempSync(join(tmpdir(), "probe-"));
+  const bin = join(dir, "bin"); mkdirSync(bin);
+  const probe = (lsBody) => {
+    writeFileSync(join(bin, "ls"), `#!/bin/sh\n${lsBody}\n`); chmodSync(join(bin, "ls"), 0o755);
+    return spawnSync("bash", ["-c", 'source "$1"; b=$(cygpath -u "$2" 2>/dev/null || echo "$2"); PATH="$b:$PATH" sh -c "$RG_PROBE"', "_", join(repo, "deploy/restore-guard.sh"), bin.replaceAll("\\", "/")], { encoding: "utf8" }).status;
+  };
+  assert.equal(probe("exit 0"), 0, "a listing that works and is empty passes");
+  assert.notEqual(probe("exit 1"), 0, "a listing that FAILS with no output must not pass (this is the old fail-open)");
+  assert.notEqual(probe("echo leftover; exit 0"), 0, "a listing with something in it fails");
+  assert.notEqual(probe("echo leftover; exit 2"), 0, "a failed listing with partial output fails");
+  const src = readFileSync(join(repo, "deploy/restore-guard.sh"), "utf8");
+  assert.match(src, /RG_PROBE='contents=\$\(ls -A \/data\) \|\| exit 1; test -z "\$contents"'/);
+  assert.doesNotMatch(src, /test -z "\$\(ls -A/, "the old one-line probe is gone");
+  assert.equal((src.match(/\$RG_PROBE/g) ?? []).length, 2, "both docker run forms use the same probe");
+});
+
+test("the restore-state folder must be a real folder owned by root (or the invoking user in tests) and not writable by group or others", { ...cryptOpts, skip: process.platform === "win32" ? "NTFS reports 644/755; NOT RUN on Windows (runs on Linux)" : cryptOpts.skip }, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-sd", "x", env);
+  const dir = join(s.root, "restore-state");
+  assert.equal(s.sh("volume-restore.sh", [enc, "sd-good"], env).status, 0);
+  const guard = (vol) => spawnSync("bash", ["-c", 'die() { echo "$*" >&2; exit 1; }; source "$1"; rg_usable "$2"', "_", join(repo, "deploy/restore-guard.sh"), vol], { env: s.env, encoding: "utf8" });
+  assert.equal(guard("sd-good").status, 0);
+  chmodSync(dir, 0o775);
+  const g = guard("sd-good");
+  assert.notEqual(g.status, 0); assert.match(g.stderr, /writable by group or others/);
+  const r = s.sh("volume-restore.sh", [enc, "sd-new"], env);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /cannot be trusted/);
+  assert.equal(existsSync(join(s.store, "vol", "sd-new")), false, "nothing was created");
+  chmodSync(dir, 0o707);
+  assert.match(guard("sd-good").stderr, /writable by group or others/, "writable by others alone is refused too");
+  chmodSync(dir, 0o700);
+  assert.equal(guard("sd-good").status, 0, "back to 700: usable again");
+  // a link in place of the folder
+  const real = join(s.root, "real-state"); renameSync(dir, real); symlinkSync(real, dir);
+  assert.match(guard("sd-good").stderr, /is a link/);
+});
+
+test("restore-check.sh uses the current guard for a rollback with an older installer: complete passes, incomplete or untrusted refuses", cryptOpts, () => {
+  const s = sandbox();
+  const env = { MC_BACKUP_PASSPHRASE: phrase() };
+  const enc = mkEnc(s, "vol-rc", "x", env);
+  assert.equal(s.sh("volume-restore.sh", [enc, "rc-good"], env).status, 0);
+  assert.notEqual(s.sh("volume-restore.sh", [enc, "rc-bad"], { ...env, FAKE_FAIL_EXTRACT: "1" }).status, 0);
+  const check = (...v) => spawnSync("bash", [join(repo, "deploy/restore-check.sh"), ...v], { env: s.env, encoding: "utf8" });
+  const ok = check("rc-good"); assert.equal(ok.status, 0, ok.stderr); assert.match(ok.stdout, /rc-good: usable/);
+  const bad = check("rc-bad"); assert.notEqual(bad.status, 0); assert.match(bad.stderr, /rc-bad is NOT usable/);
+  assert.notEqual(check("rc-good", "rc-bad").status, 0, "one bad volume in the list refuses");
+  assert.notEqual(check().status, 0); assert.notEqual(check("../x").status, 0);
 });
 
 test("independent check (Node, not openssl): the HMAC tag and the AES-256-CBC content of an encrypted backup verify with PBKDF2-HMAC-SHA256", cryptOpts, () => {
