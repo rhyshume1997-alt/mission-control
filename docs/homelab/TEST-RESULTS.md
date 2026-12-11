@@ -24,7 +24,12 @@ Same Windows PC, plus a Linux container on the same Docker Desktop (Debian bookw
 
 | Where | Command | Result |
 |---|---|---|
-| Windows | tsc | see the final report |
+| Windows | tsc | clean |
+| Windows | `homelab-platform` | 39 pass |
+| Windows | `volume-scripts` | 21 pass, 1 skipped (POSIX-only), 0 fail |
+| Windows | `homelab-n8n`, `homelab-searxng`, `stirling-pdf`, `compose`, `jellyfin` | 44, 16, 15, 18, 33 pass (jellyfin run before its test tolerance fix; rerun alone: pass) |
+| Windows | `homelab-adguard` | 52 pass; one test (direct routing, 28) timed out under load and passed alone; the three seed tests failed on a missing guard file, were fixed, and passed on rerun |
+| Windows | `homelab-umami` restore tests only (`--test-name-pattern`) | 8 pass; the full file ran only in the Linux container (34 pass) |
 | Linux container | `compose-stages` | 19 pass, 0 fail, **0 skipped**: the four POSIX-mode `install-host.sh` tests ran (they are NOT RUN on Windows) |
 | Linux container | `volume-scripts` | 22 pass, 0 fail |
 | Linux container | `homelab-platform` | 39 pass, 0 fail |
