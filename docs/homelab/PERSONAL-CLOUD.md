@@ -69,3 +69,13 @@ it created was removed afterwards):
 Proved: they start and become healthy with `cap_drop: ALL` plus the listed additions and `no-new-privileges`, with the pinned digests, on an empty volume. **Not tested:** login, uploads, sync,
 phone apps, OCR, calendars, restore of any of their data, whether fewer capabilities would also work, the `occ` commands in step 4, two instances side by side, Tailscale Serve, or anything on the Lenovo.
 The `immich-config.json` keys were written from Immich's documented settings and not confirmed in the running server.
+
+### The wrapper's `up` and `down` (prerequisite for installing personal cloud)
+
+`deploy/homelab/personal-cloud.sh` is what the owner runs, so it was also run for real: `bash scripts/rehearse-personal-cloud-wrapper.sh nextcloud:personal nextcloud:business`
+(Docker Desktop on Windows, throwaway state in a temporary folder, one stack at a time, everything removed afterwards). **Result: 0 failures** for Nextcloud, both instances. It checked
+that a copy of the other instance's secrets is refused, `up` works, all containers become healthy, the app answers on loopback, nothing is published beyond 127.0.0.1, the trusted proxy
+is the instance's gateway, a second `up` of a running instance is accepted, `down` removes the containers and keeps the volumes. **Not run through the wrapper:** Paperless-ngx and Immich.
+The wrapper now also refuses when it cannot see who holds a port or a subnet (a failed `ss`, `docker ps` or `docker network inspect` is a refusal, never "nothing there"), when the port is
+held by anything other than this instance's own containers, when another Docker network overlaps the Nextcloud subnet, and when any secret is shorter than 12 characters or has the same value
+as a secret in any other instance's file (values are never printed).
