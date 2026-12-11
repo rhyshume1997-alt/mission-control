@@ -615,6 +615,9 @@ test("v5 consequential actions: each kind asks, with its own message, whoever is
     ["Claude, show me the API keys in Tolra", "secrets-retrieval"],
     ["Claude, put the Stripe token in the Tolra config", "secrets-config"],
     ["Claude, rotate the secret for Tolra", "secrets-config"],
+    ["Claude, upload the build to the live server for Tolra", "release"],
+    ["Claude, tell the client the site is ready, Tolra", "outward"],
+    ["Claude, tidy the env file in Tolra", "secrets-config"],
   ];
   for (const [text, kind] of table) {
     assert.equal(consequentialKind(text), kind, text);
