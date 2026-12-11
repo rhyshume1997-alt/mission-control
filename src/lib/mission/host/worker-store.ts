@@ -21,7 +21,7 @@ export { workerStartSql } from "./rc3-migration.ts";
 
 /** A job as the agents store hands it out. Lease fields and the resume checkpoint are added here. */
 export type QueueJob = Omit<Job, "leaseId" | "leaseToken" | "leaseExpiresAt" | "resume">;
-export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; model: string | null }[] };
+export type ClaimFilter = { workerId: string; pairs: { executor: ExecutorId; model: string | null }[]; /** What the worker declared it supports (see workerCapabilities). */ capabilities: string[]; /** The worker's own Claude Code isolation fingerprint and CLI version, when it reported them. */ policy?: { claude: string; claudeVersion: string | null } };
 /**
  * What the agents store must provide. `claim` must be atomic (take one queued, approved, in-budget task matching the filter
  * and mark it running for this attempt) and must return null under the global stop. `fail` and `complete` must ignore a task
@@ -35,6 +35,8 @@ export type WorkerQueue = {
   cancelled(taskId: string, attempt: number): boolean;
   /** True under the global stop or while the workforce gate is closed. */
   paused?(): boolean;
+  /** True when this task is a restricted Claude Code step of device work, which only a worker that isolates it may start. */
+  requiresIsolation?(taskId: string): boolean;
 };
 
 export class WorkerError extends Error {
@@ -97,6 +99,8 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
   const windows = new Map<string, number[]>();
   /** Workers that asked for work without the start check, so the owner can be told to upgrade them. In memory only. */
   const outdated = new Map<string, number>();
+  /** What each lease's worker declared at claim. Not kept across a restart: a restricted device step then fails closed at start. */
+  const leaseCapabilities = new Map<string, string[]>();
 
   /**
    * One immediate transaction. A `Refusal` commits what was done (the clean-up that goes with the refusal) and then
@@ -286,7 +290,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
       if (activeLeases(worker.id).length >= MAX_ACTIVE_PER_WORKER) return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       if (body.admissible.length === 0) return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       const pairs = body.admissible.map((p) => ({ executor: p.executor, model: p.model }));
-      const taken = queue.claim({ workerId: worker.id, pairs });
+      const taken = queue.claim({ workerId: worker.id, pairs, capabilities: body.capabilities ?? [], ...(body.policy ? { policy: body.policy } : {}) });
       if (!taken) return { job: null, retryAfterMs: workerLimits.heartbeatMs * 2 };
       // Second line of defence: the queue is trusted to filter, but authority is re-checked here.
       if (subscriptionExecutors.includes(taken.executor) && !taken.ownerInitiated) {
@@ -323,6 +327,7 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
         queue.fail(taken.taskId, taken.attempt, "the task already has an active lease", true, true);
         return { job: null, retryAfterMs: workerLimits.heartbeatMs };
       }
+      leaseCapabilities.set(leaseId, body.capabilities ?? []);
       return { job: parsed.data, retryAfterMs: 0 };
     },
 
@@ -351,6 +356,11 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
           endCancelled(lease, lease.started_at === null ? "cancelled before the tool was launched" : "cancelled as the tool was launched");
           throw new Refusal(new WorkerError(409, "cancelled"));
         }
+        if (queue.requiresIsolation?.(lease.task_id) && !leaseCapabilities.get(lease.lease_id)?.includes("claude_isolation_v1")) {
+          endLease(lease, "revoked", "the worker does not isolate Claude Code");
+          queue.fail(lease.task_id, lease.attempt, "this step needs a desktop worker that holds Claude Code to reading only", true, lease.started_at === null);
+          throw new Refusal(new WorkerError(409, "isolation_required"));
+        }
         if (queue.paused?.()) {
           endLease(lease, "revoked", "paused before the tool was launched");
           queue.fail(lease.task_id, lease.attempt, "Mission Control paused new work before the tool was launched", true, lease.started_at === null);
@@ -367,6 +377,9 @@ export function createWorkerStore(db: DatabaseSync, options: WorkerStoreOptions)
     /** Idempotent by (task, attempt, seq, line). A retried batch is accepted without being stored twice. */
     appendLog(worker: WorkerRow, body: z.infer<typeof logAppend>): { ok: true; cancel: boolean } {
       const lease = fenced(worker, body);
+      // Cancelled, stopped or (for device work) revoked or unreadable: nothing is stored and the lease is not renewed. The
+      // worker is told to stop; its next result or check ends the lease.
+      if (queue.cancelled(lease.task_id, lease.attempt)) return { ok: true, cancel: true };
       const now = clock();
       let bytes = lease.log_bytes;
       let truncated = lease.log_truncated === 1;

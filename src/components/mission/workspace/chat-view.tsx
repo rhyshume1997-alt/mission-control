@@ -606,9 +606,9 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
             const plain = () => void send({ content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep, ...(o.artefactIds.length ? { artefactIds: o.artefactIds } : {}) });
             if (shownHop && isPlainYes(content)) void sayYes(content);
             else if (parseManual(content)) void manualCreate(content);
-            else if (execs && parseForward(content)) void forwardLast(parseForward(content)!.to, parseForward(content)!.note);
-            else if (execs && detectCreative(content, { creativeProject: true })) void relaySend(content, undefined, !parseNamedTool(content), plain);
-            else if (execs && parseNamedTool(content)) void relaySend(content);
+            else if (execs && parseForward(content)) void askOzo(content, plain);
+            else if (execs && detectCreative(content, { creativeProject: true }) && !parseNamedTool(content)) void relaySend(content, undefined, true, plain);
+            else if (execs && parseNamedTool(content)) void askOzo(content, plain);
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
             else plain();
           }} />
@@ -839,23 +839,12 @@ function OwnerNewChat({ projectId: initialProject }: { projectId?: string | null
   const start = async (content: string, o: SendOptions) => {
     setError(null);
     // "forward that to Gemini" needs an earlier reply, and a new chat has none.
+    // Ozo never hands work over by itself, so a first message that names a tool cannot start anything: start the chat, then ask again to get a card to approve.
+    if (targets && parseNamedTool(content)) { setError("Start the chat first, then ask again there. Ozo will show a card, and nothing is sent to the tool until you approve it."); return; }
     if (targets && parseForward(content)) { setError("Which reply do you mean? A new chat has no reply to pass on yet. Open the reply you want and choose \"Send this reply to another tool\"."); return; }
     setSending(true);
     try {
       const { chat } = await ws<{ chat: Chat }>("POST", "chats", { projectId, choice: o.choice, localOnly });
-      // A first message that names a tool ("Give this to Claude: ...") goes to the relay, never to a model.
-      if (targets && parseNamedTool(content)) {
-        const r = await ws<{ kind: string; candidates?: { name: string }[]; chatId?: string }>("POST", "relay/send", { chatId: chat.id, text: content, repo: null, profile: "read_only" });
-        if (r.kind === "ask") {
-          await ws("DELETE", `chats/${chat.id}`).catch(() => undefined);
-          setError(`That names more than one project (${(r.candidates ?? []).map((c) => c.name).join(", ")}). Name just one.`);
-          setSending(false);
-          return;
-        }
-        void refreshChats();
-        await navigate({ to: "/c/$chatId", params: { chatId: r.chatId ?? chat.id } });
-        return;
-      }
       await ws("POST", `chats/${chat.id}/messages`, { content, choice: o.choice, webSearch: o.webSearch, recall: o.recall, deep: o.deep });
       void refreshChats();
       await navigate({ to: "/c/$chatId", params: { chatId: chat.id } });

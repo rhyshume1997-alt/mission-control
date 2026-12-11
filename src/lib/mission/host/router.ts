@@ -44,6 +44,10 @@ import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
+import { createIntegrations } from "./integrations-router.ts";
+import { createEnergy } from "./energy-router.ts";
+import { createN8nClient } from "./n8n-client.ts";
+import { createHomeClient } from "./home-client.ts";
 import { createHealthWatch, readHealthFacts } from "./health-host.ts";
 import { healthCheck } from "../resilience/health-watch.ts";
 import { createRelease } from "./release-router.ts";
@@ -56,7 +60,10 @@ import { createBriefingRouter } from "./ozo-updates-router.ts";
 import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
-import { companionActor, createCompanionCredentials, companionScopes } from "./companion-credentials.ts";
+import { createTabletFeed, type TabletFeedBuilder } from "./tablet-feed-host.ts";
+import { companionActor, companionScopesFor, createCompanionCredentials } from "./companion-credentials.ts";
+import { deviceTools, policyFingerprint } from "./companion-work.ts";
+import { isRestricted } from "../workers/delegation-clearance.ts";
 import { companionApprovals, decideForCompanion } from "./companion-approvals.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
@@ -66,7 +73,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; energy: ReturnType<typeof createEnergy>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -163,6 +170,9 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       inference,
       cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
       workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
+      devicePolicy: () => policyFingerprint({ ...deviceTools, ...(config.companionClearance as object | undefined) } as never),
+      toolRestricted: (tool) => isRestricted(tool, config.companionClearance as never),
+      deviceToolCleared: (tool) => { const c = (config.companionClearance as Record<string, { ok: boolean }> | undefined)?.[tool]; return c ? c.ok : tool === "claude_code"; },
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
       // Read-only: what enrolled workers last reported, for the capability registry. Bound late because workers start after agents.
@@ -213,6 +223,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     ozoLocalHandle = ozoLocal;
     workspace = createWorkspace(db, {
       ozoLocal,
+      ...(config.companionClearance ? { companionClearance: config.companionClearance } : {}),
+      ...(config.companionHops ? { companionHops: true } : {}),
       creative: { projects: config.creativeProjects ?? ["RDH Coaching"], renderBusy: config.creativeRenderBusy ?? createRenderDetector() },
       secretsDir,
       prices: () => anthropicPrices,
@@ -247,6 +259,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
         },
         measured: () => agents.measured(),
         briefs: (input) => agents.previewBriefs(input),
+        budgetFor: (agentId) => agents.budgetFor(agentId),
       },
       workers: () => workerStore ? workerStore.list().filter((w) => w.revokedAt === null).map((w) => ({ online: w.online, executors: (w.executors as { id: string; verified: boolean; models: string[] }[] | null) ?? [] })) : [],
       adapters: reachable
@@ -316,7 +329,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+  const homeClient = createHomeClient(config.home ?? null, { fetcher: config.homeFetcher, clock: config.now, fixtureStates: config.homeFixtureStates });
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, energy: createEnergy(config, { home: homeClient, clock: config.now }), integrations: createIntegrations(db, config, { home: homeClient, n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,
@@ -324,6 +338,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       records: () => ({ incidents: sysStore!.incidents({ limit: 60 }), briefing: sysStore!.briefing(), at: sysStore!.state().at }),
     }),
   }), viewerDevices: createViewerDevices(db, { clock: config.now }), companion: createCompanionCredentials(db, { dataDir: config.dataDir, clock: config.now }) };
+  // Finish the withdrawal for any credential that was revoked while its work was still live (a start cut short before it completed).
+  try { ctx.workspace.companionWork?.sweep(); } catch { /* the next start or a repeated revoke retries */ }
   return {
     get db() {
       return ctx.db;
@@ -492,7 +508,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const session = userFromRequest(ctx, request);
       if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      return json(officeSnapshot(ctx));
+      // The task-to-project map is added here only: this route is the operator's. The shared snapshot (which the companion feed is built from) never carries it.
+      return json({ ...officeSnapshot(ctx), taskProjects: Object.fromEntries(ctx.agents.projectsOfOpenTasks()) });
     }
     if (path === "/api/v1/office/companion") {
       // A viewer device's only route: read-only. Only a viewer-device bearer credential is accepted here; a session
@@ -510,6 +527,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const projects = ctx.agents.projectsOfOpenTasks();
       const work = companionWork(snapshot, { project: (id) => projects.get(id) ?? null, lines: (id) => ctx.workerStore.logs(id, null, 8) });
       return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work, companionSys(snapshot.sys)));
+    }
+    if (path === "/api/v1/tablet/feed") {
+      // The restricted tablet feed: readings and counts only, read-only. The operator may read it, and so may a viewer
+      // account the owner has named in MC_TABLET_VIEWERS. An ordinary viewer is refused, and so is every credential of a
+      // collector, worker, companion or viewer device. It has no write counterpart.
+      const user = userFromRequest(ctx, request);
+      if (!user) return json({ error: "unauthorised" }, 401);
+      if (user.role !== "operator" && !ctx.config.tabletViewers?.has(user.email.toLowerCase())) return json({ error: "forbidden" }, 403);
+      if (method !== "GET") return json({ error: "method_not_allowed" }, 405, new Headers({ allow: "GET" }));
+      return json(await tabletFor(ctx)(), 200, new Headers({ "cache-control": "no-store" }));
     }
     if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path.startsWith("/api/v1/sys/")) {
@@ -566,6 +593,18 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
     if (path.startsWith("/api/v1/commissioning/")) {
       return await ctx.commissioning({
         request, path, json, read: () => readJson(request, 8 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+      });
+    }
+    if (path === "/api/v1/energy") {
+      return await ctx.energy({ request, path, json, url, operator: () => { const session = userFromRequest(ctx, request); return session?.role === "operator" ? session : null; } });
+    }
+    if (path.startsWith("/api/v1/integrations/")) {
+      return await ctx.integrations({
+        request, path, json,
         operator: () => {
           const session = userFromRequest(ctx, request);
           return session?.role === "operator" ? session : null;
@@ -934,7 +973,7 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
   if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
   const now = ctx.config.now?.() ?? Date.now();
-  const normalized = body ? normalizeTelemetry(body) : null;
+  const normalized = body ? normalizeTelemetry(body, now) : null;
   const payload = JSON.stringify(normalized);
   if (Buffer.byteLength(payload) > 8_000) return json({ error: "payload_too_large" }, 413);
   if (collector.last_heartbeat_at != null && now - collector.last_heartbeat_at < 2_000) {
@@ -1081,6 +1120,22 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
 }
 
 /** The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs. */
+const tabletBuilders = new WeakMap<Ctx, TabletFeedBuilder>();
+function tabletFor(ctx: Ctx): TabletFeedBuilder {
+  let builder = tabletBuilders.get(ctx);
+  if (!builder) {
+    builder = createTabletFeed({
+      db: ctx.db, dataDir: ctx.config.dataDir, clock: () => ctx.config.now?.() ?? Date.now(),
+      simulated: ctx.config.previewSession === true || ctx.config.platformSimulation === true,
+      snapshot: () => (ctx.platform.enabled("agents") ? officeSnapshot(ctx) : null),
+      overview: () => ctx.integrations.overview(),
+      fleetEnabled: () => ctx.platform.enabled("fleet"),
+    });
+    tabletBuilders.set(ctx, builder);
+  }
+  return builder;
+}
+
 function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
   const now = (ctx.config.now ?? Date.now)();
   return {
@@ -1143,11 +1198,13 @@ async function companionCredentials(ctx: Ctx, request: Request, path: string, me
   if (isResponse(user)) return user;
   if (path === "/api/v1/companion-credentials" && method === "GET") return json({ hostId: ctx.companion.hostId(), credentials: ctx.companion.list(user.id) });
   if (method !== "POST") return json({ error: "not_found" }, 404);
-  const body = (await readJson(request, 2048)) as { name?: unknown; expiresInDays?: unknown };
+  const body = (await readJson(request, 2048)) as { name?: unknown; expiresInDays?: unknown; work?: unknown };
   if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
   if (path === "/api/v1/companion-credentials") {
     if (body.expiresInDays !== undefined && typeof body.expiresInDays !== "number") return json({ error: "invalid_expiry" }, 400);
-    const created = ctx.companion.create({ name: typeof body.name === "string" ? body.name : "", expiresInDays: body.expiresInDays as number | undefined }, user);
+    // The work scope is set here and nowhere else: rotating keeps it, and nothing can add it to a credential later.
+    if (body.work !== undefined && typeof body.work !== "boolean") return json({ error: "invalid_work" }, 400);
+    const created = ctx.companion.create({ name: typeof body.name === "string" ? body.name : "", expiresInDays: body.expiresInDays as number | undefined, work: body.work === true }, user);
     if ("error" in created) return json({ error: created.error }, created.error === "capacity" ? 409 : created.error === "unavailable" ? 503 : 400);
     return json(created, 201);
   }
@@ -1157,7 +1214,33 @@ async function companionCredentials(ctx: Ctx, request: Request, path: string, me
     if ("error" in rotated) return json({ error: rotated.error }, { not_found: 404, not_creator: 403, expired: 409, unavailable: 503 }[rotated.error]);
     return json(rotated);
   }
-  if (action?.[2] === "revoke") return ctx.companion.revoke(action[1]!, user.email) ? json({ ok: true }) : json({ error: "not_found" }, 404);
+  if (action?.[2] === "revoke") {
+    const id = action[1]!;
+    if (!ctx.companion.list().some((c) => c.id === id)) return json({ error: "not_found" }, 404);
+    // The revocation and the withdrawal of what the credential started (running chains, waiting proposals and next steps) are
+    // one transaction: both happen or neither does. Repeating the revoke of an already revoked credential runs the withdrawal
+    // again (it only acts on what is still live), so a cut-short earlier attempt can be finished.
+    const db = ctx.db;
+    const own = !db.isTransaction;
+    if (own) db.exec("begin immediate");
+    let fresh = false;
+    // The marker (revoked_at) is durable whatever happens to the withdrawal: a failure to stop running work is reported, never
+    // hidden, and the worker routes refuse every step of the chain while the marker stands.
+    let stillRunning = 0;
+    let withdrawalError: string | null = null;
+    try {
+      fresh = ctx.companion.revoke(id, user.email);
+      try { stillRunning = ctx.workspace.companionWork?.revoked(id, user.email).failed ?? 0; } catch (error) {
+        withdrawalError = error instanceof Error ? error.message : "unknown";
+        writeAudit(db, user.email, "Companion work could not be fully withdrawn", `${id}: ${withdrawalError}. Revoke it again to finish.`);
+      }
+      if (own) db.exec("commit");
+    } catch (error) { if (own && db.isTransaction) db.exec("rollback"); throw error; }
+    if (stillRunning > 0 || withdrawalError !== null) {
+      return json({ error: "withdrawal_incomplete", revoked: true, stillRunning, message: "The device is revoked, but not all of its work could be stopped. Every step of that work is refused from now on. Revoke it again to finish stopping it." }, 503);
+    }
+    return json(fresh ? { ok: true } : { ok: true, repeated: true });
+  }
   return json({ error: "not_found" }, 404);
 }
 
@@ -1193,7 +1276,7 @@ async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string
   };
   const route = path.slice("/api/v1/companion/".length);
   if (route === "session" && method === "GET") {
-    return json({ hostId: ctx.companion.hostId(), credential: { id: auth.credential.id, name: auth.credential.name, expiresAt: auth.credential.expiresAt }, scopes: companionScopes });
+    return json({ hostId: ctx.companion.hostId(), credential: { id: auth.credential.id, name: auth.credential.name, expiresAt: auth.credential.expiresAt }, scopes: companionScopesFor(auth.credential) });
   }
   if (route === "approvals" && method === "GET") {
     if (!ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
@@ -1210,6 +1293,17 @@ async function companionRoute(ctx: Ctx, request: Request, url: URL, path: string
     if (!user) return json({ error: "unauthorised" }, 401);
     const decided = decideForCompanion(ctx.db, { approvalId: decide[1]!, grant: body.grant, version: body.version, actor: user.email, credentialId: auth.credential.id, now: (ctx.config.now ?? Date.now)() });
     return decided.ok ? json({ ok: true }) : json({ error: decided.error }, decided.status);
+  }
+  if (route.startsWith("work/")) {
+    // Without the work scope every work route is simply not there. Then the same gates the workspace applies.
+    if (!auth.credential.canWork || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
+    const worker = acting();
+    if (!worker || !ctx.platform.allowed("assistant", worker)) return json({ error: "not_found" }, 404);
+    const work = ctx.workspace.companionWork;
+    if (!work) return json({ error: "not_available", message: "Delegated execution is switched off on this host." }, 409);
+    // Checked again after the body has been read and inside each transaction that starts, stops or approves anything.
+    const gates = () => { if (!ctx.platform.enabled("agents")) return false; const u = acting(); return u !== null && ctx.platform.allowed("assistant", u); };
+    return await work.handle({ route: route.slice("work/".length), method, url, credentialId: auth.credential.id, acting, gates, json, body: () => (method === "POST" ? readJson(request, 16384) : Promise.resolve({})) });
   }
   if (route.startsWith("ozo/")) {
     const sub = route.slice("ozo/".length);

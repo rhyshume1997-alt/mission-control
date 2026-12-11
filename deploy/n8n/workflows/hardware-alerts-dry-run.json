@@ -1,0 +1,180 @@
+{
+  "name": "Hardware alerts (dry run)",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Dry run\nDRY RUN. Fixture data only. Sends nothing outside n8n, holds no credentials, and is switched off. Import it, press Test workflow, and read the result.\n\nShows how a hardware alert would be worded and who it would go to.",
+        "height": 200,
+        "width": 420
+      },
+      "id": "hardware-alerts-dry-run-note",
+      "name": "Read first",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -240
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "hardware-alerts-dry-run-start",
+      "name": "Manual start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "hardware-alerts-dry-run-ixtureinput-0",
+              "name": "device",
+              "value": "example-server",
+              "type": "string"
+            },
+            {
+              "id": "hardware-alerts-dry-run-ixtureinput-1",
+              "name": "metric",
+              "value": "disk free",
+              "type": "string"
+            },
+            {
+              "id": "hardware-alerts-dry-run-ixtureinput-2",
+              "name": "reading",
+              "value": "4 percent",
+              "type": "string"
+            },
+            {
+              "id": "hardware-alerts-dry-run-ixtureinput-3",
+              "name": "threshold",
+              "value": "10 percent",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "hardware-alerts-dry-run-ixtureinput",
+      "name": "Fixture input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "hardware-alerts-dry-run-hatitwoulddo-0",
+              "name": "message",
+              "value": "example-server: disk free is 4 percent, below the 10 percent limit.",
+              "type": "string"
+            },
+            {
+              "id": "hardware-alerts-dry-run-hatitwoulddo-1",
+              "name": "wouldNotify",
+              "value": "the owner, through Mission Control notifications",
+              "type": "string"
+            },
+            {
+              "id": "hardware-alerts-dry-run-hatitwoulddo-2",
+              "name": "dryRun",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "hardware-alerts-dry-run-hatitwoulddo-3",
+              "name": "sent",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "hardware-alerts-dry-run-hatitwoulddo-4",
+              "name": "authorisedForLiveUse",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "hardware-alerts-dry-run-hatitwoulddo",
+      "name": "What it would do",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "hardware-alerts-dry-run-stop",
+      "name": "Nothing is sent",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Manual start": {
+      "main": [
+        [
+          {
+            "node": "Fixture input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fixture input": {
+      "main": [
+        [
+          {
+            "node": "What it would do",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What it would do": {
+      "main": [
+        [
+          {
+            "node": "Nothing is sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [],
+  "meta": {
+    "missionControl": {
+      "dryRun": true,
+      "fixtureOnly": true,
+      "sendsExternally": false,
+      "usesCredentials": false,
+      "authorisedForLiveUse": false,
+      "note": "DRY RUN. Fixture data only. Sends nothing outside n8n, holds no credentials, and is switched off. Import it, press Test workflow, and read the result."
+    }
+  }
+}

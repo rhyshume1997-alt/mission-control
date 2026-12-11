@@ -1,10 +1,14 @@
+import { execFileSync } from "node:child_process";
+import { restrictedExecutors } from "../../src/lib/mission/workers/delegation-clearance.ts";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { admit } from "../../src/lib/mission/workers/admission.ts";
 import { gpuExecutors, workerLimits, type ExecutorInfo, type Job, type Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { collectArtefacts } from "./artefacts.ts";
 import { ServerError, type Client } from "./client.ts";
 import type { WorkerConfig } from "./config.ts";
 import { emptyHooksDir, jobEnv } from "./env.ts";
-import { ExecError, type Executor } from "./executors.ts";
+import { claudePolicyFingerprint, ExecError, type Executor } from "./executors.ts";
 import { appendSecurityEvent, securityEvent } from "./security-events.ts";
 import type { Probe } from "./resources.ts";
 import { NotLaunched } from "./process.ts";
@@ -111,6 +115,10 @@ function createLogBatcher(client: Client, job: Job, secrets: string[], onStop: (
 export function createWorker(deps: WorkerDeps) {
   const heartbeatMs = deps.heartbeatMs ?? workerLimits.heartbeatMs;
   const say = deps.say ?? (() => undefined);
+  const advertised = ["start_check", "resume_sessions", "creative_workspace", "claude_isolation_v1"] as const;
+  /** One line the owner can read in worker.log to confirm which build is running: no secrets, only the commit, the Claude Code version and the capabilities. */
+  const identity = () => workerIdentityLine(workerCommit(), infos.find((i) => i.id === "claude_code")?.version ?? null, advertised);
+  let announced = false;
   const running = new Map<string, RunningJob>();
   let infos: ExecutorInfo[] = [];
   let pauseClaims = false;
@@ -162,6 +170,8 @@ export function createWorker(deps: WorkerDeps) {
       const sentAt = Date.now();
       const reply = await deps.client.heartbeat({ resources, executors: infos, running: [...running.values()].map((r) => ({ leaseId: r.job.leaseId, leaseToken: r.job.leaseToken })) });
       pauseClaims = reply.pauseClaims;
+      // At the first successful registration, and again after any failure, so the log shows which build is connected.
+      if (!announced) { announced = true; say(identity()); }
       for (const leaseId of reply.cancel) stopJob(leaseId, "cancelled");
       for (const leaseId of reply.lost) stopJob(leaseId, "lease_lost");
       for (const renewal of reply.renewed) {
@@ -176,7 +186,7 @@ export function createWorker(deps: WorkerDeps) {
         stopped = true;
         for (const id of running.keys()) stopJob(id, "lease_lost");
         wake?.();
-      } else say(`Heartbeat failed: ${error instanceof Error ? error.message : String(error)}`);
+      } else { announced = false; say(`Heartbeat failed: ${error instanceof Error ? error.message : String(error)}`); }
     }
     // If renewals stop arriving, stop the job before its lease runs out, so nothing runs without authority.
     for (const [id, r] of running) if (Date.now() > r.localDeadline) stopJob(id, "lease_lost");
@@ -207,6 +217,8 @@ export function createWorker(deps: WorkerDeps) {
     try {
       const executor = deps.executors.find((e) => e.id === job.executor);
       if (!executor) throw new ExecError(`${job.executor} is not enabled on this worker`, false);
+      // Whatever the resources say (or if none has been read yet): Codex, Gemini and Grok cannot be held to reading only, so this worker never launches them.
+      if (restrictedExecutors.includes(job.executor)) throw new ExecError(`${job.executor} is not cleared to be given work, so it was not started`, false);
       const verdict = lastResources ? admit({ executor: job.executor, model: job.model, ownerInitiated: job.ownerInitiated, resources: lastResources, running: [...running.values()].filter((r) => r.job.leaseId !== job.leaseId).map((r) => ({ executor: r.job.executor })), now: Date.now() }) : { ok: true as const };
       if (!verdict.ok) throw new ExecError(verdict.reason, verdict.defer);
       const dirs = jobDirs(deps.dataDir, job);
@@ -353,13 +365,14 @@ export function createWorker(deps: WorkerDeps) {
       const pairs = admissiblePairs(resources);
       if (!pairs.length) return heartbeatMs;
       const askedAt = Date.now();
-      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: ["start_check", "resume_sessions", "creative_workspace"] });
+      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: [...advertised], policy: { claude: claudePolicyFingerprint(), claudeVersion: infos.find((i) => i.id === "claude_code")?.version ?? null } });
       if (reply.job) { start(reply.job, askedAt); return 1000; }
       return Math.max(1000, reply.retryAfterMs);
     },
     /** Runs until the signal aborts or the credential is refused. Idle between claims; never a busy loop. */
     async run(signal: AbortSignal): Promise<void> {
       await refreshInfo();
+      say(identity());
       await heartbeat();
       let beats = 0;
       const timer = setInterval(() => {
@@ -392,3 +405,20 @@ export function createWorker(deps: WorkerDeps) {
   };
 }
 export type Worker = ReturnType<typeof createWorker>;
+
+/** The short git commit this worker's code is at, or "unknown" when it cannot be read. Only a hexadecimal hash is ever returned. */
+let commitSeen: string | null = null;
+export function workerCommit(): string {
+  // Read once per process: spawning git blocks, and the commit cannot change while this code runs.
+  if (commitSeen !== null) return commitSeen;
+  commitSeen = readCommit();
+  return commitSeen;
+}
+function readCommit(): string {
+  try {
+    const out = execFileSync("git", ["rev-parse", "--short=7", "HEAD"], { cwd: dirname(fileURLToPath(import.meta.url)), timeout: 3000, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "" } }).toString().trim();
+    return /^[0-9a-f]{7,12}$/.test(out) ? out : "unknown";
+  } catch { return "unknown"; }
+}
+export const workerIdentityLine = (commit: string, claudeVersion: string | null, capabilities: readonly string[]): string =>
+  `Worker ${/^[0-9a-f]{7,12}$/.test(commit) ? commit : "unknown"}, Claude Code ${claudeVersion ? claudeVersion.replace(/[^\x20-\x7e]/g, "").slice(0, 80) : "not found"}, capabilities: ${capabilities.join(", ")}`;

@@ -21,6 +21,7 @@ import { Route as CommissioningRouteImport } from './routes/commissioning'
 import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
+import { Route as EnergyRouteImport } from './routes/energy'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
 import { Route as KioskRouteImport } from './routes/kiosk'
 import { Route as LabRouteImport } from './routes/lab'
@@ -35,6 +36,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
 import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as TabletRouteImport } from './routes/tablet'
+import { Route as UniverseRouteImport } from './routes/universe'
 import { Route as ArtefactsIndexRouteImport } from './routes/artefacts.index'
 import { Route as ArtefactsArtefactIdRouteImport } from './routes/artefacts.$artefactId'
 import { Route as CChatIdRouteImport } from './routes/c.$chatId'
@@ -102,6 +104,11 @@ const DevicesRoute = DevicesRouteImport.update({
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EnergyRoute = EnergyRouteImport.update({
+  id: '/energy',
+  path: '/energy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IntegrationsRoute = IntegrationsRouteImport.update({
@@ -174,6 +181,11 @@ const TabletRoute = TabletRouteImport.update({
   path: '/tablet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const UniverseRoute = UniverseRouteImport.update({
+  id: '/universe',
+  path: '/universe',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ArtefactsIndexRoute = ArtefactsIndexRouteImport.update({
   id: '/artefacts/',
   path: '/artefacts/',
@@ -228,6 +240,7 @@ export interface FileRoutesByFullPath {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
+  '/energy': typeof EnergyRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -242,6 +255,7 @@ export interface FileRoutesByFullPath {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/universe': typeof UniverseRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
   '/executions/$executionId': typeof ExecutionsExecutionIdRoute
@@ -264,6 +278,7 @@ export interface FileRoutesByTo {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
+  '/energy': typeof EnergyRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -278,6 +293,7 @@ export interface FileRoutesByTo {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/universe': typeof UniverseRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
   '/executions/$executionId': typeof ExecutionsExecutionIdRoute
@@ -301,6 +317,7 @@ export interface FileRoutesById {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
+  '/energy': typeof EnergyRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -315,6 +332,7 @@ export interface FileRoutesById {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/universe': typeof UniverseRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
   '/executions/$executionId': typeof ExecutionsExecutionIdRoute
@@ -339,6 +357,7 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
+    | '/energy'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -353,6 +372,7 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/universe'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
     | '/executions/$executionId'
@@ -375,6 +395,7 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
+    | '/energy'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -389,6 +410,7 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/universe'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
     | '/executions/$executionId'
@@ -411,6 +433,7 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
+    | '/energy'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -425,6 +448,7 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/universe'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
     | '/executions/$executionId'
@@ -448,6 +472,7 @@ export interface RootRouteChildren {
   ConnectionsRoute: typeof ConnectionsRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
+  EnergyRoute: typeof EnergyRoute
   IntegrationsRoute: typeof IntegrationsRoute
   KioskRoute: typeof KioskRoute
   LabRoute: typeof LabRoute
@@ -462,6 +487,7 @@ export interface RootRouteChildren {
   StorageRoute: typeof StorageRoute
   SystemsRoute: typeof SystemsRoute
   TabletRoute: typeof TabletRoute
+  UniverseRoute: typeof UniverseRoute
   ArtefactsArtefactIdRoute: typeof ArtefactsArtefactIdRoute
   CChatIdRoute: typeof CChatIdRoute
   ExecutionsExecutionIdRoute: typeof ExecutionsExecutionIdRoute
@@ -556,6 +582,13 @@ declare module '@tanstack/react-router' {
       path: '/docs'
       fullPath: '/docs'
       preLoaderRoute: typeof DocsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/energy': {
+      id: '/energy'
+      path: '/energy'
+      fullPath: '/energy'
+      preLoaderRoute: typeof EnergyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/integrations': {
@@ -656,6 +689,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TabletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/universe': {
+      id: '/universe'
+      path: '/universe'
+      fullPath: '/universe'
+      preLoaderRoute: typeof UniverseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/artefacts/': {
       id: '/artefacts/'
       path: '/artefacts'
@@ -728,6 +768,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectionsRoute: ConnectionsRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
+  EnergyRoute: EnergyRoute,
   IntegrationsRoute: IntegrationsRoute,
   KioskRoute: KioskRoute,
   LabRoute: LabRoute,
@@ -742,6 +783,7 @@ const rootRouteChildren: RootRouteChildren = {
   StorageRoute: StorageRoute,
   SystemsRoute: SystemsRoute,
   TabletRoute: TabletRoute,
+  UniverseRoute: UniverseRoute,
   ArtefactsArtefactIdRoute: ArtefactsArtefactIdRoute,
   CChatIdRoute: CChatIdRoute,
   ExecutionsExecutionIdRoute: ExecutionsExecutionIdRoute,

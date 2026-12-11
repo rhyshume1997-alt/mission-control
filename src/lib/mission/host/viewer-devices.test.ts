@@ -229,7 +229,7 @@ it("through the host: only a signed-in operator with the request header creates,
     const { token: enrolment } = await json(await call("workers/enrolment", "POST", {}));
     const enrolled = await json(await raw(host, "workers/enrol", "POST", { "content-type": "application/json" }, JSON.stringify({ token: enrolment, name: marker("workername") })));
     const worker = (path: string, body: object) => raw(host, `workers/${path}`, "POST", { authorization: `Bearer ${enrolled.workerId}.${enrolled.secret}`, "content-type": "application/json" }, JSON.stringify(body));
-    const running = await call("agents/tasks", "POST", { agentId: "builder", title: marker("title"), input: `Do this: ${marker("brief")}`, budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { repo: marker("repo") }, review: { reviewer: "owner" } });
+    const running = await call("agents/tasks", "POST", { agentId: "builder", title: marker("title"), input: `Do this: ${marker("brief")}`, budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { repo: marker("repo"), project: marker("project") }, review: { reviewer: "owner" } });
     assert.equal(running.status, 201);
     await worker("heartbeat", { resources: resources(clock.t), executors: [{ id: "claude_code", version: "test", verified: true, models: [] }], running: [] });
     const job = (await json(await worker("claim", { capabilities: ["start_check"], resources: resources(clock.t), admissible: [{ executor: "claude_code", model: null }] }))).job;
@@ -239,6 +239,14 @@ it("through the host: only a signed-in operator with the request header creates,
     assert.ok(approval.status < 300, `${approval.status} ${await approval.clone().text()} ${JSON.stringify(waiting)}`);
     const officeText = await (await call("office/state")).text();
     assert.ok(officeText.includes(marker("title")), "the operator's own office view has the title, so the check below means something");
+    // The task-to-project map is operator-only: the operator gets it; no other principal gets the route, and the companion feed never carries the map.
+    const mapOf = (text: string) => (JSON.parse(text) as { taskProjects?: Record<string, string> }).taskProjects;
+    assert.deepEqual(Object.values(mapOf(officeText) ?? {}), [marker("project")], "operator: yes");
+    assert.equal((await raw(host, "office/state", "GET", { cookie: viewerCookie })).status, 404, "ordinary viewer: no");
+    assert.equal((await raw(host, "office/state", "GET", { authorization: `Bearer ${token}` })).status, 404, "viewer-device token: no");
+    assert.equal((await raw(host, "office/state", "GET", { authorization: `Bearer cc-${"a".repeat(40)}` })).status, 404, "a companion-style credential: no");
+    assert.equal((await raw(host, "office/state", "GET", {})).status, 404, "unauthenticated: no");
+    assert.equal((await raw(host, "office/companion", "GET", { authorization: `Bearer ${token}` }).then((r) => r.text())).includes("taskProjects"), false, "the companion feed carries no task-to-project map");
 
     // The companion route.
     const companion = (headers: Record<string, string> = {}, method = "GET") => raw(host, "office/companion", method, headers);
@@ -446,7 +454,7 @@ it("upgrades an existing database: the new table is added, everything already th
   const file = join(dataDir, "mission.sqlite");
   const old = new DatabaseSync(file);
   old.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
-  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql"];
+  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql", "0046_companion_work.sql"];
   for (const m of MIGRATIONS.filter((x) => !added.includes(x.name))) {
     old.exec(m.sql);
     old.prepare("insert into schema_migrations (name, applied_at) values (?, ?)").run(m.name, 1);
@@ -474,7 +482,61 @@ it("upgrades an existing database: the new table is added, everything already th
   // Opening it again applies nothing new.
   const again = boot(dataDir, clock, { operatorPassword: undefined });
   try {
-    assert.equal((again.db.prepare("select count(*) as n from schema_migrations where name in ('0031_viewer_devices.sql', '0045_companion_credentials.sql')").get() as { n: number }).n, 2);
+    assert.equal((again.db.prepare("select count(*) as n from schema_migrations where name in ('0031_viewer_devices.sql', '0045_companion_credentials.sql', '0046_companion_work.sql')").get() as { n: number }).n, 3);
     assert.equal((again.db.prepare("select count(*) as n from host_identity").get() as { n: number }).n, 1, "the identity is created once");
   } finally { again.close(); }
+});
+
+it("through the host: an actually issued companion credential and an authorised tablet viewer never receive the private task-to-project mapping", async () => {
+  const dataDir = tempDir();
+  const clock = { t: T0 };
+  const tabletEmail = "tablet@localhost";
+  const tabletPassword = ["tablet", "viewer", "test", "pw"].join("-");
+  const host = boot(dataDir, clock, { tabletViewers: new Set([tabletEmail]) });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    const cookie = await login(host);
+    const op = { "x-mc-request": "1", cookie };
+    const admin = { ...op, "sec-fetch-site": "same-origin" };
+    const call = (path: string, method = "GET", body?: object) => raw(host, path, method, op, body ? JSON.stringify(body) : undefined);
+    const marker = (what: string) => ["private", what, String(T0)].join("-");
+
+    // A real task carrying a private project name, so the operator's mapping is non-empty.
+    await call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const made = await call("agents/tasks", "POST", { agentId: "builder", title: marker("title"), input: marker("brief"), budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { repo: marker("repo"), project: marker("project") }, review: { reviewer: "owner" } });
+    assert.equal(made.status, 201);
+    const mapOf = (text: string) => (JSON.parse(text) as { taskProjects?: Record<string, string> }).taskProjects ?? {};
+    const operatorText = await (await call("office/state")).text();
+    assert.deepEqual(Object.values(mapOf(operatorText)), [marker("project")], "operator: has the mapping, so the refusals below mean something");
+
+    // (a) A credential issued by the real issuing route, not a string of the right shape.
+    const issued = await raw(host, "companion-credentials", "POST", admin, JSON.stringify({ name: "Desk PC", expiresInDays: 30 }));
+    assert.equal(issued.status, 201);
+    const credential: string = (await json(issued)).token;
+    assert.match(credential, /^mcc1\.[0-9a-f]{16}\.cc-[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/);
+    const bearer = { authorization: `Bearer ${credential}`, "x-mc-request": "1" };
+    assert.equal((await raw(host, "companion/session", "GET", bearer)).status, 200, "the credential is genuinely live");
+    const refused = await raw(host, "office/state", "GET", bearer);
+    assert.equal(refused.status, 404, "an issued companion credential cannot open the operator's office route");
+    assert.equal((await refused.text()).includes(marker("project")), false);
+    const companionFeed = await raw(host, "office/companion", "GET", bearer);
+    assert.equal((await companionFeed.text()).includes(marker("project")), false, "nor does the companion feed carry the project");
+
+    // (b) An owner-authorised tablet viewer opens the tablet feed but gets no mapping or operator-only data.
+    assert.equal((await raw(host, "admin/viewers", "POST", op, JSON.stringify({ email: tabletEmail, password: tabletPassword }))).status, 200);
+    const tablet = { cookie: await login(host, tabletEmail, tabletPassword), "x-mc-request": "1", "sec-fetch-site": "same-origin" };
+    const feed = await raw(host, "tablet/feed", "GET", tablet);
+    assert.equal(feed.status, 200, "an authorised tablet viewer opens the tablet feed");
+    const feedText = await feed.text();
+    for (const secret of [marker("project"), marker("title"), marker("brief"), marker("repo"), "taskProjects"]) assert.equal(feedText.includes(secret), false, `the tablet feed does not carry ${secret}`);
+    const state = await raw(host, "office/state", "GET", tablet);
+    assert.equal(state.status, 404, "the tablet viewer gets no office state, so no task-to-project mapping");
+    assert.equal((await state.text()).includes("taskProjects"), false);
+    assert.equal((await raw(host, "viewer-devices", "GET", tablet)).status, 404, "nor the viewer-device list");
+    assert.equal((await raw(host, "companion-credentials", "GET", tablet)).status, 404, "nor the companion credential list");
+  } finally {
+    host.close();
+  }
 });

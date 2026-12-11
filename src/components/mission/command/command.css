@@ -1,0 +1,106 @@
+/* Command Centre layout. Colours and type come from the app's tokens; nothing here sets a colour of its own except the
+   Ambient mode's dark override. One screen, no scrolling, landscape first (about 1340 x 800) and portrait too. */
+.cc { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--mc-bg); color: var(--mc-fg); --cc-lane: 128px; --cc-gap: 12px; --cc-lane-portrait: 150px; }
+.cc-top { flex: 0 0 auto; display: flex; align-items: center; gap: 12px; padding: 8px var(--cc-gap); }
+.cc-brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.cc-brand h1 { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.01em; white-space: nowrap; }
+.cc-brand p { font-size: 0.9rem; white-space: nowrap; }
+.cc-modes { display: flex; gap: 6px; margin-inline: auto; }
+.cc-mode { min-height: 44px; padding: 0 14px; border: 1px solid var(--mc-border); border-radius: 12px; background: var(--mc-surface); font-size: 0.95rem; display: inline-flex; align-items: center; }
+.cc-mode[aria-pressed="true"] { background: var(--mc-accent-fill); color: var(--mc-accent-fg); border-color: var(--mc-accent-fill); }
+.cc-tools { display: flex; align-items: center; gap: 8px; }
+.cc-clock { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.cc-icon { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--mc-border); border-radius: 12px; background: var(--mc-surface); }
+.cc-banner { flex: 0 0 auto; margin: 0 var(--cc-gap) 6px; padding: 6px 12px; border-radius: 12px; font-size: 0.9rem; background: var(--mc-sim-soft); color: var(--mc-fg); border: 1px solid var(--mc-border); }
+.cc-banner-warn { background: var(--mc-warn-soft); }
+.cc-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: 10px; padding: 0 16px; border-radius: 12px; background: var(--mc-accent-fill); color: var(--mc-accent-fg); text-decoration: none; }
+.cc-banner .cc-link { margin: 0 0 0 8px; min-height: 36px; }
+
+.cc-stage { position: relative; flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--cc-lane); gap: var(--cc-gap); padding: 0 var(--cc-gap) var(--cc-gap); }
+.cc-grid { display: grid; min-height: 0; min-width: 0; gap: var(--cc-gap); grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.cc-lane { min-height: 0; }
+.cc[data-orientation="portrait"] .cc-stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--cc-lane-portrait); }
+.cc[data-orientation="portrait"] .cc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); }
+.cc[data-orientation="portrait"] .cc-brand p { display: none; }
+.cc[data-orientation="portrait"] .cc-office { display: none; }
+
+.cc-card { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--mc-border); border-radius: 20px; background: var(--mc-surface); padding: 12px 14px; }
+.cc-card-head { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.cc-card-title { font-size: 1.1rem; font-weight: 500; margin-right: auto; white-space: nowrap; }
+.cc-chip { font-size: 0.85rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.cc-more { min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--mc-border); font-size: 0.85rem; background: var(--mc-surface-2); }
+.cc-card-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.cc-tiles { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.cc[data-orientation="portrait"] .cc-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); }
+.cc-tile { min-width: 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; border-radius: 12px; background: var(--mc-surface-2); padding: 4px 8px; }
+.cc-tile[data-current="no"] { background: transparent; border: 1px dashed var(--mc-border-strong); }
+.cc-tile-label { font-size: 0.8rem; color: var(--mc-muted); line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-tile-value { font-size: clamp(1.5rem, 4.2vh, 2.4rem); font-weight: 500; line-height: 1.05; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cc-tile-unit { font-size: 0.55em; margin-left: 3px; color: var(--mc-muted); font-weight: 400; }
+.cc-tile-note { font-size: 0.72rem; color: var(--mc-muted); line-height: 1.15; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-foot { flex: 0 0 auto; font-size: 0.85rem; color: var(--mc-muted); }
+.cc-foot b { color: var(--mc-fg); font-weight: 500; }
+.cc-lead { font-size: clamp(1.05rem, 2.6vh, 1.4rem); line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cc-list { display: flex; flex-direction: column; gap: 5px; font-size: 0.92rem; overflow: hidden; }
+.cc-list li { display: flex; gap: 8px; align-items: flex-start; }
+.cc-list li span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cc-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 999px; margin-top: 0.35em; }
+.cc-rows { display: flex; flex-direction: column; gap: 4px; font-size: 1rem; }
+.cc-rows li { display: flex; justify-content: space-between; gap: 10px; min-height: 1.6em; border-bottom: 1px solid var(--mc-border); }
+.cc-rows li span { color: var(--mc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-rows li b { font-weight: 500; white-space: nowrap; }
+.cc-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 4px 8px; font-size: 0.9rem; }
+.cc-state { display: flex; align-items: center; gap: 6px; }
+.cc-state b { font-size: 1.15rem; font-weight: 500; }
+.cc-state span:last-child { color: var(--mc-muted); }
+
+/* Characters stand in the lane and nowhere else. The layer ignores touch; only a character takes it. */
+.cc-lane-layer { position: absolute; inset: 0; pointer-events: none; }
+.cc-char { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; pointer-events: auto; background: transparent; border: 0; padding: 0; border-radius: 16px; }
+.cc-char:focus-visible { outline: 3px solid var(--mc-accent); outline-offset: 2px; }
+.cc-char-stage { display: block; position: relative; }
+.cc-char[data-activity="working"] .cc-char-stage { filter: drop-shadow(0 0 0 transparent); }
+.cc-char[data-activity="working"]::before { content: ""; position: absolute; left: 6px; right: 6px; top: 2px; height: 104px; border-radius: 50%; border: 3px solid var(--mc-ok); opacity: 0.7; }
+.cc-char[data-activity="waiting"]::before { content: ""; position: absolute; left: 6px; right: 6px; top: 2px; height: 104px; border-radius: 50%; border: 3px dashed var(--mc-warn); opacity: 0.8; }
+.cc-char-tag { margin-top: 2px; font-size: 0.78rem; line-height: 1.1; padding: 2px 8px; border-radius: 999px; background: var(--mc-surface); border: 1px solid var(--mc-border); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cc-char-tag[data-activity="working"] { border-color: var(--mc-ok); color: var(--mc-ok); }
+.cc-char-tag[data-activity="waiting"] { border-color: var(--mc-warn); color: var(--mc-warn); }
+.cc-lane-more { position: absolute; right: 8px; bottom: 4px; font-size: 0.8rem; color: var(--mc-muted); }
+.cc-sprite { display: block; position: relative; }
+.cc-sprite-img { position: absolute; background-repeat: no-repeat; image-rendering: auto; }
+.cc-initial { display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--mc-surface-2); font-size: 2rem; color: var(--mc-muted); }
+/* Decorative idle: a slow bob, only for a character who is not doing real work. Real work has a ring and a typing clip. */
+@keyframes cc-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
+.cc-bob { animation: cc-bob 4.5s ease-in-out infinite; }
+
+.cc-dialog { width: min(92vw, 860px); max-height: 88dvh; }
+.cc-spark-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px 14px; margin: 10px 0; }
+.cc-spark figcaption { font-size: 0.85rem; color: var(--mc-muted); }
+.cc-table { width: 100%; font-size: 0.9rem; border-collapse: collapse; margin-top: 8px; }
+.cc-table th, .cc-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--mc-border); vertical-align: top; }
+.cc-table thead th { font-size: 0.78rem; color: var(--mc-muted); font-weight: 500; }
+.cc-table tbody th { font-weight: 400; }
+.cc-table-note { color: var(--mc-muted); font-size: 0.8rem; }
+.cc-brief { display: flex; flex-direction: column; gap: 8px; font-size: 1rem; }
+.cc-brief li { display: flex; gap: 10px; align-items: flex-start; }
+.cc-brief-head { font-size: 1.2rem; font-weight: 500; }
+
+/* Ambient: essentials only, almost still, dark, dimmed, and shifted a few pixels each minute to spare the screen. */
+.cc[data-mode="ambient"] { --mc-bg: #0d100f; --mc-surface: #151918; --mc-surface-2: #1c211f; --mc-fg: #d3d8d2; --mc-muted: #9aa39b; --mc-border: #2a302d; filter: brightness(0.78); }
+.cc-ambient { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 16px 40px; transition: transform 4s linear; }
+.cc-ambient[data-still="yes"] { transition: none; }
+.cc-amb-clock { font-size: clamp(4rem, 16vh, 9rem); font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+.cc-amb-date { font-size: 1.4rem; color: var(--mc-muted); }
+.cc-amb-brief { max-width: 36ch; font-size: clamp(1.2rem, 3vh, 1.8rem); line-height: 1.3; margin-top: 8px; }
+.cc-amb-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; width: min(100%, 900px); margin-top: 10px; }
+.cc[data-orientation="portrait"] .cc-amb-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cc-amb-stats li { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.cc-amb-stats li span { font-size: 0.95rem; color: var(--mc-muted); }
+.cc-amb-stats li b { font-size: 2.2rem; font-weight: 400; }
+.cc-amb-stats li small { font-size: 0.5em; margin-left: 3px; color: var(--mc-muted); }
+.cc-amb-stats li em { font-size: 0.8rem; font-style: normal; color: var(--mc-muted); }
+.cc-amb-ozo { margin-top: 6px; }
+.cc-universe { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; font-size: 1.15rem; }
+.cc-universe h2 { font-size: 1.8rem; font-weight: 500; }
+
+@media (prefers-reduced-motion: reduce) { .cc-bob { animation: none; } .cc-ambient { transition: none; } }

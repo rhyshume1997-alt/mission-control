@@ -121,11 +121,18 @@ it("the files note lists paths and sizes of what is in the subfolder, and copies
 // ---- Through the real worker, with a stub Claude Code ----
 const GiB = 1024 ** 3;
 const probe = async (): Promise<Resources> => ({ ramFreeBytes: 24 * GiB, ramTotalBytes: 32 * GiB, vramFreeBytes: 15 * GiB, vramTotalBytes: 16 * GiB, gpuUtil: 2, mode: "Dev", at: Date.now() });
-const stub = join(root, "claude-stub.js");
-writeFileSync(stub, `
+// The worker only offers a Claude launcher that passes its allowlist: node running the CLI entry of a (fake) global package.
+const globalRoot = join(root, "npm-global", "node_modules");
+const packageDir = join(globalRoot, "@anthropic-ai", "claude-code");
+mkdirSync(join(packageDir, "bin"), { recursive: true });
+writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "@anthropic-ai/claude-code", version: "2.1.337", bin: { claude: "bin/claude.exe" } }));
+const stub = join(packageDir, "bin", "claude.exe");
+writeFileSync(stub, "placeholder for the native executable");
+const stubJs = stub + ".js";
+writeFileSync(stubJs, `
   const fs = require("node:fs"); const path = require("node:path");
   const args = process.argv.slice(2);
-  if (args.includes("--version")) { console.log("2.0.0 (stub)"); process.exit(0); }
+  if (args.includes("--version")) { console.log("2.1.337 (Claude Code)"); process.exit(0); }
   let stdin = ""; process.stdin.on("data", (c) => (stdin += c));
   process.stdin.on("end", () => {
     const work = (/full path: ([^)]+)\\)/.exec(stdin) || [])[1];
@@ -142,9 +149,9 @@ async function runThroughWorker(creative: WorkerConfig["creativeWorkspace"] | un
   const server = await startTestServer([queued]);
   const { token } = server.store.createEnrolment("owner@example.test");
   const enrolled = await createClient(server.url, null).enrol(token, "Desktop");
-  const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, executors: { claude_code: { enabled: true, command: process.execPath, prefixArgs: [stub], maxTurns: 5 } }, ...(creative ? { creativeWorkspace: creative } : {}) });
+  const config = configSchema.parse({ server: server.url, ...enrolled, name: "Desktop", mode: "Dev", dataDir, executors: { claude_code: { enabled: true, command: stub, prefixArgs: [], maxTurns: 5 } }, ...(creative ? { creativeWorkspace: creative } : {}) });
   const said: string[] = [];
-  const worker = createWorker({ config, dataDir, client: createClient(server.url, enrolled), executors: buildExecutors(config), probe, heartbeatMs: 200, baseEnv: process.env, say: (l) => said.push(l) });
+  const worker = createWorker({ config, dataDir, client: createClient(server.url, enrolled), executors: buildExecutors(config, () => globalRoot, (exe) => ({ command: process.execPath, args: [exe + ".js"] })), probe, heartbeatMs: 200, baseEnv: process.env, say: (l) => said.push(l) });
   const ac = new AbortController();
   const running = worker.run(ac.signal);
   return { server, said, dataDir, task: () => server.fq.task(queued.taskId)!, stop: async () => { ac.abort(); await running; await server.close(); } };

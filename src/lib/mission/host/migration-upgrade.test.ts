@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ const T0 = Date.UTC(2026, 11, 7, 18);
 const GIB = 1024 ** 3;
 const tools = ["claude_code", "codex", "gemini", "grok"];
 const password = "isolated-upgrade-test-pw";
-const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql"];
+const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql"];
 
 /** Every row of every table, in rowid order, with exactly the columns the table has now. */
 function snapshot(db: DatabaseSync, skip: string[] = []): Map<string, { columns: string[]; rows: unknown[] }> {
@@ -45,7 +46,7 @@ function reread(db: DatabaseSync, before: Map<string, { columns: string[]; rows:
 async function populate(dataDir: string, clock: { t: number }) {
   const host: MissionHost = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
+    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, companionClearance: liftedForTests, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
   });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
@@ -108,6 +109,8 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     // Viewer devices (0031) were not either.
     conn.exec("drop table viewer_devices; delete from schema_migrations where name = '0031_viewer_devices.sql'");
     // Nor were companion credentials and the host identity (0045).
+    // 0046 added the work scope to them, so its tables go first.
+    conn.exec("drop table companion_work_executions; drop table companion_work_proposals; delete from schema_migrations where name = '0046_companion_work.sql'");
     conn.exec("drop table companion_credentials; drop table host_identity; delete from schema_migrations where name = '0045_companion_credentials.sql'");
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a
     // part of another legacy plan pointing at it as well.
@@ -161,7 +164,7 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     conn.close();
 
     // The host starts on the upgraded file and still shows the legacy plans.
-    const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }] });
+    const host = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true, agentsWorkerLive: true, companionClearance: liftedForTests, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }] });
     try {
       assert.equal(Number((host.db.prepare("select count(*) as n from ws_plans where id like 'legacy-%'").get() as { n: number }).n), 2);
       assert.deepEqual(applyMigrations(host.db), [], "nothing left to apply");

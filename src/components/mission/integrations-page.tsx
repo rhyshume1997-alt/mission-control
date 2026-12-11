@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { PageIntro, Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
+import { IntegrationsOverview } from "@/components/mission/integrations-overview";
 
 /** Where each kind of connection is set up. Nothing here connects to anything; it points to the page that does. */
 const places = [
@@ -48,10 +49,12 @@ export function IntegrationsPage() {
   return (
     <div>
       <PageIntro
-        kicker="Integrations"
-        title="Where each connection lives"
-        lede="Every connection is off until you switch it on, and each kind is set up on its own page. Keys and tokens stay on the server; this page never asks for one."
+        kicker="Services and integrations"
+        title="What is connected, and whether it works"
+        lede="Every service shows one of five states, decided on the server from real evidence. Fixture and simulated data is never shown as connected or operational. Keys and tokens stay on the server; this page never asks for one."
       />
+      <IntegrationsOverview />
+      <h2 className="mt-6 mb-3 text-sm font-medium">Where each connection is set up</h2>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 [&>*]:min-w-0">
         {places.map((place) => (
           <Link

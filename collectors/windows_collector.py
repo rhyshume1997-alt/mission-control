@@ -19,6 +19,7 @@ import time
 from parsers import (NVIDIA_FIELDS, bounded_number, counter_rate, hardware_envelope, hardware_row, identity_token,
                      local_salt, opaque_id, parse_nvidia_smi, parse_nvidia_hardware)
 from transport import Collection, Deadline, run_collector
+import readings as readings_model
 
 
 def _powershell(script: str) -> str | None:
@@ -37,12 +38,21 @@ def _powershell(script: str) -> str | None:
     return completed.stdout
 
 
+# nvidia-smi is a process start and a driver call, so it is never run more often than readings_model.NVIDIA_MIN_INTERVAL
+# however quickly the collector cycles. A cached answer keeps its ORIGINAL measurement time, so the host sees its true age.
+_NVIDIA_LAST: dict = {"mono": None, "wall_ms": None, "text": None}
+
+
 def _nvidia() -> str | None:
+    now = time.monotonic()
+    last = _NVIDIA_LAST["mono"]
+    if last is not None and now - last < readings_model.NVIDIA_MIN_INTERVAL and _NVIDIA_LAST["text"] is not None:
+        return _NVIDIA_LAST["text"]
     try:
         completed = subprocess.run(
             [
                 str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/nvidia-smi.exe"),
-                "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,memory.used,memory.total",
+                "--query-gpu=" + readings_model.NVIDIA_QUERY,
                 "--format=csv,noheader,nounits",
             ],
             check=False,
@@ -54,7 +64,29 @@ def _nvidia() -> str | None:
         return f"failed: {error}"
     if completed.returncode != 0:
         return f"failed: {completed.stderr.strip() or completed.stdout.strip()}"
+    _NVIDIA_LAST.update(mono=now, wall_ms=readings_model.now_ms(), text=completed.stdout)
     return completed.stdout
+
+
+def _collect_readings(gpu_text: str | None) -> list:
+    """The shared-model readings this collector adds to the legacy payload. Never raises: a failure here must not cost the
+    cycle its CPU, memory, disk and network readings."""
+    groups: list = []
+    try:
+        measured = _NVIDIA_LAST["wall_ms"] if gpu_text is not None and _NVIDIA_LAST["text"] is gpu_text else readings_model.now_ms()
+        groups.append(readings_model.parse_nvidia_readings(gpu_text or "", measured or readings_model.now_ms()))
+    except Exception:  # noqa: BLE001 - isolation boundary
+        pass
+    try:
+        groups.append(readings_model.process_group(readings_model.process_names_windows(),
+                                                   readings_model.parse_game_names(os.environ.get("MC_GAME_PROCESSES")), readings_model.now_ms()))
+    except Exception:  # noqa: BLE001 - isolation boundary
+        pass
+    try:
+        groups.append(readings_model.hwinfo_group(readings_model.open_hwinfo_windows, readings_model.now_ms()))
+    except Exception:  # noqa: BLE001 - isolation boundary
+        pass
+    return groups
 
 
 def _bytes(script: str) -> int | None:
@@ -182,6 +214,7 @@ def collect() -> dict:
         "temperatures": None,
         "docker": None,
         "errors": errors,
+        "readings": _collect_readings(gpu_text),
     }
 
 

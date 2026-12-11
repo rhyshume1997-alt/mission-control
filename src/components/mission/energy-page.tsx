@@ -1,0 +1,203 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Panel, PageIntro, formatWhen } from "@/components/mission/bits";
+import { Button } from "@/components/ui/button";
+import { usePlatformSession } from "@/lib/mission/platform/client";
+import type { Bucket, EnergyView, Flow, Node } from "@/lib/mission/energy/view";
+import type { Figure, Label } from "@/lib/mission/energy/types";
+
+type Payload = { view: EnergyView; ozo: { facts: { text: string; label: string }[]; unavailable: string[]; notice: string }; demoNotice: string | null };
+const LABEL_TEXT: Record<Label, string> = { measured: "Measured", component_telemetry: "Component telemetry", estimate: "Estimate", forecast: "Forecast", scenario: "Illustrative scenario" };
+const LABEL_TONE: Record<Label, string> = { measured: "text-ok", component_telemetry: "text-info", estimate: "text-warn", forecast: "text-info", scenario: "text-muted" };
+
+const asPayload = (b: unknown): Payload | null => {
+  const v = (b as { view?: { status?: unknown; nodes?: unknown } } | null)?.view;
+  return v && typeof v.status === "string" && Array.isArray(v.nodes) ? (b as Payload) : null;
+};
+
+function LabelChip({ label }: { label: Label }) {
+  return <span className={`rounded border border-border px-1.5 py-0.5 text-[11px] ${LABEL_TONE[label]}`}>{LABEL_TEXT[label]}</span>;
+}
+
+function money(f: Figure) {
+  if (!f.available) return null;
+  return f.unit === "GBP" ? `£${f.value.toFixed(2)}` : `${f.value} ${f.unit}`;
+}
+
+/** One figure: the value (or why there is none), its label, and how it was worked out. */
+function FigureRow({ name, f }: { name: string; f: Figure }) {
+  return (
+    <li className="py-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-sm text-muted">{name}</span>
+        <span className="flex items-center gap-2">
+          {f.available ? <strong className="text-sm">{money(f)}</strong> : <span className="text-sm text-subtle">Unavailable</span>}
+          <LabelChip label={f.label} />
+        </span>
+      </div>
+      {!f.available && <p className="text-xs text-subtle">{f.reason}</p>}
+      <details className="text-xs text-subtle">
+        <summary className="cursor-pointer">How this was worked out</summary>
+        <p className="mt-1">{f.method}</p>
+        {f.assumptions.length > 0 && <ul className="ml-4 list-disc">{f.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>}
+      </details>
+    </li>
+  );
+}
+
+const POS: Record<Node["id"], [number, number]> = { solar: [90, 50], grid: [90, 190], house: [300, 120], ev: [510, 50], computers: [510, 190], battery: [300, 245] };
+
+function FlowDiagram({ nodes, flows, animate }: { nodes: Node[]; flows: Flow[]; animate: boolean }) {
+  return (
+    <svg viewBox="0 0 600 290" role="img" aria-label="Energy flow between solar, grid, house, EV charger, computers and a future battery" className="h-auto w-full max-w-3xl">
+      {flows.map((f) => {
+        const [x1, y1] = POS[f.from];
+        const [x2, y2] = POS[f.to];
+        const w = Math.min(6, 1.5 + f.watts / 1200);
+        return (
+          <line key={`${f.from}-${f.to}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke="currentColor" className="text-info" strokeWidth={w} strokeDasharray="8 8" strokeLinecap="round">
+            {animate && <animate attributeName="stroke-dashoffset" from="32" to="0" dur={`${Math.max(0.6, 2.4 - f.watts / 2000)}s`} repeatCount="indefinite" />}
+            <title>{`${f.from} to ${f.to}: ${f.watts} W (${f.label})`}</title>
+          </line>
+        );
+      })}
+      {nodes.map((n) => {
+        const [x, y] = POS[n.id];
+        const has = n.watts.available;
+        return (
+          <g key={n.id} transform={`translate(${x - 62} ${y - 28})`}>
+            <rect width="124" height="56" rx="8" className={`fill-surface-2 ${has ? "stroke-border" : "stroke-subtle"}`} strokeDasharray={has ? undefined : "4 4"} />
+            <text x="62" y="21" textAnchor="middle" className="fill-current text-[12px]">{n.name}</text>
+            <text x="62" y="42" textAnchor="middle" className={`text-[13px] ${has ? "fill-current font-semibold" : "fill-subtle"}`}>{has ? `${n.watts.value} W` : n.futureBattery ? "none installed" : "no reading"}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+type Grain = "hourly" | "daily" | "weekly" | "monthly";
+function BarChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
+  const max = Math.max(0.001, ...buckets.map((b) => Math.max(b.importKwh, b.solarKwh)));
+  const W = 600, H = 150, bw = W / Math.max(1, buckets.length);
+  const label = (b: Bucket) => grain === "hourly" ? new Date(b.startMs).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }) : grain === "monthly" ? b.key : b.key.slice(5);
+  return (
+    <div>
+      <svg viewBox={`0 0 ${W} ${H + 18}`} role="img" aria-label={`Grid import and solar generation, ${grain}`} className="h-auto w-full">
+        {buckets.map((b, i) => (
+          <g key={b.key}>
+            <rect x={i * bw + 1} y={H - (b.importKwh / max) * H} width={Math.max(1, bw / 2 - 1)} height={(b.importKwh / max) * H} fill="currentColor" className={b.importSlots < b.slotsExpected ? "text-subtle" : "text-info"}><title>{`${label(b)}: import ${b.importKwh} kWh (${b.importSlots} of ${b.slotsExpected} half hours read)`}</title></rect>
+            <rect x={i * bw + bw / 2} y={H - (b.solarKwh / max) * H} width={Math.max(1, bw / 2 - 1)} height={(b.solarKwh / max) * H} fill="currentColor" className={b.solarSlots < b.slotsExpected ? "text-subtle" : "text-warn"}><title>{`${label(b)}: solar ${b.solarKwh} kWh (${b.solarSlots} of ${b.slotsExpected} half hours read)`}</title></rect>
+            {(buckets.length <= 14 || i % Math.ceil(buckets.length / 8) === 0) && <text x={i * bw + bw / 2} y={H + 13} textAnchor="middle" className="fill-subtle text-[9px]">{label(b)}</text>}
+          </g>
+        ))}
+      </svg>
+      <p className="text-xs text-subtle">Left bar: grid import. Right bar (amber): solar generation. Grey bars have missing readings (counted separately for import and solar) and are lower than the truth. Axis tops out at {max.toFixed(1)} kWh.</p>
+    </div>
+  );
+}
+
+function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: () => void }) {
+  const v = p.view;
+  const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
+  const [grain, setGrain] = useState<Grain>("daily");
+  const tone = v.status === "live" ? "text-ok" : v.status === "demo" ? "text-warn" : "text-muted";
+  return (
+    <div className="space-y-4">
+      {v.demo && <p role="note" className="rounded border border-warn p-3 text-sm font-medium text-warn">{p.demoNotice ?? "DEMONSTRATION: invented readings."}</p>}
+      <Panel title="Status" extra={v.demo ? <Button size="sm" variant="secondary" onClick={onReal}>Back to real data</Button> : null}>
+        <p className={`text-sm ${tone}`}>{v.statusText}</p>
+        {v.readAt !== null && <p className="text-xs text-subtle">Last reading {formatWhen(v.readAt)}.</p>}
+        {v.status === "not_configured" && <div className="mt-2"><Button size="sm" variant="secondary" onClick={onDemo}>Preview the page with demonstration data</Button></div>}
+        <p className="mt-2 text-xs text-subtle">Read only. Mission Control never switches anything on or off and never buys anything.</p>
+      </Panel>
+
+      <Panel title="Where the energy is going now">
+        <FlowDiagram nodes={v.nodes} flows={v.flows} animate={!reduced && v.flows.length > 0} />
+        {v.flows.length === 0 ? <p className="text-sm text-muted">No flows are drawn because there are no current readings. Nothing here is guessed.</p> : (
+          <ul className="text-xs text-muted">{v.flows.map((f) => <li key={`${f.from}-${f.to}`}>{f.from} to {f.to}: {f.watts} W <LabelChip label={f.label} /></li>)}</ul>
+        )}
+        <ul className="mt-2 divide-y divide-border">{v.nodes.map((n) => <FigureRow key={n.id} name={n.name} f={n.watts} />)}</ul>
+        <h3 className="mt-3 text-sm font-medium">CPU and GPU power (not wall consumption)</h3>
+        <ul className="divide-y divide-border"><FigureRow name="CPU" f={v.telemetry.cpu} /><FigureRow name="GPU" f={v.telemetry.gpu} /></ul>
+        <p className="text-xs text-subtle">{v.telemetry.note}</p>
+      </Panel>
+
+      <Panel title="History" extra={v.charts ? <LabelChip label="measured" /> : null}>
+        {v.charts ? (
+          <>
+            <div role="tablist" className="mb-2 flex gap-2">
+              {(["hourly", "daily", "weekly", "monthly"] as Grain[]).map((g) => <Button key={g} size="sm" variant={g === grain ? "default" : "secondary"} role="tab" aria-selected={g === grain} onClick={() => setGrain(g)}>{g[0]!.toUpperCase() + g.slice(1)}</Button>)}
+            </div>
+            <BarChart buckets={v.charts[grain]} grain={grain} />
+          </>
+        ) : <p className="text-sm text-muted">{v.historyNote}</p>}
+      </Panel>
+
+      <Panel title="Costs">
+        {v.last7 ? (
+          <div className="grid gap-4 md:grid-cols-2">
+            {([["Today so far", v.today], ["Last seven days", v.last7]] as const).flatMap(([title, s]) => (s ? [[title, s] as const] : [])).map(([title, s]) => (
+              <div key={title}><h3 className="text-sm font-medium">{title}</h3>
+                <ul className="divide-y divide-border">
+                  <FigureRow name="Grid import" f={s.importKwh} /><FigureRow name="Export" f={s.exportKwh} /><FigureRow name="Solar generated" f={s.solarKwh} />
+                  <FigureRow name="Import cost" f={s.importCost} /><FigureRow name="Standing charge" f={s.standingCharge} /><FigureRow name="Export revenue" f={s.exportRevenue} /><FigureRow name="Net cost" f={s.netCost} />
+                  <FigureRow name="EV charging cost" f={s.evCost} /><FigureRow name="Workstation running cost (wall meter)" f={s.workstationCost} /><FigureRow name="Server running cost (wall meter)" f={s.serverCost} />
+                </ul></div>
+            ))}
+          </div>
+        ) : <p className="text-sm text-muted">{v.historyNote}</p>}
+        <h3 className="mt-3 text-sm font-medium">This month</h3>
+        <ul className="divide-y divide-border"><FigureRow name="Estimated monthly bill" f={v.bill.estimate} /><FigureRow name={v.bill.soFar.available && v.bill.soFar.assumptions.some((a) => /Export revenue is not included/.test(a)) ? "Import cost plus standing charge so far (export not included)" : "So far this month (net of export)"} f={v.bill.soFar} /></ul>
+        {v.tariffName && <p className="text-xs text-subtle">Tariff: {v.tariffName} ({v.tariffSource === "owner" ? "entered by you" : "supplier fixture"}).</p>}
+      </Panel>
+
+      <Panel title="Recommended times (advice only)">
+        {v.recommendations.length === 0 ? <p className="text-sm text-muted">Enter a tariff to see the cheapest times for charging and heavy jobs.</p> : (
+          <ul className="divide-y divide-border">{v.recommendations.map((r) => (
+            <li key={r.id} className="py-2"><div className="flex items-baseline justify-between gap-2"><span className="text-sm">{r.name}</span><LabelChip label="forecast" /></div>
+              <p className="text-sm text-muted">{"unavailable" in r ? `Unavailable: ${r.reason}` : r.explanation}</p>
+              <details className="text-xs text-subtle"><summary className="cursor-pointer">Assumptions</summary><ul className="ml-4 list-disc">{r.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></details></li>
+          ))}</ul>
+        )}
+        {v.cheapest.ok && <p className="mt-2 text-xs text-subtle"><LabelChip label="forecast" /> Cheapest upcoming half hours: {v.cheapest.slots.map((s) => `${new Date(s.startMs).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })} at ${s.pencePerKwh}p`).join(", ")}.</p>}
+      </Panel>
+
+      <Panel title="Unusual use" extra={v.unusual ? <LabelChip label="estimate" /> : null}>
+        {v.unusual === null ? <p className="text-sm text-muted">Needs stored readings.</p> : !v.unusual.available ? <p className="text-sm text-muted">Unavailable: {v.unusual.reason}</p> : v.unusual.anomalies.length === 0 ? <p className="text-sm text-muted">Nothing unusual in the last day, against your own earlier hours.</p> : <ul className="list-disc pl-5 text-sm">{v.unusual.anomalies.slice(0, 5).map((a) => <li key={a.startMs}>{a.explanation}</li>)}</ul>}
+        {v.unusual && <details className="text-xs text-subtle"><summary className="cursor-pointer">How this was worked out</summary><p className="mt-1">{v.unusual.method}</p><ul className="ml-4 list-disc">{v.unusual.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></details>}
+      </Panel>
+
+      <Panel title="Home battery: what if?">
+        <p className="text-sm text-muted">{v.battery.note}</p>
+        {v.battery.scenarios ? <ul className="divide-y divide-border">{v.battery.scenarios.map((s) => <div key={s.mode}><h3 className="pt-2 text-sm font-medium">{s.mode === "solar_only" ? "Store surplus solar only" : "Store surplus solar and cheap grid power"}</h3><FigureRow name="Saving per year" f={s.savedPerYear} /><FigureRow name="Payback" f={s.paybackYears} /></div>)}</ul> : <p className="text-sm text-subtle">Needs half-hourly import and export history.</p>}
+      </Panel>
+    </div>
+  );
+}
+
+export function EnergyPage(): ReactNode {
+  const session = usePlatformSession();
+  const operator = session.role === "operator";
+  const [mode, setMode] = useState<"real" | "demo">("real");
+  const [state, setState] = useState<{ s: "loading" } | { s: "failed"; text: string } | { s: "ready"; p: Payload }>({ s: "loading" });
+  useEffect(() => {
+    if (!operator) return;
+    const abort = new AbortController();
+    const load = () => fetch(mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy", { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: abort.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."))))
+      .then((b) => { const p = asPayload(b); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
+      .catch((e: Error) => { if (!abort.signal.aborted) { if (mode === "demo") setMode("real"); setState((old) => (old.s === "ready" && mode === "real" ? old : { s: "failed", text: e.message })); } });
+    void load();
+    const t = setInterval(() => void load(), 30_000);
+    return () => { abort.abort(); clearInterval(t); };
+  }, [operator, mode]);
+  return (
+    <div className="space-y-4">
+      <PageIntro kicker="Home" title="Energy" lede="What the house, the solar and the computers use and cost, in plain figures. Every number says whether it was measured, estimated or forecast." />
+      {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
+        : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
+        : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
+        : <Body p={state.p} onDemo={() => { setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setState({ s: "loading" }); setMode("real"); }} />}
+    </div>
+  );
+}

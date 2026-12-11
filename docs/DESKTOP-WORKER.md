@@ -29,6 +29,7 @@ The desktop worker lets Mission Control run agent jobs on the desktop PC. Missio
 | Subscription CLIs only for owner-started jobs | Claude Code and Codex run only when `ownerInitiated` is true. This is checked three times: by admission, by Mission Control at claim time and by the executor before it starts anything. Scheduled and autonomous jobs can only use Ollama or OpenCode. |
 | Restricted environment | A job's child process gets an allow-list of variables: system paths, the user profile folders and locale. API keys, tokens and anything named like a secret are never passed, even when an executor asks for them. That stops a stray `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` from switching a CLI to API billing. Each CLI still finds its own sign-in in the user profile. TEMP and TMP point at the job's own folder. |
 | Git hooks off | Git config is set through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n`:<br>• `core.hooksPath` points to an empty folder;<br>• `credential.helper` is cleared;<br>• `core.fsmonitor` is off;<br>• pushes to `origin` go to an invalid address.<br>`GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT=0` are also set. |
+| Fixed Claude launch | Claude Code runs from one launcher only: set `command` to the **absolute path of the native executable the global package names in `bin.claude`**, with `prefixArgs` empty. On a standard install that is `%APPDATA%\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe` (check with `npm root -g`). The worker checks the package (name, supported version 2.1.337, `bin.claude` inside the package, no links leaving it) before it runs anything, never runs a bare `claude`, a `.cmd` or `.ps1` shim, node with a script or a wrapper, and asks the executable for its version afresh before every job: it must print exactly `2.1.337 (Claude Code)`. Anything else, or another Claude Code version, and Claude Code is reported as not available. |
 | No bypass flags | The worker refuses to run any CLI with a permission-bypass flag, wherever the flag appears, including in the owner's own `prefixArgs`. Examples: `--dangerously-skip-permissions`, `bypassPermissions`, `--dangerously-bypass-approvals-and-sandbox`, `--full-auto`, `danger-full-access`. |
 | No shell | Child processes are started directly, never through a shell. Prompts for Claude Code and Codex go in on standard input, not the command line. |
 | Process tree kill | On cancel, timeout, lease loss or shutdown, the whole tree is killed: `taskkill /T /F` on Windows, the process group elsewhere. This also holds after the tool itself has exited while something it started still runs: the process group outlives its leader on Linux; on Windows the survivors are found by their parent's process ID (only those created after the tool started, and only if that ID has not been reused) and each tree is ended. |
@@ -127,25 +128,37 @@ Do these yourself, in this order:
    node workers\desktop\main.ts enrol --server https://<lenovo>.<tailnet>.ts.net --name Desktop
    ```
    The token is typed at the prompt, so it stays out of your shell history. The configuration is written to `%LOCALAPPDATA%\MissionWorker\worker.json`, readable only by you and SYSTEM.
-3. **Edit `worker.json` to enable executors and approve repositories.** Everything starts switched off. Example:
+3. **Install Claude Code where the worker can see it (only if you use it).** The worker runs Claude Code from one place only: the package's own native executable under your real npm global folder (see "Fixed Claude launch" above).
+   - Install it from your **own PowerShell window, not from inside the Claude app**, signed in as the **same Windows account the worker's scheduled task runs as**. An install made inside the Claude app is kept in that app's private file area, and the worker, which runs outside the app, cannot see it.
+     ```powershell
+     npm install -g @anthropic-ai/claude-code@2.1.337
+     ```
+   - Find the exact value for `command`:
+     ```powershell
+     (npm root -g) + "\@anthropic-ai\claude-code\bin\claude.exe"
+     ```
+     Use that full path, with the backslashes doubled, as `command` in the next step, and leave `prefixArgs` empty.
+   - Check it: run `& "<that path>" --version`. It must print exactly `2.1.337 (Claude Code)`. The file must exist, and `npm root -g` must be the folder it sits under. Sign in once with `& "<that path>"` if it asks.
+   - If Claude Code is later updated to another version, the worker reports Claude Code as not available until the supported version in Mission Control is changed.
+4. **Edit `worker.json` to enable executors and approve repositories.** Everything starts switched off. Example:
    ```json
    {
      "mode": "Dev",
      "repos": { "site": { "path": "C:\\Users\\me\\Projects\\site", "projects": ["build-ai-here"] } },
      "executors": {
        "ollama": { "enabled": true, "endpoint": "http://127.0.0.1:11434", "models": ["qwen2.5-coder:14b"] },
-       "claude_code": { "enabled": true, "command": "C:\\Users\\me\\.local\\bin\\claude.exe", "prefixArgs": [], "maxTurns": 40 },
+       "claude_code": { "enabled": true, "command": "C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe", "prefixArgs": [], "maxTurns": 40 },
        "codex": { "enabled": true, "command": "C:\\Program Files\\nodejs\\node.exe", "prefixArgs": ["C:\\path\\to\\codex.js"] }
      }
    }
    ```
-   A CLI installed as an npm `.cmd` shim cannot be started without a shell. Point `command` at `node.exe` and put the CLI's JavaScript entry file in `prefixArgs`.
-4. **Check the setup.** Run:
+   For Codex, Gemini and other CLIs installed as an npm `.cmd` shim (which cannot be started without a shell), point `command` at `node.exe` and put the CLI's JavaScript entry file in `prefixArgs`. This never applies to Claude Code: Claude Code must use its absolute native executable with empty `prefixArgs` (see "Fixed Claude launch" above), and the worker refuses any other form.
+5. **Check the setup.** Run:
    ```powershell
    node workers\desktop\main.ts status
    ```
    It shows the versions found, free memory and what could start now.
-5. **Start it at sign-in.** Run `workers\desktop\install-worker.ps1`. It registers a per-user scheduled task that starts at sign-in, with normal rights. It has not been run as part of this work.
+6. **Start it at sign-in.** Run `workers\desktop\install-worker.ps1`. It registers a per-user scheduled task that starts at sign-in, with normal rights. It has not been run as part of this work.
 
 To remove the worker, revoke it in Mission Control (`POST /api/v1/workers/<id>/revoke`), then run:
 

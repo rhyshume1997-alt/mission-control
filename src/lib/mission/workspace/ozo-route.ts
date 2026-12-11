@@ -129,7 +129,20 @@ export function describe(a: Action): string {
 
 /** Steps 1 and 2: no model. Null means the model (or the owner) has to decide. */
 export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
-  if (parseNamedTool(text) || parseForward(text) || parseManual(text)) return { kind: "deterministic", why: "The message names its tool, so it goes the ordinary way." };
+  // Ozo never starts work. A message that names its tool is still only a proposal the owner approves with a tap (hotfix: it used to be sent at once).
+  const forward = parseForward(text);
+  if (forward) {
+    if (!hasLastReply) return { kind: "ask", question: NO_REPLY, by: "rules" };
+    if (forward.to === "chatgpt") return { kind: "ask", question: "ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.", by: "rules" };
+    const action: Action = { type: "forward_last", to: forward.to, note: forward.note };
+    return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
+  }
+  const named = parseNamedTool(text);
+  if (named) {
+    const action: Action = { type: "send", to: named.tool, text: named.objective || text.trim() };
+    return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
+  }
+  if (parseManual(text)) return { kind: "deterministic", why: "This only prepares a prompt for you to copy across; nothing is sent." };
   const k = keywordTarget(text);
   if (!k) return null;
   const provider = keywordProvider[k];
