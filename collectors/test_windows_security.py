@@ -6,6 +6,9 @@ No PowerShell runs in these tests.
 """
 
 import copy
+import os
+import tempfile
+from unittest import mock
 import json
 import re
 import sys
@@ -438,9 +441,11 @@ class Cycle(unittest.TestCase):
             def stop(_):
                 if next(calls) == 1:
                     raise KeyboardInterrupt
-            with self.assertRaises(KeyboardInterrupt):
-                transport.run_collector(lambda: {"hostname": "desktop"}, False, clock=Clock(), sleep=stop,
-                                        security_observe=observe)
+            # run_collector keeps its single-instance lock beside the configuration file, so give it a folder of its own.
+            with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"MC_COLLECTOR_CONFIG": os.path.join(folder, "collector.json")}):
+                with self.assertRaises(KeyboardInterrupt):
+                    transport.run_collector(lambda: {"hostname": "desktop"}, False, clock=Clock(), sleep=stop,
+                                            security_observe=observe)
         finally:
             transport.load_config, transport.post = saved
         self.assertEqual(order, ["post", "read", "post+security"])

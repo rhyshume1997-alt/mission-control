@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import errno
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import json
 import math
@@ -499,6 +499,24 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
     clock = clock or time.monotonic
     sleep = sleep or time.sleep
     directory = Path(os.environ.get("MC_COLLECTOR_CONFIG", "collector.json")).resolve().parent
+    if once:
+        return _collect_loop(config, directory, collect, once, hardware_collect, clock, sleep, security_observe, sources_observe)
+    # One long-running collector per configuration folder. The lock is held by the OS for as long as this process lives and is
+    # released the instant it ends however it ends, so a killed collector never leaves a stale lock and a restart never
+    # runs two copies. `--once` (the installer's enrolment check) does not take it, so it can run beside the service.
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(run_lock(directory / "collector-instance.json"))
+        except FileExistsError:
+            print("Another collector is already running for this configuration; this one is exiting", file=sys.stderr)
+            return 3
+        except OSError as error:
+            # Telemetry matters more than the guard: a folder this process cannot lock in must not stop it reporting.
+            print(f"Single-instance lock unavailable ({type(error).__name__}); continuing without it", file=sys.stderr)
+        return _collect_loop(config, directory, collect, once, hardware_collect, clock, sleep, security_observe, sources_observe)
+
+
+def _collect_loop(config, directory, collect, once, hardware_collect, clock, sleep, security_observe, sources_observe) -> int:
     cycle = HardwareCycle(config, directory, hardware_collect, clock)
     security = SecurityCycle(config, security_observe, clock)
     sources = SourcesCycle(config, sources_observe, clock)

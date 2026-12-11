@@ -30,7 +30,8 @@
     "rig:qc": "node scripts/character-rig/qc.mjs",
     "rig:office": "node scripts/character-rig/office-atlas.mjs",
     "package": "node scripts/package-release.mjs",
-    "rehearse": "node scripts/rehearse-install.mjs"
+    "rehearse": "node scripts/rehearse-install.mjs",
+    "lifecycle:task-test": "node scripts/lifecycle-task-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.17.0",
