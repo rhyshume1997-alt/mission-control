@@ -16,6 +16,10 @@ Replace every `<placeholder>` with your own value; none is filled in here becaus
 
 They do different jobs. The first is "reach my things"; the others are "route my traffic". The first needs no router change.
 
+**Defaults: the household VPN gateway, subnet routing, the exit node and replacing anyone's DNS all stay DISABLED.** Nothing here turns
+them on. **Household-wide routing (everything in the house through a VPN) and household-wide DNS are out of scope of this document:**
+sections 7.2 and 6.3 describe them only so the risks are known; each would need its own reviewed design and its own approval.
+
 ## 2. Network picture
 
 ```mermaid
@@ -123,6 +127,14 @@ Why you might: on hotel or café Wi-Fi your phone's internet goes home through y
 becomes your phone's speed, and the Lenovo becomes a router for your traffic. **Decide a separate device for this if you can.**
 
 ```sh
+# STEP 0, before changing anything: RECORD the current values, so the rollback can put back exactly these and not a guess.
+# Docker itself may already need ip_forward=1; "turn it off again" could break every container's network.
+sudo install -d -m 700 /var/lib/homelab
+{ echo "net.ipv4.ip_forward=$(sysctl -n net.ipv4.ip_forward)"
+  echo "net.ipv6.conf.all.forwarding=$(sysctl -n net.ipv6.conf.all.forwarding)"
+  echo "net.ipv6.conf.default.forwarding=$(sysctl -n net.ipv6.conf.default.forwarding)"; } | sudo tee /var/lib/homelab/sysctl-before-exitnode.txt
+cat /var/lib/homelab/sysctl-before-exitnode.txt        # read them; write them somewhere off the Lenovo too
+
 # Enable (on the Lenovo). Prefer `set` over `up`: `tailscale up` resets any flag you leave out.
 echo 'net.ipv4.ip_forward = 1'          | sudo tee    /etc/sysctl.d/99-homelab-exitnode.conf
 echo 'net.ipv6.conf.all.forwarding = 1' | sudo tee -a  /etc/sysctl.d/99-homelab-exitnode.conf
@@ -136,7 +148,11 @@ tailscale set --exit-node=<lenovo-tailnet-name> --exit-node-allow-lan-access=tru
 # Rollback (the test device first, then the Lenovo)
 tailscale set --exit-node=
 sudo tailscale set --advertise-exit-node=false
-sudo rm /etc/sysctl.d/99-homelab-exitnode.conf && sudo sysctl --system
+sudo rm /etc/sysctl.d/99-homelab-exitnode.conf
+# Removing the file does NOT undo the running values: `sysctl --system` only re-reads files, it does not reset a value nobody sets any more.
+# Put back, explicitly, what step 0 recorded (this loop reads the saved file; it never assumes 0):
+while IFS== read -r k v; do sudo sysctl -w "$k=$v"; done < /var/lib/homelab/sysctl-before-exitnode.txt
+sudo sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv6.conf.default.forwarding   # compare with the file
 #   and in the admin console, disable the exit-node route.
 ```
 Checks: section 4 before and after. The existing note in `deploy/homelab/adguard/EXIT-NODE.md` covers AdGuard with an exit node.
@@ -167,9 +183,15 @@ In order, stopping at the first failure:
    Keep a second device on normal DNS so you can search for the fix if DNS breaks.
 4. **Stage 3, tailnet-wide, optional.** Tailscale admin console > DNS > add the Lenovo's Tailscale address as a global nameserver and
    turn on "Override DNS servers", or set it only as **split DNS** for a domain. Rollback: remove the nameserver in the console.
-5. **Stage 4, household, optional and separate approval.** Router DHCP hands out the Lenovo as DNS. Never make it the only DNS: give a
-   second, normal resolver, so that a Lenovo reboot does not take the house offline. Rollback: put the router DNS setting back (write down
-   the old values before you change anything).
+5. **Stage 4, household DNS: NOT part of this plan.** Handing the Lenovo out as the house's DNS means AdGuard must answer on a LAN address, and
+   section 3 says it must never listen on the LAN address or `0.0.0.0`; the compose overlay refuses to render that on purpose. The two
+   cannot both stand. It needs its own reviewed design first (a fixed LAN address, a firewall that lets only the LAN's own range reach port 53
+   so it is never an open resolver, changed port checks in `validate.sh`, a decision on the query log of every household device, and a
+   rehearsed rollback). `deploy/homelab/adguard/HOUSEHOLD-ROLLOUT.md` is an early outline of those questions, not an approved plan.
+   Also know this: **a second, "normal" resolver in the router's DNS settings does not guarantee AdGuard is used.** Devices choose between the
+   two at will (some use whichever answers first, some alternate, some stick to the last that worked), so filtering would be
+   unpredictable, and when the Lenovo is down the second resolver is silently used and nothing tells you. A fallback keeps the house online;
+   it does not give you ad blocking you can rely on. Browsers with their own DNS-over-HTTPS and devices with hard-coded DNS bypass it either way.
 
 MagicDNS and private-DNS options, so you choose knowingly:
 
@@ -202,7 +224,7 @@ No provider is chosen, added or paid for here. Tailscale's own Mullvad exit node
   Other devices are untouched. Rollback is one device's setting.
 - **Household-wide.** Change the router's DHCP "default gateway" to the gateway box (or enable the router's VPN client for everyone).
   Everything breaks together if the gateway fails; smart TVs, games consoles and video calls can misbehave through a VPN; some
-  services block VPN addresses. A bad rollback means every device is offline until fixed. **Do not do this first.** Do it only after a
+  services block VPN addresses. A bad rollback means every device is offline until fixed. **Do not do this first, and it is not part of this design's scope** (see Defaults at the top). If you ever decide to, do it only after a
   week of selected-device use, at a time you are at home, with the router's previous settings written down and its factory-reset
   procedure to hand.
 
@@ -215,9 +237,15 @@ No provider is chosen, added or paid for here. Tailscale's own Mullvad exit node
   *through the tunnel* (the provider's, or AdGuard reached over the tunnel); drop outgoing port 853 (DNS-over-TLS) and block known DNS-over-HTTPS
   hosts the device may try; do not leave a LAN DNS address in the device's settings. Check with a DNS-leak test page from the selected device: the only resolver shown is
   the intended one.
-- **IPv6.** The commonest leak: the tunnel carries IPv4 only and the device sends IPv6 straight to your ISP. Either (a) route IPv6 through
-  the tunnel only if the provider gives an IPv6 address, or (b) drop all forwarded IPv6 on the gateway (`ip6tables -P FORWARD DROP`) and do not advertise a default
-  IPv6 route to those devices. Default to (b).
+- **IPv6.** The commonest leak: the tunnel carries IPv4 only and the device sends IPv6 straight to your ISP. **Dropping forwarded IPv6 on the
+  gateway is not enough on its own.** A selected device that sets the gateway for IPv4 still gets its IPv6 default route from the
+  *router's* router advertisements and talks to the ISP through the router directly, never touching the gateway at all, so the gateway's
+  `ip6tables` rule never sees that traffic. To stop the leak, one of these is needed for each selected device, and then it must be tested:
+  (a) turn IPv6 off on the device (its own network setting; rollback is turning it back on); (b) turn off the router's IPv6 or its
+  router advertisements for that device's network (a router change: owner approval, written-down previous settings); or (c) route IPv6
+  through the tunnel only if the provider gives an IPv6 address, with the gateway as the device's IPv6 router. Default to (a). Also keep
+  the gateway's own rule (forward policy drop, no IPv6 forwarded) as the second layer. **Check:** from the selected device, a test
+  page must show no IPv6 address at all (or only the provider's), and `ping -6` to a public address must fail.
 - **Failover.** Two behaviours; pick per device. *Fail closed* (default): no tunnel, no internet, a notification (ntfy `mc-warning`). *Fail
   open*: a watchdog that sees the tunnel dead for N seconds switches the device's route back to the router and sends `mc-warning`; it
   must never do this silently. A second provider endpoint (a second WireGuard peer, same provider) can be tried before giving up.
@@ -238,8 +266,9 @@ nft add table ip gwnat
 nft add chain ip gwnat post '{ type nat hook postrouting priority 100; }'
 nft add rule  ip gwnat post oifname "<wg-if>" masquerade
 nft add rule  inet gw forward ip6 daddr ::/0 drop        # IPv6 never forwarded
-# Rollback: the whole thing is these two tables.
-nft delete table inet gw ; nft delete table ip gwnat ; sysctl -w net.ipv4.ip_forward=0
+# Before the first line above, RECORD the old value:  sysctl -n net.ipv4.ip_forward  > /var/lib/homelab/ipforward-before-gateway.txt
+# Rollback: the whole thing is these two tables, plus the recorded value (never assume it was 0; Docker may need 1):
+nft delete table inet gw ; nft delete table ip gwnat ; sysctl -w net.ipv4.ip_forward="$(cat /var/lib/homelab/ipforward-before-gateway.txt)"
 # and the device's gateway setting (or router rule) back to the router's address.
 ```
 
