@@ -14,6 +14,8 @@ export type HostConfig = {
   platformSimulation?: boolean;
   networkLive?: boolean;
   hardwareGrants?: ReadonlySet<string>;
+  /** Emails of viewer accounts the owner has authorised for the tablet feed (MC_TABLET_VIEWERS). An ordinary viewer is refused. */
+  tabletViewers?: ReadonlySet<string>;
   /** Test and replay hooks only. Production leaves both unset. */
   hardwareLimits?: Partial<import("./hardware.ts").HardwareLimits>;
   now?: () => number;
@@ -126,6 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     operatorPassword: password,
     publicOrigin: origin?.origin,
     platformSimulation: env.NODE_ENV !== "production" && env.MC_PLATFORM_SIMULATION === "1",
+    tabletViewers: new Set((env.MC_TABLET_VIEWERS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter((e) => /^[^\s@,]{1,64}@[^\s@,]{1,120}$/.test(e)).slice(0, 8)),
     hardwareGrants: new Set(!previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_HARDWARE_LIVE === "1"
       ? (env.MC_HARDWARE_COLLECTORS ?? "").split(",").map((id) => id.trim()).filter((id) => /^[a-f0-9-]{36}$/.test(id)).slice(0,16)
       : []),

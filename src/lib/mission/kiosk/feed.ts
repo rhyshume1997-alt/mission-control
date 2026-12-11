@@ -2,12 +2,12 @@ import type { OfficeSnapshot } from "../characters/office-state.ts";
 import { STALE_AFTER_MS } from "./backoff.ts";
 
 /**
- * The kiosk's view of its connection, as a reducer so the transition from "healthy" to "failed" can be tested.
+ * The kiosk's view of its connection (generic over what the snapshot holds: the office state, or the Command Centre's tablet feed), as a reducer so the transition from "healthy" to "failed" can be tested.
  * `trusted` is true only after a successful poll and is dropped the moment anything goes wrong: a failed poll, a
  * 401 or 404, or the device going offline. A dropped reading is never shown as current again until a real poll succeeds.
  */
-export type FeedState = {
-  snapshot: OfficeSnapshot | null;
+export type FeedState<S = OfficeSnapshot> = {
+  snapshot: S | null;
   lastOkAt: number | null;
   failures: number;
   nextTryAt: number | null;
@@ -18,17 +18,17 @@ export type FeedState = {
   trusted: boolean;
 };
 
-export type FeedEvent =
-  | { type: "ok"; snapshot: OfficeSnapshot; at: number }
+export type FeedEvent<S = OfficeSnapshot> =
+  | { type: "ok"; snapshot: S; at: number }
   | { type: "failed"; failures: number; nextTryAt: number; online: boolean }
   | { type: "signed-out"; nextTryAt: number }
   | { type: "offline" }
   | { type: "online" }
-  | { type: "fixture"; snapshot: OfficeSnapshot; at: number };
+  | { type: "fixture"; snapshot: S; at: number };
 
-export const initialFeed = (): FeedState => ({ snapshot: null, lastOkAt: null, failures: 0, nextTryAt: null, signedOut: false, authLost: false, online: true, trusted: false });
+export const initialFeed = <S = OfficeSnapshot>(): FeedState<S> => ({ snapshot: null, lastOkAt: null, failures: 0, nextTryAt: null, signedOut: false, authLost: false, online: true, trusted: false });
 
-export function reduceFeed(state: FeedState, event: FeedEvent): FeedState {
+export function reduceFeed<S = OfficeSnapshot>(state: FeedState<S>, event: FeedEvent<S>): FeedState<S> {
   switch (event.type) {
     case "ok":
     case "fixture":
@@ -46,5 +46,5 @@ export function reduceFeed(state: FeedState, event: FeedEvent): FeedState {
 }
 
 /** Whether the snapshot may be shown as current: trusted and recent. A resumed suspended tab fails the age test. */
-export const feedIsCurrent = (state: FeedState, now: number): boolean =>
+export const feedIsCurrent = <S>(state: FeedState<S>, now: number): boolean =>
   state.trusted && state.snapshot !== null && state.lastOkAt !== null && now - state.lastOkAt <= STALE_AFTER_MS;

@@ -60,6 +60,7 @@ import { createBriefingRouter } from "./ozo-updates-router.ts";
 import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
+import { createTabletFeed, type TabletFeedBuilder } from "./tablet-feed-host.ts";
 import { companionActor, companionScopesFor, createCompanionCredentials } from "./companion-credentials.ts";
 import { deviceTools, policyFingerprint } from "./companion-work.ts";
 import { companionApprovals, decideForCompanion } from "./companion-approvals.ts";
@@ -524,6 +525,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const work = companionWork(snapshot, { project: (id) => projects.get(id) ?? null, lines: (id) => ctx.workerStore.logs(id, null, 8) });
       return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work, companionSys(snapshot.sys)));
     }
+    if (path === "/api/v1/tablet/feed") {
+      // The restricted tablet feed: readings and counts only, read-only. The operator may read it, and so may a viewer
+      // account the owner has named in MC_TABLET_VIEWERS. An ordinary viewer is refused, and so is every credential of a
+      // collector, worker, companion or viewer device. It has no write counterpart.
+      const user = userFromRequest(ctx, request);
+      if (!user) return json({ error: "unauthorised" }, 401);
+      if (user.role !== "operator" && !ctx.config.tabletViewers?.has(user.email.toLowerCase())) return json({ error: "forbidden" }, 403);
+      if (method !== "GET") return json({ error: "method_not_allowed" }, 405, new Headers({ allow: "GET" }));
+      return json(await tabletFor(ctx)(), 200, new Headers({ "cache-control": "no-store" }));
+    }
     if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path.startsWith("/api/v1/sys/")) {
       return await ctx.sys({
@@ -959,7 +970,7 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
   if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
   const now = ctx.config.now?.() ?? Date.now();
-  const normalized = body ? normalizeTelemetry(body) : null;
+  const normalized = body ? normalizeTelemetry(body, now) : null;
   const payload = JSON.stringify(normalized);
   if (Buffer.byteLength(payload) > 8_000) return json({ error: "payload_too_large" }, 413);
   if (collector.last_heartbeat_at != null && now - collector.last_heartbeat_at < 2_000) {
@@ -1106,6 +1117,22 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
 }
 
 /** The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs. */
+const tabletBuilders = new WeakMap<Ctx, TabletFeedBuilder>();
+function tabletFor(ctx: Ctx): TabletFeedBuilder {
+  let builder = tabletBuilders.get(ctx);
+  if (!builder) {
+    builder = createTabletFeed({
+      db: ctx.db, dataDir: ctx.config.dataDir, clock: () => ctx.config.now?.() ?? Date.now(),
+      simulated: ctx.config.previewSession === true || ctx.config.platformSimulation === true,
+      snapshot: () => (ctx.platform.enabled("agents") ? officeSnapshot(ctx) : null),
+      overview: () => ctx.integrations.overview(),
+      fleetEnabled: () => ctx.platform.enabled("fleet"),
+    });
+    tabletBuilders.set(ctx, builder);
+  }
+  return builder;
+}
+
 function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
   const now = (ctx.config.now ?? Date.now)();
   return {

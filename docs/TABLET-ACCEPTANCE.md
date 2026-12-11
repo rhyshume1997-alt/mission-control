@@ -72,3 +72,17 @@ There are six: Office, Work, Security, Monitoring, Services, Hardware. Kiosk mod
 If anything differs, note the row number and what you saw instead.
 
 Note on the keyboard: if the tablet has a keyboard, Tab and the arrow keys move between the panel tabs, Escape closes Settings, and Enter wakes a dimmed screen.
+
+## Command Centre (`/kiosk?mode=command`)
+
+All rows below are NOT RUN on the physical tablet. Automated unit and route tests exist; screenshots at 1340x800, 800x1340 and 1440x900 are NOT RUN (the script is `docs/evidence/command-centre-2026-12-11/capture.mjs`; overnight free memory was below the 3 GB limit).
+
+| Check | Result |
+| --- | --- |
+| Fits 1340x800 without scrolling | NOT RUN |
+| Works in portrait | NOT RUN |
+| Characters never cover readings | NOT RUN (placement unit-tested only) |
+| Ambient dims and shifts the picture | NOT RUN |
+| Animation and polling stop when the page is hidden | NOT RUN |
+| Reduced motion gives still sprites | NOT RUN |
+| Viewer session loads the feed; signed out shows a clear message | NOT RUN in a browser (route auth tested) |
