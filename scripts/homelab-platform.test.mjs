@@ -2,7 +2,7 @@
 // compose rules, the IPTV validator and the service-data backup wrappers. Nothing here touches the Lenovo.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,7 +59,8 @@ test("inspection script: runs here, reads only, and ends with the FACTS block", 
 const fits = join(repo, "deploy/homelab/check-fits.sh");
 function facts(over = {}) {
   const f = { mem_total_mb: 16000, mem_available_mb: 12000, swap_total_mb: 2048, cpus: 4, docker_disk_total_mb: 400000, docker_disk_used_mb: 100000,
-    media_disk_total_mb: 2000000, media_disk_used_mb: 500000, ...over };
+    media_disk_total_mb: 2000000, media_disk_used_mb: 500000, docker_present: "yes", docker_info_ok: "yes", docker_inspect_ok: "yes", docker_disk_from_docker_root: "yes",
+    running_container_mem_limits_mb: 0, running_containers_without_limit: 0, ...over };
   const dir = mkdtempSync(join(tmpdir(), "fits-"));
   const p = join(dir, "inspection.txt");
   writeFileSync(p, `junk header\n== FACTS ==\n${Object.entries(f).filter(([, v]) => v !== null).map(([k, v]) => `${k}=${v}`).join("\n")}\nEND\n`);
@@ -77,7 +78,7 @@ test("fits check: refuses past 80% RAM, and says so", bashOpts, () => {
   // 8 GB host, 3 GB in use: 3072 + 7936 (all services) is far past 80%
   const r = runFits(facts({ mem_total_mb: 8192, mem_available_mb: 5120 }), "all");
   assert.equal(r.status, 1);
-  assert.match(r.stdout, /REFUSED: RAM would pass 80%/);
+  assert.match(r.stdout, /REFUSED: RAM \(current usage\) would pass 80%/);
   // the exact boundary: 80% of 10000 = 8000; used 6000 + 2000 of limits is allowed, 2001 is not
   const boundary = runFits(facts({ mem_total_mb: 10000, mem_available_mb: 4000, cpus: 4 }), "searxng", "searxng", "searxng", "searxng"); // 4 x 512 = 2048
   assert.equal(boundary.status, 1);
@@ -105,6 +106,73 @@ test("fits check: unknown service, missing facts and non-Linux numbers are refus
   assert.equal(runFits(facts({ mem_available_mb: 0 }), "n8n").status, 2);
   assert.equal(runFits(join(dir, "missing.txt"), "n8n").status, 2);
   assert.equal(spawnSync("bash", [fits], { encoding: "utf8" }).status, 2);
+});
+
+test("every path that starts a service refuses a volume left by an incomplete restore", () => {
+  const code2 = (f) => readFileSync(join(repo, f), "utf8").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+  const walk = (d) => readdirSync(join(repo, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`]));
+  const starters = walk("deploy").filter((f) => f.endsWith(".sh") && !/restore-guard|restore-check|\/backup\/|volume-(backup|restore)|backup-crypt|validate\.sh/.test(f)
+    && /\bup -d\b|up --no-start|homelab_main/.test(code2(f)));
+  assert.ok(starters.length >= 9, `found the installers: ${starters.join(" ")}`);
+  for (const f of starters) {
+    const t = code2(f);
+    assert.match(t, /rg_usable(_compose)?\b|homelab-lib\.sh/, `${f} checks restored volumes (directly or through the shared installer)`);
+    if (/homelab-lib\.sh/.test(t) && !/rg_usable/.test(t)) assert.match(code2("deploy/homelab/lib/homelab-lib.sh"), /rg_usable "\$v" \|\| fail/);
+  }
+  for (const f of ["deploy/install-host.sh", "deploy/homelab/personal-cloud.sh"]) assert.ok(starters.includes(f) && /rg_usable_compose/.test(code2(f)), `${f} is covered`);
+  // the check comes BEFORE anything is started
+  const ih = code2("deploy/install-host.sh");
+  assert.ok(ih.indexOf("rg_usable_compose") < ih.indexOf("up -d --build"), "install-host.sh checks before it starts");
+  const pc = code2("deploy/homelab/personal-cloud.sh");
+  assert.ok(pc.indexOf("rg_usable_compose") < pc.indexOf('exec docker "${args[@]}" up -d'), "personal-cloud.sh checks before it starts");
+});
+
+test("fits check: existing containers' limits count (the capacity budget), separately from current usage", bashOpts, () => {
+  // ChatGPT's false-FITS case: 8,192 MiB host, 6,144 MiB of existing limits, Immich's 2,432 MiB on top. Little is in use right now, so the usage estimate alone says fits.
+  const over = { mem_total_mb: 8192, mem_available_mb: 7800, running_container_mem_limits_mb: 6144 };
+  const r = runFits(facts(over), "immich");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /RAM, current usage : /); assert.match(r.stdout, /RAM, capacity budget: 6144 MB of limits already running/);
+  assert.match(r.stdout, /REFUSED: RAM \(capacity budget/); assert.doesNotMatch(r.stdout, /REFUSED: RAM \(current usage/);
+  assert.equal(runFits(facts({ ...over, running_container_mem_limits_mb: 1024 }), "immich").status, 0, "with small existing limits it fits");
+  // unlimited containers: unknown, refused; or only with an explicit assumption per container
+  const unl = { mem_total_mb: 16000, mem_available_mb: 12000, running_containers_without_limit: 3, running_container_mem_limits_mb: 1000 };
+  const u = runFits(facts(unl), "uptime-kuma");
+  assert.equal(u.status, 1); assert.match(u.stdout, /capacity budget: UNKNOWN: 3 running container/);
+  const withAssume = (mb) => spawnSync("bash", [fits, facts(unl), "uptime-kuma"], { encoding: "utf8", env: { ...process.env, HOMELAB_ASSUME_UNLIMITED_MB: String(mb) } });
+  assert.equal(withAssume(1000).status, 0); assert.equal(withAssume(4000).status, 1);
+});
+
+test("fits check: inconsistent, missing or uncertain facts are refused as bad input, never certified", bashOpts, () => {
+  // ChatGPT's second false-FITS case: 8,192 MiB total with 16,384 MiB available made used memory negative.
+  const neg = runFits(facts({ mem_total_mb: 8192, mem_available_mb: 16384 }), "n8n");
+  assert.equal(neg.status, 2); assert.match(neg.stderr, /available RAM \(16384 MB\) is more than total RAM \(8192 MB\)/);
+  assert.match(runFits(facts({ docker_disk_total_mb: 1000, docker_disk_used_mb: 2000 }), "n8n").stderr, /Docker disk used \(2000 MB\) is more than its capacity/);
+  for (const k of ["running_container_mem_limits_mb", "running_containers_without_limit", "docker_present", "docker_info_ok", "docker_inspect_ok", "docker_disk_from_docker_root"]) {
+    const r = runFits(facts({ [k]: null }), "n8n"); assert.equal(r.status, 2, `${k} missing`);
+  }
+  for (const k of ["docker_present", "docker_info_ok", "docker_inspect_ok", "docker_disk_from_docker_root"]) {
+    const r = runFits(facts({ [k]: "no" }), "n8n"); assert.equal(r.status, 2, `${k}=no`); assert.match(r.stderr, /REFUSED/);
+  }
+});
+
+test("inspect-lenovo.sh: a failed Docker query is reported as failed, never as no containers or the root filesystem", bashOpts, () => {
+  const dir = mkdtempSync(join(tmpdir(), "insp-"));
+  const bin = join(dir, "bin"); mkdirSync(bin);
+  const stub = (body) => { writeFileSync(join(bin, "docker"), `#!/usr/bin/env bash\n${body}\n`); chmodSync(join(bin, "docker"), 0o755); };
+  const run = () => spawnSync("bash", [join(repo, "deploy/homelab/inspect-lenovo.sh")], { encoding: "utf8", env: { ...process.env, PATH: `${bin.replaceAll("\\", "/")}:${process.env.PATH}` } }).stdout;
+  const get = (out, k) => (out.match(new RegExp(`^${k}=(.*)$`, "m")) ?? [])[1];
+  stub('case "$1" in info) exit 1;; ps) exit 1;; *) exit 1;; esac');
+  let out = run();
+  assert.equal(get(out, "docker_info_ok"), "no"); assert.equal(get(out, "docker_inspect_ok"), "no"); assert.equal(get(out, "docker_disk_from_docker_root"), "no");
+  // info works, the container listing works, but inspecting them fails: not "0 containers"
+  stub(`case "$1" in info) echo "${dir.replaceAll("\\", "/")}";; ps) echo abc123;; inspect) exit 1;; *) exit 1;; esac`);
+  out = run();
+  assert.equal(get(out, "docker_info_ok"), "yes"); assert.equal(get(out, "docker_inspect_ok"), "no"); assert.equal(get(out, "docker_disk_from_docker_root"), "yes");
+  // everything works, one container with a limit and one without
+  stub(`case "$1" in info) echo "${dir.replaceAll("\\", "/")}";; ps) printf 'a\\nb\\n';; inspect) printf '1073741824\\n0\\n';; *) exit 1;; esac`);
+  out = run();
+  assert.equal(get(out, "docker_inspect_ok"), "yes"); assert.equal(get(out, "running_container_mem_limits_mb"), "1024"); assert.equal(get(out, "running_containers_without_limit"), "1");
 });
 
 test("fits check: only reads; no write or network commands in it", () => {
@@ -466,6 +534,9 @@ env | grep '^HOMELAB_' | sort >> "${log}"
 case "$*" in
   "ps --filter label=com.docker.compose.project="*) [ "$PS_FAIL" = 1 ] && exit 1; printf '%s' "$PS_PROJECT";;
   "ps --format"*) [ "$PS_FAIL" = 1 ] && exit 1; printf '%s' "$PS_ALL";;
+  "compose "*"config --format json") printf '%s' "$PC_CONFIG";;
+  "volume ls -q") [ "$VOL_FAIL" = 1 ] && exit 1; printf '%s\\n' $VOLS;;
+  "volume inspect"*) printf '%s' "$VOL_OP";;
   "network ls -q") [ "$NET_FAIL" = ls ] && exit 1; printf '%s' "$NETS" | cut -d'|' -f1;;
   "network inspect"*) [ "$NET_FAIL" = inspect ] && exit 1; id="\${@: -1}"; printf '%s\\n' "$NETS" | grep "^$id|" | cut -d'|' -f2-4 | tr '|' '|';;
 esac
@@ -477,18 +548,18 @@ exit 0
   const personal = join(etc, "homelab-nextcloud-personal/env"), business = join(etc, "homelab-nextcloud-business/env");
   const pw = (tag) => `${tag}-${"x".repeat(8)}-${process.pid}-secretvalue`;
   writeFileSync(personal, `POSTGRES_PASSWORD=${pw("p1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("p2")}\nNEXTCLOUD_ADMIN_USER=admin\n`, { mode: 0o600 });
-  const base = { ...process.env, PATH: `${dir.replaceAll("\\", "/")}:${process.env.PATH}`, HOMELAB_PERSONAL_CLOUD_ETC: etc.replaceAll("\\", "/") };
+  const base = { ...process.env, PATH: `${dir.replaceAll("\\", "/")}:${process.env.PATH}`, HOMELAB_PERSONAL_CLOUD_ETC: etc.replaceAll("\\", "/"), PC_CONFIG: '{"volumes":{}}' };
   for (const k of Object.keys(base)) if (k.startsWith("HOMELAB_") && k !== "HOMELAB_PERSONAL_CLOUD_ETC") delete base[k];
   const run = (args, env = {}) => { try { writeFileSync(log, ""); } catch { /* fresh */ } return spawnSync("bash", [pc, ...args], { encoding: "utf8", env: { ...base, ...env } }); };
   const calls = () => readFileSync(log, "utf8");
   const goodBusiness = () => writeFileSync(business, `POSTGRES_PASSWORD=${pw("b1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("b2")}\nNEXTCLOUD_ADMIN_USER=admin\n`, { mode: 0o600 });
   // 1. business secrets missing: refused, even though the personal file exists; compose is never called
   let r = run(["nextcloud", "business", "up"]);
-  assert.notEqual(r.status, 0); assert.match(r.stderr, /never falls back to the 'personal' secrets/); assert.doesNotMatch(calls(), /docker compose /);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /never falls back to the 'personal' secrets/); assert.doesNotMatch(calls(), / up -d/);
   // 2. credentials copied from the other instance: refused whether the whole file or just one password is shared; short ones too
   writeFileSync(business, readFileSync(personal), { mode: 0o600 });
   r = run(["nextcloud", "business", "up"]);
-  assert.notEqual(r.status, 0); assert.match(r.stderr, /same value as/); assert.doesNotMatch(calls(), /docker compose /);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /same value as/); assert.doesNotMatch(calls(), / up -d/);
   writeFileSync(business, `POSTGRES_PASSWORD=${pw("b1")}\nNEXTCLOUD_ADMIN_PASSWORD=${pw("p2")}\n`, { mode: 0o600 });
   r = run(["nextcloud", "business", "up"]);
   assert.notEqual(r.status, 0); assert.match(r.stderr, /NEXTCLOUD_ADMIN_PASSWORD here has the same value as NEXTCLOUD_ADMIN_PASSWORD in /); assert.ok(!r.stderr.includes(pw("p2")), "the value is never printed");
@@ -506,7 +577,7 @@ exit 0
   // 4. a variable that disagrees with the instance is refused, not overridden
   for (const env of [{ HOMELAB_NEXTCLOUD_PORT: "8180" }, { HOMELAB_NEXTCLOUD_ENV_FILE: personal.replaceAll("\\", "/") }, { HOMELAB_INSTANCE: "personal" }]) {
     r = run(["nextcloud", "business", "up"], env);
-    assert.notEqual(r.status, 0, JSON.stringify(env)); assert.match(r.stderr, /unset it/); assert.doesNotMatch(calls(), /docker compose /);
+    assert.notEqual(r.status, 0, JSON.stringify(env)); assert.match(r.stderr, /unset it/); assert.doesNotMatch(calls(), / up -d/);
   }
   // 5. unknown instance or service, and a secrets file that names another instance
   assert.match(run(["nextcloud", "prod", "up"]).stderr, /'personal' or 'business'/);
@@ -516,18 +587,33 @@ exit 0
   goodBusiness();
   // 6. the port: held by something else, or not visibly ours, is refused; our own container publishing it (a re-run) is fine; a failed query refuses
   r = run(["nextcloud", "business", "up"], { SS_OUT: "LISTEN 0 4096 127.0.0.1:8181 0.0.0.0:*" });
-  assert.notEqual(r.status, 0); assert.match(r.stderr, /port 8181 is in use and it is not by the 'nextcloud-business' containers/); assert.doesNotMatch(calls(), /docker compose /);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /port 8181 is in use and it is not by the 'nextcloud-business' containers/); assert.doesNotMatch(calls(), / up -d/);
   r = run(["nextcloud", "business", "up"], { SS_OUT: "LISTEN 0 4096 127.0.0.1:8181 0.0.0.0:*", PS_PROJECT: "127.0.0.1:8181->80/tcp" });
   assert.equal(r.status, 0, r.stderr);
   r = run(["nextcloud", "business", "up"], { PS_ALL: "0.0.0.0:8181->80/tcp" });
   assert.notEqual(r.status, 0); assert.match(r.stderr, /a container publishes port 8181 even though nothing is listening/);
-  for (const env of [{ SS_FAIL: "1" }, { PS_FAIL: "1" }]) { r = run(["nextcloud", "business", "up"], env); assert.notEqual(r.status, 0, JSON.stringify(env)); assert.doesNotMatch(calls(), /docker compose /); }
+  for (const env of [{ SS_FAIL: "1" }, { PS_FAIL: "1" }]) { r = run(["nextcloud", "business", "up"], env); assert.notEqual(r.status, 0, JSON.stringify(env)); assert.doesNotMatch(calls(), / up -d/); }
   // 7. the subnet: a foreign network that overlaps it is refused (even a wider one), a failed network query refuses, and our own network is fine
   r = run(["nextcloud", "business", "up"], { NETS: "n1|othernet|other|10.231.0.0/16" });
-  assert.notEqual(r.status, 0); assert.match(r.stderr, /overlaps 10\.231\.0\.0\/16, which belongs to Docker network 'othernet'/); assert.doesNotMatch(calls(), /docker compose /);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /overlaps 10\.231\.0\.0\/16, which belongs to Docker network 'othernet'/); assert.doesNotMatch(calls(), / up -d/);
   for (const NET_FAIL of ["ls", "inspect"]) { r = run(["nextcloud", "business", "up"], { NETS: "n1|othernet|other|192.168.5.0/24", NET_FAIL }); assert.notEqual(r.status, 0, NET_FAIL); assert.match(r.stderr, /docker network (ls|inspect)/); }
   r = run(["nextcloud", "business", "up"], { NETS: "n1|nextcloud_business|nextcloud-business|10.231.81.0/24\nn2|bridge||172.17.0.0/16" });
   assert.equal(r.status, 0, r.stderr);
+  // 7b. a volume of this instance left by a restore that is not complete is refused; a complete one passes; an unreadable compose file or a failed Docker query refuses
+  const stateDir = join(dir, "state"); mkdirSync(stateDir, { mode: 0o700 });
+  const restored = { PC_CONFIG: '{"volumes":{"data":{"name":"nextcloud_business_data"},"db":{"name":"nextcloud_business_db"}}}', VOLS: "nextcloud_business_data nextcloud_business_db", VOL_OP: "abc123", HOMELAB_RESTORE_STATE_DIR: stateDir.replaceAll("\\", "/") };
+  r = run(["nextcloud", "business", "up"], restored);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /not recorded as complete/); assert.match(r.stderr, /nothing was started/); assert.doesNotMatch(calls(), /-p nextcloud-business up/);
+  writeFileSync(join(stateDir, "nextcloud_business_data.state"), "incomplete abc123 2026-12-11T00:00:00Z\n");
+  r = run(["nextcloud", "business", "up"], restored); assert.notEqual(r.status, 0); assert.doesNotMatch(calls(), /-p nextcloud-business up/);
+  writeFileSync(join(stateDir, "nextcloud_business_data.state"), "complete abc123 2026-12-11T00:00:00Z\n");
+  writeFileSync(join(stateDir, "nextcloud_business_db.state"), "complete abc123 2026-12-11T00:00:00Z\n");
+  r = run(["nextcloud", "business", "up"], restored); assert.equal(r.status, 0, r.stderr); assert.match(calls(), /-p nextcloud-business up -d/);
+  r = run(["nextcloud", "business", "up"], { ...restored, PC_CONFIG: "" }); assert.notEqual(r.status, 0); assert.match(r.stderr, /compose configuration|volume names/);
+  r = run(["nextcloud", "business", "up"], { ...restored, VOL_FAIL: "1" }); assert.notEqual(r.status, 0); assert.match(r.stderr, /docker volume ls failed/);
+  // a docker failure while looking for who publishes the port is a refusal, not "nobody" (no pipe that hides it)
+  r = run(["nextcloud", "business", "up"], { PS_FAIL: "1" }); assert.notEqual(r.status, 0);
+  assert.doesNotMatch(readFileSync(join(repo, "deploy/homelab/personal-cloud.sh"), "utf8"), /docker ps[^\n]*\|[^\n]*\|\| true/);
   // 8. down never removes volumes; paperless and immich get their own ports
   r = run(["nextcloud", "business", "down"]); assert.equal(r.status, 0); assert.doesNotMatch(calls(), / -v|--volumes/);
   r = run(["paperless-ngx", "business", "config"]); assert.equal(r.status, 0); assert.match(calls(), /HOMELAB_PAPERLESS_PORT=8011/);

@@ -71,23 +71,33 @@ echo "mem_total_mb=${mem_total:-0}"
 echo "mem_available_mb=${mem_avail:-0}"
 echo "swap_total_mb=${swap_total:-0}"
 echo "cpus=$(nproc 2>/dev/null || echo 0)"
-# Container limits in MB (0 limit is counted as unlimited and reported separately).
-lim=0; unl=0
+# Container limits in MB. A limit of 0 means none: those containers are counted separately and check-fits.sh treats them as UNKNOWN. A Docker query that
+# fails is reported as such (docker_info_ok / docker_inspect_ok = no), never as "no containers" and never as a fallback to the root filesystem.
+lim=0; unl=0; info_ok=no; inspect_ok=no; droot=""
 if have docker; then
-  for v in $(docker ps -q 2>/dev/null | xargs -r docker inspect --format '{{.HostConfig.Memory}}' 2>/dev/null); do
-    if [ "$v" -gt 0 ] 2>/dev/null; then lim=$((lim + v / 1048576)); else unl=$((unl + 1)); fi
-  done
+  droot=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null) && [ -n "$droot" ] && info_ok=yes
+  if ids=$(docker ps -q 2>/dev/null); then
+    if [ -z "$ids" ]; then inspect_ok=yes
+    elif out=$(docker inspect --format '{{.HostConfig.Memory}}' $ids 2>/dev/null) && [ "$(printf '%s\n' "$out" | grep -c .)" -eq "$(printf '%s\n' "$ids" | grep -c .)" ]; then
+      inspect_ok=yes
+      for v in $out; do
+        if [ "$v" -gt 0 ] 2>/dev/null; then lim=$((lim + v / 1048576)); else unl=$((unl + 1)); fi
+      done
+    fi
+  fi
 fi
+echo "docker_present=$(have docker && echo yes || echo no)"
+echo "docker_info_ok=$info_ok"
+echo "docker_inspect_ok=$inspect_ok"
 echo "running_container_mem_limits_mb=$lim"
 echo "running_containers_without_limit=$unl"
-# Disk: the filesystem holding Docker's data (or / if Docker is absent) and the media folder if JELLYFIN_MEDIA_DIR is set.
-droot=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /)
-[ -d "$droot" ] || droot=/
+# Disk: the filesystem holding Docker's data. Only trusted when Docker itself named its root (docker_disk_from_docker_root=yes).
+if [ "$info_ok" = yes ] && [ -d "$droot" ]; then from_docker=yes; else from_docker=no; droot=/; fi
+echo "docker_disk_from_docker_root=$from_docker"
 df -Pm "$droot" 2>/dev/null | awk 'NR==2{printf "docker_disk_total_mb=%d\ndocker_disk_used_mb=%d\ndocker_disk_free_mb=%d\n",$2,$3,$4}'
 if [ -n "${JELLYFIN_MEDIA_DIR:-}" ] && [ -d "$JELLYFIN_MEDIA_DIR" ]; then
   df -Pm "$JELLYFIN_MEDIA_DIR" 2>/dev/null | awk 'NR==2{printf "media_disk_total_mb=%d\nmedia_disk_used_mb=%d\nmedia_disk_free_mb=%d\n",$2,$3,$4}'
 fi
 if [ -e /dev/dri/renderD128 ]; then echo "dri_render_device=yes"; else echo "dri_render_device=no"; fi
-echo "docker_present=$(have docker && echo yes || echo no)"
 echo "tailscale_present=$(have tailscale && echo yes || echo no)"
 echo "END"

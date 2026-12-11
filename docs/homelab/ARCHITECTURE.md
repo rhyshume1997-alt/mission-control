@@ -69,6 +69,10 @@ container never listens on an interface the router or the LAN could reach.
 `check-fits.sh <inspection.txt> <services...>` refuses if (RAM in use now + the limits asked for) passes 80% of RAM, or Docker's disk
 (used + estimates) passes 85%; Jellyfin also needs its media disk reported and under 85%. All eight limits together are 7.75 GB: on a
 16 GB machine that is 48% on top of whatever is already running; on 8 GB it will refuse. Run it with the inspection from the Lenovo.
+It makes **two** memory estimates and both must pass: *current usage* (RAM in use now + the limits asked for) and *capacity budget* (the limits of the containers
+already running + the limits asked for, as if every container reached its limit). A running container with no limit makes the capacity unknown, so it is refused unless you
+set `HOMELAB_ASSUME_UNLIMITED_MB`. It also refuses, as bad input, an inspection with a missing fact, facts that contradict each other (available RAM above total, disk used
+above capacity), Docker absent, a Docker query that failed (never read as "no containers"), or a disk figure that fell back to the root filesystem.
 
 ## What was proved here, and what was not
 
