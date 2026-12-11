@@ -314,3 +314,70 @@ test("SearXNG: the settings template names no plugin that fetches rule lists at 
   assert.doesNotMatch(t, /jsdelivr|clearurls/i);
   assert.match(read("deploy/homelab/searxng/settings.yml.template"), /jsdelivr[\s\S]*clearurls/i, "the reason is written in a comment");
 });
+
+// ---------- service-data backups: wrappers and guards (stand-in docker records calls; the real run is scripts/rehearse-*.sh) ----------
+import { chmodSync, mkdirSync, existsSync } from "node:fs";
+const bk = (f) => join(repo, "deploy/homelab/backup", f);
+function stubDocker(existing = []) {
+  const dir = mkdtempSync(join(tmpdir(), "bk-stub-"));
+  const log = join(dir, "calls.log");
+  writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\necho "docker $*" >> "${log.replaceAll("\\", "/")}"\ncase "$*" in\n  "volume inspect "*) case " ${existing.join(" ")} " in *" $3 "*) exit 0;; *) exit 1;; esac;;\n  "ps "*) exit 0;;\n  *) exit 0;;\nesac\n`);
+  chmodSync(join(dir, "docker"), 0o755);
+  return { dir, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : "") };
+}
+const wrapperEnv = (stub, extra = {}) => ({ ...process.env, PATH: `${stub.dir.replaceAll("\\", "/")}:${process.env.PATH}`, MC_BACKUP_PASSPHRASE: ["a", "long", "test", "phrase", String(process.pid)].join("-"), ...extra });
+const volumesTsv = read("deploy/homelab/backup/volumes.tsv").split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.split("\t"));
+
+test("backup wrapper: every service's volume is the one its compose file names, and unknown services are refused", bashOpts, () => {
+  const compose = { n8n: "deploy/homelab/n8n/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml",
+    ntfy: "deploy/homelab/ntfy/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", "mission-control": "deploy/docker-compose.yml" };
+  assert.deepEqual(volumesTsv.map((r) => r[0]).sort(), Object.keys(compose).sort());
+  for (const [svc, vol] of volumesTsv.map((r) => [r[0], r[1]])) assert.ok(code(compose[svc]).includes(`:-${vol}}`) || code(compose[svc]).includes(`name: ${vol}`), `${svc} -> ${vol}`);
+  const s = stubDocker();
+  const r = spawnSync("bash", [bk("homelab-backup.sh"), "nope", join(s.dir, "out")], { encoding: "utf8", env: wrapperEnv(s) });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /unknown service/); assert.equal(s.calls(), "");
+});
+
+test("backup wrapper: encryption is required, so no passphrase means no backup and no docker call", bashOpts, () => {
+  const s = stubDocker(["n8n_n8n-data"]);
+  const env = wrapperEnv(s); delete env.MC_BACKUP_PASSPHRASE;
+  const r = spawnSync("bash", [bk("homelab-backup.sh"), "n8n", join(s.dir, "out")], { encoding: "utf8", env });
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /no passphrase is set/); assert.doesNotMatch(s.calls(), /docker run/);
+});
+
+test("restore wrapper: never targets any live service volume, an existing volume, or what a variable points at; only .tgz.enc", bashOpts, () => {
+  for (const [svc, vol] of volumesTsv.map((r) => [r[0], r[1]])) {
+    const s = stubDocker();
+    const r = spawnSync("bash", [bk("homelab-restore.sh"), svc, "x.tgz.enc", vol], { encoding: "utf8", env: wrapperEnv(s) });
+    assert.notEqual(r.status, 0, vol); assert.match(r.stderr, /live data volume/, vol);
+    assert.equal(s.calls(), "", `no docker call for ${vol}`);
+  }
+  // a service's volume named as the target of a DIFFERENT service's restore is refused too
+  const s = stubDocker();
+  assert.notEqual(spawnSync("bash", [bk("homelab-restore.sh"), "ntfy", "x.tgz.enc", "n8n_n8n-data"], { encoding: "utf8", env: wrapperEnv(s) }).status, 0);
+  const viaVar = spawnSync("bash", [bk("homelab-restore.sh"), "n8n", "x.tgz.enc", "my-copy"], { encoding: "utf8", env: wrapperEnv(stubDocker(), { HOMELAB_N8N_DATA_VOLUME: "my-copy" }) });
+  assert.match(viaVar.stderr, /points a service at right now/);
+  const plain = spawnSync("bash", [bk("homelab-restore.sh"), "n8n", "x.tgz", "fresh"], { encoding: "utf8", env: wrapperEnv(stubDocker()) });
+  assert.match(plain.stderr, /only encrypted backups/);
+  const dir = mkdtempSync(join(tmpdir(), "bk-"));
+  const exists = stubDocker(["fresh-copy"]); writeFileSync(join(dir, "b.tgz.enc"), "x"); writeFileSync(join(dir, "b.tgz.enc.sha256"), "x  b.tgz.enc\n");
+  const r2 = spawnSync("bash", [bk("homelab-restore.sh"), "n8n", join(dir, "b.tgz.enc"), "fresh-copy"], { encoding: "utf8", env: wrapperEnv(exists) });
+  assert.notEqual(r2.status, 0);
+  assert.doesNotMatch(exists.calls(), /volume create|docker run/);
+});
+
+test("restic scripts: pinned image, read-only source mounts, password by file, and no command that deletes anything", () => {
+  for (const f of ["restic-backup.sh", "restic-restore.sh"]) {
+    const t = code(`deploy/homelab/backup/${f}`);
+    assert.match(t, /restic\/restic:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}/, f);
+    assert.doesNotMatch(t, /\b(forget|prune|unlock --remove-all|rm\s+-|rmdir\s+\/repo|volume rm|volume prune|system prune)\b/, f);
+    assert.doesNotMatch(t, /RESTIC_PASSWORD=|--password\b/, `${f}: the password is never an argument or variable`);
+    assert.doesNotMatch(t, /--privileged|docker\.sock/, f);
+  }
+  const b = code("deploy/homelab/backup/restic-backup.sh");
+  assert.match(b, /-v "\$v":\/data\/"\$v":ro/, "volumes are mounted read-only");
+  assert.match(b, /RESTIC_PASSWORD_FILE=\/pw/);
+  const r = code("deploy/homelab/backup/restic-restore.sh");
+  assert.match(r, /-v "\$repo":\/repo:ro/, "the repository is read-only during a restore");
+  assert.match(r, /already exists; nothing is overwritten/);
+});
