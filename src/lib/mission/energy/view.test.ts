@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { buildEnergyView, energySummaryForOzo, FRESH_MS, type EnergyInput } from "./view.ts";
+import { buildEnergyView, energySummaryForOzo, POWER_FRESH_MS, type EnergyInput } from "./view.ts";
 import { demoHistory, demoTariff, DEMO_NOTICE } from "./demo.ts";
 import { parseTariff } from "./tariff.ts";
 
@@ -30,7 +30,8 @@ describe("energy view: nothing configured", () => {
 });
 
 describe("energy view: real Home Assistant readings", () => {
-  const readings = { readAt: NOW - 60_000, gridW: 800, solarW: 1500, evW: 0, cpuW: 40, gpuW: 90 };
+  const T1 = NOW - 60_000;
+  const readings = { readAt: T1, gridW: 800, solarW: 1500, evW: 0, cpuW: 40, gpuW: 90, updatedAt: { gridW: T1, solarW: T1, evW: T1 }, telemetryReadAt: T1 };
   const v = buildEnergyView({ ...base, source: "home_assistant", readings, tariff: flat });
   it("is live and labels measured values and the estimated house load", () => {
     assert.equal(v.status, "live");
@@ -58,13 +59,13 @@ describe("energy view: real Home Assistant readings", () => {
     assert.ok(v.recommendations.every((r) => !("unavailable" in r) && r.window === null));
   });
   it("is stale when the reading is older than ten minutes, with no current numbers", () => {
-    const s = buildEnergyView({ ...base, source: "home_assistant", readings: { ...readings, readAt: NOW - FRESH_MS - 1 } });
+    const s = buildEnergyView({ ...base, source: "home_assistant", readings: { ...readings, readAt: NOW - POWER_FRESH_MS - 1, updatedAt: { gridW: NOW - POWER_FRESH_MS - 1, solarW: NOW - POWER_FRESH_MS - 1, evW: NOW - POWER_FRESH_MS - 1 } } });
     assert.equal(s.status, "stale");
     assert.ok(s.nodes.every((n) => !n.watts.available));
     assert.equal(s.flows.length, 0);
   });
   it("a future-dated reading is not live", () => {
-    assert.notEqual(buildEnergyView({ ...base, source: "home_assistant", readings: { ...readings, readAt: NOW + 3_600_000 } }).status, "live");
+    assert.notEqual(buildEnergyView({ ...base, source: "home_assistant", readings: { ...readings, readAt: NOW + 3_600_000, updatedAt: { gridW: NOW + 3_600_000, solarW: NOW + 3_600_000, evW: NOW + 3_600_000 } } }).status, "live");
   });
   it("is unavailable, with the reason, when configured but nothing was read", () => {
     const u = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: null }, failure: "Home Assistant refused the token" });
@@ -80,14 +81,14 @@ describe("energy view: real Home Assistant readings", () => {
     assert.ok(!s.facts.some((x) => /Battery/.test(x.text)), "an uninstalled battery is not a fact");
   });
   it("exposes an exporting grid as a flow to the grid", () => {
-    const e = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: NOW, gridW: -1200, solarW: 2000 }, tariff: flat });
+    const e = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: NOW, gridW: -1200, solarW: 2000, updatedAt: { gridW: NOW, solarW: NOW } }, tariff: flat });
     assert.ok(e.flows.some((f) => f.from === "house" && f.to === "grid" && f.watts === 1200));
     assert.equal(e.nodes.find((n) => n.id === "house")!.watts.available && (e.nodes.find((n) => n.id === "house")!.watts as { value: number }).value, 800);
   });
   it("without a solar reading the house load is unavailable unless the owner says there is no solar", () => {
-    const noSolar = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: NOW, gridW: 500 } });
+    const noSolar = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: NOW, gridW: 500, updatedAt: { gridW: NOW } } });
     assert.ok(!noSolar.nodes.find((n) => n.id === "house")!.watts.available);
-    const none = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: NOW, gridW: 500 }, hasSolar: false });
+    const none = buildEnergyView({ ...base, source: "home_assistant", readings: { readAt: NOW, gridW: 500, updatedAt: { gridW: NOW } }, hasSolar: false });
     assert.ok(none.nodes.find((n) => n.id === "house")!.watts.available);
   });
 });

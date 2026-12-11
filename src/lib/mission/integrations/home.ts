@@ -79,7 +79,8 @@ export function readEntity(states: Map<string, HaState>, id: string, entity: str
   const st0 = entity ? states.get(entity) : undefined;
   const updatedAt = st0?.updatedAt ?? null;
   const reportedAt = st0?.reportedAt ?? null;
-  const liveAt = updatedAt === null ? null : Math.max(updatedAt, reportedAt ?? updatedAt);
+  // last_reported is the liveness signal when Home Assistant provides it; last_updated is used only when it is absent.
+  const liveAt = updatedAt === null ? null : (reportedAt ?? updatedAt);
   const bad = (reason: string): Reading => ({ id, label, ok: false, value: null, unit: null, reason, updatedAt, reportedAt, liveAt });
   if (!entity) return bad("No entity is named for it.");
   const s = states.get(entity);

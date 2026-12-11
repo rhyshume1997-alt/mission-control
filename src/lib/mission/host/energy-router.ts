@@ -22,6 +22,7 @@ export function createEnergy(config: HostConfig, deps: { home: HomeClient; clock
       const r = h.groups.find((g) => g.group.id === groupId)?.readings.find((x) => x.id === id);
       return r && r.ok && typeof r.value === "number" ? { v: r.value, at: r.liveAt } : null;
     };
+    const whyNot = (groupId: string, id: string): string | undefined => { const x = h.groups.find((g) => g.group.id === groupId)?.readings.find((y) => y.id === id); return x && !x.ok && x.reason ? `${x.label}: ${x.reason}` : undefined; };
     const grid = pick("electricity", "usage-power"), solar = pick("solar-battery", "solar-power"), bat = pick("solar-battery", "battery-power"), soc = pick("solar-battery", "battery-soc");
     const times = [grid, solar, bat].flatMap((p) => (p && p.at !== null ? [p.at] : []));
     const reasons = h.groups.flatMap((g) => g.readings.filter((x) => !x.ok && x.reason).map((x) => `${x.label}: ${x.reason}`));
@@ -31,6 +32,7 @@ export function createEnergy(config: HostConfig, deps: { home: HomeClient; clock
       gridW: grid?.v ?? null, solarW: solar?.v ?? null,
       batteryW: bat === null ? null : h.batteryPositiveMeans === "charging" ? -bat.v : bat.v,
       batterySocPct: soc?.v ?? null,
+      withheld: Object.fromEntries(([["gridW", whyNot("electricity", "usage-power")], ["solarW", whyNot("solar-battery", "solar-power")], ["batteryW", whyNot("solar-battery", "battery-power")]] as const).filter(([, t]) => t !== undefined)),
     };
     let tariff: Tariff | null = null;
     if (h.tariff) {

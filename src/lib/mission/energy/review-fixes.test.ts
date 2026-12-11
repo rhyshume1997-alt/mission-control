@@ -10,11 +10,11 @@ const T = (extra: object = {}): Tariff => { const r = parseTariff({ name: "T", s
 const slots = (dates: string[], kwh: (i: number, date: string) => number | null): Slot[] => dates.flatMap((d) => daySlots(d).map((start, i) => { const v = kwh(i, d); return { start, end: start + HALF_HOUR_MS, kwh: v, coverage: v === null ? 0 : 1, complete: v !== null }; }));
 const range = (from: string, n: number) => Array.from({ length: n }, (_, i) => addDays(from, i));
 const NOW = Date.parse("2026-06-10T12:20:00Z");
-const view = (history: History, tariff: Tariff | null = T(), now = NOW): ReturnType<typeof buildEnergyView> => buildEnergyView({ now, source: "home_assistant", readings: { readAt: now - 60_000, gridW: 500, solarW: 1000 }, tariff, history, hasSolar: true } as EnergyInput);
+const view = (history: History, tariff: Tariff | null = T(), now = NOW): ReturnType<typeof buildEnergyView> => buildEnergyView({ now, source: "home_assistant", readings: { readAt: now - 60_000, gridW: 500, solarW: 1000, updatedAt: { gridW: now - 60_000, solarW: now - 60_000 } }, tariff, history, hasSolar: true } as EnergyInput);
 const day = (v: ReturnType<typeof buildEnergyView>, date: string) => v.charts!.daily.find((b) => b.key === date);
 
 describe("battery sign convention: positive is discharging into the house", () => {
-  const house = (b: number | null) => { const v = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW, gridW: 500, solarW: 1000, batteryW: b }, tariff: null }); const n = v.nodes.find((x) => x.id === "house")!.watts; return { v, w: n.available ? n.value : null }; };
+  const house = (b: number | null) => { const v = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW, gridW: 500, solarW: 1000, batteryW: b, updatedAt: { gridW: NOW, solarW: NOW, batteryW: NOW } }, tariff: null }); const n = v.nodes.find((x) => x.id === "house")!.watts; return { v, w: n.available ? n.value : null }; };
   it("500 W import + 1000 W solar + 200 W discharge = 1700 W, and the arrow goes battery to house", () => {
     const { v, w } = house(200);
     assert.equal(w, 1700);
@@ -158,16 +158,16 @@ describe("provenance", () => {
   it("Ozo facts carry period, method and assumptions; unavailable items carry a name and reason", () => {
     const v = buildEnergyView({ now: NOW, source: "demo", readings: { readAt: NOW }, tariff: demoTariff(), history: demoHistory(NOW) });
     assert.deepEqual(energySummaryForOzo(v).facts, []);
-    const real = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW - 30_000, gridW: 400, solarW: 100 }, tariff: T() });
+    const real = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW - 30_000, gridW: 400, solarW: 100, updatedAt: { gridW: NOW - 30_000, solarW: NOW - 30_000 } }, tariff: T() });
     const s = energySummaryForOzo(real);
     for (const f of s.facts) { assert.ok(f.period.length > 0 && f.method.length > 0 && Array.isArray(f.assumptions) && f.asOf !== null); }
     assert.ok(s.unavailable.length > 0 && s.unavailable.every((u) => u.name && u.reason));
   });
   it("CPU and GPU telemetry goes unavailable when its own reading is stale, even if the grid reading is fresh", () => {
-    const v = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW - 1000, gridW: 1, solarW: 1, cpuW: 40, gpuW: 80, telemetryReadAt: NOW - 3_600_000 }, tariff: null });
+    const v = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW - 1000, gridW: 1, solarW: 1, cpuW: 40, gpuW: 80, telemetryReadAt: NOW - 3_600_000, updatedAt: { gridW: NOW - 1000, solarW: NOW - 1000 } }, tariff: null });
     assert.equal(v.telemetry.cpu.available, false);
     assert.equal(v.telemetry.gpu.available, false);
-    const fresh = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW - 1000, gridW: 1, solarW: 1, cpuW: 40, telemetryReadAt: NOW - 5000 }, tariff: null });
+    const fresh = buildEnergyView({ now: NOW, source: "home_assistant", readings: { readAt: NOW - 1000, gridW: 1, solarW: 1, cpuW: 40, telemetryReadAt: NOW - 5000, updatedAt: { gridW: NOW - 1000, solarW: NOW - 1000 } }, tariff: null });
     assert.ok(fresh.telemetry.cpu.available);
   });
 });
@@ -206,5 +206,42 @@ describe("energy freshness is per reading", () => {
   it("when every reading is too old the status is stale", () => {
     const v = live({ readAt: NOW - 20 * MIN, gridW: 300, solarW: 100, updatedAt: { gridW: NOW - 20 * MIN, solarW: NOW - 30 * MIN } });
     assert.equal(v.status, "stale");
+  });
+});
+
+describe("one measurement never borrows another's freshness", () => {
+  const MIN = 60_000;
+  const live = (r: Parameters<typeof buildEnergyView>[0]["readings"]) => buildEnergyView({ now: NOW, source: "home_assistant", readings: r, tariff: null });
+  const fig = (v: ReturnType<typeof buildEnergyView>, id: string) => v.nodes.find((n) => n.id === id)!.watts;
+  it("a missing per-sensor time makes that reading unavailable, with an accurate reason, even when readAt is fresh", () => {
+    const v = live({ readAt: NOW - MIN, gridW: 300, solarW: 100, updatedAt: { gridW: NOW - MIN } });
+    assert.ok(fig(v, "grid").available);
+    const solar = fig(v, "solar");
+    assert.equal(solar.available, false);
+    assert.match((solar as { reason: string }).reason, /No source time was supplied/);
+  });
+  it("a null time and an invalid time are both unavailable", () => {
+    const nul = live({ readAt: NOW - MIN, gridW: 300, updatedAt: { gridW: null } });
+    assert.match((fig(nul, "grid") as { reason: string }).reason, /No source time was supplied/);
+    for (const bad of [Number.NaN, -5, Infinity, "yesterday" as unknown as number]) {
+      const v = live({ readAt: NOW - MIN, gridW: 300, updatedAt: { gridW: bad } });
+      assert.equal(fig(v, "grid").available, false, String(bad));
+      assert.match((fig(v, "grid") as { reason: string }).reason, /not a valid time/);
+    }
+  });
+  it("a future time is refused", () => {
+    const v = live({ readAt: NOW, gridW: 300, updatedAt: { gridW: NOW + 10 * MIN } });
+    assert.match((fig(v, "grid") as { reason: string }).reason, /in the future/);
+  });
+  it("CPU and GPU present with a fresh grid reading but no telemetryReadAt are both unavailable", () => {
+    const v = live({ readAt: NOW - MIN, gridW: 300, cpuW: 40, gpuW: 80, updatedAt: { gridW: NOW - MIN } });
+    assert.ok(fig(v, "grid").available);
+    assert.equal(v.telemetry.cpu.available, false);
+    assert.equal(v.telemetry.gpu.available, false);
+    assert.match((v.telemetry.cpu as { reason: string }).reason, /No source time was supplied/);
+  });
+  it("demonstration behaviour is unchanged: values show without per-sensor times", () => {
+    const v = buildEnergyView({ now: NOW, source: "demo", readings: { readAt: NOW, gridW: 300, solarW: 100, cpuW: 40 }, tariff: null });
+    assert.ok(fig(v, "grid").available && v.telemetry.cpu.available);
   });
 });

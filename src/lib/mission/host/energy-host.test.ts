@@ -12,11 +12,11 @@ const fx = (n: string): unknown => JSON.parse(readFileSync(new URL(`../integrati
 const home = homeConfigSchema.parse(fx("home-config.fixture.json"));
 const TOKEN = ["ha", "llat", Math.random().toString(36).slice(2), "t".repeat(24)].join("_");
 
-async function setup(over: Record<string, unknown> = {}, realStates = false, homeCfg = home) {
+async function setup(over: Record<string, unknown> = {}, realStates = false, homeCfg = home, states: unknown = fx("ha-states.fixture.json")) {
   const dir = mkdtempSync(join(tmpdir(), "energy-host-"));
   const tokenFile = join(dir, "token");
   writeFileSync(tokenFile, `${TOKEN}\n`, { mode: 0o600 });
-  const homeFetcher = async (_: RequestSpec): Promise<Result> => ({ ok: true, status: 200, json: fx("ha-states.fixture.json"), ms: 1 });
+  const homeFetcher = async (_: RequestSpec): Promise<Result> => ({ ok: true, status: 200, json: states, ms: 1 });
   const password = "isolated-energy-test-pw";
   const host = createMissionHost({ dataDir: dir, operatorEmail: "operator@localhost", operatorPassword: password, previewSession: false, sessionMs: 86_400_000, now: () => Date.parse("2026-12-10T12:00:00.000Z"), homeFetcher, ...(realStates ? { home: { home: homeCfg, tokenFile } } : {}), ...over } as never);
   const login = await host.handle(new Request("http://localhost/api/v1/auth/login", { method: "POST", headers: { "x-mc-request": "1" }, body: JSON.stringify({ email: "operator@localhost", password }) }));
@@ -106,6 +106,24 @@ describe("GET /api/v1/energy", () => {
     assert.equal(plain.available, true);
     assert.equal(plain.value, -450, "the sensor reports -450 W and the default means negative is charging");
     assert.equal(flipped.value, 450, "with powerPositiveMeans charging, the same reading is flipped to +450 W (discharging)");
+  });
+  it("fresh grid, stale solar, successful fetch: grid is kept, solar is withheld, and the response says why", async () => {
+    const states = (fx("ha-states.fixture.json") as any[]).map((s) => (s.entity_id === "sensor.solar_power" ? { ...s, last_updated: "2026-12-10T10:30:00+00:00" } : s));
+    const f = await setup({}, true, home, states);
+    try {
+      const text = await (await f.get("/api/v1/energy")).text();
+      const body = JSON.parse(text);
+      const node = (id: string) => body.view.nodes.find((n: any) => n.id === id).watts;
+      assert.equal(body.view.status, "live");
+      assert.equal(node("grid").available, true);
+      assert.equal(node("grid").value, 1250);
+      assert.equal(node("solar").available, false);
+      assert.match(node("solar").reason, /too old to count as current/);
+      assert.ok(!text.includes("2100"), "the rejected solar value is never passed on");
+      assert.match(body.view.statusText, /withheld/);
+      assert.ok(body.ozo.unavailable.some((u: any) => /Solar/.test(u.name) && /too old/.test(u.reason)));
+      assert.equal(body.view.nodes.find((n: any) => n.id === "house").watts.available, false, "house load needs solar too");
+    } finally { f.close(); }
   });
   it("with Home Assistant configured and readable, real readings are measured and the token never appears", async () => {
     const f = await setup({}, true);

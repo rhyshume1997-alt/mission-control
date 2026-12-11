@@ -125,6 +125,11 @@ describe("liveness: last_reported when present, last_updated otherwise", () => {
     assert.equal(r.updatedAt, NOW - 6 * 3_600_000, "last changed is still what is displayed");
     assert.equal(r.liveAt, NOW - 60_000);
   });
+  it("an old last_reported with a recent last_updated is stale: last_reported wins, it is not a maximum", () => {
+    const r = readEntity(st(60_000, 2 * 3_600_000), "p", "sensor.x", "P", "power", NOW);
+    assert.equal(r.ok, false);
+    assert.equal(r.liveAt, NOW - 2 * 3_600_000);
+  });
   it("is stale when neither time is recent", () => {
     const r = readEntity(st(6 * 3_600_000, 2 * 3_600_000), "p", "sensor.x", "P", "power", NOW);
     assert.equal(r.ok, false);
