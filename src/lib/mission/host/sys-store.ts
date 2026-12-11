@@ -9,6 +9,7 @@ import { CLASSIFICATIONS, RULESET_VERSION, SEVERITIES, ruleById, severityRank, t
 import { parseSourcesReading, portKey, type SourcesReading } from "../sys/sources.ts";
 import type { SecurityReading } from "../sys/windows-security.ts";
 import type { Observation } from "../sys/monitoring.ts";
+import { observatoryView, radarView } from "./sys-radar.ts";
 import { AUTOMATION_LIMITS, DEFAULT_AUTOMATION, INVESTIGATION_OPS, PLAYBOOK, worthNotifying, type InvestigationOp, type SysAutomation } from "../sys/automation.ts";
 
 /**
@@ -600,6 +601,9 @@ export function createSysStore(db: DatabaseSync, options: {
       db.prepare("insert into sys_incident_events (incident_id, at, actor, event, note) values (?, ?, ?, ?, ?)").run(id, now, user.email, to, untrustedText(note, 300));
       writeAudit(db, user.email, "Sys incident updated", `${id} ${to}`);
     },
+    /** Read only: the radar's contacts and the observatory, from records already held. Never evaluates, collects or writes. */
+    radar() { return radarView(db, clock()); },
+    observatory() { return observatoryView(db, clock()); },
     /** The office's key: whether a genuine open incident exists and its highest severity. No free text. */
     office(): SysOfficeSignal {
       const rows = db.prepare("select severity, classification from sys_incidents where state = 'open'").all();

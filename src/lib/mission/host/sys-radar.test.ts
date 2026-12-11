@@ -1,0 +1,129 @@
+// FIXTURES, NOT LIVE DATA: a temporary database filled with hand-written records. No collector, worker or device is contacted.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { createMissionHost } from "./router.ts";
+import { observatorySchema, radarSchema } from "../sys/radar-schema.ts";
+
+async function host() {
+  const dataDir = mkdtempSync(join(tmpdir(), "mc-radar-"));
+  const clock = { t: Date.now() };
+  const h = createMissionHost({ dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-radar-test-pw", previewSession: false, sessionMs: 3_600_000, now: () => clock.t, agentsLive: true });
+  const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) => h.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));
+  const login = async (email: string, password: string) => (await raw("auth/login", "POST", { "x-mc-request": "1" }, { email, password })).headers.get("set-cookie")?.split(";")[0] ?? "";
+  const cookie = await login("operator@localhost", "isolated-radar-test-pw");
+  const get = (path: string, c = cookie) => raw(path, "GET", { cookie: c });
+  const dump = () => JSON.stringify(h.db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((t) => h.db.prepare(`select * from ${String(t.name)}`).all()), (_k, v) => (typeof v === "bigint" ? Number(v) : v));
+  return { h, clock, raw, login, cookie, get, dump, done: () => { h.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+}
+type S = Awaited<ReturnType<typeof host>>;
+const seed = (s: S) => {
+  const { db } = s.h;
+  const now = s.clock.t;
+  const payload = JSON.stringify({ hostname: "desk", cpu: { percent: 10, tempC: 50 }, memory: { usedBytes: 1, totalBytes: 2 }, storage: null, network: { rxBytesPerSec: null, txBytesPerSec: null }, gpu: null, uptimeSec: 5, temperatures: null, docker: null, errors: [], readings: [] });
+  db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c1', 'Desk', 'windows', 'h1', 30, ?, 'op')").run(now - 86_400_000);
+  db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c2', 'Lab', 'ubuntu', 'h2', 30, ?, 'op')").run(now - 86_400_000);
+  db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by, revoked_at) values ('c3', 'Gone', 'ubuntu', 'h3', 30, ?, 'op', ?)").run(now - 86_400_000, now - 1000);
+  db.prepare("insert into telemetry (collector_id, received_at, collected_at, payload) values ('c1', ?, ?, ?)").run(now - 5_000, now - 5_000, payload);
+  db.prepare("insert into telemetry (collector_id, received_at, collected_at, payload) values ('c2', ?, ?, ?)").run(now - 5 * 3_600_000, now - 5 * 3_600_000, payload);
+  const reading = { schema: 1, source: "sys-sources", observedAt: now - 20_000, intervalSec: 60,
+    tailnet: { state: "ok", truncated: false, devices: [{ id: "dev-1", name: "phone", dnsLabel: "phone", os: "iOS", online: true, self: false, createdAt: null }, { id: "dev-2", name: "box", dnsLabel: "box", os: "linux", online: false, self: false, createdAt: null }] },
+    listeningPorts: { state: "not_configured", ports: [], truncated: false } };
+  db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'ok', ?)").run(now - 20_000, now - 20_000, JSON.stringify(reading));
+  db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'invalid', ?)").run(now - 10_000, now - 10_000, JSON.stringify({ error: "x" }));
+  db.prepare("insert into sys_baseline_lists (kind, approved_at, approved_by) values ('tailnet_device', ?, 'op')").run(now);
+  db.prepare("insert into sys_baselines (kind, key, label, approved_at, approved_by) values ('tailnet_device', 'dev-2', 'box', ?, 'op')").run(now);
+  db.prepare("insert into workers (id, name, salt, secret_hash, created_at, created_by, last_seen) values ('w1', 'Worker', 's', 'h', ?, 'op', ?)").run(now - 1000, now - 1000);
+  db.prepare(`insert into sys_incidents (id, fingerprint, rule_id, rule_version, ruleset, severity, classification, title, subject, summary, evidence, action, state, occurrences, first_seen, last_seen, last_key, active, updated_at)
+    values ('si-000000000001', 'fp1', 'firewall.active_profile_off', 1, 'x', 'high', 'unusual_activity', 'Firewall off', 'desktop:c1', 'sum', '{}', 'act', 'open', 1, ?, ?, 'k', 1, ?)`).run(now - 3_600_000, now - 1000, now);
+  db.prepare(`insert into sys_incidents (id, fingerprint, rule_id, rule_version, ruleset, severity, classification, title, subject, summary, evidence, action, state, occurrences, first_seen, last_seen, last_key, active, resolved_at, updated_at)
+    values ('si-000000000002', 'fp2', 'backups.stale', 1, 'x', 'low', 'unusual_activity', 'Old one', 'backups', 'sum', '{}', 'act', 'resolved', 1, ?, ?, null, 0, ?, ?)`).run(now - 3 * 86_400_000, now - 3 * 86_400_000, now - 86_400_000, now);
+};
+
+describe("radar and observatory routes", () => {
+  it("are operator only: anonymous and viewer sessions get 404, like the other Sys routes", async () => {
+    const s = await host();
+    try {
+      assert.equal((await s.raw("sys/radar")).status, 404);
+      assert.equal((await s.raw("sys/observatory")).status, 404);
+      assert.equal((await s.raw("admin/viewers", "POST", { cookie: s.cookie, "x-mc-request": "1" }, { email: "viewer@localhost", password: "viewer-password-123" })).status, 200);
+      const viewer = await s.login("viewer@localhost", "viewer-password-123");
+      assert.ok(viewer);
+      for (const p of ["sys/radar", "sys/observatory"]) assert.equal((await s.get(p, viewer)).status, 404, p);
+      assert.equal((await s.get("sys/radar")).status, 200);
+      assert.equal((await s.get("sys/observatory")).status, 200);
+    } finally { s.done(); }
+  });
+
+  it("validates the query (none is accepted), takes GET only and never writes", async () => {
+    const s = await host();
+    try {
+      seed(s);
+      const before = s.dump();
+      for (const p of ["sys/radar?x=1", "sys/observatory?window=7d", "sys/radar?state=reporting"]) assert.equal((await s.get(p)).status, 400, p);
+      for (const m of ["POST", "PUT", "DELETE"]) for (const p of ["sys/radar", "sys/observatory"]) assert.equal((await s.raw(p, m, { cookie: s.cookie, "x-mc-request": "1" }, {})).status, 404, `${m} ${p}`);
+      for (let n = 0; n < 3; n++) { assert.equal((await s.get("sys/radar")).status, 200); assert.equal((await s.get("sys/observatory")).status, 200); }
+      assert.equal(s.dump(), before, "reading the radar changed no table, and ran no evaluation");
+      assert.equal(((await (await s.get("sys/state")).json()) as any).at, null, "no snapshot was created");
+    } finally { s.done(); }
+  });
+
+  it("an empty Mission Control has no contacts at all", async () => {
+    const s = await host();
+    try {
+      const radar = radarSchema.parse(await (await s.get("sys/radar")).json());
+      assert.deepEqual(radar.contacts, []);
+      assert.deepEqual(radar.counts, { reporting: 0, stale: 0, offline: 0, unknown: 0, incident: 0 });
+      assert.deepEqual(observatorySchema.parse(await (await s.get("sys/observatory")).json()).hosts, []);
+    } finally { s.done(); }
+  });
+
+  it("every contact is a recorded row: revoked collectors are left out, and nothing is invented", async () => {
+    const s = await host();
+    try {
+      seed(s);
+      const radar = radarSchema.parse(await (await s.get("sys/radar")).json());
+      const by = Object.fromEntries(radar.contacts.map((c) => [c.id, c]));
+      assert.deepEqual(Object.keys(by).sort(), ["collector:c1", "collector:c2", "incident:si-000000000001", "tailnet_device:dev-1", "tailnet_device:dev-2", "worker:w1"]);
+      assert.equal(by["collector:c1"]!.state, "reporting");
+      assert.equal(by["collector:c2"]!.state, "stale", "five hours of silence is stale, not offline");
+      assert.equal(by["worker:w1"]!.state, "reporting");
+      assert.equal(by["tailnet_device:dev-1"]!.state, "unknown", "not on the approved list");
+      assert.equal(by["tailnet_device:dev-2"]!.state, "offline", "approved, and the current reading says offline");
+      assert.equal(by["incident:si-000000000001"]!.severity, "high");
+      assert.deepEqual(by["collector:c1"]!.related.map((r) => r.id), ["si-000000000001"]);
+      assert.ok(!radar.contacts.some((c) => c.recordId === "si-000000000002"), "resolved incidents are not on the radar");
+    } finally { s.done(); }
+  });
+
+  it("the observatory counts incidents, separates failures from gaps and says what a host does not report", async () => {
+    const s = await host();
+    try {
+      seed(s);
+      const o = observatorySchema.parse(await (await s.get("sys/observatory")).json());
+      assert.deepEqual(o.incidents.map((w) => w.total), [1, 2]);
+      assert.equal(o.openNow.total, 1);
+      const desk = o.hosts.find((h) => h.id === "c1")!;
+      const lab = o.hosts.find((h) => h.id === "c2")!;
+      assert.equal(desk.failureRecords, 1, "the invalid inventory reading is a recorded failure");
+      assert.equal(lab.failureRecords, 0);
+      assert.equal(lab.freshness, "stale");
+      assert.equal(desk.coverage.find((c) => c.key === "coolant")!.reported, false);
+      assert.equal(desk.coverage.find((c) => c.key === "cpu_temp")!.reported, true);
+      assert.ok(!o.hosts.some((h) => h.id === "c3"), "a revoked collector is not a host");
+    } finally { s.done(); }
+  });
+
+  it("leaves the tablet viewer feed and the other Sys routes as they were", async () => {
+    const s = await host();
+    try {
+      seed(s);
+      assert.equal((await s.get("sys/state")).status, 200);
+      const office = await s.get("office/state");
+      assert.ok([200, 401, 404].includes(office.status));
+      assert.ok(!JSON.stringify(await office.json().catch(() => ({}))).includes("tailnet_device"), "no device identity reaches the office feed");
+    } finally { s.done(); }
+  });
+});
