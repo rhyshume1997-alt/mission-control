@@ -1,7 +1,7 @@
 import { MAX_LIMIT, type ReadDb, type SourceId, type SourceStatus, type TimelineEvent, type TimelineQuery, type TimelineResult } from "./types.ts";
 import { BOUNDARY_PROBES, KEYS, PROBES, SOURCES, boundaryParams, pageSql, type Probe } from "./sources.ts";
 
-/** Rows one probe may examine looking for matches. With keyset paging this is real work: rows examined equal rows returned. */
+/** The most rows one probe will fetch and process looking for matches. (SQLite may still step over extra index entries to find them.) */
 export const MAX_SCAN_PER_PROBE = 50_000;
 export const BOUNDARY_LIMIT = 500;
 
@@ -18,11 +18,13 @@ function scan(db: ReadDb, probe: Probe, base: number[], maxMatches: number, take
   let matched = 0;
   let scanned = 0;
   for (;;) {
-    const rows: any[] = db.prepare(pageSql(probe.sql, key, after !== null)).all(...base, ...(after ?? []), pageSize);
+    // Never ask for more than the rows still allowed under the bound, so a probe processes at most MAX_SCAN_PER_PROBE rows.
+    const batch = Math.min(pageSize, MAX_SCAN_PER_PROBE - scanned);
+    const rows: any[] = db.prepare(pageSql(probe.sql, key, after !== null)).all(...base, ...(after ?? []), batch);
     for (const row of rows) if (take(probe.map(row))) matched += 1;
     scanned += rows.length;
     if (matched > maxMatches) return { more: true, cut: false };
-    if (rows.length < pageSize) return { more: false, cut: false };
+    if (rows.length < batch) return { more: false, cut: false };
     if (scanned >= MAX_SCAN_PER_PROBE) return { more: false, cut: true };
     const last = rows[rows.length - 1];
     after = key.row.map((name) => last[name]);
@@ -72,7 +74,8 @@ export function readTimeline(db: ReadDb, query: TimelineQuery): TimelineResult {
         if (r.cut) { cut = true; partial(`Stopped after examining ${MAX_SCAN_PER_PROBE} rows looking for matches; narrow the range or the filters.`); }
       }
       const kept = source.keptSince?.(db, query.now, query.retention ?? {}) ?? null;
-      if (kept !== null && from < kept) partial("The host has already removed older records from this source, so the start of this range is not fully covered.");
+      // Inclusive: records that share the oldest kept timestamp may have been deleted with it.
+      if (kept !== null && from <= kept) partial("The host has already removed older records from this source, so the start of this range is not fully covered.");
       const gap = source.coverage?.(db, from, to) ?? null;
       if (gap !== null) partial(gap);
       for (const [i, probe] of BOUNDARY_PROBES.entries()) {

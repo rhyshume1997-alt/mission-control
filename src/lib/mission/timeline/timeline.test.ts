@@ -146,6 +146,14 @@ describe("paging is real work", () => {
     assert.equal(audit.state, "partial");
     assert.match(audit.reason!, /50000 rows/);
     assert.equal(readTimeline(db, q({ actors: ["busy@example.test"], limit: 100 })).events.length, 100, "keyset paging returns each row once");
+    // A probe never fetches more than the bound, however the pages divide into it.
+    let fetched = 0;
+    const spy: ReadDb = { prepare: (sql) => { const st = db.prepare(sql); return { get: (...p: any[]) => st.get(...p), all: (...p: any[]) => { const rows = st.all(...p); if (/from audit_log/.test(sql)) fetched += rows.length; return rows as any[]; } }; } };
+    readTimeline(spy, q({ actors: ["nobody@example.test"], limit: 100 }));
+    assert.equal(fetched, 50_000, "exactly the bound, never more");
+    fetched = 0;
+    readTimeline(spy, q({ actors: ["nobody@example.test"], limit: 5000 })); // pages of 5001 do not divide 50,000 evenly
+    assert.ok(fetched <= 50_000 && fetched > 49_000 && fetched === 50_000, String(fetched));
   });
   it("keyset pages never skip or repeat rows that share a timestamp", () => {
     const db = freshDb();
@@ -257,8 +265,32 @@ describe("retention is never a false clean bill", () => {
     const s = state(db, old(5));
     assert.equal(s.state, "partial");
     assert.match(s.reason!, /repeat events/);
-    assert.equal(state(db, q({ from: T - 1 * DAY, to: T })).state, "read", "the range starts after the oldest repeat event kept");
+    assert.equal(state(db, q({ from: T - 1 * DAY, to: T })).state, "partial", "no timestamp boundary is trusted: any capped incident overlapping the range is partial");
     assert.equal(buildMissionLog(readTimeline(db, old(5))).nothingNotable, false);
+  });
+  it("Sys repeat events pruned by sequence while the clock went backwards: a range after the oldest kept timestamp is still partial", () => {
+    const db = freshDb();
+    const add = sysAdd(db);
+    add("clock", "open", T - 3 * DAY, null);
+    const ev = db.prepare("insert into sys_incident_events (incident_id, at, actor, event, note) values ('clock',?,'sys','recurred','n')");
+    ev.run(T - 1 * DAY + 200); // seq 1, newest timestamp, but the first to be pruned by sequence
+    for (let i = 0; i < 50; i++) ev.run(T - 1 * DAY + 100 + i);
+    db.exec("delete from sys_incident_events where seq = (select min(seq) from sys_incident_events where incident_id = 'clock')"); // what Sys's prune did
+    assert.equal(db.prepare("select min(at) as m from sys_incident_events").get()!.m, T - 1 * DAY + 100, "the timestamp boundary would say 100");
+    const s = state(db, q({ from: T - 1 * DAY + 180, to: T }));
+    assert.equal(s.state, "partial", "the deleted event was at 200, after a range start of 180");
+  });
+  it("equal timestamps at a cap boundary: a deleted record can share the oldest kept time, so the boundary is inclusive", () => {
+    const db = freshDb();
+    const add = sysAdd(db);
+    for (let i = 0; i < 2000; i++) add("s" + i, "resolved", T - 5 * DAY, T - 2 * DAY); // resolved together in one evaluation
+    assert.equal(state(db, q({ from: T - 2 * DAY, to: T })).state, "partial");
+    assert.equal(state(db, q({ from: T - 2 * DAY + 1, to: T })).state, "read");
+    const h = freshDb();
+    const ins = h.prepare("insert into hardware_events (collector, at, kind, resource, until, epoch) values ('c',?,'gap',?,0,1)");
+    for (let i = 0; i < 1000; i++) ins.run(T - 2 * DAY, "r" + i);
+    assert.equal(readTimeline(h, q({ from: T - 2 * DAY, to: T })).sources.find((x) => x.id === "hardware")!.state, "partial");
+    assert.equal(readTimeline(h, q({ from: T - 2 * DAY + 1, to: T })).sources.find((x) => x.id === "hardware")!.state, "read");
   });
   it("hardware events: a full table (1,000 rows) is partial before its oldest row", () => {
     const db = freshDb();

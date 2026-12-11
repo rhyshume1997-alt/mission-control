@@ -69,15 +69,14 @@ function networkSummaryDays(db: ReadDb): number {
 }
 
 /**
- * Sys keeps at most 50 recurred, returned or cleared events per incident and deletes the oldest. If an incident that overlaps
- * the range has reached that cap and its oldest kept repeat event is after the range start, repeat events inside the range
- * may be gone, so the history is incomplete. (Opened, acknowledged, resolved and retired events are never trimmed.)
+ * Sys keeps at most 50 recurred, returned or cleared events per incident and deletes the rest by sequence number (newest 50 kept),
+ * not by time. If the host clock ever went backwards, the oldest-by-sequence event can have the newest timestamp, so no
+ * timestamp boundary can be trusted. Conservative rule: any incident overlapping the range that has reached the cap makes the
+ * source partial. (Opened, acknowledged, resolved and retired events are never trimmed.)
  */
 function sysEventCoverage(db: ReadDb, from: number, to: number): string | null {
-  const events = "e.incident_id = i.id and e.event in ('recurred','returned','cleared')";
   const row = db.prepare(`select i.id from sys_incidents i where i.first_seen <= ? and (i.resolved_at is null or i.resolved_at >= ?)
-    and (select count(*) from sys_incident_events e where ${events}) >= ?
-    and (select min(e.at) from sys_incident_events e where ${events}) > ? limit 1`).get(to, from, sysLimits.recurrenceEvents, from);
+    and (select count(*) from sys_incident_events e where e.incident_id = i.id and e.event in ('recurred','returned','cleared')) >= ? limit 1`).get(to, from, sysLimits.recurrenceEvents);
   return row ? "Sys keeps only the newest " + sysLimits.recurrenceEvents + " repeat events per incident, and at least one incident in this range has reached that limit, so some repeat events may have been removed." : null;
 }
 
@@ -267,7 +266,7 @@ export const boundaryParams = (from: number): number[][] => [[from, from], [from
 
 /**
  * Keyset paging: each probe is ordered by a unique key (the time column then tie-breakers) and the next page starts after the
- * last key seen, so rows examined equal rows returned (no offset that walks past earlier pages). `expr` is the SQL for each key
+ * last key seen, so no offset walks past earlier pages; each probe processes at most 50,000 returned rows. `expr` is the SQL for each key
  * part; `row` is where that part is in a returned row.
  */
 export type Key = { expr: string[]; row: string[] };
