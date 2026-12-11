@@ -117,6 +117,8 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   if (!operator) notices.push("Only the operator sees services, agents, projects and business worlds. Sign in as the operator to see more.");
   if (operator && !o) notices.push("The services overview could not be read, so machines and services are drawn as planned.");
   if (operator && !office) notices.push("The office state could not be read, so no agent activity is shown.");
+  if (operator && !f.projects) notices.push("Projects could not be read (the Projects module may be off for this session), so none are drawn.");
+  if (operator && !f.businesses) notices.push("Business workspaces could not be read, so none are drawn.");
   const services = (operator && o ? o.services : []).filter((s) => s.group !== "business");
   const businessServices = operator && o ? o.services.filter((s) => s.group === "business") : [];
 
