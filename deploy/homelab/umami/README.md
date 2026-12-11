@@ -113,12 +113,17 @@ monitor on `https://<lenovo>.<tailnet>.ts.net:6443/api/heartbeat` every 5 minute
 
 Back up the **database** with `pg_dump` (Umami can keep running):
 
-`sudo deploy/homelab/umami/backup-db.sh` (default folder `/var/backups/homelab-umami`; or name another folder as the
-argument)
+`sudo MC_BACKUP_PASSPHRASE_FILE=/root/umami-backup.pass deploy/homelab/umami/backup-db.sh` (default folder
+`/var/backups/homelab-umami`; or name another folder as the argument)
 
-The folder is root-only (0700), each file is made with umask 077 (0600), the dump is checked (`pg_restore` can read it and it
-holds Umami's tables) and checksummed before it gets its final name, and older backups are never deleted. The dump holds
-your analytics and Umami's user records (password hashes), so keep copies only on encrypted storage.
+The backup is **always encrypted** and refuses to run without a passphrase (a mode-600 file of at least 12 characters, kept
+outside the backup folder; see `docs/BACKUP-AND-RESTORE.md`, "Encrypted backups and key recovery"). `pg_dump`'s output goes
+through a pipe into the same authenticated encryption the volume backups use (AES-256-CBC plus HMAC-SHA256, tag checked
+before any decryption), so **no readable dump is ever written to disk**, not even a partial file. The file is
+`umami-<db>-<time>.dump.enc`. The folder is root-only (0700), each file is made with umask 077 (0600), the tag is verified and
+`pg_restore` reads the decrypted stream and finds Umami's tables before the file gets its final name, and older backups are
+never deleted. The dump holds your analytics and Umami's user records (password hashes). Lose the passphrase and the backup
+cannot be read: nobody can recover it.
 
 To take one every night, a systemd timer is the usual way. **Not installed by anything here**; if you want it, create
 `/etc/systemd/system/umami-backup.service` (`ExecStart=/path/to/repo/deploy/homelab/umami/backup-db.sh`, `Type=oneshot`)
@@ -138,9 +143,10 @@ people signed in.
 A restore goes into a **new database** inside the running PostgreSQL. The current one is never overwritten, dropped or
 altered, so you can always go back.
 
-1. `sudo deploy/homelab/umami/restore-db.sh /var/backups/homelab-umami/<backup>.dump umami_restore_1` (the name is
-   optional). It checks the checksum file beside the dump, that `pg_restore` can read it, that the database name does
-   not already exist, restores with `--exit-on-error`, and counts the tables. If the restore fails part-way it drops only
+1. `sudo MC_BACKUP_PASSPHRASE_FILE=/root/umami-backup.pass deploy/homelab/umami/restore-db.sh /var/backups/homelab-umami/<backup>.dump.enc umami_restore_1`
+   (the name is optional). It checks the checksum file beside the backup, then **authenticates the file with the
+   passphrase before anything is decrypted or imported** (a wrong passphrase or a changed byte stops it with nothing
+   changed), then that `pg_restore` can read the decrypted stream, that the database name does not already exist, restores with `--exit-on-error`, and counts the tables. If the restore fails part-way it drops only
    the database it created.
 2. `sudo HOMELAB_UMAMI_DB_NAME=umami_restore_1 deploy/homelab/umami/install.sh` moves Umami onto it (recorded in
    `/etc/homelab-umami/db-name`) and runs every check above. The old database stays in PostgreSQL.

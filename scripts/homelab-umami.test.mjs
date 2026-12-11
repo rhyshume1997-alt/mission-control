@@ -4,8 +4,9 @@
 // messages were printed. They cannot prove Linux file permissions or a real Umami; install.sh checks the real modes and
 // owners itself on every run, and README.md lists what is NOT MEASURED until the owner runs it.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { TS_BEFORE, goodContainer, hasBash, hasPython, makeHarness, repo } from "./homelab-svc-harness.mjs";
 
@@ -414,26 +415,51 @@ test("umami --serve: a failed publish leaves Serve untouched and withdraws nothi
 // backup and restore ------------------------------------------------------------------------------------------------
 const bk = join(repo, dir, "backup-db.sh");
 const rs = join(repo, dir, "restore-db.sh");
-const backup = (s = {}) => h.run([], { script: bk, existing: true, ...s });
-const restore = (tmp, args, s = {}) => h.runIn(tmp, args, { script: rs, ...s });
-const dumpOf = (b) => `${b.tmp}/backups/${b.backups.find((f) => f.endsWith(".dump"))}`;
+// A passphrase assembled at run time (never a literal in the repository); the file lives OUTSIDE the backup folder.
+const PASS = `test-${"x".repeat(4)}-${process.pid}-passphrase`;
+const backup = (s = {}) => h.run([], { script: bk, existing: true, ...s, env: { MC_BACKUP_PASSPHRASE: PASS, ...(s.env ?? {}) } });
+const restore = (tmp, args, s = {}) => h.runIn(tmp, args, { script: rs, ...s, env: { MC_BACKUP_PASSPHRASE: PASS, ...(s.env ?? {}) } });
+const dumpOf = (b) => `${b.tmp}/backups/${b.backups.find((f) => f.endsWith(".dump.enc"))}`;
 
 test("umami backup: writes a verified, checksummed dump into the protected folder and leaves the service and volume alone", bashOpts, () => {
   const r = backup();
   assert.equal(r.status, 0, r.out);
-  const dump = r.backups.find((f) => f.endsWith(".dump"));
-  assert.match(dump, /^umami-umami-\d{8}T\d{6}Z\.dump$/);
+  const dump = r.backups.find((f) => f.endsWith(".dump.enc"));
+  assert.match(dump, /^umami-umami-\d{8}T\d{6}Z\.dump\.enc$/);
   assert.deepEqual([...r.backups].sort(), [dump, `${dump}.sha256`].sort(), "no partial file is left");
-  assert.equal(r.read(`backups/${dump}`), "PGDMP fake dump");
+  const raw = readFileSync(`${r.tmp}/backups/${dump}`);
+  assert.equal(raw.subarray(0, 8).toString("latin1"), "MCBKENC1", "the file is the encrypted format");
+  assert.ok(!raw.includes("PGDMP"), "the readable dump is not in the file");
   assert.match(r.read(`backups/${dump}.sha256`), /^[0-9a-f]{64} [ *]umami-umami-/);
   assert.deepEqual(r.running(), ["umami-app", "umami-db"]);
   assert.ok(r.state.calls.some((c) => c.startsWith("exec") && c.includes("pg_dump -U umami -d umami --format=custom")));
   assert.ok(!r.state.calls.some((c) => /^(stop|rm|volume rm|network rm)/.test(c)));
   assert.ok(!/PGDMP/.test(r.out), "the dump is never printed");
+  assert.ok(!r.out.includes(PASS), "the passphrase is never printed");
+});
+
+test("umami backup: refuses without a passphrase, with a passphrase file inside the backup folder, or an unusable one, and writes nothing", bashOpts, () => {
+  const none = h.run([], { script: bk, existing: true, env: { MC_BACKUP_PASSPHRASE: "", MC_BACKUP_PASSPHRASE_FILE: "" } });
+  assert.notEqual(none.status, 0);
+  assert.match(none.out, /always encrypted/);
+  assert.deepEqual(none.backups, []);
+  const short = h.run([], { script: bk, existing: true, env: { MC_BACKUP_PASSPHRASE: "short" } });
+  assert.notEqual(short.status, 0);
+  assert.match(short.out, /at least 12 characters/);
+  assert.deepEqual(short.backups, []);
+  assert.ok(!short.state.calls.some((c) => c.includes("pg_dump")), "no dump is even started");
+});
+
+test("umami backup: the dump is only ever piped (no redirect of pg_dump output to a file in the script)", () => {
+  const src = uncommented(read(`${dir}/backup-db.sh`));
+  assert.match(src, /pg_dump [^\n]*\| bc_encrypt_to/);
+  assert.doesNotMatch(src, /pg_dump[^\n]*>\s*"/);
+  assert.doesNotMatch(src, /pg_dump[^\n]*>\s*\$/);
+  assert.match(src, /bc_have_passphrase \|\| fail/);
 });
 
 test("umami backup: a failed or unreadable dump, a stopped database or a wrong folder owner keeps nothing", bashOpts, () => {
-  for (const [s, re] of [[{ dumpFails: true }, /pg_dump failed/], [{ listFails: true }, /could not be read back/], [{ existing: "stopped" }, /PostgreSQL is not running/], [{ stat: { backups: "755 1000 1000" } }, /must be owned by root with mode 700/], [{ psFail: true }, /Docker did not answer/]]) {
+  for (const [s, re] of [[{ dumpFails: true }, /pg_dump or the encryption failed/], [{ listFails: true }, /could not be read back/], [{ existing: "stopped" }, /PostgreSQL is not running/], [{ stat: { backups: "755 1000 1000" } }, /must be owned by root with mode 700/], [{ psFail: true }, /Docker did not answer/]]) {
     const r = backup(s);
     assert.notEqual(r.status, 0, JSON.stringify(s));
     assert.match(r.out, re);
@@ -470,6 +496,21 @@ test("umami restore: a changed dump, a missing checksum, a name that exists or a
   const bad = restore(t.tmp, [dumpOf(t), "ok_name"]);
   assert.match(bad.out, /checksum does not match/);
   assert.deepEqual(Object.keys(bad.state.dbs), []);
+  // Tamper with one byte AND fix the checksum: only the authentication tag can catch it, and it must, before any import.
+  const m = backup();
+  const buf = readFileSync(dumpOf(m));
+  buf[buf.length - 40] ^= 1;
+  writeFileSync(dumpOf(m), buf);
+  const sum = spawnSync("sha256sum", [basename(dumpOf(m))], { cwd: dirname(dumpOf(m)), encoding: "utf8" }).stdout;
+  writeFileSync(`${dumpOf(m)}.sha256`, sum);
+  const mac = restore(m.tmp, [dumpOf(m), "ok_name"]);
+  assert.notEqual(mac.status, 0);
+  assert.match(mac.out, /authentication failed/);
+  assert.deepEqual(Object.keys(mac.state.dbs), []);
+  assert.ok(!mac.state.calls.some((c) => /pg_restore -U|createdb|pg_restore --list.*restore/.test(c)), "nothing is imported before authentication");
+  const wrong = restore(m.tmp, [dumpOf(backup()), "ok_name"], { env: { MC_BACKUP_PASSPHRASE: `${PASS}-wrong` } });
+  assert.notEqual(wrong.status, 0);
+  assert.match(wrong.out, /authentication failed/);
   const u = backup();
   rmSync(`${dumpOf(u)}.sha256`);
   assert.match(restore(u.tmp, [dumpOf(u), "ok_name"]).out, /sha256 is missing/);

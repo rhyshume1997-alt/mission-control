@@ -78,8 +78,8 @@ bc_encrypt_to() {
 # Authenticates <file> (the tag must match) before any decryption. Returns non-zero with a message if it does not.
 bc_verify() {
   local f=$1 size salt mk want got
-  size=$(stat -c %s "$f") || return 1
-  [[ $size -ge 80 && $(head -c 8 "$f") == MCBKENC1 ]] || { echo "not an encrypted backup of this kind (authentication failed)." >&2; return 1; }
+  size=$(wc -c < "$f" | tr -d " ") || return 1
+  [[ $size -ge 64 && $(head -c 8 "$f") == MCBKENC1 ]] || { echo "not an encrypted backup of this kind (authentication failed)." >&2; return 1; }
   salt=$(head -c 16 "$f" | tail -c 8 | od -An -v -tx1 | tr -d ' \n')
   mk=$(bc_derive "$(bc_invert "$salt")") && [[ ${#mk} -eq 64 ]] || return 1
   want=$(tail -c 32 "$f" | od -An -v -tx1 | tr -d ' \n')
@@ -88,7 +88,7 @@ bc_verify() {
 }
 # Decrypts an already verified <file> to stdout.
 bc_open() {
-  local f=$1 size; size=$(stat -c %s "$f") || return 1
+  local f=$1 size; size=$(wc -c < "$f" | tr -d " ") || return 1
   local salt; salt=$(head -c 16 "$f" | tail -c 8 | od -An -v -tx1 | tr -d ' \n')
   head -c $((size - 32)) "$f" | tail -c +17 | openssl enc -d -aes-256-cbc -pbkdf2 -iter "$BC_ITER" -salt -S "$salt" -pass "$bc_pass_arg"
 }
