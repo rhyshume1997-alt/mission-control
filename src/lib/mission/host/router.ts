@@ -44,6 +44,10 @@ import { createWorkerStore } from "./worker-store.ts";
 import { createInferenceLease, type InferenceLease } from "./inference-lease.ts";
 import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
+import { createIntegrations } from "./integrations-router.ts";
+import { createEnergy } from "./energy-router.ts";
+import { createN8nClient } from "./n8n-client.ts";
+import { createHomeClient } from "./home-client.ts";
 import { createHealthWatch, readHealthFacts } from "./health-host.ts";
 import { healthCheck } from "../resilience/health-watch.ts";
 import { createRelease } from "./release-router.ts";
@@ -56,6 +60,7 @@ import { createBriefingRouter } from "./ozo-updates-router.ts";
 import { workerRefusal } from "./workspace-executions.ts";
 import { planStoppedFor } from "./workspace-plans.ts";
 import { createViewerDevices } from "./viewer-devices.ts";
+import { createTabletFeed, type TabletFeedBuilder } from "./tablet-feed-host.ts";
 import { companionActor, companionScopesFor, createCompanionCredentials } from "./companion-credentials.ts";
 import { deviceTools, policyFingerprint } from "./companion-work.ts";
 import { companionApprovals, decideForCompanion } from "./companion-approvals.ts";
@@ -67,7 +72,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; energy: ReturnType<typeof createEnergy>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -322,7 +327,8 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     db.close();
     throw error;
   }
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+  const homeClient = createHomeClient(config.home ?? null, { fetcher: config.homeFetcher, clock: config.now, fixtureStates: config.homeFixtureStates });
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, energy: createEnergy(config, { home: homeClient, clock: config.now }), integrations: createIntegrations(db, config, { home: homeClient, n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,
@@ -519,6 +525,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const work = companionWork(snapshot, { project: (id) => projects.get(id) ?? null, lines: (id) => ctx.workerStore.logs(id, null, 8) });
       return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work, companionSys(snapshot.sys)));
     }
+    if (path === "/api/v1/tablet/feed") {
+      // The restricted tablet feed: readings and counts only, read-only. The operator may read it, and so may a viewer
+      // account the owner has named in MC_TABLET_VIEWERS. An ordinary viewer is refused, and so is every credential of a
+      // collector, worker, companion or viewer device. It has no write counterpart.
+      const user = userFromRequest(ctx, request);
+      if (!user) return json({ error: "unauthorised" }, 401);
+      if (user.role !== "operator" && !ctx.config.tabletViewers?.has(user.email.toLowerCase())) return json({ error: "forbidden" }, 403);
+      if (method !== "GET") return json({ error: "method_not_allowed" }, 405, new Headers({ allow: "GET" }));
+      return json(await tabletFor(ctx)(), 200, new Headers({ "cache-control": "no-store" }));
+    }
     if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path.startsWith("/api/v1/sys/")) {
       return await ctx.sys({
@@ -574,6 +590,18 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
     if (path.startsWith("/api/v1/commissioning/")) {
       return await ctx.commissioning({
         request, path, json, read: () => readJson(request, 8 * 1024),
+        operator: () => {
+          const session = userFromRequest(ctx, request);
+          return session?.role === "operator" ? session : null;
+        },
+      });
+    }
+    if (path === "/api/v1/energy") {
+      return await ctx.energy({ request, path, json, url, operator: () => { const session = userFromRequest(ctx, request); return session?.role === "operator" ? session : null; } });
+    }
+    if (path.startsWith("/api/v1/integrations/")) {
+      return await ctx.integrations({
+        request, path, json,
         operator: () => {
           const session = userFromRequest(ctx, request);
           return session?.role === "operator" ? session : null;
@@ -942,7 +970,7 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
   if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
   const now = ctx.config.now?.() ?? Date.now();
-  const normalized = body ? normalizeTelemetry(body) : null;
+  const normalized = body ? normalizeTelemetry(body, now) : null;
   const payload = JSON.stringify(normalized);
   if (Buffer.byteLength(payload) > 8_000) return json({ error: "payload_too_large" }, 413);
   if (collector.last_heartbeat_at != null && now - collector.last_heartbeat_at < 2_000) {
@@ -1089,6 +1117,22 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
 }
 
 /** The Digital Office: read-only records (ids, states, times, routes, titles, costs). No prompts, inputs or outputs. */
+const tabletBuilders = new WeakMap<Ctx, TabletFeedBuilder>();
+function tabletFor(ctx: Ctx): TabletFeedBuilder {
+  let builder = tabletBuilders.get(ctx);
+  if (!builder) {
+    builder = createTabletFeed({
+      db: ctx.db, dataDir: ctx.config.dataDir, clock: () => ctx.config.now?.() ?? Date.now(),
+      simulated: ctx.config.previewSession === true || ctx.config.platformSimulation === true,
+      snapshot: () => (ctx.platform.enabled("agents") ? officeSnapshot(ctx) : null),
+      overview: () => ctx.integrations.overview(),
+      fleetEnabled: () => ctx.platform.enabled("fleet"),
+    });
+    tabletBuilders.set(ctx, builder);
+  }
+  return builder;
+}
+
 function officeSnapshot(ctx: Ctx): OfficeSnapshot & Record<string, unknown> {
   const now = (ctx.config.now ?? Date.now)();
   return {

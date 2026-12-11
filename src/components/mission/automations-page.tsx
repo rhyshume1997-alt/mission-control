@@ -2,21 +2,25 @@ import { Link } from "@tanstack/react-router";
 import { PageIntro, Panel, SourceMark, TruthBanner } from "@/components/mission/bits";
 import { demoAutomations } from "@/lib/mission/model";
 import { useMission } from "@/lib/mission/store";
+import { N8nCentre } from "@/components/mission/integrations-overview";
+import { usePlatformSession } from "@/lib/mission/platform/client";
 
 export function AutomationsPage() {
   const mode = useMission((state) => state.dataMode);
   const rows = demoAutomations(0);
+  const operator = usePlatformSession().role === "operator";
 
   return (
     <div>
       <PageIntro
         kicker="Automation"
         title="n8n is read, never run"
-        lede="Mission Control never starts or changes an n8n workflow, and this page shows no live workflow data. Once you connect n8n, read only, for a business workspace, its summary appears on the Businesses page."
+        lede="Mission Control never starts or changes an n8n workflow. When n8n is configured on the server with a read-only key, its workflows, runs and failures appear here, and only after n8n has really answered."
       />
       <TruthBanner mode={mode} />
+      {operator ? <div className="mb-3"><N8nCentre /></div> : null}
       <div className="grid gap-3 lg:grid-cols-2">
-        <Panel title="Your instance" extra={<SourceMark origin="none" freshness="none" />}>
+        {operator ? null : <Panel title="Your instance" extra={<SourceMark origin="none" freshness="none" />}>
           <ul className="grid gap-2 text-sm text-muted">
             <li>Available workflows — unavailable</li>
             <li>Running — none observed</li>
@@ -25,7 +29,7 @@ export function AutomationsPage() {
             <li>Upcoming schedules — unavailable</li>
             <li>Error logs — unavailable</li>
           </ul>
-        </Panel>
+        </Panel>}
         {mode === "demo" ? (
           <Panel title="Sample workflows" extra={<SourceMark origin="demonstration" freshness="current" />}>
             <ul className="grid gap-2 text-sm">
