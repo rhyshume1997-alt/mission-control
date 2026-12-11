@@ -171,11 +171,69 @@ describe("radar and observatory routes", () => {
       const now = s.clock.t;
       assert.equal(ingestSysSources(s.h.db, "c1", report(now - 3_000_000, listed(["dev-a", "dev-b"])), now - 3_000_000).stored, true);
       for (let i = 0; i < 650; i++) ingestSysSources(s.h.db, "c1", report(now - 2_000_000 + i * 1000, { state: "unavailable", devices: [], truncated: false }), now - 2_000_000 + i * 1000);
-      assert.ok(Number(s.h.db.prepare("select count(*) as n from sys_source_readings").get()!.n) <= 601, "storage stays bounded");
+      assert.ok(Number(s.h.db.prepare("select count(*) as n from sys_source_readings").get()!.n) <= 602, "storage stays within the true maximum of 602");
       const by = Object.fromEntries((await radarOf(s)).contacts.map((c) => [c.id, c]));
       assert.deepEqual(Object.keys(by).sort(), ["tailnet_device:dev-a", "tailnet_device:dev-b"]);
       assert.equal(by["tailnet_device:dev-a"]!.state, "unknown", "not approved: unknown, but still present");
       assert.match(by["tailnet_device:dev-a"]!.reason, /later inventory reading failed|not current/);
+    } finally { s.done(); }
+  });
+
+  const count = (s: S, id = "c1") => Number(s.h.db.prepare("select count(*) as n from sys_source_readings where collector_id = ?").get(id)!.n);
+  const nested = (t: number) => report(t, { state: "unavailable", devices: [], truncated: false });
+
+  it("650 invalid outer envelopes after two distinct successful records keep both protected rows: exactly 602 rows", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      ingestSysSources(s.h.db, "c1", report(now - 3_000_000, listed(["dev-a"])), now - 3_000_000);
+      ingestSysSources(s.h.db, "c1", nested(now - 2_900_000), now - 2_900_000);
+      for (let i = 0; i < 650; i++) ingestSysSources(s.h.db, "c1", { garbage: true }, now - 2_000_000 + i * 1000);
+      assert.equal(count(s), 602);
+      const states = s.h.db.prepare("select state, json_extract(payload, '$.tailnet.state') as t from sys_source_readings where collector_id = 'c1' and received_at < ? order by received_at").all(now - 2_500_000).map((r) => `${r.state}/${r.t}`);
+      assert.deepEqual(states, ["ok/ok", "ok/unavailable"], "both protected rows survive");
+    } finally { s.done(); }
+  });
+
+  it("an old protected inventory with newer retained readings does not make discarded hours look missing", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      ingestSysSources(s.h.db, "c1", report(now - 20 * 3_600_000, listed(["dev-a"])), now - 20 * 3_600_000);
+      for (let i = 0; i < 650; i++) ingestSysSources(s.h.db, "c1", { garbage: true }, now - 3 * 3_600_000 + i * 16_000);
+      const h = observatorySchema.parse(await (await s.get("sys/observatory")).json()).hosts.find((x) => x.id === "c1")!;
+      assert.equal(h.missingHours, 0, "the hours between are not retained, not missing");
+      assert.ok(h.unretainedHours >= 15);
+      assert.ok(h.hourly.some((x) => x.state === "records" && x.startsAt < now - 19 * 3_600_000), "the old protected row is still shown as the single observation it is");
+    } finally { s.done(); }
+  });
+
+  it("a later successful complete inventory makes the previously protected rows eligible for pruning", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      ingestSysSources(s.h.db, "c1", report(now - 3_000_000, listed(["dev-a"])), now - 3_000_000);
+      for (let i = 0; i < 650; i++) ingestSysSources(s.h.db, "c1", { garbage: true }, now - 2_000_000 + i * 1000);
+      assert.equal(count(s), 601);
+      ingestSysSources(s.h.db, "c1", report(now - 1_000, listed(["dev-b"])), now - 1_000);
+      assert.equal(count(s), 600, "the old protected inventory is gone");
+      assert.equal(s.h.db.prepare("select count(*) as n from sys_source_readings where received_at < ?").get(now - 2_500_000)!.n, 0);
+    } finally { s.done(); }
+  });
+
+  it("each collector is bounded independently", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      s.h.db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c2', 'Lab', 'ubuntu', 'h2', 30, ?, 'op')").run(s.clock.t - 86_400_000);
+      const now = s.clock.t;
+      ingestSysSources(s.h.db, "c1", report(now - 3_000_000, listed(["dev-a"])), now - 3_000_000);
+      for (let i = 0; i < 650; i++) { ingestSysSources(s.h.db, "c1", { garbage: true }, now - 2_000_000 + i * 1000); ingestSysSources(s.h.db, "c2", { garbage: true }, now - 2_000_000 + i * 1000); }
+      assert.equal(count(s, "c1"), 601);
+      assert.equal(count(s, "c2"), 600, "c2 has no protected row and is untouched by c1's");
     } finally { s.done(); }
   });
 

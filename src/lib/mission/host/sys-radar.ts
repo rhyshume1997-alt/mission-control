@@ -70,10 +70,12 @@ export function observatoryView(db: DatabaseSync, now: number, provenance: Prove
     const bad = "('unavailable','invalid')";
     const failed = Number(db.prepare("select count(*) as n from windows_security_readings where collector_id = ? and received_at >= ? and state <> 'ok'").get(id, since)?.n ?? 0)
       + Number(db.prepare(`select count(*) as n from sys_source_readings where collector_id = ? and received_at >= ? and (state <> 'ok' or json_extract(payload, '$.tailnet.state') in ${bad} or json_extract(payload, '$.listeningPorts.state') in ${bad})`).get(id, since)?.n ?? 0);
-    // Retention: a stream that has reached its keep limit has had older rows removed, so history before its oldest row is unknown.
+    // Retention: a stream whose newest `keep` ordinary rows are all present has had older rows removed, so history before the
+    // oldest of those is unknown. Rows retention protects on purpose (the latest successful reading, which can be old) are
+    // single observations: they never establish continuous coverage, so they are left out of the boundary.
     let retainedFrom: number | null = null;
     for (const [table, keep] of [["telemetry", TELEMETRY_KEEP], ["windows_security_readings", KEEP_SECURITY_PER_COLLECTOR], ["sys_source_readings", sysLimits.readingsPerCollector]] as const) {
-      const s = db.prepare(`select count(*) as n, min(received_at) as oldest from ${table} where collector_id = ?`).get(id);
+      const s = db.prepare(`select count(*) as n, min(received_at) as oldest from (select received_at from ${table} where collector_id = ? order by received_at desc, id desc limit ${keep})`).get(id);
       if (Number(s?.n ?? 0) >= keep && s?.oldest != null) retainedFrom = Math.max(retainedFrom ?? 0, Number(s.oldest));
     }
     const latest = db.prepare("select received_at, payload from telemetry where collector_id = ? order by received_at desc, id desc limit 1").get(id);

@@ -192,8 +192,10 @@ First seen for a tailnet device is the time Tailscale records for adding it, or 
   substituted: a CPU temperature is never shown as coolant. A host with no sample says nothing is known.
 
 Limits to know about: Mission Control keeps only the newest 200 telemetry samples, 600 inventory readings and 2,000
-Windows security readings per collector. Once a stream has reached its limit, hours before its oldest kept row are marked
-not retained instead of missing. The fixtures behind `/security?view=radar&fixture=1` (dev
+Windows security readings per collector. Once a stream has reached its limit, hours before the oldest of its newest kept
+rows are marked not retained instead of missing. Inventory readings are kept to at most 602 per collector: the newest 600
+plus the latest successful reading and the latest reading whose tailnet was read, which may be old. Those two protected
+rows are single observations and never count as continuous history. The fixtures behind `/security?view=radar&fixture=1` (dev
 server only, labelled FIXTURE DATA) are made up and never stored.
 
 The two read routes are `GET /api/v1/sys/radar` and `GET /api/v1/sys/observatory`. They accept no query (anything else is
