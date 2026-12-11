@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { createMissionHost } from "./router.ts";
 import { MIGRATIONS, applyMigrations } from "./db.ts";
+import { timelineMigration } from "./timeline-migration.ts";
 import { automate, createRefusalCounter, createSysStore, readAutomation, recordEvaluation, relayBrief, RELAY_VALUE_MAX, sysLimits, sysMigration, type Incident, type NoticeKind } from "./sys-store.ts";
 import type { Evaluation, Finding } from "../sys/engine.ts";
 import { RULESET_VERSION, RULES, type RuleId } from "../sys/rules.ts";
@@ -28,12 +29,13 @@ describe("migration 0029 on an existing database", () => {
     // An existing production-shaped database: every other migration (later ones such as 0030 included, as on a host
     // that ran the release candidate first), with data in it.
     db.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
-    for (const m of MIGRATIONS.filter((m) => m.name !== sysMigration.name)) { db.exec(m.sql); db.prepare("insert into schema_migrations values (?, ?)").run(m.name, 1); }
+    for (const m of MIGRATIONS.filter((m) => m.name !== sysMigration.name && m.name !== timelineMigration.name)) { db.exec(m.sql); db.prepare("insert into schema_migrations values (?, ?)").run(m.name, 1); }
     db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c1', 'Desktop', 'windows', 'h', 30, 1, 'op')").run();
     db.prepare("insert into audit_log (at, actor, action, detail) values (1, 'a', 'Sign-in failed', 'Rejected')").run();
     db.prepare("insert into worker_logs (task_id, attempt, seq, line_no, line, at) values ('t-1', 1, 1, 1, 'hello', 5)").run();
     const tablesBefore = db.prepare("select name, sql from sqlite_schema where type = 'table' and name not like 'sys_%'").all();
-    assert.deepEqual(applyMigrations(db), ["0029_sys_incidents.sql"]);
+    // The timeline indexes (0048) sit on the Sys tables, so they can only be applied after 0029.
+    assert.deepEqual(applyMigrations(db), ["0029_sys_incidents.sql", "0048_timeline_indexes.sql"]);
     assert.deepEqual(db.prepare("select name, sql from sqlite_schema where type = 'table' and name not like 'sys_%'").all(), tablesBefore, "no existing table changed");
     assert.equal(db.prepare("select count(*) as n from collectors").get()!.n, 1);
     assert.equal(db.prepare("select count(*) as n from worker_logs").get()!.n, 1);
