@@ -9,6 +9,7 @@ import { buildCloseup } from "@/lib/mission/universe/closeup";
 import { planBeacons, planShips } from "@/lib/mission/universe/ships";
 import { buildTraffic, sinceText, type TrafficBoard } from "@/lib/mission/universe/traffic";
 import { layoutUniverse } from "@/lib/mission/universe/layout";
+import { visibleGraph } from "@/lib/mission/universe/access";
 import { buildUniverse, isSolidEdge, type UniverseNode } from "@/lib/mission/universe/model";
 import { SEARCH_KIND_LABEL, searchUniverse } from "@/lib/mission/universe/search";
 import { planTravel } from "@/lib/mission/universe/travel";
@@ -33,7 +34,7 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
   const [stats, setStats] = useState<SceneStats | null>(null);
   const readStats = useRef<(() => SceneStats) | null>(null);
 
-  const graph = useMemo(() => (facts ? buildUniverse(facts) : null), [facts]);
+  const graph = useMemo(() => (facts ? visibleGraph(buildUniverse(facts), facts.viewer.role) : null), [facts]);
   const placements = useMemo(() => (graph ? layoutUniverse(graph) : new Map()), [graph]);
   const plans = useMemo(() => (graph && facts ? planTravel(graph, facts) : []), [graph, facts]);
   const choice = env ? chooseRenderer(failed ? { ...env, webgl: false } : env, pref) : null;

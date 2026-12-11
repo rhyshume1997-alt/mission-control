@@ -214,3 +214,8 @@ Codex moon is Not configured. All three are tested in `ships.test.ts`.
 **Close-up wording** follows provenance. A real host reads "Records shown below come from the selected data source." Any other host adds
 "Demonstration and unverified records aren't real work." `buildCloseup` also refuses every non-operator role itself (it returns only Ozo's
 empty close-up), so access does not depend on the graph it is handed.
+
+**Last gate.** The page builds everything it shows (worlds list, search, detail panel, close-up, traffic) from `visibleGraph(graph, role)`
+(`access.ts`). For any role but the operator it reduces even a full operator graph to Ozo alone with no rows, lists, links, connections,
+statuses or project registry, so no panel can fall back to private data. Tested for viewer and none, for every node kind. This is a
+model-level test; there is no browser test of a viewer session over an operator graph because the page never receives one.

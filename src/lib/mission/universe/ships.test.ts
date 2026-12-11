@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { SHIP_STYLES } from "./art.ts";
+import { visibleGraph } from "./access.ts";
 import { buildCloseup, facilitiesFor } from "./closeup.ts";
 import { sampleFacts } from "./fixtures.ts";
 import { buildUniverse } from "./model.ts";
@@ -317,5 +318,33 @@ describe("availability rules", () => {
     assert.equal(ship(s, "codex").available, moon.state !== "not_configured");
     moon.state = "not_configured";
     assert.equal(planShips(s.g, s.facts, s.plans).find((v) => v.ship === "codex")!.available, false);
+  });
+});
+
+describe("the page's last gate (visibleGraph)", () => {
+  for (const role of ["viewer", "none"] as const) {
+    it(`reduces a FULL operator graph to an empty Ozo for a ${role} session, for every node kind`, () => {
+      const full = buildUniverse(real());
+      const kinds = new Set(full.nodes.map((n) => n.kind));
+      for (const k of ["agent", "station", "system", "business", "project", "moon"]) assert.ok(kinds.has(k as never), `full graph has ${k}`);
+      const g = visibleGraph(full, role);
+      assert.deepEqual(g.nodes.map((n) => n.id), ["agent:ozo"]);
+      assert.deepEqual([g.edges, g.statuses, g.projects], [[], [], []]);
+      const ozo = g.nodes[0]!;
+      assert.deepEqual([ozo.rows, ozo.lists, ozo.links], [[], [], []]);
+      // Nothing a panel, search or close-up reads can name a private node, whichever one is chosen.
+      for (const n of full.nodes) {
+        assert.equal(g.nodes.find((x) => x.id === n.id) === undefined, n.id !== "agent:ozo");
+        for (const h of searchUniverse(g, n.label)) assert.equal(h.id, "agent:ozo");
+        const c = buildCloseup(g, sampleFacts({ viewer: role }), n.id);
+        if (c) assert.ok(c.sections.every((x) => x.items.length === 0));
+      }
+      const text = JSON.stringify(g);
+      for (const secret of ["Tolra", "RDH", "Lenovo", "Rebuild the booking form", "Stripe"]) assert.ok(!text.includes(secret), `${role} graph leaks ${secret}`);
+    });
+  }
+  it("leaves the operator's graph untouched", () => {
+    const full = buildUniverse(real());
+    assert.equal(visibleGraph(full, "operator"), full);
   });
 });
