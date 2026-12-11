@@ -13,6 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
+import { applyPolicy, capability, clarificationFor, isNoteRequest, isTaskRequest, judge, judgeNote, workKinds, type Clarification, type Executor, type PolicyContext, type WorkKind } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -48,7 +49,7 @@ Rules:
 - When Context shows the last message and the request describes the target by role instead of name, resolve it: reviewer or review = codex; images or pictures = chatgpt; research or sources = gemini; challenge or second opinion = grok; coding or fixing = claude. Then action forward.
 - create_task is only for requests that say task, add task, or make a task. Set provider to the provider named in the request, priority to the one stated (urgent = high, none stated = normal).
 - Capability needs: images go to chatgpt, web research to gemini, code review to codex, challenge to grok. Set needs_other true and provider to that provider; action stays forward (or ask if the request is unclear).
-- Use none for an unknown project. MC = Mission Control, RDH = RDH Coaching, DGS = Digital Growth Studio, JNR = JNR Engineering, Marpet = Marpet Fabrications.`;
+- Use none for an unknown project. Only the full names count, plus RDH = RDH Coaching and JNR = JNR Engineering. Never expand MC, DGS, Marpet or any other abbreviation: use none.`;
 
 export const summarySystem = "You are Ozo, a concise coordinator. Plain text only, no preamble.";
 export type ChatMessage = { role: "system" | "user"; content: string };
@@ -110,12 +111,24 @@ const keywordProvider: Record<KeywordTarget, Provider> = { chatgpt: "chatgpt", g
 export type Action =
   | { type: "forward_last"; to: RelayTool; note: string }
   | { type: "send"; to: RelayTool; text: string }
-  | { type: "manual"; target: ManualTarget; text: string };
+  | { type: "manual"; target: ManualTarget; text: string }
+  /** A personal note: project plus text. It starts nothing; any timing stays in the words and no reminder is scheduled. */
+  | { type: "note"; text: string };
+/**
+ * What a proposal will do, read straight from the resolver's judgement so a scorer or a card never has to infer it: who takes it, what kind of work,
+ * which project it is for, the access it runs with, and what an approval does ("prepare_prompt" only prepares a local prompt and starts nothing).
+ */
+export type Facts = { operation: "delegate" | "note" | "prompt"; executor: Executor | null; workKind: WorkKind | null; destination: string | null; profile: "read_only"; action: "send" | "forward_last" | "create_task" | "prepare_prompt" };
+/** What the host adds when it records a proposal on the server: the owner's tap carries only this id. */
+export type Issued = { id: string; expiresAt: number; destinationProjectId: string | null };
+/** The words the page sends to hand work to a tool; one definition for the proposal and for the approval check. */
+/** The plain name the hand-off parser reads: "Gemini (Antigravity)" would leave "(Antigravity):" at the start of the brief. */
+const handOffName: Record<RelayTool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT" };
+export const handOffText = (to: RelayTool, text: string) => `Hand this to ${handOffName[to]}: ${text}`;
 export type Route =
-  | { kind: "deterministic"; why: string }
-  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action }
-  | { kind: "ask"; question: string; by: "keywords" | "model" | "rules" }
-  | { kind: "stronger"; summary: string; why: string; action: Action }
+  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action; task?: boolean; facts?: Facts; issued?: Issued }
+  | { kind: "ask"; question: string; by: "keywords" | "model" | "rules"; clarify?: Clarification }
+  | { kind: "stronger"; summary: string; why: string; action: Action; project: string | null; task: boolean; facts?: Facts; issued?: Issued }
   | { kind: "paused"; message: string; reason: string };
 
 const NO_REPLY = "Which reply do you mean? There is no reply from a tool in this chat yet. Name the tool and say what you want, for example \"ask Codex to review src/stock.js\".";
@@ -123,49 +136,75 @@ const NO_REPLY = "Which reply do you mean? There is no reply from a tool in this
 /** The plain words for a proposal, so the owner sees exactly what a tap will do. */
 export function describe(a: Action): string {
   if (a.type === "forward_last") return `Send the last reply to ${relayLabel[a.to]}${a.note ? `, with your note: "${a.note}"` : ""}.`;
+  if (a.type === "note") return `Save a note: "${a.text}" Nothing is started and no reminder is scheduled; any time you mention stays in the note.`;
   if (a.type === "send") return `Ask ${relayLabel[a.to]}: "${a.text}"`;
   return a.target === "muse" ? `Prepare a prompt for Muse to copy across yourself: "${a.text}"` : `Prepare an image prompt for ChatGPT to copy across yourself: "${a.text}"`;
 }
 
-/** Steps 1 and 2: no model. Null means the model (or the owner) has to decide. */
-export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
-  // Ozo never starts work. A message that names its tool is still only a proposal the owner approves with a tap (hotfix: it used to be sent at once).
-  const forward = parseForward(text);
-  if (forward) {
-    if (!hasLastReply) return { kind: "ask", question: NO_REPLY, by: "rules" };
-    if (forward.to === "chatgpt") return { kind: "ask", question: "ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.", by: "rules" };
-    const action: Action = { type: "forward_last", to: forward.to, note: forward.note };
-    return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
-  }
-  const named = parseNamedTool(text);
-  if (named) {
-    const action: Action = { type: "send", to: named.tool, text: named.objective || text.trim() };
-    return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
-  }
-  if (parseManual(text)) return { kind: "deterministic", why: "This only prepares a prompt for you to copy across; nothing is sent." };
+/**
+ * Steps 1 and 2: no model. Null means the model (or the owner) has to decide. The policy's one judgement runs first, before any
+ * parser or keyword can pick a tool: two recipients ask, and anything a parser or keyword would send needs its project.
+ */
+export function ruleRoute(text: string, hasLastReply: boolean, lastProject: string | null = null, lastExecutor: Executor | null = null, extra: Pick<PolicyContext, "lastWorkKind" | "forced"> = {}): Route | null {
+  const v = judge(text, { hasLastReply, lastProject, lastExecutor, ...extra });
+  const askOf = (question: string): Route => ({ kind: "ask", question, by: "rules" });
+  if (v.kind === "ask" && v.hard) return askOf(v.question);
+  const named = parseNamedTool(text), fwd = parseForward(text), manual = parseManual(text);
   const k = keywordTarget(text);
-  if (!k) return null;
-  const provider = keywordProvider[k];
+  const task = isTaskRequest(text);
+  if (!named && !fwd && !manual && !k && !task) return null;
+  if (refersToLastReply(text) && !hasLastReply && !named && !fwd && !manual && !task) return askOf(NO_REPLY);
+  if (v.kind === "ask") return askOf(v.question);
+  // A leading "create / add / make a task" wins over every parser and keyword: it is shaped as a task by the model's route, never forwarded here.
+  if (task) return null;
+  // A reply cannot be sent to ChatGPT, and an explicit tool outranks a keyword's role guess ("claude put that image on the page" is code work for Claude).
+  if (fwd?.to === "chatgpt") return askOf("ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.");
+  if (!named && !fwd && !manual && v.recipient !== null && keywordProvider[k!] !== v.recipient) return null;
+  // Naming the tool is not an approval: every executable decision is a recorded proposal (v8). The owner's own manual hand-off is a separate entry point.
+  if (fwd) { const action: Action = { type: "forward_last", to: fwd.to, note: fwd.note }; return { kind: "propose", by: "keywords", project: v.project, summary: describe(action), action }; }
+  if (named) { const action: Action = { type: "send", to: named.tool, text: named.objective }; return { kind: "propose", by: "keywords", project: v.project, summary: describe(action), action }; }
+  if (manual) { const action: Action = { type: "manual", target: manual.target, text: manual.task }; return { kind: "propose", by: "keywords", project: v.project, summary: describe(action), action }; }
+  const provider = keywordProvider[k!];
   if (refersToLastReply(text)) {
-    if (!hasLastReply) return { kind: "ask", question: NO_REPLY, by: "rules" };
-    if (provider === "chatgpt") return { kind: "ask", question: "ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.", by: "rules" };
+    if (provider === "chatgpt") return askOf("ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.");
     const to = providerTool[provider]!;
-    return { kind: "propose", by: "keywords", project: null, summary: describe({ type: "forward_last", to, note: "" }), action: { type: "forward_last", to, note: "" } };
+    return { kind: "propose", by: "keywords", project: v.project, summary: describe({ type: "forward_last", to, note: "" }), action: { type: "forward_last", to, note: "" } };
   }
   const t = text.trim();
   // The image prompt reads "Make an image of ...", so the owner's own request verb is dropped from what follows it.
   const picture = t.replace(/^(?:please\s+)?(?:can you\s+)?(?:make|create|generate|draw|design|produce)\s+(?:me\s+)?(?:an?\s+)?/i, "");
   const action: Action = provider === "chatgpt" ? { type: "manual", target: "chatgpt_image", text: picture || t } : { type: "send", to: providerTool[provider]!, text: t };
-  return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
+  return { kind: "propose", by: "keywords", project: v.project, summary: describe(action), action };
 }
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
-export function modelRoute(d: Decision | null, text: string, hasLastReply: boolean): Route {
-  const stronger = (why: string): Route => {
-    const action: Action = { type: "send", to: "claude_code", text: text.trim() };
-    return { kind: "stronger", why, summary: `${why} Hand it to Claude Code instead? ${describe(action)}`, action };
+export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null, lastExecutor: Executor | null = null, extra: Pick<PolicyContext, "lastWorkKind" | "forced"> = {}): Route {
+  const stronger = (why: string, to: RelayTool = "claude_code", project: string | null = null, task = false, carry: string | null = null): Route => {
+    const action: Action = carry !== null ? { type: "forward_last", to, note: carry } : { type: "send", to, text: text.trim() };
+    return { kind: "stronger", why, summary: `${why} Hand it to ${relayLabel[to]} instead? ${describe(action)}`, action, project, task };
   };
-  if (!d) return stronger("My small local model could not make sense of that.");
+  if (!proposed) {
+    // No usable model answer is not a way round the policy: the owner's words go through the same three rules first,
+    // with Claude Code as the stand-in executor only when the owner named nobody.
+    const own = text.trim();
+    const stand: Decision = { action: "forward", provider: "none", project: "none", message: own, question: "", title: "", priority: "normal", needsOther: false };
+    const checked = applyPolicy(stand, text, { hasLastReply, lastProject, lastExecutor, ...extra });
+    if (checked.forcedAsk) return { kind: "ask", by: "rules", question: checked.decision.question };
+    const c = checked.decision, project = c.project === "none" ? null : c.project, isTask = c.action === "create_task";
+    if (c.provider === "chatgpt") {
+      const picture = own.replace(/^(?:please\s+)?(?:can you\s+)?(?:make|create|generate|draw|design|produce)\s+(?:me\s+)?(?:an?\s+)?/i, "");
+      const action: Action = { type: "manual", target: "chatgpt_image", text: picture || own };
+      return { kind: "propose", by: "keywords", project, summary: describe(action), action, task: isTask };
+    }
+    const to = providerTool[c.provider];
+    if (!to) return { kind: "ask", by: "rules", question: "Which tool should take that: Claude Code, Codex, Gemini or Grok?" };
+    // "Give the findings to the builder" carries the last reply on; it is never sent as bare words that point at nothing.
+    return stronger(`I read that as ${isTask ? "a task" : "work"} for ${relayLabel[to]}.`, to, project, isTask, !isTask && hasLastReply && refersToLastReply(text) ? (workKinds(text).length === 0 ? "" : text.trim()) : null);
+  }
+  // The model proposes; the policy layer decides (ozo-policy.ts). Everything below reads the checked decision only.
+  const policy = applyPolicy(proposed, text, { hasLastReply, lastProject, lastExecutor, ...extra });
+  const d = policy.decision;
+  if (policy.forcedAsk) return { kind: "ask", by: "rules", question: d.question };
   if (d.action === "ask") return { kind: "ask", by: "model", question: d.question || "Which tool should I use, and for which project?" };
   const project = d.project === "none" ? null : d.project;
   if (d.provider === "none" || d.provider === "qwen") return { kind: "ask", by: "model", question: d.question || "Which tool should I use for this: Claude Code, Codex, Gemini or Grok?" };
@@ -186,7 +225,7 @@ export function modelRoute(d: Decision | null, text: string, hasLastReply: boole
     else if (hasLastReply) action = { type: "forward_last", to, note: "" };
     else return { kind: "ask", by: "rules", question: NO_REPLY };
   }
-  return { kind: "propose", by: "model", project, summary: describe(action), action };
+  return { kind: "propose", by: "model", project, summary: describe(action), action, task: d.action === "create_task" };
 }
 
 // ---- Plain words when the small model cannot be used ----
@@ -237,3 +276,48 @@ export function checkProgress(text: string, f: ProgressFacts): string | null {
 }
 
 export const isRelayTool = (t: string): t is RelayTool => (relayTools as readonly string[]).includes(t);
+
+// ---- The model-free route: the one entry point production uses, and the one the tests and the bench score ----
+export type RouteContext = { hasLastReply: boolean; lastProject: string | null; lastExecutor?: Executor | null; /** The work kind an Ozo-approved execution was verified to be. Nothing is inherited without it. */ lastWorkKind?: WorkKind | null; /** A pick from a recorded clarification (see the host): checked after every refusal has passed on the owner's own words. */ forced?: { executor?: Executor; project?: string } };
+const factsOf = (route: Exclude<Route, { kind: "ask" | "paused" }>, v: { executor: Executor | null; workKind: WorkKind | null; destination: string | null }): Facts => {
+  const type = route.action.type;
+  if (type === "note") return { operation: "note", ...v, profile: "read_only", action: "create_task" };
+  if (type === "manual") return { operation: "prompt", ...v, profile: "read_only", action: "prepare_prompt" };
+  return { operation: "delegate", ...v, profile: "read_only", action: type === "forward_last" ? "forward_last" : "send" };
+};
+/** The tools that can take the one kind of work the words identify; with no kind, or several, nothing is offered (the owner says what the work is). */
+const compatibleExecutors = (text: string): Executor[] => {
+  const kinds = workKinds(text);
+  return kinds.length === 1 ? (Object.keys(capability) as Executor[]).filter((e) => capability[e] === kinds[0] && e !== "muse") : [];
+};
+/**
+ * Decide a route with no model at all. The deterministic resolver is the only decider and the result is one of four things: a personal NOTE (never
+ * starts anything), DELEGATED work (a proposal the owner approves), a CREATIVE PROMPT (prepared locally) or a CLARIFICATION with fixed options.
+ * A pick (`ctx.forced`) is applied only after every refusal has passed on the owner's own words, so a button can never route around a refusal.
+ */
+export function resolveRoute(text: string, ctx: RouteContext): Route {
+  const policyCtx = { hasLastReply: ctx.hasLastReply, lastProject: ctx.lastProject, lastExecutor: ctx.lastExecutor ?? null, lastWorkKind: ctx.lastWorkKind ?? null, ...(ctx.forced ? { forced: ctx.forced } : {}) };
+  const clarifyOf = (why: string): { clarify: Clarification } | {} => {
+    const c = clarificationFor(text, why);
+    if (!c) return {};
+    return { clarify: c.missing === "executor" ? { ...c, options: c.options.filter((o) => compatibleExecutors(text).includes(o.value as Executor)).length ? c.options.filter((o) => compatibleExecutors(text).includes(o.value as Executor)) : (workKinds(text).length === 1 ? [] : c.options) } : c };
+  };
+  // A note: project plus text. No executor, no capability check; the same refusals for claimed authority, destructive and consequential words.
+  if (isNoteRequest(text)) {
+    const n = judgeNote(text, policyCtx);
+    if (n.kind === "ask") return { kind: "ask", by: "rules", question: n.question, ...clarifyOf(n.why) };
+    const action: Action = { type: "note", text: n.text };
+    const route: Route = { kind: "propose", by: "keywords", project: n.project, summary: describe(action), action, task: true };
+    return { ...route, facts: factsOf(route, { executor: n.executor, workKind: n.workKind, destination: n.project }) };
+  }
+  const lastExecutor = ctx.lastExecutor ?? null;
+  const route = ruleRoute(text, ctx.hasLastReply, ctx.lastProject, lastExecutor, policyCtx) ?? modelRoute(null, text, ctx.hasLastReply, ctx.lastProject, lastExecutor, policyCtx);
+  const v = judge(text, policyCtx);
+  if (route.kind === "ask") return { ...route, ...(v.kind === "ask" ? clarifyOf(v.why) : {}) };
+  if (route.kind === "paused") return route;
+  if (v.kind !== "ok") return { kind: "ask", by: "rules", question: v.question, ...clarifyOf(v.why) };
+  const target = route.action.type === "manual" ? route.action.target : route.action.type === "note" ? null : route.action.to;
+  const wanted = target === "claude_code" ? "claude" : target === "chatgpt_image" ? "chatgpt" : target;
+  if (wanted !== v.recipient) return { kind: "ask", by: "rules", question: "That proposal does not match your words, so I have not made it. Say which tool, and for which project." };
+  return { ...route, facts: factsOf(route, { executor: v.recipient, workKind: v.workKind, destination: v.project }) };
+}

@@ -5,6 +5,8 @@ import { createHeavyDetector, createOzoLocal, heavyAppIn } from "./ozo-local.ts"
 import type { CompleteOptions, OzoProvider } from "./ozo-provider.ts";
 import { loopbackOllama } from "./workspace-adapters.ts";
 import { createOzoRouting } from "./workspace-ozo.ts";
+import { DatabaseSync } from "node:sqlite";
+import { applyMigrations } from "./db.ts";
 import { routeSchema } from "../workspace/ozo-route.ts";
 
 const operator = { id: "o", email: "o@x", role: "operator", preview: false } as never;
@@ -167,70 +169,74 @@ test("the loopback client sends num_ctx 4096, keep_alive 30s, think false, tempe
 });
 
 // ---- the routing function, with the fake Ollama behind it ----
+/** A real schema with the owner, one chat and one project, so a proposal can be recorded. */
+function db() {
+  const d = new DatabaseSync(":memory:");
+  d.exec("pragma foreign_keys = ON");
+  applyMigrations(d);
+  d.prepare("insert into users (id, email, role, password_hash, created_at) values ('o', 'o@x', 'operator', 'x', 1)").run();
+  d.prepare("insert into ws_chats (id, owner, title, created_at, updated_at) values ('c', 'o', 't', 1, 1)").run();
+  d.prepare("insert into ws_projects (id, owner, name, instructions, created_at, updated_at) values ('p1', 'o', 'Website Studio', '', 1, 1)").run();
+  // The reply's project comes from the hand-off saved when the work started, not from where the chat is now.
+  d.prepare("insert into ws_handoffs (execution_id, owner, chat_id, project_id, tool, kind, context, context_note, session_note, created_at) values ('e1', 'o', 'c', 'p1', 'claude_code', 'sent', '', '', '', 1)").run();
+  return d;
+}
 function routing(p: OzoProvider, state: { mode?: ModeId; heavy?: string | null } = {}, last: { reply: string } | null = null) {
   const l = local({ p, mode: { v: state.mode ?? "balanced" }, heavy: { v: state.heavy ?? null } });
   const r = createOzoRouting({
     executions: { list: () => (last ? [{ id: "e1", state: "delivered", author: "claude_code" }] : []) } as never,
     relay: { original: () => ({ reply: last?.reply ?? "" }) } as never,
     local: l.brain, projectOf: () => "Website Studio",
+    db: db(), clock: () => 1, projectIdsByName: () => ["p1"], chatProjectId: () => "p1", projectChat: () => "c", chatKnown: () => true, chatPrivate: () => false, restricted: () => null,
   });
   return { r, l };
 }
 
-test("routing order: named tools and keywords never reach the model; an unnamed message does, only in Normal mode", async () => {
+test("routing order: named tools and keywords are rules; an unnamed message is judged by the same rules, and the model is never asked", async () => {
   const f = fake(() => JSONOK({ action: "forward", provider: "claude", message: "" }));
   const { r, l } = routing(f.provider, {}, { reply: "I changed the splice logic." });
-  // Behaviour change (security hotfix): a named tool is a proposal the owner approves, never an automatic send.
-  const named = await r.route(operator, "c", "hand this to Codex: review src/stock.js");
-  assert.equal(named.kind, "propose");
-  assert.deepEqual(named.kind === "propose" && named.action, { type: "send", to: "codex", text: "review src/stock.js" });
-  assert.equal((await r.route(operator, "c", "send that to the reviewer")).kind, "propose");
-  assert.equal(f.count("complete"), 0, "no model for explicit commands or keywords");
-  const out = await r.route(operator, "c", "give the findings to the one that does the coding");
-  assert.equal(f.count("complete"), 1);
-  assert.deepEqual(out.kind === "propose" && out.action, { type: "forward_last", to: "claude_code", note: "" });
-  assert.match(JSON.stringify(f.calls.find((c) => c.kind === "complete")!.messages), /Last message: Claude Code \(Website Studio\): \\"I changed the splice logic/);
+  assert.ok(["work_draft", "clarification"].includes(r.draft(operator, "c", "hand this to Codex: review src/stock.js").kind), "v9: naming a tool gives a draft or a question, never work");
+  assert.equal(r.draft(operator, "c", "send that to the reviewer").kind, "work_draft");
+  const out = r.draft(operator, "c", "give the findings to the one that does the coding");
+  assert.ok(out.kind === "work_draft" || out.kind === "clarification", out.kind);
+  if (out.kind === "work_draft") assert.deepEqual([out.executor, out.forwardedExecutionId], ["claude", "e1"]);
+  assert.equal(f.count("complete"), 0, "no model call for routing, ever");
   l.brain.close();
 });
 
-test("routing in Creative mode: no model, a plain paused message, keywords still work", async () => {
+test("routing does not depend on the operating mode, a heavy app or Ollama: it is rules only, and the status still says why the model is paused", async () => {
   const f = fake();
-  const { r, l } = routing(f.provider, { mode: "editing" }, { reply: "x" });
-  const out = await r.route(operator, "c", "give the findings to the one that does the coding");
-  assert.deepEqual(out, { kind: "paused", reason: "mode", message: "Local model paused in Creative mode: say which tool to use (for example \"ask Codex to ...\"), or switch to Normal mode." });
-  assert.equal((await r.route(operator, "c", "now get it reviewed")).kind, "propose");
-  assert.equal(f.calls.length, 0);
-  l.brain.close();
-});
-
-test("a heavy app pauses routing and names the app; Ollama down says it is not running", async () => {
-  const f = fake();
-  const { r, l } = routing(f.provider, { heavy: "DaVinci Resolve" });
-  const out = await r.route(operator, "c", "send this on");
-  assert.match(out.kind === "paused" ? out.message : "", /paused because DaVinci Resolve is running/);
+  const { r, l } = routing(f.provider, { mode: "editing", heavy: "DaVinci Resolve" }, { reply: "x" });
+  { const a = r.draft(operator, "c", "now get it reviewed"); assert.equal(a.kind, "clarification", "v8: a bare verb is not a registered role, so it asks which tool (only Codex does reviews)"); assert.deepEqual(a.kind === "clarification" && a.clarify?.options.map((o) => o.value), ["codex"]); }
+  assert.equal(r.draft(operator, "c", "send that to the reviewer").kind, "work_draft");
+  const out = r.draft(operator, "c", "send this on");
+  assert.notEqual(out.kind, "paused");
+  assert.match((await r.status()).message ?? "", /paused/);
+  assert.equal(f.calls.filter((c) => c.kind === "complete").length, 0);
   l.brain.close();
   const down = fake(); down.provider.models = async () => { throw new Error("x"); };
   const d = routing(down.provider);
-  const o2 = await d.r.route(operator, "c", "send this on");
-  assert.match(o2.kind === "paused" ? o2.message : "", /not running \(Ollama did not answer\)/);
+  assert.notEqual((d.r.draft(operator, "c", "send this on")).kind, "paused");
   d.l.brain.close();
 });
 
-test("when Qwen is unsure the owner is asked; an unusable answer proposes Claude Code; too long goes to Claude Code without a model call", async () => {
-  const unsure = fake(() => JSONOK({ question: "Which reply, and to whom?" }));
-  const a = routing(unsure.provider);
-  assert.deepEqual(await a.r.route(operator, "c", "send this on"), { kind: "ask", by: "model", question: "Which reply, and to whom?" });
+test("when the rules cannot tell, the owner is asked a fixed question; a fully specified request proposes the tool the owner named; length changes nothing", async () => {
+  const f = fake(() => JSONOK({ question: "Which reply, and to whom?" }));
+  const a = routing(f.provider);
+  const q = a.r.draft(operator, "c", "send this on");
+  assert.equal(q.kind, "clarification");
+  assert.equal(f.count("complete"), 0);
   a.l.brain.close();
-  const junk = fake(() => "not json at all");
-  const b = routing(junk.provider);
-  const out = await b.r.route(operator, "c", "sort the thing out");
-  assert.equal(out.kind, "stronger");
-  assert.deepEqual(out.kind === "stronger" && out.action, { type: "send", to: "claude_code", text: "sort the thing out" });
+  const b = routing(fake().provider);
+  const out = b.r.draft(operator, "c", "Claude, sort out the Tolra thing");
+  assert.equal(out.kind, "clarification", "no work kind named: asks for a concrete deliverable");
+  const ok = b.r.draft(operator, "c", "Claude, fix the nav in Tolra");
+  assert.equal(ok.kind, "work_draft");
   b.l.brain.close();
   const long = fake();
   const c = routing(long.provider);
-  const o3 = await c.r.route(operator, "c", "please look at this: " + "word ".repeat(400));
-  assert.equal(o3.kind, "stronger");
+  const o3 = c.r.draft(operator, "c", "Claude, please fix this for Tolra: " + "word ".repeat(400));
+  assert.notEqual(o3.kind, "paused");
   assert.equal(long.count("complete"), 0);
   c.l.brain.close();
 });
@@ -250,6 +256,6 @@ test("summaries and progress lines use the model when allowed and the templates 
 
 test("the viewer and the preview cannot use routing", async () => {
   const { r, l } = routing(fake().provider);
-  await assert.rejects(() => r.route({ id: "v", email: "v@x", role: "viewer", preview: false } as never, "c", "send this on"));
+  await assert.throws(() => r.draft({ id: "v", email: "v@x", role: "viewer", preview: false } as never, "c", "send this on"));
   l.brain.close();
 });

@@ -5,6 +5,7 @@ import { ensureDataDir, type HostConfig } from "./config.ts";
 import { workerMigration } from "./worker-migration.ts";
 import { rc3Migration } from "./rc3-migration.ts";
 import { ozoHopsMigration } from "./ozo-hops-migration.ts";
+import { ozoApprovalsMigration } from "./ozo-approvals-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
 import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { ozoResumeMigration } from "./ozo-resume-migration.ts";
@@ -572,6 +573,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   companionCredentialMigration,
   // The companion work scope: a device may propose agent work and start it only after an exact approval (0046).
   companionWorkMigration,
+  // Ozo approvals: the server's record of each proposal, used once, and the tasks an approved task proposal creates (0047).
+  ozoApprovalsMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

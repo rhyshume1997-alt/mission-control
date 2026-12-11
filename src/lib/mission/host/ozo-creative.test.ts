@@ -272,13 +272,19 @@ it("the small local model is paused by the existing gate while a creative job ru
     assert.equal((await f.json(await f.call("workspace/relay/local"))).allowed, true);
     const p = (await f.json(await f.send(chat.id, OWNER_WORDS))).creative;
     assert.equal((await f.json(await f.call("workspace/relay/local"))).allowed, true, "a proposal does not pause it");
-    await f.approve(p);
+    const started = await f.json(await f.approve(p));
     const status = await f.json(await f.call("workspace/relay/local"));
     assert.equal(status.allowed, false);
     assert.match(status.message, /creative job/);
-    const routed = await f.json(await f.call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }));
-    assert.equal(routed.kind, "paused");
-    assert.equal(completes.length, 0, "no inference ran while the creative job was running");
+    // SPECIFICATION CHANGE (v8): routing is rules only and calls no model, so it no longer pauses during a creative job; it answers at once with a
+    // fixed question and the model is never asked. (Before v8 the model could be asked to route, so the route came back "paused".)
+    const routed = await f.json(await f.call("workspace/relay/draft", "POST", { chatId: chat.id, text: "send this on" }));
+    assert.equal(routed.kind, "clarification");
+    assert.equal(completes.length, 0, "no inference ran while the creative job was running, and routing used none");
+    // REGRESSION (kept): local-model INFERENCE still respects the creative pause. A progress line for the running job comes from the template, not the model.
+    const line = await f.json(await f.call(`workspace/relay/progress?executionId=${started.execution.id}`));
+    assert.equal(line.by, "template");
+    assert.equal(completes.length, 0, "the model was not asked for a progress line while the creative job ran");
     await f.complete(await f.claim(), "FIXTURE done");
     await f.complete(await f.claim(), verdict);
     await f.call("workspace/executions");

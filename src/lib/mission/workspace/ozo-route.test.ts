@@ -15,14 +15,13 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
   assert.ok(!("needs_other_handoff" in routeSchema.properties));
 });
 
-// Deliberate behaviour change (security hotfix): a message naming a tool used to be "deterministic" and was sent at once. It is now a proposal the owner approves.
-test("explicit commands never send by themselves: a named tool or a forward is a proposal, only manual prompt preparation stays deterministic", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does", "forward that to Gemini", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does", "Tell Claude to read the notes"]) {
-    assert.equal(ruleRoute(t, true)?.kind, "propose", t);
+test("explicit commands are decided by rules: the model is never needed for them (and each is a recorded proposal, v8)", () => {
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra"]) {
+    assert.equal(ruleRoute(t, true, "Tolra")?.kind, "propose", t);
   }
   assert.equal(ruleRoute("forward that to Gemini", false)?.kind, "ask", "no reply to forward");
   assert.equal(ruleRoute("forward that to ChatGPT", true)?.kind, "ask", "ChatGPT is never sent a reply");
-  for (const t of ["Get Muse to write the Friday email", "Make an image of a red barn"]) assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
+  for (const t of ["Get Muse to write the Friday email", "Make an image of a red barn"]) assert.equal(ruleRoute(t, true)?.kind, "ask", t + " (v8: a project is needed even to prepare a prompt)");
 });
 
 test("keyword rules decide image, research, review and second-opinion hand-offs", () => {
@@ -31,12 +30,12 @@ test("keyword rules decide image, research, review and second-opinion hand-offs"
   assert.equal(keywordTarget("generate three thumbnail images for the reel"), "chatgpt");
   assert.equal(keywordTarget("get a second opinion on that"), "grok");
   assert.equal(keywordTarget("review the research"), null, "two kinds in one message is not a keyword match");
-  const r = ruleRoute("send that to the reviewer", true);
+  const r = ruleRoute("send that to the reviewer", true, "Tolra");
   assert.deepEqual(r && r.kind === "propose" && r.action, { type: "forward_last", to: "codex", note: "" });
-  const n = ruleRoute("review this pull request for bugs", true);
-  assert.deepEqual(n && n.kind === "propose" && n.action, { type: "send", to: "codex", text: "review this pull request for bugs" });
-  const img = ruleRoute("generate three thumbnail images for the reel", false);
-  assert.deepEqual(img && img.kind === "propose" && img.action, { type: "manual", target: "chatgpt_image", text: "three thumbnail images for the reel" });
+  const n = ruleRoute("review this pull request for bugs in Tolra", true);
+  assert.deepEqual(n && n.kind === "propose" && n.action, { type: "send", to: "codex", text: "review this pull request for bugs in Tolra" });
+  const img = ruleRoute("generate three thumbnail images for the reel for Tolra", false);
+  assert.deepEqual(img && img.kind === "propose" && img.action, { type: "manual", target: "chatgpt_image", text: "three thumbnail images for the reel for Tolra" });
 });
 
 test("a keyword forward with no earlier reply asks rather than guessing", () => {
@@ -66,13 +65,13 @@ test("the model's answer is checked strictly; anything else is not used", () => 
 });
 
 test("a confident forward becomes a proposal, never an action", () => {
-  const r = modelRoute(decision({ provider: "claude" }), "give the findings to the one that does the coding", true);
+  const r = modelRoute(decision({ provider: "claude" }), "give the findings to the one that does the coding", true, "Tolra");
   assert.equal(r.kind, "propose");
   assert.deepEqual(r.kind === "propose" && r.action, { type: "forward_last", to: "claude_code", note: "" });
 });
 
 test("a task is extracted with its priority and goes as a proposal", () => {
-  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task", false);
+  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task for Claude on Tolra to fix the onboarding crash", false);
   assert.equal(r.kind, "propose");
   assert.deepEqual(r.kind === "propose" && r.action, { type: "send", to: "claude_code", text: "(High priority) Fix the onboarding crash" });
   assert.equal(r.kind === "propose" && r.project, "Tolra");
@@ -86,15 +85,15 @@ test("uncertainty is a question, never a guess", () => {
 });
 
 test("needs a stronger model: a proposal to hand the owner's own words to Claude Code, which the owner approves", () => {
-  const bad = modelRoute(null, "please untangle this long thing", true);
+  const bad = modelRoute(null, "please pass that on to Claude and fix this long thing", true, "Tolra");
   assert.equal(bad.kind, "stronger");
-  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please untangle this long thing" });
-  const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task", true);
-  assert.equal(noTask.kind, "stronger");
+  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "forward_last", to: "claude_code", note: "please pass that on to Claude and fix this long thing" }, "the reply is carried on and the owner's words travel with it, never dropped");
+  const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
+  assert.equal(noTask.kind, "ask", "a task with no tool named asks who takes it");
 });
 
 test("the model's needs_other flag is ignored: it never sets it and keyword rules decide", () => {
-  const r = modelRoute(decision({ provider: "claude", message: "fix it", needs_other: true }), "fix it", true);
+  const r = modelRoute(decision({ provider: "claude", message: "fix it", needs_other: true }), "pass that to Claude to fix it", true, "Tolra");
   assert.equal(r.kind, "propose");
 });
 

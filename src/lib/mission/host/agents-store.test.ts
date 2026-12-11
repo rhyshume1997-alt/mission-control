@@ -407,9 +407,9 @@ it("migrations 0025 to 0046 only add tables, columns and an index: a database fr
   const t = before.createTask(owner, spec());
   const tables = () => db.prepare("select name from sqlite_schema where type = 'table' order by name").all().map((r) => String(r.name));
   const was = tables();
-  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql"]);
+  assert.deepEqual(applyMigrations(db), ["0025_agent_parallel.sql", "0026_workspace_plans.sql", "0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql", "0047_ozo_approvals.sql"]);
   // Sys's 0029 tables (sys_*) are checked in sys.test.ts; here only the agent and plan tables matter.
-  assert.deepEqual(tables().filter((n) => !was.includes(n) && !n.startsWith("sys_")).sort(), ["agent_budget_holds", "agent_parallel", "companion_credentials", "companion_work_executions", "companion_work_proposals", "host_identity", "ozo_briefing_settings", "ozo_briefings", "ozo_notices", "viewer_devices", "ws_creative", "ws_handoffs", "ws_hops", "ws_manual", "ws_plan_steps", "ws_plans", "ws_project_sessions"]);
+  assert.deepEqual(tables().filter((n) => !was.includes(n) && !n.startsWith("sys_")).sort(), ["agent_budget_holds", "agent_parallel", "companion_credentials", "companion_work_executions", "companion_work_proposals", "host_identity", "ozo_briefing_settings", "ozo_briefings", "ozo_notices", "viewer_devices", "ws_creative", "ws_handoffs", "ws_hops", "ws_manual", "ws_ozo_clarifications", "ws_ozo_proposals", "ws_ozo_tasks", "ws_plan_steps", "ws_plans", "ws_project_sessions"]);
   const after = createAgentsStore(db, () => 1_000_000);
   assert.equal(after.task(t.id)?.state, "queued", "existing tasks are untouched");
   assert.equal(after.budgets().find((b) => b.id === "main")?.limit, 5000);

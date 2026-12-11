@@ -11,10 +11,11 @@ import { createRelay } from "./workspace-relay.ts";
 import { createCompanionWork } from "./companion-work.ts";
 import { createCreative } from "./workspace-creative.ts";
 import { createOzoRouting } from "./workspace-ozo.ts";
+import { isRestricted } from "../workers/delegation-clearance.ts";
 import type { OzoLocal } from "./ozo-local.ts";
 import { createProjects } from "./workspace-projects.ts";
 import { createManual, ManualRefused } from "./workspace-manual.ts";
-import { relayTools } from "../workspace/relay.ts";
+import { parseNamedTool, relayTools } from "../workspace/relay.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { createImportStore } from "./workspace-imports.ts";
 import { importLimits } from "../workspace/imports.ts";
@@ -158,7 +159,15 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   // The companion work scope: a thin, allow-listed bridge to the same executions and relay, for a named desktop device.
   const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod, ...(options.companionHops ? { hops: true } : {}), ...(options.companionClearance ? { clearance: options.companionClearance } : {}) }) : null;
   companionWorkRef = companionWork;
-  const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, local: options.ozoLocal ?? null, projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
+  const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, db, clock, local: options.ozoLocal ?? null,
+    projectIdsByName: (owner, name) => store.projects(owner).filter((p) => p.name === name).map((p) => p.id),
+    chatProjectId: (owner, chatId) => { try { return store.chat(owner, chatId).projectId ?? null; } catch { return null; } },
+    chatKnown: (owner, chatId) => { try { store.chat(owner, chatId); return true; } catch { return false; } },
+    chatPrivate: (owner, chatId) => { try { return store.chat(owner, chatId).localOnly; } catch { return false; } },
+    restricted: (executor) => (isRestricted(executor === "claude" ? "claude_code" : executor, options.companionClearance) ? `${executor === "claude" ? "Claude Code" : executor[0]!.toUpperCase() + executor.slice(1)} hasn't passed containment verification.` : null),
+    projectChat: (owner, projectId) => projectsMod.ozoChat(owner, projectId).id,
+    blocked: (owner, chatId, text) => (creative?.detect(owner, chatId, text) ? "That is creative work in your video project, which has its own approval. Send it from the project's own conversation." : null),
+    projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
   const missions = createMissions({ db, store, clock, adapterById, modelOptions: (owner) => modelOptions(owner), settingsFor, tools: options.tools ?? researchTools() });
   missions.recover();
   if (options.runMissions !== false && options.adapters.length) missions.start();
@@ -585,11 +594,38 @@ ${esc(body)}
             const result = relay.send(user, target, input);
             return ctx.json({ ...result, chatId: target, moved: target !== input.chatId, project: picked.kind === "named" ? picked.name : null }, 201);
           }
-          // Ozo's small local brain: what an unnamed message means (rules first, the model last), plain-words status, two-line summaries, progress lines.
-          if (ozoRouting && rid === "route" && method === "POST") {
+          // Ozo's language endpoint (v9). Free text becomes a work draft, a note draft or a question, and nothing else: no approval, no execution, no note is created here.
+          if (ozoRouting && rid === "draft" && method === "POST") {
             const input = z.strictObject({ chatId: id, text: z.string().trim().min(3).max(8000) }).parse(await body());
-            return ctx.json(await ozoRouting.route(user, input.chatId, input.text));
+            return ctx.json(ozoRouting.draft(user, input.chatId, input.text));
           }
+          // A pick from a recorded question: the question's id and the option's value. The server checks both against its own record, and the answer is a draft again.
+          if (ozoRouting && rid === "draft-choose" && method === "POST") {
+            const input = z.strictObject({ clarificationId: z.string().min(16).max(120), value: z.string().min(1).max(80) }).parse(await body());
+            return ctx.json(ozoRouting.chooseDraft(user, input.clarificationId, input.value));
+          }
+          if (ozoRouting && rid === "ozo-notes" && method === "GET") return ctx.json({ notes: ozoRouting.notes(user) });
+          if (ozoRouting && rid === "clearance" && method === "GET") return ctx.json(ozoRouting.clearance(user));
+          // The explicit structured submission (the work form or the note form): the only thing that records an approval. Judged again from its fields alone; starts nothing.
+          if (ozoRouting && rid === "submit-work" && method === "POST") {
+            const base = { chatId: id, project: z.string().min(1).max(80), description: z.string().trim().max(4000), access: z.literal("read_only") };
+            const input = z.discriminatedUnion("operation", [
+              z.strictObject({ operation: z.literal("work"), ...base, workKind: z.enum(["code_change", "code_review", "research", "critique"]), executor: z.enum(["claude", "codex", "gemini", "grok"]), forwardedExecutionId: id.nullable().optional() }),
+              z.strictObject({ operation: z.literal("note"), ...base }),
+            ]).parse(await body());
+            const r = ozoRouting.submit(user, input as Parameters<typeof ozoRouting.submit>[1]);
+            return r.ok ? ctx.json(r.proposal, 201) : ctx.json({ error: "ozo_refused", message: r.message, unavailable: r.unavailable === true }, 409);
+          }
+          // The tap on an Ozo card. The proposal's id is the only thing it carries (the chat id may only narrow it); the server builds the work from its own
+          // record. There is no fallback to relay/send: that stays the owner's own separate path. A missing proposal or routing service is refused.
+          if (rid === "ozo-approve" && method === "POST") {
+            const input = z.strictObject({ proposalId: z.string().min(16).max(120), chatId: id.optional() }).parse(await body());
+            if (!ozoRouting) return ctx.json({ error: "ozo_unavailable", message: "Ozo's routing is not available on this host, so nothing was started." }, 409);
+            const r = ozoRouting.approve(user, input.proposalId, input.chatId);
+            if (!r.ok) return ctx.json({ error: "ozo_refused", message: r.message }, 409);
+            return ctx.json({ duplicate: r.duplicate, ...r.result }, r.duplicate ? 200 : 201);
+          }
+          if (ozoRouting && rid === "ozo-tasks" && method === "GET") return ctx.json({ tasks: ozoRouting.tasks(user, id.parse(ctx.url.searchParams.get("chatId"))) });
           if (ozoRouting && rid === "local" && method === "GET") return ctx.json(await ozoRouting.status());
           if (ozoRouting && rid === "local-cancel" && method === "POST") { ozoRouting.cancel(user); return ctx.json({ ok: true }); }
           if (ozoRouting && rid === "summary" && method === "GET") return ctx.json(await ozoRouting.summary(user, id.parse(ctx.url.searchParams.get("executionId"))));

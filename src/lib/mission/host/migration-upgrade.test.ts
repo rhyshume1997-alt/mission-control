@@ -18,7 +18,7 @@ const T0 = Date.UTC(2026, 11, 7, 18);
 const GIB = 1024 ** 3;
 const tools = ["claude_code", "codex", "gemini", "grok"];
 const password = "isolated-upgrade-test-pw";
-const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql"];
+const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql", "0047_ozo_approvals.sql"];
 
 /** Every row of every table, in rowid order, with exactly the columns the table has now. */
 function snapshot(db: DatabaseSync, skip: string[] = []): Map<string, { columns: string[]; rows: unknown[] }> {
@@ -110,6 +110,7 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     conn.exec("drop table viewer_devices; delete from schema_migrations where name = '0031_viewer_devices.sql'");
     // Nor were companion credentials and the host identity (0045).
     // 0046 added the work scope to them, so its tables go first.
+    conn.exec("drop index ws_executions_ozo_proposal; alter table ws_executions drop column ozo_proposal; drop table ws_ozo_clarifications; drop table ws_ozo_tasks; drop table ws_ozo_proposals; delete from schema_migrations where name = '0047_ozo_approvals.sql'");
     conn.exec("drop table companion_work_executions; drop table companion_work_proposals; delete from schema_migrations where name = '0046_companion_work.sql'");
     conn.exec("drop table companion_credentials; drop table host_identity; delete from schema_migrations where name = '0045_companion_credentials.sql'");
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a
@@ -153,6 +154,10 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     assert.deepEqual(migrations.slice(0, before.get("schema_migrations")!.rows.length), before.get("schema_migrations")!.rows, "only the new migrations are recorded");
     assert.deepEqual(migrations.slice(before.get("schema_migrations")!.rows.length).map((r) => (r as { name: string }).name), UPGRADE);
     assert.equal(duplicates(), 4, "legacy duplicate links are kept as they were");
+    // 0047 is additive: the executions that existed before it are all still there and none carries an approval link; the new tables start empty.
+    assert.ok(Number((conn.prepare("select count(*) n from ws_executions").get() as { n: number }).n) > 0);
+    assert.equal(Number((conn.prepare("select count(*) n from ws_executions where ozo_proposal is not null").get() as { n: number }).n), 0, "no earlier execution gains a link");
+    for (const t of ["ws_ozo_proposals", "ws_ozo_tasks", "ws_ozo_clarifications"]) assert.equal(Number((conn.prepare(`select count(*) n from ${t}`).get() as { n: number }).n), 0, t);
     // New or changed links are guarded.
     assert.throws(() => step.run("legacy-b", 1, linked.execution_id), /UNIQUE constraint failed: ws_plan_steps.execution_id/);
     const other = conn.prepare("select plan_id, idx from ws_plan_steps where execution_id is null limit 1").get() as { plan_id: string; idx: number };
