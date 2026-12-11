@@ -54,9 +54,15 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
     if (v === "traffic") u.searchParams.set("view", "traffic"); else u.searchParams.delete("view");
     window.history.replaceState(null, "", u);
   };
+  // Focus returns to the Enter button once the detail panel has re-rendered (for Escape and for Back alike).
+  const wasCloseup = useRef(false);
+  useEffect(() => {
+    if (closeupId) { wasCloseup.current = true; return; }
+    if (wasCloseup.current) { wasCloseup.current = false; enterRef.current?.focus(); }
+  }, [closeupId]);
   useEffect(() => {
     if (!closeupId) return;
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { setCloseupId(null); enterRef.current?.focus(); } };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setCloseupId(null); };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [closeupId]);
@@ -155,7 +161,7 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
           <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />
         </div>
         <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
-          {closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => { setCloseupId(null); window.setTimeout(() => enterRef.current?.focus(), 0); }} />
+          {closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
           : node && graph ? <Detail node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
               <p className="text-fg font-medium">Pick a world.</p>

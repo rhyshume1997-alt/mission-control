@@ -253,3 +253,69 @@ describe("low-resource mode", () => {
     assert.equal(lowResource({ ...env, deviceMemory: null, cores: null }), false);
   });
 });
+
+describe("close-up wording and defence in depth", () => {
+  it("words the note by provenance", () => {
+    const f = real();
+    const realNote = buildCloseup(buildUniverse(f), f, "agent:claude")!.note;
+    assert.match(realNote, /Records shown below come from the selected data source\./);
+    assert.doesNotMatch(realNote, /aren't real work/);
+    assert.doesNotMatch(realNote, /Only the records listed here are real/);
+    const d = sampleFacts({ simulated: true, fixture: true });
+    const demoNote = buildCloseup(buildUniverse(d), d, "agent:claude")!.note;
+    assert.match(demoNote, /Demonstration and unverified records aren't real work\./);
+    assert.doesNotMatch(demoNote, /Only the records listed here are real/);
+  });
+  for (const role of ["viewer", "none"] as const) {
+    it(`gives a ${role} session no records for any node kind, even from a full operator graph`, () => {
+      const g = buildUniverse(real());
+      const facts = sampleFacts({ viewer: role });
+      const kinds = new Set(g.nodes.map((n) => n.kind));
+      for (const k of ["agent", "station", "system", "service", "business", "project", "moon"] as const) assert.ok(kinds.has(k) || k === "service", `fixture has a ${k}`);
+      for (const n of g.nodes) {
+        const c = buildCloseup(g, facts, n.id);
+        if (c === null) continue;
+        assert.equal(n.id, "agent:ozo", `${role} got a close-up for ${n.id}`);
+        assert.ok(c.sections.every((x) => x.items.length === 0), `${role} got records for ${n.id}`);
+        assert.ok(!/Tolra|Rebuild|Lenovo|Stripe/.test(JSON.stringify(c)), `${role} close-up leaks`);
+      }
+    });
+  }
+});
+
+describe("availability rules", () => {
+  it("docks and dims a disconnected agent that has no running task", () => {
+    const facts = real();
+    facts.office!.workers = facts.office!.workers.map((w) => ({ ...w, online: false }));
+    facts.office!.capabilities = facts.office!.capabilities.filter((c) => c.vendor !== "claude");
+    facts.office!.tasks = facts.office!.tasks.filter((t) => t.id !== "t-claude");
+    facts.office!.reviews = [];
+    const s = setup(facts);
+    const v = ship(s, "claude");
+    assert.equal(v.available, false);
+    assert.equal(v.status, "docked");
+    assert.equal(v.recordId, null);
+    const board = buildTraffic(s.g, s.facts, s.plans);
+    assert.equal(board.journeys.some((j) => j.ship === "claude"), false);
+    assert.match(board.availability.find((a) => a.ship === "claude")!.reason, /^Unavailable/);
+  });
+  it("lets a recorded running task decide: the office treats it as live, so the journey is shown (documented rule)", () => {
+    const facts = real();
+    facts.office!.workers = facts.office!.workers.map((w) => ({ ...w, online: false }));
+    facts.office!.capabilities = facts.office!.capabilities.filter((c) => c.vendor !== "claude");
+    assert.equal(facts.office!.tasks.find((t) => t.id === "t-claude")!.state, "running");
+    const v = ship(setup(facts), "claude");
+    assert.equal(v.available, true);
+    assert.equal(v.status, "in_transit");
+    assert.equal(v.recordId, "t-claude");
+  });
+  it("treats Ozo as always available and the Codex tender as following its moon (intentional exceptions)", () => {
+    const quiet = setup(sampleFacts({ activity: "none" }));
+    assert.equal(ship(quiet, "ozo").available, true);
+    const s = setup();
+    const moon = s.g.nodes.find((n) => n.id === "moon:codex")!;
+    assert.equal(ship(s, "codex").available, moon.state !== "not_configured");
+    moon.state = "not_configured";
+    assert.equal(planShips(s.g, s.facts, s.plans).find((v) => v.ship === "codex")!.available, false);
+  });
+});

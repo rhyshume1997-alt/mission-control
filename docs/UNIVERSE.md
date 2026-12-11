@@ -203,3 +203,14 @@ builders the full operator facts with a viewer or unauthenticated role still yie
 (tested for both roles, including search, close-up, beacons and journeys). The task-to-project map is still sent only by the
 operator route. While adding this, the model was found to attach Ozo's "Demonstration records" list from the overview even to a
 non-operator; it now requires the operator.
+
+**Availability rules (exact).** An agent whose channel is disconnected or not connected docks, and is dimmed (its far icon and 2D glyph
+are drawn faint; the Traffic Control list says "Unavailable" with the reason). This holds when it has no running task. A recorded running
+task is itself evidence the agent is live (the office state machine makes presence "live" while a task runs), so an agent with a running
+task and a project, lease or review still journeys even if its channel looks down. Two intentional exceptions: Ozo is always available
+(it is the host's own assistant and has no channel to lose), and the Codex tender follows its moon, so it is unavailable only while the
+Codex moon is Not configured. All three are tested in `ships.test.ts`.
+
+**Close-up wording** follows provenance. A real host reads "Records shown below come from the selected data source." Any other host adds
+"Demonstration and unverified records aren't real work." `buildCloseup` also refuses every non-operator role itself (it returns only Ozo's
+empty close-up), so access does not depend on the graph it is handed.

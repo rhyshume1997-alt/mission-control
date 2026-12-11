@@ -35,6 +35,14 @@ export function buildCloseup(graph: UniverseGraph, facts: Pick<UniverseFacts, "o
   if (!node) return null;
   const operator = facts.viewer.role === "operator";
   const sections: DetailList[] = [];
+  // Defence in depth: whatever graph is handed over, only the operator gets records. Anyone else gets Ozo's own empty close-up.
+  if (!operator) {
+    if (node.id !== "agent:ozo") return null;
+    return { node: node.id, label: node.label, facilities: facilitiesFor(node.style), resident: node.character, available: true, note: "Records are not shown to this session.", sections: [{ title: "Records", items: [], empty: "Not shown to this session." }] };
+  }
+  const note = graph.provenance === "real"
+    ? "The buildings are scenery. Records shown below come from the selected data source."
+    : "The buildings are scenery. Records shown below come from the selected data source. Demonstration and unverified records aren't real work.";
   const base = { node: node.id, label: node.label, facilities: facilitiesFor(node.style), resident: node.character, available: true };
   if (node.backing === "planned") return { ...base, sections: [{ title: "Records", items: [], empty: "Planned, not set up. Nothing is recorded." }], note: "A planned world has no records, so there is nothing to enter." };
   if (node.kind === "agent" || node.kind === "station") {
@@ -53,5 +61,5 @@ export function buildCloseup(graph: UniverseGraph, facts: Pick<UniverseFacts, "o
     sections.push(...node.lists);
     if (!node.lists.length) sections.push({ title: "Records", items: node.rows.map((r) => ({ text: `${r.label}: ${r.value}` })), empty: "Nothing recorded." });
   }
-  return { ...base, sections, note: "The buildings are scenery. Only the records listed here are real." };
+  return { ...base, sections, note };
 }

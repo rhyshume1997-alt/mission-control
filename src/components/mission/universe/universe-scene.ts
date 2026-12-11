@@ -1035,19 +1035,35 @@ export class UniverseScene {
     const p = new THREE.Vector3();
     this.edgeLabel.style.display = "none";
     if (this.stage) {
+      // Facility labels: placed left to right, and any that would overlap another is nudged down until it sits clear.
+      const spots: { x: number; y: number; el: HTMLElement }[] = [];
       for (const f of this.stage.labels) {
         const w = this.stage.owner.group.localToWorld(f.pos.clone()).project(this.camera);
         if (w.z > 1) { f.el.style.display = "none"; continue; }
-        f.el.style.display = "";
-        f.el.style.transform = `translate(${((w.x * 0.5 + 0.5) * W).toFixed(1)}px,${((-w.y * 0.5 + 0.5) * H).toFixed(1)}px) translate(-50%, -100%)`;
+        spots.push({ x: (w.x * 0.5 + 0.5) * W, y: (-w.y * 0.5 + 0.5) * H, el: f.el });
       }
+      spots.sort((a, b) => a.x - b.x);
+      const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+      for (const sp of spots) {
+        const wd = sp.el.textContent!.length * 6.6 + 22;
+        let y = sp.y;
+        for (let tries = 0; tries < 12; tries++) {
+          const r = { x0: sp.x - wd / 2 - 3, x1: sp.x + wd / 2 + 3, y0: y - 25, y1: y + 3 };
+          if (!boxes.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) { boxes.push(r); break; }
+          y += 26;
+        }
+        sp.el.style.display = "";
+        sp.el.style.transform = `translate(${sp.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%, -100%)`;
+      }
+      // The world's own label would sit on top of the facilities, and the heading already names it.
+      if (this.closeup) { const own = this.bodies.get(this.closeup); if (own) own.label.style.display = "none"; }
     }
     type Cand = { b: Body; x: number; y: number; lift: number; dist: number; prio: number; text: string };
     const cands: Cand[] = [];
     for (const b of this.bodies.values()) {
       const l = b.label;
       l.style.display = "none";
-      if (!b.group.visible) continue;
+      if (!b.group.visible || this.closeup) continue;
       p.copy(b.group.position).project(this.camera);
       if (p.z > 1) continue;
       const dist = this.camera.position.distanceTo(b.group.position);
