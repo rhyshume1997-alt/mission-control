@@ -253,6 +253,14 @@ Test-only switches: `--demo`, `--exit-after <s>`, `--hide-after <s>`, `--report 
 `--art <folder>`, `--data <folder>` (use a scratch folder instead of `%LOCALAPPDATA%\MissionControlCompanion`),
 `--place <id> <x> <y>` (drop a character at a screen point after start-up, as a drag would).
 
+`CompanionTests.exe <repo> [--only=<regex>] [--skip=<regex>] [--timeout=<ms>]`: every test runs on its own thread and fails
+as HUNG if it takes longer than the timeout (90 s by default; the whole suite normally takes about 6 seconds).
+`COMPANION_TESTS_VERBOSE=1` prints each test's name before it starts. A whole-process stall is a different thing: on
+11 December 2026 the suite sometimes stopped with every thread in the Windows wait state "Suspended" and no CPU use,
+at different tests each time, and carried on at once after `NtResumeProcess`. No in-process timeout can fire then.
+It was not caused by the feed loop (the same build ran the full suite in 6 seconds, repeatedly, and the loop's
+teardown tests pass on their own).
+
 ## What has been checked
 
 Anything not listed here was not run. All on the owner's PC (Windows 11 Home 10.0.26300, two 3840×2160 monitors at

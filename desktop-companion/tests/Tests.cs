@@ -12,12 +12,16 @@ namespace MissionControlCompanion.Tests
     /// </summary>
     static partial class Program
     {
-        static int passed, failed;
+        static int passed, failed, hung;
+        /// <summary>Longest a single test may take (override with --timeout=ms). The slowest real test takes a few seconds.</summary>
+        static int TestTimeoutMs = 90000;
         static string current;
         static string repoRoot;
 
         static int Main(string[] args)
         {
+            var tm = args.Skip(1).Where(a => a.StartsWith("--timeout=")).Select(a => a.Substring(10)).FirstOrDefault();
+            if (tm != null) TestTimeoutMs = int.Parse(tm);
             repoRoot = args.Length > 0 ? args[0] : Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ".."));
             var tests = typeof(Program).GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Where(m => m.Name.StartsWith("Test_")).OrderBy(m => m.MetadataToken).ToList();
@@ -29,14 +33,28 @@ namespace MissionControlCompanion.Tests
             foreach (var t in tests)
             {
                 current = t.Name.Substring(5);
+                if (Environment.GetEnvironmentVariable("COMPANION_TESTS_VERBOSE") == "1") Console.WriteLine("...  " + current);
                 int before = failed;
-                try { t.Invoke(null, null); }
-                catch (System.Reflection.TargetInvocationException e) { Fail("threw " + e.InnerException.GetType().Name + ": " + e.InnerException.Message); }
+                // Every test runs on its own thread with a bounded time, so a hang fails that test instead of blocking the suite.
+                Exception thrown = null;
+                var runner = new System.Threading.Thread(() =>
+                {
+                    try { t.Invoke(null, null); }
+                    catch (System.Reflection.TargetInvocationException e) { thrown = e.InnerException; }
+                    catch (Exception e) { thrown = e; }
+                });
+                runner.IsBackground = true;
+                runner.SetApartmentState(System.Threading.ApartmentState.STA);
+                runner.Start();
+                if (!runner.Join(TestTimeoutMs)) { Fail("HUNG: did not finish within " + TestTimeoutMs + " ms (the test thread is abandoned)"); hung++; }
+                else if (thrown != null) Fail("threw " + thrown.GetType().Name + ": " + thrown.Message);
                 Console.WriteLine((failed == before ? "ok   " : "FAIL ") + current);
             }
             Console.WriteLine();
-            Console.WriteLine("{0} tests, {1} assertions passed, {2} failed", tests.Count, passed, failed);
-            return failed == 0 ? 0 : 1;
+            Console.WriteLine("{0} tests, {1} assertions passed, {2} failed{3}", tests.Count, passed, failed, hung > 0 ? ", " + hung + " hung" : "");
+            int code = failed == 0 ? 0 : 1;
+            if (hung > 0) { Console.Out.Flush(); Environment.Exit(code); } // abandoned test threads must not hold the process open
+            return code;
         }
 
         static void Fail(string msg) { failed++; Console.WriteLine("    " + current + ": " + msg); }

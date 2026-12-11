@@ -36,6 +36,29 @@ The validator (`scripts/character-rig/validate-animations.mjs`, tests in `valida
 cell is outside the image; if a walk has fewer than six frames, does not loop, repeats one cell, or differs in length
 between directions; if a clip lacks one duration per frame or its anchor is not (128, 244); or if frame sizes differ.
 
+It also decodes the atlas images and compares pixels, not just cell coordinates: every walk frame must hold a different
+picture (neighbouring frames differ by at least 1,000 pixels), no walk frame may be empty, and the left and right walks
+must not be the same pictures. Durations must be finite numbers of at least 16 ms (a string such as "110" fails),
+frame rectangles must be whole numbers inside the image, and a walk must say `loop: true` explicitly. Where a character
+has `atlas-office.json` and `atlas-office.png`, those are checked separately: bounds, reconstruction offsets, the
+declared size, and that every office clip reconstructs to exactly the frame the full atlas shows.
+
+## Repository size and what to commit
+
+Measured on 11 December 2026 (lossless PNG, 256 x 256 frames, no WebP). The six rigged characters' full `atlas.png` files
+total 34.6 MB; the encoder in `src/lib/mission/characters/png.ts` is already at zlib level 9 with per-row filter choice,
+and their invisible pixels already hold zero colour, so re-encoding or zeroing gains nothing. A free external optimiser
+(oxipng, zopflipng) was not available and was not installed, so lossless recompression with one is NOT RUN.
+
+The companion only plays idle, standing and walking: 28 distinct cells per character. Packing just those into a
+1536 x 1280 `atlas-companion.png` comes to about 8.6 MB for the six (against 34.6 MB), and a character's decoded image
+in memory drops from 42 MB to 8 MB. This is not built yet: it needs a render step, a manifest entry and a small
+`Art.cs` change. It is the largest saving available.
+
+`source-3x8.png` and `docs/art/character-rig-v0.3/<id>-contact.png` (about 17 MB together) are derived from the rig and
+the approved art, and `render.mjs` produces the same bytes every time. Commit them when a rig or its art changes so a
+reviewer can look at them, not on every regeneration that changes nothing.
+
 ## Genuine versus provisional
 
 - **Ozo and Claude:** the owner's pack v0.2 frames. Legs and arms visibly move through contact, passing and recoil
