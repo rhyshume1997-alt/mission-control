@@ -128,7 +128,7 @@ it("migration 0046 is additive: existing credentials get can_work 0, and the tab
   for (const m of MIGRATIONS.filter((x) => x.name < "0046")) { db.exec(m.sql); db.prepare("insert into schema_migrations values (?, 1)").run(m.name); }
   db.prepare("insert into users (id, email, password_hash, role, created_at) values ('u1', 'operator@localhost', 'x', 'operator', 0)").run();
   db.prepare("insert into companion_credentials (id, name, scope, user_id, salt, secret_hash, lifetime_days, created_at, created_by, expires_at) values ('cc-0123456789abcdef', 'Old', 'companion_interactive', 'u1', 's', 'h', 90, 1, 'x', 99)").run();
-  assert.deepEqual(applyMigrations(db), ["0046_companion_work.sql", "0047_ozo_approvals.sql"]);
+  assert.deepEqual(applyMigrations(db), ["0046_companion_work.sql", "0047_ozo_approvals.sql", "0048_timeline_indexes.sql"]);
   assert.equal((db.prepare("select can_work from companion_credentials").get() as { can_work: number }).can_work, 0, "an existing credential gains nothing");
   assert.throws(() => db.prepare("update companion_credentials set can_work = 2").run());
   assert.throws(() => db.prepare("insert into companion_work_proposals (id, credential_id, owner, chat_id, author, profile, brief, context_hash, digest, state, created_at, expires_at) values ('cw-0123456789abcdef', 'cc-0123456789abcdef', 'u1', 'c', 'codex', 'develop', 'b', ?, ?, 'proposed', 1, 2)").run("0".repeat(64), "0".repeat(64)), "develop is not a stored profile");

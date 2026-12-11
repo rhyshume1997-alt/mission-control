@@ -5,6 +5,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+    # Its own network, like every other homelab service (nothing else joins it, and nothing uses a shared default network).
+    networks:
+      - mission-control
     ports:
       - "127.0.0.1:8080:8080"
     environment:
@@ -58,6 +61,10 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+networks:
+  mission-control:
+    name: mission-control_mission-control
+    enable_ipv6: false
 volumes:
   mission-data:
     # Fixed by default. Rollback restores a backup into a NEW volume and points MC_DATA_VOLUME at it, so upgraded data is never destroyed.

@@ -6,6 +6,7 @@ import { workerMigration } from "./worker-migration.ts";
 import { rc3Migration } from "./rc3-migration.ts";
 import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { ozoApprovalsMigration } from "./ozo-approvals-migration.ts";
+import { timelineMigration } from "./timeline-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
 import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { ozoResumeMigration } from "./ozo-resume-migration.ts";
@@ -575,6 +576,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   companionWorkMigration,
   // Ozo approvals: the server's record of each proposal, used once, and the tasks an approved task proposal creates (0047).
   ozoApprovalsMigration,
+  // Time machine indexes (0048): read-only range queries over existing records. No new storage.
+  timelineMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

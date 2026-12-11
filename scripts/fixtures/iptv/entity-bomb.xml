@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<!DOCTYPE tv [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>
+<tv><channel id="x"><display-name>&b;</display-name></channel></tv>

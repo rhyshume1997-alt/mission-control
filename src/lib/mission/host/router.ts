@@ -46,6 +46,7 @@ import { createBusiness } from "./business-router.ts";
 import { createResilience } from "./resilience-router.ts";
 import { createIntegrations } from "./integrations-router.ts";
 import { createEnergy } from "./energy-router.ts";
+import { createTimeline } from "./timeline-router.ts";
 import { createN8nClient } from "./n8n-client.ts";
 import { createHomeClient } from "./home-client.ts";
 import { createHealthWatch, readHealthFacts } from "./health-host.ts";
@@ -73,7 +74,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; energy: ReturnType<typeof createEnergy>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
+type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; energy: ReturnType<typeof createEnergy>; timeline: ReturnType<typeof createTimeline>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -282,6 +283,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       refusals,
       // Preview and simulated hosts hold fixtures: they never notify anyone or queue an investigation.
       fixture: config.previewSession || config.platformSimulation === true,
+      provenance: config.platformSimulation === true ? "simulated" : config.previewSession ? "fixture" : "real",
       // Called only for incidents Sys's automation chose (genuine, medium or above or a confirmed threat, within the
       // hourly cap). Title and summary are Sys's own words; collector text stays in the evidence.
       notify: (incident, kind) => {
@@ -330,7 +332,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     throw error;
   }
   const homeClient = createHomeClient(config.home ?? null, { fetcher: config.homeFetcher, clock: config.now, fixtureStates: config.homeFixtureStates });
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, energy: createEnergy(config, { home: homeClient, clock: config.now }), integrations: createIntegrations(db, config, { home: homeClient, n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, energy: createEnergy(config, { home: homeClient, clock: config.now }), timeline: createTimeline(db, config), integrations: createIntegrations(db, config, { home: homeClient, n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,
@@ -599,7 +601,10 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         },
       });
     }
-    if (path === "/api/v1/energy") {
+    if (path === "/api/v1/timeline" || path === "/api/v1/mission-log") {
+      return await ctx.timeline({ request, path, json, url, enabled: () => ctx.platform.enabled("agents"), operator: () => { const session = userFromRequest(ctx, request); return session?.role === "operator" ? session : null; } });
+    }
+    if (path === "/api/v1/energy" || path === "/api/v1/energy/recommendations") {
       return await ctx.energy({ request, path, json, url, operator: () => { const session = userFromRequest(ctx, request); return session?.role === "operator" ? session : null; } });
     }
     if (path.startsWith("/api/v1/integrations/")) {

@@ -70,6 +70,10 @@ echo "Effective live switches (all must be 0 unless you are at that commissionin
 echo "Data volume: $("${compose[@]}" "${files[@]}" config | awk '/^volumes:/{f=1} f&&/name:/{print $2; exit}')"
 [[ ${MC_DRY_RUN:-} == 1 ]] && { echo "Dry run: nothing was started."; exit 0; }
 
+# Never start on a volume left by a restore that did not finish (deploy/restore-guard.sh; the data volume may be a restored one when rolling back).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/restore-guard.sh"
+rg_usable_compose "${args[@]}" "${files[@]}" || die "a data volume was made by a restore that is not complete (see above); nothing was started."
+
 if [[ -n ${MC_OPERATOR_SECRET_PATH:-} ]]; then
   "${compose[@]}" "${files[@]}" -f deploy/compose.bootstrap.yml up -d --build --wait --wait-timeout 150
   "${compose[@]}" "${files[@]}" up -d --wait --wait-timeout 150

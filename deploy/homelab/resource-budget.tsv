@@ -1,0 +1,13 @@
+# service	mem_limit_mb	expected_rss_mb	disk_mb	notes  (mem_limit_mb is read from each compose file by scripts/homelab-platform.test.mjs; disk_mb and expected_rss_mb are ESTIMATES until measured on the Lenovo with inspect-lenovo.sh)
+mission-control	768	300	2000	image, data volume, rollback copies
+uptime-kuma	384	150	500	image, SQLite monitoring history
+jellyfin	2048	700	3000	image, config and library database, cache; the media folder is separate and checked on its own
+n8n	1024	450	2000	image, SQLite workflows and execution history
+adguard	512	120	500	image, config, query log
+umami	1152	550	3000	app (768m) plus PostgreSQL (384m), images and database
+searxng	512	200	800	image only; no data volume
+stirling-pdf	1536	700	1200	ultra-lite image; uploads are in memory, not on disk
+ntfy	128	30	200	push notifications; users and a 72 hour message cache
+nextcloud	1536	700	2500	app 1g + PostgreSQL 384m + cache 128m; images and database only: YOUR FILES ARE EXTRA and grow
+immich	2432	1200	3500	server 1.5g + PostgreSQL 768m + cache 128m, no machine learning; YOUR PHOTOS ARE EXTRA and grow fast
+paperless-ngx	1920	900	2500	app 1.5g + PostgreSQL 256m + cache 128m; documents are extra

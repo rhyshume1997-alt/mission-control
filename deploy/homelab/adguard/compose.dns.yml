@@ -1,0 +1,16 @@
+# Added to compose.yml by install.sh, and only by it. It publishes the host's port 53 (TCP and UDP) onto AdGuard's
+# unprivileged port 5353 inside the container, bound to ONE host address that install.sh passes in as
+# HOMELAB_ADGUARD_DNS_BIND: 127.0.0.1 to start with (loopback only), the Lenovo's Tailscale address only after every
+# check in compose.yml's header has passed. This file refuses to render without it, so DNS can never be published on
+# 0.0.0.0 or the home-network address by mistake. systemd-resolved keeps 127.0.0.53 and 127.0.0.54 on port 53; an
+# explicit address does not clash with them.
+#
+# A destination address is not a firewall: Docker documents that, with IP forwarding on, a port published to a
+# specific host address can still be reached through another interface by a host that routes to that address, unless
+# Docker's direct-routing protection is on. validate.sh checks that protection (fail closed); the owner's Tailscale grant
+# and AdGuard's allowed_clients are the other two controls (README.md, "Design notes").
+services:
+  adguard:
+    ports:
+      - "${HOMELAB_ADGUARD_DNS_BIND:?install.sh sets this to 127.0.0.1 or the Lenovo's Tailscale address; DNS is never published anywhere else}:53:5353/tcp"
+      - "${HOMELAB_ADGUARD_DNS_BIND}:53:5353/udp"

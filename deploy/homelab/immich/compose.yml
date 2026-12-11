@@ -1,0 +1,145 @@
+# Immich: phone photo and video backup. PREPARED, not installed; no installer yet. Started once in throwaway Docker on a PC (healthy, answered /api/server/ping); sync, uploads and phones untested.
+# One instance per owner of the photos (HOMELAB_INSTANCE=personal, or another for a different person or for business images).
+#   sudo deploy/homelab/personal-cloud.sh immich personal up  (derives and checks the project, secrets file, port and storage together; this file refuses to run on its own)     # OWNER APPROVAL REQUIRED (README.md)
+#
+# Private by design:
+# - 127.0.0.1 only (default 2283); Tailscale Serve is the way in (never Funnel). The phone app talks to the tailnet address.
+# - Named volumes only. NO host photo folder is mounted: nothing is scanned or imported from this machine; photos arrive only when a phone's
+#   app uploads them, for the albums you tick. "External libraries" are not configured.
+# - NO MACHINE LEARNING CONTAINER. Immich's smart search and face recognition need a model that its machine-learning service downloads
+#   from an outside host (Hugging Face) the first time. That is an outside service and, for photos of people, a decision to make on its own.
+#   immich-config.json turns it off, so search is by date, place from the photo's own data, and albums. Adding it later is a reviewed change.
+# - No update check, no e-mail, no OAuth, no reverse geocoding lookups (all off in immich-config.json, read-only mounted).
+# - Secrets (database password) come from a root-only env file: /etc/homelab-immich-<instance>/env.
+name: immich-${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}
+services:
+  server:
+    # v3.4.2, the latest release on GitHub on 11 December 2026 (digest: the multi-platform index on GitHub Container Registry).
+    image: ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd
+    networks:
+      - photos
+    ports:
+      - "127.0.0.1:${HOMELAB_IMMICH_PORT:?set HOMELAB_IMMICH_PORT (use deploy/homelab/personal-cloud.sh)}:2283"
+    env_file:
+      - path: ${HOMELAB_IMMICH_ENV_FILE:?set HOMELAB_IMMICH_ENV_FILE (use deploy/homelab/personal-cloud.sh)}
+        required: true
+    environment:
+      DB_HOSTNAME: db
+      DB_USERNAME: immich
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: redis
+      IMMICH_CONFIG_FILE: /config/immich-config.json
+      TZ: Europe/London
+    volumes:
+      - library:/data
+      - type: bind
+        source: ./immich-config.json
+        target: /config/immich-config.json
+        read_only: true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 http://127.0.0.1:2283/api/server/ping | grep -q pong"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: immich
+  db:
+    # The database image Immich's own compose file pins (it carries the vector extension Immich needs).
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    networks:
+      - photos
+    env_file:
+      - path: ${HOMELAB_IMMICH_ENV_FILE:?set HOMELAB_IMMICH_ENV_FILE (use deploy/homelab/personal-cloud.sh)}
+        required: true
+    environment:
+      POSTGRES_USER: immich
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - db:/var/lib/postgresql/data
+    shm_size: 128mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U immich -d immich"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    cpus: 1.5
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: immich
+  redis:
+    image: valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    networks:
+      - photos
+    user: "999:999"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: immich
+networks:
+  photos:
+    name: immich_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}
+    enable_ipv6: false
+volumes:
+  library:
+    # The photos and videos. Fixed name per instance; never removed by anything here.
+    name: immich_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_library
+  db:
+    name: immich_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_db

@@ -28,6 +28,7 @@ export const navEntries: NavEntry[] = [
   { to: "/memory", label: "Memory", group: "Workspace", icon: "memory", module: "assistant", hint: "What Mission Control remembers, and where it came from" },
   { to: "/connections", label: "Connections", group: "Workspace", icon: "connections", module: "assistant", hint: "AI providers, keys, local models and spending limits" },
   { to: "/activity", label: "Activity", group: "Today", icon: "activity", hint: "Everything that happened, with sources" },
+  { to: "/timeline", label: "Time machine", group: "Today", icon: "activity", operatorOnly: true, hint: "Replay recorded history and read the Mission Log" },
   { to: "/notifications", label: "Notifications", group: "Today", icon: "notifications", module: "notifications", hint: "Alerts from your systems" },
   { to: "/assistant", label: "Ozo", group: "Team", icon: "ozo", module: "assistant", hint: "Talk to your companion" },
   { to: "/businesses", label: "Businesses", group: "Team", icon: "projects", module: "business", hint: "Businesses and their work" },

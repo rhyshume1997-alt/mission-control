@@ -323,3 +323,8 @@ html[data-embed="1"], html[data-embed="1"] body, html[data-embed="1"] .bg-bg { b
 html[data-embed="1"] aside[data-mc-sidebar], html[data-embed="1"] nav[aria-label="Quick navigation"], html[data-embed="1"] a[href="/onboarding"], html[data-embed="1"] a[href="#main"] { display: none !important; }
 html[data-embed="1"] header.sticky { background: rgba(4, 9, 20, 0.6); backdrop-filter: blur(6px); }
 html[data-embed="1"] header.sticky a[aria-label="Mission Control home"] > span:last-child { display: none; }
+
+/* Sys radar: the sweep is decoration only. It carries no data and stops under reduced motion. */
+.radar-sweep { transform-origin: 200px 200px; animation: radar-sweep 8s linear infinite; }
+@keyframes radar-sweep { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .radar-sweep { animation: none; } }

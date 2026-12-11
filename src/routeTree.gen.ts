@@ -36,6 +36,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StorageRouteImport } from './routes/storage'
 import { Route as SystemsRouteImport } from './routes/systems'
 import { Route as TabletRouteImport } from './routes/tablet'
+import { Route as TimelineRouteImport } from './routes/timeline'
 import { Route as UniverseRouteImport } from './routes/universe'
 import { Route as ArtefactsIndexRouteImport } from './routes/artefacts.index'
 import { Route as ArtefactsArtefactIdRouteImport } from './routes/artefacts.$artefactId'
@@ -181,6 +182,11 @@ const TabletRoute = TabletRouteImport.update({
   path: '/tablet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TimelineRoute = TimelineRouteImport.update({
+  id: '/timeline',
+  path: '/timeline',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const UniverseRoute = UniverseRouteImport.update({
   id: '/universe',
   path: '/universe',
@@ -255,6 +261,7 @@ export interface FileRoutesByFullPath {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/timeline': typeof TimelineRoute
   '/universe': typeof UniverseRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
@@ -293,6 +300,7 @@ export interface FileRoutesByTo {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/timeline': typeof TimelineRoute
   '/universe': typeof UniverseRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
@@ -332,6 +340,7 @@ export interface FileRoutesById {
   '/storage': typeof StorageRoute
   '/systems': typeof SystemsRoute
   '/tablet': typeof TabletRoute
+  '/timeline': typeof TimelineRoute
   '/universe': typeof UniverseRoute
   '/artefacts/$artefactId': typeof ArtefactsArtefactIdRoute
   '/c/$chatId': typeof CChatIdRoute
@@ -372,6 +381,7 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/timeline'
     | '/universe'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
@@ -410,6 +420,7 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/timeline'
     | '/universe'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
@@ -448,6 +459,7 @@ export interface FileRouteTypes {
     | '/storage'
     | '/systems'
     | '/tablet'
+    | '/timeline'
     | '/universe'
     | '/artefacts/$artefactId'
     | '/c/$chatId'
@@ -487,6 +499,7 @@ export interface RootRouteChildren {
   StorageRoute: typeof StorageRoute
   SystemsRoute: typeof SystemsRoute
   TabletRoute: typeof TabletRoute
+  TimelineRoute: typeof TimelineRoute
   UniverseRoute: typeof UniverseRoute
   ArtefactsArtefactIdRoute: typeof ArtefactsArtefactIdRoute
   CChatIdRoute: typeof CChatIdRoute
@@ -689,6 +702,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TabletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/timeline': {
+      id: '/timeline'
+      path: '/timeline'
+      fullPath: '/timeline'
+      preLoaderRoute: typeof TimelineRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/universe': {
       id: '/universe'
       path: '/universe'
@@ -783,6 +803,7 @@ const rootRouteChildren: RootRouteChildren = {
   StorageRoute: StorageRoute,
   SystemsRoute: SystemsRoute,
   TabletRoute: TabletRoute,
+  TimelineRoute: TimelineRoute,
   UniverseRoute: UniverseRoute,
   ArtefactsArtefactIdRoute: ArtefactsArtefactIdRoute,
   CChatIdRoute: CChatIdRoute,
