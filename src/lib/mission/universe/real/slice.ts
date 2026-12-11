@@ -7,6 +7,7 @@ import type { IntegrationState } from "../../integrations/status.ts";
 import type { UniverseGraph, UniverseNode } from "../model.ts";
 import type { ShipView } from "../ships.ts";
 import type { Vec3 } from "../layout.ts";
+import type { MotionState } from "./ship-motion.ts";
 
 export type Slice = { station: UniverseNode | null; claude: UniverseNode | null; project: UniverseNode | null };
 
@@ -31,6 +32,46 @@ export function shipJourney(view: ShipView | undefined): ShipJourney {
   return ok
     ? { active: true, destination: view.at, recordId: view.recordId, demo: view.demo, why: view.reason }
     : { active: false, destination: null, recordId: null, demo: false, why: view.status === "in_transit" ? "Docked: the journey has no usable record." : view.reason };
+}
+
+export type JourneyGap = "stale" | "interrupted" | "unavailable";
+
+/**
+ * Why a ship that has left home is no longer backed by a usable journey record.
+ * Null when a record still backs the trip, or the ship has not left the home dock, or nothing is drawn.
+ * A gap is a hold. It is not a return, an arrival, or a reason to start anything.
+ */
+export function journeyGap(view: ShipView | undefined, travelled: number, drawn: boolean): JourneyGap | null {
+  const backed = shipJourney(view).active;
+  if (backed || travelled <= 0.5 || !drawn) return null;
+  if (view && view.status === "in_transit") return view.available ? "stale" : "interrupted";
+  return "unavailable";
+}
+
+/** The only motion a gap allows: stop where the ship already is. Position is left untouched by the caller. */
+export function gapHold(): { move: false; returnHome: false; dock: false; phase: "holding"; thrusting: false; docking: false } {
+  return { move: false, returnHome: false, dock: false, phase: "holding", thrusting: false, docking: false };
+}
+
+/** Applies a gap to a motion state. Distance along the path and any previous dock are left as they were. Nothing is moved. */
+export function applyGapHold(state: MotionState): MotionState {
+  const hold = gapHold();
+  return { ...state, v: 0, bank: 0, thrusting: hold.thrusting, docking: hold.docking, phase: hold.phase };
+}
+
+/** Words for a gap. They say the ship is held. They never say it returned, arrived or docked. */
+export function gapCopy(kind: JourneyGap, reason: string): { label: string; title: string; caption: string } {
+  const why = kind === "stale"
+    ? "stale: the journey record is no longer current"
+    : kind === "interrupted"
+      ? `interrupted: ${reason || "the agent is unavailable"}`
+      : "unavailable: the journey record is gone";
+  const title = `Claude ship ${why}. The ship is held where it was last shown and is not moving.`;
+  return {
+    label: `Claude ship: ${kind}`,
+    title,
+    caption: `${title} Realistic (beta): an absent record never means the ship returned or arrived.`,
+  };
 }
 
 /** How brightly a world's facilities are lit at night, from its real backing state. Degraded or missing dims; nothing is invented. */

@@ -26,7 +26,7 @@ import type { Beacon, ShipView } from "@/lib/mission/universe/ships";
 import { type OrbitPose, planTransition, poseToPosition, positionToPose, sampleTransition, type TransitionPlan } from "@/lib/mission/universe/real/camera";
 import { adaptScale, effectivePixelRatio, shouldRun, type AdaptState, type Profile } from "@/lib/mission/universe/real/profiles";
 import { initialMotion, makePath, poseAt, stepMotion, type MotionState, type ShipPath } from "@/lib/mission/universe/real/ship-motion";
-import { facilityGlow, pickSlice, planetLod, planetShadowFactor, realShipLod, realStationLod, shipJourney, type Slice } from "@/lib/mission/universe/real/slice";
+import { applyGapHold, facilityGlow, gapCopy, journeyGap, pickSlice, planetLod, planetShadowFactor, realShipLod, realStationLod, shipJourney, type Slice } from "@/lib/mission/universe/real/slice";
 import type { SceneStats } from "../universe-scene";
 import { ATMO_FRAG, BLOOM_MIX_FRAG, BLOOM_MIX_VERT, CLOUD_FRAG, EXHAUST_FRAG, EXHAUST_VERT, PLANET_FRAG, PLANET_VERT } from "./shaders";
 
@@ -124,10 +124,7 @@ export class RealScene {
   private gapT = 0;
   /** Which gap the ship is in, from the evidence now (null when a journey record backs it or the ship is at home). */
   private gapKind(): null | "stale" | "interrupted" | "unavailable" {
-    const j = shipJourney(this.shipView ?? undefined); const v = this.shipView;
-    if (j.active || this.motion.s <= 0.5 || !this.ship) return null;
-    if (v && v.status === "in_transit") return v.available ? "stale" : "interrupted";
-    return "unavailable";
+    return journeyGap(this.shipView ?? undefined, this.motion.s, !!this.ship);
   }
   private setShipFade(f: number) {
     const sh = this.ship; if (!sh) return;
@@ -629,12 +626,12 @@ export class RealScene {
     const full = !v ? "Claude ship" : j.active ? `Claude ship: ${this.motion.dockedAt === "destination" ? "docked at" : "in transit to"} ${dest}${j.demo ? " (demonstration)" : ""}` : `Claude ship: docked${v.available ? "" : " (not connected)"}`;
     const gk = this.gapKind();
     if (gk) {
-      const why = gk === "stale" ? "stale: the journey record is no longer current" : gk === "interrupted" ? `interrupted: ${v?.reason ?? "the agent is unavailable"}` : "unavailable: the journey record is gone";
-      l.el.textContent = `Claude ship: ${gk}`;
-      l.el.title = `Claude ship ${why}. The ship is held where it was last shown and is not moving.`;
-      this.caption.textContent = `${l.el.title} Realistic (beta): an absent record never means the ship returned or arrived.`;
-      this.caption.dataset.ship = l.el.title;
-      if (this.liveRegion.textContent !== l.el.title) this.liveRegion.textContent = l.el.title;
+      const copy = gapCopy(gk, v?.reason ?? "");
+      l.el.textContent = copy.label;
+      l.el.title = copy.title;
+      this.caption.textContent = copy.caption;
+      this.caption.dataset.ship = copy.title;
+      if (this.liveRegion.textContent !== copy.title) this.liveRegion.textContent = copy.title;
       return;
     }
     l.el.textContent = j.active && j.demo ? "Claude ship (demo)" : "Claude ship";
@@ -700,7 +697,7 @@ export class RealScene {
       // No record backs this journey: hold position. Nothing is drawn moving, returning or arriving. Dim; a removed record then fades out.
       const first = this.gapT === 0;
       this.gapT += dt;
-      this.motion = { ...this.motion, v: 0, bank: 0, thrusting: false, docking: false, phase: "holding" };
+      this.motion = applyGapHold(this.motion);
       const dim = 0.55;
       const fade = gap === "unavailable" ? (this.opts.reducedMotion ? 0 : Math.max(0, 1 - Math.max(0, this.gapT - 2.5) / 2.5)) : 1;
       this.setShipFade(dim * fade);

@@ -80,8 +80,34 @@ Other checks: Skip button and Escape end a camera move at once; reduced motion s
 ## Tests
 
 - `src/lib/mission/universe/real/real.test.ts`: 25 subtests (renderer choice, profile selection, camera transition timing and skip, ship acceleration, braking, bounded banking, docking only at the journey destination, no travel without a record, access).
+- `src/lib/mission/universe/realistic-invariants.test.ts`: the experimental view stays off unless the person asks, shows activity only from a real running record, and never starts an action. A click only opens an existing page to read. When a journey record goes away the ship holds: it does not arrive, return or dock. Simulated and fixture activity is labelled as a demonstration and is never counted as a real link. `npm run test:mission` also runs `src/lib/mission/universe/real/*.test.ts`.
 - Universe suites together: 118 pass, 0 fail. `tsc --noEmit` is clean.
-- `npm run test:mission` did not finish here: `workers/desktop/worker.test.ts` hangs on this machine while the internet is down, in a clean main checkout as well as on this branch (I stopped waiting after about 25 minutes). By subtest name, the only differences between the two partial runs were three worker tests (refused tool calls, lease hand-back, version check) that failed on this branch and passed on main; those run `claude` executables, nothing in this change touches them, and they hung rather than failed when run alone, so I could not show them passing. The other failures match main (the known Windows baseline).
+
+### Checks recorded on 2026-12-11 (Windows)
+
+Run from `grok/universe-tests` after `npm ci --no-audit`.
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | Pass |
+| `npm run test:template` | Pass, 59 tests |
+| `npm run test:collectors` | Pass, 185 tests |
+| `npm run test:mission` | 1895 pass, 4 fail (see below) |
+| `npm audit --audit-level=low` | 0 vulnerabilities |
+| Production build | Pass. `npm run build` failed on this machine with `spawn vite ENOENT`: the app-env wrapper spawns `vite` without a shell, so Windows does not resolve `vite.cmd`. The same wrapper was then run as `node scripts/with-app-env.mjs node node_modules/vite/bin/vite.js build`, which is the Vite entry that script would have launched. |
+| `node scripts/smoke-production.mjs` | Pass (`Production HTTP smoke passed`) |
+| Browser smoke (`scripts/smoke-platform-browser.mjs`) | Not run here. CI installs Playwright Chromium on Ubuntu for that job. |
+| Homelab script tests | Not run here. That CI job is Linux-only. |
+
+The four `test:mission` failures are in host tests this change does not touch:
+
+- `business-live-host.test.ts`: a world-readable credential file was expected to be refused as `secret_permissions`; the check returned nothing (Windows file modes).
+- `commissioning-host.test.ts`: a fresh install reported a step as `failing` where the test expected `verified`, and a sign-off answered 409 where the test expected 400.
+- `host.test.ts`: a WAL snapshot restore compared 438 bytes with an expected 384.
+
+The new invariant tests and `real.test.ts` passed, both on their own (41 tests, 0 fail, together with `home.test.ts`) and inside `test:mission`.
+
+Earlier on this branch, `npm run test:mission` did not finish: `workers/desktop/worker.test.ts` hung while the internet was down, in a clean main checkout as well as here (stopped after about 25 minutes). By subtest name, the only differences between those two partial runs were three worker tests (refused tool calls, lease hand-back, version check) that failed on this branch and passed on main; those run `claude` executables, nothing in that change touches them, and they hung rather than failed when run alone. The other failures matched main (the known Windows baseline). The 2026-12-11 run above did finish, including the worker file.
 
 ## Pass 2: visuals, checks and Universe home
 
