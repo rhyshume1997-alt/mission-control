@@ -99,6 +99,10 @@ describe("energy view: demonstration", () => {
   it("describes the battery scenario and unusual-use baseline as demonstration history", () => {
     assert.match(v.battery.note, /invented demonstration history/);
     assert.doesNotMatch(v.battery.note, /your own history/);
+    assert.ok(v.battery.scenarios?.length);
+    for (const scenario of v.battery.scenarios) {
+      assert.doesNotMatch(scenario.assumptions.join("\n"), /your own history/);
+    }
     const assumptions = v.unusual?.assumptions.join("\n") ?? "";
     assert.match(assumptions, /demonstration readings/);
     assert.doesNotMatch(assumptions, /your own history/);
