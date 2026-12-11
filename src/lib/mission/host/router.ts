@@ -959,7 +959,7 @@ async function ingest(ctx: Ctx, request: Request, heartbeatOnly: boolean): Promi
   const collector = heartbeatOnly ? initial : collectorFromBearer(ctx, request);
   if (!collector || collector.revoked_at != null) return json({ error: "revoked" }, 403);
   const now = ctx.config.now?.() ?? Date.now();
-  const normalized = body ? normalizeTelemetry(body) : null;
+  const normalized = body ? normalizeTelemetry(body, now) : null;
   const payload = JSON.stringify(normalized);
   if (Buffer.byteLength(payload) > 8_000) return json({ error: "payload_too_large" }, 413);
   if (collector.last_heartbeat_at != null && now - collector.last_heartbeat_at < 2_000) {

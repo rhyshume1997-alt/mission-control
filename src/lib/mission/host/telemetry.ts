@@ -1,4 +1,5 @@
 import { STALE_AFTER_MS } from "../model.ts";
+import { normalizeGroups, type ReadingGroup } from "../telemetry/reading.ts";
 
 export type LinkState = "online" | "disconnected" | "never";
 
@@ -21,6 +22,8 @@ export type NormalizedTelemetry = {
   temperatures: { label: string; celsius: number }[] | null;
   docker: { name: string; status: string; health: string | null }[] | null;
   errors: string[];
+  /** Readings in the shared model (see telemetry/reading.ts). Absent on samples stored before the model existed. */
+  readings?: ReadingGroup[] | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -49,7 +52,7 @@ function takeText(value: unknown, max: number): string | null {
 }
 
 /** Keep only readings that are present and physically plausible. Never substitute a number. */
-export function normalizeTelemetry(input: unknown): NormalizedTelemetry | null {
+export function normalizeTelemetry(input: unknown, receivedAt: number = Date.now()): NormalizedTelemetry | null {
   if (!isRecord(input)) return null;
   const errors: string[] = [];
   if (Array.isArray(input.errors)) {
@@ -138,6 +141,7 @@ export function normalizeTelemetry(input: unknown): NormalizedTelemetry | null {
     temperatures,
     docker,
     errors,
+    readings: normalizeGroups(input.readings, receivedAt),
   };
 }
 
