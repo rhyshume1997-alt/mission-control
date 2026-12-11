@@ -48,7 +48,7 @@ function measured(series: Slot[] | undefined, from: number, to: number, label: "
 }
 
 /** The cost in pence of a series' energy at the tariff's import rate, slot by slot. */
-function slotCost(series: Slot[] | undefined, from: number, to: number, tariff: Tariff | null, side: "import" | "export"): { pence: number; slots: number; unpriced: number } | null {
+function slotCost(series: Slot[] | undefined, from: number, to: number, tariff: Tariff | null, side: "import" | "export"): { pence: number; slots: number; unpriced: number; incomplete: number } | null {
   const schedule = tariff ? (side === "import" ? tariff.import : tariff.export) : undefined;
   if (!series || !schedule) return null;
   let pence = 0, slots = 0, unpriced = 0;
@@ -59,7 +59,8 @@ function slotCost(series: Slot[] | undefined, from: number, to: number, tariff: 
     pence += c;
     slots += 1;
   }
-  return { pence, slots, unpriced };
+  const incomplete = Math.max(0, Math.floor((to - from) / HALF_HOUR_MS) - slots - unpriced);
+  return { pence, slots, unpriced, incomplete };
 }
 
 /** Calendar days (London) touched by the period, for the standing charge. */
@@ -88,7 +89,7 @@ export function summariseFlows(i: FlowInput): FlowSummary {
   const exportKwh = measured(i.gridExport, from, to, "measured", "grid export", "Summed the grid export energy in each complete half-hour slot.");
   const solarKwh: Figure = i.hasSolar === false ? figure("measured", 0, "kWh", "The owner has said there is no solar.", ["No solar generation is configured."]) : measured(i.solar, from, to, "measured", "solar", "Summed the solar generation energy in each complete half-hour slot.");
 
-  const priceNote = (c: { slots: number; unpriced: number }) => `${c.slots} slots priced${c.unpriced ? `; ${c.unpriced} slots had no known rate and are left out` : ""}`;
+  const priceNote = (c: { slots: number; unpriced: number; incomplete: number }) => `${c.slots} slots priced${c.unpriced ? `; ${c.unpriced} slots had no known rate and are left out` : ""}${c.incomplete ? `; ${c.incomplete} slots were missing or incomplete and are left out` : ""}`;
   const imp = slotCost(i.gridImport, from, to, tariff, "import");
   const importCost: Figure = !tariff ? unavailable("estimate", "No tariff has been entered.", "Import energy times the rate in force in each half hour.")
     : !imp ? unavailable("estimate", NONE, "Import energy times the rate in force in each half hour.")
@@ -102,6 +103,7 @@ export function summariseFlows(i: FlowInput): FlowSummary {
   const exp = slotCost(i.gridExport, from, to, tariff, "export");
   const exportRevenue: Figure = !tariff?.export ? unavailable("estimate", "No export rate has been entered.", "Export energy times the export rate in each half hour.")
     : !exp ? unavailable("estimate", NONE, "Export energy times the export rate in each half hour.")
+    : exp.unpriced > 0 ? unavailable("estimate", `${exp.unpriced} half hours had no known export rate, so the revenue cannot be stated (${exp.slots} slots could be priced, ${exp.incomplete} were missing or incomplete).`, "Export energy times the export rate in each half hour.")
     : exp.slots === 0 ? unavailable("estimate", "No half hour had both complete export readings and a known rate.", "Export energy times the export rate in each half hour.")
     : figure("estimate", round(exp.pence / 100, 2), "GBP", "Each half hour's grid export kWh multiplied by the export rate at that time, added up.", [priceNote(exp), "Assumes your supplier pays this rate for every exported kWh."]);
 

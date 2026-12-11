@@ -76,7 +76,7 @@ describe("energy view: real Home Assistant readings", () => {
     assert.ok(s.facts.some((x) => /Grid: 800 W/.test(x.text) && x.label === "measured"));
     assert.ok(s.facts.every((x) => ["measured", "estimate", "forecast", "component_telemetry", "scenario"].includes(x.label)));
     assert.equal(s.freshness.ageSeconds, 60);
-    assert.ok(s.unavailable.some((u) => /^Computers/.test(u)));
+    assert.ok(s.unavailable.some((u) => /^Computers/.test(u.name)));
     assert.ok(!s.facts.some((x) => /Battery/.test(x.text)), "an uninstalled battery is not a fact");
   });
   it("exposes an exporting grid as a flow to the grid", () => {
@@ -126,6 +126,6 @@ describe("energy view: demonstration", () => {
     for (const sc of v.battery.scenarios!) { assert.equal(sc.label, "scenario"); assert.ok(sc.assumptions.length > 0); }
   });
   it("charts never use incomplete slots silently: slots used never exceed slots expected", () => {
-    for (const c of [v.charts!.hourly, v.charts!.daily, v.charts!.weekly, v.charts!.monthly]) for (const b of c) assert.ok(b.slotsUsed <= b.slotsExpected);
+    for (const c of [v.charts!.hourly, v.charts!.daily, v.charts!.weekly, v.charts!.monthly]) for (const b of c) assert.ok(b.importSlots <= b.slotsExpected && b.exportSlots <= b.slotsExpected && b.solarSlots <= b.slotsExpected);
   });
 });

@@ -46,6 +46,8 @@ export type HomeReading = {
   /** Per group: its evidence and, only for real data, its readings. */
   groups: { group: Pick<HomeGroup, "id" | "name" | "configured">; evidence: Evidence; readings: HomeGroup["readings"] }[];
   tariff: HomeConfig["tariff"] | null;
+  /** What a positive battery power value means in the owner's Home Assistant (default: discharging). */
+  batteryPositiveMeans?: "discharging" | "charging";
   readAt: number | null;
   failure: string | null;
   address: string | null;
@@ -90,7 +92,7 @@ export function createHomeClient(config: HomeServerConfig | null, options: { fet
         const checks: CapabilityCheck[] = st.attemptOk ? g.readings.map((x) => ({ id: x.id, label: x.reason ? `${x.label.toLowerCase()} (${x.reason.replace(/\.$/, "")})` : x.label.toLowerCase(), ok: x.ok, at: x.ok ? st.readAt : null })) : g.readings.map((x) => ({ id: x.id, label: x.label.toLowerCase(), ok: null, at: null }));
         return { group: { id: g.id, name: g.name, configured: g.configured }, evidence: { ...base, configured: config !== null && g.configured, checks }, readings: show ? g.readings : [] };
       }),
-      tariff: config?.home.tariff ?? null, readAt: show ? st.readAt : null, failure: st.failure, address: config ? new URL(config.home.haUrl).origin : null,
+      tariff: config?.home.tariff ?? null, batteryPositiveMeans: config?.home.entities.battery?.powerPositiveMeans ?? "discharging", readAt: show ? st.readAt : null, failure: st.failure, address: config ? new URL(config.home.haUrl).origin : null,
     };
   };
 

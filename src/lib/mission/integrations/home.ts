@@ -16,7 +16,7 @@ export const homeConfigSchema = z.strictObject({
   entities: z.strictObject({
     electricity: z.strictObject({ power: entityId.optional(), energyToday: entityId.optional() }).optional(),
     solar: z.strictObject({ power: entityId.optional(), energyToday: entityId.optional() }).optional(),
-    battery: z.strictObject({ stateOfCharge: entityId.optional(), power: entityId.optional() }).optional(),
+    battery: z.strictObject({ stateOfCharge: entityId.optional(), power: entityId.optional(), /** What a positive battery power reading means in Home Assistant. Energy intelligence uses: positive is discharging into the house. */ powerPositiveMeans: z.enum(["discharging", "charging"]).optional() }).optional(),
     sunshine: z.strictObject({ status: entityId.optional() }).optional(),
   }).default({}),
   /** Typed in by the owner from their bill. Never fetched. */

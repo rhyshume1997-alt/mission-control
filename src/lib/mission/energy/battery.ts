@@ -41,11 +41,15 @@ export function simulateBattery(spec: BatterySpec, mode: BatteryMode, tariff: Ta
   const maxSlot = spec.maxPowerKw * 0.5;
   const dayRates = new Map<string, number[]>();
   for (const s of slots) { const r = rateAt(tariff.import, s.start); if (r !== null) dayRates.set(londonDate(s.start), [...(dayRates.get(londonDate(s.start)) ?? []), r]); }
-  let soc = 0, basis = 0, saved = 0, unpriced = 0;
+  let soc = 0, basis = 0, saved = 0, unpriced = 0, gaps = 0;
+  let prev: number | null = null;
   for (const s of slots) {
+    // A missing slot means the battery's state is unknown: never carry it across, never assume it sat idle. Start empty again.
+    if (prev !== null && s.start !== prev + HALF_HOUR_MS) { soc = 0; basis = 0; gaps += 1; }
+    prev = s.start;
     const imp = s.kwh as number, ex = exp.get(s.start)!;
     const impRate = rateAt(tariff.import, s.start), exRate = rateAt(tariff.export, s.start);
-    if (impRate === null || exRate === null) { unpriced += 1; continue; }
+    if (impRate === null || exRate === null) { unpriced += 1; soc = 0; basis = 0; gaps += 1; continue; }
     let toCharge = 0;
     if (ex > 0) {
       toCharge = Math.min(ex, maxSlot, (cap - soc) / eff);
@@ -75,6 +79,7 @@ export function simulateBattery(spec: BatterySpec, mode: BatteryMode, tariff: Ta
     `Replayed ${round(days, 1)} days of your own history${unpriced ? ` (${unpriced} half hours without a known price skipped)` : ""}; a different season would give a different answer`,
     `Battery: ${spec.capacityKwh} kWh, ${Math.round(spec.usableFraction * 100)} percent usable, ${Math.round(spec.roundTripEfficiency * 100)} percent round trip, ${spec.maxPowerKw} kW`,
     mode === "solar_only" ? "Charges only from surplus solar that would have been exported" : "Also charges from the grid in the cheapest quarter of the day's prices when prices differ",
+    ...(gaps ? [`${gaps} gap${gaps === 1 ? "" : "s"} in the readings (missing or unpriced half hours): the battery is taken as empty after each one, not carried across or assumed idle`] : []),
     "No battery ageing, no change in your tariff or usage, and no effect on the standing charge",
     ...(days < 60 ? ["Less than two months of history: treat the yearly figure as rough"] : []),
     "Illustrative scenario for a battery that is not installed. It is not a quote or a promise",

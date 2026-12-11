@@ -85,13 +85,13 @@ function BarChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
       <svg viewBox={`0 0 ${W} ${H + 18}`} role="img" aria-label={`Grid import and solar generation, ${grain}`} className="h-auto w-full">
         {buckets.map((b, i) => (
           <g key={b.key}>
-            <rect x={i * bw + 1} y={H - (b.importKwh / max) * H} width={Math.max(1, bw / 2 - 1)} height={(b.importKwh / max) * H} fill="currentColor" className={b.slotsUsed < b.slotsExpected ? "text-subtle" : "text-info"}><title>{`${label(b)}: import ${b.importKwh} kWh${b.slotsUsed < b.slotsExpected ? " (some readings missing)" : ""}`}</title></rect>
-            <rect x={i * bw + bw / 2} y={H - (b.solarKwh / max) * H} width={Math.max(1, bw / 2 - 1)} height={(b.solarKwh / max) * H} className="fill-warn"><title>{`${label(b)}: solar ${b.solarKwh} kWh`}</title></rect>
+            <rect x={i * bw + 1} y={H - (b.importKwh / max) * H} width={Math.max(1, bw / 2 - 1)} height={(b.importKwh / max) * H} fill="currentColor" className={b.importSlots < b.slotsExpected ? "text-subtle" : "text-info"}><title>{`${label(b)}: import ${b.importKwh} kWh (${b.importSlots} of ${b.slotsExpected} half hours read)`}</title></rect>
+            <rect x={i * bw + bw / 2} y={H - (b.solarKwh / max) * H} width={Math.max(1, bw / 2 - 1)} height={(b.solarKwh / max) * H} fill="currentColor" className={b.solarSlots < b.slotsExpected ? "text-subtle" : "text-warn"}><title>{`${label(b)}: solar ${b.solarKwh} kWh (${b.solarSlots} of ${b.slotsExpected} half hours read)`}</title></rect>
             {(buckets.length <= 14 || i % Math.ceil(buckets.length / 8) === 0) && <text x={i * bw + bw / 2} y={H + 13} textAnchor="middle" className="fill-subtle text-[9px]">{label(b)}</text>}
           </g>
         ))}
       </svg>
-      <p className="text-xs text-subtle">Left bar: grid import. Right bar (amber): solar generation. Pale left bars have missing readings and are lower than the truth. Axis tops out at {max.toFixed(1)} kWh.</p>
+      <p className="text-xs text-subtle">Left bar: grid import. Right bar (amber): solar generation. Grey bars have missing readings (counted separately for import and solar) and are lower than the truth. Axis tops out at {max.toFixed(1)} kWh.</p>
     </div>
   );
 }
@@ -113,14 +113,16 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
 
       <Panel title="Where the energy is going now">
         <FlowDiagram nodes={v.nodes} flows={v.flows} animate={!reduced && v.flows.length > 0} />
-        {v.flows.length === 0 && <p className="text-sm text-muted">No flows are drawn because there are no current readings. Nothing here is guessed.</p>}
+        {v.flows.length === 0 ? <p className="text-sm text-muted">No flows are drawn because there are no current readings. Nothing here is guessed.</p> : (
+          <ul className="text-xs text-muted">{v.flows.map((f) => <li key={`${f.from}-${f.to}`}>{f.from} to {f.to}: {f.watts} W <LabelChip label={f.label} /></li>)}</ul>
+        )}
         <ul className="mt-2 divide-y divide-border">{v.nodes.map((n) => <FigureRow key={n.id} name={n.name} f={n.watts} />)}</ul>
         <h3 className="mt-3 text-sm font-medium">CPU and GPU power (not wall consumption)</h3>
         <ul className="divide-y divide-border"><FigureRow name="CPU" f={v.telemetry.cpu} /><FigureRow name="GPU" f={v.telemetry.gpu} /></ul>
         <p className="text-xs text-subtle">{v.telemetry.note}</p>
       </Panel>
 
-      <Panel title="History">
+      <Panel title="History" extra={v.charts ? <LabelChip label="measured" /> : null}>
         {v.charts ? (
           <>
             <div role="tablist" className="mb-2 flex gap-2">
@@ -157,11 +159,12 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
               <details className="text-xs text-subtle"><summary className="cursor-pointer">Assumptions</summary><ul className="ml-4 list-disc">{r.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></details></li>
           ))}</ul>
         )}
-        {v.cheapest.ok && <p className="mt-2 text-xs text-subtle">Cheapest upcoming half hours: {v.cheapest.slots.map((s) => `${new Date(s.startMs).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })} at ${s.pencePerKwh}p`).join(", ")}.</p>}
+        {v.cheapest.ok && <p className="mt-2 text-xs text-subtle"><LabelChip label="forecast" /> Cheapest upcoming half hours: {v.cheapest.slots.map((s) => `${new Date(s.startMs).toLocaleTimeString("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" })} at ${s.pencePerKwh}p`).join(", ")}.</p>}
       </Panel>
 
-      <Panel title="Unusual use">
+      <Panel title="Unusual use" extra={v.unusual ? <LabelChip label="estimate" /> : null}>
         {v.unusual === null ? <p className="text-sm text-muted">Needs stored readings.</p> : !v.unusual.available ? <p className="text-sm text-muted">Unavailable: {v.unusual.reason}</p> : v.unusual.anomalies.length === 0 ? <p className="text-sm text-muted">Nothing unusual in the last day, against your own earlier hours.</p> : <ul className="list-disc pl-5 text-sm">{v.unusual.anomalies.slice(0, 5).map((a) => <li key={a.startMs}>{a.explanation}</li>)}</ul>}
+        {v.unusual && <details className="text-xs text-subtle"><summary className="cursor-pointer">How this was worked out</summary><p className="mt-1">{v.unusual.method}</p><ul className="ml-4 list-disc">{v.unusual.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></details>}
       </Panel>
 
       <Panel title="Home battery: what if?">

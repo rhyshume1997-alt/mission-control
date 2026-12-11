@@ -35,3 +35,9 @@ Home Assistant entities from the home integration (`docs/HOME-INTEGRATIONS.md`):
 ## Tests
 
 `node --test src/lib/mission/energy/*.test.ts src/lib/mission/host/energy-host.test.ts`, including both clock-change days, tariff edges and missing data.
+
+## Conventions and completeness
+
+- **Battery power:** positive means discharging into the house, negative means charging. House load is grid plus solar plus battery. If your Home Assistant sensor reports the other way round, set `powerPositiveMeans: "charging"` on the battery entry in the home config and it is flipped on the server.
+- **Completeness:** import, export and solar are counted separately. A bucket's expected slots come from the real timeline (46 on the spring clock change, 50 on the autumn one), so a missing timestamp counts as missing. Only days with a complete, priced import record enter the monthly bill projection. Export revenue is worked out slot by slot at the export rate in force; an unknown rate makes it unavailable, never zero. Partial costs say how many slots were included and left out. The battery scenario starts empty again after any gap in the readings.
+- **Ozo** only ever receives `energySummaryForOzo()`: labelled facts with period, method and assumptions, the unavailable list with reasons, and freshness. A demonstration view gives it no facts.
