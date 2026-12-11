@@ -151,10 +151,19 @@ system asks for reduced motion. With no records the radar says "No devices recor
 | Stale | dashed circle | No recent telemetry. The last seen time is shown. | Not that the device is offline. |
 | Offline (recorded) | square | A current reading explicitly says so: Tailscale's own online flag is false. | Silence never produces this. An old reading that says offline is shown as stale. |
 | Unknown device | diamond | A tailnet device that is not on your approved list (or you have not reviewed that list yet). | Not that it is hostile. |
-| Open incident | triangle | An open or acknowledged Sys incident, with its severity. | Not that the related device is compromised. |
+| Unresolved incident | triangle | A Sys incident that is open or acknowledged but not resolved, with its severity. The details panel and the table say which. | Not that the related device is compromised. |
 
 Colour is never the only signal: each state has its own shape, a text label and a row in the table below the radar. An
 unknown device that is also offline is shown as unknown, and its details say it is offline too.
+
+Tailnet devices come from the **last successful** tailnet inventory. If a later reading could not read the tailnet
+(unavailable or invalid), the devices stay on the radar, shown as stale from their last observation, and the observatory
+counts that reading as a failure. Only a successful reading with an empty list removes them.
+
+A banner at the top of both views says when the data is not real: **FIXTURE DATA** (a preview host, or the dev-only
+`?fixture=1`) or **SIMULATED DATA** (a simulation host). It comes from the `provenance` field of the response
+(`real`, `fixture` or `simulated`), not from how the page was opened. Real data shows no banner. Acknowledge is offered
+only for real data.
 
 ### Details and actions
 
@@ -167,15 +176,19 @@ First seen for a tailnet device is the time Tailscale records for adding it, or 
 ### The observatory
 
 - Incidents first recorded in the last 24 hours and 7 days, by severity, and how many are open or acknowledged now.
-- For every collector: when it last sent telemetry, a 24-hour strip of how many records arrived each hour, how many whole
-  hours had none (**missing telemetry**), and how many records say a reading **failed** (a Windows security or inventory
-  reading marked unavailable or invalid). A gap is not a failure and a failure is not a gap; the two are never added.
+- For every collector: when it last sent telemetry and a 24-hour strip of how many records arrived each hour. Each hour is
+  one of four things: it has records; it is **missing telemetry** (a confirmed gap inside the history Mission Control
+  keeps); it is **not retained** (older than that history, shown as ?, never counted as missing); or it is before the host
+  was registered. Failures are counted separately: records that say a reading **failed** (a Windows security reading, or
+  an inventory reading, marked unavailable or invalid, including an inventory whose tailnet or ports part could not be
+  read). A gap is not a failure and a failure is not a gap; the two are never added.
 - What each host reports, from its latest telemetry sample: CPU use and temperature, memory, storage, network traffic,
   GPU, coolant temperature, pump speed, fans and containers. Anything not in the sample says **Not reported**. Nothing is
   substituted: a CPU temperature is never shown as coolant. A host with no sample says nothing is known.
 
-Limits to know about: Mission Control keeps only the newest 200 telemetry samples per collector, so on a fast interval
-the older hours of the strip can look emptier than they were. The fixtures behind `/security?view=radar&fixture=1` (dev
+Limits to know about: Mission Control keeps only the newest 200 telemetry samples, 600 inventory readings and 2,000
+Windows security readings per collector. Once a stream has reached its limit, hours before its oldest kept row are marked
+not retained instead of missing. The fixtures behind `/security?view=radar&fixture=1` (dev
 server only, labelled FIXTURE DATA) are made up and never stored.
 
 The two read routes are `GET /api/v1/sys/radar` and `GET /api/v1/sys/observatory`. They accept no query (anything else is

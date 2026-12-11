@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CONTACT_STATES, COVERAGE_KEYS, RINGS } from "./radar.ts";
+import { CONTACT_STATES, COVERAGE_KEYS, PROVENANCES, RINGS } from "./radar.ts";
 import { SEVERITIES } from "./rules.ts";
 
 /** The shape the radar and observatory endpoints answer with. The page parses every response with these before drawing it. */
@@ -14,19 +14,19 @@ export const contactSchema = z.strictObject({
   incidentState: incidentState.nullable(), summary: z.string().max(500).nullable(),
 });
 export const radarSchema = z.strictObject({
-  at: z.number(), contacts: z.array(contactSchema).max(1000),
+  provenance: z.enum(PROVENANCES), at: z.number(), contacts: z.array(contactSchema).max(1000),
   counts: z.strictObject({ reporting: z.number(), stale: z.number(), offline: z.number(), unknown: z.number(), incident: z.number() }),
 });
 const counts = z.strictObject({ info: z.number(), low: z.number(), medium: z.number(), high: z.number(), critical: z.number() });
 export const observatorySchema = z.strictObject({
-  at: z.number(),
+  provenance: z.enum(PROVENANCES), at: z.number(),
   incidents: z.array(z.strictObject({ windowLabel: z.string(), windowMs: z.number(), total: z.number(), bySeverity: counts })),
   openNow: z.strictObject({ total: z.number(), bySeverity: counts }),
   hosts: z.array(z.strictObject({
     id: z.string(), name: z.string(), platform: z.enum(["windows", "ubuntu"]), freshness: z.enum(["fresh", "stale", "never"]),
     lastSeenAt: z.number().nullable(), ageMs: z.number().nullable(),
-    hourly: z.array(z.strictObject({ startsAt: z.number(), records: z.number(), hostExisted: z.boolean() })).length(24),
-    missingHours: z.number(), failureRecords: z.number(),
+    hourly: z.array(z.strictObject({ startsAt: z.number(), records: z.number(), state: z.enum(["records", "missing", "unretained", "not_registered"]) })).length(24),
+    missingHours: z.number(), unretainedHours: z.number(), failureRecords: z.number(),
     coverage: z.array(z.strictObject({ key: z.enum(COVERAGE_KEYS), label: z.string(), reported: z.boolean().nullable() })),
     coverageAsOf: z.number().nullable(),
   })),

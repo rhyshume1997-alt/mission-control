@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createMissionHost } from "./router.ts";
+import { DatabaseSync } from "node:sqlite";
+import { applyMigrations } from "./db.ts";
+import { createSysStore } from "./sys-store.ts";
 import { observatorySchema, radarSchema } from "../sys/radar-schema.ts";
 
 async function host() {
@@ -31,8 +34,8 @@ const seed = (s: S) => {
   const reading = { schema: 1, source: "sys-sources", observedAt: now - 20_000, intervalSec: 60,
     tailnet: { state: "ok", truncated: false, devices: [{ id: "dev-1", name: "phone", dnsLabel: "phone", os: "iOS", online: true, self: false, createdAt: null }, { id: "dev-2", name: "box", dnsLabel: "box", os: "linux", online: false, self: false, createdAt: null }] },
     listeningPorts: { state: "not_configured", ports: [], truncated: false } };
+  db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'invalid', ?)").run(now - 60_000, now - 60_000, JSON.stringify({ error: "x" }));
   db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'ok', ?)").run(now - 20_000, now - 20_000, JSON.stringify(reading));
-  db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'invalid', ?)").run(now - 10_000, now - 10_000, JSON.stringify({ error: "x" }));
   db.prepare("insert into sys_baseline_lists (kind, approved_at, approved_by) values ('tailnet_device', ?, 'op')").run(now);
   db.prepare("insert into sys_baselines (kind, key, label, approved_at, approved_by) values ('tailnet_device', 'dev-2', 'box', ?, 'op')").run(now);
   db.prepare("insert into workers (id, name, salt, secret_hash, created_at, created_by, last_seen) values ('w1', 'Worker', 's', 'h', ?, 'op', ?)").run(now - 1000, now - 1000);
@@ -96,6 +99,63 @@ describe("radar and observatory routes", () => {
       assert.deepEqual(by["collector:c1"]!.related.map((r) => r.id), ["si-000000000001"]);
       assert.ok(!radar.contacts.some((c) => c.recordId === "si-000000000002"), "resolved incidents are not on the radar");
     } finally { s.done(); }
+  });
+
+  it("a later inventory reading that could not read the tailnet does not erase the devices already recorded", async () => {
+    const s = await host();
+    try {
+      seed(s);
+      const now = s.clock.t;
+      const bad = (tailnet: object) => JSON.stringify({ schema: 1, source: "sys-sources", observedAt: now - 5_000, intervalSec: 60, tailnet, listeningPorts: { state: "not_configured", ports: [], truncated: false } });
+      s.h.db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'ok', ?)").run(now - 5_000, now - 5_000, bad({ state: "unavailable", devices: [], truncated: false }));
+      let radar = radarSchema.parse(await (await s.get("sys/radar")).json());
+      let by = Object.fromEntries(radar.contacts.map((c) => [c.id, c]));
+      assert.ok(by["tailnet_device:dev-1"] && by["tailnet_device:dev-2"], "both devices are still there");
+      assert.equal(by["tailnet_device:dev-2"]!.state, "stale", "stale, not gone and not offline");
+      assert.equal(by["tailnet_device:dev-2"]!.lastSeen, now - 20_000, "from the last successful observation");
+      // Only a successful reading with an empty list removes them.
+      s.h.db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, 'ok', ?)").run(now - 1_000, now - 1_000, bad({ state: "ok", devices: [], truncated: false }));
+      radar = radarSchema.parse(await (await s.get("sys/radar")).json());
+      by = Object.fromEntries(radar.contacts.map((c) => [c.id, c]));
+      assert.ok(!by["tailnet_device:dev-1"] && !by["tailnet_device:dev-2"]);
+      // Nested failures count as failures.
+      const o = observatorySchema.parse(await (await s.get("sys/observatory")).json());
+      assert.equal(o.hosts.find((h) => h.id === "c1")!.failureRecords, 2, "the invalid envelope and the unavailable tailnet");
+    } finally { s.done(); }
+  });
+
+  it("hours whose rows retention removed are 'not retained', not missing", async () => {
+    const s = await host();
+    try {
+      const { db } = s.h;
+      const now = s.clock.t;
+      db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c9', 'Busy', 'ubuntu', 'h9', 30, ?, 'op')").run(now - 3 * 86_400_000);
+      const p = JSON.stringify({ hostname: "b", cpu: { percent: 1, tempC: null }, memory: { usedBytes: 1, totalBytes: 2 }, errors: [] });
+      // 200 samples at 36 s cover only the newest two hours: the cap was reached and older rows are gone.
+      const ins = db.prepare("insert into telemetry (collector_id, received_at, collected_at, payload) values ('c9', ?, ?, ?)");
+      for (let i = 0; i < 200; i++) ins.run(now - i * 36_000, now - i * 36_000, p);
+      const host9 = observatorySchema.parse(await (await s.get("sys/observatory")).json()).hosts.find((h) => h.id === "c9")!;
+      assert.equal(host9.missingHours, 0, "reported fine all day; the empty hours are retention, not silence");
+      assert.ok(host9.unretainedHours >= 20);
+      assert.ok(host9.hourly.some((h) => h.state === "unretained"));
+    } finally { s.done(); }
+  });
+
+  it("says where the data comes from: real on an ordinary host, fixture on a preview host, simulated on a simulation host", async () => {
+    const s = await host();
+    try {
+      assert.equal(radarSchema.parse(await (await s.get("sys/radar")).json()).provenance, "real");
+      assert.equal(observatorySchema.parse(await (await s.get("sys/observatory")).json()).provenance, "real");
+    } finally { s.done(); }
+    const db = new DatabaseSync(":memory:");
+    applyMigrations(db);
+    for (const want of ["real", "fixture", "simulated"] as const) {
+      const store = createSysStore(db, { backupsEnabled: () => false, provenance: want });
+      assert.equal(store.radar().provenance, want);
+      assert.equal(store.observatory().provenance, want);
+    }
+    assert.equal(createSysStore(db, { backupsEnabled: () => false }).radar().provenance, "real", "real unless the host says otherwise");
+    db.close();
   });
 
   it("the observatory counts incidents, separates failures from gaps and says what a host does not report", async () => {

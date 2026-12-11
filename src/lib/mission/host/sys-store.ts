@@ -441,6 +441,8 @@ export function createSysStore(db: DatabaseSync, options: {
   refusals?: RefusalCounter;
   /** Fixture or preview data: never notify anyone or queue an investigation. */
   fixture?: boolean;
+  /** What the radar says its data is: real, fixture (a preview host) or simulated. Defaults to real. */
+  provenance?: "real" | "fixture" | "simulated";
   /** For tests: called inside the evaluation's transaction, after the inputs were read. */
   duringRun?: () => void;
 }) {
@@ -602,8 +604,8 @@ export function createSysStore(db: DatabaseSync, options: {
       writeAudit(db, user.email, "Sys incident updated", `${id} ${to}`);
     },
     /** Read only: the radar's contacts and the observatory, from records already held. Never evaluates, collects or writes. */
-    radar() { return radarView(db, clock()); },
-    observatory() { return observatoryView(db, clock()); },
+    radar() { return radarView(db, clock(), options.provenance ?? "real"); },
+    observatory() { return observatoryView(db, clock(), options.provenance ?? "real"); },
     /** The office's key: whether a genuine open incident exists and its highest severity. No free text. */
     office(): SysOfficeSignal {
       const rows = db.prepare("select severity, classification from sys_incidents where state = 'open'").all();

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Panel, formatWhen } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
-import { CONTACT_STATES, KIND_LABEL, RING_LABEL, RINGS, STATE_LABEL, STATE_MEANING, type Contact, type ContactState } from "@/lib/mission/sys/radar";
+import { CONTACT_STATES, type Provenance, KIND_LABEL, RING_LABEL, RINGS, STATE_LABEL, STATE_MEANING, type Contact, type ContactState } from "@/lib/mission/sys/radar";
 import { RADAR_CENTRE, RADAR_SIZE, radarScene, type Blip } from "@/lib/mission/sys/radar-scene";
 import { observatorySchema, radarSchema, type ObservatoryResponse, type RadarResponse } from "@/lib/mission/sys/radar-schema";
 import { SEVERITIES } from "@/lib/mission/sys/rules";
@@ -57,6 +57,15 @@ function Marker({ state, x, y, r = 7 }: { state: ContactState; x: number; y: num
   }
 }
 
+/** Driven by the response's own provenance, not by how the page was opened. Real data shows no banner. */
+function ProvenanceBanner({ provenance }: { provenance: Provenance }) {
+  if (provenance === "real") return null;
+  const text = provenance === "fixture"
+    ? "FIXTURE DATA. These are made-up records for checking the screen. Nothing here is real."
+    : "SIMULATED DATA. This host is running a simulation. Nothing here is a real device.";
+  return <p role="note" data-provenance={provenance} className="rounded-2xl border border-warn px-4 py-2 text-sm font-semibold text-warn">{text}</p>;
+}
+
 function Legend() {
   return (
     <ul className="grid gap-2 text-sm sm:grid-cols-2" aria-label="What each marker means">
@@ -101,10 +110,10 @@ function Scope({ blips, scene, selected, onSelect }: { blips: Blip[]; scene: Ret
   );
 }
 
-function Details({ contact, onAck, busy, message }: { contact: Contact | null; onAck: (id: string) => void; busy: boolean; message: string | null }) {
+function Details({ contact, onAck, busy, message, real }: { contact: Contact | null; onAck: (id: string) => void; busy: boolean; message: string | null; real: boolean }) {
   if (!contact) return <p className="text-sm text-muted">Choose a contact on the radar or in the table to see its record.</p>;
   const rows: [string, string][] = [
-    ["Id", contact.recordId], ["Kind", KIND_LABEL[contact.kind]], ["State", `${STATE_LABEL[contact.state]}${contact.severity ? `, ${contact.severity} severity` : ""}`],
+    ["Id", contact.recordId], ["Kind", KIND_LABEL[contact.kind]], ["State", `${STATE_LABEL[contact.state]}${contact.incidentState ? ` (${contact.incidentState})` : ""}${contact.severity ? `, ${contact.severity} severity` : ""}`],
     ["First seen", `${when(contact.firstSeen)} (${contact.firstSeenBasis})`], ["Last seen", when(contact.lastSeen)], ["Source of the record", contact.source],
     ["Why this state", contact.reason], ["Ring", RING_LABEL[contact.ring]],
   ];
@@ -121,7 +130,7 @@ function Details({ contact, onAck, busy, message }: { contact: Contact | null; o
           <ul className="mt-1 space-y-1">{contact.related.map((i) => <li key={i.id}><a className="underline" href={`/security#incident=${i.id}`}>{i.title}</a> <span className="text-muted">({i.severity}, {i.state})</span></li>)}</ul>
         )}
       </div>
-      {contact.kind === "incident" && !FIXTURE && (
+      {contact.kind === "incident" && real && (
         <div className="flex flex-wrap items-center gap-2">
           {contact.incidentState === "open" && <Button type="button" size="sm" disabled={busy} onClick={() => onAck(contact.recordId)}>Acknowledge incident</Button>}
           <a className="text-sm underline" href={`/security#incident=${contact.recordId}`}>Open in Security</a>
@@ -146,7 +155,7 @@ export function RadarView() {
   const ack = async (id: string) => { setBusy(true); try { await acknowledge(id); setMessage("Acknowledged."); await reload(); } catch (e) { setMessage((e as Error).message); } finally { setBusy(false); } };
   return (
     <div className="space-y-4">
-      {FIXTURE && <p role="note" className="rounded-2xl border border-warn px-4 py-2 text-sm font-semibold text-warn">FIXTURE DATA. These are made-up records for checking the screen. Nothing here is real.</p>}
+      <ProvenanceBanner provenance={data.provenance} />
       <p className="text-sm text-muted">Each contact is a record Mission Control already holds. The sweep is decoration and finds nothing. Angle comes from the record's id, so a contact never moves. Recorded {when(data.at)}.</p>
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Radar">
@@ -156,7 +165,7 @@ export function RadarView() {
           </p>
         </Panel>
         <div className="space-y-4">
-          <Panel title="Contact details"><Details contact={chosen} onAck={ack} busy={busy} message={message} /></Panel>
+          <Panel title="Contact details"><Details contact={chosen} onAck={ack} busy={busy} message={message} real={data.provenance === "real"} /></Panel>
           <Panel title="Key"><Legend /></Panel>
         </div>
       </div>
@@ -171,7 +180,7 @@ export function RadarView() {
                   <tr key={c.id} data-row={c.id} className={`border-t border-border ${selected === c.id ? "bg-surface-2" : ""}`}>
                     <th scope="row" className="py-1 pr-2 font-normal"><button type="button" className="text-left underline" aria-pressed={selected === c.id} onClick={() => setSelected(c.id)}>{c.name}</button></th>
                     <td className="pr-2">{KIND_LABEL[c.kind]}</td><td className="pr-2">{RING_LABEL[c.ring]}</td>
-                    <td className={`pr-2 ${stateTone[c.state]}`}>{STATE_LABEL[c.state]}{c.severity ? ` (${severityText(c.severity)})` : ""}</td>
+                    <td className={`pr-2 ${stateTone[c.state]}`}>{STATE_LABEL[c.state]}{c.severity ? ` (${severityText(c.severity)}, ${c.incidentState})` : ""}</td>
                     <td className="pr-2">{when(c.lastSeen)}</td><td>{c.kind === "incident" ? "This is one" : c.related.length}</td>
                   </tr>
                 ))}
@@ -186,6 +195,9 @@ export function RadarView() {
 }
 
 const age = (ms: number | null) => (ms === null ? "never" : ms < 90_000 ? `${Math.round(ms / 1000)} s ago` : ms < 5_400_000 ? `${Math.round(ms / 60_000)} min ago` : ms < 172_800_000 ? `${Math.round(ms / 3_600_000)} h ago` : `${Math.round(ms / 86_400_000)} d ago`);
+const hourText = { records: (n: number) => `${n} records`, missing: () => "no records: missing telemetry", unretained: () => "older than the history kept: unknown", not_registered: () => "host not registered yet" } as const;
+const hourTone = { records: "bg-surface-2 text-fg", missing: "border border-warn text-warn", unretained: "border border-dotted border-border text-subtle", not_registered: "border border-dashed border-border text-subtle" } as const;
+const hourMark = { records: "", missing: "0", unretained: "?", not_registered: "–" } as const;
 const freshText = { fresh: "Fresh", stale: "No recent telemetry (this does not mean offline)", never: "Nothing recorded yet" } as const;
 
 export function ObservatoryView() {
@@ -195,7 +207,7 @@ export function ObservatoryView() {
   if (!data) return <p className="text-sm text-muted">Loading the records.</p>;
   return (
     <div className="space-y-4">
-      {FIXTURE && <p role="note" className="rounded-2xl border border-warn px-4 py-2 text-sm font-semibold text-warn">FIXTURE DATA. These are made-up records for checking the screen. Nothing here is real.</p>}
+      <ProvenanceBanner provenance={data.provenance} />
       <p className="text-sm text-muted">Summaries of records already held, as at {when(data.at)}. A gap in the records is shown as missing telemetry. A failure is shown only where a record says a reading failed. The two are never added together.</p>
       <Panel title="Incidents by severity">
         <div className="overflow-x-auto">
@@ -218,15 +230,15 @@ export function ObservatoryView() {
                   <h3 className="text-sm font-medium">{h.name} <span className="text-xs font-normal text-muted">({h.platform === "ubuntu" ? "Ubuntu" : "Windows"})</span></h3>
                   <span className={`text-xs ${h.freshness === "fresh" ? "text-ok" : "text-warn"}`}>{freshText[h.freshness]}</span>
                 </div>
-                <p className="text-xs text-muted">Last telemetry: {when(h.lastSeenAt)} ({age(h.ageMs)}). Missing: {h.missingHours} full hour{h.missingHours === 1 ? "" : "s"} of the last 23 with no record. Failures recorded in 24 h: {h.failureRecords}.</p>
+                <p className="text-xs text-muted">Last telemetry: {when(h.lastSeenAt)} ({age(h.ageMs)}). Missing (confirmed gap in the history Mission Control keeps): {h.missingHours} hour{h.missingHours === 1 ? "" : "s"}. History no longer kept: {h.unretainedHours} hour{h.unretainedHours === 1 ? "" : "s"}, not counted as missing. Failures recorded in 24 h: {h.failureRecords}.</p>
                 <ol className="mt-2 flex gap-0.5" aria-label={`Records received in each of the last 24 hours for ${h.name}, oldest first`}>
                   {h.hourly.map((x) => (
-                    <li key={x.startsAt} title={`${formatWhen(x.startsAt)}: ${x.hostExisted ? `${x.records} records` : "host not registered yet"}`} className={`h-6 min-w-0 flex-1 rounded-sm text-center text-[9px] leading-6 ${!x.hostExisted ? "border border-dashed border-border text-subtle" : x.records === 0 ? "border border-warn text-warn" : "bg-surface-2 text-fg"}`}>
-                      {!x.hostExisted ? "–" : x.records === 0 ? "0" : x.records > 99 ? "99+" : x.records}
+                    <li key={x.startsAt} data-hour={x.state} title={`${formatWhen(x.startsAt)}: ${hourText[x.state](x.records)}`} className={`h-6 min-w-0 flex-1 rounded-sm text-center text-[9px] leading-6 ${hourTone[x.state]}`}>
+                      {x.state === "records" ? (x.records > 99 ? "99+" : x.records) : hourMark[x.state]}
                     </li>
                   ))}
                 </ol>
-                <p className="mt-1 text-[11px] text-subtle">Each box is one hour. A bordered 0 is a gap (missing telemetry). A dash is before the host was registered. Mission Control keeps only the newest 200 telemetry samples per host, so older hours can look emptier than they were.</p>
+                <p className="mt-1 text-[11px] text-subtle">Each box is one hour. A bordered 0 is a confirmed gap (missing telemetry). A question mark is an hour older than the history Mission Control keeps, so nothing is known about it. A dash is before the host was registered. Mission Control keeps only the newest 200 telemetry samples per host.</p>
                 <h4 className="mt-3 text-xs font-medium text-muted">What this host reports{h.coverageAsOf ? ` (latest sample, ${when(h.coverageAsOf)})` : ""}</h4>
                 {h.coverageAsOf === null ? <p className="text-sm text-muted">No sample is on record, so nothing is known about what it reports.</p> : (
                   <ul className="mt-1 grid gap-x-8 gap-y-1 text-sm sm:grid-cols-2">

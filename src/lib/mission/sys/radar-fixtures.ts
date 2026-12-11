@@ -20,7 +20,7 @@ export function fixtureRecords(now: number): RadarRecords {
       { id: "fx-new", name: "Fixture new collector", platform: "ubuntu", intervalSec: 60, createdAt: now - 2 * HOUR, lastSeenAt: null },
     ],
     workers: [{ id: "fx-worker", name: "Fixture worker", createdAt: now - 10 * DAY, lastSeen: now - 5_000 }],
-    tailnet: [{ collectorId: "fx-desk", collectorName: "Fixture desktop", observedAt: now - 40_000, intervalSec: 60, devices: [
+    tailnet: [{ collectorId: "fx-desk", collectorName: "Fixture desktop", observedAt: now - 40_000, intervalSec: 60, newerFailure: false, devices: [
       device("fx-self", "fixture-desktop", "windows", true, true), device("fx-laptop", "fixture-laptop", "macOS", true), device("fx-phone", "fixture-phone", "iOS", true),
       device("fx-nas", "fixture-nas", "linux", false), device("fx-stranger", "fixture-stranger", "other", true),
     ] }],
@@ -37,9 +37,9 @@ export function fixtureObservatory(now: number): ObservatoryRecords {
   const every = (sec: number, from: number, to: number) => { const t: number[] = []; for (let x = to; x >= from; x -= sec * 1000) t.push(x); return t; };
   const all = { cpu_use: true, cpu_temp: true, memory: true, storage: true, network: true, gpu: true, coolant: false, pump: false, fans: true, containers: false };
   const hosts: HostObservation[] = [
-    { id: "fx-desk", name: "Fixture desktop", platform: "windows", intervalSec: 30, createdAt: now - 20 * DAY, lastSeenAt: now - 20_000, sampleAt: now - 20_000, coverage: all, recordTimes: every(300, now - DAY, now), failureRecords: 2 },
-    { id: "fx-lab", name: "Fixture lab server", platform: "ubuntu", intervalSec: 30, createdAt: now - 40 * DAY, lastSeenAt: now - 3 * HOUR, sampleAt: now - 3 * HOUR, coverage: { ...all, gpu: false, fans: false, containers: true }, recordTimes: every(300, now - DAY, now - 3 * HOUR), failureRecords: 0 },
-    { id: "fx-new", name: "Fixture new collector", platform: "ubuntu", intervalSec: 60, createdAt: now - 2 * HOUR, lastSeenAt: null, sampleAt: null, coverage: null, recordTimes: [], failureRecords: 0 },
+    { id: "fx-desk", name: "Fixture desktop", platform: "windows", intervalSec: 30, createdAt: now - 20 * DAY, lastSeenAt: now - 20_000, sampleAt: now - 20_000, coverage: all, recordTimes: every(300, now - DAY, now), failureRecords: 2, retainedFrom: null },
+    { id: "fx-lab", name: "Fixture lab server", platform: "ubuntu", intervalSec: 30, createdAt: now - 40 * DAY, lastSeenAt: now - 3 * HOUR, sampleAt: now - 3 * HOUR, coverage: { ...all, gpu: false, fans: false, containers: true }, recordTimes: every(300, now - DAY, now - 3 * HOUR), failureRecords: 0, retainedFrom: null },
+    { id: "fx-new", name: "Fixture new collector", platform: "ubuntu", intervalSec: 60, createdAt: now - 2 * HOUR, lastSeenAt: null, sampleAt: null, coverage: null, recordTimes: [], failureRecords: 0, retainedFrom: null },
   ];
   return {
     now, hosts,
@@ -52,5 +52,5 @@ export function fixtureObservatory(now: number): ObservatoryRecords {
 
 export function fixtureViews(now: number) {
   const contacts = buildContacts(fixtureRecords(now));
-  return { radar: { at: now, contacts, counts: countByState(contacts) }, observatory: buildObservatory(fixtureObservatory(now)) };
+  return { radar: { provenance: "fixture" as const, at: now, contacts, counts: countByState(contacts) }, observatory: { ...buildObservatory(fixtureObservatory(now)), provenance: "fixture" as const } };
 }

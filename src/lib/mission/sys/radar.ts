@@ -20,7 +20,7 @@ export const CONTACT_STATES = ["reporting", "stale", "offline", "unknown", "inci
 export type ContactState = (typeof CONTACT_STATES)[number];
 export type Presence = "reporting" | "stale" | "offline";
 export const STATE_LABEL: Record<ContactState, string> = {
-  reporting: "Reporting", stale: "Stale", offline: "Offline (recorded)", unknown: "Unknown device", incident: "Open incident",
+  reporting: "Reporting", stale: "Stale", offline: "Offline (recorded)", unknown: "Unknown device", incident: "Unresolved incident",
 };
 /** What each state does and does not say. Shown beside the radar. */
 export const STATE_MEANING: Record<ContactState, string> = {
@@ -28,7 +28,7 @@ export const STATE_MEANING: Record<ContactState, string> = {
   stale: "No recent telemetry: this does not mean offline.",
   offline: "A fresh record explicitly says this device is offline.",
   unknown: "First seen in a record and not yet acknowledged on your approved list.",
-  incident: "An open Sys incident. The severity is the rule's own.",
+  incident: "A Sys incident that is open or acknowledged but not resolved. The severity is the rule's own.",
 };
 export type ContactKind = "collector" | "worker" | "tailnet_device" | "incident";
 export const KIND_LABEL: Record<ContactKind, string> = { collector: "Collector (registered machine)", worker: "Desktop worker", tailnet_device: "Tailnet device", incident: "Sys incident" };
@@ -44,7 +44,11 @@ export const inventoryFreshMs = (intervalSec: number) => Math.max(180_000, inter
 
 export type CollectorRecord = { id: string; name: string; platform: "windows" | "ubuntu"; intervalSec: number; createdAt: number; lastSeenAt: number | null };
 export type WorkerRecord = { id: string; name: string; createdAt: number; lastSeen: number | null };
-export type TailnetRecord = { collectorId: string; collectorName: string; observedAt: number; intervalSec: number; devices: TailnetDevice[] };
+/** The last SUCCESSFUL tailnet inventory for a collector. `newerFailure`: a later reading from it could not read the tailnet. */
+export type TailnetRecord = { collectorId: string; collectorName: string; observedAt: number; intervalSec: number; devices: TailnetDevice[]; newerFailure: boolean };
+/** Where the data on screen comes from. Anything but "real" is labelled on the screen. */
+export const PROVENANCES = ["real", "fixture", "simulated"] as const;
+export type Provenance = (typeof PROVENANCES)[number];
 export type IncidentRecord = {
   id: string; ruleId: string; severity: Severity; classification: string; title: string; subject: string; summary: string;
   state: "open" | "acknowledged" | "resolved"; firstSeen: number; lastSeen: number;
@@ -150,13 +154,13 @@ export function buildContacts(r: RadarRecords): Contact[] {
     if (!have || rec.observedAt > have.rec.observedAt) seen.set(d.id, { d, rec });
   }
   for (const { d, rec } of seen.values()) {
-    const fresh = r.now - rec.observedAt <= inventoryFreshMs(rec.intervalSec);
+    const fresh = !rec.newerFailure && r.now - rec.observedAt <= inventoryFreshMs(rec.intervalSec);
     const presence: Presence = !fresh ? "stale" : d.online === false ? "offline" : "reporting";
     const acknowledged = approved?.has(d.id) ?? false;
     const state: ContactState = !acknowledged ? "unknown" : presence;
     const iot = d.os === "iOS" || d.os === "android" || d.os === "other" || d.os === "unknown";
     const name = d.name ?? d.dnsLabel ?? d.id;
-    const presenceText = presence === "offline" ? "Tailscale reports it offline in a current reading." : presence === "stale" ? "The reading that lists it is not current: this does not mean offline." : "It is listed in a current reading.";
+    const presenceText = presence === "offline" ? "Tailscale reports it offline in a current reading." : presence === "stale" ? (rec.newerFailure ? "A later inventory reading failed, so this is the last successful one: this does not mean offline." : "The reading that lists it is not current: this does not mean offline.") : "It is listed in a current reading.";
     out.push({
       id: `tailnet_device:${d.id}`, recordId: d.id, kind: "tailnet_device", name, ring: !acknowledged ? "unknown" : iot ? "iot_other" : "network",
       state, presence, acknowledged, severity: null,
@@ -201,7 +205,12 @@ export type HostObservation = {
   coverage: Record<CoverageKey, boolean> | null;
   /** Record arrival times in the last 24 hours (telemetry, Windows security and inventory readings). */
   recordTimes: number[];
-  /** Explicit failure records in the last 24 hours: a reading the collector or Mission Control marked unavailable or invalid. */
+  /**
+   * Retention has removed older rows: no row older than this is kept. Null when nothing has been pruned (every stream is
+   * below its keep limit). Hours before it are "not retained", never "missing".
+   */
+  retainedFrom: number | null;
+  /** Explicit failure records in the last 24 hours: a reading marked unavailable or invalid, outer or nested (tailnet, ports). */
   failureRecords: number;
 };
 export type ObservedIncident = { severity: Severity; firstSeen: number; state: IncidentRecord["state"] };
@@ -213,15 +222,20 @@ export type HostView = {
   freshness: "fresh" | "stale" | "never";
   lastSeenAt: number | null; ageMs: number | null;
   /** Records received in each of the last 24 hours, oldest first. */
-  hourly: { startsAt: number; records: number; hostExisted: boolean }[];
-  /** Whole hours in the last 24 (excluding the current one) when the host existed and sent no record. A gap, not a failure. */
+  hourly: { startsAt: number; records: number; state: HourState }[];
+  /** Whole hours inside the retained history, in the last 23, when the host existed and sent no record. A gap, not a failure. */
   missingHours: number;
+  /** Hours whose records may have been removed by retention. Not counted as missing. */
+  unretainedHours: number;
   /** Records that say a reading failed. A failure is something recorded, not something absent. */
   failureRecords: number;
   coverage: { key: CoverageKey; label: string; reported: boolean | null }[];
   coverageAsOf: number | null;
 };
+/** records: rows exist. missing: confirmed gap inside retained history. unretained: older than what is kept. not_registered: before the host. */
+export type HourState = "records" | "missing" | "unretained" | "not_registered";
 export type Observatory = {
+  provenance?: Provenance;
   at: number;
   incidents: { windowLabel: string; windowMs: number; total: number; bySeverity: SeverityCounts }[];
   openNow: { total: number; bySeverity: SeverityCounts };
@@ -245,14 +259,18 @@ export function buildObservatory(r: ObservatoryRecords): Observatory {
   const hosts = r.hosts.map((h): HostView => {
     const hourly = Array.from({ length: 24 }, (_, k) => {
       const startsAt = startHour - (23 - k) * HOUR;
-      return { startsAt, records: h.recordTimes.filter((t) => t >= startsAt && t < startsAt + HOUR).length, hostExisted: h.createdAt < startsAt + HOUR };
+      const records = h.recordTimes.filter((t) => t >= startsAt && t < startsAt + HOUR).length;
+      const state: HourState = records > 0 ? "records" : h.createdAt >= startsAt + HOUR ? "not_registered"
+        : h.retainedFrom !== null && startsAt < h.retainedFrom ? "unretained" : h.createdAt > startsAt ? "not_registered" : "missing";
+      return { startsAt, records, state };
     });
     // The current, part-finished hour is never counted as missing.
-    const missingHours = hourly.slice(0, 23).filter((x) => x.hostExisted && x.records === 0 && h.createdAt <= x.startsAt).length;
+    const missingHours = hourly.slice(0, 23).filter((x) => x.state === "missing").length;
+    const unretainedHours = hourly.slice(0, 23).filter((x) => x.state === "unretained").length;
     const fresh = h.lastSeenAt !== null && r.now - h.lastSeenAt <= freshWindowMs(h.intervalSec);
     return {
       id: h.id, name: h.name, platform: h.platform, freshness: h.lastSeenAt === null ? "never" : fresh ? "fresh" : "stale",
-      lastSeenAt: h.lastSeenAt, ageMs: h.lastSeenAt === null ? null : Math.max(0, r.now - h.lastSeenAt), hourly, missingHours, failureRecords: h.failureRecords,
+      lastSeenAt: h.lastSeenAt, ageMs: h.lastSeenAt === null ? null : Math.max(0, r.now - h.lastSeenAt), hourly, missingHours, unretainedHours, failureRecords: h.failureRecords,
       coverage: COVERAGE_KEYS.map((key) => ({ key, label: COVERAGE_LABEL[key], reported: h.coverage ? h.coverage[key] : null })),
       coverageAsOf: h.sampleAt,
     };
