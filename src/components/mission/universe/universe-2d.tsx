@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from "react";
-import { STATE_HEX, hex, styleFor } from "@/lib/mission/universe/art";
+import { SHIP_STYLES, STATE_HEX, hex, styleFor } from "@/lib/mission/universe/art";
 import { extent, moonPosition, type Placement } from "@/lib/mission/universe/layout";
 import type { UniverseEdge, UniverseGraph } from "@/lib/mission/universe/model";
 import type { TravelPlan } from "@/lib/mission/universe/travel";
+import type { Beacon, ShipView } from "@/lib/mission/universe/ships";
 import { homePoint, visitPoint } from "@/lib/mission/universe/travel";
 
 import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
@@ -14,8 +15,8 @@ const portrait = (id: string) => (id === "sys" ? "/characters/v0.1/sys/sys-still
  * animation, no WebGL and no per-frame work, so it suits weak devices, reduced motion and small screens. Everything the
  * 3D view shows is here too: states, solid and dashed links, expandable moons, and characters at home or away.
  */
-export function Universe2D({ graph, placements, plans, selected, expanded, focus, onSelect }: {
-  graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; selected: string | null; expanded: Set<string>; focus: string | null; onSelect: (id: string | null) => void;
+export function Universe2D({ graph, placements, plans, ships = [], beacons = [], selected, expanded, focus, onSelect }: {
+  graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; ships?: ShipView[]; beacons?: Beacon[]; selected: string | null; expanded: Set<string>; focus: string | null; onSelect: (id: string | null) => void;
 }) {
   const size = useMemo(() => extent(placements) + 14, [placements]);
   const [view, setView] = useState<{ cx: number; cy: number; span: number } | null>(null);
@@ -113,6 +114,31 @@ export function Universe2D({ graph, placements, plans, selected, expanded, focus
             <g key={pl.character} transform={`translate(${at.x} ${at.z})`} opacity={pl.activity === "decorative-idle" ? 0.6 : 1} data-activity={pl.activity} pointerEvents="none">
               <image href={portrait(pl.character)} x={-s / 2} y={-s} width={s} height={s} preserveAspectRatio="xMidYMax meet" />
               <title>{`${pl.character}: ${pl.activity === "decorative-idle" ? "idle (decoration)" : pl.reason}`}</title>
+            </g>
+          );
+        })}
+        {beacons.map((b) => {
+          const p = posOf(b.node), pl = placements.get(b.node);
+          if (!p || !pl || !visible(b.node)) return null;
+          return (
+            <g key={`beacon:${b.node}`} transform={`translate(${p.x + pl.radius * 0.95} ${p.y - pl.radius * 0.95})`} pointerEvents="none" data-beacon={b.demo ? "demo" : "real"}>
+              <circle r={Math.max(0.6, pl.radius * 0.2)} fill={b.demo ? "#8a7a55" : "#ffb02e"} opacity={b.demo ? 0.5 : 1} stroke="#05070f" strokeWidth={pl.radius * 0.05} />
+              <title>{`${b.demo ? "Demonstration: " : ""}${b.count} pending ${b.count === 1 ? "approval" : "approvals"}`}</title>
+            </g>
+          );
+        })}
+        {ships.map((sh) => {
+          const home = placements.get(sh.home);
+          if (!home || !visible(sh.home)) return null;
+          const hp = posOf(sh.home) ?? { x: home.pos.x, y: home.pos.z };
+          const dest = sh.status === "in_transit" ? placements.get(sh.at) : null;
+          const at = dest ? visitPoint(homePoint(home), dest) : { x: hp.x - home.radius * 1.45, y: 0, z: hp.y + home.radius * 1.05 };
+          const style = SHIP_STYLES[sh.ship]!;
+          const k = Math.max(0.9, home.radius * 0.36) * style.scale;
+          return (
+            <g key={`ship:${sh.ship}`} transform={`translate(${at.x + (dest ? 1.4 : 0)} ${at.z})`} opacity={sh.available ? 1 : 0.4} data-ship={sh.ship} data-status={sh.status} pointerEvents="none">
+              <polygon points={`0,${-k} ${k * 0.75},${k * 0.8} 0,${k * 0.35} ${-k * 0.75},${k * 0.8}`} fill={hex(style.hull)} stroke={hex(style.accent)} strokeWidth={k * 0.16} />
+              <title>{`${sh.label}: ${sh.status === "in_transit" ? "in transit" : "docked"}`}</title>
             </g>
           );
         })}

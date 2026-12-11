@@ -47,3 +47,29 @@ byte-for-byte reproducible: two identical runs of `build_all.py` give the same g
 of float data in about half the files, so hashes cannot be compared across runs. Reconciled: the export was rebuilt from the
 committed scripts and copied over `public/universe` with `node scripts/sync-universe-models.mjs`, which copies and prints a
 sha256 for each file. Treat `public/universe` as the reference copy; the manifest in the review evidence lists its hashes.
+
+## Ships (W-SHIPS)
+
+Nine original spacecraft, one per agent, built by `art/universe/blender/gen_ships.py` (palettes in `art_direction.py` `SHIPS`,
+mirrored in `src/lib/mission/universe/art.ts` `SHIP_STYLES`; a test keeps them in step). Each has its own silhouette:
+Ozo a delta-wing command shuttle; Claude a blocky engineering craft with two crane arms and a jib; ChatGPT a hexagonal
+vessel with three fins and a hex ring; Codex a small H-frame tender with a manipulator (only exists when the Codex moon
+does); Gemini a twin-hull research vessel with two sensor dishes; Grok a needle comms ship with four antenna masts and a rear
+dish; Qwen a truss transport with six cargo racks and lit compute blocks; Meta two linked rings round a research pod; Sys a
+dark green patrol ship with a radar dome and twin barrels.
+
+```
+blender -b --factory-startup -t 2 -P art/universe/blender/gen_ships.py -- --out art/universe/export --render art/universe/renders
+node scripts/sync-universe-models.mjs && node scripts/sync-universe-models.mjs --manifest
+```
+
+- Each GLB holds `Hull_LOD0`, `Glow_LOD0`, `Hull_LOD1`, `Glow_LOD1`. LOD1 is a simpler rebuild, not a decimation. The nose
+  points along +Z in glTF. Colour is vertex colour; lamps are an emissive mesh. Budgets are asserted by the script:
+  LOD0 under 3,000 triangles, LOD1 under 800. Measured (LOD0 / LOD1): Ozo 360 / 214, Claude 616 / 368, ChatGPT 248 / 208,
+  Codex 352 / 240, Gemini 396 / 252, Grok 484 / 342, Qwen 1,112 / 288, Meta 1,196 / 364, Sys 708 / 348.
+- Outputs: `public/universe/ship_<id>.glb` (9 files, 40 to 80 KB each), `art/universe/renders/ship_<id>.blend` and `.webp`
+  (512 px, three-quarter view, transparent), `ships_contact_sheet.webp` (row 1 three-quarter, row 2 top view, row 3 LOD1;
+  columns Ozo, Claude, ChatGPT, Codex, Gemini, Grok, Qwen, Meta, Sys). All are in `manifest.sha256`.
+- Rendered with EEVEE at 16 samples, headless, at BelowNormal priority, with the GPU idle. The stills are single frames, not a
+  turntable animation. The renders look a little dark next to the planets because the shared lighting rig is used unchanged.
+- Not done: no animation clips, no baked textures, no Draco.

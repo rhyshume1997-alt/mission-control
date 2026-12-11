@@ -277,8 +277,10 @@ describe("renderer choice", () => {
 
 describe("entry points and art", () => {
   it("parses the route's search safely", () => {
-    assert.deepEqual(universeSearch({ mode: "tablet", fixture: "1", renderer: "2d", focus: "agent:claude" }), { mode: "tablet", fixture: "1", renderer: "2d", focus: "agent:claude" });
-    assert.deepEqual(universeSearch({ mode: "x", renderer: "vr", focus: 4 }), { mode: undefined, fixture: undefined, renderer: undefined, focus: undefined });
+    assert.deepEqual(universeSearch({ mode: "tablet", fixture: "1", renderer: "2d", focus: "agent:claude" }), { mode: "tablet", fixture: "1", renderer: "2d", focus: "agent:claude", view: undefined });
+    assert.equal(universeSearch({ view: "traffic" }).view, "traffic");
+    assert.equal(universeSearch({ view: "other" }).view, undefined);
+    assert.deepEqual(universeSearch({ mode: "x", renderer: "vr", focus: 4 }), { mode: undefined, fixture: undefined, renderer: undefined, focus: undefined, view: undefined });
   });
   it("keeps the Blender palette in step with the scene palette", () => {
     const py = readFileSync(new URL("../../../../art/universe/blender/art_direction.py", import.meta.url), "utf8").toLowerCase();
