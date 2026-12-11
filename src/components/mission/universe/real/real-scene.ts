@@ -86,6 +86,7 @@ export class RealScene {
   private running = false;
   private dirty = true;
   private lastFrame = 0;
+  private nextAt = 0;
   private clockT = 0;
   private cpu: number[] = [];
   private frameDeltas: number[] = [];
@@ -114,6 +115,7 @@ export class RealScene {
   private motion: MotionState = initialMotion();
   private path: ShipPath | null = null;
   private pathKey = "";
+  private pathHome = "";
   private thrustLevel = 0;
   private shipQuat = new THREE.Quaternion();
   private shipHasPose = false;
@@ -536,8 +538,18 @@ export class RealScene {
   setPlans(_plans: TravelPlan[]) { /* The slice reads journeys from ships, which already carry the record. */ }
   setBeacons(_b: Beacon[]) { /* Amber approval beacons are not drawn in the vertical slice. */ }
   setExpanded(_e: Set<string>) { /* Moons are not drawn in the vertical slice. */ }
+  /** For the evidence scripts only: changes how the ship's record looks, to check the visual follows the evidence. */
+  debugShipRecord(mode: "restore" | "removed" | "stale" | "interrupted") {
+    const v = this.hostShipView; if (!v) return false;
+    const patch: Record<string, Partial<ShipView>> = { restore: {}, removed: { status: "docked", at: v.home, recordId: null, kind: null }, stale: { recordId: null }, interrupted: { available: false } };
+    this.shipView = { ...v, ...patch[mode] };
+    if (this.graph) { this.slice = pickSlice(this.graph, [this.shipView]); }
+    this.updateShip(); return true;
+  }
+  private hostShipView: ShipView | null = null;
   setShips(views: ShipView[]) {
-    this.shipView = views.find((v) => v.ship === "claude") ?? null;
+    this.hostShipView = views.find((v) => v.ship === "claude") ?? null;
+    this.shipView = this.hostShipView;
     if (this.graph) { this.slice = pickSlice(this.graph, this.shipView ? [this.shipView] : []); this.syncWorlds(); }
     this.updateShip();
   }
@@ -626,6 +638,9 @@ export class RealScene {
     const eps = this.shipEndpoints(j.active ? j.destination : null);
     if (!eps) return;
     const destKnown = !!(j.active && eps.dest);
+    // When the record goes away the existing path is kept, so the ship visibly flies home along it instead of being teleported.
+    if (!destKnown && this.path && this.pathHome === eps.home.toArray().join(",")) { this.updateShipLabel(); this.dirty = true; this.wake(); return; }
+    this.pathHome = eps.home.toArray().join(",");
     const key = `${destKnown ? j.destination : "-"}|${eps.home.toArray().join(",")}|${eps.dest?.toArray().join(",") ?? ""}`;
     if (key !== this.pathKey) {
       const resting = this.motion.s === 0 || !this.path;
@@ -789,7 +804,7 @@ export class RealScene {
   private wake() { this.dirty = true; this.sync(); }
   private sync() {
     const run = shouldRun({ documentHidden: this.docHidden, onScreen: this.onScreen, lost: this.lost, disposed: this.disposed });
-    if (run && !this.running) { this.running = true; this.lastFrame = 0; this.raf = requestAnimationFrame(this.loop); }
+    if (run && !this.running) { this.running = true; this.lastFrame = 0; this.nextAt = 0; this.raf = requestAnimationFrame(this.loop); }
     else if (!run && this.running) { this.running = false; cancelAnimationFrame(this.raf); }
   }
   private animating() { return !!this.transition || (this.view.kind === "station-fly" && this.motionAllowed()) || this.shipMoving() || this.controlsDamping(); }
@@ -804,7 +819,10 @@ export class RealScene {
     const busy = this.animating();
     if (onChangeOnly && !this.dirty && !busy) { this.running = false; return; } // idle: no scheduled frames until something changes
     const interval = cap ? frameIntervalMs(this.profile) : 1000 / 30;
-    if (this.lastFrame && now - this.lastFrame < interval - 1.5) { this.raf = requestAnimationFrame(this.loop); return; }
+    // Pacing by a running schedule, not "time since the last frame": on a display whose refresh does not divide the cap evenly
+    // (for example 77 or 144 Hz against 60), the second rule skips every other refresh and undershoots the cap badly.
+    if (this.nextAt && now < this.nextAt - 1) { this.raf = requestAnimationFrame(this.loop); return; }
+    this.nextAt = Math.max((this.nextAt || now) + interval, now - interval);
     const dtMs = this.lastFrame ? now - this.lastFrame : 16;
     this.lastFrame = now;
     const t0 = performance.now();
@@ -816,7 +834,7 @@ export class RealScene {
     this.frames++;
     this.dirty = false;
     // Adaptive resolution from the smoothed frame time, only while frames run continuously.
-    const warm = this.frames > 150 && this.loadedFlags.ship && this.loadedFlags.claude;
+    const warm = !this.adaptLocked && this.frames > 150 && this.loadedFlags.ship && this.loadedFlags.claude;
     if (!onChangeOnly && warm) {
       this.smoothMs += (dtMs - this.smoothMs) * 0.1;
       this.adapt = adaptScale(this.adapt, this.smoothMs, this.profile);
@@ -985,6 +1003,11 @@ export class RealScene {
     if (action === "lose") ext.loseContext(); else ext.restoreContext();
     return true;
   }
+
+  /** Evidence only: pins the render scale (turns adaptive resolution off) so native and adapted output can be compared. */
+  debugLockScale(v: number) { this.adaptLocked = true; this.adapt = { scale: v, over: 0, under: 0 }; this.lastScaleApplied = v; this.resize(); }
+  private adaptLocked = false;
+  debugRunning() { return { running: this.running, frames: this.frames, raf: this.raf !== 0 }; }
 
   getStats(): RealStats {
     const s = [...this.cpu].sort((a, b) => a - b);
