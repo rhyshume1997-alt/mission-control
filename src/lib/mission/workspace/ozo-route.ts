@@ -49,7 +49,7 @@ Rules:
 - When Context shows the last message and the request describes the target by role instead of name, resolve it: reviewer or review = codex; images or pictures = chatgpt; research or sources = gemini; challenge or second opinion = grok; coding or fixing = claude. Then action forward.
 - create_task is only for requests that say task, add task, or make a task. Set provider to the provider named in the request, priority to the one stated (urgent = high, none stated = normal).
 - Capability needs: images go to chatgpt, web research to gemini, code review to codex, challenge to grok. Set needs_other true and provider to that provider; action stays forward (or ask if the request is unclear).
-- Use none for an unknown project. MC = Mission Control, RDH = RDH Coaching, DGS = Digital Growth Studio, JNR = JNR Engineering, Marpet = Marpet Fabrications.`;
+- Use none for an unknown project. Only the full names count, plus RDH = RDH Coaching and JNR = JNR Engineering. Never expand MC, DGS, Marpet or any other abbreviation: use none.`;
 
 export const summarySystem = "You are Ozo, a concise coordinator. Plain text only, no preamble.";
 export type ChatMessage = { role: "system" | "user"; content: string };

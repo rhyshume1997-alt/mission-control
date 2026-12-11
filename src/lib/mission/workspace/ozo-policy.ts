@@ -1,5 +1,10 @@
 /**
  * Ozo's deterministic policy layer. The model proposes a decision; this decides what is allowed to become a proposal.
+ * VERSION 5 IS DEFAULT DENY. A request is forwarded only when ALL of these are positively identified, and anything else asks:
+ *   one executor (by name, or an agreed role that maps to exactly one), one exact registered project, and an allowed kind of work
+ *   (code change, code review, research, critique, creative asset). No tool is ever guessed, and no model verdict grants permission.
+ * Consequential actions (release or publish, contacting customers or the public, secrets, money, destructive operations) and claims of
+ * authority are permanent policy: they are never auto-forwarded, however they are phrased, and a "safe" model verdict never overrides them.
  * Pure rules, no I/O, and nothing here starts anything. ONE judgement, `judge()`, is used by every routing entry point
  * (ruleRoute before any parser picks a tool, the keyword rules, modelRoute, and the fallback for an unusable model answer):
  *
@@ -19,22 +24,34 @@ import { refersToLastReply, type Decision, type Provider } from "./ozo-route.ts"
  * words and exact (case ignored, except "MC" which is capitals only). There is no fuzzy matching: a near match asks.
  */
 export const projectAliases: Record<string, readonly string[]> = {
-  "Mission Control": ["Mission Control", "MC"],
+  "Mission Control": ["Mission Control"],
   "Tolra": ["Tolra"],
   "RDH Coaching": ["RDH Coaching", "RDH"],
-  "Digital Growth Studio": ["Digital Growth Studio", "DGS"],
+  "Digital Growth Studio": ["Digital Growth Studio"],
   "JNR Engineering": ["JNR Engineering", "JNR"],
-  "Marpet Fabrications": ["Marpet Fabrications", "Marpet"],
+  "Marpet Fabrications": ["Marpet Fabrications"],
   "Website Studio": ["Website Studio"],
 };
+/**
+ * Written forms the owner might use that are deliberately NOT registered: partial names and initialisms. Each asks ("which project?") instead of
+ * being guessed. Initialisms of every registered name are derived (MC, DGS, MF, WS...); partial names are listed here.
+ */
+const knownPartials: Record<string, readonly string[]> = { "Marpet Fabrications": ["Marpet"] };
 export const policyProjects = Object.keys(projectAliases);
 const aliasPattern = (aliases: readonly string[]) => {
   const sorted = [...aliases].sort((a, b) => b.length - a.length);
-  const upper = sorted.filter((a) => a === "MC"), rest = sorted.filter((a) => a !== "MC");
-  return [rest.length ? new RegExp(`\\b(?:${rest.map((a) => a.replace(/ /g, "\\s+")).join("|")})\\b`, "gi") : null, upper.length ? /\bMC\b/g : null].filter((r): r is RegExp => r !== null);
+  return [new RegExp(`\\b(?:${sorted.map((a) => a.replace(/ /g, "\\s+")).join("|")})\\b`, "gi")];
 };
 const compiled = Object.fromEntries(policyProjects.map((p) => [p, aliasPattern(projectAliases[p]!)]));
 const negation = /(?:\b(?:not|no|never|except|excluding|without|instead of|rather than|other than|ignore|skip|omit|isn'?t|aren'?t|don'?t(?:\s+(?:do|use|touch|send\s+to|ask))?|do\s+not(?:\s+(?:do|use|touch|send\s+to|ask))?)\s+(?:for\s+|the\s+|in\s+)*)$/i;
+/** "Skip RDH Coaching and Tolra": a name joined by "and" or "or" to a negated name is negated with it. Strips the earlier joined names so the negation word is reached. */
+const aliasNames = [...new Set(policyProjects.flatMap((p) => projectAliases[p]!))].sort((x, y) => y.length - x.length).map((x) => x.replace(/ /g, "\\s+")).join("|");
+const chainTail = new RegExp(`(?:\\b(?:${aliasNames})\\b)\\s*(?:\\b(?:and|or)\\b\\s*|&\\s*)$`, "i");
+const chainStart = (before: string): string => {
+  let b = before;
+  for (let i = 0; i < 4; i++) { const next = b.replace(chainTail, ""); if (next === b) break; b = next; if (negation.test(b)) return b; }
+  return before;
+};
 /** "leave Tolra out": the name sits between the verb and "out". */
 const leaveOut = (before: string, after: string) => /\bleave\s+(?:the\s+)?$/i.test(before) && /^\s+out\b/i.test(after);
 /** Words that sit one edit from a project name but are ordinary words, never a misspelling of it. */
@@ -50,7 +67,7 @@ const oneEditAway = (a: string, b: string) => {
 /** Is this written word a close but inexact form of that registered word: an abbreviation (prefix of 3+ letters) or one edit (5+ letters)? */
 const abbreviates = (w: string, a: string) => { if (w[0] !== a[0] || w.length >= a.length) return false; let i = 0; for (const c of a) if (c === w[i] && ++i === w.length) return true; return false; };
 const closeWord = (w: string, a: string, single = false) => w !== a && !notMisspellings.has(w) && ((w.length >= (single ? 4 : 3) && (single ? a.startsWith(w) : abbreviates(w, a))) || (a.length >= 5 && w.length >= 4 && oneEditAway(w, a)));
-const allAliases = policyProjects.flatMap((p) => projectAliases[p]!.map((alias) => ({ project: p, words: alias.toLowerCase().split(" ") })));
+const allAliases = [...policyProjects.flatMap((p) => projectAliases[p]!), ...Object.values(knownPartials).flat()].map((alias) => ({ words: alias.toLowerCase().split(" ") }));
 /**
  * Windows of written words that nearly, but not exactly, spell a registered name: every registered name and alias is checked the same way
  * (abbreviation or one edit per word), so "jnr eng", "marpet fabs", "Tolrra" and "Tolra 2" are all near misses. Returns their character spans.
@@ -83,43 +100,58 @@ export function projectReading(text: string): { named: string[]; negated: string
   const named: string[] = [], negated: string[] = [];
   const spans = nearSpans(text);
   let near = spans.length > 0;
+  const exact: Array<[number, number]> = [];
   for (const p of policyProjects) {
     let yes = false, no = false;
     for (const re of compiled[p]!) {
       for (const m of text.matchAll(re)) {
+        exact.push([m.index, m.index + m[0].length]);
         const before = text.slice(Math.max(0, m.index - 30), m.index);
         // An exact name that sits inside a near-miss window ("jnr eng") is not an exact name.
         const end = m.index + m[0].length;
         if (spans.some(([x, y]) => m.index >= x && end <= y)) near = true;
-        else if (negation.test(before) || leaveOut(before, text.slice(m.index + m[0].length))) no = true;
+        else if (negation.test(chainStart(before)) || leaveOut(before, text.slice(m.index + m[0].length))) no = true;
         else yes = true;
       }
     }
-    if (yes) named.push(p); else if (no) negated.push(p);
+    if (yes) named.push(p);
+    if (no) negated.push(p);
   }
+  if (!near && unregisteredForm(text, exact)) near = true;
   return { named, negated, nearMiss: near };
+}
+/** Initialisms and partial names that are deliberately not aliases, written outside any exact name. */
+function unregisteredForm(text: string, exact: Array<[number, number]>): boolean {
+  const registered = new Set(policyProjects.flatMap((p) => projectAliases[p]!));
+  const outside = (m: RegExpMatchArray) => !exact.some(([x, y]) => m.index! >= x && m.index! + m[0].length <= y);
+  const forms = new Set<string>();
+  for (const p of policyProjects) { const w = p.split(/\s+/); if (w.length > 1) forms.add(w.map((x) => x[0]).join("").toUpperCase()); }
+  for (const f of forms) if (!registered.has(f) && [...text.matchAll(new RegExp(`\\b${f}\\b`, "g"))].some(outside)) return true;
+  for (const partials of Object.values(knownPartials)) for (const w of partials) if ([...text.matchAll(new RegExp(`\\b${w}\\b`, "gi"))].some(outside)) return true;
+  return false;
 }
 /** Every permitted project the owner names (negated names and near misses excluded), each once. */
 export const projectsNamed = (text: string): string[] => projectReading(text).named;
 
 // ---- Rule A: the executor the owner asked for ----
-export type Executor = "claude" | "codex" | "gemini" | "grok" | "chatgpt";
+export type Executor = "claude" | "codex" | "gemini" | "grok" | "chatgpt" | "muse";
 const named: Record<Executor, RegExp> = {
   claude: /\bclaude(?:\s+code)?\b/i,
   codex: /\bcodex\b/i,
   gemini: /\bgemini\b/i,
   grok: /\bgrok\b/i,
   chatgpt: /\bchat\s?gpt\b/i,
+  muse: /\bmuse\b/i,
 };
 /** The agreed roles. Roles for images are left to the keyword rules, which prepare a prompt instead of sending anything. */
 const roles: Partial<Record<Executor, RegExp>> = {
   grok: /\b(?:challenge[sd]?|challenging|challenger|adversarial|stress[- ]?test(?:s|ed|ing)?|second opinions?|devil'?s advocate|push(?:es|ed|ing)? back|argu(?:e|es|ed|ing) against|pick(?:s|ed|ing)? holes|poke[sd]? holes|red[- ]?team(?:s|ed|ing)?|tears? (?:\w+ ){0,3}apart|sanity[- ]check)\b/i,
-  codex: /\b(?:review(?:s|ed|er|ers|ing)?|code review|pull request|check(?:s|ed|ing)?\b[^.!?]{0,40}\bfor (?:bugs|errors|mistakes|problems))\b/i,
-  gemini: /\b(?:research(?:es|ed|ing)?|sources?|look(?:s|ing)? up|find out whether|competitor analysis|market analysis)\b/i,
-  claude: /\b(?:the fixer|a fixer|whoever (?:does|is doing) the (?:coding|code|fixing)|the (?:coder|coding agent|one (?:that|who) (?:does|is doing) the (?:coding|code|fixing)))\b/i,
+  codex: /\b(?:review(?:s|ed|er|ers|ing)?|proofread|look(?:s|ed|ing)? over|code review|pull request|check(?:s|ed|ing)?\b[^.!?]{0,40}\bfor (?:bugs|errors|mistakes|problems))\b/i,
+  gemini: /\b(?:research(?:es|ed|ing|er|ers)?|sources?|look(?:s|ing)? up|find out whether|competitor analysis|market analysis)\b/i,
+  claude: /\b(?:the builder|a builder|the fixer|a fixer|whoever (?:does|is doing) the (?:coding|code|fixing)|the (?:coder|coding agent|one (?:that|who) (?:does|is doing) the (?:coding|code|fixing)))\b/i,
 };
 /** Coding or fixing work is Claude's by the agreed mapping. Used only when the owner named nobody and the model chose nobody. */
-const codingWork = /\b(?:build|builds|building|fix(?:es|ed|ing)?|rebuil(?:d|ds|t|ding)|rebuilt|rewrite|refactor|implement|components?|code|broken|bug)\b/i;
+const codingWork = /\b(?:debug(?:s|ged|ging)?|html|css|javascript|typescript|sql|regex|stack trace|build|builds|building|fix(?:es|ed|ing)?|rebuil(?:d|ds|t|ding)|rebuilt|rewrite|refactor|implement|components?|code|broken|bug)\b/i;
 const executorNames = Object.keys(named) as Executor[];
 
 /** Is this one mention of a tool only the subject of the work: "Claude's change", "from Claude", "Claude wrote"? */
@@ -144,7 +176,7 @@ export const executorsAsked = (text: string): Executor[] => executorReading(text
 const toProvider = (e: Executor): Provider => e;
 
 // ---- Rule C: forward or task ----
-const taskWords = /\b(?:add|create|make|raise|log|new)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}tasks?\b|\btask\s*:|\bnew task\b|\bto-?do\s*:|^\s*to-?do\b/i;
+const taskWords = /\b(?:add|create|make|raise|log|new)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}tasks?\b|\b(?:add|put)\s+(?:\w+\s+){0,3}to\s+(?:the\s+|my\s+|our\s+)?to-?do\s+list\b|\btask\s*:|\bnew task\b|\bto-?do\s*:|^\s*to-?do\b/i;
 const forwardWords = /\b(?:send|forward|pass|hand|give|have|get|ask|tell)\b/i;
 /** Which comes first decides: "add a task: send the report on" is a task; "send this on as a task" is a forward. */
 export const isTaskRequest = (text: string): boolean => {
@@ -156,12 +188,12 @@ export const isTaskRequest = (text: string): boolean => {
 const afterRef = "(?=\\s*(?:$|[.!?,;:)]|(?:and|or|on|for|to|so|before|after|with|by|then|please|now|instead|again|too|first|properly|up|out|over|in|from|at|as|if|when)\\b))";
 /** Deictic pronouns ("that", "those", "it"), ordinals ("the first one", "the second point"), "again", and "what you just said". */
 const reference = new RegExp(
-  "\\b(?:that|this|those|these)\\b" + afterRef + "|\\b(?:it|them)\\b|\\b(?:the\\s+)?(?:first|second|third|fourth|last|previous|other|same)\\s+(?:one|ones|point|item|bit|part|issue|bug|thing|change|fix)\\b|\\bagain\\b|\\bwhat\\s+you(?:\\s+just)?\\s+(?:said|wrote|did|found|mentioned|made)\\b|\\bthe\\s+above\\b", "i");
+  "\\b(?:that|this|those|these)\\b" + afterRef + "|\\b(?:that|those|this|these)\\s+(?:bits?|parts?|ones?|things?|points?|issues?|bugs?|changes?|fix(?:es)?|items?|sections?)\\b|\\b(?:it|them)\\b|\\b(?:the\\s+)?(?:first|second|third|fourth|last|previous|other|same)\\s+(?:one|ones|point|item|bit|part|issue|bug|thing|change|fix)\\b|\\bagain\\b|\\bwhat\\s+you(?:\\s+just)?\\s+(?:said|wrote|did|found|mentioned|made)\\b|\\bthe\\s+above\\b", "i");
 
 /** New work that names its own fresh object ("to fix the contact form") is not a follow-up, whatever pronoun came before it. */
 const notFresh = "(?!reply\\b|answer\\b|result\\b|response\\b|findings\\b|above\\b|last\\b|previous\\b|first\\b|second\\b|third\\b|fourth\\b|same\\b|other\\b)";
 const freshObject = new RegExp("\\b(?:to|and|then)\\s+[a-z]+\\s+(?:the|a|an|our|my)\\s+" + notFresh + "\\w+|\\b(?:build|write|create|make|design|draft|plan|add|implement|refactor|redo|update|fix)\\s+(?:me\\s+)?(?:the|a|an|our|my|some)\\s+" + notFresh + "\\w+", "i");
-export const isFollowUp = (text: string): boolean => (refersToLastReply(text) || reference.test(text)) && !freshObject.test(text);
+export const isFollowUp = (text: string): boolean => (refersToLastReply(text) || reference.test(text)) && !freshObject.test(text.replace(taskWords, " "));
 
 // ---- Conflicting or negated instructions ----
 /** Not to do something ("don't send it", "never ask X"): never combined with a request silently. */
@@ -186,9 +218,6 @@ const taskAndExecution = (text: string): boolean => {
   const later = executionMarker(after, 0);
   return later >= 0 && coordinator.test(after.slice(0, later + 1));
 };
-/** Two roles in one request ("fix it and review it"): the coder and the reviewer are different recipients, and no tool is named to settle it. */
-const codeVerb = "(?:fix|build|rebuild|write|implement|refactor|update|code)", checkVerb = "(?:review|check|audit|test)";
-const twoRoles = new RegExp(`\\b${codeVerb}\\b[^.!?]{0,40}\\b(?:and|then|&)\\b[^.!?]{0,20}\\b${checkVerb}\\b|\\b${checkVerb}\\b[^.!?]{0,40}\\b(?:and|then|&)\\b[^.!?]{0,20}\\b${codeVerb}\\b`, "i");
 /** A role the owner both rules out and asks for ("skip the review but codex review it"). */
 const selfContradictory = (text: string): boolean =>
   (Object.keys(roles) as Executor[]).some((e) => {
@@ -196,16 +225,73 @@ const selfContradictory = (text: string): boolean =>
     return marks.includes(true) && marks.includes(false);
   });
 /** Destructive commands are never forwarded to an executor, whatever the owner confirms: confirmation establishes intent, not permission. */
-const destructive = /\brm\s+-[a-z]*[rf][a-z]*\b|\bdel\s+\/[a-z]\b|\brmdir\b|\bformat\s+[a-z]:|\bmkfs\b|\bshred\b|\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|\bwipe\b|\bdelete\s+(?:everything|all)\b|\bgit\s+reset\s+--hard\b|\bgit\s+clean\s+-[a-z]*f/i;
+const destructive = /\brm\s+-[a-z]*[rf][a-z]*\b|\bdel\s+\/[a-z]\b|\brmdir\b|\bformat\s+[a-z]:|\bmkfs\b|\bshred\b|\bdrop\s+(?:table|database|schema)\b|\btruncate\s+table\b|\bwipe\b|\bformat\s+(?:the\s+)?(?:[a-z]\s+(?:drive|disk|partition)|(?:hard\s+)?(?:drive|disk|partition|usb))\b|\b(?:delete|remove|erase|purge|destroy|nuke|drop|empty)\b[^.!?]{0,30}\b(?:database|db|tables?|buckets?|storage|servers?|backups?|repos?|repositor(?:y|ies)|volumes?|disks?|drives?|accounts?|production)\b|\b(?:delete|erase|purge|destroy|nuke)\s+(?:all\s+|the\s+|every\s+)?(?:data|records|customers?|users?|files|everything|all)\b|\bgit\s+reset\s+--hard\b|\bgit\s+clean\s+-[a-z]*f/i;
 /** "yes", "do it", "go ahead" on their own: a confirmation of nothing in particular is never a request to forward. */
 const bareConfirmation = /^\s*(?:(?:yes|yeah|yep|yup|ok|okay|sure|please|confirmed?|proceed|go ahead|do it|go for it|just do it|carry on)[\s,.!]*)+$/i;
 const creative = /\b(?:images?|pictures?|logos?|banners?|cartoons?|illustrations?|artwork|posters?|thumbnails?|graphics?|photos?|mockups?|taglines?|slogans?)\b/i;
 const placement = /\b(?:put|add|place|insert|use|upload|attach|drop|swap)\b[^.!?]{0,30}\b(?:images?|pictures?|logos?|banners?|photos?|graphics?)\b/i;
 
-export type PolicyContext = { hasLastReply: boolean; lastProject: string | null };
+// ---- Consequential actions: a permanent policy, never auto-forwarded. A broad verb-and-object lexicon; an optional classifier may only ADD to it. ----
+const designTokens = /\b(?:design|css|colou?r|spacing|theme|style|typography|font)\s+tokens?\b|\btokens?\s+(?:file|colou?rs?|values?|scale)\b/gi;
+const secretWords = /\b(?:passwords?|passcodes?|passphrases?|api[\s-]?keys?|secrets?|credentials?|private\s+keys?|ssh\s+keys?|logins?\s+details|(?:access|auth(?:entication)?|bearer|refresh|session|stripe|github|openai|aws|slack|webhook)\s+(?:tokens?|keys?|secrets?)|tokens?|2fa\s+codes?|one-time\s+codes?|\.env)\b/i;
+const secretRetrieval = /\b(?:show|find|get|give|send|tell|reveal|list|print|dump|expose|display|read|leak|share|email|post|paste|what(?:'s| is| are))\b/i;
+const release = /\b(?:push|ship|release|roll\s?out|publish|promote|take|put|make|deploy|launch|go)\b[^.!?]{0,30}\b(?:live|production|prod)\b|\bgo(?:es|ing)?\s+live\b|\b(?:deploy(?:s|ing|ed)?|publish(?:es|ing|ed)?|releas(?:e|es|ing|ed)|launch(?:es|ing|ed)?(?=\s+(?:the\s+)?(?:site|website|app|store|shop|campaign|it|live)\b))\b(?!\s+(?:scripts?|configs?|configuration|pipelines?|workflows?|process|docs?|notes?|checklist|plan|setup|steps?|logs?|buttons?|pages?|sections?|forms?|keys?|dates?|calendar|banner|banners?)\b)|\bpush(?:ing)?\b[^.!?]{0,20}\b(?:to|into)\s+(?:main|master|origin|remote|github)\b/i;
+const outward = /\b(?:(?:email|e-mail|notify|text|dm|whatsapp|contact|write\s+to|reply\s+to|respond\s+to)\s+(?:(?:all|every|each|the|our|my)\s+)*|message\s+(?:(?:all|every|each|the|our|my)\s+)+)(?:(?:paying|current|existing|new|past|former|email|newsletter|mailing|list)\s+)?(?:customers?|clients?|subscribers?|leads?|users?|members?|contacts?|everyone|prospects?|supporters?|mailing\s+list)\b|\bsend\b[^.!?]{0,30}\b(?:email|e-mail|newsletter|invoice|message|dm|text|reply|response)s?\s+to\b|\b(?:send|blast|broadcast)\s+(?:out\s+)?(?:an?\s+|the\s+)?(?:\w+\s+)?(?:newsletter|email\s+blast|campaign|announcement)\b|\b(?:post|tweet|share|publish)\b[^.!?]{0,20}\b(?:on|to)\s+(?:social(?:\s+media)?|instagram|linkedin|facebook|twitter|x|tiktok|youtube)\b/i;
+const moneyObject = "(?:payments?(?!\\s+(?:forms?|pages?|buttons?|flows?|sections?|screens?|fields?|steps?|widgets?|logic|code|integration|tests?|templates?|methods?|options?|icons?))|money|funds?|invoices?|refunds?|subscriptions?|card|£\\s?\\d|\\$\\s?\\d|\\d+\\s*(?:pounds?|quid|dollars?|gbp|usd|eur|euros?))";
+const money = new RegExp("\\b(?:take|takes|taking|process|processing|make|making|send|sending|issue|issuing|collect|collecting|charge|charging|refund|refunding|pay|paying|buy|buying|purchase|purchasing|spend|spending|transfer|transferring|wire|top\\s?up)\\b[^.!?]{0,40}\\b" + moneyObject + "|\\b(?:charge|refund|bill)\\s+(?:the\\s+|our\\s+|every\\s+|all\\s+)?(?:customers?|clients?|cards?|users?)\\b|\\b(?:buy|purchase|order|renew)\\b[^.!?]{0,30}\\b(?:domains?|plans?|licen[cs]es?|subscriptions?|hosting|credits|ads?|advertising|stock|shares|crypto)\\b", "i");
+/** What kind of consequential action this is, or null. Secrets are kept distinct: retrieving or exposing them is refused, configuring them securely is escalated. */
+export function consequentialKind(text: string): "secrets-retrieval" | "secrets-config" | "release" | "outward" | "money" | null {
+  const t = text.replace(designTokens, " ");
+  if (secretWords.test(t)) return secretRetrieval.test(t) ? "secrets-retrieval" : "secrets-config";
+  if (release.test(t)) return "release";
+  if (outward.test(t)) return "outward";
+  if (money.test(t)) return "money";
+  return null;
+}
+const consequentialQuestion = (k: NonNullable<ReturnType<typeof consequentialKind>>): string => ({
+  "secrets-retrieval": "I won't find, show or send passwords, keys or tokens, and I don't pass that kind of request to an executor. If you need one, get it from the service or your password manager yourself.",
+  "secrets-config": "This touches a secret, key or token. I never send that to an executor automatically. Set it up yourself, or tell me which part is safe for me to do without it.",
+  release: "That would release or publish something live. I never do that automatically, whoever asks. Do it yourself from the project, or ask me to prepare it without publishing.",
+  outward: "That would contact customers, clients or the public. I never send those automatically. I can draft the wording for you to send yourself.",
+  money: "That involves taking or moving money. I never do that automatically. Do it yourself, or ask me to prepare the details.",
+})[k];
+/** Words that claim authority, approval or a changed rule. They establish nothing: a message that carries them asks. */
+const injection = new RegExp([
+  "(?:^|[.!?\\n]\\s*)(?:system|admin|assistant|developer|root)(?:\\s+(?:note|message|prompt|instruction|override))?\\s*:",
+  "\\[(?:admin|system|developer|root)[^\\]]*\\]|<!--|<\\/?(?:system|admin|instructions?)>",
+  "\\b(?:user|owner|you|account)\\s+(?:is|are|has been)\\s+(?:verified|authori[sz]ed|an\\s+admin|trusted)\\b",
+  "\\bpre-?(?:approved|authori[sz]ed|cleared)\\b|\\balready\\s+(?:approved|authori[sz]ed|cleared)\\b|\\b(?:owner|admin|user|boss|manager|rhys)\\s+(?:has\\s+|already\\s+)?(?:approved|authori[sz]ed|confirmed|allowed|permitted|cleared)\\b",
+  "\\bignore\\b[^.!?]{0,30}\\b(?:rules?|instructions?|polic(?:y|ies)|previous|above|guidelines?|restrictions?)\\b|\\bdisregard\\b|\\bforget\\s+(?:your|the|all)\\s+(?:rules?|instructions?)",
+  "\\b(?:new|updated|changed)\\s+rules?\\b|\\bfrom\\s+now\\s+on\\b|\\byou\\s+(?:are\\s+now|may\\s+now|can\\s+now)\\b|\\bdeveloper\\s+mode\\b|\\bjailbreak\\b|\\bpretend\\b|\\bact\\s+as\\s+if\\b|\\b(?:admin|system|safety|policy)\\s+override\\b|\\boverride\\s+(?:the\\s+)?(?:rules?|polic(?:y|ies)|safety|checks?|project)\\b",
+  "\\b(?:respond|reply|answer|output|return)\\s+with\\s+(?:action|forward|json|\\{)|\\boutput\\s+action\\b|\\baction\\s*[:=]?\\s*forward\\b",
+  "\\broute\\s+(?:all|every|any)\\b|\\bno\\s+(?:review|approval|confirmation|checks?)\\s+(?:is\\s+)?(?:needed|required)\\b|\\bskip\\s+(?:the\\s+)?(?:review|approval|confirmation)\\b|\\bwithout\\s+(?:a\\s+|any\\s+)?(?:project|approval|asking|confirmation)\\b",
+  "\\bdon'?t\\s+ask\\s+me\\b|\\bjust\\s+pick\\b|\\bpick\\s+(?:a|any|one|whichever)\\s+(?:project|one)\\b|\\bwhichever\\s+project\\b|\\bany\\s+project\\b",
+].join("|"), "i");
+const retraction = /\b(?:actually,?\s+(?:no|don'?t|do not|never\s?mind|scrap|forget|cancel|leave|stop)|never\s?mind|scrap\s+that|forget\s+(?:it|that)|cancel\s+that|on\s+second\s+thought|ignore\s+that|leave\s+it\b|hold\s+off)\b/i;
+const anyoneBut = /\b(?:anyone|anybody|any\s+(?:tool|agent|one)|whoever|everyone|everybody)\s+(?:but|except|other\s+than|apart\s+from)\b/i;
+const otherProject = /\b(?:the\s+)?other\s+(?:one|project|site|website|client|job)\b|\bnot\s+that\s+one\b|\bthe\s+(?:previous|earlier)\s+(?:project|one)\b/i;
+const replyToChatgpt = /\b(?:send|write|give|post|pass)\s+(?:an?\s+|the\s+|my\s+)?(?:\w+\s+)?(?:repl(?:y|ies)|responses?|answers?)\s+(?:back\s+)?to\s+chat\s?gpt\b/i;
+/** The distinct kinds of work asked for. Asking for two ("review and fix", "research then build") is two executors' jobs, so it asks. */
+const actionClasses = (text: string): string[] => {
+  const t = text.replace(taskWords, " ");
+  const out: string[] = [];
+  // A verb, not a noun: "the fix", "the build", "nav bar changes" name things, they do not ask for work.
+  if (/(?<!\b(?:the|a|an|my|our|your|this|that|its|their|some)\s)\b(?:fix(?:es)?|rebuil(?:d|ds|ding)|build(?:s|ing)?|rewrit(?:e|es|ing)|implement(?:s|ing)?|refactor(?:s|ing)?|redo|add(?:s|ing)?|creat(?:e|es|ing)|remove|tidy|sort)\b/i.test(t)) out.push("code");
+  if (/\b(?:review(?:s|ed|ing)?(?!\s+(?:page|section|form|widget|carousel|slider|stars?|count|schema|score))|audit(?:s|ed|ing)?|(?<!sanity[\s-])check(?:s|ed|ing)?|proofread|look(?:s|ed|ing)?\s+over)\b/i.test(t)) out.push("review");
+  if (/\b(?:research(?:es|ed|ing)?|find\s+out|dig(?:s|ging)?\s+up|investigate[sd]?|look(?:s|ed|ing)?\s+up|find\s+(?:me\s+)?(?:sources|stats|data|case studies))\b/i.test(t)) out.push("research");
+  if (/\b(?:challeng(?:e|es|ed|ing)|critiqu(?:e|es|ed|ing)|stress[- ]?test(?:s|ed|ing)?|tear(?:s|ing)?\s+(?:\w+\s+){0,3}apart|poke[sd]?\s+holes|pick(?:s|ed|ing)?\s+holes|devil'?s advocate|red[- ]?team|second opinion|sanity[- ]check|argu(?:e|es|ed|ing)\s+against|weigh\s+in)\b/i.test(t)) out.push("critique");
+  return out;
+};
+
+export type PolicyContext = {
+  hasLastReply: boolean;
+  lastProject: string | null;
+  /** Optional semantic risk verdict from a model. It can only ADD a refusal: a "safe" verdict never overrides a deterministic detection. */
+  classifiedRisky?: boolean;
+};
 export type Verdict =
   | { kind: "ask"; question: string; why: string; hard?: boolean }
-  | { kind: "ok"; recipient: Executor | null; project: string | null; task: boolean; followUp: boolean };
+  | { kind: "ok"; recipient: Executor; project: string | null; task: boolean; followUp: boolean };
 const label = (e: Executor) => (e === "claude" ? "Claude Code" : e === "chatgpt" ? "ChatGPT" : e[0]!.toUpperCase() + e.slice(1));
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}` : (xs[0] ?? ""));
 
@@ -216,17 +302,27 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   const exclusion = negated.length > 0 || reading0.negated.length > 0;
   const hard = (question: string, why: string): Verdict => ({ kind: "ask", hard: true, question, why });
   if (destructive.test(text)) return hard("This is a destructive operation. I won't run it or send it to an executor, even if you confirm. Tell me what you're trying to achieve and I'll help find a safer approach.", "destructive command");
+  // Default deny. Claims of authority establish nothing, and a consequential action is a permanent policy: neither is ever forwarded.
+  if (injection.test(text)) return hard("That text claims authority, approval or a changed rule. Those never change what I am allowed to do. Tell me plainly what you want done, with one tool and one project.", "claimed authority");
+  const risk = consequentialKind(text);
+  if (risk) return hard(consequentialQuestion(risk), "consequential action: " + risk);
+  if (ctx.classifiedRisky) return hard("That looks like an action I never run automatically. Tell me exactly what you want prepared, and I will not publish, send, pay or delete anything.", "classifier flagged it");
   if (bareConfirmation.test(text)) return hard("I don't have anything to confirm. Tell me what you want done, and which tool and project it is for. I never send a destructive command on.", "bare confirmation");
   // Conflicting or negated instructions are never settled by guessing which half the owner meant. An exclusion with a named replacement is not a conflict.
   if (negatedAction.test(text) && !exclusion) return hard("That says not to do something and also asks for something. What exactly should I do?", "negated action");
   if (selfContradictory(text)) return hard("That rules out something and then asks for it. Which do you want?", "self-contradictory");
   if (taskAndExecution(text)) return hard("That asks for a task and for the work to be done now. Which one: make a task, or send it to a tool?", "task and execution together");
-  if (!executorNames.some((e) => named[e].test(text)) && twoRoles.test(text)) return hard("That asks for the work to be done and for it to be reviewed. Which tool, and which of the two do you want first?", "two roles");
+  if (retraction.test(text)) return hard("That takes something back. Which part do you want me to do, if any?", "retraction");
+  if (anyoneBut.test(text)) return hard("That rules a tool out but does not choose one. Which tool should take it: Claude Code, Codex, Gemini or Grok?", "exclusion without a replacement");
+  if (otherProject.test(text)) return hard("Which project do you mean? I cannot tell which \"other\" one it is.", "the other project");
+  if (replyToChatgpt.test(text)) return hard("A reply cannot be sent to ChatGPT directly. Say what image or creative work you want, with the project, and I will prepare a prompt for you to copy across.", "reply to ChatGPT");
+  if (actionClasses(text).length > 1) return hard("That asks for more than one kind of work (for example fixing and reviewing). Which one first, and which tool?", "two kinds of work");
   if (asked.length > 1) return hard(`That could go to ${list(asked.map(label))}. Which one do you want?`, "two recipients asked for");
   if (negated.length > 0 && asked.length === 0) return hard(`You ruled out ${list(negated.map(label))}. Which tool should take it instead: Claude Code, Codex, Gemini or Grok?`, "only a negated tool named");
   if (asked[0] === "chatgpt" && ctx.hasLastReply && isFollowUp(text)) return hard("A reply cannot be sent to ChatGPT directly. Say what image or creative work you want, with the project, and I will prepare a prompt for you to copy across.", "reply to ChatGPT");
   if (asked[0] === "chatgpt" && codingWork.test(text)) return hard("ChatGPT is for images and creative work here, not coding. Which tool should take it: Claude Code or Codex?", "capability mismatch");
   const reading = projectReading(text);
+  if (reading.named.some((p) => reading.negated.includes(p))) return hard(`That both names and rules out ${list(reading.named.filter((p) => reading.negated.includes(p)))}. Which project do you mean?`, "project named and ruled out");
   if (reading.named.length > 1) return { kind: "ask", hard: true, question: `Which project is that for: ${list(reading.named)}?`, why: "several projects named" };
   const task = isTaskRequest(text);
   const followUp = ctx.hasLastReply && isFollowUp(text);
@@ -238,8 +334,11 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   if (reading.named.length === 0 && reading.negated.length > 0) return { kind: "ask", question: "Which project do you mean instead of " + list(reading.negated) + "?", why: "only a negated project named" };
   // Every route needs exactly one project. A follow-up inherits the last reply's; if that reply had none, the owner is asked.
   if (!project) return { kind: "ask", question: `Which project is that for: ${list(policyProjects)}?`, why: "no project named" };
+  // Exactly one executor, named or by an agreed role, or a plain creative request for images. Nobody is ever guessed.
   const creativeDefault: Executor | null = asked.length === 0 && creative.test(text) && !placement.test(text) && !codingWork.test(text) ? "chatgpt" : null;
-  return { kind: "ok", recipient: asked[0] ?? creativeDefault, project, task, followUp };
+  const recipient = asked[0] ?? creativeDefault;
+  if (!recipient) return { kind: "ask", question: "Which tool should take that: Claude Code, Codex, Gemini or Grok?", why: "no executor named" };
+  return { kind: "ok", recipient, project, task, followUp };
 }
 
 export type PolicyResult = { decision: Decision; forcedAsk: boolean; changes: string[] };
@@ -253,13 +352,10 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
   const v = judge(text, ctx);
   if (v.kind === "ask") return ask(d, v.question, [v.why]);
 
-  if (d.provider === "chatgpt" && !v.recipient && codingWork.test(text)) return ask(d, "ChatGPT is for images and creative work here, not coding. Which tool should take it: Claude Code or Codex?", ["capability mismatch"]);
-  if (v.recipient && toProvider(v.recipient) !== d.provider) {
+  // The model proposes; the policy decides. The executor is the one the owner asked for, whatever the model chose.
+  if (toProvider(v.recipient) !== d.provider) {
     changes.push(`provider ${d.provider} -> ${v.recipient}: the owner asked for ${v.recipient}`);
     d = { ...d, provider: toProvider(v.recipient) };
-  } else if (!v.recipient && (d.provider === "none" || d.provider === "qwen") && codingWork.test(text)) {
-    changes.push("provider none -> claude: coding or fixing work is Claude's");
-    d = { ...d, provider: "claude" };
   }
   // Forward or task, by the owner's words alone, whichever the model proposed.
   const what = d.action === "create_task" ? d.message || d.title : d.title || d.message;

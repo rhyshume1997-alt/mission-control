@@ -68,7 +68,7 @@ test("a confident forward becomes a proposal, never an action", () => {
 });
 
 test("a task is extracted with its priority and goes as a proposal", () => {
-  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task for Tolra", false);
+  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task for Claude on Tolra", false);
   assert.equal(r.kind, "propose");
   assert.deepEqual(r.kind === "propose" && r.action, { type: "send", to: "claude_code", text: "(High priority) Fix the onboarding crash" });
   assert.equal(r.kind === "propose" && r.project, "Tolra");
@@ -82,11 +82,11 @@ test("uncertainty is a question, never a guess", () => {
 });
 
 test("needs a stronger model: a proposal to hand the owner's own words to Claude Code, which the owner approves", () => {
-  const bad = modelRoute(null, "please pass that on and fix this long thing", true, "Tolra");
+  const bad = modelRoute(null, "please pass that on to Claude and fix this long thing", true, "Tolra");
   assert.equal(bad.kind, "stronger");
-  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on and fix this long thing" });
+  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on to Claude and fix this long thing" });
   const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
-  assert.equal(noTask.kind, "stronger");
+  assert.equal(noTask.kind, "ask", "a task with no tool named asks who takes it");
 });
 
 test("the model's needs_other flag is ignored: it never sets it and keyword rules decide", () => {

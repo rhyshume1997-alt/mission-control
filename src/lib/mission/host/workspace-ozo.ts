@@ -74,7 +74,7 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
       const last = lastReply(user, chatId);
       const v = judge(original, { hasLastReply: last !== null, lastProject: last?.project ?? null });
       if (v.kind === "ask") return { ok: false, message: v.question };
-      const wanted = v.recipient === null ? null : v.recipient === "claude" ? "claude_code" : v.recipient;
+      const wanted = v.recipient === "muse" ? null : v.recipient === "claude" ? "claude_code" : v.recipient;
       if (wanted !== null && to !== null && wanted !== to) return { ok: false, message: `Your words ask for ${relayLabel[wanted]}, not ${relayLabel[to]}. Nothing was sent.` };
       return { ok: true };
     },
