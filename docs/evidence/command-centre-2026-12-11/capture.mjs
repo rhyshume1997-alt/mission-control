@@ -24,7 +24,7 @@ async function open(size, url, opts = {}) {
   check(`viewer signs in (${size.name})`, login.ok());
   const page = await context.newPage();
   await page.addInitScript(([k, v]) => { if (!sessionStorage.getItem("seeded")) { sessionStorage.setItem("seeded", "1"); localStorage.setItem(k, v); } }, [SETTINGS_KEY, JSON.stringify({ dimEnabled: false, wakeLock: false, rotate: false })]);
-  await page.goto(`${base}${url}`, { waitUntil: "networkidle" });
+  await page.goto(`${base}${url}`, { waitUntil: "domcontentloaded", timeout: 90000 });
   return { context, page };
 }
 const geometry = (page) => page.evaluate(() => {
