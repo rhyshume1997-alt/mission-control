@@ -1,3 +1,4 @@
+import { dedupeSentences } from "@/lib/mission/universe/text.ts";
 import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
@@ -147,19 +148,26 @@ function Detail({ node, graph, plans, expanded, toggle, onPick }: { node: Univer
   const moons = graph.nodes.filter((n) => n.parent === node.id);
   const edges = graph.edges.filter((e) => e.from === node.id || e.to === node.id);
   const name = (id: string) => graph.nodes.find((n) => n.id === id)?.label ?? id;
+  // The same fact is often worded in the reason, the summary and the activity plan: show each sentence once, plan first.
+  const [planReason, reason, summary, ...evidence] = dedupeSentences([plan?.reason, node.stateReason, node.summary, ...edges.map((e) => `${e.label}.`), ...edges.map((e) => e.evidence)]);
+  const evidenceFor = (i: number) => evidence[edges.length + i] ?? "";
   return (
     <div className="grid gap-3 text-sm" data-testid="universe-detail">
       <div>
         <h2 className="text-base font-semibold">{node.label}</h2>
         <p className="mt-1 flex items-center gap-1.5 text-xs"><span aria-hidden className="size-2.5 rounded-full" style={{ background: STATE_HEX[node.state] }} /><span className="font-medium">{node.stateLabel}</span>{node.backing === "planned" ? <span className="text-muted">· planned, no backend record</span> : <span className="text-muted">· {node.source === "none" ? "no source" : node.source} data</span>}</p>
-        <p className="mt-1 text-muted">{node.stateReason || node.summary}</p>
-        {node.summary && node.stateReason && node.summary !== node.stateReason && <p className="mt-1 text-muted">{node.summary}</p>}
       </div>
       {plan && (
         <p className="rounded-2xl border border-border bg-surface-2 px-3 py-2" data-testid="universe-activity">
           <span className="font-medium">{plan.activity === "decorative-idle" ? "Idle at home (decoration, not work)" : plan.activity === "away" ? "Away on real work" : plan.activity === "working" ? "Working" : "Waiting"}</span>
-          <span className="block text-xs text-muted">{plan.reason}{plan.recordId ? ` Record: ${plan.recordId}.` : ""}</span>
+          {(planReason || plan.recordId) && <span className="block text-xs text-muted">{planReason}{plan.recordId ? ` Record: ${plan.recordId}.` : ""}</span>}
         </p>
+      )}
+      {(reason || summary) && (
+        <div className="grid gap-1 text-muted">
+          {reason && <p>{reason}</p>}
+          {summary && <p>{summary}</p>}
+        </div>
       )}
       {node.rows.length > 0 && <dl className="grid grid-cols-2 gap-x-3 gap-y-1">{node.rows.map((r) => <div key={r.label} className="contents"><dt className="text-muted">{r.label}</dt><dd className="break-words">{r.value}</dd></div>)}</dl>}
       {node.lists.map((l) => (
@@ -177,8 +185,8 @@ function Detail({ node, graph, plans, expanded, toggle, onPick }: { node: Univer
       {edges.length > 0 && (
         <section>
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Connections</h3>
-          <ul className="mt-1 grid gap-1">{edges.map((e) => (
-            <li key={e.id}><span className={isSolidEdge(e.kind) ? "text-ok" : "text-muted"}>{isSolidEdge(e.kind) ? "Real" : "Planned"}</span> {e.from === node.id ? "to" : "from"} {name(e.from === node.id ? e.to : e.from)}: {e.label}<span className="block text-xs text-muted">{e.evidence}</span></li>
+          <ul className="mt-1 grid gap-1">{edges.map((e, i) => (
+            <li key={e.id}><span className={isSolidEdge(e.kind) ? "text-ok" : "text-muted"}>{isSolidEdge(e.kind) ? "Real" : "Planned"}</span> {e.from === node.id ? "to" : "from"} {name(e.from === node.id ? e.to : e.from)}: {e.label}{evidenceFor(i) && <span className="block text-xs text-muted">{evidenceFor(i)}</span>}</li>
           ))}</ul>
         </section>
       )}

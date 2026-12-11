@@ -290,3 +290,9 @@ describe("entry points and art", () => {
     }
   });
 });
+
+it("dedupeSentences keeps each sentence once, in order, and keeps the array aligned", async () => {
+  const { dedupeSentences } = await import("./text.ts");
+  const out = dedupeSentences(["Working: reviewing the page. This host is a simulation.", "This host is a simulation. Nothing is connected.", undefined, "Nothing is connected."]);
+  assert.deepEqual(out, ["Working: reviewing the page. This host is a simulation.", "Nothing is connected.", "", ""]);
+});
