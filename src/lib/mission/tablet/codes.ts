@@ -72,14 +72,28 @@ export const SERVICE_REASON: Record<IntegrationState, string> = {
 };
 
 /** Energy and home readings: only these known sensor kinds, with these labels and units. */
-export const ENERGY_SENSORS: Record<string, { label: string; unit: "W" | "kWh" | "%" | null; boolean?: true }> = {
-  "usage-power": { label: "Power now", unit: "W" },
-  "usage-energy": { label: "Used today", unit: "kWh" },
-  "solar-power": { label: "Solar power now", unit: "W" },
-  "solar-energy": { label: "Solar today", unit: "kWh" },
-  "battery-soc": { label: "Battery charge", unit: "%" },
-  "battery-power": { label: "Battery power", unit: "W" },
-  "sunshine-status": { label: "Sunshine running", unit: null, boolean: true },
+export type EnergySensor = { label: string; unit: "W" | "kWh" | "%" | null; kind: "power" | "energy" | "percent" | "status"; boolean?: true };
+export const ENERGY_SENSORS: Record<string, EnergySensor> = {
+  "usage-power": { label: "Power now", unit: "W", kind: "power" },
+  "usage-energy": { label: "Used today", unit: "kWh", kind: "energy" },
+  "solar-power": { label: "Solar power now", unit: "W", kind: "power" },
+  "solar-energy": { label: "Solar today", unit: "kWh", kind: "energy" },
+  "battery-soc": { label: "Battery charge", unit: "%", kind: "percent" },
+  "battery-power": { label: "Battery power", unit: "W", kind: "power" },
+  "sunshine-status": { label: "Sunshine running", unit: null, kind: "status", boolean: true },
+};
+/** Own-property lookup only: "constructor", "toString" and "__proto__" are never found in a table. */
+export function own<T>(table: Record<string, T>, key: unknown): T | undefined {
+  return typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined;
+}
+/** Why an energy reading is not current. "Not updated" (Home Assistant says it has not changed) is kept apart from "no timestamp" (it never said when). */
+export type EnergyReasonCode = "not_read" | "source_error" | "no_timestamp" | "not_updated" | "clock_ahead";
+export const ENERGY_REASON_TEXT: Record<EnergyReasonCode, string> = {
+  not_read: "Mission Control has not read Home Assistant recently.",
+  source_error: "Reading unavailable, source error.",
+  no_timestamp: "Home Assistant gave no update time for this sensor.",
+  not_updated: "Home Assistant has not updated this sensor recently.",
+  clock_ahead: "The sensor's update time is ahead of Mission Control's clock.",
 };
 export const ENERGY_REASON: Record<IntegrationState, string> = {
   not_configured: "No home or energy source is set up on Mission Control yet.",

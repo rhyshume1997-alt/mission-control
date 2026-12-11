@@ -12,8 +12,9 @@ import { assessReading, type Level, type Reliability, type ThresholdConfig } fro
 import { characterActivity, type ActivityRow } from "./activity.ts";
 import type { CharacterStatus } from "../characters/office-state.ts";
 import { briefing, type BriefingItem } from "./briefing.ts";
-import { ENERGY_REASON, ENERGY_SENSORS, REASON_TEXT, SECURITY_HEADLINES, SECURITY_LABELS, SECURITY_VALUE, SERVICE_CATEGORIES, SERVICE_LABELS, SERVICE_OTHER, SERVICE_REASON, levelText, reasonCodeOf, type ReasonCode } from "./codes.ts";
+import { ENERGY_REASON, ENERGY_REASON_TEXT, ENERGY_SENSORS, REASON_TEXT, own, type EnergyReasonCode, SECURITY_HEADLINES, SECURITY_LABELS, SECURITY_VALUE, SERVICE_CATEGORIES, SERVICE_LABELS, SERVICE_OTHER, SERVICE_REASON, levelText, reasonCodeOf, type ReasonCode } from "./codes.ts";
 import { STATE_LABELS } from "../integrations/status.ts";
+import { FRESH_LIMIT_MS } from "../integrations/home.ts";
 
 /**
  * The tablet feed: everything the Command Centre shows, built in one pure function from facts the host has gathered.
@@ -48,7 +49,8 @@ export type MachineView = {
 export type ServiceView = { id: string; name: string; group: string; state: IntegrationState; label: string; stale: boolean; evidenceAt: number | null; reason: string; count: number };
 export type EnergyView = {
   state: IntegrationState; label: string; configured: boolean; current: boolean; readAt: number | null; reason: string;
-  readings: { id: string; label: string; value: number | boolean | string | null; unit: string | null; ok: boolean; reason: string | null }[];
+  /** Each reading is judged on its own sensor's update time from Home Assistant, never on when Mission Control fetched it. */
+  readings: { id: string; label: string; value: number | boolean | null; unit: string | null; ok: boolean; updatedAt: number | null; reasonCode: EnergyReasonCode | null; reason: string | null }[];
   estimateTodayPence: number | null;
 };
 export type SecurityView = SecuritySummary & { vpn: { value: string; tone: "muted" }; current: boolean };
@@ -180,7 +182,7 @@ export function machineView(id: "workstation" | "lenovo", c: CollectorFacts | un
 
 const ZERO_COUNTS = (): Record<IntegrationState, number> => ({ not_configured: 0, unverified: 0, connected: 0, operational: 0, degraded: 0 });
 const STATE_ORDER: Record<IntegrationState, number> = { degraded: 0, unverified: 1, connected: 2, operational: 3, not_configured: 4 };
-const isState = (s: unknown): s is IntegrationState => typeof s === "string" && s in STATE_ORDER;
+const isState = (s: unknown): s is IntegrationState => typeof s === "string" && Object.hasOwn(STATE_ORDER, s);
 
 function servicesView(overview: TabletFacts["overview"]): TabletFeed["services"] {
   if (!overview) return { summary: ZERO_COUNTS(), total: 0, items: [] };
@@ -190,36 +192,48 @@ function servicesView(overview: TabletFacts["overview"]): TabletFeed["services"]
     if (!isState(s.state)) continue;
     counts[s.state] += 1;
     const id = typeof s.id === "string" ? s.id : "";
-    const fixed = SERVICE_LABELS[id];
+    const fixed = own(SERVICE_LABELS, id);
     const cat = fixed ? null : SERVICE_CATEGORIES.find((c) => id.startsWith(c.prefix)) ?? SERVICE_OTHER;
     const rowId = fixed ? id : cat!.id;
     const evidenceAt = finite(s.evidenceAt);
     const prev = rows.get(rowId);
     if (!prev) { rows.set(rowId, { id: rowId, name: fixed?.name ?? cat!.name, group: fixed?.group ?? cat!.group, state: s.state, label: STATE_LABELS[s.state], stale: s.stale === true, evidenceAt, reason: SERVICE_REASON[s.state], count: 1 }); continue; }
-    // A category shows its worst state; ageing evidence only ever counts against it.
+    // A category shows its worst state, any stale flag, and its OLDEST evidence time (none if any member has none): a healthy member never freshens it.
     const worse = STATE_ORDER[s.state] < STATE_ORDER[prev.state];
-    rows.set(rowId, { ...prev, state: worse ? s.state : prev.state, label: STATE_LABELS[worse ? s.state : prev.state], reason: SERVICE_REASON[worse ? s.state : prev.state], stale: prev.stale || s.stale === true, evidenceAt: prev.evidenceAt === null ? evidenceAt : evidenceAt === null ? prev.evidenceAt : Math.max(prev.evidenceAt, evidenceAt), count: prev.count + 1 });
+    rows.set(rowId, { ...prev, state: worse ? s.state : prev.state, label: STATE_LABELS[worse ? s.state : prev.state], reason: SERVICE_REASON[worse ? s.state : prev.state], stale: prev.stale || s.stale === true, evidenceAt: prev.evidenceAt === null || evidenceAt === null ? null : Math.min(prev.evidenceAt, evidenceAt), count: prev.count + 1 });
   }
   const items = [...rows.values()].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.name.localeCompare(b.name)).slice(0, 14);
   return { summary: counts, total: Object.values(counts).reduce((n, v) => n + v, 0), items };
 }
 
 const HOME_FRESH_MS = 10 * MIN;
+const CLOCK_SKEW_MS = 60_000;
 function energyView(overview: TabletFacts["overview"], now: number): EnergyView {
   const none: EnergyView = { state: "not_configured", label: STATE_LABELS.not_configured, configured: false, current: false, readAt: null, reason: ENERGY_REASON.not_configured, readings: [], estimateTodayPence: null };
   if (!overview) return none;
   const entry = overview.services.find((s) => s.id === "home-assistant");
   if (!overview.home.configured || !entry || !isState(entry.state) || entry.state === "not_configured") return none;
   const readAt = finite(overview.home.readAt);
-  const current = readAt !== null && now - readAt <= HOME_FRESH_MS && readAt <= now + 60_000 && entry.state !== "degraded" && entry.state !== "unverified";
+  // The fetch time is only an extra guard. What makes a number current is its own sensor's update time.
+  const fetched = readAt !== null && now - readAt <= HOME_FRESH_MS && readAt <= now + CLOCK_SKEW_MS && entry.state !== "degraded" && entry.state !== "unverified";
   const readings: EnergyView["readings"] = [];
   for (const g of overview.home.groups) for (const r of g.readings) {
-    const known = typeof r.id === "string" ? ENERGY_SENSORS[r.id] : undefined;
+    const known = own(ENERGY_SENSORS, r.id);
     if (!known) continue;
-    const ok = current && r.ok === true && (known.boolean ? typeof r.value === "boolean" : typeof r.value === "number" && Number.isFinite(r.value));
-    readings.push({ id: r.id, label: known.label, value: ok ? (r.value as number | boolean) : null, unit: known.unit, ok, reason: ok ? null : current ? "Reading unavailable, source error." : "Not current." });
+    const updatedAt = finite(r.updatedAt);
+    const shapeOk = r.ok === true && (known.boolean ? typeof r.value === "boolean" : typeof r.value === "number" && Number.isFinite(r.value));
+    let code: EnergyReasonCode | null = null;
+    if (!fetched) code = "not_read";
+    else if (!shapeOk) code = "source_error";
+    else if (updatedAt === null) code = "no_timestamp";
+    else if (updatedAt > now + CLOCK_SKEW_MS) code = "clock_ahead";
+    else if (now - updatedAt > FRESH_LIMIT_MS[known.kind]) code = "not_updated";
+    const ok = code === null;
+    readings.push({ id: r.id, label: known.label, value: ok ? (r.value as number | boolean) : null, unit: known.unit, ok, updatedAt, reasonCode: code, reason: code ? ENERGY_REASON_TEXT[code] : null });
   }
-  const pence = current ? finite(overview.home.estimateTodayPence) : null;
+  const current = fetched && readings.some((r) => r.ok);
+  const usage = readings.find((r) => r.id === "usage-energy");
+  const pence = current && usage?.ok ? finite(overview.home.estimateTodayPence) : null;
   return { state: entry.state, label: STATE_LABELS[entry.state], configured: true, current, readAt, reason: ENERGY_REASON[entry.state], readings, estimateTodayPence: pence };
 }
 

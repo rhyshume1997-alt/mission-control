@@ -89,6 +89,35 @@ describe("the tablet feed: who may read it", () => {
     } finally { f.close(); }
   });
 
+  it("a worker token is refused", async () => {
+    const f = await setup({ agentsLive: true, agentsWorkerLive: true });
+    try {
+      const en = await f.operator("/api/v1/workers/enrolment", "POST", {});
+      assert.equal(en.status, 201);
+      const { token } = (await en.json()) as { token: string };
+      const enrolled = await f.raw("/api/v1/workers/enrol", "POST", { "content-type": "application/json" }, { token, name: "Desktop" });
+      assert.equal(enrolled.status, 201);
+      const { workerId, secret } = (await enrolled.json()) as { workerId: string; secret: string };
+      const auth = { authorization: `Bearer ${workerId}.${secret}` };
+      // The credential is real: the worker routes accept it.
+      assert.notEqual((await f.raw("/api/v1/workers/heartbeat", "POST", { ...auth, "content-type": "application/json" }, {})).status, 401);
+      assert.equal((await f.raw("/api/v1/tablet/feed", "GET", auth)).status, 401);
+      assert.equal((await f.raw("/api/v1/tablet/feed", "GET", { authorization: `Bearer ${secret}` })).status, 401);
+    } finally { f.close(); }
+  });
+
+  it("a companion credential is refused", async () => {
+    const f = await setup({ agentsLive: true, agentsWorkerLive: true });
+    try {
+      const made = await f.operator("/api/v1/companion-credentials", "POST", { name: "Desk PC", expiresInDays: 30 });
+      assert.equal(made.status, 201);
+      const { token } = (await made.json()) as { token: string };
+      const auth = { authorization: `Bearer ${token}`, "x-mc-request": "1" };
+      assert.equal((await f.raw("/api/v1/companion/session", "GET", auth)).status, 200, "the credential is real");
+      assert.equal((await f.raw("/api/v1/tablet/feed", "GET", auth)).status, 401);
+    } finally { f.close(); }
+  });
+
   it("MC_TABLET_VIEWERS names the authorised accounts and nothing else", async () => {
     const { loadConfig } = await import("./config.ts");
     const c = loadConfig({ MC_TABLET_VIEWERS: " Tablet@Localhost, not-an-email, a b@c, second@example.com " } as never);
@@ -126,7 +155,7 @@ describe("the tablet feed: who may read it", () => {
     } finally { f.close(); }
   });
 
-  it("the companion's viewer-device token is not accepted here and its own scope is unchanged", async () => {
+  it("the companion's viewer-device token is not accepted here and its own scope is unchanged (viewer-device token)", async () => {
     const f = await setup();
     try {
       const made = await f.operator("/api/v1/viewer-devices", "POST", { name: "Desktop companion" });
