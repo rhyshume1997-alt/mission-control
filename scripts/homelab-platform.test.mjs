@@ -328,10 +328,25 @@ test("SearXNG: the settings template names no plugin that fetches rule lists at 
 // ---------- service-data backups: wrappers and guards (stand-in docker records calls; the real run is scripts/rehearse-*.sh) ----------
 import { chmodSync, mkdirSync, existsSync } from "node:fs";
 const bk = (f) => join(repo, "deploy/homelab/backup", f);
-function stubDocker(existing = []) {
+// opts.actual: the volume the stand-in service "really" mounts ("" = no containers); opts.psFails: docker ps exits non-zero;
+// opts.busy: docker ps --filter volume= lists a running container.
+function stubDocker(existing = [], opts = {}) {
   const dir = mkdtempSync(join(tmpdir(), "bk-stub-"));
-  const log = join(dir, "calls.log");
-  writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\necho "docker $*" >> "${log.replaceAll("\\", "/")}"\ncase "$*" in\n  "volume inspect "*) case " ${existing.join(" ")} " in *" $3 "*) exit 0;; *) exit 1;; esac;;\n  "ps "*) exit 0;;\n  *) exit 0;;\nesac\n`);
+  const log = join(dir, "calls.log").replaceAll("\\", "/");
+  const actual = opts.actual ?? "";
+  const body = [
+    "#!/usr/bin/env bash",
+    `echo "docker $*" >> "${log}"`,
+    'case "$*" in',
+    `  "volume inspect "*) case " ${existing.join(" ")} " in *" $3 "*) exit 0;; *) exit 1;; esac;;`,
+    opts.psFails ? '  "ps "*) exit 1;;' : opts.busy ? '  "ps -q --filter volume="*) echo busy123; exit 0;;' : "",
+    actual ? '  "ps -aq --filter label=com.docker.compose.project="*) echo cid1; exit 0;;' : '  "ps "*) exit 0;;',
+    actual ? `  "inspect "*) echo "${actual}"; exit 0;;` : "",
+    "  *) exit 0;;",
+    "esac",
+    "",
+  ].join("\n");
+  writeFileSync(join(dir, "docker"), body);
   chmodSync(join(dir, "docker"), 0o755);
   return { dir, calls: () => (existsSync(log) ? readFileSync(log, "utf8") : "") };
 }
@@ -349,10 +364,33 @@ test("backup wrapper: every service's volume is the one its compose file names, 
 });
 
 test("backup wrapper: encryption is required, so no passphrase means no backup and no docker call", bashOpts, () => {
-  const s = stubDocker(["n8n_n8n-data"]);
+  const s = stubDocker(["n8n_n8n-data"], { actual: "volume n8n_n8n-data" });
   const env = wrapperEnv(s); delete env.MC_BACKUP_PASSPHRASE;
   const r = spawnSync("bash", [bk("homelab-backup.sh"), "n8n", join(s.dir, "out")], { encoding: "utf8", env });
   assert.notEqual(r.status, 0); assert.match(r.stderr, /no passphrase is set/); assert.doesNotMatch(s.calls(), /docker run/);
+});
+
+test("backup wrapper: backs up only the volume the service's containers really mount, and refuses when the table and the mounts disagree or Docker cannot answer", bashOpts, () => {
+  const run = (s) => spawnSync("bash", [bk("homelab-backup.sh"), "n8n", join(s.dir, "out")], { encoding: "utf8", env: wrapperEnv(s) });
+  const same = stubDocker(["n8n_n8n-data"], { actual: "volume n8n_n8n-data" });
+  run(same);
+  assert.match(same.calls(), /docker run /, "agreeing table and mount: the backup goes ahead");
+  for (const [label, opts, re] of [
+    ["mounts a different volume", { actual: "volume n8n_other" }, /containers mount 'n8n_other'/],
+    ["mounts a host folder", { actual: "bind " }, /not a named Docker volume/],
+    ["no containers at all", {}, /no container of the 'n8n' compose project exists/],
+    ["docker ps fails", { psFails: true }, /docker ps failed/],
+  ]) {
+    const s = stubDocker(["n8n_n8n-data", "n8n_other"], opts);
+    const r = run(s);
+    assert.notEqual(r.status, 0, label);
+    assert.match(r.stderr, re, label);
+    assert.doesNotMatch(s.calls(), /docker run /, `${label}: nothing was backed up`);
+  }
+  const busy = stubDocker(["n8n_n8n-data"], { actual: "volume n8n_n8n-data", busy: true });
+  assert.notEqual(run(busy).status, 0, "a volume in use is refused");
+  const psFail = spawnSync("bash", [join(repo, "deploy/volume-backup.sh"), join(busy.dir, "o2")], { encoding: "utf8", env: wrapperEnv(stubDocker(["mission-control_mission-data"], { psFails: true })) });
+  assert.match(psFail.stderr, /docker ps failed, so I cannot tell/);
 });
 
 test("restore wrapper: never targets any live service volume, an existing volume, or what a variable points at; only .tgz.enc", bashOpts, () => {
@@ -390,4 +428,111 @@ test("restic scripts: pinned image, read-only source mounts, password by file, a
   const r = code("deploy/homelab/backup/restic-restore.sh");
   assert.match(r, /-v "\$repo":\/repo:ro/, "the repository is read-only during a restore");
   assert.match(r, /already exists; nothing is overwritten/);
+  // P1 hardening: no network, no live-volume override, a failed docker ps is not "nothing running", the same password checks both ways
+  for (const f of ["restic-backup.sh", "restic-restore.sh"]) {
+    const t = code(`deploy/homelab/backup/${f}`);
+    const lines = t.split("\n").filter((l) => /docker run|common=\(/.test(l));
+    assert.ok(lines.length >= 1 && lines.every((l) => /--network none/.test(l) || /docker run "\$\{common/.test(l)), `${f}: every container has --network none`);
+    assert.match(t, /must be mode 600 or 400/, `${f}: password file mode check`);
+    assert.match(t, /at least 12 characters/, `${f}: password length check`);
+    assert.match(t, /inside the repository folder/, `${f}: password not inside the repository`);
+  }
+  assert.doesNotMatch(b, /ALLOW_RUNNING/);
+  assert.match(b, /users=\$\(docker ps -q [^\n]*\) \|\| die/);
+  assert.match(r, /RESTORE-INCOMPLETE-DO-NOT-USE/);
+});
+
+// ---------- personal cloud: one instance word derives secrets, port, project, network and storage together ----------
+test("personal-cloud.sh: a business instance never falls back to the personal secrets, port or project, and nothing is silently overridden", bashOpts, () => {
+  const pc = join(repo, "deploy/homelab/personal-cloud.sh");
+  const dir = mkdtempSync(join(tmpdir(), "pc-"));
+  const log = join(dir, "calls.log").replaceAll("\\", "/");
+  writeFileSync(join(dir, "docker"), `#!/usr/bin/env bash\necho "docker $*" >> "${log}"\nenv | grep '^HOMELAB_' | sort >> "${log}"\nexit 0\n`);
+  chmodSync(join(dir, "docker"), 0o755);
+  const etc = join(dir, "etc"); mkdirSync(join(etc, "homelab-nextcloud-personal"), { recursive: true }); mkdirSync(join(etc, "homelab-nextcloud-business"), { recursive: true });
+  const personal = join(etc, "homelab-nextcloud-personal/env"), business = join(etc, "homelab-nextcloud-business/env");
+  writeFileSync(personal, "POSTGRES_PASSWORD=aaaa\n", { mode: 0o600 });
+  const base = { ...process.env, PATH: `${dir.replaceAll("\\", "/")}:${process.env.PATH}`, HOMELAB_PERSONAL_CLOUD_ETC: etc.replaceAll("\\", "/") };
+  for (const k of Object.keys(base)) if (k.startsWith("HOMELAB_") && k !== "HOMELAB_PERSONAL_CLOUD_ETC") delete base[k];
+  const run = (args, env = {}) => { try { writeFileSync(log, ""); } catch { /* fresh */ } return spawnSync("bash", [pc, ...args], { encoding: "utf8", env: { ...base, ...env } }); };
+  const calls = () => readFileSync(log, "utf8");
+  // 1. business secrets missing: refused, even though the personal file exists; compose is never called
+  let r = run(["nextcloud", "business", "up"]);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /never falls back to the 'personal' secrets/); assert.doesNotMatch(calls(), /compose/);
+  // 2. identical content to the other instance's file: refused
+  writeFileSync(business, "POSTGRES_PASSWORD=aaaa\n", { mode: 0o600 });
+  r = run(["nextcloud", "business", "up"]);
+  assert.notEqual(r.status, 0); assert.match(r.stderr, /identical|same file/); assert.doesNotMatch(calls(), /compose/);
+  // 3. its own secrets: everything is derived together
+  writeFileSync(business, "POSTGRES_PASSWORD=bbbb\n", { mode: 0o600 });
+  r = run(["nextcloud", "business", "up"]);
+  assert.equal(r.status, 0, r.stderr);
+  const c = calls();
+  assert.match(c, /compose -f .*nextcloud\/compose\.yml -p nextcloud-business up -d/);
+  assert.match(c, /HOMELAB_INSTANCE=business/); assert.match(c, /HOMELAB_NEXTCLOUD_PORT=8181/); assert.match(c, /homelab-nextcloud-business\/env/);
+  assert.match(c, /HOMELAB_NEXTCLOUD_SUBNET=10\.231\.81\.0\/24/); assert.match(c, /HOMELAB_NEXTCLOUD_GATEWAY=10\.231\.81\.1/);
+  assert.doesNotMatch(c, /8180|nextcloud-personal|10\.231\.80/);
+  // 4. a variable that disagrees with the instance is refused, not overridden
+  for (const env of [{ HOMELAB_NEXTCLOUD_PORT: "8180" }, { HOMELAB_NEXTCLOUD_ENV_FILE: personal.replaceAll("\\", "/") }, { HOMELAB_INSTANCE: "personal" }]) {
+    r = run(["nextcloud", "business", "up"], env);
+    assert.notEqual(r.status, 0, JSON.stringify(env)); assert.match(r.stderr, /unset it/); assert.doesNotMatch(calls(), /compose/);
+  }
+  // 5. unknown instance or service, and a secrets file that names another instance
+  assert.match(run(["nextcloud", "prod", "up"]).stderr, /'personal' or 'business'/);
+  assert.match(run(["nextcloudd", "personal", "up"]).stderr, /unknown service/);
+  writeFileSync(business, "HOMELAB_INSTANCE=personal\nPOSTGRES_PASSWORD=bbbb\n", { mode: 0o600 });
+  assert.match(run(["nextcloud", "business", "up"]).stderr, /names a different instance/);
+  // 6. down never removes volumes; paperless and immich get their own ports
+  writeFileSync(business, "POSTGRES_PASSWORD=bbbb\n", { mode: 0o600 });
+  r = run(["nextcloud", "business", "down"]); assert.equal(r.status, 0); assert.doesNotMatch(calls(), / -v|--volumes/);
+  r = run(["paperless-ngx", "business", "config"]); assert.equal(r.status, 0); assert.match(calls(), /HOMELAB_PAPERLESS_PORT=8011/);
+  r = run(["immich", "personal", "config"]); assert.match(calls(), /HOMELAB_IMMICH_PORT=2283/);
+});
+
+test("personal cloud compose files: no fallback to the personal instance, and Nextcloud trusts only its own gateway", () => {
+  for (const [svc, v] of [["nextcloud", "NEXTCLOUD"], ["paperless-ngx", "PAPERLESS"], ["immich", "IMMICH"]]) {
+    const t = code(`deploy/homelab/${svc}/compose.yml`);
+    assert.doesNotMatch(t, /:-personal|-personal\/env/, `${svc}: no personal fallback`);
+    assert.match(t, new RegExp(`HOMELAB_INSTANCE:\\?`), svc);
+    assert.match(t, new RegExp(`HOMELAB_${v}_ENV_FILE:\\?`), svc);
+    assert.match(t, new RegExp(`HOMELAB_${v}_PORT:\\?`), svc);
+  }
+  const nc = code("deploy/homelab/nextcloud/compose.yml");
+  assert.doesNotMatch(nc, /172\.16\.0\.0\/12|TRUSTED_PROXIES: [^\n]*\/1[0-9]\b/);
+  assert.match(nc, /TRUSTED_PROXIES: \$\{HOMELAB_NEXTCLOUD_GATEWAY:\?/);
+  assert.match(nc, /ipam:\n\s+config:\n\s+- subnet: \$\{HOMELAB_NEXTCLOUD_SUBNET:\?[^\n]*\n\s+gateway: \$\{HOMELAB_NEXTCLOUD_GATEWAY:\?/);
+});
+
+test("every installer checks ownership labels and container identity before it stops or replaces anything", () => {
+  for (const svc of ["jellyfin", "uptime-kuma", "n8n"]) {
+    const t = code(`deploy/homelab/${svc}/install.sh`);
+    assert.match(t, /com\.docker\.compose\.project/, `${svc}: compose project label checked`);
+    assert.match(t, /com\.docker\.compose\.service/, `${svc}: compose service label checked`);
+    assert.match(t, /was not made from this compose\.yml/, `${svc}: refuses a container that only has the name`);
+    assert.doesNotMatch(t, /docker stop "\$name"/, `${svc}: never stops by name alone`);
+    assert.doesNotMatch(t, /"\$\{compose\[@\]\}" stop\b/, `${svc}: no project-wide compose stop`);
+  }
+  const adguard = code("deploy/homelab/adguard/install.sh");
+  assert.match(adguard, /owned_ct/); assert.match(adguard, /homelab\.owner/);
+  const lib = code("deploy/homelab/lib/homelab-lib.sh");
+  assert.match(lib, /has_label "\$id" container \|\| fail/, "the shared library confirms the label before docker stop");
+  for (const svc of ["searxng", "stirling-pdf", "umami"]) assert.match(code(`deploy/homelab/${svc}/install.sh`), /homelab-lib\.sh/, `${svc} uses the shared, label-checking library`);
+});
+
+test("NETWORK.md and INSTALL-ORDER.md: the reviewed corrections are written down, and the risky options stay disabled", () => {
+  const n = read("docs/homelab/NETWORK.md");
+  assert.match(n, /Defaults: the household VPN gateway, subnet routing, the exit node and replacing anyone's DNS all stay DISABLED/);
+  assert.match(n, /sysctl-before-exitnode\.txt[\s\S]*while IFS== read -r k v; do sudo sysctl -w/, "exit-node rollback restores the recorded values explicitly");
+  assert.doesNotMatch(n, /sudo rm \/etc\/sysctl\.d\/99-homelab-exitnode\.conf && sudo sysctl --system/, "the old rollback that left the running value in place is gone");
+  assert.match(n, /does not guarantee AdGuard is used/);
+  assert.match(n, /household DNS: NOT part of this plan/);
+  assert.match(n, /Dropping forwarded IPv6 on the\s+gateway is not enough on its own/);
+  assert.match(n, /\*router's\* router advertisements/);
+  const o = read("docs/homelab/INSTALL-ORDER.md");
+  const at = (re) => o.search(re);
+  const order = [/## Phase 0/, /## Phase 1/, /\*\*Uptime Kuma\*\*/, /\*\*ntfy\*\*/, /Ozo containment hotfix/, /\*\*n8n\*\*/, /## Phase 2/, /## Phase 3/, /\*\*Paperless-ngx\.\*\*/, /\*\*Nextcloud\.\*\*/, /\*\*Immich\*\*/, /## Phase 4/];
+  const pos = order.map(at);
+  assert.ok(pos.every((p) => p >= 0), `all parts present: ${pos}`);
+  assert.deepEqual([...pos].sort((a, b) => a - b), pos, "in the required order");
+  assert.match(o, /iOS relay off/); assert.match(o, /No real documents or photos\s+go in until an isolated recovery test has passed/);
 });

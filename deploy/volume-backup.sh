@@ -35,7 +35,7 @@ DEST=${1:-$HOME/mc-rollback}
 
 docker volume inspect "$VOLUME" >/dev/null 2>&1 || die "volume $VOLUME does not exist. Volumes present:
 $(docker volume ls --format '  {{.Name}}')"
-running=$(docker ps -q --filter "volume=$VOLUME")
+running=$(docker ps -q --filter "volume=$VOLUME") || die "docker ps failed, so I cannot tell whether $VOLUME is in use; nothing was changed"
 [[ -z $running ]] || die "a container is still using $VOLUME. Stop the service first: docker compose -p mission-control stop"
 
 while [[ $DEST == */ && $DEST != / ]]; do DEST=${DEST%/}; done

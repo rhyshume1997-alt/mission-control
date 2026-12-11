@@ -31,6 +31,7 @@ cp "$T/keys/pw" "$T/repo/pw"; HOMELAB_RESTIC_PASSWORD_FILE="$(win "$T/repo/pw")"
 out=$(bash "$B/restic-restore.sh" "$REPO" latest "$SRC" "$id-restored" 2>&1) && pass "restore into a fresh volume" || fail "restore: $out"
 got=$(docker run --rm -v "$id-restored":/r:ro alpine:3.20 sh -c 'cat /r/db.sqlite /r/sub/key; stat -c "%u:%g %a" /r/db.sqlite; ls /r')
 echo "$got" | grep -q workflow-v2 && pass "restored the latest version of the file" || fail "content: $got"
+echo "$got" | grep -q RESTORE-INCOMPLETE && fail "the incomplete-restore marker was left after a good restore" || pass "no incomplete-restore marker after a complete restore"
 echo "$got" | grep -q '10050:10050 600' && pass "owner and mode kept (10050:10050, 600)" || fail "owner/mode: $got"
 docker run --rm -v "$SRC":/d:ro alpine:3.20 cat /d/db.sqlite | grep -q workflow-v2 && pass "source volume untouched" || fail "source changed"
 # damage: flip bytes in a data file; open and check must fail

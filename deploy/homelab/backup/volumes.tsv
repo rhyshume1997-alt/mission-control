@@ -1,8 +1,9 @@
-# service	volume	restore_owner	notes
-n8n	n8n_n8n-data	10050:10050	workflows, encrypted credentials, SQLite, and the n8n encryption key file: guard the backup like a key; stop n8n first
-jellyfin	jellyfin_jellyfin-config	1000:1000	users, watch history, library database. The media folder and the cache volume are not backed up here
-adguard	adguard_adguard-data	10060:10060	AdGuardHome.yaml (holds the admin password hash), filters, query log
-uptime-kuma	uptime-kuma_kuma-data	1000:1000	monitors, history, notification settings (may hold webhook tokens)
-ntfy	ntfy_ntfy-data	10070:10070	users (password hashes), access grants, message cache
-stirling-pdf	stirling-pdf_configs	10063:10063	settings only; uploads are never stored
-mission-control	mission-control_mission-data	1000:1000	use deploy/volume-backup.sh directly; listed so restores never target it
+# service	volume	restore_owner	compose_project	mount_path	notes
+# The volume is what the compose file names by default. homelab-backup.sh checks it against what the service's containers ACTUALLY mount at mount_path and refuses if they differ.
+n8n	n8n_n8n-data	10050:10050	n8n	/home/node/.n8n	workflows, encrypted credentials, SQLite, and the n8n encryption key file: guard the backup like a key; stop n8n first
+jellyfin	jellyfin_jellyfin-config	1000:1000	jellyfin	/config	users, watch history, library database. The media folder and the cache volume are not backed up here
+adguard	adguard_adguard-data	10060:10060	adguard	/data	AdGuardHome.yaml (holds the admin password hash), filters, query log
+uptime-kuma	uptime-kuma_kuma-data	1000:1000	uptime-kuma	/app/data	monitors, history, notification settings (may hold webhook tokens)
+ntfy	ntfy_ntfy-data	10070:10070	ntfy	/var/lib/ntfy	users (password hashes), access grants, message cache
+stirling-pdf	stirling-pdf_configs	10063:10063	stirling-pdf	/configs	settings only; uploads are never stored
+mission-control	mission-control_mission-data	1000:1000	mission-control	/data	use deploy/volume-backup.sh directly; listed so restores never target it
