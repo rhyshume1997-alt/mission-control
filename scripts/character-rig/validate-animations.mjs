@@ -21,6 +21,8 @@ export const OFFICE_CLIPS = ["stand_NE", "stand_NW", "walk_NE", "walk_NW"];
 export const MIN_WALK_FRAMES = 6;
 export const FRAME = 256;
 export const ANCHOR = [128, 244];
+/** Packs that legitimately have no atlas-office.json / .png. Every other pack must ship both. */
+export const PACKS_WITHOUT_OFFICE_ATLAS = ["v0.2"];
 export const MIN_FRAME_MS = 16;
 /** Two walk frames count as different pictures only if at least this many pixels of the 256 x 256 frame differ. */
 export const MIN_FRAME_DIFF_PX = 1000;
@@ -88,8 +90,11 @@ const checkFrameQuiet = (f, img) => { let ok = true; checkFrame(f, "", img.w, im
 
 /** atlas-office.json / atlas-office.png: bounds, reconstruction offsets, and that each office clip shows what the full atlas shows. */
 function validateOffice(src, atlas, fullPixels, id, err, row) {
+  // Only a pack that legitimately has no office atlas is exempt: the owner's v0.2 pack (Ozo and Claude) ships none.
+  if (PACKS_WITHOUT_OFFICE_ATLAS.includes(src.pack)) return;
   const jsonPath = join(src.dir, "atlas-office.json");
-  if (!existsSync(jsonPath)) return;
+  if (!existsSync(jsonPath)) { err(id, `pack ${src.pack} expects atlas-office.json and it is missing`); if (!existsSync(join(src.dir, "atlas-office.png"))) err(id, `pack ${src.pack} expects atlas-office.png and it is missing`); return; }
+  if (!existsSync(join(src.dir, "atlas-office.png"))) err(id, `pack ${src.pack} expects atlas-office.png and it is missing`);
   let office;
   try { office = readJson(jsonPath); } catch (e) { err(id, "atlas-office.json unreadable: " + e.message); return; }
   const imageName = office.meta?.image;
@@ -105,6 +110,8 @@ function validateOffice(src, atlas, fullPixels, id, err, row) {
   for (const clip of [...REQUIRED_CLIPS.filter((c) => c !== "idle_front"), ...OFFICE_CLIPS]) {
     const ids = office.animations?.[clip];
     if (!ids?.length) { err(id, `atlas-office: clip ${clip} is missing`); continue; }
+    const fullCount = atlas.animations?.[clip]?.length;
+    if (fullCount !== undefined && ids.length !== fullCount) err(id, `atlas-office: ${clip} has ${ids.length} frames but the full atlas has ${fullCount}`);
     ids.forEach((fid, i) => {
       if (!office.frames?.[fid]) { err(id, `atlas-office: ${clip} frame ${fid} is not in the office atlas`); return; }
       const fullId = atlas.animations?.[clip]?.[i];

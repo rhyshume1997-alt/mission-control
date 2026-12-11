@@ -130,3 +130,21 @@ test("the report names all eight characters as passing", () => {
   assert.equal(Object.keys(r.summary).length, 8);
   assert.deepEqual(Object.keys(r.summary).sort(), [...CHARACTERS].sort());
 });
+
+test("a v0.3 character with no office JSON, or no office PNG, fails; the v0.2 pack is the only exemption", () => {
+  const noJson = sandbox((d) => rmSync(v3(d, "grok", "atlas-office.json")));
+  assert.ok(noJson.errors.some((e) => /grok: pack v0\.3 expects atlas-office\.json and it is missing/.test(e)), noJson.errors.join("\n"));
+  const noPng = sandbox((d) => rmSync(v3(d, "meta", "atlas-office.png")));
+  assert.ok(noPng.errors.some((e) => /meta: .*atlas-office\.png/.test(e)), noPng.errors.join("\n"));
+  const exempt = sandbox(() => {});
+  assert.deepEqual(exempt.errors, [], "ozo and claude (v0.2) need none");
+});
+
+test("an office clip with fewer or more frames than the full atlas fails", () => {
+  const r = sandbox((d) => editJson(v3(d, "qwen", "atlas-office.json"), (o) => {
+    o.animations.walk_SE = o.animations.walk_SE.slice(0, 5);
+    o.animations.walk_SW = [...o.animations.walk_SW, o.animations.walk_SW[0]];
+  }));
+  assert.ok(r.errors.some((e) => /qwen: atlas-office: walk_SE has 5 frames but the full atlas has 8/.test(e)), r.errors.join("\n"));
+  assert.ok(r.errors.some((e) => /qwen: atlas-office: walk_SW has 9 frames but the full atlas has 8/.test(e)), r.errors.join("\n"));
+});
