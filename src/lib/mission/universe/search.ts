@@ -27,3 +27,6 @@ export function searchUniverse(g: UniverseGraph, query: string, limit = 12): Sea
   }
   return hits.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label)).slice(0, limit);
 }
+
+/** The kinds the search box covers, in the words people use. */
+export const SEARCH_KIND_LABEL: Record<UniverseNode["kind"], string> = { station: "agent", agent: "agent", moon: "service", system: "system", service: "service", business: "business", project: "project" };

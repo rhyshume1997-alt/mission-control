@@ -54,3 +54,17 @@ export const STATE_HEX: Record<keyof typeof STATE_COLOURS, string> = Object.from
 
 export const BACKDROP = { space: 0x05070f, nebulaA: 0x3a2a7a, nebulaB: 0x0f4a6a, key: 0xfff0d8, rim: 0x7fb0ff };
 export const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
+
+/** Spacecraft colours, mirrored in art/universe/blender/art_direction.py (SHIPS); a test keeps the two in step. */
+export type ShipStyle = { label: string; home: string; hull: number; trim: number; accent: number; dark: number; glow: number; scale: number };
+export const SHIP_STYLES: Record<string, ShipStyle> = {
+  ozo: { label: "Ozo", home: "agent:ozo", hull: 0x2a52c8, trim: 0xf4f7fc, accent: 0xffd479, dark: 0x1a2238, glow: 0xffe2a8, scale: 1.0 },
+  claude: { label: "Claude", home: "agent:claude", hull: 0xc4693d, trim: 0xf1e3c8, accent: 0xf2b05e, dark: 0x3a2a22, glow: 0xffa860, scale: 1.1 },
+  chatgpt: { label: "ChatGPT", home: "agent:chatgpt", hull: 0x1c8f6b, trim: 0xf2f7f4, accent: 0x5cf0b8, dark: 0x2a2f33, glow: 0x5cf0b8, scale: 1.0 },
+  codex: { label: "Codex", home: "moon:codex", hull: 0x8aa59a, trim: 0xe6eeea, accent: 0x38d49a, dark: 0x2a2f33, glow: 0x7af0c4, scale: 0.7 },
+  gemini: { label: "Gemini", home: "agent:gemini", hull: 0x4a63e8, trim: 0xdfe8ff, accent: 0xb48cff, dark: 0x1c2350, glow: 0x8fb4ff, scale: 1.05 },
+  grok: { label: "Grok", home: "agent:grok", hull: 0x15171b, trim: 0xf2f4f7, accent: 0xc9ced6, dark: 0x08090b, glow: 0x9aa3b0, scale: 1.05 },
+  qwen: { label: "Qwen", home: "agent:qwen", hull: 0x5a2fbf, trim: 0xd9d4f2, accent: 0x2ec8ff, dark: 0x1a1530, glow: 0x6fa8ff, scale: 1.1 },
+  meta: { label: "Meta", home: "agent:meta", hull: 0x2f7fe0, trim: 0xcfe6ff, accent: 0x2fd6c4, dark: 0x16294a, glow: 0x7fc0ff, scale: 1.0 },
+  sys: { label: "Sys", home: "agent:sys", hull: 0x24402f, trim: 0xc2cad2, accent: 0xff6a4a, dark: 0x161c1a, glow: 0xff8a6a, scale: 1.0 },
+};
