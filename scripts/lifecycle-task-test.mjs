@@ -296,28 +296,17 @@ async function main() {
   const wins = windowsOf(windowPids);
   record([2], "the supervised worker's process tree has no visible console", wins.every((w) => !w.visible),
     `windows owned by the tree: ${JSON.stringify(wins)}`);
-  const consolePath = join(process.env.SystemRoot, "System32", "conhost.exe");
-  const commandPath = join(process.env.SystemRoot, "System32", "cmd.exe");
-  const consoleProcess = spawn(consolePath, [commandPath, "/d", "/k", "title", workerTask], { stdio: "ignore", windowsHide: false });
-  const consoleTree = await waitFor("the dedicated test console", () => {
-    const current = snapshot();
-    const root = current.get(consoleProcess.pid);
-    if (!root) return null;
-    const tree = [root, ...descendants(current, root.pid)];
-    remember(...tree);
-    const owners = tree.map(({ pid }) => pid);
-    const visible = windowsOf(owners).filter((window) => window.visible && window.title === workerTask && isConsoleWindow(window));
-    return visible.length === 1 ? { tree, visible } : null;
-  }, 25_000);
-  const consoleOwner = consoleTree.visible[0].pid;
-  windowsOf([consoleOwner], true);
-  const consoleClosed = await waitFor("the dedicated console to close", () => {
-    const current = snapshot();
-    return consoleTree.tree.every((process) => !same(current, process));
-  }, 25_000).then(() => true, () => false);
-
+  const consoleProbe = fixedTree.filter((p) => p.pid === sup.pid || workerProcs(snap, cfg).some((worker) => worker.pid === p.pid));
+  const attachments = consoleProbe.map((p) => {
+    const reply = psFile(join(here, "lifecycle", "windows.ps1"), ["-ConsolePid", String(p.pid)]);
+    return { pid: p.pid, result: Number(reply.out), status: reply.status };
+  });
+  windowsOf(windowPids, true);
+  await sleep(5000);
   snap = snapshot();
-  record([2], "closing an owned console (WM_CLOSE) leaves the detached scheduled worker, its tool and supervisor running", consoleClosed && fixedTree.every((p) => same(snap, p)), `test console owner #${consoleOwner}; closed: ${consoleClosed}; ${fixedTree.filter((p) => same(snap, p)).length}/${fixedTree.length} processes still running`);
+  record([2], "the worker and supervisor are detached from any console and survive WM_CLOSE on their own windows",
+    attachments.length === 2 && attachments.every(({ result, status }) => result === 6 && status === 0)
+      && fixedTree.every((p) => same(snap, p)), `AttachConsole results (6 means no console): ${JSON.stringify(attachments)}; after WM_CLOSE: ${fixedTree.filter((p) => same(snap, p)).length}/${fixedTree.length} recorded processes remain.`);
 
   // Criterion 3: duplicates.
   startTask(workerTask); // Task Scheduler is told to start a task that is already running
