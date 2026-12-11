@@ -23,6 +23,9 @@ photos need their own disk plan (Immich's library is the one to watch).
   `PAPERLESS_CONSUMER_RECURSIVE` and duplicate-deleting are off. Paperless *removes the copy you give it* after importing: give it copies.
 - **Business and personal data kept separate.** Run a separate **instance** per kind: `HOMELAB_INSTANCE=personal` or `=business`. An instance has its
   own Compose project, network, database, volumes, secrets file (`/etc/homelab-<service>-<instance>/env`) and port, so nothing is shared between them.
+  Everything is derived and checked together by `deploy/homelab/personal-cloud.sh <service> <personal|business> <config|up|down>`: it refuses a missing or shared secrets
+  file (a business instance **never falls back** to the personal one, not even when the files hold the same content), refuses any `HOMELAB_*` variable that disagrees with the
+  instance, and the compose files themselves have no default for the instance, secrets file or port, so running them directly without the wrapper fails. Ports: Nextcloud 8180 / 8181, Paperless 8010 / 8011, Immich 2283 / 2284 (personal / business).
   Back them up and restore them separately (`deploy/homelab/backup/`). Do not put client material on the personal instance.
 - **No exposure to external AI.** Immich's machine-learning service (smart search, faces) is **not run**: it downloads models from an outside host and,
   for photos of people, deserves its own decision. `immich-config.json` turns ML, update checks, OAuth, e-mail and reverse geocoding off. Nextcloud's app store is
@@ -41,13 +44,14 @@ photos need their own disk plan (Immich's library is the one to watch).
    ```
    Read the admin password once from that file (`sudo cat`) and put it in your password manager. Immich's file needs both `DB_PASSWORD` and `POSTGRES_PASSWORD`
    (same value). Paperless's needs `POSTGRES_PASSWORD`, `PAPERLESS_DBPASS` (same value), `PAPERLESS_SECRET_KEY`, `PAPERLESS_ADMIN_USER` and `PAPERLESS_ADMIN_PASSWORD`.
-3. Start it: `sudo HOMELAB_INSTANCE=personal HOMELAB_NEXTCLOUD_DOMAIN=<lenovo>.<tailnet>.ts.net docker compose -f deploy/homelab/nextcloud/compose.yml up -d`
-   (for a second instance use `HOMELAB_INSTANCE=business`, a different `HOMELAB_*_PORT` and its own env file path variable).
+3. Start it: `sudo HOMELAB_NEXTCLOUD_DOMAIN=<lenovo>.<tailnet>.ts.net deploy/homelab/personal-cloud.sh nextcloud personal up`
+   (a second instance is `... nextcloud business up`, with its own `/etc/homelab-nextcloud-business/env`; `config` checks the derivation without starting anything).
+   Nextcloud trusts only its own compose network's gateway address as a reverse proxy (10.231.80.1 personal, 10.231.81.1 business), not a whole private range.
 4. Nextcloud, once only, to keep the promises above:
    `docker exec -u www-data nextcloud-personal-app-1 php occ app:disable files_external` and
    `... php occ config:system:set appstoreenabled --type=boolean --value=false`.
 5. Publish: `sudo tailscale serve --bg --https=11443 http://127.0.0.1:8180` (read `tailscale serve status --json` first).
-6. Rollback: `sudo tailscale serve --https=11443 off`, then `sudo docker compose -p nextcloud-personal -f deploy/homelab/nextcloud/compose.yml down` (no `-v`:
+6. Rollback: `sudo tailscale serve --https=11443 off`, then `sudo deploy/homelab/personal-cloud.sh nextcloud personal down` (no `-v`:
    the volumes, and your files, are kept). Nothing here ever removes a volume.
 Before and after each step: `NETWORK.md` section 4 (SSH and Tailscale still work).
 

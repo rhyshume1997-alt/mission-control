@@ -11,7 +11,7 @@ f=$(win "$here/deploy/homelab/$svc/compose.yml")
 T=$(mktemp -d); umask 077; P=$(openssl rand -hex 16); A=$(openssl rand -hex 12); K=$(openssl rand -hex 24)
 export HOMELAB_INSTANCE=hltest
 case $svc in
-  nextcloud) printf 'POSTGRES_PASSWORD=%s\nNEXTCLOUD_ADMIN_USER=admin\nNEXTCLOUD_ADMIN_PASSWORD=%s\n' "$P" "$A" > "$T/env"; export HOMELAB_NEXTCLOUD_ENV_FILE=$(win "$T/env") HOMELAB_NEXTCLOUD_PORT=18180; port=18180; url=http://127.0.0.1:18180/status.php;;
+  nextcloud) printf 'POSTGRES_PASSWORD=%s\nNEXTCLOUD_ADMIN_USER=admin\nNEXTCLOUD_ADMIN_PASSWORD=%s\n' "$P" "$A" > "$T/env"; export HOMELAB_NEXTCLOUD_ENV_FILE=$(win "$T/env") HOMELAB_NEXTCLOUD_PORT=18180 HOMELAB_NEXTCLOUD_SUBNET=10.231.90.0/24 HOMELAB_NEXTCLOUD_GATEWAY=10.231.90.1; port=18180; url=http://127.0.0.1:18180/status.php;;
   paperless-ngx) printf 'POSTGRES_PASSWORD=%s\nPAPERLESS_DBPASS=%s\nPAPERLESS_SECRET_KEY=%s\nPAPERLESS_ADMIN_USER=admin\nPAPERLESS_ADMIN_PASSWORD=%s\n' "$P" "$P" "$K" "$A" > "$T/env"; export HOMELAB_PAPERLESS_ENV_FILE=$(win "$T/env") HOMELAB_PAPERLESS_PORT=18010; port=18010; url=http://127.0.0.1:18010/api/;;
   immich) printf 'POSTGRES_PASSWORD=%s\nDB_PASSWORD=%s\n' "$P" "$P" > "$T/env"; export HOMELAB_IMMICH_ENV_FILE=$(win "$T/env") HOMELAB_IMMICH_PORT=12283; port=12283; url=http://127.0.0.1:12283/api/server/ping;;
   *) echo "unknown service"; exit 2;;
@@ -35,3 +35,7 @@ docker compose -f "$f" -p "$svc-hltest" ps --format '{{.Name}} {{.State}} {{.Hea
 code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "$url"); echo "answers on loopback: HTTP $code"
 docker compose -f "$f" -p "$svc-hltest" ps --format '{{.Publishers}}' | grep -v '^\[\]$' | grep -q '0.0.0.0\|::' && echo "FAIL: published beyond loopback" || echo "PASS: published on 127.0.0.1 only"
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' $(docker compose -f "$f" -p "$svc-hltest" ps -q) 2>/dev/null
+if [ "$svc" = nextcloud ]; then
+  echo "trusted proxies in the app: $(docker exec "$svc-hltest-app-1" printenv TRUSTED_PROXIES)"
+  echo "address the app saw for the loopback request above: $(docker logs "$svc-hltest-app-1" 2>&1 | grep 'status.php' | tail -1 | cut -d' ' -f1)"
+fi

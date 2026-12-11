@@ -1,6 +1,6 @@
 # Immich: phone photo and video backup. PREPARED, not installed; no installer yet. Started once in throwaway Docker on a PC (healthy, answered /api/server/ping); sync, uploads and phones untested.
 # One instance per owner of the photos (HOMELAB_INSTANCE=personal, or another for a different person or for business images).
-#   sudo HOMELAB_INSTANCE=personal docker compose -f deploy/homelab/immich/compose.yml up -d     # OWNER APPROVAL REQUIRED (README.md)
+#   sudo deploy/homelab/personal-cloud.sh immich personal up  (derives and checks the project, secrets file, port and storage together; this file refuses to run on its own)     # OWNER APPROVAL REQUIRED (README.md)
 #
 # Private by design:
 # - 127.0.0.1 only (default 2283); Tailscale Serve is the way in (never Funnel). The phone app talks to the tailnet address.
@@ -11,7 +11,7 @@
 #   immich-config.json turns it off, so search is by date, place from the photo's own data, and albums. Adding it later is a reviewed change.
 # - No update check, no e-mail, no OAuth, no reverse geocoding lookups (all off in immich-config.json, read-only mounted).
 # - Secrets (database password) come from a root-only env file: /etc/homelab-immich-<instance>/env.
-name: immich-${HOMELAB_INSTANCE:-personal}
+name: immich-${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}
 services:
   server:
     # v3.4.2, the latest release on GitHub on 11 December 2026 (digest: the multi-platform index on GitHub Container Registry).
@@ -19,9 +19,9 @@ services:
     networks:
       - photos
     ports:
-      - "127.0.0.1:${HOMELAB_IMMICH_PORT:-2283}:2283"
+      - "127.0.0.1:${HOMELAB_IMMICH_PORT:?set HOMELAB_IMMICH_PORT (use deploy/homelab/personal-cloud.sh)}:2283"
     env_file:
-      - path: ${HOMELAB_IMMICH_ENV_FILE:-/etc/homelab-immich-personal/env}
+      - path: ${HOMELAB_IMMICH_ENV_FILE:?set HOMELAB_IMMICH_ENV_FILE (use deploy/homelab/personal-cloud.sh)}
         required: true
     environment:
       DB_HOSTNAME: db
@@ -68,7 +68,7 @@ services:
     networks:
       - photos
     env_file:
-      - path: ${HOMELAB_IMMICH_ENV_FILE:-/etc/homelab-immich-personal/env}
+      - path: ${HOMELAB_IMMICH_ENV_FILE:?set HOMELAB_IMMICH_ENV_FILE (use deploy/homelab/personal-cloud.sh)}
         required: true
     environment:
       POSTGRES_USER: immich
@@ -135,11 +135,11 @@ services:
       homelab.installer: immich
 networks:
   photos:
-    name: immich_${HOMELAB_INSTANCE:-personal}
+    name: immich_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}
     enable_ipv6: false
 volumes:
   library:
     # The photos and videos. Fixed name per instance; never removed by anything here.
-    name: immich_${HOMELAB_INSTANCE:-personal}_library
+    name: immich_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_library
   db:
-    name: immich_${HOMELAB_INSTANCE:-personal}_db
+    name: immich_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_db

@@ -1,7 +1,7 @@
 # Nextcloud: private cloud storage, sync, phone apps, calendars and contacts. PREPARED, not installed; no installer yet.
 # One instance per kind of data: run it once with HOMELAB_INSTANCE=personal and, if you ever want it, again with HOMELAB_INSTANCE=business
 # (its own project, network, database, volumes, secrets file and port), so business and personal data never share a container or a volume.
-#   sudo HOMELAB_INSTANCE=personal docker compose -f deploy/homelab/nextcloud/compose.yml up -d     # OWNER APPROVAL REQUIRED (README.md)
+#   sudo deploy/homelab/personal-cloud.sh nextcloud personal up  (derives and checks the project, secrets file, port and storage together; this file refuses to run on its own)     # OWNER APPROVAL REQUIRED (README.md)
 #
 # Private by design:
 # - 127.0.0.1 only (default 8180); reached through Tailscale Serve (never Funnel, no router port forward).
@@ -10,7 +10,7 @@
 #   only when you upload them or sync a folder from a device you choose. The "External storage" app is disabled after install (README).
 # - Secrets (database and first admin password) come from a root-only env file, not this file: /etc/homelab-nextcloud-<instance>/env.
 # - No app store and no outside AI: README.md turns the app store off, so no assistant or cloud-AI app can be added by accident.
-name: nextcloud-${HOMELAB_INSTANCE:-personal}
+name: nextcloud-${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}
 services:
   app:
     # 34.0.6 apache: the "production" (stable) tag on Docker Hub on 11 December 2026; the digest is the multi-platform index.
@@ -18,9 +18,9 @@ services:
     networks:
       - cloud
     ports:
-      - "127.0.0.1:${HOMELAB_NEXTCLOUD_PORT:-8180}:80"
+      - "127.0.0.1:${HOMELAB_NEXTCLOUD_PORT:?set HOMELAB_NEXTCLOUD_PORT (use deploy/homelab/personal-cloud.sh)}:80"
     env_file:
-      - path: ${HOMELAB_NEXTCLOUD_ENV_FILE:-/etc/homelab-nextcloud-personal/env}
+      - path: ${HOMELAB_NEXTCLOUD_ENV_FILE:?set HOMELAB_NEXTCLOUD_ENV_FILE (use deploy/homelab/personal-cloud.sh)}
         required: true
     environment:
       # The image installs itself on first start only when it is given the database name, user, password (env file) and host.
@@ -31,7 +31,8 @@ services:
       # The address people type; set to your tailnet name (README.md). Anything else is refused by Nextcloud.
       NEXTCLOUD_TRUSTED_DOMAINS: ${HOMELAB_NEXTCLOUD_DOMAIN:-localhost}
       OVERWRITEPROTOCOL: https
-      TRUSTED_PROXIES: 172.16.0.0/12
+      # Only the compose network's own gateway (where Tailscale Serve's loopback connection arrives from) is trusted, never a whole private range.
+      TRUSTED_PROXIES: ${HOMELAB_NEXTCLOUD_GATEWAY:?set HOMELAB_NEXTCLOUD_GATEWAY (use deploy/homelab/personal-cloud.sh)}
       PHP_MEMORY_LIMIT: 512M
       PHP_UPLOAD_LIMIT: 2G
       TZ: Europe/London
@@ -78,7 +79,7 @@ services:
     networks:
       - cloud
     env_file:
-      - path: ${HOMELAB_NEXTCLOUD_ENV_FILE:-/etc/homelab-nextcloud-personal/env}
+      - path: ${HOMELAB_NEXTCLOUD_ENV_FILE:?set HOMELAB_NEXTCLOUD_ENV_FILE (use deploy/homelab/personal-cloud.sh)}
         required: true
     environment:
       POSTGRES_DB: nextcloud
@@ -143,13 +144,17 @@ services:
       homelab.installer: nextcloud
 networks:
   cloud:
-    name: nextcloud_${HOMELAB_INSTANCE:-personal}
+    name: nextcloud_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}
     enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${HOMELAB_NEXTCLOUD_SUBNET:?set HOMELAB_NEXTCLOUD_SUBNET (use deploy/homelab/personal-cloud.sh)}
+          gateway: ${HOMELAB_NEXTCLOUD_GATEWAY:?set HOMELAB_NEXTCLOUD_GATEWAY (use deploy/homelab/personal-cloud.sh)}
 volumes:
   html:
-    name: nextcloud_${HOMELAB_INSTANCE:-personal}_html
+    name: nextcloud_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_html
   data:
     # Your files. Fixed name per instance; never removed by anything here.
-    name: nextcloud_${HOMELAB_INSTANCE:-personal}_data
+    name: nextcloud_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_data
   db:
-    name: nextcloud_${HOMELAB_INSTANCE:-personal}_db
+    name: nextcloud_${HOMELAB_INSTANCE:?set HOMELAB_INSTANCE to personal or business (use deploy/homelab/personal-cloud.sh)}_db
