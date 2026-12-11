@@ -293,7 +293,7 @@ function TrafficPanel({ board, now, onPick }: { board: TrafficBoard; now: number
         <section aria-labelledby="stc-avail">
           <h3 id="stc-avail" className="text-xs font-semibold uppercase tracking-wide text-muted">Agent availability</h3>
           <ul className="mt-1 grid gap-1 text-sm sm:grid-cols-2" data-testid="traffic-availability">{board.availability.map((a) => (
-            <li key={a.ship} className="rounded-xl border border-border px-3 py-1.5"><span className="font-medium">{a.agent}</span> <span className="text-muted">· {a.presence} · {a.where}</span>{a.pendingApprovals > 0 && <span className="ml-1 rounded-full border border-warn px-1.5 text-xs text-warn">{a.pendingApprovals} approval{a.pendingApprovals === 1 ? "" : "s"} waiting</span>}<span className="block text-xs text-muted">{a.reason}</span></li>))}</ul>
+            <li key={a.ship} className="rounded-xl border border-border px-3 py-1.5"><span className="font-medium">{a.agent}</span> <span className="text-muted">· {a.presence} · {a.where}</span>{a.pendingApprovals > 0 && <span className="ml-1 rounded-full border border-warn px-1.5 text-xs text-warn">{a.pendingApprovals} approval{a.pendingApprovals === 1 ? "" : "s"} waiting{board.provenance === "real" ? "" : " (demonstration)"}</span>}<span className="block text-xs text-muted">{a.reason}</span></li>))}</ul>
         </section>
         <section aria-labelledby="stc-reviews">
           <h3 id="stc-reviews" className="text-xs font-semibold uppercase tracking-wide text-muted">Recorded handoffs and reviews</h3>

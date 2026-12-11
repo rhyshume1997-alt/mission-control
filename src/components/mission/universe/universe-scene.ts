@@ -734,7 +734,7 @@ export class UniverseScene {
       // Nose toward where it is heading; docked ships face outward from their world.
       const target = s.walker.phase === "outbound" ? goal : s.walker.phase === "returning" ? dock : { x: s.walker.pos.x + (s.walker.pos.x - home.group.position.x), y: s.walker.pos.y, z: s.walker.pos.z + (s.walker.pos.z - home.group.position.z) };
       if (!(Math.abs(target.x - s.walker.pos.x) < 1e-3 && Math.abs(target.z - s.walker.pos.z) < 1e-3)) s.root.lookAt(target.x, s.walker.pos.y, target.z);
-      const visible = home.group.visible && (!this.closeup || this.closeup === s.view.home || this.closeup === s.view.at);
+      const visible = home.group.visible && (!this.closeup || this.closeup === s.view.at);
       const d = this.camera.position.distanceTo(s.root.position);
       const level = !visible ? 2 : shipLevel(d, s.size, { lowResource: this.opts.lowResource || !s.loaded });
       s.level = level;
@@ -779,7 +779,7 @@ export class UniverseScene {
       const spread = facilities.length > 1 ? i / (facilities.length - 1) - 0.5 : 0;
       const n = dir.clone().addScaledVector(side, spread * 0.95).addScaledVector(up, (i % 2 ? 0.14 : -0.1)).normalize();
       const { scale } = surfaceScale(n.x, n.y, n.z, seed, style.roughness);
-      const size = b.radius * 0.2;
+      const size = b.radius * 0.14;
       const mesh = new THREE.Mesh(landmarkGeometry(f.shape), mat);
       mesh.position.copy(n).multiplyScalar(b.radius * scale * 0.97);
       q.setFromUnitVectors(yAxis, n);
@@ -802,7 +802,7 @@ export class UniverseScene {
     this.rebuildEdges();
     const target = new THREE.Vector3();
     b.group.getWorldPosition(target);
-    this.flyTo(target, b.radius * 2.7, false, 0.3, dir);
+    this.flyTo(target, b.radius * 4.3, false, 0.3, dir);
   }
 
   exitCloseup(silent = false) {
