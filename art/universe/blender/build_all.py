@@ -1,4 +1,4 @@
-"""Builds every Universe asset and exports one GLB per world, with LODs. NOT RUN, NOT RENDERED.
+"""Builds every Universe asset and exports one GLB per world, with LODs..
 
 Run it with Blender 4.x in the background, from the repository root:
 
@@ -70,14 +70,12 @@ def main():
             render_to(os.path.join(os.path.abspath(render), f"{kind}_{name}.webp"), parts, "hero" if kind == "planet" else "thumbnail")
             bpy.ops.wm.save_as_mainfile(filepath=os.path.join(os.path.abspath(render), f"{kind}_{name}.blend"))
         lods = list(parts)
-        # LOD1 and LOD2 are decimated copies of the surface and a thinner landmark set (landmarks are re-scattered per LOD
-        # by make_planet when it is run with that LOD; here the cheap route is to decimate the LOD0 meshes).
+        # LOD1 and LOD2 are decimated copies of the surface only. Landmarks, lights and rings belong to LOD0.
         for suffix in ("LOD1", "LOD2"):
             ratio = LOD[suffix]["decimate_ratio"]
             for part in parts:
-                if suffix == "LOD2" and part.name.startswith("Landmarks_"):
-                    continue
-                lods.append(add_decimate_lod(part, ratio, suffix))
+                if part.name.startswith(("Surface_", "Station_")):
+                    lods.append(add_decimate_lod(part, ratio, suffix))
         path = os.path.join(out, f"{kind}_{name}.glb")
         export_selected(lods, path)
         print(f"exported {path}")

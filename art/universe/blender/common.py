@@ -1,4 +1,4 @@
-"""Helpers shared by the generators. NOT RUN: written without Blender installed. Run inside Blender (see build_all.py)."""
+"""Helpers shared by the generators. Run inside Blender (see build_all.py)."""
 import math
 import random
 

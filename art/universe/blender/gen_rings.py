@@ -1,4 +1,4 @@
-"""A flat ring of dust or ice around a planet. NOT RUN."""
+"""A flat ring of dust or ice around a planet."""
 import math
 
 import bmesh
@@ -6,7 +6,7 @@ import bmesh
 from common import material, new_object, style
 
 
-def make_ring(name, radius, inner=1.45, outer=2.1, segments=96):
+def make_ring(name, radius, inner=1.3, outer=1.75, segments=96):
     s = style(name)
     bm = bmesh.new()
     # Build the annulus from two circles of vertices.
