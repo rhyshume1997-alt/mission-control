@@ -163,9 +163,9 @@ def build_lod(lod, root, textures_ready):
     main.box("Hull_Dark", (0, -6.3, 0), (3.8, 0.35, 3.2), panel=d["inset"] * 0.6, bevel=0.05 if d["inset"] else 0)
     main.box("Heat_Tiles", (0, -6.52, 0), (3.5, 0.15, 3.0), panel=0)
     seg = d["seg"]
-    add_nozzle(main, "Brushed_Steel", "Hull_Dark", "Engine_Glow", (0, -6.6, 0.55), 0.38, 1.35, 0.78, seg)
-    add_nozzle(main, "Brushed_Steel", "Hull_Dark", "Engine_Glow", (-0.95, -6.6, -0.5), 0.38, 1.35, 0.78, seg)
-    add_nozzle(main, "Brushed_Steel", "Hull_Dark", "Engine_Glow", (0.95, -6.6, -0.5), 0.38, 1.35, 0.78, seg)
+    add_nozzle(main, "Engine_Housing", "Engine_Housing", "Engine_Glow", (0, -6.6, 0.55), 0.38, 1.35, 0.78, seg)
+    add_nozzle(main, "Engine_Housing", "Engine_Housing", "Engine_Glow", (-0.95, -6.6, -0.5), 0.38, 1.35, 0.78, seg)
+    add_nozzle(main, "Engine_Housing", "Engine_Housing", "Engine_Glow", (0.95, -6.6, -0.5), 0.38, 1.35, 0.78, seg)
     if lod != "LOD2":
         for sx, sz in ((-1.55, 1.15), (1.55, 1.15), (-1.55, -1.2), (1.55, -1.2)):
             add_nozzle(main, "Hull_Dark", "Hull_Dark", "Engine_Glow", (sx, -6.55, sz), 0.1, 0.3, 0.2, max(6, seg // 2))
@@ -290,14 +290,15 @@ def main():
     tex = make_surface_textures(os.path.join(opts["out"], "tex"), "claude_ship", size=1024, seed=5)
     lib = MaterialLibrary(tex)
     MATS.update({
-        "Hull_Terracotta": lib.painted_metal("Hull_Terracotta", HULL),
-        "Hull_Cream": lib.painted_metal("Hull_Cream", TRIM),
-        "Hull_Amber": lib.painted_metal("Hull_Amber", ACCENT),
-        "Hull_Dark": lib.dark_metal("Hull_Dark", 0x2c2522),
-        "Brushed_Steel": lib.brushed_metal("Brushed_Steel", 0xB4B8BF),
-        "Heat_Tiles": lib.ceramic_tiles("Heat_Tiles", 0x2a2523),
-        "Glass_Canopy": lib.glass("Glass_Canopy"),
-        "Window_Glow": lib.emissive("Window_Glow", 0xFFD9A0, 1.0, 0x2a1d10),
+        "Hull_Terracotta": lib.painted_metal("Hull_Terracotta", HULL, metallic=0.0, clearcoat=0.0, roughness_scale=1.15),
+        "Hull_Cream": lib.painted_metal("Hull_Cream", TRIM, metallic=0.0, clearcoat=0.0, roughness_scale=1.1),
+        "Hull_Amber": lib.painted_metal("Hull_Amber", ACCENT, metallic=0.0, clearcoat=0.0, roughness_scale=1.1),
+        "Hull_Dark": lib.alloy("Hull_Dark", 0x74777c),
+        "Engine_Housing": lib.painted_metal("Engine_Housing", 0x1d1816, metallic=0.55, clearcoat=0.0, roughness_scale=1.45),
+        "Brushed_Steel": lib.brushed_metal("Brushed_Steel", 0x8f9296, roughness_scale=1.5),
+        "Heat_Tiles": lib.ceramic_tiles("Heat_Tiles", 0x1c1816),
+        "Glass_Canopy": lib.glass("Glass_Canopy", 0x03060c, 0.9),
+        "Window_Glow": lib.emissive("Window_Glow", 0xFFD9A0, 1.0, 0x0a0806),
         "Nav_Red": lib.emissive("Nav_Red", 0xFF1A1A, 1.0, 0x300000),
         "Nav_Green": lib.emissive("Nav_Green", 0x20FF50, 1.0, 0x003010),
         "Nav_Strobe": lib.emissive("Nav_Strobe", 0xFFFFFF, 1.0, 0x303030),

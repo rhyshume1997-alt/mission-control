@@ -28,7 +28,9 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   // Read in an effect, never during render, so the server's HTML and the first client render agree.
   const [env, setEnv] = useState<ReturnType<typeof detectEnvironment> | null>(null);
   const [showStats, setShowStats] = useState(false);
-  useEffect(() => { setEnv(detectEnvironment()); setShowStats(new URLSearchParams(window.location.search).get("stats") === "1"); }, []);
+  /** The timing overlay is a debug aid: for the realistic view it needs ?stats=overlay (?stats=1 only switches on the measuring hooks). */
+  const [overlayWanted, setOverlayWanted] = useState(false);
+  useEffect(() => { setEnv(detectEnvironment()); const sv = new URLSearchParams(window.location.search).get("stats"); setShowStats(sv === "1" || sv === "overlay"); setOverlayWanted(sv === "overlay"); }, []);
   const [pref, setPref] = useState<RendererPreference>(initialRenderer ?? "auto");
   const [failed, setFailed] = useState<string | null>(null);
   const [profilePref, setProfilePref] = useState<ProfileId | "auto">(initialProfile ?? "auto");
@@ -180,7 +182,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
             </Suspense>
           ) : <Universe2D graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} selected={selected} expanded={expanded} focus={focus} onSelect={choose} />}
           {graph?.fixture && <div className="pointer-events-none absolute left-3 top-3 rounded-full border border-warn bg-black/70 px-3 py-1 text-xs font-semibold text-warn">FIXTURE DATA</div>}
-          {showStats && stats && <pre data-testid="universe-stats" className="absolute bottom-2 left-2 rounded-lg bg-black/70 p-2 text-[10px] text-white">{`cpu ${stats.cpuMsAvg.toFixed(2)} ms (p95 ${stats.cpuMsP95.toFixed(2)})\nfps ${stats.fps.toFixed(0)}  calls ${stats.drawCalls}  tris ${stats.triangles}\ndpr ${stats.pixelRatio}`}</pre>}
+          {showStats && stats && (overlayWanted || choice?.mode !== "real") && <pre data-testid="universe-stats" className="absolute bottom-2 left-2 rounded-lg bg-black/70 p-2 text-[10px] text-white">{`cpu ${stats.cpuMsAvg.toFixed(2)} ms (p95 ${stats.cpuMsP95.toFixed(2)})\nfps ${stats.fps.toFixed(0)}  calls ${stats.drawCalls}  tris ${stats.triangles}\ndpr ${stats.pixelRatio}`}</pre>}
         </div>
         )}
           <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />

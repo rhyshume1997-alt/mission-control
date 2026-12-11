@@ -229,6 +229,9 @@ def panel_height(size, seed, columns=6, rows=5, groove=0.012, rivets=True):
             dy = np.minimum(Y - y0, y1 - Y)
             d = np.minimum(dx, dy)
             height[pm] = (np.clip(d / groove, 0.0, 1.0) ** 0.6)[pm]
+            # A weld bead along the seam: a thin raised ripple just outside the groove, uneven in height.
+            bead = np.exp(-(((d - groove * 2.7) / (groove * 0.32)) ** 2)) * (0.10 + 0.07 * np.sin((X + Y) * size * 0.55))
+            height[pm] += bead[pm].astype(np.float32)
             if rivets:
                 # Rivets sit just inside the edge, spaced along it.
                 for t in np.linspace(0.08, 0.92, 7):
@@ -237,6 +240,23 @@ def panel_height(size, seed, columns=6, rows=5, groove=0.012, rivets=True):
                         height += np.where(r2 < (groove * 0.35) ** 2, 0.18, 0.0).astype(np.float32) * pm
     height = height * 0.7 + 0.04 * _tile_noise(size, 64, seed + 3, 2)
     return height, ids
+
+
+def alloy_height(size, seed):
+    """Brushed structural alloy: fine directional streaks, bolt heads on a grid and a few rippled weld beads."""
+    rng = np.random.default_rng(seed)
+    u = np.arange(size, dtype=np.float32) / size
+    X, Y = np.meshgrid(u, u)
+    rows = rng.random(size).astype(np.float32)
+    rows = np.convolve(np.pad(rows, 3, mode="wrap"), np.array([1, 2, 3, 4, 3, 2, 1], np.float32) / 16.0, mode="valid")
+    h = 0.5 + 0.22 * (rows[:, None] - 0.5) + 0.03 * _tile_noise(size, 48, seed + 4, 2)
+    for gx in np.linspace(0.06, 0.94, 8):
+        for gy in np.linspace(0.06, 0.94, 8):
+            r2 = (X - gx) ** 2 + (Y - gy) ** 2
+            h += np.where(r2 < 0.014 ** 2, 0.20, 0.0) - np.where((r2 > 0.014 ** 2) & (r2 < 0.019 ** 2), 0.08, 0.0)
+    for y0 in rng.uniform(0.15, 0.85, 3):
+        h += np.exp(-(((Y - y0) / 0.007) ** 2)) * (0.16 + 0.08 * np.sin(X * size * 0.9))
+    return h.astype(np.float32), np.full((size, size), 0.5, np.float32)
 
 
 def tile_height(size, seed, n=8, gap=0.06):
@@ -257,7 +277,7 @@ def make_surface_textures(out_dir, prefix, size=1024, seed=5):
     """Writes <prefix>_wear.png (grey albedo variation), <prefix>_normal.png and <prefix>_orm.png (R occlusion, G roughness,
     B metal) for a plated hull, and the same three for ceramic heat tiles (<prefix>_tiles_*). Returns a dict of paths."""
     paths = {}
-    for kind, (hfun, strength) in {"plate": (lambda: panel_height(size, seed), 2.6), "tiles": (lambda: tile_height(size, seed + 11), 2.2)}.items():
+    for kind, (hfun, strength) in {"plate": (lambda: panel_height(size, seed), 2.6), "tiles": (lambda: tile_height(size, seed + 11), 2.2), "alloy": (lambda: alloy_height(size, seed + 31), 2.4)}.items():
         h, ids = hfun()
         n = normals_from_height(h * 8.0, strength)
         scr = _tile_noise(size, 12, seed + 9, 3)
@@ -265,8 +285,13 @@ def make_surface_textures(out_dir, prefix, size=1024, seed=5):
         grime = np.clip(0.5 + 0.35 * dirt + 0.12 * scr, 0, 1)
         wear = np.clip(0.80 + 0.15 * (ids - 0.5) - 0.20 * (1 - h) - 0.12 * np.clip(dirt, 0, 1) + 0.04 * scr, 0.35, 1.0)
         occl = np.clip(0.55 + 0.45 * h, 0, 1)
-        rough = np.clip(0.38 + 0.3 * grime + 0.2 * (1 - h) + 0.06 * scr, 0.18, 0.95) if kind == "plate" else np.clip(0.72 + 0.2 * grime, 0.5, 1.0)
-        metal = np.full_like(h, 0.0) + (0.65 if kind == "plate" else 0.05) * np.clip(1.15 - 0.55 * (1 - h) - 0.2 * dirt, 0, 1)
+        if kind == "plate":
+            rough = np.clip(0.50 + 0.3 * grime + 0.2 * (1 - h) + 0.14 * scr + 0.10 * (ids - 0.5), 0.25, 0.95)  # per-panel and dirt variation
+        elif kind == "alloy":
+            rough = np.clip(0.30 + 0.25 * grime + 0.16 * (h - 0.5) + 0.1 * scr, 0.18, 0.8)
+        else:
+            rough = np.clip(0.72 + 0.2 * grime, 0.5, 1.0)
+        metal = np.full_like(h, 0.0) + (0.65 if kind == "plate" else (0.9 if kind == "alloy" else 0.05)) * np.clip(1.15 - 0.55 * (1 - h) - 0.2 * dirt, 0, 1)
         paths[f"{kind}_wear"] = write_png(os.path.join(out_dir, f"{prefix}_{kind}_wear.png"), wear)
         paths[f"{kind}_normal"] = write_png(os.path.join(out_dir, f"{prefix}_{kind}_normal.png"), n)
         paths[f"{kind}_orm"] = write_png(os.path.join(out_dir, f"{prefix}_{kind}_orm.png"), np.stack([occl, rough, metal], axis=-1))
@@ -330,7 +355,11 @@ class MaterialLibrary:
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
         sep = nt.nodes.new("ShaderNodeSeparateColor")
         nt.links.new(orm.outputs["Color"], sep.inputs["Color"])
-        nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+        if roughness_scale != 1.0:
+            rs = nt.nodes.new("ShaderNodeMath"); rs.operation = "MULTIPLY"; rs.use_clamp = True; rs.inputs[1].default_value = roughness_scale
+            nt.links.new(sep.outputs["Green"], rs.inputs[0]); nt.links.new(rs.outputs["Value"], bsdf.inputs["Roughness"])
+        else:
+            nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
         nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
         if metallic is not None:
             # A metalness override: a constant, so the map is only used for roughness.
@@ -383,6 +412,9 @@ class MaterialLibrary:
         bsdf.inputs["Emission Strength"].default_value = strength
         self._cache[key] = mat
         return mat
+
+    def alloy(self, name, colour_hex, **kw):
+        return self._textured(name, colour_hex, "alloy", metallic=kw.pop("metallic", 0.92), normal_strength=kw.pop("normal_strength", 0.9), **kw)
 
     def dark_metal(self, name, colour_hex=0x16181c):
         return self._textured(name, colour_hex, "plate", metallic=0.8, normal_strength=0.8)

@@ -28,42 +28,90 @@ void main(){
   gl_Position = projectionMatrix * viewMatrix * w;
 }`;
 
+/** Shared by the planet surface (cloud shadows) and the cloud shell: one density field, so shadows sit under the clouds. */
+const CLOUD_FIELD = /* glsl */ `
+${NOISE}
+float fbm3(vec3 p, int oct){ float a = 0.5, s = 0.0; for (int i = 0; i < 7; i++) { if (i >= oct) break; s += a * vnoise(p); p = p * 2.07 + vec3(5.3, 1.7, 9.1); a *= 0.5; } return s; }
+float ridged3(vec3 p, int oct){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { if (i >= oct) break; float n = 1.0 - abs(vnoise(p) * 2.0 - 1.0); s += a * n * n; p = p * 2.13 + vec3(2.9, 7.7, 4.3); a *= 0.5; } return s; }
+// Weather: domain-warped large formations (fronts and storm decks), a latitude-banded flow, fine broken edges and thin wisps.
+float cloudDensity(vec3 d, float angle, int oct){
+  float c = cos(angle), s = sin(angle);
+  vec3 p = vec3(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+  vec3 q = p * 2.6;
+  vec3 w = vec3(vnoise(q * 0.9 + 1.7), vnoise(q * 0.9 + 8.3), vnoise(q * 0.9 + 4.1)) - 0.5;
+  q += w * 1.25;
+  float band = 0.5 + 0.5 * sin((p.y + w.x * 0.3) * 9.0 + w.z * 2.5);
+  float base = fbm3(q * vec3(1.0, 1.5, 1.0), oct) * 0.82 + band * 0.18;
+  float body = smoothstep(CLOUD_LO, CLOUD_HI, base);
+  float broken = fbm3(q * 6.5 + 11.0, oct - 2);
+  float edge = smoothstep(0.34, 0.60, broken + body * 0.5);
+  float wisp = ridged3(q * vec3(3.0, 8.0, 3.0) + 4.0, 2) * smoothstep(0.36, 0.60, base) * (1.0 - body);
+  return clamp(body * edge + wisp * 0.35, 0.0, 1.0);
+}
+`;
+
 export const PLANET_FRAG = /* glsl */ `
-uniform sampler2D uAlbedo; uniform sampler2D uNormal; uniform sampler2D uOrm; uniform sampler2D uLights; uniform sampler2D uClouds;
-uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uAtmo; uniform vec3 uAtmoTerm;
-uniform float uCityGlow; uniform float uCloudShift; uniform float uCloudShadow; uniform float uCloudOn; uniform float uHaze; uniform float uEmissiveOnly; uniform float uNormalStrength;
+${CLOUD_FIELD}
+uniform sampler2D uAlbedo; uniform sampler2D uNormal; uniform sampler2D uOrm; uniform sampler2D uLights;
+uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uAtmo; uniform vec3 uAtmoTerm; uniform vec3 uCenter; uniform vec3 uBetaR;
+uniform float uCityGlow; uniform float uCloudAngle; uniform float uCloudShadow; uniform float uCloudOn; uniform float uHaze; uniform float uEmissiveOnly; uniform float uNormalStrength; uniform float uDetail; uniform float uOcean;
 varying vec2 vUv; varying vec3 vNW; varying vec3 vPosW; varying vec3 vE; varying vec3 vN;
 void main(){
   vec3 Ng = normalize(vNW);
   vec3 L = normalize(uSunDir);
   vec3 V = normalize(cameraPosition - vPosW);
   float dGeo = dot(Ng, L);
-  float night = smoothstep(0.08, -0.18, dGeo);
-  float cover = uCloudOn * texture2D(uClouds, vUv + vec2(uCloudShift, 0.0)).a;
-  vec3 lights = texture2D(uLights, vUv).rgb * night * uCityGlow * (1.0 - 0.7 * cover) * 2.6;
+  vec3 dir = normalize(vPosW - uCenter);
+  // City lights: night side only, and hidden under cloud.
+  float night = smoothstep(0.02, -0.14, dGeo);
+  float cover = (uCloudOn > 0.5 && night > 0.01) ? cloudDensity(dir, uCloudAngle, 3) : 0.0;
+  vec3 lights = texture2D(uLights, vUv).rgb * night * uCityGlow * (1.0 - 0.85 * cover) * 2.6;
   if (uEmissiveOnly > 0.5) { gl_FragColor = vec4(lights, 1.0); return; }
   vec3 base = texture2D(uAlbedo, vUv).rgb;
   vec3 nts = texture2D(uNormal, vUv).xyz * 2.0 - 1.0;
   nts.xy *= uNormalStrength;
   vec3 Nm = normalize(vE * nts.x + vN * nts.y + Ng * nts.z);
   float rough = texture2D(uOrm, vUv).g;
-  float term = smoothstep(-0.06, 0.14, dGeo);
-  float diff = max(dot(Nm, L), 0.0) * term;
-  // Cheap cloud shadow: the cloud layer sampled again, shifted along the sun direction as if the clouds sit above the ground.
-  float cs = 0.0;
-  if (uCloudShadow > 0.5) {
-    vec2 sh = vec2(dot(L, vE) * 0.010, -dot(L, vN) * 0.020);
-    cs = uCloudOn * texture2D(uClouds, vUv + vec2(uCloudShift, 0.0) - sh).a * 0.55;
+  float water = uOcean * (1.0 - smoothstep(0.18, 0.32, rough));
+  // Multi-scale terrain: procedural noise on top of the baked maps (albedo breakup and a small normal perturbation), only when close.
+  #ifdef TERRAIN_DETAIL
+  if (water < 0.5) {
+    vec3 pd = dir * 90.0;
+    float n1 = vnoise(pd), n2 = vnoise(pd * 3.7 + 5.0), n3 = vnoise(pd * 11.0 + 9.0);
+    base *= 1.0 + ((n1 - 0.5) * 0.30 + (n2 - 0.5) * 0.22 + (n3 - 0.5) * 0.14) * uDetail;
+    vec3 g = vec3(vnoise(pd * 3.7 + 5.0 + vec3(0.08, 0, 0)) - n2, vnoise(pd * 3.7 + 5.0 + vec3(0, 0.08, 0)) - n2, vnoise(pd * 3.7 + 5.0 + vec3(0, 0, 0.08)) - n2);
+    Nm = normalize(Nm - (g - Ng * dot(g, Ng)) * 0.9 * uDetail);
   }
-  vec3 col = base * (uSunColor * diff * (1.0 - cs) + vec3(0.012, 0.015, 0.025));
+  #endif
+  // A physically informed terminator: the sun is reddened by the length of atmosphere it crosses, and the edge of the day is soft.
+  float mu = max(dGeo, 0.0);
+  vec3 trans = exp(-uBetaR * 0.9 / (mu + 0.10));
+  vec3 sunC = uSunColor * mix(vec3(1.0), trans * 1.6, 0.85);
+  float term = smoothstep(-0.07, 0.10, dGeo);
+  float diff = max(dot(Nm, L), 0.0) * term;
+  float cs = 0.0;
+  if (uCloudShadow > 0.5 && dGeo > -0.1) {
+    // Project the surface point towards the sun onto the cloud deck, and sample the same density field there.
+    vec3 pc = normalize(dir + L * 0.045 / max(dGeo, 0.25));
+    cs = uCloudOn * cloudDensity(pc, uCloudAngle, 4) * 0.7;
+  }
+  vec3 ambient = vec3(0.006, 0.008, 0.016) + uAtmo * 0.012 * smoothstep(-0.3, 0.4, dGeo);
+  vec3 col = base * (sunC * diff * (1.0 - cs) + ambient);
   vec3 H = normalize(L + V);
-  float shin = mix(10.0, 260.0, 1.0 - rough);
-  col += uSunColor * pow(max(dot(Nm, H), 0.0), shin) * (1.0 - rough) * (1.0 - rough) * 1.1 * term * (1.0 - cs);
-  // Rim haze: the planet's own limb brightens towards the sun, blue-white by day and warm at the terminator.
   float nv = clamp(dot(Ng, V), 0.0, 1.0);
-  float rim = pow(1.0 - nv, 3.0);
-  vec3 atm = mix(uAtmoTerm, uAtmo, smoothstep(0.0, 0.5, dGeo));
-  col += atm * rim * smoothstep(-0.2, 0.5, dGeo) * uHaze * 0.8;
+  if (water > 0.01) {
+    // Ocean: Fresnel reflection of the sky and a tight sun glint, darker deep colour underneath.
+    float F = 0.02 + 0.98 * pow(1.0 - clamp(dot(Nm, V), 0.0, 1.0), 5.0);
+    vec3 sky = uAtmo * 0.55 * smoothstep(-0.2, 0.6, dGeo);
+    float glint = pow(max(dot(Nm, H), 0.0), 420.0) * 7.0 + pow(max(dot(Nm, H), 0.0), 60.0) * 0.35;
+    col = mix(col, base * 0.35 * (sunC * diff + ambient) + sky * F, water) + sunC * glint * term * (1.0 - cs) * water * (0.3 + F);
+  } else {
+    float shin = mix(10.0, 200.0, 1.0 - rough);
+    col += sunC * pow(max(dot(Nm, H), 0.0), shin) * (1.0 - rough) * (1.0 - rough) * 0.5 * term * (1.0 - cs);
+  }
+  // Thin limb haze on the surface itself; the real atmosphere is the separate shell.
+  float rim = pow(1.0 - nv, 4.0);
+  col += mix(uAtmoTerm, uAtmo, smoothstep(0.0, 0.5, dGeo)) * rim * smoothstep(-0.1, 0.4, dGeo) * uHaze * 0.35;
   col += lights;
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -71,33 +119,70 @@ void main(){
 }`;
 
 export const CLOUD_FRAG = /* glsl */ `
-uniform sampler2D uClouds; uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uAtmoTerm; uniform float uCloudShift; uniform float uOpacity; uniform float uEmissiveOnly;
+${CLOUD_FIELD}
+uniform vec3 uSunDir; uniform vec3 uSunColor; uniform vec3 uAtmoTerm; uniform vec3 uCenter; uniform vec3 uBetaR; uniform float uCloudAngle; uniform float uOpacity; uniform float uEmissiveOnly;
 varying vec2 vUv; varying vec3 vNW; varying vec3 vPosW; varying vec3 vE; varying vec3 vN;
 void main(){
   if (uEmissiveOnly > 0.5) discard;
-  float a = texture2D(uClouds, vUv + vec2(uCloudShift, 0.0)).a * uOpacity;
-  float d = dot(normalize(vNW), normalize(uSunDir));
-  float lit = smoothstep(-0.12, 0.35, d);
-  vec3 col = uSunColor * (0.02 + 0.98 * lit) * vec3(0.96, 0.96, 0.97);
-  col += uAtmoTerm * exp(-pow(d * 5.0, 2.0)) * 0.35;
-  gl_FragColor = vec4(col, a);
+  vec3 dir = normalize(vPosW - uCenter);
+  vec3 L = normalize(uSunDir);
+  float dens = cloudDensity(dir, uCloudAngle, CLOUD_OCT);
+  if (dens < 0.012) discard;
+  // Self-shadowing: density a little way towards the sun darkens the cloud, so formations have a lit side and a shaded side.
+  float toSun = cloudDensity(normalize(dir + L * 0.03), uCloudAngle, CLOUD_OCT - 2);
+  float d = dot(dir, L);
+  float lit = smoothstep(-0.10, 0.30, d);
+  vec3 sunC = uSunColor * mix(vec3(1.0), exp(-uBetaR * 0.9 / (max(d, 0.0) + 0.10)) * 1.6, 0.85);
+  float shade = exp(-toSun * 2.2) * 0.8 + 0.2;
+  vec3 col = sunC * lit * shade * vec3(0.98, 0.97, 0.95);
+  col += uAtmoTerm * exp(-pow(d * 5.0, 2.0)) * 0.25 * dens;
+  col += vec3(0.004, 0.006, 0.012);
+  gl_FragColor = vec4(col, clamp(dens * uOpacity, 0.0, 1.0));
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
+/** The atmosphere: a separate shell. Single scattering along the view ray, with Rayleigh and Mie phase functions and optical depth. */
 export const ATMO_FRAG = /* glsl */ `
-uniform vec3 uSunDir; uniform vec3 uAtmo; uniform vec3 uAtmoTerm; uniform float uIntensity; uniform float uEmissiveOnly;
+uniform vec3 uSunDir; uniform vec3 uCenter; uniform vec3 uBetaR; uniform vec3 uBetaM; uniform vec3 uSunColor;
+uniform float uRadius; uniform float uAtmoHeight; uniform float uIntensity; uniform float uEmissiveOnly;
 varying vec2 vUv; varying vec3 vNW; varying vec3 vPosW; varying vec3 vE; varying vec3 vN;
+vec2 sph(vec3 ro, vec3 rd, float r){ float b = dot(ro, rd); float c = dot(ro, ro) - r * r; float h = b * b - c; if (h < 0.0) return vec2(-1.0); h = sqrt(h); return vec2(-b - h, -b + h); }
 void main(){
   if (uEmissiveOnly > 0.5) discard;
-  vec3 N = normalize(vNW); vec3 V = normalize(cameraPosition - vPosW); vec3 L = normalize(uSunDir);
-  float nv = abs(dot(N, V));
-  float rim = pow(1.0 - nv, 3.2);
-  float d = dot(N, L);
-  float lit = smoothstep(-0.35, 0.55, d);
-  vec3 col = mix(uAtmoTerm, uAtmo, smoothstep(0.0, 0.6, d));
-  float a = rim * lit * uIntensity;
-  gl_FragColor = vec4(col * a, 1.0);
+  vec3 ro = (cameraPosition - uCenter) / uRadius;
+  vec3 rd = normalize(vPosW - cameraPosition);
+  float Ra = 1.0 + uAtmoHeight;
+  vec2 ta = sph(ro, rd, Ra);
+  if (ta.y < 0.0) discard;
+  float t0 = max(ta.x, 0.0), t1 = ta.y;
+  vec2 tp = sph(ro, rd, 1.0);
+  if (tp.x > 0.0) t1 = min(t1, tp.x);
+  if (t1 <= t0) discard;
+  vec3 L = normalize(uSunDir);
+  float cosT = dot(rd, L);
+  float phR = 0.0596831 * (1.0 + cosT * cosT);
+  float g = 0.76; float phM = 0.0795775 * (1.0 - g * g) * (1.0 + cosT * cosT) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * cosT, 1.5));
+  float H = uAtmoHeight * 0.35; // scale height
+  const int N = 8;
+  float dt = (t1 - t0) / float(N);
+  vec3 sumR = vec3(0.0), sumM = vec3(0.0); float odR = 0.0, odM = 0.0;
+  for (int i = 0; i < N; i++) {
+    vec3 p = ro + rd * (t0 + dt * (float(i) + 0.5));
+    float h = max(length(p) - 1.0, 0.0);
+    float dR = exp(-h / H) * dt, dM = exp(-h / (H * 0.35)) * dt;
+    odR += dR; odM += dM;
+    // Optical depth towards the sun from this sample: a short march-free estimate, thicker the lower the sun is at p.
+    float mu = dot(normalize(p), L);
+    vec2 ts = sph(p, L, Ra);
+    float shadow = sph(p, L, 1.0).x > 0.0 ? 0.0 : 1.0;
+    float lenS = max(ts.y, 0.0);
+    vec3 tau = (uBetaR * exp(-h / H) + uBetaM * exp(-h / (H * 0.35))) * lenS * 0.5;
+    vec3 att = exp(-(uBetaR * odR + vec3(uBetaM.x) * odM) - tau);
+    sumR += dR * att * shadow; sumM += dM * att * shadow;
+  }
+  vec3 col = uSunColor * (sumR * uBetaR * phR + sumM * uBetaM.x * phM) * uIntensity;
+  gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
