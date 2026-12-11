@@ -124,6 +124,10 @@ The new shaders cost more CPU time at Low and Ambient (3.8 and 6.2 ms, from shad
 | Extra VRAM | under 500 MB | under 1 GB | not separated from the browser (whole-machine delta 170 to 380 MB per run) | not proven |
 | Static idle | 0 frames | 0 frames | 0 frames in 3 s | met |
 
+## Journey gap alternative (prepared, not the default)
+
+Today, when a journey record goes stale, is interrupted or is removed, the ship flies home ("returning", then "docked"). That animates a trip no record shows. The alternative is built behind `?journeyGap=hold` (default unchanged, awaiting a ruling): the ship holds where it was last shown, dims, its label reads "Claude ship: journey record unavailable", and it fades out after about 5 seconds (instantly with reduced motion). If the record returns it resumes from where it was held. Browser check (`report-hold.json`): position fixed at the same value for 9 s for stale and removed, label correct, resume works, reduced motion holds with the label. To make it the default, change the initial value of `journeyGap` in `real-scene.ts` to "hold".
+
 ## Owner approval
 
 On 2026-12-11 the owner reviewed the pass-2 planet, Universe home and glass tablet screenshots and said: "like it". That is visual approval for this direction only. Expanding to other worlds still waits for the technical gate on PR 41 (CI and the journey-honesty ruling).
