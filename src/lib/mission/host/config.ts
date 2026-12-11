@@ -1,3 +1,4 @@
+import { parseEnergyConfig } from "../energy/config-file.ts";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkUrl } from "./integration-http.ts";
@@ -75,6 +76,8 @@ export type HostConfig = {
   /** Test hooks only: a local double for the Home Assistant client, or recorded-shape fixture states (never real). */
   homeFetcher?: import("./integration-http.ts").Fetcher;
   homeFixtureStates?: unknown;
+  /** The owner's energy file (MC_ENERGY_CONFIG_FILE): tariff, computer power assumptions, battery what-if, notification switches. A bad file is reported, never half-used. */
+  energyConfig?: { ok: true; config: import("../energy/config-file.ts").EnergyConfig } | { ok: false; error: string };
   /** Allow the clearly labelled energy demonstration preview. Only ever on in a preview or simulated host (MC_ENERGY_DEMO=1). */
   energyDemo?: boolean;
   /** Run the agent scheduler and dispatcher ticker. On in a production build only; tests opt in explicitly. */
@@ -101,6 +104,12 @@ function homeFromEnv(env: NodeJS.ProcessEnv, live: boolean): HostConfig["home"] 
   if (!checked.ok) throw new Error(`The Home Assistant address is not accepted: ${checked.reason}`);
   const tokenFile = env.MC_HA_TOKEN_FILE?.trim();
   return { home: { ...parsed.data, haUrl: parsed.data.haUrl.replace(/\/+$/, "") }, ...(tokenFile ? { tokenFile } : {}) };
+}
+
+function energyConfigFromEnv(env: NodeJS.ProcessEnv, live: boolean): HostConfig["energyConfig"] {
+  const file = env.MC_ENERGY_CONFIG_FILE?.trim();
+  if (!live || !file) return undefined;
+  try { return parseEnergyConfig(JSON.parse(readFileSync(file, "utf8"))); } catch { return { ok: false, error: "The energy file could not be read as JSON." }; }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
@@ -145,6 +154,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     execDevelop: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_EXEC_DEVELOP === "1",
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
+    energyConfig: energyConfigFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),
     home: homeFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),
     energyDemo: env.MC_ENERGY_DEMO === "1" && (previewSession || env.MC_PLATFORM_SIMULATION === "1"),
     n8n: n8nFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),

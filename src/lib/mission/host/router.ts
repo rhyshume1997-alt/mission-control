@@ -600,7 +600,7 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         },
       });
     }
-    if (path === "/api/v1/energy") {
+    if (path === "/api/v1/energy" || path === "/api/v1/energy/recommendations") {
       return await ctx.energy({ request, path, json, url, operator: () => { const session = userFromRequest(ctx, request); return session?.role === "operator" ? session : null; } });
     }
     if (path.startsWith("/api/v1/integrations/")) {
