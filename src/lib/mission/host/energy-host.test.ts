@@ -67,6 +67,30 @@ describe("GET /api/v1/energy", () => {
       assert.deepEqual(body.ozo.facts, []);
     } finally { f.close(); }
   });
+  it("shows Not configured when Home Assistant is connected with no energy sensors mapped", async () => {
+    const sunshineOnly = homeConfigSchema.parse({ ...home, entities: { sunshine: home.entities.sunshine } });
+    const f = await setup({ energyDemo: true }, true, sunshineOnly);
+    try {
+      const response = await f.get("/api/v1/energy");
+      assert.equal(response.status, 200);
+      const { view, demoNotice } = await response.json() as { view: EnergyView; demoNotice: string | null };
+      assert.equal(view.status, "not_configured");
+      assert.match(view.statusText, /^Not configured/);
+      assert.ok(view.nodes.every((node) => !node.watts.available));
+      assert.equal(demoNotice, null);
+    } finally { f.close(); }
+  });
+
+  it("shows Unavailable when energy sensors are mapped but supply no readings", async () => {
+    const f = await setup({}, true, home, []);
+    try {
+      const response = await f.get("/api/v1/energy");
+      assert.equal(response.status, 200);
+      const { view } = await response.json() as { view: EnergyView };
+      assert.equal(view.status, "unavailable");
+    } finally { f.close(); }
+  });
+
   it("is operator only (404 without a session), GET or a what-if POST only (405 for anything else), and refuses demo outside a preview host", async () => {
     const f = await setup();
     try {

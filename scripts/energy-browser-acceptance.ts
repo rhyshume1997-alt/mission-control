@@ -5,16 +5,16 @@
  * Playwright's Chromium through the Actual and Demo views in both the 3D and the flat diagram, asserts what is on screen and
  * writes screenshots. The demonstration is invented data; nothing here reaches a real service.
  *
- * Usage: node scripts/energy-browser-acceptance.ts <outDir>
+ * Usage: node scripts/energy-browser-acceptance.ts <outDir> [--mode-switch-only]
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type BrowserContext, type Page } from "playwright";
 
 const outDir = process.argv[2];
-if (!outDir) { console.error("Usage: node scripts/energy-browser-acceptance.ts <outDir>"); process.exit(2); }
+if (!outDir) { console.error("Usage: node scripts/energy-browser-acceptance.ts <outDir> [--mode-switch-only]"); process.exit(2); }
 mkdirSync(outDir, { recursive: true });
 const PORT = 5491;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -84,47 +84,52 @@ async function run(page: Page, s: Scenario) {
   await page.screenshot({ path: join(outDir, `${s.name}-page.png`), fullPage: false });
 }
 
+async function checkModeSwitch(ctx: BrowserContext) {
+  // Use the page controls so the same component switches modes without a reload.
+  const overview = await ctx.newPage();
+  const reads: string[] = [];
+  overview.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/v1/energy") reads.push(`${request.method()} ${url.search}`.trim());
+  });
+  const status = overview.locator("section").filter({ has: overview.getByRole("heading", { name: "Status", exact: true }) });
+  const flows = overview.getByRole("img", { name: /Energy flow between/ });
+  const history = overview.locator("section").filter({ has: overview.getByRole("heading", { name: "History", exact: true }) });
+  const demoBanner = overview.getByRole("note").filter({ hasText: "DEMONSTRATION" });
+  const assertActual = async (label: string) => {
+    await status.getByText(/^Not configured\. Add Home Assistant energy sensors/).waitFor({ timeout: 60_000 });
+    check(`${label}: Actual has no demonstration data`, (await demoBanner.count()) === 0
+      && !/420 W|1850 W/.test(await flows.textContent() ?? "")
+      && await history.getByText(/^No energy history is stored yet/).isVisible());
+  };
+  await overview.goto(`${BASE}/energy`, { waitUntil: "domcontentloaded" });
+  await assertActual("before switching");
+  await overview.getByRole("button", { name: "Preview the page with demonstration data" }).click();
+  await demoBanner.waitFor({ timeout: 60_000 });
+  check("Demo labels the invented readings and history", /invented readings/.test(await demoBanner.innerText())
+    && /420 W/.test(await flows.textContent() ?? "")
+    && await history.getByText("Demo · Measured", { exact: true }).isVisible()
+    && !/your own (history|earlier readings|assumptions)|measured at the wall/.test(await overview.locator("body").textContent() ?? ""));
+  await overview.getByRole("button", { name: "Back to real data" }).click();
+  await assertActual("after switching");
+  check("switching in both directions uses GET only", reads.includes("GET ?demo=1")
+    && reads.filter((request) => request === "GET").length >= 2
+    && reads.every((request) => request === "GET" || request === "GET ?demo=1"), reads.join(", "));
+  await overview.close();
+}
+
 async function main() {
   await start();
   const exe = process.env.PW_CHROMIUM_EXE; // set when the installed Chromium build differs from the one Playwright expects
   const browser = await chromium.launch({ ...(exe ? { executablePath: exe } : {}), args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 1100 } });
+    await checkModeSwitch(ctx);
+    if (process.argv.includes("--mode-switch-only")) return;
     const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     for (const s of scenarios) { try { await run(page, s); } catch (e) { check(`${s.name}: ran`, false, (e as Error).message.split("\n")[0]); } }
-    // Use the page controls so the same component switches modes without a reload.
-    const overview = await ctx.newPage();
-    const reads: string[] = [];
-    overview.on("request", (request) => {
-      const url = new URL(request.url());
-      if (url.pathname === "/api/v1/energy") reads.push(`${request.method()} ${url.search}`.trim());
-    });
-    const status = overview.locator("section").filter({ has: overview.getByRole("heading", { name: "Status", exact: true }) });
-    const flows = overview.getByRole("img", { name: /Energy flow between/ });
-    const history = overview.locator("section").filter({ has: overview.getByRole("heading", { name: "History", exact: true }) });
-    const demoBanner = overview.getByRole("note").filter({ hasText: "DEMONSTRATION" });
-    const assertActual = async (label: string) => {
-      await status.getByText(/^Not configured\. Add Home Assistant energy sensors/).waitFor({ timeout: 60_000 });
-      check(`${label}: Actual has no demonstration data`, (await demoBanner.count()) === 0
-        && !/420 W|1850 W/.test(await flows.textContent() ?? "")
-        && await history.getByText(/^No energy history is stored yet/).isVisible());
-    };
-    await overview.goto(`${BASE}/energy`, { waitUntil: "domcontentloaded" });
-    await assertActual("before switching");
-    await overview.getByRole("button", { name: "Preview the page with demonstration data" }).click();
-    await demoBanner.waitFor({ timeout: 60_000 });
-    check("Demo labels the invented readings and history", /invented readings/.test(await demoBanner.innerText())
-      && /420 W/.test(await flows.textContent() ?? "")
-      && await history.getByText("Demo · Measured", { exact: true }).isVisible()
-      && !/your own (history|earlier readings|assumptions)|measured at the wall/.test(await overview.locator("body").innerText()));
-    await overview.getByRole("button", { name: "Back to real data" }).click();
-    await assertActual("after switching");
-    check("switching in both directions uses GET only", reads.includes("GET ?demo=1")
-      && reads.filter((request) => request === "GET").length >= 2
-      && reads.every((request) => request === "GET" || request === "GET ?demo=1"), reads.join(", "));
-    await overview.close();
     // The battery what-if is one POST on submit. Background refreshes every 30 seconds must be GET only and never re-send the inputs.
     const page2 = await ctx.newPage();
     await page2.clock.install();
@@ -139,6 +144,7 @@ async function main() {
     check("what-if POST succeeds", (await posted).status() === 200);
     const calculation = page2.getByTestId("scenario-at");
     await calculation.waitFor({ timeout: 60_000 });
+    const calculatedAt = await calculation.innerText();
     const before = calls.filter((c) => c.method === "GET").length;
     await page2.clock.fastForward(95_000); // three 30 second refreshes
     await page2.waitForTimeout(3000);
@@ -146,7 +152,7 @@ async function main() {
     check("exactly one POST after the calculation and 95 seconds of refreshes", posts === 1, `${posts} POST`);
     check("the background refreshes ran and were all GET", gets > before, `${before} GET before, ${gets} after`);
     check("no query string carries battery inputs", calls.every((c) => !/battery/i.test(c.url)));
-    check("the what-if result stays on screen across refreshes", await calculation.isVisible() && /Battery: 6 kWh/.test(await page2.locator("body").textContent() ?? ""));
+    check("the what-if result stays on screen across refreshes", await calculation.isVisible() && await calculation.innerText() === calculatedAt);
     // Stale what-if answers must never show. POSTs are delayed on purpose so responses arrive late or out of order.
     const submitOn = async (pg: Page, kwh: string, cost = "") => {
       await pg.getByLabel("Capacity (kWh)").fill(kwh);
