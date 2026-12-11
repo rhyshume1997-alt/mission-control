@@ -236,7 +236,7 @@ export function EnergyPage(): ReactNode {
     return () => { abort.abort(); clearInterval(t); };
   }, [operator, mode]);
   // Leaving the mode, or losing operator access, drops any result and cancels any request still on its way.
-  useEffect(() => { resetScenario(); return () => { scnGen.current += 1; scnCtl.current?.abort(); }; // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { resetScenario(); return () => { scnGen.current += 1; scnCtl.current?.abort(); }
   }, [mode, operator]);
   // One calculation is one POST. The result is kept here; nothing re-sends it.
   const submitScenario = (k: string, c: string) => {
