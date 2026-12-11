@@ -162,9 +162,9 @@ describe("real: ship motion kinematics", () => {
     const mid = trace.find((t) => t.phase === "returning")!;
     assert.ok(mid.s > 0 && mid.s < path.length);
   });
-  it("jumps straight to the resting place when motion is not allowed (reduced motion)", () => {
+  it("holds still when motion is not allowed (reduced motion, Static) and never shows an unfinished journey as arrived", () => {
     const up = run(() => true, 1, false).at(-1)!;
-    assert.equal(up.s, path.length); assert.equal(up.dockedAt, "destination"); assert.equal(up.thrusting, false);
+    assert.ok(up.s > 0 && up.s < path.length); assert.equal(up.dockedAt, null); assert.equal(up.docking, false); assert.equal(up.thrusting, false); assert.equal(up.v, 0);
     assert.equal(run(() => false, 1, false).at(-1)!.s, 0);
   });
   it("points the nose along the direction of travel and keeps heading and up perpendicular", () => {

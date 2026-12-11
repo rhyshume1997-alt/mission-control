@@ -6,7 +6,7 @@
  *  - If the record disappears mid-flight the ship brakes and goes home. It never finishes a journey that is no longer backed.
  *  - "Docked at the destination" is only ever reported while `active` and the ship has arrived.
  *  - There is no progress figure and no ETA anywhere: the position along the path is drawing, not a measure of work done.
- *  - Reduced motion (`allowMotion: false`) jumps to the resting place.
+ *  - Reduced motion and Static (`allowMotion: false`) hold still: a recorded journey is parked mid-route (never shown arrived), an idle ship sits at home.
  */
 import type { Vec3 } from "../layout.ts";
 
@@ -81,7 +81,9 @@ export function stepMotion(state: MotionState, path: ShipPath, input: { active: 
   const L = path.length;
   const target = input.active ? L : 0;
   if (!input.allowMotion) {
-    return { s: target, v: 0, bank: 0, phase: input.active ? "holding" : "docked", thrusting: false, docking: false, dockedAt: input.active ? "destination" : "home", facing: 1 };
+    // Still, not moving: a journey in progress is parked mid-route (it has NOT arrived, so it is never shown docked at the
+    // destination), and an idle ship sits at its home dock. The mid-route spot is a drawing choice, not progress.
+    return { s: input.active ? L / 2 : 0, v: 0, bank: 0, phase: input.active ? "holding" : "docked", thrusting: false, docking: false, dockedAt: input.active ? null : "home", facing: 1 };
   }
   const dt = Math.max(0, Math.min(dtSec, 0.1));
   const remaining = Math.abs(target - state.s);

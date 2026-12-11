@@ -136,6 +136,7 @@ export class RealScene {
   private gpuExt: { ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }; pending: WebGLQuery[] } | null = null;
   private gl2: WebGL2RenderingContext | null = null;
   private contexts = 1;
+  private loseExt: WEBGL_lose_context | null = null;
   private recoverTimer = 0;
   private raycaster = new THREE.Raycaster();
   private firstPaint = false;
@@ -634,7 +635,7 @@ export class RealScene {
     const j = shipJourney(this.shipView ?? undefined);
     const active = !!(j.active && this.planets.has(j.destination ?? ""));
     const before = this.motion.phase;
-    this.motion = stepMotion(this.motion, this.path, { active, allowMotion: !this.opts.reducedMotion }, dt);
+    this.motion = stepMotion(this.motion, this.path, { active, allowMotion: this.motionAllowed() }, dt);
     const pose = poseAt(this.path, this.motion);
     sh.group.position.set(pose.pos.x, pose.pos.y, pose.pos.z);
     const z = new THREE.Vector3(pose.heading.x, pose.heading.y, pose.heading.z);
@@ -665,7 +666,9 @@ export class RealScene {
     this.sun.intensity = 3.4 * (1 - 0.92 * stationShadow);
   }
 
-  private shipMoving() { return !!this.ship && (Math.abs(this.motion.v) > 0.01 || this.motion.phase === "departing" || this.motion.phase === "returning"); }
+  /** Reduced motion and Static hold everything still: nothing may force frames there. */
+  private motionAllowed() { return !this.opts.reducedMotion && this.profile.frameCap !== null; }
+  private shipMoving() { return this.motionAllowed() && !!this.ship && (Math.abs(this.motion.v) > 0.01 || this.motion.phase === "departing" || this.motion.phase === "returning"); }
 
   // ----------------------------------------------------------------------------------------------------- camera
   private currentPose(): OrbitPose { return positionToPose({ x: this.camera.position.x, y: this.camera.position.y, z: this.camera.position.z }, { x: this.controls.target.x, y: this.controls.target.y, z: this.controls.target.z }); }
@@ -777,7 +780,7 @@ export class RealScene {
     if (run && !this.running) { this.running = true; this.lastFrame = 0; this.raf = requestAnimationFrame(this.loop); }
     else if (!run && this.running) { this.running = false; cancelAnimationFrame(this.raf); }
   }
-  private animating() { return !!this.transition || this.view.kind === "station-fly" || this.shipMoving() || this.controlsDamping(); }
+  private animating() { return !!this.transition || (this.view.kind === "station-fly" && this.motionAllowed()) || this.shipMoving() || this.controlsDamping(); }
   private controlsDamping() { return this.controls.enableDamping && this.controls.enabled && performance.now() - this.lastInput < 1200; }
   private lastInput = 0;
 
@@ -818,7 +821,7 @@ export class RealScene {
       const s = sampleTransition(this.transition.plan, now - this.transition.start);
       this.applyPose(s.pose);
       if (s.done) { this.transition = null; this.skipBtn.style.display = "none"; this.afterMove(); }
-    } else if (this.view.kind === "station-fly" && !reduced) {
+    } else if (this.view.kind === "station-fly" && this.motionAllowed()) {
       this.flyAzimuth += dt * 0.22;
       const p = this.currentPose();
       this.applyPose({ ...p, azimuth: this.flyAzimuth });
@@ -956,7 +959,9 @@ export class RealScene {
   }
   /** For the evidence script only: asks the browser to lose and restore the context. */
   debugContext(action: "lose" | "restore") {
-    const ext = this.gl2?.getExtension("WEBGL_lose_context");
+    // The extension object is fetched once: asking a lost context for it again returns null.
+    this.loseExt ??= this.gl2?.getExtension("WEBGL_lose_context") ?? null;
+    const ext = this.loseExt;
     if (!ext) return false;
     if (action === "lose") ext.loseContext(); else ext.restoreContext();
     return true;

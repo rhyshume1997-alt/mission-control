@@ -73,3 +73,20 @@ node scripts/sync-universe-models.mjs && node scripts/sync-universe-models.mjs -
 - Rendered with EEVEE at 16 samples, headless, at BelowNormal priority, with the GPU idle. The stills are single frames, not a
   turntable animation. The renders look a little dark next to the planets because the shared lighting rig is used unchanged.
 - Not done: no animation clips, no baked textures, no Draco.
+
+## ASSET REGISTRY: realistic slice (W-REAL)
+
+All four assets are made by Blender 5.3.1 (headless, EEVEE only, no Cycles) from the scripts in `art/universe/blender/real/`. Textures are procedural: they are computed with numpy from the same height field that displaces the surface, and written as PNG. "Baked" here means computed, not a Cycles bake. Nothing was downloaded or bought. The `.blend` sources pack their images, which is why the planet files are large. The texture folder `art/universe/export/` is git-ignored; the committed GLBs hold the compressed textures. Optimise step: `node scripts/universe-real-optimise.mjs` (gltf-transform: resize, WebP, meshopt).
+
+| Asset | Source | Export (public/universe/real/) | Triangles | Textures in the GLB | Animation | Budget |
+|---|---|---|---|---|---|---|
+| Claude's world | `real_planet_claude.py`, `art/universe/renders/real/planet_claude.blend` | `planet_claude.glb` 1,317 KB (2k), `planet_claude_1k.glb` 904 KB | LOD0 16,128, LOD1 2,208, clouds 3,968, 20 crane platforms 9,520 | 2048x1024 albedo, normal, ORM, city lights, clouds (1k variant: 1024x512); platform tiles 512 | none in the file (spin and clouds are done in the shader) | 2k set about 56 MB of GPU memory (calculated), 1k set about 14 MB |
+| Project world | `real_planet_project.py`, `planet_project.blend` | `planet_project.glb` 755 KB, `planet_project_1k.glb` 465 KB | LOD0 16,128, LOD1 2,208, clouds 3,968 | same layout as above | none | as above |
+| Ozo's station | `real_station_ozo.py`, `station_ozo.blend` | `station_ozo.glb` 1,145 KB | LOD0 24,740, LOD1 6,204, LOD2 1,296 (budgets 30k, 8k, 1.5k, asserted in the script) | six 1024x1024 WebP tiles (plating and tiles, each wear, normal, ORM) | none | about 34 MB shared with the ship's tile set (calculated) |
+| Claude's engineering ship | `real_ship_claude.py`, `ship_claude.blend` | `ship_claude.glb` 787 KB | LOD0 20,272, LOD1 3,880, LOD2 1,412 (budgets 25k, 6k, 1.5k) | six 1024x1024 WebP tiles | 4 clips, `Crane_P_Shoulder`, `Crane_P_Elbow`, `Crane_S_Shoulder`, `Crane_S_Elbow`, 24 fps, 5 s loop | as above |
+
+Visual identity. Claude's world: terracotta, amber and cream, a canyon belt, industrial light corridors on the night side, thin dust cirrus, a ring of orbital crane platforms. Project world: a neutral temperate world with sparse town lights. Station: royal blue and white spindle, habitat ring, six spokes, four solar wings, six docking ports with lights. Ship: panelled industrial hull in Claude's terracotta, sponsons, three bell nozzles plus four verniers, a heat-tile shield, a cockpit, red and green navigation lights, a forward docking collar, and two crane arms. Material names that the renderer relies on: `Nav_Red`, `Nav_Green`, `Nav_Strobe`, `Window_Glow`, `Engine_Glow`, `Dock_Lights`.
+
+Stills (1024 px, EEVEE) are in `art/universe/renders/real/*.webp`. Hashes of every committed file are in `art/universe/manifest.sha256` (`node scripts/sync-universe-models.mjs --check`).
+
+Known visual weaknesses: the station's white reads slightly grey (the wear texture is a little heavy), the ship's cockpit windows are small, the planet `.blend` files are large.
