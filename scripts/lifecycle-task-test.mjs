@@ -298,10 +298,10 @@ async function main() {
     `windows owned by the tree: ${JSON.stringify(wins)}`);
   const consolePath = join(process.env.SystemRoot, "System32", "conhost.exe");
   const commandPath = join(process.env.SystemRoot, "System32", "cmd.exe");
-  const console = spawn(consolePath, [commandPath, "/d", "/k", "title", workerTask], { stdio: "ignore", windowsHide: false });
+  const consoleProcess = spawn(consolePath, [commandPath, "/d", "/k", "title", workerTask], { stdio: "ignore", windowsHide: false });
   const consoleTree = await waitFor("the dedicated test console", () => {
     const current = snapshot();
-    const root = current.get(console.pid);
+    const root = current.get(consoleProcess.pid);
     if (!root) return null;
     const tree = [root, ...descendants(current, root.pid)];
     remember(...tree);
