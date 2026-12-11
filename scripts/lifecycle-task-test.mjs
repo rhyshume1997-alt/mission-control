@@ -62,7 +62,13 @@ function windowsRaw(extra) {
   return JSON.parse(line);
 }
 /** Console windows: a classic console, or a Windows Terminal window (Windows 11 hosts Task Scheduler consoles there). */
-const isConsoleWindow = (w) => /^(ConsoleWindowClass|PseudoConsoleWindow|CASCADIA_HOSTING_WINDOW_CLASS)$/.test(w.class);
+// Windows' pseudoconsole HWND is a message target, not a window displayed on the desktop.
+const hasVisibleWindow = (window) => window.visible && window.class !== "PseudoConsoleWindow";
+function consoleAttachment(process) {
+  const reply = psFile(join(here, "lifecycle", "windows.ps1"), ["-ConsolePid", String(process.pid)]);
+  return { pid: process.pid, result: Number(reply.out), status: reply.status };
+}
+const detached = ({ result, status }) => result === 6 && status === 0;
 function psFile(file, fileArgs, { timeout = 180_000 } = {}) {
   const r = spawnSync(powershellExe, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file, ...fileArgs], { encoding: "utf8", windowsHide: true, timeout });
   return { status: r.status, out: ((r.stdout ?? "") + (r.stderr ?? "")).trim() };
@@ -294,18 +300,15 @@ async function main() {
   await sleep(2500);
   const windowPids = fixedTree.map((process) => process.pid);
   const wins = windowsOf(windowPids);
-  record([2], "the supervised worker's process tree has no visible console", wins.every((w) => !w.visible),
+  record([2], "the supervised worker's process tree has no visible console", !wins.some(hasVisibleWindow),
     `windows owned by the tree: ${JSON.stringify(wins)}`);
   const consoleProbe = fixedTree.filter((p) => p.pid === sup.pid || workerProcs(snap, cfg).some((worker) => worker.pid === p.pid));
-  const attachments = consoleProbe.map((p) => {
-    const reply = psFile(join(here, "lifecycle", "windows.ps1"), ["-ConsolePid", String(p.pid)]);
-    return { pid: p.pid, result: Number(reply.out), status: reply.status };
-  });
+  const attachments = consoleProbe.map(consoleAttachment);
   windowsOf(windowPids, true);
   await sleep(5000);
   snap = snapshot();
   record([2], "the worker and supervisor are detached from any console and survive WM_CLOSE on their own windows",
-    attachments.length === 2 && attachments.every(({ result, status }) => result === 6 && status === 0)
+    attachments.length === 2 && attachments.every(detached)
       && fixedTree.every((p) => same(snap, p)), `AttachConsole results (6 means no console): ${JSON.stringify(attachments)}; after WM_CLOSE: ${fixedTree.filter((p) => same(snap, p)).length}/${fixedTree.length} recorded processes remain.`);
 
   // Criterion 3: duplicates.
@@ -394,14 +397,16 @@ async function main() {
     remember(...ctree);
     note(`collector tree: ${ctree.map(brief).join(" > ")}`);
     const longLived = ctree.filter((p) => p.pid === csup.pid || p.name === "python.exe");
-    const cw = windowsOf(ctree.map((p) => p.pid));
-    record([7, 2], "no visible window for the collector; closing every window it owns does not stop it", cw.filter((w) => w.visible).length === 0 && await (async () => {
+    const collectorPids = longLived.map((p) => p.pid);
+    const cw = windowsOf(collectorPids);
+    const collectorAttachments = longLived.map(consoleAttachment);
+    record([7, 2], "the collector is detached and still sends telemetry after WM_CLOSE", !cw.some(hasVisibleWindow) && collectorAttachments.length === 2 && collectorAttachments.every(detached) && await (async () => {
       const n = posts.length;
-      windowsOf(ctree.map((p) => p.pid), true);
+      windowsOf(collectorPids, true);
       await sleep(12_000);
       const snapshotAfterClose = snapshot();
       return posts.length > n && longLived.length === 2 && longLived.every((p) => same(snapshotAfterClose, p));
-    })(), `windows owned by the tree: ${JSON.stringify(cw)}; posts kept arriving`);
+    })(), `core windows: ${JSON.stringify(cw)}; AttachConsole results: ${JSON.stringify(collectorAttachments)}`);
     const env = { ...process.env, MC_COLLECTOR_CONFIG: join(install2, "collector.json") };
     const second = spawnSync(python, ["windows_collector.py"], { cwd: install2, env, encoding: "utf8", windowsHide: true, timeout: 60_000 });
     startTask(collectorTask);
