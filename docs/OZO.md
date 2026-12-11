@@ -179,3 +179,13 @@ A worker without it refuses creative jobs. The worker refuses a path that is a d
 7. Start a Remotion render yourself, approve a second request, and check it waits in the queue and starts when the render ends.
 
 **For the release.** Migration 0042 adds `ws_creative` and a `creative` column on `ws_executions`. The worker declares the `creative_workspace` capability. Migrations 0040 and 0041 are on other branches, so check the numbering when branches meet.
+
+## Routing and approval (policy v7)
+
+- **No model decides a route.** The deterministic resolver (`resolveRoute` in `ozo-route.ts`) is the only decider: an unambiguous request gives a proposal, anything uncertain gives a fixed question. The local model is used for summaries and progress lines only. `modelRoute`, `applyPolicy` and `parseDecision` remain only as tests that a hostile model answer could never loosen the rules; no production path calls them.
+- **A proposal states what it will do:** executor, kind of work, destination project, access (always read only) and action (`send`, `forward_last`, `create_task`, or `prepare_prompt`).
+- **Questions carry options.** A missing executor or project comes back with fixed options; a pick (`choose` on `relay/route`) is added to the owner's words and judged again, so a pick cannot launder a refusal.
+- **Approval is a server record.** `relay/route` records each proposal (`ws_ozo_proposals`: operator, chat, project id, executor, kind of work, action, exact text, forwarded content, policy version, issue and expiry times). The tap, `relay/ozo-approve`, carries only the proposal id (a chat id may only narrow it). The server builds the work from the record, claims the record in one atomic update (a second tap gets the first result and starts nothing), refuses expired, other-chat, other-operator and stale cards, and judges the owner's original words again. There is no fallback to `relay/send`, which stays the owner's own separate path for a message that names its tool.
+- **A task is a note.** Approving a task creates a row in `ws_ozo_tasks` and starts no executor.
+- **Creative prompts are unsigned.** A prompt for Muse or ChatGPT only prepares a local item to copy across (`manual`). It records no proposal, starts no executor and publishes nothing.
+- **Bench:** `node scripts/ozo-route-bench.mjs` scores the model-free route on regression sets 1 to 5. The model bench (`ozo-model-bench.mjs`) is kept as history.

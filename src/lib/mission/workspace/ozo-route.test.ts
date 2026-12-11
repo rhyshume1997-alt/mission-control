@@ -84,7 +84,7 @@ test("uncertainty is a question, never a guess", () => {
 test("needs a stronger model: a proposal to hand the owner's own words to Claude Code, which the owner approves", () => {
   const bad = modelRoute(null, "please pass that on to Claude and fix this long thing", true, "Tolra");
   assert.equal(bad.kind, "stronger");
-  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on to Claude and fix this long thing" });
+  assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "forward_last", to: "claude_code", note: "please pass that on to Claude and fix this long thing" }, "the reply is carried on and the owner's words travel with it, never dropped");
   const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
   assert.equal(noTask.kind, "ask", "a task with no tool named asks who takes it");
 });
