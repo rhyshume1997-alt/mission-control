@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildEnergyView, energySummaryForOzo, POWER_FRESH_MS, type EnergyInput } from "./view.ts";
 import { demoHistory, demoTariff, DEMO_NOTICE } from "./demo.ts";
+import { twinFromView } from "./twin.ts";
 import { parseTariff } from "./tariff.ts";
 
 const NOW = Date.parse("2026-06-10T12:20:00Z");
@@ -106,6 +107,14 @@ describe("energy view: demonstration", () => {
     const assumptions = v.unusual?.assumptions.join("\n") ?? "";
     assert.match(assumptions, /demonstration readings/);
     assert.doesNotMatch(assumptions, /your own history/);
+  });
+
+  it("labels the twin meter as demonstration data", () => {
+    const twin = twinFromView(v);
+    assert.equal(twin.fixture, true);
+    const meter = twin.components.find((component) => component.id === "meter");
+    assert.equal(meter?.watts, 300);
+    assert.match(meter?.detail ?? "", /demonstration/);
   });
 
   it("is marked demonstration in the status and in Ozo's notice, and yields no facts", () => {

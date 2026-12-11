@@ -110,6 +110,11 @@ async function checkModeSwitch(ctx: BrowserContext) {
     && /420 W/.test(await flows.textContent() ?? "")
     && await history.getByText("Demo · Measured", { exact: true }).isVisible()
     && !/your own (history|earlier readings|assumptions)|measured at the wall/.test(await overview.locator("body").textContent() ?? ""));
+  await overview.getByRole("tab", { name: "Twin", exact: true }).click();
+  await overview.getByTestId("part-meter").click();
+  const meter = overview.getByTestId("twin-detail");
+  check("the Demo twin labels the meter as invented", await meter.getByText("Demo · Measured", { exact: true }).isVisible()
+    && await meter.getByText("Invented demonstration reading.", { exact: true }).isVisible());
   await overview.getByRole("button", { name: "Back to real data" }).click();
   await assertActual("after switching");
   check("switching in both directions uses GET only", reads.includes("GET ?demo=1")

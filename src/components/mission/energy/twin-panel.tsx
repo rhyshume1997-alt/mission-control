@@ -17,8 +17,8 @@ const DEF: Record<TwinCategory, string> = {
   illustrative: "A labelled simulation, not a reading.",
 };
 
-function Chip({ c }: { c: TwinCategory }) {
-  return <span className={`rounded border border-border px-1.5 py-0.5 text-[11px] ${TONE[c]}`}>{CATEGORY_TEXT[c]}</span>;
+function Chip({ c, demo }: { c: TwinCategory; demo: boolean }) {
+  return <span className={`rounded border border-border px-1.5 py-0.5 text-[11px] ${TONE[c]}`}>{demo ? "Demo · " : ""}{CATEGORY_TEXT[c]}</span>;
 }
 
 const POS: Record<TwinComponentId, [number, number]> = { solar: [100, 50], battery: [350, 45], ev_charger: [600, 50], meter: [100, 170], house: [350, 170], ev: [600, 170], router: [100, 290], workstation: [350, 290], server: [600, 290] };
@@ -45,7 +45,7 @@ export function Twin2D({ state, selected, onSelect, animate }: { state: TwinStat
         const [x, y] = POS[c.id];
         const dashed = c.category === "unmeasured" || c.category === "illustrative";
         return (
-          <g key={c.id} transform={`translate(${x - 70} ${y - 28})`} role="button" tabIndex={0} aria-label={`${c.name}: ${CATEGORY_TEXT[c.category]}${c.watts !== null ? `, ${c.watts} W` : ""}`} aria-pressed={selected === c.id} onClick={() => onSelect(c.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(c.id); } }} className="cursor-pointer" data-component={c.id} data-category={c.category}>
+          <g key={c.id} transform={`translate(${x - 70} ${y - 28})`} role="button" tabIndex={0} aria-label={`${c.name}: ${state.fixture ? "Demo · " : ""}${CATEGORY_TEXT[c.category]}${c.watts !== null ? `, ${c.watts} W` : ""}`} aria-pressed={selected === c.id} onClick={() => onSelect(c.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(c.id); } }} className="cursor-pointer" data-component={c.id} data-category={c.category}>
             <rect width="140" height="56" rx="8" className={`fill-surface-2 ${selected === c.id ? "stroke-info" : "stroke-border"}`} strokeWidth={selected === c.id ? 3 : 1.5} strokeDasharray={dashed ? "4 4" : undefined} />
             <text x="70" y="21" textAnchor="middle" className="fill-current text-[11px]">{c.name}</text>
             <text x="70" y="42" textAnchor="middle" className={`text-[12px] ${c.watts !== null ? "fill-current font-semibold" : "fill-subtle"}`}>{c.watts !== null ? `${c.watts} W` : CATEGORY_TEXT[c.category]}</text>
@@ -56,11 +56,11 @@ export function Twin2D({ state, selected, onSelect, animate }: { state: TwinStat
   );
 }
 
-function Detail({ c, links }: { c: TwinComponent; links: TwinLink[] }) {
+function Detail({ c, links, demo }: { c: TwinComponent; links: TwinLink[]; demo: boolean }) {
   const mine = links.filter((l) => l.from === c.id || l.to === c.id);
   return (
     <div className="rounded border border-border p-3" data-testid="twin-detail">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{c.name}</h3><Chip c={c.category} /></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{c.name}</h3><Chip c={c.category} demo={demo} /></div>
       <p className="mt-1 text-sm">{c.watts !== null ? <strong>{c.watts} W</strong> : <span className="text-subtle">No value</span>}{c.observedAt !== null && <span className="text-xs text-subtle"> · observed {formatWhen(c.observedAt)}</span>}</p>
       <p className="text-xs text-muted">{c.detail}</p>
       {mine.length > 0 && <ul className="mt-1 text-xs text-muted">{mine.map((l) => <li key={l.id}>{l.caption}</li>)}</ul>}
@@ -99,17 +99,17 @@ export function TwinPanel({ view }: { view: EnergyView }) {
         <div>
           <h3 className="text-sm font-medium">Parts (choose one to see its reading)</h3>
           <ul className="mt-1 grid grid-cols-1 gap-1 sm:grid-cols-2">{state.components.map((c) => (
-            <li key={c.id}><button type="button" aria-pressed={selected === c.id} onClick={() => setSelected(selected === c.id ? null : c.id)} className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1 text-left text-xs ${selected === c.id ? "border-info" : "border-border"}`} data-testid={`part-${c.id}`}><span>{c.name}</span><Chip c={c.category} /></button></li>
+            <li key={c.id}><button type="button" aria-pressed={selected === c.id} onClick={() => setSelected(selected === c.id ? null : c.id)} className={`flex w-full items-center justify-between gap-2 rounded border px-2 py-1 text-left text-xs ${selected === c.id ? "border-info" : "border-border"}`} data-testid={`part-${c.id}`}><span>{c.name}</span><Chip c={c.category} demo={state.fixture} /></button></li>
           ))}</ul>
         </div>
-        <div>{picked ? <Detail c={picked} links={state.links} /> : <p className="text-sm text-muted">Choose a part in the picture or the list to see what is known about it.</p>}</div>
+        <div>{picked ? <Detail c={picked} links={state.links} demo={state.fixture} /> : <p className="text-sm text-muted">Choose a part in the picture or the list to see what is known about it.</p>}</div>
       </div>
       <div>
         <h3 className="text-sm font-medium">Flows</h3>
-        <ul className="text-xs text-muted" data-testid="twin-links">{state.links.map((l) => <li key={l.id} data-link={l.id} data-state={l.state} data-animate={l.animate ? "1" : "0"}>{l.caption}{l.state === "not_measured" ? " (grey, not animated)" : l.animate ? " (animated: measured)" : ""}</li>)}</ul>
+        <ul className="text-xs text-muted" data-testid="twin-links">{state.links.map((l) => <li key={l.id} data-link={l.id} data-state={l.state} data-animate={l.animate ? "1" : "0"}>{l.caption}{l.state === "not_measured" ? " (grey, not animated)" : l.animate ? (state.fixture ? " (animated: demo reading)" : " (animated: measured)") : ""}</li>)}</ul>
         <p className="mt-1 text-xs text-subtle">Lines move only for measured flows. A grey line says Not measured. A source that is not connected has no line. Derived and estimated flows are drawn still.</p>
       </div>
-      <dl className="grid gap-1 text-xs sm:grid-cols-2" aria-label="What the five kinds of figure mean">{(Object.keys(CATEGORY_TEXT) as TwinCategory[]).map((c) => <div key={c} className="flex gap-2"><dt><Chip c={c} /></dt><dd className="text-muted">{DEF[c]}</dd></div>)}</dl>
+      <dl className="grid gap-1 text-xs sm:grid-cols-2" aria-label="What the five kinds of figure mean">{(Object.keys(CATEGORY_TEXT) as TwinCategory[]).map((c) => <div key={c} className="flex gap-2"><dt><Chip c={c} demo={state.fixture} /></dt><dd className="text-muted">{DEF[c]}</dd></div>)}</dl>
     </div>
   );
 }
