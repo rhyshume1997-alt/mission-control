@@ -23,7 +23,7 @@ Open `/kiosk?mode=command` (also `ambient`, `universe`). Without `mode`, the ori
 | Resolve running, game running | Process names (`MC_GAME_PROCESSES`, comma separated, for games) | Resolve checked; game unknown unless set |
 | Lenovo | What the existing Linux collector reports | Not connected on the build PC |
 
-Owner step to enable HWiNFO readings: in HWiNFO64 Settings, tick "Shared Memory Support". This is the owner's setting; nothing here changes it.
+Owner step to enable HWiNFO readings: in HWiNFO64 Settings, tick "Shared Memory Support". (The tablet only says "HWiNFO readings unavailable"; the collector keeps the detailed reason.) This is the owner's setting; nothing here changes it.
 
 ## Thresholds file
 
@@ -35,13 +35,15 @@ With `collectors/measure_overhead.py` over 5 cycles: the new readings (nvidia-sm
 
 ## Tablet feed scope: NEW SCOPE NEEDING CHATGPT REVIEW
 
-`GET /api/v1/tablet/feed` is new. Design:
+`GET /api/v1/tablet/feed` is new. Design, after the first review:
 
-- Needs a signed-in viewer or operator session. No session gives 401. Any method except GET gives 405. Responses are `no-store`.
-- It is read-only and holds counts, states, readings and short ranked briefing text. It omits task titles, reasons that can carry task text, message content, credentials, addresses, file paths and drive serial numbers.
-- The desktop companion's viewer-device token is not accepted here and was not widened.
-- Unattended tablets never hold operator credentials: use a viewer account. The tablet cannot approve or change anything; Ozo's sheet points to the normal assistant sign-in.
-- Tests: `src/lib/mission/host/tablet-feed.test.ts`.
+- **Who may read it.** The operator, and a viewer account the owner has named. An ordinary viewer gets 403. No session gets 401. Collector, worker, companion and viewer-device tokens get 401. Any method but GET gets 405. Responses are `no-store`.
+- **Authorising the tablet account.** Create a viewer account in Mission Control as usual, then set `MC_TABLET_VIEWERS` on the server to its email address (comma separated for up to eight) and restart. No database change is involved. Remove the address and restart to withdraw access.
+- **No free text from other systems.** The feed is built field by field from an allowlist, never by spreading an upstream object. Every reason is a fixed code with a fixed message (for example `hwinfo_unavailable`: "HWiNFO readings unavailable."; `stale`; `unsupported`; `source_error`), and threshold results are fixed codes plus the owner's own numeric limit. A collector's own wording, such as the HWiNFO shared-memory hint, stays on the operator pages and in the collector log.
+- **Fixed labels.** Disks, drives and fans are renumbered ("Disk used 1"), so no mount, path, drive name or serial is sent. Services use fixed names (n8n automation, Home Assistant, Notifications, Uptime Kuma) and category rows (Device collectors, Workers, Business integrations); everything else counts only. Energy keeps seven known sensor kinds with fixed labels and units and numeric values only; no entity IDs. Security uses a fixed set of labels, fixed values and counts. Threshold file problems are a count.
+- **What it omits.** Task, mission and conversation titles, approval text, container, monitor and workflow names, addresses, file paths, email addresses, tokens and drive serial numbers.
+- It is read-only. The desktop companion's viewer-device token is not accepted here and was not widened. Unattended tablets never hold operator credentials; use the named viewer account. The tablet cannot approve or change anything.
+- Tests: `src/lib/mission/host/tablet-feed.test.ts` (who may read it) and the sentinel tests in `src/lib/mission/tablet/tablet.test.ts`, which plant a task title, address, Windows path, email, token-shaped string and container name in every upstream text field and check none appears in the feed or briefing.
 
 ## Testing status
 

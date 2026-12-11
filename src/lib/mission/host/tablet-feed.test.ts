@@ -11,11 +11,12 @@ import { createMissionHost } from "./router.ts";
  */
 const OPERATOR = { email: "operator@localhost", password: "tablet-feed-test-operator-pw" };
 const VIEWER = { email: "tablet@localhost", password: "tablet-feed-test-viewer-pw" };
+const PLAIN = { email: "plain.viewer@localhost", password: "tablet-feed-plain-viewer-pw" };
 
 async function setup(patch: Record<string, unknown> = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "tablet-feed-"));
   const clock = { now: Date.parse("2026-12-10T12:00:00.000Z") };
-  const host = createMissionHost({ dataDir, operatorEmail: OPERATOR.email, operatorPassword: OPERATOR.password, previewSession: false, sessionMs: 3_600_000 * 24, now: () => clock.now, ...patch });
+  const host = createMissionHost({ dataDir, operatorEmail: OPERATOR.email, operatorPassword: OPERATOR.password, previewSession: false, sessionMs: 3_600_000 * 24, now: () => clock.now, tabletViewers: new Set([VIEWER.email]), ...patch });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: unknown) =>
     host.handle(new Request(`http://localhost${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
   const login = async (who: typeof OPERATOR) => (await raw("/api/v1/auth/login", "POST", { "x-mc-request": "1" }, who)).headers.get("set-cookie")!.split(";")[0]!;
@@ -23,8 +24,10 @@ async function setup(patch: Record<string, unknown> = {}) {
   const made = await raw("/api/v1/admin/viewers", "POST", { "x-mc-request": "1", cookie: opCookie }, VIEWER);
   assert.equal(made.status, 200);
   const viewerCookie = await login(VIEWER);
+  assert.equal((await raw("/api/v1/admin/viewers", "POST", { "x-mc-request": "1", cookie: opCookie }, PLAIN)).status, 200);
+  const plainCookie = await login(PLAIN);
   const as = (cookie: string) => (path: string, method = "GET", body?: unknown) => raw(path, method, { "x-mc-request": "1", "sec-fetch-site": "same-origin", cookie }, body);
-  return { host, raw, clock, dir: dataDir, operator: as(opCookie), viewer: as(viewerCookie), opCookie, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  return { host, raw, clock, dir: dataDir, operator: as(opCookie), viewer: as(viewerCookie), plain: as(plainCookie), opCookie, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 
 async function addCollector(f: Awaited<ReturnType<typeof setup>>, name: string, platform: string, inventoryId: string) {
@@ -46,7 +49,7 @@ describe("the tablet feed: who may read it", () => {
     } finally { f.close(); }
   });
 
-  it("lets a viewer and an operator read it, with the same body, uncached", async () => {
+  it("lets the operator and an authorised tablet viewer read it, with identical bodies, uncached", async () => {
     const f = await setup();
     try {
       const v = await f.viewer("/api/v1/tablet/feed");
@@ -57,8 +60,40 @@ describe("the tablet feed: who may read it", () => {
       assert.equal(vb.workstation.status, "not_connected");
       const o = await f.operator("/api/v1/tablet/feed");
       assert.equal(o.status, 200);
-      assert.deepEqual(Object.keys(await o.json()).sort(), Object.keys(vb).sort());
+      assert.deepEqual(await o.json(), vb);
     } finally { f.close(); }
+  });
+
+  it("refuses an ordinary viewer the owner has not authorised, and says nothing about the feed", async () => {
+    const f = await setup();
+    try {
+      for (const method of ["GET", "POST", "DELETE"]) {
+        const r = await f.plain("/api/v1/tablet/feed", method, method === "GET" ? undefined : {});
+        assert.equal(r.status, 403, method);
+        assert.deepEqual(await r.json(), { error: "forbidden" });
+      }
+    } finally { f.close(); }
+    const none = await setup({ tabletViewers: undefined });
+    try {
+      assert.equal((await none.viewer("/api/v1/tablet/feed")).status, 403);
+      assert.equal((await none.operator("/api/v1/tablet/feed")).status, 200);
+    } finally { none.close(); }
+  });
+
+  it("a collector token is refused", async () => {
+    const f = await setup();
+    try {
+      const r = await f.operator("/api/v1/collectors", "POST", { name: "W", platform: "windows", inventoryId: "workstation", intervalSec: 30 });
+      const { token } = (await r.json()) as { token: string };
+      assert.equal((await f.raw("/api/v1/tablet/feed", "GET", { authorization: `Bearer ${token}` })).status, 401);
+    } finally { f.close(); }
+  });
+
+  it("MC_TABLET_VIEWERS names the authorised accounts and nothing else", async () => {
+    const { loadConfig } = await import("./config.ts");
+    const c = loadConfig({ MC_TABLET_VIEWERS: " Tablet@Localhost, not-an-email, a b@c, second@example.com " } as never);
+    assert.deepEqual([...c.tabletViewers!], ["tablet@localhost", "second@example.com"]);
+    assert.equal(loadConfig({} as never).tabletViewers!.size, 0);
   });
 
   it("is read-only: every other method is refused and nothing in the database changes", async () => {
@@ -128,8 +163,8 @@ describe("the tablet feed: what it holds", () => {
       assert.equal(by("gpu.util").source, "nvidia_smi");
       assert.equal(by("gpu.clock").value, 1100);
       assert.equal(by("gpu.hotspot").availability, "unsupported");
-      for (const k of ["cpu.temp", "pump.rpm", "coolant.temp"]) { assert.equal(by(k).availability, "unavailable"); assert.equal(by(k).value, null); assert.equal(by(k).reason, "HWiNFO shared memory not enabled"); }
-      assert.ok(feed.briefing.some((b: any) => /HWiNFO shared memory not enabled/.test(b.text)));
+      for (const k of ["cpu.temp", "pump.rpm", "coolant.temp"]) { assert.equal(by(k).availability, "unavailable"); assert.equal(by(k).value, null); assert.equal(by(k).reason, "HWiNFO readings unavailable."); assert.equal(by(k).reasonCode, "hwinfo_unavailable"); }
+      assert.ok(feed.briefing.some((b: any) => /HWiNFO readings unavailable/.test(b.text)));
     } finally { f.close(); }
   });
 
@@ -179,7 +214,8 @@ describe("the tablet feed: what it holds", () => {
       writeFileSync(join(f.dir, "telemetry-thresholds.json"), "{ not json");
       f.clock.now += 5_000;
       const bad = (await (await f.viewer("/api/v1/tablet/feed")).json()) as any;
-      assert.match(bad.thresholdProblems[0], /not valid JSON/);
+      assert.equal(bad.thresholdProblems, 1);
+      assert.doesNotMatch(JSON.stringify(bad), /not valid JSON/);
       assert.equal(bad.workstation.readings.find((r: any) => r.key === "gpu.temp").level, "no_threshold");
     } finally { f.close(); }
   });

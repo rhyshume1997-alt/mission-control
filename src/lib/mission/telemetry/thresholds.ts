@@ -50,20 +50,25 @@ export function parseThresholds(raw: unknown): { config: ThresholdConfig; errors
 
 /** unknown: no current reading. no_threshold: current, but nobody has said what is too high. */
 export type Level = "ok" | "warn" | "critical" | "unknown" | "no_threshold";
-export type Assessment = { level: Level; reason: string; reliability: Reliability | null };
+export type LevelCode = "no_reading" | "no_threshold" | "within_range" | "above_warn" | "above_critical" | "below_warn" | "below_critical";
+/** `code`, `limit` and `capped` carry the same facts as `reason` without any free text, for screens that must not relay prose. */
+export type Assessment = { level: Level; reason: string; reliability: Reliability | null; code: LevelCode; limit: number | null; capped: boolean };
 
 export function assessReading(reading: Reading | null | undefined, config: ThresholdConfig): Assessment {
-  if (!isCurrent(reading)) return { level: "unknown", reason: reading?.reason ?? "No reading.", reliability: null };
+  if (!isCurrent(reading)) return { level: "unknown", reason: reading?.reason ?? "No reading.", reliability: null, code: "no_reading", limit: null, capped: false };
   const rule = config[reading.key] ?? config[ruleKey(reading.key)];
-  if (!rule) return { level: "no_threshold", reason: "No threshold is set for this sensor.", reliability: null };
+  if (!rule) return { level: "no_threshold", reason: "No threshold is set for this sensor.", reliability: null, code: "no_threshold", limit: null, capped: false };
   const v = reading.value;
   let level: Level = "ok";
   let reason = "Within the configured range.";
-  if (rule.criticalAbove !== undefined && v >= rule.criticalAbove) { level = "critical"; reason = `At or above ${rule.criticalAbove} ${reading.unit}.`; }
-  else if (rule.criticalBelow !== undefined && v <= rule.criticalBelow) { level = "critical"; reason = `At or below ${rule.criticalBelow} ${reading.unit}.`; }
-  else if (rule.warnAbove !== undefined && v >= rule.warnAbove) { level = "warn"; reason = `At or above ${rule.warnAbove} ${reading.unit}.`; }
-  else if (rule.warnBelow !== undefined && v <= rule.warnBelow) { level = "warn"; reason = `At or below ${rule.warnBelow} ${reading.unit}.`; }
+  let code: LevelCode = "within_range";
+  let limit: number | null = null;
+  if (rule.criticalAbove !== undefined && v >= rule.criticalAbove) { level = "critical"; reason = `At or above ${rule.criticalAbove} ${reading.unit}.`; code = "above_critical"; limit = rule.criticalAbove; }
+  else if (rule.criticalBelow !== undefined && v <= rule.criticalBelow) { level = "critical"; reason = `At or below ${rule.criticalBelow} ${reading.unit}.`; code = "below_critical"; limit = rule.criticalBelow; }
+  else if (rule.warnAbove !== undefined && v >= rule.warnAbove) { level = "warn"; reason = `At or above ${rule.warnAbove} ${reading.unit}.`; code = "above_warn"; limit = rule.warnAbove; }
+  else if (rule.warnBelow !== undefined && v <= rule.warnBelow) { level = "warn"; reason = `At or below ${rule.warnBelow} ${reading.unit}.`; code = "below_warn"; limit = rule.warnBelow; }
   // A sensor the owner has not vouched for can raise a warning, never a critical alarm on its own.
-  if (level === "critical" && (rule.reliability === "low" || rule.reliability === "unverified")) { level = "warn"; reason += ` Sensor reliability is ${rule.reliability}, so this is a warning only.`; }
-  return { level, reason, reliability: rule.reliability };
+  let capped = false;
+  if (level === "critical" && (rule.reliability === "low" || rule.reliability === "unverified")) { level = "warn"; capped = true; reason += ` Sensor reliability is ${rule.reliability}, so this is a warning only.`; }
+  return { level, reason, reliability: rule.reliability, code, limit, capped };
 }

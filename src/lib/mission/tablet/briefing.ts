@@ -29,6 +29,9 @@ const num = (r: ReadingView): string => {
 };
 const list = (xs: string[]): string => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
+/** A stable id from the reason code, never from text. */
+const r0 = (m: MachineView, why: string) => m.readings.find((r) => r.reason === why)?.reasonCode ?? "none";
+
 function machineItems(m: MachineView, core: boolean): BriefingItem[] {
   const out: BriefingItem[] = [];
   const card = m.id;
@@ -48,12 +51,12 @@ function machineItems(m: MachineView, core: boolean): BriefingItem[] {
   for (const r of m.readings) {
     if (r.availability === "live" || r.availability === "stale") continue;
     if (r.key === "app.game") continue; // optional, and the owner has to list the games before it can be known
-    const why = r.reason ?? "no reason given";
+    const why = r.reason ?? "The source gave no value.";
     byReason.set(why, [...(byReason.get(why) ?? []), r.label.toLowerCase()]);
   }
   for (const [why, labels] of [...byReason].slice(0, 2)) {
     const shown = labels.slice(0, 4);
-    out.push({ id: `${card}:missing:${why.slice(0, 30)}`, severity: "missing", card, text: `${m.name}: ${list(shown)}${labels.length > shown.length ? ` and ${labels.length - shown.length} more` : ""} not available. ${why.replace(/\.?$/, ".")}` });
+    out.push({ id: `${card}:missing:${r0(m, why)}`, severity: "missing", card, text: `${m.name}: ${list(shown)}${labels.length > shown.length ? ` and ${labels.length - shown.length} more` : ""} not available. ${why.replace(/\.?$/, ".")}` });
   }
   return out;
 }

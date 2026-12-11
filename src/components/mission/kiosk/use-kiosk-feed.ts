@@ -56,7 +56,7 @@ export function usePolledFeed<S>(url: string, fixture: S | null, refreshFixture:
       try {
         const r = await fetch(url, { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: mine.signal });
         if (!alive) return;
-        if (r.status === 401 || r.status === 404) {
+        if (r.status === 401 || r.status === 403 || r.status === 404) {
           dispatch({ type: "signed-out", nextTryAt: Date.now() + SIGNED_OUT_RETRY_MS });
           finish();
           return schedule(SIGNED_OUT_RETRY_MS);

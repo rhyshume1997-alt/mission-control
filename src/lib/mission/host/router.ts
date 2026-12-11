@@ -526,10 +526,12 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work, companionSys(snapshot.sys)));
     }
     if (path === "/api/v1/tablet/feed") {
-      // The restricted tablet feed: readings and counts only, read-only. A signed-in viewer or operator may read it; nobody
-      // else, and no credential of a collector, worker, companion or viewer device. It has no write counterpart.
+      // The restricted tablet feed: readings and counts only, read-only. The operator may read it, and so may a viewer
+      // account the owner has named in MC_TABLET_VIEWERS. An ordinary viewer is refused, and so is every credential of a
+      // collector, worker, companion or viewer device. It has no write counterpart.
       const user = userFromRequest(ctx, request);
       if (!user) return json({ error: "unauthorised" }, 401);
+      if (user.role !== "operator" && !ctx.config.tabletViewers?.has(user.email.toLowerCase())) return json({ error: "forbidden" }, 403);
       if (method !== "GET") return json({ error: "method_not_allowed" }, 405, new Headers({ allow: "GET" }));
       return json(await tabletFor(ctx)(), 200, new Headers({ "cache-control": "no-store" }));
     }

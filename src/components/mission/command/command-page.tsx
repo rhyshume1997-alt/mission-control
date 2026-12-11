@@ -117,7 +117,7 @@ function CommandScreen({ mode: urlMode, fixture, banner }: { mode: DisplayMode; 
       </header>
 
       {banner || simulated ? <p className="cc-banner" role="note">{banner ?? "Simulated host: nothing here is a real measurement."}</p> : null}
-      {!current ? <p className="cc-banner cc-banner-warn" role="alert">{feed.signedOut ? "Signed out. Sign in on this tablet (a viewer account is enough) and this screen recovers by itself." : status.text} No reading below is current.{feed.signedOut ? <> <a href="/" className="cc-link">Open Mission Control</a></> : null}</p> : null}
+      {!current ? <p className="cc-banner cc-banner-warn" role="alert">{feed.signedOut ? "Signed out, or this account is not authorised for the tablet. Sign in with the account the owner has authorised (see docs/COMMAND-CENTRE.md) and this screen recovers by itself." : status.text} No reading below is current.{feed.signedOut ? <> <a href="/" className="cc-link">Open Mission Control</a></> : null}</p> : null}
 
       {mode === "command" ? (
         <div className="cc-stage">

@@ -10,6 +10,7 @@ import { sysWindowsSecurity } from "../sys/windows-security.ts";
 import { parseThresholds, DEFAULT_THRESHOLDS } from "../telemetry/thresholds.ts";
 import { characterActivity } from "./activity.ts";
 import { buildTabletFeed, safeText, type CollectorFacts, type TabletFacts } from "./feed.ts";
+import { REASON_TEXT } from "./codes.ts";
 import { intersects, placeCharacters, violations, type CharacterSlot, type Rect } from "./placement.ts";
 
 const NOW = 1_800_000_000_000;
@@ -69,10 +70,11 @@ describe("the tablet feed: honesty", () => {
       const r = feed.workstation.readings.find((x) => x.key === key)!;
       assert.equal(r.availability, "unavailable", key);
       assert.equal(r.value, null, key);
-      assert.equal(r.reason, "HWiNFO shared memory not enabled");
+      assert.equal(r.reason, "HWiNFO readings unavailable.");
+      assert.equal(r.reasonCode, "hwinfo_unavailable");
       assert.equal(r.level, "unknown");
     }
-    assert.match(feed.briefing.map((b) => b.text).join(" "), /HWiNFO shared memory not enabled/);
+    assert.match(feed.briefing.map((b) => b.text).join(" "), /HWiNFO readings unavailable/);
   });
 
   it("an older collector that sends no readings block still shows every expected sensor, as unavailable", () => {
@@ -154,9 +156,10 @@ describe("the tablet feed: honesty", () => {
     assert.doesNotMatch(JSON.stringify(feed), /SECRET TASK TITLE/);
   });
 
-  it("the thresholds problems are shown, bounded", () => {
+  it("threshold problems are a count only; their text stays on the operator pages", () => {
     const feed = buildTabletFeed(facts({ thresholdProblems: Array.from({ length: 20 }, (_, i) => `problem ${i}`) }));
-    assert.equal(feed.thresholdProblems.length, 5);
+    assert.equal(feed.thresholdProblems, 20);
+    assert.doesNotMatch(JSON.stringify(feed), /problem 1/);
   });
 });
 
@@ -233,5 +236,88 @@ describe("character placement never covers a reading", () => {
     const bad = { lane: { x: 800, y: 0, w: 400, h: 800 }, reserved: geo.reserved, anchors: geo.anchors, axis: "y" as const, characters: slots(4) };
     const out = placeCharacters(bad);
     assert.deepEqual(violations(out, bad), []);
+  });
+});
+
+// ---- no upstream free text reaches the tablet ----
+const SENT = {
+  task: "Pay invoice for Acme Ltd",
+  address: "12 Acacia Avenue, Leeds LS1 4AB",
+  path: "C:\\Users\\rhysh\\secret\\notes.txt",
+  email: "owner.private@example.com",
+  token: ["sk", "live", "ZXCVBNM12345qwerty67890"].join("_"),
+  container: "postgres-prod-ledger",
+};
+const ALL = Object.values(SENT);
+const leaks = (text: string) => ALL.filter((v) => text.includes(v) || text.toLowerCase().includes(v.toLowerCase())).concat(/acme|acacia|rhysh|private@|sk_live|ledger/i.test(text) ? ["pattern"] : []);
+
+describe("the tablet feed: no free text from other systems", () => {
+  const poisoned = (): TabletFacts => {
+    const at = NOW - 2_000;
+    const payload = normalizeTelemetry({
+      cpu: { percent: 30, tempC: null }, memory: { usedBytes: 8e9, totalBytes: 32e9 },
+      storage: [{ mount: SENT.path, usedBytes: 90, totalBytes: 100 }, { mount: SENT.address, usedBytes: 10, totalBytes: 100 }],
+      network: { rxBytesPerSec: 5000, txBytesPerSec: 1000 }, gpu: null, uptimeSec: 100,
+      docker: [{ name: SENT.container, status: `Up ${SENT.task}`, health: "unhealthy" }],
+      readings: [
+        { source: "hwinfo", at, state: "unavailable", reason: `${SENT.path} ${SENT.email} ${SENT.token}`, values: {}, missing: { "cpu.temp": "unavailable", "pump.rpm": "unavailable" } },
+        { source: "nvidia_smi", at, state: "live", reason: SENT.task, values: { "gpu.temp": 70, [`drive.temp.${"ledger_db"}`]: 40, "fan.sentinel": 900 }, labels: { "fan.sentinel": SENT.address, [`drive.temp.${"ledger_db"}`]: SENT.email } },
+      ],
+    }, at)!;
+    const lenovoPayload = normalizeTelemetry({ cpu: { percent: 5, tempC: null }, memory: { usedBytes: 1e9, totalBytes: 8e9 }, storage: [], network: null, gpu: null, uptimeSec: 5, docker: [{ name: SENT.container, status: SENT.task, health: null }] }, at)!;
+    const overview = buildOverview(overviewFacts({
+      collectors: [{ id: SENT.token, name: SENT.email, platform: SENT.path, lastHeartbeatAt: NOW - 1000, intervalSec: 30 }],
+      workers: [{ id: SENT.container, name: SENT.address, online: true, lastSeen: NOW, upgradeNeeded: false, leases: [{ taskId: "t", title: SENT.task, executor: "x", expiresAt: NOW + 1000 }] }],
+      approvals: { pending: [{ id: "a", kind: "send_message", taskId: "t", taskTitle: SENT.task, createdAt: NOW - 1000, expiresAt: NOW + 5000 }], demonstrationPending: 0 },
+      business: { liveFlag: true, live: [{ adapter: "x", label: SENT.address, workspaces: 1, approved: 1, lastRefreshAt: NOW - 1000, lastStatus: SENT.email }], demonstration: [{ adapter: "y", label: SENT.task }] },
+    }));
+    const services = [
+      ...overview.services.filter((s) => s.id !== "home-assistant").map((s) => ({ ...s, name: `${SENT.container} ${s.name}`, group: SENT.path, reason: SENT.task, label: SENT.email })),
+      { id: SENT.token, name: SENT.container, group: SENT.address, state: "degraded", label: SENT.email, stale: false, evidenceAt: NOW, reason: SENT.token },
+      { id: "home-assistant", name: SENT.address, group: SENT.path, state: "operational", label: SENT.task, stale: false, evidenceAt: NOW - 1000, reason: SENT.email },
+    ];
+    const home = { configured: true, readAt: NOW - 1000, estimateTodayPence: 123, evidence: noEvidence(MIN), groups: [{ id: SENT.token, name: SENT.address, configured: true, readings: [
+      { id: "usage-power", label: SENT.email, ok: true, value: 450, unit: SENT.path, reason: SENT.task },
+      { id: "sensor.sentinel_entity", label: SENT.address, ok: true, value: SENT.token, unit: "W", reason: SENT.email },
+      { id: "battery-soc", label: SENT.container, ok: false, value: null, unit: null, reason: SENT.address },
+    ] }] };
+    const sec = { source: "windows-security", device: SENT.container, status: "current", presence: "available", reason: SENT.task, lastReportAt: NOW - 1000, lastSuccessfulAt: NOW - 1000, attention: [SENT.task, SENT.path], notRead: [SENT.address],
+      reading: { observedAt: NOW - 1000, intervalSec: 60, windowHours: 24, state: "ok", reason: SENT.email, defender: { state: "ok", antivirusEnabled: true, signaturesOutOfDate: false }, products: null, firewall: { state: "ok", profiles: [{ name: SENT.container, enabled: true }] }, events: [], counts: { counted: 3 }, threats: null, sysmon: null, truncated: false } } as never;
+    const monitoring = { ...notConnected, status: "current", presence: "available", reason: SENT.task, counts: { online: 1, offline: 1, pending: 0, maintenance: 0, stale: 0, unknown: 0, unmonitored: 0 }, monitors: [{ name: SENT.container, status: "offline", reason: SENT.address }] } as unknown as SysMonitoringView;
+    return facts({
+      collectors: [collector("workstation", "windows", [{ at, payload }], { name: SENT.container }), collector("lenovo", "ubuntu", [{ at, payload: lenovoPayload }], { name: SENT.email })],
+      thresholds: { ...DEFAULT_THRESHOLDS, "gpu.temp": { warnAbove: 60, criticalAbove: 80, reliability: "unverified", note: SENT.address } }, thresholdProblems: [SENT.token, `${SENT.path}: ${SENT.email}`],
+      security: sec, monitoring, overview: { services, home, approvals: { pending: 1 } } as never,
+      characters: [status("claude", { presence: "live", state: "build", reason: SENT.task, counts: { running: 1, waiting: 0, queued: 0 } }), status("ozo", { reason: SENT.address })],
+    });
+  };
+
+  it("no planted task title, address, path, email, token or container name appears anywhere in the feed or briefing", () => {
+    const feed = buildTabletFeed(poisoned());
+    assert.deepEqual(leaks(JSON.stringify(feed)), []);
+    assert.deepEqual(leaks(feed.briefing.map((b) => b.text).join("\n")), []);
+    // The planted facts did take effect, so the test is not passing because nothing was read.
+    assert.equal(feed.workstation.readings.find((r) => r.key === "gpu.temp")!.value, 70);
+    assert.equal(feed.workstation.readings.find((r) => r.key === "gpu.temp")!.level, "warn");
+    assert.ok(feed.services.items.some((i) => i.state === "degraded"));
+    assert.equal(feed.energy.readings.find((r) => r.id === "usage-power")!.value, 450);
+    assert.equal(feed.thresholdProblems, 2);
+  });
+
+  it("family sensors are renumbered, energy keeps only known sensors with fixed labels, services use fixed names", () => {
+    const feed = buildTabletFeed(poisoned());
+    const keys = feed.workstation.readings.map((r) => r.key);
+    assert.ok(keys.includes("disk.used.1") && keys.includes("disk.used.2") && keys.includes("fan.1"));
+    assert.ok(!keys.some((k) => /sentinel|ledger|users/i.test(k)));
+    assert.deepEqual(feed.energy.readings.map((r) => r.id).sort(), ["battery-soc", "usage-power"]);
+    assert.deepEqual(feed.energy.readings.find((r) => r.id === "usage-power"), { id: "usage-power", label: "Power now", value: 450, unit: "W", ok: true, reason: null });
+    for (const s of feed.services.items) assert.ok(["n8n automation", "Home Assistant", "Notifications", "Uptime Kuma", "Device collectors", "Workers", "Business integrations", "Demonstration integrations", "Other services"].includes(s.name), s.name);
+    assert.deepEqual(feed.security.facts.map((f) => f.label).filter((l) => /Sentinel|ledger/i.test(l)), []);
+  });
+
+  it("every reason on the feed is one of the fixed messages", () => {
+    const feed = buildTabletFeed(poisoned());
+    const fixed = new Set(Object.values(REASON_TEXT));
+    for (const m of [feed.workstation, feed.lenovo]) for (const r of m.readings) if (r.reason !== null) assert.ok(fixed.has(r.reason), r.reason);
   });
 });

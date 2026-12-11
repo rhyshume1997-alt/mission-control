@@ -4,7 +4,7 @@ import type { ReadingView } from "./feed.ts";
 import { duration, formatValue, show } from "./format.ts";
 import { DISPLAY_MODES, parseMode, pixelShift, UNIVERSE_SLOT } from "./modes.ts";
 
-const r = (over: Partial<ReadingView>): ReadingView => ({ key: "gpu.temp", label: "GPU temperature", unit: "°C", source: "nvidia_smi", sourceLabel: "nvidia-smi", value: 50, lastValue: 50, measuredAt: 1, ageMs: 1000, availability: "live", reason: null, level: "ok", levelReason: "", reliability: null, ...over });
+const r = (over: Partial<ReadingView>): ReadingView => ({ key: "gpu.temp", label: "GPU temperature", unit: "°C", source: "nvidia_smi", sourceLabel: "nvidia-smi", value: 50, lastValue: 50, measuredAt: 1, ageMs: 1000, availability: "live", reasonCode: null, reason: null, level: "ok", levelReason: "", reliability: null, ...over });
 
 describe("how readings are written", () => {
   it("a live reading shows its number and unit", () => {
