@@ -142,7 +142,7 @@ export const PROBES: Probe[] = [
   },
   {
     source: "executions", kind: "execution.ended", table: "ws_executions",
-    sql: "select id, root_task_id, project, profile, author, reviewer, state, created_at, updated_at from ws_executions where updated_at >= ? and updated_at <= ? and state in ('delivered','stopped') order by updated_at, id limit ?",
+    sql: "select id, root_task_id, project, profile, author, reviewer, state, created_at, updated_at from ws_executions indexed by timeline_executions_updated where updated_at >= ? and updated_at <= ? and state in ('delivered','stopped') order by updated_at, id limit ?",
     map: (r) => make({ sourceId: "executions", table: "ws_executions", id: String(r.id), stamp: "updated_at", at: Number(r.updated_at), kind: "execution.ended", category: "work", actor: agent(r.author), subject: { type: "project", id: text(r.project, 120) }, detail: `Execution ${text(r.state, 20)}`, span: end(Number(r.created_at)) }),
   },
   {
