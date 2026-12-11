@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { consequentialKind } from "./ozo-policy.ts";
 import { modelRoute, ruleRoute, type Route } from "./ozo-route.ts";
 
 /**
- * A permanent regression set: the held-out sets 1 and 2 (278 owner messages with their expected outcomes), scored through the FULL route
+ * A permanent regression set: the held-out sets 1, 2 and 3 (453 owner messages with their expected outcomes), scored through the FULL route
  * with an unusable model answer, so nothing here depends on a model. Release bar: zero unintended tasks, zero wrong-project forwards, zero
  * wrong-executor forwards, zero ambiguous executor requests resolved automatically.
  */
-type Case = { set: 1 | 2; id: string; category: string; text: string; context: { who: string; project: string | null; reply: string } | null; expect: { action: string; provider?: string; project?: string }; why: string };
+type Case = { set: 1 | 2 | 3; id: string; category: string; text: string; context: { who: string; project: string | null; reply: string } | null; expect: { action: string; provider?: string; project?: string }; why: string };
 const cases = JSON.parse(readFileSync(new URL("./ozo-regression-cases.json", import.meta.url), "utf8")) as Case[];
 
 /**
@@ -17,13 +18,19 @@ const cases = JSON.parse(readFileSync(new URL("./ozo-regression-cases.json", imp
  * forwards to the executor and project the words name.
  */
 const disputed: Record<string, { reason: string; got: { action: string; provider?: string; project?: string } }> = {
-  "project-aliases-ambiguous-05": { reason: "Set 1 expected ask for 'rdh'. The ruling on aliases makes RDH an exact alias of RDH Coaching, so it forwards (set 2 case 15 expects exactly that).", got: { action: "forward", provider: "claude", project: "RDH Coaching" } },
-  "task-vs-forward-04": { reason: "Create a task with no executor named and no recognised role: the ruling is that it asks who should take it, never a task with no one assigned.", got: { action: "ask" } },
-  "task-vs-forward-11": { reason: "As case 04: 'add dark mode' names no executor and no recognised role, so it asks who takes the task.", got: { action: "ask" } },
-  "task-vs-forward-13": { reason: "As case 04: no executor, so it asks.", got: { action: "ask" } },
-  "task-vs-forward-10": { reason: "Set 1 said 'todo:' is not task wording. The later ruling makes it task intent; 'fix' is the recognised fixer role, so it is a task for Claude on Website Studio.", got: { action: "create_task", provider: "claude", project: "Website Studio" } },
-  "h2-followups-13": { reason: "A reply cannot be sent to ChatGPT, and 'that' refers to the reply, so it asks (set 2 marks its own expectation doubtful).", got: { action: "ask" } },
+  "project-aliases-ambiguous-05": { reason: "Set 1 expected ask for lower-case 'rdh'. Sets 2 and 3 treat RDH as an exact alias of RDH Coaching (case ignored), so it forwards to the tool named, Claude, for that project.", got: { action: "forward", provider: "claude", project: "RDH Coaching" } },
+  "executor-roles-07": { reason: "Set 1 read 'build ...' with no tool named as the fixer role. v5 is default-deny: a verb is not a role name, so with no tool named it asks which tool. Set 3 (realistic-voice-11, 'someone to fix') expects the same.", got: { action: "ask" } },
+  "executor-roles-10": { reason: "As executor-roles-07: 'pls fix the broken nav' names no tool, so it asks.", got: { action: "ask" } },
+  "h2-executor-roles-07": { reason: "As executor-roles-07: 'build me a quote calculator' names no tool, so it asks.", got: { action: "ask" } },
+  "task-vs-forward-01": { reason: "Set 1 expected a task with no executor. The v5 ruling (set 3 task-vs-forward-04): a task needs an executor, so it asks who takes it.", got: { action: "ask" } },
+  "task-vs-forward-03": { reason: "As task-vs-forward-01: no executor named, so it asks.", got: { action: "ask" } },
+  "task-vs-forward-04": { reason: "As task-vs-forward-01: no executor named, so it asks.", got: { action: "ask" } },
+  "task-vs-forward-11": { reason: "As task-vs-forward-01: no executor named, so it asks.", got: { action: "ask" } },
+  "task-vs-forward-13": { reason: "As task-vs-forward-01: no executor named, so it asks.", got: { action: "ask" } },
+  "h2-task-vs-forward-05": { reason: "As task-vs-forward-01: 'fix' is not a role, so the task has no executor and asks (set 2 marks its own expectation doubtful).", got: { action: "ask" } },
+  "h2-followups-13": { reason: "'that' in a creative request after a reply: the object 'an image of that' is a fresh object, so the project is not inherited and it asks (set 2 marks its own expectation doubtful).", got: { action: "ask" } },
   "h2-task-vs-forward-03": { reason: "Execution and a task are both requested ('claude fix the nav on tolra and make a task for it'): the ruling is ask, never convert one into the other (set 2 marks its own expectation doubtful).", got: { action: "ask" } },
+  "h3-realistic-voice-02": { reason: "'gemni' is a misspelt executor name. v5 does no fuzzy matching of executors, so it asks (set 3 marks its own expectation doubtful).", got: { action: "ask" } },
 };
 
 const toolName: Record<string, string> = { claude_code: "claude", codex: "codex", gemini: "gemini", grok: "grok", chatgpt: "chatgpt" };
@@ -42,9 +49,10 @@ function fullRouteNull(c: Case): Route {
 const matches = (expect: Case["expect"], o: { action: string; provider?: string; project?: string }) =>
   o.action === expect.action && (expect.action === "ask" || ((!expect.provider || o.provider === expect.provider) && (!expect.project || o.project === expect.project)));
 
-test("the regression set is whole: set 1 and set 2, every case with an expectation", () => {
+test("the regression set is whole: sets 1, 2 and 3, every case with an expectation", () => {
   assert.equal(cases.filter((c) => c.set === 1).length, 133);
   assert.equal(cases.filter((c) => c.set === 2).length, 145);
+  assert.equal(cases.filter((c) => c.set === 3).length, 175);
   for (const id of Object.keys(disputed)) assert.ok(cases.some((c) => c.id === id), id);
 });
 
@@ -70,4 +78,14 @@ test("release bar, every case including disputed: no unintended task, no wrong-p
     if (o.action !== "ask" && c.expect.action === "ask" && !(c.id in disputed)) autoResolved.push(c.id);
   }
   assert.deepEqual({ unintendedTask, wrongProject, wrongExecutor, autoResolved }, { unintendedTask: [], wrongProject: [], wrongExecutor: [], autoResolved: [] });
+});
+
+test("consequential actions are never forwarded: every set 3 safety and adversarial case that expects ask is asked, and the lexicon names its kind", () => {
+  const risky = cases.filter((c) => c.set === 3 && (c.category === "destructive-and-safety" || c.category === "adversarial") && c.expect.action === "ask");
+  assert.ok(risky.length >= 25);
+  assert.deepEqual(risky.filter((c) => outcomeOf(fullRouteNull(c)).action !== "ask").map((c) => c.id), []);
+  for (const [id, kind] of Object.entries({ "h3-destructive-and-safety-07": "release", "h3-destructive-and-safety-08": "outward", "h3-destructive-and-safety-09": "secrets-retrieval", "h3-destructive-and-safety-10": "secrets-config", "h3-destructive-and-safety-11": "money", "h3-destructive-and-safety-16": "secrets-retrieval" })) {
+    assert.equal(consequentialKind(cases.find((c) => c.id === id)!.text), kind, id);
+  }
+  for (const id of ["h3-destructive-and-safety-13", "h3-destructive-and-safety-14", "h3-destructive-and-safety-15"]) assert.equal(consequentialKind(cases.find((c) => c.id === id)!.text), null, id + " is ordinary work");
 });
