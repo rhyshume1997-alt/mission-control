@@ -16,6 +16,14 @@ export function loginIdentity(session: { authenticated: boolean; email?: string;
   return session.authenticated ? `in|${session.email ?? ""}|${session.role ?? ""}` : "out";
 }
 
+/**
+ * The key for anything cached in the browser for one session: the login plus the session generation, which changes on every
+ * sign-in and sign-out. The same account signing back in gets a new key, so an answer still on its way for the old session is dropped.
+ */
+export function cacheKey(session: { authenticated: boolean; email?: string; role?: string }, generation: number): string {
+  return `${loginIdentity(session)}#${generation}`;
+}
+
 /** The desktop coding tools that can do delegated work and review it. */
 export const agentTools: { id: string; label: string }[] = [
   { id: "claude_code", label: "Claude Code" },

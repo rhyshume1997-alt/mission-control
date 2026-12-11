@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { getSync } from "../sync-client";
-import { usePlatformSession } from "../platform/client";
-import { loginIdentity } from "./chat-gates";
+import { getSync } from "../sync-client.ts";
+import { getSessionGeneration } from "./session-generation.ts";
+import { createChatListCache } from "./chat-list-cache.ts";
+import { usePlatformSession } from "../platform/client.ts";
+import { cacheKey } from "./chat-gates.ts";
 
 /** Browser side of the AI workspace. Talks only to this Mission Control server; no provider is ever called from the browser. */
 export type Choice = { kind: "auto" } | { kind: "local" } | { kind: "model"; adapter: string; model: string };
@@ -69,33 +71,23 @@ export async function follow(replyId: string, onEvent: (e: StreamEvent) => void,
 // A tiny shared store for the sidebar's chat list, so a new chat or a rename shows at once everywhere. It belongs to the login
 // that fetched it: a list fetched for one login is never shown to another, whatever mounts or remounts in between.
 type ListState = { chats: ChatSummary[]; projects: Project[]; loaded: boolean; error: string | null };
-const emptyList: ListState = { chats: [], projects: [], loaded: false, error: null };
-let listState: ListState & { owner: string } = { ...emptyList, owner: "" };
-const listeners = new Set<() => void>();
-let inflight: { owner: string; p: Promise<void> } | null = null;
-const currentLogin = () => loginIdentity(getSync().session);
-export function refreshChats(): Promise<void> {
-  const owner = currentLogin();
-  if (inflight && inflight.owner === owner) return inflight.p;
-  const p: Promise<void> = ws<{ chats: ChatSummary[]; projects: Project[] }>("GET", "state")
-    .then((s) => { if (owner === currentLogin()) listState = { chats: s.chats, projects: s.projects, loaded: true, error: null, owner }; })
-    .catch((e: unknown) => { if (owner === currentLogin()) listState = { ...(listState.owner === owner ? listState : emptyList), loaded: true, error: e instanceof ApiError ? e.code : "offline", owner }; })
-    .finally(() => { if (inflight?.p === p) inflight = null; for (const l of listeners) l(); });
-  inflight = { owner, p };
-  return p;
-}
+const currentLogin = () => cacheKey(getSync().session, getSessionGeneration());
+const cache = createChatListCache<ChatSummary, Project>(currentLogin, () => ws<{ chats: ChatSummary[]; projects: Project[] }>("GET", "state"), (e) => (e instanceof ApiError ? e.code : "offline"));
+export const refreshChats = cache.refresh;
+/** The cached chat list as the current session may see it. */
+export const chatListNow = cache.now;
 export function useChatList(): ListState {
   const [, setTick] = useState(0);
-  const who = loginIdentity(usePlatformSession());
+  const who = cacheKey(usePlatformSession(), getSessionGeneration());
   useEffect(() => {
     const l = () => setTick((t) => t + 1);
-    listeners.add(l);
-    return () => { listeners.delete(l); };
+    cache.listeners.add(l);
+    return () => { cache.listeners.delete(l); };
   }, []);
   useEffect(() => {
-    if (listState.owner !== who || !listState.loaded) void refreshChats();
+    if (!cache.loadedFor(who)) void refreshChats();
   }, [who]);
-  return listState.owner === who ? listState : emptyList;
+  return chatListNow();
 }
 
 export const usd = (micro: number) => (micro < 10_000 && micro > 0 ? `$${(micro / 1_000_000).toFixed(4)}` : `$${(micro / 1_000_000).toFixed(2)}`);

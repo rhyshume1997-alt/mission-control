@@ -90,20 +90,18 @@ it("forwarding the last reply to a restricted tool is refused and creates nothin
   } finally { f.close(); }
 });
 
-it("an approved next step to a restricted tool is refused and creates nothing", async () => {
+it("a restricted tool is never offered as a next step, and choosing one is refused; nothing is created (default clearance)", async () => {
   const f = await setup();
   try {
+    // Codex, Gemini and Grok are all installed and verified on the worker, and the default clearance is in force.
     const c = await claudeAnswered(f);
-    const first = (await f.json(await f.call("workspace/relay/hop-suggest", "POST", { chatId: c.id }))).hop;
-    assert.ok(first, "a proposal exists");
     const before = f.work();
-    for (const to of ["codex", "gemini", "grok"]) {
-      const changed = await f.call("workspace/relay/hop-change", "POST", { hopId: first.id, to });
-      const hop = (await f.json(changed)).hop;
-      if (!hop) continue; // refused already when the owner picked it: also fine
-      const res = await f.call("workspace/relay/hop-approve", "POST", { hopId: hop.id, digest: hop.digest });
-      assert.ok(res.status >= 400 && res.status < 500, `${to}: ${res.status}`);
-    }
+    const suggested = await f.call("workspace/relay/hop-suggest", "POST", { chatId: c.id });
+    const body = await f.json(suggested);
+    assert.equal(body.hop ?? null, null, `no proposal is made, and in particular none names a restricted tool: ${JSON.stringify(body)}`);
+    assert.match(String(body.why ?? ""), /No other tool is available/);
+    const waiting = f.host.db.prepare("select count(*) as n from ws_hops").get() as { n: number };
+    assert.equal(waiting.n, 0, "no hop row of any state exists");
     assert.deepEqual(f.work(), before);
     assert.equal(await f.claim(), null);
   } finally { f.close(); }
@@ -168,16 +166,16 @@ it("an approved, permitted Claude request gives exactly one execution and one jo
   } finally { f.close(); }
 });
 
-it("a bare yes gives no execution, even with a proposal waiting", async () => {
+it("a bare yes gives no execution, and there is no proposal for it to approve", async () => {
   const f = await setup();
   try {
     const c = await claudeAnswered(f);
-    const hop = (await f.json(await f.call("workspace/relay/hop-suggest", "POST", { chatId: c.id }))).hop;
+    await f.call("workspace/relay/hop-suggest", "POST", { chatId: c.id });
     const before = f.work();
-    const out = await f.json(await f.call("workspace/relay/hop-yes", "POST", { chatId: c.id, text: "yes", proposalId: hop.id, digest: hop.digest }));
-    assert.equal(out.approved, false);
+    const out = await f.json(await f.call("workspace/relay/hop-yes", "POST", { chatId: c.id, text: "yes", proposalId: "00000000-0000-4000-8000-000000000000", digest: "0123456789abcdef" }));
+    assert.notEqual(out.approved, true);
     assert.deepEqual(f.work(), before);
-    assert.equal(f.host.db.prepare("select state from ws_hops where id = ?").get(hop.id)!.state, "proposed");
+    assert.equal((f.host.db.prepare("select count(*) as n from ws_hops").get() as { n: number }).n, 0);
   } finally { f.close(); }
 });
 

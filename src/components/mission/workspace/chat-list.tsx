@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { ApiError, refreshChats, useChatList, ws, type ChatSummary } from "@/lib/mission/workspace/client";
-import { loginIdentity } from "@/lib/mission/workspace/chat-gates";
+import { cacheKey } from "@/lib/mission/workspace/chat-gates";
+import { getSessionGeneration } from "@/lib/mission/workspace/session-generation";
 import { usePlatformSession } from "@/lib/mission/platform/client";
 
 const groupOrder = ["Pinned", "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"];
@@ -120,7 +121,7 @@ export function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   // Results are kept with the login they were fetched for, and shown only to that login.
-  const who = loginIdentity(usePlatformSession());
+  const who = cacheKey(usePlatformSession(), getSessionGeneration());
   const [found, setFound] = useState<{ who: string; hits: Hit[] } | null>(null);
   const hits = found && found.who === who ? found.hits : null;
   const [busy, setBusy] = useState(false);

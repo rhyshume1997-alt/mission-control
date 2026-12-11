@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authorOptions, canUseChat, chatGptProblem, latestToolExecution, loginIdentity, reviewerOptions, toolLabel, visibleHop } from "./chat-gates.ts";
+import { authorOptions, cacheKey, canUseChat, chatGptProblem, latestToolExecution, loginIdentity, reviewerOptions, toolLabel, visibleHop } from "./chat-gates.ts";
 
 test("only a signed-in operator gets the chat; a viewer or an unknown session does not", () => {
   assert.equal(canUseChat({ authenticated: true, role: "operator" }), true);
@@ -62,4 +62,12 @@ test("cached chat lists and search results are keyed to the login: another accou
   assert.notEqual(owner, loginIdentity({ authenticated: true, email: "owner@example.test", role: "viewer" }), "the same account as a viewer");
   assert.equal(loginIdentity({ authenticated: false }), "out");
   assert.equal(loginIdentity({ authenticated: false, email: "owner@example.test", role: "operator" }), "out", "signed out keeps nothing");
+});
+
+test("the cache key moves on with the session generation, so the same account signing back in does not reuse the last one's", () => {
+  const a = { authenticated: true, email: "a@example.test", role: "operator" };
+  assert.equal(cacheKey(a, 3), cacheKey(a, 3));
+  assert.notEqual(cacheKey(a, 3), cacheKey(a, 4), "same account, new session");
+  assert.notEqual(cacheKey(a, 3), cacheKey({ ...a, email: "b@example.test" }, 3));
+  assert.notEqual(cacheKey({ authenticated: false }, 3), cacheKey(a, 3));
 });

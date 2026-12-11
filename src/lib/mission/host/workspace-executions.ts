@@ -276,6 +276,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       port.cancel(user, rootTaskId);
     },
     targets: () => port.targets(),
+    /** Why a tool may not be given work at all (the restricted-executor clearance, as `start` applies it); null when it may. */
+    delegationRefusal: (tool: string): string | null => delegationRefusal(tool, clearance),
     budgetFor: (agentId: string) => port.budgetFor?.(agentId),
     /**
      * `approved` is set for a part of an approved plan: the agent and project the owner approved, and the digest of what
