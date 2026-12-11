@@ -15,7 +15,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Locator, type Page } from "playwright";
 import { createMissionHost } from "../src/lib/mission/host/router.ts";
 
 const outDir = process.argv[2];
@@ -104,7 +104,11 @@ const browser = await chromium.launch({ executablePath: process.env.MC_AUDIT_BRO
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 await context.request.post(`${base}/api/v1/auth/login`, { headers: { "x-mc-request": "1" }, data: { email: "operator@localhost", password: PASSWORD } });
 let shot = 0;
-const snap = async (page: Page, name: string) => { await page.screenshot({ path: join(outDir, "shots", `${String(++shot).padStart(2, "0")}-${name}.png`), fullPage: false }); };
+// A shot of the card that was asserted: it is scrolled into view and captured directly, not the viewport.
+const snap = async (page: Page, name: string, target?: Locator) => {
+  const path = join(outDir, "shots", `${String(++shot).padStart(2, "0")}-${name}.png`);
+  if (target) { await target.scrollIntoViewIfNeeded(); await target.screenshot({ path }); } else await page.screenshot({ path });
+};
 const open = async (chatId: string) => {
   const page = await context.newPage();
   const requests: { url: string; method: string }[] = [];
@@ -129,7 +133,7 @@ try {
     const before = state();
     await say(page, "ask Claude to fix the nav in Tolra");
     await draftCard(page).waitFor({ timeout: 30000 });
-    await snap(page, "01-claude-draft");
+    await snap(page, "01-claude-draft", draftCard(page));
     const same = state();
     check(1, "a named Claude request gives an editable draft only", await draftCard(page).getByText("Nothing has been submitted or approved").isVisible() && await submitButton(page).isEnabled() && same.proposals === before.proposals && same.executions === before.executions, JSON.stringify({ before, same }));
     const box = draftCard(page).getByRole("textbox");
@@ -141,7 +145,7 @@ try {
     await page.route("**/relay/submit-work", async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); });
     await submitButton(page).dblclick();
     await approvalCard(page).waitFor({ timeout: 15000 });
-    await snap(page, "02-claude-approval");
+    await snap(page, "02-claude-approval", approvalCard(page));
     const submitted = state();
     const submitPosts = requests.filter((r) => r.method === "POST" && r.url.includes("relay/submit-work")).length;
     check(3, "submit gives one approval and no execution", submitted.proposals === before.proposals + 1 && submitted.executions === before.executions && submitted.open === before.open + 1, JSON.stringify(submitted));
@@ -159,7 +163,7 @@ try {
     check(4, "approve gives exactly one permitted execution", approved.executions === before.executions + 1 && exec?.author === "claude_code" && exec?.profile === "read_only" && !!exec?.ozo_proposal, JSON.stringify({ approved, exec }));
     check(7.1, "double-clicking Approve sends one request and starts one execution", approvePosts === 1 && approved.executions === before.executions + 1, `posts=${approvePosts} ${JSON.stringify(approved)}`);
     // The worker delivers a fixture reply, used by the forwarding check below.
-    await finishJob("FIXTURE reply from Claude: the nav collapses at 600px; move the menu button into the header. " + "More detail. ".repeat(40));
+    await finishJob("FIXTURE reply from Claude: the nav collapses at 600px; move the menu button into the header. " + "More detail. ".repeat(150) + " END-OF-REPLY-MARKER");
     await page.close();
   }
 
@@ -172,17 +176,25 @@ try {
     await say(page, "send that to Codex");
     await draftCard(page).waitFor({ timeout: 30000 });
     const preview = draftCard(page).getByTestId("forward-preview");
-    await preview.locator("summary").click();
+    await preview.locator("summary").first().click();
     const inDraft = await preview.innerText();
-    await snap(page, "04-forward-draft");
+    const fullDraft = preview.getByTestId("forward-full");
+    const previewOnly = !inDraft.includes("END-OF-REPLY-MARKER");
+    await fullDraft.locator("summary").click();
+    const draftFull = (await fullDraft.innerText()).includes("END-OF-REPLY-MARKER");
+    await snap(page, "04-forward-draft", draftCard(page));
     await submitButton(page).click();
     await approvalCard(page).waitFor({ timeout: 15000 });
     const card = approvalCard(page).getByTestId("forward-preview");
-    await card.locator("summary").click();
+    await card.locator("summary").first().click();
     const inCard = await card.innerText();
-    await snap(page, "05-forward-approval");
+    const cardFull = card.getByTestId("forward-full");
+    await cardFull.locator("summary").click();
+    const cardShowsAll = (await cardFull.innerText()).includes("END-OF-REPLY-MARKER");
+    await snap(page, "05-forward-approval", approvalCard(page));
     const mid = state();
     check(11, "a forwarded reply is visible before approval, with its source tool and destination project", /FIXTURE reply from Claude/.test(inDraft) && /FIXTURE reply from Claude/.test(inCard) && /Claude/.test(inCard) && /Tolra/.test(inCard) && mid.executions === before.executions, inCard.slice(0, 200));
+    check(11.1, "the compact preview is capped, and an expandable view shows the whole reply that will be sent, on the draft and on the approval card", previewOnly && draftFull && cardShowsAll, JSON.stringify({ previewOnly, draftFull, cardShowsAll }));
     // 12: a typed yes starts nothing.
     await say(page, "yes");
     await page.waitForTimeout(1500);
@@ -200,7 +212,7 @@ try {
     const before = state();
     await say(page, "ask Grok to critique the homepage copy for Tolra");
     await draftCard(page).waitFor({ timeout: 30000 });
-    await snap(page, "07-grok-draft");
+    await snap(page, "07-grok-draft", draftCard(page));
     const disabled = await submitButton(page).isDisabled();
     const text = await draftCard(page).innerText();
     check(5, "a restricted tool stays disabled with its reason and nothing is substituted", disabled && /hasn't passed containment verification/.test(text) && state().proposals === before.proposals, text.slice(0, 300));
@@ -209,7 +221,7 @@ try {
     const stillDisabled = await submitButton(page).isDisabled();
     await alts.first().click();
     const enabledAfterPick = await submitButton(page).isEnabled();
-    await snap(page, "08-alternative-picked");
+    await snap(page, "08-alternative-picked", draftCard(page));
     check(6, "an alternative needs an explicit pick: nothing is chosen for the owner", altCount > 0 && stillDisabled && enabledAfterPick, JSON.stringify({ altCount, stillDisabled, enabledAfterPick }));
     await page.close();
 
@@ -227,7 +239,7 @@ try {
     await failing.waitForTimeout(500);
     const failedDisabled = await failing.getByRole("button", { name: "Submit for approval" }).isDisabled();
     const failedText = await failing.getByText("Could not check which tools are cleared").isVisible();
-    await snap(failing, "09-clearance-failed");
+    await snap(failing, "09-clearance-failed", nw);
     check(5.1, "when the clearance fetch fails, work submission stays disabled", failedDisabled && failedText && state().proposals === before.proposals, JSON.stringify({ failedDisabled, failedText }));
     await failing.close();
     const slow = await context.newPage();
@@ -255,7 +267,7 @@ try {
     await say(page, "now get it reviewed");
     const q = page.getByRole("region", { name: "Ozo's question" });
     await q.waitFor({ timeout: 30000 });
-    await snap(page, "10-clarification");
+    await snap(page, "10-clarification", q);
     const option = q.getByRole("group").getByRole("button").first();
     await option.click();
     await page.waitForTimeout(1200);
@@ -283,7 +295,7 @@ try {
     await list.locator("summary").click();
     const listed = await list.innerText();
     const api = (await json(await call("workspace/relay/ozo-notes"))).notes as { text: string }[];
-    await snap(page, "12-note-saved");
+    await snap(page, "12-note-saved", list);
     check(9, "a personal note is saved, starts nothing, and is retrievable from the list and the API", isNote && saved.tasks === before.tasks + 1 && saved.executions === before.executions && /fix the nav/i.test(listed) && api.some((n) => /fix the nav/i.test(n.text)), JSON.stringify({ isNote, saved, listed: listed.slice(0, 120) }));
     await page.close();
   }

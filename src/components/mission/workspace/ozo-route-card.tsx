@@ -7,7 +7,7 @@ import { compatibleTools, workKindLabel, workKindsForForm, type Alternative, typ
 
 const toolNames: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok" };
 /** The approval the server recorded from an explicit submission. It carries the exact words and nothing else the owner has not seen. */
-export type ForwardPreview = { sourceExecutor: string | null; sourceProject: string | null; destinationProject: string; preview: string; truncated: boolean };
+export type ForwardPreview = { sourceExecutor: string | null; sourceProject: string | null; destinationProject: string; preview: string; truncated: boolean; full: string };
 export type Submitted = { forward?: ForwardPreview; id: string; expiresAt: number; project: string; summary: string; operation: "delegate" | "note"; text: string };
 
 /** A question, with its fixed options. Nothing is prepared or recorded until the owner opens the form and submits it. */
@@ -33,11 +33,12 @@ export function OzoClarificationCard({ draft, onChoose, onFill, onPrompt, onPlai
 }
 
 /** The bound source reply of a forward: what is being sent on, where it came from and where it goes. Open it before approving. */
-export function ForwardedReply({ source, destination }: { source: { executor: string | null; project: string | null; preview: string; truncated: boolean }; destination: string }) {
+export function ForwardedReply({ source, destination }: { source: { executor: string | null; project: string | null; preview: string; truncated: boolean; full: string }; destination: string }) {
   return (
     <details className="mt-2 rounded-lg border border-border px-3 py-2 text-xs" data-testid="forward-preview">
       <summary className="cursor-pointer font-medium">The reply being sent on (from {source.executor ? toolNames[source.executor] ?? source.executor : "an earlier tool"}{source.project ? `, project ${source.project}` : ""}, to project {destination})</summary>
-      <p className="mt-2 whitespace-pre-wrap">{source.preview}{source.truncated ? " (cut short here; the full reply is sent)" : ""}</p>
+      <p className="mt-2 whitespace-pre-wrap">{source.preview}{source.truncated ? " (preview only; the whole reply is sent)" : ""}</p>
+      {source.truncated && <details className="mt-2" data-testid="forward-full"><summary className="cursor-pointer">Show the whole reply that will be sent</summary><p className="mt-2 whitespace-pre-wrap">{source.full}</p></details>}
     </details>
   );
 }
@@ -56,7 +57,7 @@ export function OzoApprovalCard({ proposal, onApprove, onClose }: { proposal: Su
       <h3 className="font-medium">Waiting for your approval</h3>
       <p className="mt-1">{proposal.summary}</p>
       <p className="mt-1 text-xs text-muted">This was recorded when you submitted the form. It can be approved once and expires after ten minutes. {proposal.operation === "note" ? "A note starts nothing and schedules no reminder." : "Read-only access."}</p>
-      {proposal.forward && <ForwardedReply source={{ executor: proposal.forward.sourceExecutor, project: proposal.forward.sourceProject, preview: proposal.forward.preview, truncated: proposal.forward.truncated }} destination={proposal.forward.destinationProject} />}
+      {proposal.forward && <ForwardedReply source={{ executor: proposal.forward.sourceExecutor, project: proposal.forward.sourceProject, preview: proposal.forward.preview, truncated: proposal.forward.truncated, full: proposal.forward.full }} destination={proposal.forward.destinationProject} />}
       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
         <button type="button" onClick={approve} disabled={pending} aria-busy={pending} className="inline-flex h-8 items-center rounded-lg bg-accent-fill px-3 text-accent-fg disabled:opacity-50">{pending ? "Approving…" : "Approve"}</button>
         <button type="button" onClick={onClose} className="text-muted underline">Dismiss</button>

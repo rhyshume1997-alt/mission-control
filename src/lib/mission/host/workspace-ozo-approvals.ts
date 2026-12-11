@@ -25,9 +25,9 @@ export type Submission =
   | { operation: "work"; chatId: string; project: string; workKind: Exclude<WorkKind, "creative_asset">; executor: Executor; description: string; access: "read_only"; forwardedExecutionId?: string | null }
   | { operation: "note"; chatId: string; project: string; description: string; access: "read_only" };
 /** What the owner sees of a forwarded reply before approving: where it came from, where it goes, and the reply itself (cut to a preview). */
-export type ForwardPreview = { sourceExecutor: Executor | null; sourceProject: string | null; destinationProject: string; preview: string; truncated: boolean };
+export type ForwardPreview = { sourceExecutor: Executor | null; sourceProject: string | null; destinationProject: string; preview: string; truncated: boolean; /** The whole reply that will be sent, for the expandable view. */ full: string };
 export const previewLimit = 1500;
-export const previewOf = (reply: string): { preview: string; truncated: boolean } => ({ preview: reply.length > previewLimit ? reply.slice(0, previewLimit) : reply, truncated: reply.length > previewLimit });
+export const previewOf = (reply: string): { preview: string; truncated: boolean; full: string } => ({ preview: reply.length > previewLimit ? reply.slice(0, previewLimit) : reply, truncated: reply.length > previewLimit, full: reply });
 export type Submitted = { ok: true; proposal: { forward?: ForwardPreview; id: string; expiresAt: number; project: string; projectId: string; operation: "delegate" | "note"; executor: Executor | null; workKind: WorkKind | null; action: "send" | "forward_last" | "create_task"; text: string; access: "read_only"; summary: string } } | { ok: false; message: string; unavailable?: boolean };
 /** The exact words an executor is given for one kind of work. Read-only code work is "prepare suggested changes": nothing is implemented or edited. */
 export const workText = (executor: Executor, workKind: WorkKind, description: string): string =>

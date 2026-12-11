@@ -31,7 +31,7 @@ export type WorkDraft = {
   alternatives: Alternative[];
   note: string;
   /** For a carried-on reply: where it came from and what it says, so the owner reads it before submitting. The destination is `project`. */
-  source: { executor: Executor | null; project: string | null; preview: string; truncated: boolean } | null;
+  source: { executor: Executor | null; project: string | null; preview: string; truncated: boolean; full: string } | null;
 };
 export type NoteDraft = { kind: "note_draft"; project: string; description: string; access: "read_only"; note: string; /** Why this cannot be submitted (a private conversation). */ unavailable: string | null };
 export type Prefill = { project: string | null; workKind: WorkKindForm | null; executor: Executor | null; description: string };
@@ -77,7 +77,7 @@ export function buildDraft(text: string, ctx: RouteContext, cleared: Clearance, 
   return {
     kind: "work_draft", project: f.destination, workKind, executor, description, access: "read_only", forwardedExecutionId: a.type === "forward_last" ? replyId : null, missing, unavailable,
     alternatives: unavailable ? alternativesFor(workKind, cleared) : [],
-    source: a.type === "forward_last" && source ? { executor: source.executor, project: source.project, preview: source.reply.slice(0, PREVIEW), truncated: source.reply.length > PREVIEW } : null,
+    source: a.type === "forward_last" && source ? { executor: source.executor, project: source.project, preview: source.reply.slice(0, PREVIEW), truncated: source.reply.length > PREVIEW, full: source.reply } : null,
     note: a.type === "forward_last" ? "This carries the last reply on, with your note." : "Nothing is submitted or approved until you submit this form and then approve the card it gives you.",
   };
 }

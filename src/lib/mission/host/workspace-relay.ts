@@ -432,7 +432,9 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
       const { e, reply } = source(user.id, executionId);
       if (input.to === e.author) throw new ExecutionRefused("That reply came from this tool. Use a follow-up to write back to it.");
       const objective = forwardBrief({ from: e.author as RelayTool, reply, note: input.note });
-      return start(user, e.chatId, { author: input.to, objective, repo: e.repo, profile: input.profile ?? "read_only" }, "forward", { exclude: e.id, ...(link ?? {}) });
+      // Work Ozo approved is recorded with no repository. A reply that came from repository work is therefore never forwarded through an approval, rather than inheriting the repository.
+      if (link?.ozoProposal && e.repo) throw new ExecutionRefused("That reply came from work in a repository, so it can't be forwarded through an Ozo approval. Start the new work yourself from the repository's chat.");
+      return start(user, e.chatId, { author: input.to, objective, repo: link?.ozoProposal ? null : e.repo, profile: input.profile ?? "read_only" }, "forward", { exclude: e.id, ...(link ?? {}) });
     },
   };
 }

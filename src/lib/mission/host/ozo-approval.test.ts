@@ -387,6 +387,52 @@ test("real-host context cases: a delivered reply, a clarification pick, stale co
   } finally { f.close(); }
 });
 
+test("real-host forwarding identity: an Ozo forward runs with no repository and the recorded project, a repository-bound source is refused, and a legacy source whose project cannot be established is refused, each creating no work", async () => {
+  const f = await setup();
+  try {
+    const count = () => Number((f.host.db.prepare("select count(*) n from ws_executions").get() as any).n);
+    // Positive: a plain read-only source in the Tolra chat forwards with repo null and the Tolra project.
+    const chatId = await f.projectChat("Tolra") as string;
+    await f.call("workspace/relay/send", "POST", { chatId, text: "Hand this to Claude Code: fix the nav in Tolra", repo: null, profile: "read_only" });
+    await f.finish("FIXTURE reply: the nav collapses at 600px.");
+    const r = await f.route(chatId, "send that to the reviewer");
+    assert.ok(r.issued, JSON.stringify(r));
+    const done = await f.json(await f.approve({ proposalId: r.issued.id }));
+    const made = f.host.db.prepare("select e.repo, e.profile, e.author, h.project_id from ws_executions e left join ws_handoffs h on h.execution_id = e.id where e.id = ?").get(done.executionId) as any;
+    assert.equal(made.repo, null, "no repository"); assert.equal(made.profile, "read_only"); assert.equal(made.author, "codex");
+    assert.equal(made.project_id, f.projectId("Tolra"), "the right project");
+    await f.finish("FIXTURE reply from the forwarded job."); // drain it so the next source is the latest
+    // Repository-bound source: refused with a plain reason, and no execution is created.
+    const rc = await f.projectChat("Tolra") as string;
+    await f.call("workspace/relay/send", "POST", { chatId: rc, text: "Hand this to Claude Code: look at the nav in Tolra", repo: "exec-test", profile: "read_only" });
+    await f.finish("FIXTURE reply from repository work.");
+    const rr = await f.route(rc, "send that to Codex");
+    assert.ok(rr.issued, JSON.stringify(rr));
+    {
+      const before = count();
+      const res = await f.approve({ proposalId: rr.issued.id });
+      assert.ok(res.status >= 400, "refused"); assert.match(JSON.stringify(await f.json(res)), /repository/); assert.equal(count(), before, "no work created");
+    }
+    // Legacy source: started in a chat with no project, which is moved into Tolra afterwards. The source project cannot be established, so the forward is refused.
+    const lc = (await f.chat()).id as string;
+    await f.call("workspace/relay/send", "POST", { chatId: lc, text: "Hand this to Gemini: research hosting options", repo: null, profile: "read_only" });
+    await f.finish("FIXTURE reply: hosting options.");
+    f.host.db.prepare("update ws_chats set project_id = ? where id = ?").run(f.projectId("Tolra"), lc);
+    const before2 = count();
+    const lr = await f.route(lc, "send that to the reviewer");
+    assert.ok(!lr.issued, "no approval is recorded for a source whose project is unknown"); assert.equal(count(), before2, "no work created");
+  } finally { f.close(); }
+});
+
+test("a stale submission response cannot replace a newer draft in the chat view", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../../../components/mission/workspace/chat-view.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  // Every way a draft or approval is shown first bumps the request counter, and a draft answer only lands if its number is still current.
+  assert.match(src, /const mine = \+\+draftSeq\.current;/);
+  assert.match(src, /if \(mine !== draftSeq\.current\) return;\n\s+setOzoDraft/);
+  assert.equal((src.match(/onSubmitted=\{\(p\) => \{ draftSeq\.current\+\+;/g) ?? []).length, 2, "both submit paths invalidate older draft answers");
+});
+
 test("another operator cannot see or approve a proposal, and a viewer cannot approve at all", async () => {
   const fx = recordFixture();
   const { r, id } = await issue(fx, REVIEW);

@@ -177,6 +177,8 @@ function db() {
   d.prepare("insert into users (id, email, role, password_hash, created_at) values ('o', 'o@x', 'operator', 'x', 1)").run();
   d.prepare("insert into ws_chats (id, owner, title, created_at, updated_at) values ('c', 'o', 't', 1, 1)").run();
   d.prepare("insert into ws_projects (id, owner, name, instructions, created_at, updated_at) values ('p1', 'o', 'Website Studio', '', 1, 1)").run();
+  // The reply's project comes from the hand-off saved when the work started, not from where the chat is now.
+  d.prepare("insert into ws_handoffs (execution_id, owner, chat_id, project_id, tool, kind, context, context_note, session_note, created_at) values ('e1', 'o', 'c', 'p1', 'claude_code', 'sent', '', '', '', 1)").run();
   return d;
 }
 function routing(p: OzoProvider, state: { mode?: ModeId; heavy?: string | null } = {}, last: { reply: string } | null = null) {
