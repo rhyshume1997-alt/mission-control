@@ -2,7 +2,11 @@
 
 This is the one list of things only you can do. Everything else carries on without you. Tick each item off as you go, and tell Claude when one is done.
 
-## 1. One deploy of everything (about 3 to 4 hours, one sitting)
+## 1. One deploy of everything: ✅ DONE
+
+**12 Dec: deployed.** Stages 1 to 9 are complete, the first test job passed, and ChatGPT closed Acceptance 1 with no objections. The two job switches stay Closed during a 24-hour stability watch. **Left for you:** the cold backup tomorrow, between 07:40 and 19:40. The final sign-off is at 19:40 at the earliest, once all 8 stability checks pass.
+
+### What the deploy covered (kept for reference)
 
 **Updated 11 Dec.** This replaces the old "deploy RC3" and "deploy Ozo" steps. Everything is now merged into `main`, and you deploy it in one go from a single guide: **`FINAL-DEPLOY.md`**, which has been sent to you. ChatGPT reviewed it. Read "The short version" first. Stages 1 and 2 only read, and take about 30 minutes. Stop at any STOP box that doesn't pass, and send Claude what it says. AI jobs stay off on day 1.
 
