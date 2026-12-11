@@ -103,3 +103,13 @@ layout, world and pause tests. Run `powershell -ExecutionPolicy Bypass -File des
 3. List it in `public/characters/v0.3/manifest.json` (or v0.2) and add the id to `CHARACTERS` in the validator.
 4. Run `npm run anim:validate`, `npm run test:rig`, the companion tests and `build.ps1`. Nothing else in the companion
    needs editing: `build.ps1` copies every `v0.3/<id>/atlas.json` it finds.
+
+## Known intermittent test: worker cancel timing
+
+`workers/desktop/worker.test.ts`, "a cancel lands within a couple of seconds even when the worker has used up its log,
+heartbeat and start allowances" (test 1006 in `test:mission`) is a reproducible, load-sensitive intermittent, unrelated to
+the animation work. Run on its own on a quiet machine it passed 12 of 12 times. With eight busy-loop processes and six
+copies of the test running at once it failed 6 of 18 times in one batch (always at the assertion that the worker said
+"Stopping t-demo1 (cancelled)", although the tool had been killed) and, in a heavier batch, failed with "timed out
+waiting for the stub to start". The cause is not verified (the log line missing while the process is already dead
+points to an ordering race that load exposes). The assertions are unchanged.

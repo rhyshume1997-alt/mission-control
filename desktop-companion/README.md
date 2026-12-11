@@ -253,13 +253,21 @@ Test-only switches: `--demo`, `--exit-after <s>`, `--hide-after <s>`, `--report 
 `--art <folder>`, `--data <folder>` (use a scratch folder instead of `%LOCALAPPDATA%\MissionControlCompanion`),
 `--place <id> <x> <y>` (drop a character at a screen point after start-up, as a drag would).
 
-`CompanionTests.exe <repo> [--only=<regex>] [--skip=<regex>] [--timeout=<ms>]`: every test runs on its own thread and fails
-as HUNG if it takes longer than the timeout (90 s by default; the whole suite normally takes about 6 seconds).
-`COMPANION_TESTS_VERBOSE=1` prints each test's name before it starts. A whole-process stall is a different thing: on
-11 December 2026 the suite sometimes stopped with every thread in the Windows wait state "Suspended" and no CPU use,
-at different tests each time, and carried on at once after `NtResumeProcess`. No in-process timeout can fire then.
-It was not caused by the feed loop (the same build ran the full suite in 6 seconds, repeatedly, and the loop's
-teardown tests pass on their own).
+`CompanionTests.exe <repo> [--only=<regex>] [--skip=<regex>] [--timeout=<ms>]`: every test runs on its own thread. If one
+takes longer than the timeout (90 s by default; the whole suite normally takes about 10 seconds) the run prints
+`FAIL <name> (HUNG ...)` and exits at once with code 2; it never carries on beside an abandoned thread.
+`COMPANION_TESTS_VERBOSE=1` prints each test's name before it starts.
+
+`test.ps1` also runs the suite under an external watchdog: if the whole run has not finished within 180 s (override with
+`COMPANION_TESTS_LIMIT_S`) it kills the process and exits 124. That catches a stall no in-process timer can: on 11
+December 2026 the suite sometimes stopped with every thread in the Windows wait state "Suspended" and no CPU use, at
+a different test each time. It was not caused by the feed loop (the same build ran all 103 tests in about 7 seconds when it
+was not suspended, and the loop's teardown tests pass on their own). The watchdog never resumes the process and no power
+or efficiency setting is changed; a run killed this way is a failed run, so run it again.
+On the owner's PC the stalls came in the first runs after `test.ps1` compiled a new `CompanionTests.exe` (seven of seven
+watchdog-killed runs on 11 December), while the same, unchanged binary then ran all 103 tests in 6 seconds, many times;
+the cause (something holding a freshly built unsigned executable) is not verified. `COMPANION_TESTS_NO_BUILD=1` reruns the
+existing binary through the watchdog without compiling.
 
 ## What has been checked
 
