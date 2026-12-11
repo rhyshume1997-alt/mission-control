@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import type { RequestSpec, Result } from "../business/live/types.ts";
 import { homeConfigSchema } from "../integrations/home.ts";
 import { loadConfig } from "./config.ts";
+import { parseEnergyConfig } from "../energy/config-file.ts";
 import { createMissionHost } from "./router.ts";
 
 const fx = (n: string): unknown => JSON.parse(readFileSync(new URL(`../integrations/fixtures/${n}`, import.meta.url), "utf8"));
@@ -28,7 +29,7 @@ async function setup(over: Record<string, unknown> = {}, realStates = false, hom
     const vc = vl.headers.get("set-cookie")!.split(";")[0]!;
     return (path: string) => host.handle(new Request(`http://localhost${path}`, { headers: { cookie: vc, "x-mc-request": "1" } }));
   };
-  const get = (path: string, method = "GET", withCookie = true) => host.handle(new Request(`http://localhost${path}`, { method, headers: withCookie ? { cookie, "x-mc-request": "1" } : {} }));
+  const get = (path: string, method = "GET", withCookie = true, body?: unknown) => host.handle(new Request(`http://localhost${path}`, { method, headers: withCookie ? { cookie, "x-mc-request": "1", ...(body !== undefined ? { "content-type": "application/json" } : {}) } : {}, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }));
   return { get, asViewer, close: () => { host.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
@@ -64,11 +65,12 @@ describe("GET /api/v1/energy", () => {
       assert.deepEqual(body.ozo.facts, []);
     } finally { f.close(); }
   });
-  it("is operator only (404 without a session), GET only (405), and refuses demo outside a preview host", async () => {
+  it("is operator only (404 without a session), GET or a what-if POST only (405 for anything else), and refuses demo outside a preview host", async () => {
     const f = await setup();
     try {
       assert.equal((await f.get("/api/v1/energy", "GET", false)).status, 404);
-      assert.equal((await f.get("/api/v1/energy", "POST")).status, 405);
+      assert.equal((await f.get("/api/v1/energy", "PUT")).status, 405);
+      assert.equal((await f.get("/api/v1/energy", "DELETE")).status, 405);
       assert.equal((await f.get("/api/v1/energy?demo=1")).status, 404);
     } finally { f.close(); }
   });
@@ -189,6 +191,151 @@ describe("GET /api/v1/energy", () => {
       const body = JSON.parse(text);
       assert.ok(["live", "stale", "unavailable"].includes(body.view.status), body.view.status);
       for (const n of body.view.nodes) if (n.watts.available) assert.ok(["measured", "estimate"].includes(n.watts.label));
+    } finally { f.close(); }
+  });
+});
+
+describe("energy file and /api/v1/energy/recommendations", () => {
+  // Invented numbers: nothing here is a real price.
+  const file = { standingChargePencePerDay: 10, import: { kind: "timeOfUse", bands: [{ from: "00:00", to: "05:00", pencePerKwh: 6 }, { from: "05:00", to: "24:00", pencePerKwh: 30 }] }, notify: { ntfy: { enabled: true } } };
+  const withFile = () => { const r = parseEnergyConfig(file); assert.ok(r.ok); return { energyConfig: r }; };
+  it("loads the file from MC_ENERGY_CONFIG_FILE and reports a bad one without using it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "energy-file-"));
+    const good = join(dir, "good.json"), bad = join(dir, "bad.json");
+    writeFileSync(good, JSON.stringify(file));
+    writeFileSync(bad, JSON.stringify({ standingChargePencePerDay: 1 }));
+    const live = { MC_DATA_DIR: dir } as Record<string, string>;
+    assert.equal(loadConfig({ ...live, MC_ENERGY_CONFIG_FILE: good } as NodeJS.ProcessEnv).energyConfig?.ok, true);
+    const b = loadConfig({ ...live, MC_ENERGY_CONFIG_FILE: bad } as NodeJS.ProcessEnv).energyConfig;
+    assert.ok(b && !b.ok);
+    assert.equal(loadConfig({ ...live } as NodeJS.ProcessEnv).energyConfig, undefined);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it("gives plain advice, a notification preview and never sends", async () => {
+    const f = await setup(withFile());
+    try {
+      const res = await f.get("/api/v1/energy/recommendations");
+      assert.equal(res.status, 200);
+      const b = (await res.json()) as any;
+      assert.equal(b.sent, false);
+      assert.match(b.advice.lines[0].text, /^Cheapest 3 hours (tonight|tomorrow): 00:00 to 03:00 \(from your tariff file\)/);
+      assert.equal(b.advice.label, "forecast");
+      assert.equal(b.ntfyPreview.ok, true);
+      assert.ok(!/p per kWh/.test(b.ntfyPreview.message.message));
+      assert.equal((await f.get("/api/v1/energy/recommendations", "POST", true, {})).status, 405);
+    } finally { f.close(); }
+  });
+  it("the energy page view uses the file's tariff even before Home Assistant exists, and stays Not configured", async () => {
+    const f = await setup(withFile());
+    try {
+      const b = (await (await f.get("/api/v1/energy")).json()) as any;
+      assert.equal(b.view.status, "not_configured");
+      assert.ok(b.view.advice.lines.length > 0);
+      assert.equal(b.view.nodes.every((n: any) => !n.watts.available), true);
+    } finally { f.close(); }
+  });
+  it("reports a bad file and gives no advice", async () => {
+    const f = await setup({ energyConfig: { ok: false, error: "The energy file could not be read as JSON." } });
+    try {
+      const b = (await (await f.get("/api/v1/energy/recommendations")).json()) as any;
+      assert.equal(b.advice.lines.length, 0);
+      assert.match(b.configError, /could not be read/);
+    } finally { f.close(); }
+  });
+  it("is operator only", async () => {
+    const f = await setup(withFile());
+    try {
+      assert.equal((await f.get("/api/v1/energy/recommendations", "GET", false)).status, 404);
+      const viewer = await f.asViewer();
+      assert.equal((await viewer("/api/v1/energy/recommendations")).status, 404);
+    } finally { f.close(); }
+  });
+});
+
+describe("one tariff for the page and the recommendations", () => {
+  it("both use the Home Assistant tariff when there is no file, and give the same advice", async () => {
+    const f = await setup({}, true);
+    try {
+      const page = (await (await f.get("/api/v1/energy")).json()) as any;
+      const recs = (await (await f.get("/api/v1/energy/recommendations")).json()) as any;
+      assert.ok(recs.advice.lines.length > 0, "the Home Assistant tariff gives advice");
+      assert.deepEqual(recs.advice.lines.map((l: any) => l.text), page.view.advice.lines.map((l: any) => l.text));
+      assert.match(recs.advice.lines[0].text, /from your Home Assistant tariff entry/);
+      assert.match(recs.advice.lines[0].text, /costs the same/, "a flat tariff is not presented as having a cheaper time");
+    } finally { f.close(); }
+  });
+  it("the file wins over Home Assistant for both", async () => {
+    const r = parseEnergyConfig({ standingChargePencePerDay: 10, import: { kind: "timeOfUse", bands: [{ from: "00:00", to: "05:00", pencePerKwh: 6 }, { from: "05:00", to: "24:00", pencePerKwh: 30 }] } });
+    assert.ok(r.ok);
+    const f = await setup({ energyConfig: r }, true);
+    try {
+      const page = (await (await f.get("/api/v1/energy")).json()) as any;
+      const recs = (await (await f.get("/api/v1/energy/recommendations")).json()) as any;
+      assert.deepEqual(recs.advice.lines.map((l: any) => l.text), page.view.advice.lines.map((l: any) => l.text));
+      assert.match(recs.advice.lines[0].text, /from your tariff file/);
+      assert.equal(page.view.tariffSource, "owner");
+    } finally { f.close(); }
+  });
+});
+
+describe("battery what-if over POST", () => {
+  const r = parseEnergyConfig({ standingChargePencePerDay: 10, import: { kind: "flat", pencePerKwh: 20 } });
+  it("refuses bad capacity or cost explicitly and never falls back", async () => {
+    assert.ok(r.ok);
+    const f = await setup({ energyConfig: r });
+    try {
+      for (const body of [{}, { batteryKwh: 0 }, { batteryKwh: -3 }, { batteryKwh: "5" }, { batteryKwh: 500 }, { batteryKwh: 5, batteryCostGbp: -1 }, { batteryKwh: 5, batteryCostGbp: "x" }, { batteryKwh: 5, batteryCostGbp: 1e9 }]) {
+        const res = await f.get("/api/v1/energy", "POST", true, body);
+        assert.equal(res.status, 400, JSON.stringify(body));
+        const b = (await res.json()) as any;
+        assert.equal(b.error, "invalid_battery_input");
+        assert.ok(b.reason.length > 10);
+      }
+    } finally { f.close(); }
+  });
+  it("accepts a valid what-if, stays unavailable without history, saves nothing and ignores the query string", async () => {
+    assert.ok(r.ok);
+    const f = await setup({ energyConfig: r });
+    try {
+      const ok = await f.get("/api/v1/energy", "POST", true, { batteryKwh: 7, batteryCostGbp: 4000 });
+      assert.equal(ok.status, 200);
+      const b = (await ok.json()) as any;
+      assert.equal(b.view.battery.scenarios, null, "no history, so no result");
+      const viaUrl = (await (await f.get("/api/v1/energy?batteryKwh=7&batteryCostGbp=4000")).json()) as any;
+      assert.equal(viaUrl.view.battery.scenarios, null);
+      assert.ok([403, 404].includes((await f.get("/api/v1/energy", "POST", false, { batteryKwh: 7 })).status), "no session, no what-if");
+    } finally { f.close(); }
+  });
+  it("in the demonstration it states every default as an assumption", async () => {
+    const f = await setup({ energyDemo: true, previewSession: true });
+    try {
+      const res = await f.get("/api/v1/energy?demo=1", "POST", true, { batteryKwh: 8, batteryCostGbp: 5000 });
+      assert.equal(res.status, 200);
+      const b = (await res.json()) as any;
+      const a = b.view.battery.scenarios[0].assumptions.join(" | ");
+      assert.match(a, /Assumed: 90 percent of the battery is usable/);
+      assert.match(a, /Assumed: 90 percent round-trip/);
+      assert.match(a, /Assumed: A power limit of 2\.5 kW/);
+      assert.doesNotMatch(a, /Battery size of 8 kWh is an example/, "the capacity was entered, not assumed");
+      assert.match(b.view.battery.scenarios[0].paybackYears.assumptions.join(" | "), /£5000 as entered by you/);
+    } finally { f.close(); }
+  });
+});
+
+describe("the demonstration feeds Ozo and the recommendations nothing", () => {
+  it("gives Ozo no facts, and the recommendations endpoint ignores the demonstration", async () => {
+    const f = await setup({ energyDemo: true, previewSession: true });
+    try {
+      const demo = (await (await f.get("/api/v1/energy?demo=1")).json()) as any;
+      assert.equal(demo.view.demo, true);
+      assert.deepEqual(demo.ozo.facts, []);
+      assert.ok(demo.view.advice.lines.length > 0, "the page itself shows demonstration advice");
+      assert.ok(demo.view.advice.lines.every((l: any) => /from the invented demonstration tariff/.test(l.text) && !/your tariff file/.test(l.text)), "demonstration advice names the demonstration tariff as its source");
+      assert.match(demo.view.advice.source, /invented demonstration tariff/);
+      const recs = (await (await f.get("/api/v1/energy/recommendations?demo=1")).json()) as any;
+      assert.equal(recs.advice.lines.length, 0, "nothing from the demonstration reaches the recommendations");
+      assert.match(recs.advice.unavailable[0].reason, /No tariff/);
+      assert.equal(recs.ntfyPreview.ok, false);
     } finally { f.close(); }
   });
 });
