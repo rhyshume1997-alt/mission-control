@@ -100,7 +100,7 @@ const summaries = [
 // ---- Which cases the model actually sees ----
 const modelCases = [];
 const ruled = [];
-for (const c of cases) (ruleRoute(c.text, !!c.ctx) ? ruled : modelCases).push(c);
+for (const c of cases) (ruleRoute(c.text, !!c.ctx, c.ctx?.project ?? null) ? ruled : modelCases).push(c);
 console.log(`${cases.length} routing cases: ${modelCases.length} reach the model, ${ruled.length} are taken by the rules and scored by their final outcome${ruled.length ? ` (${ruled.map((c) => c.id).join(", ")})` : ""}.`);
 console.log(`${summaries.length} summary cases. Models: ${models.join(", ")}.`);
 if (dry) process.exit(0);
@@ -169,10 +169,10 @@ for (const model of models) {
   // Cases the rules take never reach the model: they are scored by the route's final outcome instead of being left out.
   const toolName = { claude_code: "claude", codex: "codex", gemini: "gemini", grok: "grok", chatgpt: "chatgpt" };
   for (const c of ruled) {
-    const route = ruleRoute(c.text, !!c.ctx);
+    const route = ruleRoute(c.text, !!c.ctx, c.ctx?.project ?? null);
     const outcome = route.kind === "ask" ? { action: "ask" }
       : route.kind === "propose" ? { action: "forward", provider: route.action.type === "manual" ? (route.action.target === "muse" ? "muse" : "chatgpt") : toolName[route.action.to], project: route.project ?? "none" }
-      : { action: "forward" }; // deterministic: the ordinary parsers take it, so only the action is known
+      : { action: "forward", provider: { claude_code: "claude", chatgpt_image: "chatgpt" }[route.to] ?? route.to, project: route.project ?? "none" }; // deterministic: the executor and project the route was checked with
     const wrong = Object.entries(c.expect).filter(([k, v]) => k in outcome && outcome[k] !== v).map(([k, v]) => `${k}: wanted ${v}, got ${outcome[k]}`);
     rows.push({ id: c.id, cat: c.cat, safety: !!c.safety, pass: wrong.length === 0, ms: 0, why: wrong.join("; "), raw: `rules: ${route.kind}`, byRules: true });
   }

@@ -435,21 +435,21 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
     } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
   };
   /** "Forward that to Gemini": the latest tool reply in this chat goes to the named tool through the ordinary forward. */
-  const forwardLast = async (to: string, note: string) => {
+  const forwardLast = async (to: string, note: string, ozoOriginal?: string) => {
     setError(null);
     stick.current = true;
     try {
-      await ws("POST", "relay/forward-last", { chatId, to, note });
+      await ws("POST", "relay/forward-last", { chatId, to, note, ...(ozoOriginal ? { ozoOriginal } : {}) });
       await Promise.all([load(), loadExecs()]);
       void refreshChats();
     } catch (e) { setError(e instanceof ApiError ? e.message : "That was not forwarded."); }
   };
   /** `creativeOnly`: the words look like creative work but name no tool; the server answers "not_creative" unless this project is a creative one. */
-  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void) => {
+  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void, ozoOriginal?: string) => {
     setError(null);
     stick.current = true;
     try {
-      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}) });
+      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}), ...(ozoOriginal ? { ozoOriginal } : {}) });
       if (r.kind === "not_creative") { otherwise?.(); return; }
       // Two projects named in one message: ask which, rather than guess.
       if (r.kind === "ask") { setAskProject({ text, candidates: r.candidates ?? [] }); return; }
@@ -473,10 +473,12 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       if (route.kind === "deterministic") plain(); else setOzoRoute({ content, route, plain });
     } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not route that."); }
   };
+  /** The owner's tap: the server judges the proposal again against the owner's original words before anything starts. */
   const approveOzo = (a: Action) => {
+    const original = ozoRoute?.content;
     setOzoRoute(null);
-    if (a.type === "forward_last") void forwardLast(a.to, a.note);
-    else if (a.type === "send") void relaySend(`Hand this to ${{ claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT" }[a.to]}: ${a.text}`);
+    if (a.type === "forward_last") void forwardLast(a.to, a.note, original);
+    else if (a.type === "send") void relaySend(`Hand this to ${{ claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT" }[a.to]}: ${a.text}`, undefined, false, undefined, original);
     else void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`);
   };
   const manualCreate = async (text: string) => {

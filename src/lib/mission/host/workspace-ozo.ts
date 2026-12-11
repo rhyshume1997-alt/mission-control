@@ -6,7 +6,8 @@ import {
   checkProgress, checkSummary, isRelayTool, modelRoute, ozoInputLimit, pausedMessage, parseDecision, progressPrompt, progressTemplate,
   routeContext, routeMessages, routeSchema, ruleRoute, summaryPrompt, summaryTemplate, type ProgressFacts, type Route,
 } from "../workspace/ozo-route.ts";
-import { relayLabel } from "../workspace/relay.ts";
+import { relayLabel, type RelayTool } from "../workspace/relay.ts";
+import { judge } from "../workspace/ozo-policy.ts";
 
 /**
  * Ozo's routing for what the owner types without naming a tool. Deterministic parsers and keyword rules first, the small
@@ -28,11 +29,11 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
     async route(user: SessionUser, chatId: string, text: string): Promise<Route> {
       guard(user);
       const last = lastReply(user, chatId);
-      const byRules = ruleRoute(text, last !== null);
+      const byRules = ruleRoute(text, last !== null, last?.project ?? null);
       if (byRules) return byRules;
       if (!deps.local) return offline();
       // Too long for a 4,096 token window: a stronger model by proposal, not by guessing and not by trimming the owner's words.
-      if (text.length > ozoInputLimit) return modelRoute(null, text, last !== null);
+      if (text.length > ozoInputLimit) return modelRoute(null, text, last !== null, last?.project ?? null);
       const r = await deps.local.run(routeMessages(text, routeContext(last)), { format: routeSchema });
       if (!r.ok) return paused(r.why);
       return modelRoute(parseDecision(r.text), text, last !== null, last?.project ?? null);
@@ -62,6 +63,20 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
       if (!deps.local) return { mode: "balanced", modeName: "Normal", allowed: false, loaded: false, message: pausedMessage({ kind: "offline", detail: "" }, "Normal") };
       const g = await deps.local.gate();
       return { mode: deps.local.mode(), modeName: deps.local.modeName(), allowed: g.ok, loaded: deps.local.loaded(), message: g.ok ? null : pausedMessage(g.why, deps.local.modeName()) };
+    },
+    /**
+     * At the owner's tap: the proposal is judged again, by the same policy, against the owner's ORIGINAL words and this chat's last reply,
+     * before the ordinary endpoint starts anything. A different tool from the one the words ask for, two recipients, no project for new
+     * work, or an unclear task all refuse here. The ordinary endpoints call this whenever the page says the words came from an Ozo proposal.
+     */
+    recheck(user: SessionUser, chatId: string, original: string, to: RelayTool | null): { ok: true } | { ok: false; message: string } {
+      guard(user);
+      const last = lastReply(user, chatId);
+      const v = judge(original, { hasLastReply: last !== null, lastProject: last?.project ?? null });
+      if (v.kind === "ask") return { ok: false, message: v.question };
+      const wanted = v.recipient === null ? null : v.recipient === "claude" ? "claude_code" : v.recipient;
+      if (wanted !== null && to !== null && wanted !== to) return { ok: false, message: `Your words ask for ${relayLabel[wanted]}, not ${relayLabel[to]}. Nothing was sent.` };
+      return { ok: true };
     },
     cancel(user: SessionUser) { guard(user); deps.local?.cancel(); },
   };

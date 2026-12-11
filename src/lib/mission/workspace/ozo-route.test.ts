@@ -16,7 +16,7 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
 });
 
 test("explicit commands are deterministic: the model is never needed for them", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does", "forward that to Gemini", "Get Muse to write the Friday email", "Make an image of a red barn", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does", "forward that to ChatGPT"]) {
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does in Tolra", "forward that to ChatGPT"]) {
     assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
   }
 });
@@ -29,10 +29,10 @@ test("keyword rules decide image, research, review and second-opinion hand-offs"
   assert.equal(keywordTarget("review the research"), null, "two kinds in one message is not a keyword match");
   const r = ruleRoute("send that to the reviewer", true);
   assert.deepEqual(r && r.kind === "propose" && r.action, { type: "forward_last", to: "codex", note: "" });
-  const n = ruleRoute("review this pull request for bugs", true);
-  assert.deepEqual(n && n.kind === "propose" && n.action, { type: "send", to: "codex", text: "review this pull request for bugs" });
-  const img = ruleRoute("generate three thumbnail images for the reel", false);
-  assert.deepEqual(img && img.kind === "propose" && img.action, { type: "manual", target: "chatgpt_image", text: "three thumbnail images for the reel" });
+  const n = ruleRoute("review this pull request for bugs in Tolra", true);
+  assert.deepEqual(n && n.kind === "propose" && n.action, { type: "send", to: "codex", text: "review this pull request for bugs in Tolra" });
+  const img = ruleRoute("generate three thumbnail images for the reel for Tolra", false);
+  assert.deepEqual(img && img.kind === "propose" && img.action, { type: "manual", target: "chatgpt_image", text: "three thumbnail images for the reel for Tolra" });
 });
 
 test("a keyword forward with no earlier reply asks rather than guessing", () => {

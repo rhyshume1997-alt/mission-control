@@ -13,7 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
-import { applyPolicy, asksForTask, executorsAsked, namedRecipients } from "./ozo-policy.ts";
+import { applyPolicy, isTaskRequest, judge } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -113,7 +113,7 @@ export type Action =
   | { type: "send"; to: RelayTool; text: string }
   | { type: "manual"; target: ManualTarget; text: string };
 export type Route =
-  | { kind: "deterministic"; why: string }
+  | { kind: "deterministic"; why: string; to: RelayTool | ManualTarget; project: string | null }
   | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action }
   | { kind: "ask"; question: string; by: "keywords" | "model" | "rules" }
   | { kind: "stronger"; summary: string; why: string; action: Action }
@@ -128,28 +128,34 @@ export function describe(a: Action): string {
   return a.target === "muse" ? `Prepare a prompt for Muse to copy across yourself: "${a.text}"` : `Prepare an image prompt for ChatGPT to copy across yourself: "${a.text}"`;
 }
 
-/** Steps 1 and 2: no model. Null means the model (or the owner) has to decide. */
-export function ruleRoute(text: string, hasLastReply: boolean): Route | null {
-  // Two different tools named is not an explicit command to either: the owner is asked, before any parser picks one.
-  if (namedRecipients(text).length > 1) return { kind: "ask", question: "That names more than one tool. Which one should take it: Claude Code, Codex, Gemini or Grok?", by: "rules" };
-  if (parseNamedTool(text) || parseForward(text) || parseManual(text)) return { kind: "deterministic", why: "The message names its tool, so it goes the ordinary way." };
+/**
+ * Steps 1 and 2: no model. Null means the model (or the owner) has to decide. The policy's one judgement runs first, before any
+ * parser or keyword can pick a tool: two recipients ask, and anything a parser or keyword would send needs its project.
+ */
+export function ruleRoute(text: string, hasLastReply: boolean, lastProject: string | null = null): Route | null {
+  const v = judge(text, { hasLastReply, lastProject });
+  const askOf = (question: string): Route => ({ kind: "ask", question, by: "rules" });
+  if (v.kind === "ask" && (v.why === "two recipients asked for" || v.why === "several projects named")) return askOf(v.question);
+  const named = parseNamedTool(text), fwd = parseForward(text), manual = parseManual(text);
   const k = keywordTarget(text);
-  if (!k) return null;
-  const provider = keywordProvider[k];
-  // The policy layer applies here too: a keyword never overrides a different executor the owner also asked for.
-  const asked = executorsAsked(text);
-  if (asked.length > 0 && !(asked.length === 1 && asked[0] === provider)) return { kind: "ask", question: "That reads as asking for more than one tool. Which one should take it: Claude Code, Codex, Gemini or Grok?", by: "rules" };
+  const task = isTaskRequest(text);
+  if (!named && !fwd && !manual && !k && !task) return null;
+  if (refersToLastReply(text) && !hasLastReply && !named && !fwd && !manual) return askOf(NO_REPLY);
+  if (v.kind === "ask") return askOf(v.question);
+  // A leading "create / add / make a task" wins over every parser and keyword: it is shaped as a task by the model's route, never forwarded here.
+  if (task) return null;
+  if (named || fwd || manual) return { kind: "deterministic", why: "The message names its tool, so it goes the ordinary way.", to: named?.tool ?? fwd?.to ?? manual!.target, project: v.project };
+  const provider = keywordProvider[k!];
   if (refersToLastReply(text)) {
-    if (!hasLastReply) return { kind: "ask", question: NO_REPLY, by: "rules" };
-    if (provider === "chatgpt") return { kind: "ask", question: "ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.", by: "rules" };
+    if (provider === "chatgpt") return askOf("ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.");
     const to = providerTool[provider]!;
-    return { kind: "propose", by: "keywords", project: null, summary: describe({ type: "forward_last", to, note: "" }), action: { type: "forward_last", to, note: "" } };
+    return { kind: "propose", by: "keywords", project: v.project, summary: describe({ type: "forward_last", to, note: "" }), action: { type: "forward_last", to, note: "" } };
   }
   const t = text.trim();
   // The image prompt reads "Make an image of ...", so the owner's own request verb is dropped from what follows it.
   const picture = t.replace(/^(?:please\s+)?(?:can you\s+)?(?:make|create|generate|draw|design|produce)\s+(?:me\s+)?(?:an?\s+)?/i, "");
   const action: Action = provider === "chatgpt" ? { type: "manual", target: "chatgpt_image", text: picture || t } : { type: "send", to: providerTool[provider]!, text: t };
-  return { kind: "propose", by: "keywords", project: null, summary: describe(action), action };
+  return { kind: "propose", by: "keywords", project: v.project, summary: describe(action), action };
 }
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
@@ -162,7 +168,7 @@ export function modelRoute(proposed: Decision | null, text: string, hasLastReply
     // No usable model answer is not a way round the policy: the owner's words go through the same three rules first,
     // with Claude Code as the stand-in executor only when the owner named nobody.
     const own = text.trim();
-    const stand: Decision = { action: asksForTask(text) ? "create_task" : "forward", provider: "claude", project: "none", message: own, question: "", title: asksForTask(text) ? own : "", priority: "normal", needsOther: false };
+    const stand: Decision = { action: "forward", provider: isTaskRequest(text) ? "none" : "claude", project: "none", message: own, question: "", title: "", priority: "normal", needsOther: false };
     const checked = applyPolicy(stand, text, { hasLastReply, lastProject });
     if (checked.forcedAsk) return { kind: "ask", by: "rules", question: checked.decision.question };
     const to = providerTool[checked.decision.provider];

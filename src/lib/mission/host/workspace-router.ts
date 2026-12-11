@@ -14,7 +14,7 @@ import { createOzoRouting } from "./workspace-ozo.ts";
 import type { OzoLocal } from "./ozo-local.ts";
 import { createProjects } from "./workspace-projects.ts";
 import { createManual, ManualRefused } from "./workspace-manual.ts";
-import { relayTools } from "../workspace/relay.ts";
+import { parseNamedTool, relayTools } from "../workspace/relay.ts";
 import { researchTools, type Tool } from "./workspace-tools.ts";
 import { createImportStore } from "./workspace-imports.ts";
 import { importLimits } from "../workspace/imports.ts";
@@ -568,7 +568,9 @@ ${esc(body)}
           const tool = z.enum(relayTools);
           const profile = z.enum(["read_only", "research", "develop"]);
           if (rid === "send" && method === "POST") {
-            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional(), creativeOnly: z.boolean().default(false) }).parse(await body());
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(10).max(8000), repo: z.string().regex(/^[a-z][a-z0-9-]{1,31}$/).nullable().default(null), profile: profile.default("read_only"), projectId: id.optional(), creativeOnly: z.boolean().default(false), ozoOriginal: z.string().trim().max(8000).optional() }).parse(await body());
+            const refused = input.ozoOriginal !== undefined && ozoRouting ? ozoRouting.recheck(user, input.chatId, input.ozoOriginal, parseNamedTool(input.text)?.tool ?? null) : null;
+            if (refused && !refused.ok) return ctx.json({ error: "ozo_recheck", message: refused.message }, 409);
             // Which project is meant: the open one first; a project the owner names in the message replaces it (a plain name match, no model);
             // two named at once means ask. A project the owner picked after being asked is used as it is.
             const open = store.chat(owner, input.chatId);
@@ -646,7 +648,9 @@ ${esc(body)}
           }
           if (rid === "original" && method === "GET") return ctx.json(relay.original(user, id.parse(ctx.url.searchParams.get("executionId"))));
           if (rid === "forward-last" && method === "POST") {
-            const input = z.strictObject({ chatId: id, to: tool, note: z.string().trim().max(2000).default("") }).parse(await body());
+            const input = z.strictObject({ chatId: id, to: tool, note: z.string().trim().max(2000).default(""), ozoOriginal: z.string().trim().max(8000).optional() }).parse(await body());
+            const refused = input.ozoOriginal !== undefined && ozoRouting ? ozoRouting.recheck(user, input.chatId, input.ozoOriginal, input.to) : null;
+            if (refused && !refused.ok) return ctx.json({ error: "ozo_recheck", message: refused.message }, 409);
             return ctx.json({ execution: relay.forwardLast(user, input.chatId, input) }, 201);
           }
           if (rid === "forward" && method === "POST") {
