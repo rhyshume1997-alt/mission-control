@@ -114,6 +114,10 @@ const stubs = {
   "info"*) echo "${D}{SC_DOCKER_ROOT:-/var/lib/docker}";;
   "volume inspect"*Labels*) echo "${D}{SC_PROJECT:-<no value>}";;
   "volume inspect"*) case " ${D}{SC_VOLUMES:-jellyfin_jellyfin-config} " in *" $3 "*) exit 0;; *) exit 1;; esac;;
+  "network ls"*) [ -z "$SC_NET_PROJECT" ] || echo netid;;
+  "network inspect"*) echo "${D}{SC_NET_PROJECT:-jellyfin}";;
+  *"{{.Id}}"*) echo ${name};;
+  *Config.Labels*) echo "${D}{SC_LABELS:-jellyfin/jellyfin}";;
   "run "*) [ "$SC_HAS_DB" != 0 ];;
   *"volume="*) printf '%s\n' ${name} $SC_VOLUME_USERS;;
   "ps -a --filter network="*) printf '%s
@@ -175,7 +179,7 @@ function runInstall(args, s = {}) {
     SC_CONTAINER_UID: String(s.containerUid ?? 1000), SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "200",
     SC_WIZARD: s.wizard ?? "true", SC_BEFORE: s.before ?? MC, SC_AFTER: s.after ?? BOTH,
     SC_BINDINGS: s.bindings ?? "8096/tcp=127.0.0.1:8096 ", SC_POSTURE: s.posture ?? POSTURE, SC_MEMBERS: s.members ?? "", SC_NETS: s.nets ?? NETS, SC_MOUNT_SET: s.mountSet ?? MOUNT_SET,
-    SC_DEVICES: s.devices ?? "", SC_DOCKER_ROOT: s.dockerRoot === "inMedia" ? `${media}/docker` : (s.dockerRoot ?? ""), SC_PS_FAIL: s.psFail ? "1" : "0",
+    SC_DEVICES: s.devices ?? "", SC_DOCKER_ROOT: s.dockerRoot === "inMedia" ? `${media}/docker` : (s.dockerRoot ?? ""), SC_PS_FAIL: s.psFail ? "1" : "0", SC_LABELS: s.labels ?? "", SC_NET_PROJECT: s.netProject ?? "",
     SC_DOWN_FAILS: s.downFails ? "1" : "0",
     SC_MEDIA_SRC: s.mediaSrc ?? "", SC_MEDIA_RW: s.mediaRw ?? "", SC_MEDIA_WRITABLE: s.mediaWritable ? "1" : "0",
     SC_MEDIA_READABLE: s.mediaReadable === false ? "0" : "1", SC_GPU_OPEN: s.gpuOpen === false ? "0" : "1",
@@ -628,4 +632,18 @@ test("install script (second review): Tailscale not answering never leaves an un
   assert.notEqual(after.status, 0);
   assert.match(after.calls, /tailscale serve --https=8920 off/);
   assert.match(after.out, /could not read Tailscale Serve's setup back after publishing, so Jellyfin's address was withdrawn/);
+});
+
+test("install script: a container or network that only carries Jellyfin's name is never stopped or changed", bashOpts, () => {
+  const stop = runInstall(["--stop"], { existed: true, labels: "web/app" });
+  assert.notEqual(stop.status, 0);
+  assert.match(stop.out, /was not made from this compose\.yml \(Compose labels: web\/app\)/);
+  assert.doesNotMatch(stop.calls, /^docker stop/m, "nothing was stopped");
+  const install = runInstall([], { existed: true, recordedMedia: true, labels: "other/jellyfin" });
+  assert.notEqual(install.status, 0);
+  assert.doesNotMatch(install.calls, /docker stop|compose.* up|compose.* down/);
+  const net = runInstall([], { netProject: "someone-else", recordedMedia: true });
+  assert.notEqual(net.status, 0);
+  assert.match(net.out, /network named jellyfin_jellyfin exists but is not this install's \(Compose project: someone-else\)/);
+  assert.doesNotMatch(net.calls, /compose.* up|docker stop/);
 });

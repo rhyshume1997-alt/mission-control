@@ -41,18 +41,33 @@ docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not
 
 valid_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
 # Does Jellyfin's container exist? If Docker cannot answer, stop: guessing "no" would treat an existing install as new.
-ids="$(docker ps -a -q --filter "name=^${name}\$")" || fail "Docker did not answer (docker ps failed); nothing was changed."
+ids="$(docker ps -a -q --no-trunc --filter "name=^${name}\$")" || fail "Docker did not answer (docker ps failed); nothing was changed."
 existed=0
 [ -z "$ids" ] || existed=1
-config_volume() { docker inspect "$name" --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Name}}{{end}}{{end}}'; }
-media_mount() { docker inspect "$name" --format '{{range .Mounts}}{{if eq .Destination "/media"}}{{.Source}}|{{.RW}}{{end}}{{end}}'; }
+# Identity: a container or network that merely carries our NAME is not ours. It is acted on only if Docker Compose made it for
+# THIS compose.yml (project and service labels), and then only by the immutable ID it had when this run began.
+old_id=""
+if [ "$existed" -eq 1 ]; then
+  [ "$(wc -l <<<"$ids")" -eq 1 ] || fail "more than one container is named $name; nothing was changed."
+  old_id="$(docker inspect "$name" --format '{{.Id}}')" || fail "Docker could not describe $name; nothing was changed."
+  labels="$(docker inspect "$old_id" --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}')" \
+    || fail "Docker could not describe $name; nothing was changed."
+  [ "$labels" = "jellyfin/jellyfin" ] || fail "a container named $name exists but was not made from this compose.yml (Compose labels: $labels); it was not touched and nothing was changed."
+fi
+net_old_id="$(docker network ls -q --no-trunc --filter "name=^${network}\$")" || fail "Docker did not answer (docker network ls failed); nothing was changed."
+if [ -n "$net_old_id" ]; then
+  net_project="$(docker network inspect "$net_old_id" --format '{{index .Labels "com.docker.compose.project"}}')" || fail "Docker could not describe network $network; nothing was changed."
+  [ "$net_project" = jellyfin ] || fail "a network named $network exists but is not this install's (Compose project: $net_project); it was not touched and nothing was changed."
+fi
+config_volume() { docker inspect "$old_id" --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Name}}{{end}}{{end}}'; }
+media_mount() { docker inspect "$old_id" --format '{{range .Mounts}}{{if eq .Destination "/media"}}{{.Source}}|{{.RW}}{{end}}{{end}}'; }
 in_use=""
 [ "$existed" -eq 0 ] || in_use="$(config_volume)"
 
 # --stop needs nothing but the container: no record, media folder or GPU can stand in its way.
 if [ "$mode" = "--stop" ]; then
   if [ "$existed" -eq 0 ]; then say "Jellyfin is not installed here; nothing to stop."; exit 0; fi
-  docker stop "$name" >/dev/null
+  docker stop "$old_id" >/dev/null || fail "docker stop failed for Jellyfin's container; check: sudo docker ps -a"
   say "Jellyfin stopped. The container, its settings volume (${in_use:-unknown}) and its cache are kept; nothing was deleted."
   [ -z "$in_use" ] || say "To back it up now: sudo MC_DATA_VOLUME=$in_use deploy/volume-backup.sh ~/jellyfin-backups"
   exit 0
@@ -173,11 +188,17 @@ cleanup() {
   status=$?
   if [ "$status" -ne 0 ] && [ "$existed" -eq 0 ]; then
     "${compose[@]}" down >/dev/null 2>&1 || true
-    left="$(docker ps -a -q --filter "name=^${name}\$" 2>/dev/null || echo unknown)"
+    left="$(docker ps -a -q --no-trunc --filter "name=^${name}\$" 2>/dev/null || echo unknown)"
     if [ -z "$left" ]; then
       say "Removed Jellyfin's container and network; the settings and cache volumes are kept."
     else
-      docker stop "$name" >/dev/null 2>&1 || true
+      # Stop it only if it really is the container this run made (Compose labels), never merely one with the name.
+      if [ "$left" != unknown ] && [ "$(wc -l <<<"$left")" -eq 1 ] \
+        && [ "$(docker inspect "$left" --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}' 2>/dev/null)" = "jellyfin/jellyfin" ]; then
+        docker stop "$left" >/dev/null 2>&1 || true
+      else
+        say "WARNING: a container named $name is there but does not carry this compose file's labels, so it was not touched."
+      fi
       running="$(docker ps -q --filter "name=^${name}\$" 2>/dev/null || echo unknown)"
       if [ -z "$running" ]; then
         say "Could not remove Jellyfin's container, so it was stopped instead; the volumes are kept. See: sudo docker ps -a"

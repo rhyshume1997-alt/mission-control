@@ -31,8 +31,19 @@ docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not
 
 valid_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
 existed=0
-[ -n "$(docker ps -a -q --filter "name=^${name}\$")" ] && existed=1 # no early-exiting grep: pipefail could hide the container
-mounted_volume() { docker inspect "$name" --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}'; }
+ids="$(docker ps -a -q --no-trunc --filter "name=^${name}\$")" || fail "Docker did not answer (docker ps failed); nothing was changed."
+[ -z "$ids" ] || existed=1
+# Identity: a container or network that merely carries our NAME is not ours. It is acted on only if Docker Compose made it for
+# THIS compose.yml (project and service labels), and then only by the immutable ID it had when this run began.
+old_id=""
+if [ "$existed" -eq 1 ]; then
+  [ "$(wc -l <<<"$ids")" -eq 1 ] || fail "more than one container is named $name; nothing was changed."
+  old_id="$(docker inspect "$name" --format '{{.Id}}')" || fail "Docker could not describe $name; nothing was changed."
+  labels="$(docker inspect "$old_id" --format '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}')" \
+    || fail "Docker could not describe $name; nothing was changed."
+  [ "$labels" = "uptime-kuma/uptime-kuma" ] || fail "a container named $name exists but was not made from this compose.yml (Compose labels: $labels); it was not touched and nothing was changed."
+fi
+mounted_volume() { docker inspect "$old_id" --format '{{range .Mounts}}{{if eq .Destination "/app/data"}}{{.Name}}{{end}}{{end}}'; }
 in_use=""
 [ "$existed" -eq 0 ] || in_use="$(mounted_volume)"
 # The volume Kuma's data is on is recorded here (root only) once an install passes its checks, so it survives the
@@ -69,7 +80,7 @@ export UPTIME_KUMA_DATA_VOLUME="$volume" # compose.yml names the volume from thi
 
 if [ "$mode" = "--stop" ]; then
   if [ "$existed" -eq 0 ]; then say "Uptime Kuma is not installed here; nothing to stop."; exit 0; fi
-  "${compose[@]}" stop
+  docker stop "$old_id" >/dev/null || fail "docker stop failed for Kuma's container; check: sudo docker ps -a"
   say "Uptime Kuma stopped. The container and its data volume ($volume) are kept; nothing was deleted."
   say "To back it up now: sudo MC_DATA_VOLUME=$volume deploy/volume-backup.sh ~/kuma-backups"
   exit 0
