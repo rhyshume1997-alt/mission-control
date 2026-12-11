@@ -18,7 +18,6 @@ export const timelineMigration = {
     create index if not exists timeline_leases_created on worker_leases(created_at);
     create index if not exists timeline_leases_ended on worker_leases(ended_at) where ended_at is not null;
     create index if not exists timeline_executions_created on ws_executions(created_at);
-    create index if not exists timeline_executions_updated on ws_executions(updated_at);
     create index if not exists timeline_business_at on business_audit(at);
     create index if not exists timeline_outages_ended on network_outages(ended) where ended is not null;
     create index if not exists timeline_backups_at on resilience_backups(at);

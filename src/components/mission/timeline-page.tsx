@@ -15,7 +15,7 @@ import type { SourceStatus, TimelineEvent } from "@/lib/mission/timeline/types";
  * /timeline: the time machine. Everything here is REPLAY of recorded history. The page makes two kinds of request, both
  * GET: the timeline and the Mission Log. Playback only moves a cursor over what was already fetched; it calls nothing.
  */
-type Timeline = { replay: true; asOf: number; from: number; to: number; limit: number; events: TimelineEvent[]; truncated: boolean; truncatedAfter: number | null; sources: SourceStatus[] };
+type Timeline = { replay: true; asOf: number; from: number; to: number; limit: number; events: TimelineEvent[]; boundary: TimelineEvent[]; truncated: boolean; truncatedAfter: number | null; sources: SourceStatus[] };
 type LogPayload = { replay: true; asOf: number; log: MissionLog };
 
 const REPLAY_STRIPES = "bg-[repeating-linear-gradient(135deg,transparent_0,transparent_10px,rgba(217,119,6,0.07)_10px,rgba(217,119,6,0.07)_20px)]";
@@ -98,7 +98,7 @@ function SpanNote({ e }: { e: TimelineEvent }) {
 }
 
 function TimelineBody({ data, cursor, onScrub, playback, setPlayback }: { data: Timeline; cursor: number; onScrub: (ms: number) => void; playback: PlaybackState; setPlayback: (fn: (s: PlaybackState) => PlaybackState) => void }) {
-  const frame = useMemo(() => replayFrame(data.events, cursor), [data.events, cursor]);
+  const frame = useMemo(() => replayFrame([...data.boundary, ...data.events], cursor), [data.boundary, data.events, cursor]);
   const past = data.events.filter((e) => e.at <= cursor).length;
   return (
     <>
@@ -256,7 +256,7 @@ export function TimelinePage(): ReactNode {
             <Panel title="What was read">
               <ul className="divide-y divide-border text-sm">
                 {ready.sources.map((s) => (
-                  <li key={s.id} className="py-1.5"><strong>{s.label}</strong>: {s.state === "read" ? `${s.count} event${s.count === 1 ? "" : "s"}` : s.state === "unreadable" ? `could not be read (${s.reason})` : s.state === "withheld" ? "not shown to this account" : `${s.count} event${s.count === 1 ? "" : "s"}, but older records were already trimmed`}
+                  <li key={s.id} className="py-1.5"><strong>{s.label}</strong>: {s.state === "read" ? `${s.count} event${s.count === 1 ? "" : "s"}` : s.state === "unreadable" ? `could not be read (${s.reason})` : s.state === "withheld" ? "not shown to this account" : s.state === "excluded" ? "Excluded by filter" : `${s.count} event${s.count === 1 ? "" : "s"}, but older records were already trimmed`}
                     <span className="block text-xs text-subtle">Kept: {s.retention}</span></li>
                 ))}
               </ul>

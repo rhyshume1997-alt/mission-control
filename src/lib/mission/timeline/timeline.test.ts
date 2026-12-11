@@ -9,7 +9,7 @@ import { initialPlayback, pause, play, scrub, setSpeed, tick } from "./playback.
 import { lastNightRange } from "./range.ts";
 import { readTimeline } from "./reader.ts";
 import { replayFrame } from "./replay.ts";
-import { PROBES } from "./sources.ts";
+import { BOUNDARY_PROBES, PROBES, boundaryParams } from "./sources.ts";
 import { KIND_GROUPS } from "./kinds.ts";
 import type { ReadDb, TimelineEvent, TimelineQuery } from "./types.ts";
 
@@ -118,6 +118,20 @@ describe("limit", () => {
   });
 });
 
+describe("actor filter and the limit", () => {
+  it("finds the requested actor even when more than the limit of other rows come first", () => {
+    const db = freshDb();
+    for (let i = 0; i < 30; i++) audit(db, T - 100 * MIN + i * MIN, "busy@example.test");
+    audit(db, T - 10 * MIN, "late@example.test");
+    const r = readTimeline(db, q({ actors: ["late@example.test"], limit: 5 }));
+    assert.deepEqual(r.events.map((e) => e.actor.id), ["late@example.test"]);
+    assert.equal(r.truncated, false);
+    const many = readTimeline(db, q({ actors: ["busy@example.test"], limit: 5 }));
+    assert.equal(many.events.length, 5);
+    assert.equal(many.truncated, true, "truncated reflects the matching rows");
+  });
+});
+
 describe("access", () => {
   it("withholds every source from a viewer, names them, and says nothing happened only to an operator who could read", () => {
     const db = freshDb();
@@ -156,6 +170,66 @@ describe("nothing notable", () => {
   });
 });
 
+describe("retention is never a false clean bill", () => {
+  const DAY = 86_400_000;
+  const old = (days: number) => q({ from: T - days * DAY, to: T });
+  it("network outages and hardware events: a range older than the kept window is partial; inside it is read", () => {
+    const db = freshDb();
+    for (const days of [100, 200]) {
+      const r = readTimeline(db, old(days));
+      for (const id of ["network", "hardware"]) assert.equal(r.sources.find((s) => s.id === id)!.state, "partial", id + days);
+      assert.equal(buildMissionLog(r).nothingNotable, false);
+    }
+    const ok = readTimeline(db, old(80));
+    for (const id of ["network", "hardware"]) assert.equal(ok.sources.find((s) => s.id === id)!.state, "read", id);
+    // The window follows the owner's network policy and the host's hardware limits.
+    db.prepare("insert into network_policy (singleton, settings) values (1, ?)").run(JSON.stringify({ summaryDays: 7 }));
+    assert.equal(readTimeline(db, old(10)).sources.find((s) => s.id === "network")!.state, "partial");
+    assert.equal(readTimeline(db, { ...old(10), retention: { hardwareRetentionMs: 3 * DAY } }).sources.find((s) => s.id === "hardware")!.state, "partial");
+  });
+  it("a full outage or hardware-event table has lost its oldest rows, so a range before the oldest row is partial", () => {
+    const db = freshDb();
+    for (let i = 0; i < 1000; i++) db.prepare("insert into network_outages (source, target, kind, started, ended) values ('s','t','k',?,?)").run(T - 5 * DAY + i, T - 5 * DAY + i + 1);
+    assert.equal(readTimeline(db, old(30)).sources.find((s) => s.id === "network")!.state, "partial");
+    assert.equal(readTimeline(db, q({ from: T - 4 * DAY, to: T })).sources.find((s) => s.id === "network")!.state, "read");
+  });
+  it("Sys incidents: partial only once the resolved-incident cap has been reached, and only before the oldest one kept", () => {
+    const db = freshDb();
+    const add = db.prepare("insert into sys_incidents (id, fingerprint, rule_id, rule_version, ruleset, severity, classification, title, subject, summary, evidence, action, state, occurrences, first_seen, last_seen, active, updated_at) values (?,?,?,1,'1','low',?,'t','x','s','e','a','resolved',1,?,?,0,?)");
+    for (let i = 0; i < 1999; i++) add.run("s" + i, "f" + i, "r", CLASSIFICATIONS[1], T - 5 * DAY + i, T - 5 * DAY + i, T);
+    assert.equal(readTimeline(db, old(30)).sources.find((s) => s.id === "security")!.state, "read", "below the cap nothing has been deleted");
+    add.run("s2000", "f2000", "r", CLASSIFICATIONS[1], T - 5 * DAY + 2000, T - 5 * DAY + 2000, T);
+    const full = readTimeline(db, old(30));
+    assert.equal(full.sources.find((s) => s.id === "security")!.state, "partial");
+    assert.equal(buildMissionLog(full).nothingNotable, false);
+    assert.equal(readTimeline(db, q({ from: T - 4 * DAY, to: T })).sources.find((s) => s.id === "security")!.state, "read");
+  });
+});
+
+describe("filters are shown honestly", () => {
+  it("a source the kind filter leaves out is Excluded by filter, not read", () => {
+    const db = freshDb();
+    const r = readTimeline(db, q({ kinds: ["task.finished"] }));
+    assert.equal(r.sources.find((s) => s.id === "tasks")!.state, "read");
+    const audit = r.sources.find((s) => s.id === "audit")!;
+    assert.equal(audit.state, "excluded");
+    assert.equal(audit.reason, "Excluded by filter.");
+  });
+});
+
+describe("mission log routine count", () => {
+  it("counts only the events that were collapsed, not the listed ones", () => {
+    const db = freshDb();
+    task(db, "ok1", "claude", "succeeded", T - 30 * MIN, T - 29 * MIN, T - 28 * MIN);
+    task(db, "bad", "claude", "failed", T - 27 * MIN, T - 26 * MIN, T - 25 * MIN);
+    const r = readTimeline(db, q());
+    const log = buildMissionLog(r);
+    assert.equal(r.events.length, 6);
+    assert.equal(log.failures.length, 1);
+    assert.equal(log.routine.events, 5, "six events, one of them listed as a failure");
+  });
+});
+
 describe("read only and privacy", () => {
   it("runs select statements only, never touches Ozo's approvals or questions, and never selects free text", () => {
     const db = freshDb();
@@ -171,10 +245,14 @@ describe("read only and privacy", () => {
   it("every probe is a bounded range read on an index, never a table scan", () => {
     const db = freshDb();
     for (const p of PROBES) {
-      const plan = db.prepare(`explain query plan ${p.sql}`).all(0, 1, 5) as { detail: string }[];
+      const plan = db.prepare(`explain query plan ${p.sql}`).all(0, 1, 5, 0) as { detail: string }[];
       const scans = plan.filter((r) => /^SCAN /.test(r.detail) && !/USING (COVERING )?INDEX/.test(r.detail));
       assert.deepEqual(scans, [], `${p.kind}: ${plan.map((r) => r.detail).join(" | ")}`);
-      assert.match(p.sql, /limit \?/);
+      assert.match(p.sql, /limit \? offset \?/);
+    }
+    for (const [i, p] of BOUNDARY_PROBES.entries()) {
+      const plan = db.prepare(`explain query plan ${p.sql}`).all(...boundaryParams(100, 5)[i]!) as { detail: string }[];
+      assert.deepEqual(plan.filter((r) => /^SCAN /.test(r.detail) && !/USING (COVERING )?INDEX/.test(r.detail)), [], `boundary ${i}: ${plan.map((r) => r.detail).join(" | ")}`);
     }
   });
 });
@@ -261,6 +339,23 @@ describe("filter groups", () => {
   it("cover every kind a probe can produce exactly once", () => {
     const grouped = KIND_GROUPS.flatMap((g) => g.kinds).sort();
     assert.deepEqual(grouped, [...new Set(PROBES.map((p) => p.kind))].sort());
+  });
+});
+
+describe("replay at the range boundary", () => {
+  it("shows activities that began before the range and were open at its start, from real rows, without adding range events", () => {
+    const db = freshDb();
+    db.prepare("insert into workers (id, name, salt, secret_hash, created_at, created_by) values ('w1','Desktop','s','h',0,'o')").run();
+    task(db, "span", "claude", "succeeded", T - 500 * MIN, T - 400 * MIN, T + 400 * MIN); // starts before, ends after the range
+    task(db, "open", "codex", "running", T - 500 * MIN, T - 300 * MIN, null); // never ended
+    db.prepare("insert into worker_leases (lease_id, task_id, attempt, worker_id, token_hash, executor, state, expires_at, deadline, created_at, max_log_bytes) values ('l1','open',1,'w1','t','codex','active',0,0,?,100)").run(T - 300 * MIN);
+    const r = readTimeline(db, q({ from: T - 10 * MIN, to: T + 10 * MIN }));
+    assert.equal(r.events.filter((e) => e.source.id === "span").length, 0, "nothing of it happened inside the range");
+    assert.deepEqual(r.boundary.map((e) => e.id).sort(), ["agent_tasks:open:started_at", "agent_tasks:span:started_at", "worker_leases:l1:created_at"]);
+    assert.ok(r.boundary.every((e) => e.at < r.from && e.confidence === "recorded" && e.source.id));
+    const frame = replayFrame([...r.boundary, ...r.events], T);
+    assert.deepEqual(frame.agents.map((a) => [a.agentId, a.open.map((o) => [o.kind, o.endKnown])]), [["claude", [["task", true]]], ["codex", [["task", false], ["lease", false]]]]);
+    assert.deepEqual(replayFrame(r.events, T).agents, [], "without the boundary they would have vanished");
   });
 });
 

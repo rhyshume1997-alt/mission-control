@@ -57,6 +57,7 @@ await page.getByRole("button", { name: "Approvals" }).click();
 await page.waitForFunction(() => document.querySelectorAll("ol[aria-label=\"Recorded events\"] li").length === 4, null, { timeout: 15000 }).catch(() => undefined);
 const rows = await page.getByRole("list", { name: "Recorded events" }).locator("li").count();
 check("kind filter narrows to approval events", rows === 4, String(rows));
+check("sources the filter leaves out say Excluded by filter", /Excluded by filter/.test(await text()));
 await page.screenshot({ path: join(outDir, "04-filtered-approvals.png"), fullPage: true });
 await page.getByRole("button", { name: "Approvals" }).click();
 await page.getByLabel("Filter by actor").selectOption("codex");

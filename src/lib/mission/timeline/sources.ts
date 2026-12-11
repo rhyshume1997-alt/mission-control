@@ -1,3 +1,6 @@
+import { defaultHardwareLimits } from "../host/hardware.ts";
+import { limits as networkLimits } from "../host/network-store.ts";
+import { sysLimits } from "../host/sys-store.ts";
 import type { Actor, Category, Outcome, ReadDb, SourceId, Span, Subject, TimelineEvent } from "./types.ts";
 
 /**
@@ -15,8 +18,11 @@ export type SourceDef = {
   /** What the host already keeps. Added here for the page and docs/TIMELINE.md; the timeline stores nothing new. */
   retention: string;
   /** When the host has already trimmed this source, the oldest instant still kept; null when nothing has been trimmed. */
-  keptSince?: (db: ReadDb, now: number) => number | null;
+  keptSince?: (db: ReadDb, now: number, ctx: RetentionContext) => number | null;
 };
+
+/** The host settings that change what is kept. Defaults are the host defaults. */
+export type RetentionContext = { hardwareRetentionMs?: number; hardwareEventRows?: number };
 
 export type Probe = { source: SourceId; kind: string; table: string; sql: string; map: (row: any) => TimelineEvent };
 
@@ -43,12 +49,22 @@ const agent = (id: unknown, fallback = "unassigned"): Actor => ({ type: "agent",
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 
 /** Row cap helper: has the host's own cap already dropped older rows? Then the oldest row left is the earliest we can know about. */
-const capped = (table: string, column: string, cap: number) => (db: ReadDb): number | null => {
-  const n = Number(db.prepare(`select count(*) as n from ${table}`).get()?.n ?? 0);
+const capped = (table: string, column: string, cap: number, where = "") => (db: ReadDb): number | null => {
+  const n = Number(db.prepare(`select count(*) as n from ${table}${where}`).get()?.n ?? 0);
   if (n < cap) return null;
   const oldest = db.prepare(`select min(${column}) as t from ${table}`).get()?.t;
   return oldest === null || oldest === undefined ? null : Number(oldest);
 };
+
+/** The later of two kept-since instants; either may be unknown (null). */
+const later = (a: number | null, b: number | null): number | null => (a === null ? b : b === null ? a : Math.max(a, b));
+function networkSummaryDays(db: ReadDb): number {
+  try {
+    const row = db.prepare("select settings from network_policy where singleton = 1").get();
+    const days = row ? Number(JSON.parse(String(row.settings)).summaryDays) : 90;
+    return Number.isFinite(days) && days > 0 ? days : 90;
+  } catch { return 90; }
+}
 
 export const SOURCES: SourceDef[] = [
   { id: "audit", label: "Audit log", audience: "operator", retention: "The newest 5,000 rows; older rows are removed as new ones are written.", keptSince: capped("audit_log", "at", 5000) },
@@ -58,11 +74,11 @@ export const SOURCES: SourceDef[] = [
   { id: "leases", label: "Worker leases", audience: "operator", retention: "Kept; a lease is a row for the life of its worker." },
   { id: "executions", label: "Workspace executions", audience: "operator", retention: "Kept with their chat." },
   { id: "business", label: "Business audit", audience: "operator", retention: "The newest 5,000 rows.", keptSince: capped("business_audit", "at", 5000) },
-  { id: "network", label: "Network outages", audience: "operator", retention: "The network policy's summary window, and a row cap." },
-  { id: "hardware", label: "Hardware events", audience: "operator", retention: "The hardware hourly retention window, and a row cap." },
+  { id: "network", label: "Network outages", audience: "operator", retention: "The network policy's summary window (90 days unless changed), and the newest 1,000 outages.", keptSince: (db, now) => later(now - networkSummaryDays(db) * DAY, capped("network_outages", "started", networkLimits.outages)(db)) },
+  { id: "hardware", label: "Hardware events", audience: "operator", retention: "The hardware hourly retention window (90 days unless changed), and the newest 1,000 events.", keptSince: (db, now, ctx) => later(now - (ctx.hardwareRetentionMs ?? defaultHardwareLimits.hourlyRetentionMs), capped("hardware_events", "at", ctx.hardwareEventRows ?? defaultHardwareLimits.eventRows)(db)) },
   { id: "backups", label: "Backups", audience: "operator", retention: "The newest 20 backups, and their size limit.", keptSince: capped("resilience_backups", "at", 20) },
   { id: "incidents", label: "Resilience incidents", audience: "operator", retention: "The newest 500 incidents.", keptSince: capped("resilience_incidents", "opened_at", 500) },
-  { id: "security", label: "Sys security incidents", audience: "operator", retention: "Resolved incidents up to Sys's limit; unseen live incidents are retired after Sys's inactivity window." },
+  { id: "security", label: "Sys security incidents", audience: "operator", retention: "Resolved incidents up to Sys's limit (the oldest go first); live incidents unseen for the inactivity window are retired, not deleted.", keptSince: capped("sys_incidents", "first_seen", sysLimits.incidents, " where state = 'resolved'") },
   { id: "commissioning", label: "Commissioning events", audience: "operator", retention: "Kept." },
   { id: "platform", label: "Home platform events", audience: "operator", retention: "30 days (platform event retention).", keptSince: (_db, now) => now - 30 * DAY },
 ];
@@ -72,22 +88,22 @@ const TASK_SELECT = "select id, agent_id, title, state, created_by, created_at, 
 export const PROBES: Probe[] = [
   {
     source: "audit", kind: "audit.action", table: "audit_log",
-    sql: "select id, at, actor, action, detail from audit_log where at >= ? and at <= ? order by at, id limit ?",
+    sql: "select id, at, actor, action, detail from audit_log where at >= ? and at <= ? order by at, id limit ? offset ?",
     map: (r) => make({ sourceId: "audit", table: "audit_log", id: String(r.id), stamp: "at", at: Number(r.at), kind: "audit.action", category: "owner", actor: who(r.actor), subject: { type: "service", id: "mission-control" }, detail: `${text(r.action, 80)}: ${text(r.detail, 240)}`, span: point }),
   },
   {
     source: "tasks", kind: "task.created", table: "agent_tasks",
-    sql: `${TASK_SELECT} where created_at >= ? and created_at <= ? order by created_at, id limit ?`,
+    sql: `${TASK_SELECT} where created_at >= ? and created_at <= ? order by created_at, id limit ? offset ?`,
     map: (r) => make({ sourceId: "tasks", table: "agent_tasks", id: String(r.id), stamp: "created_at", at: Number(r.created_at), kind: "task.created", category: "work", actor: agent(r.agent_id), subject: { type: "task", id: String(r.id) }, detail: `Task given: ${text(r.title, 120)} (set by ${text(r.created_by, 80)})`, span: point }),
   },
   {
     source: "tasks", kind: "task.started", table: "agent_tasks",
-    sql: `${TASK_SELECT} where started_at >= ? and started_at <= ? order by started_at, id limit ?`,
+    sql: `${TASK_SELECT} where started_at >= ? and started_at <= ? order by started_at, id limit ? offset ?`,
     map: (r) => make({ sourceId: "tasks", table: "agent_tasks", id: String(r.id), stamp: "started_at", at: Number(r.started_at), kind: "task.started", category: "work", actor: agent(r.agent_id), subject: { type: "task", id: String(r.id) }, detail: `Started: ${text(r.title, 120)}`, span: start(num(r.finished_at)) }),
   },
   {
     source: "tasks", kind: "task.finished", table: "agent_tasks",
-    sql: `${TASK_SELECT} where finished_at >= ? and finished_at <= ? order by finished_at, id limit ?`,
+    sql: `${TASK_SELECT} where finished_at >= ? and finished_at <= ? order by finished_at, id limit ? offset ?`,
     map: (r) => {
       const failed = r.state === "failed" || r.state === "timed_out";
       return make({ sourceId: "tasks", table: "agent_tasks", id: String(r.id), stamp: "finished_at", at: Number(r.finished_at), kind: "task.finished", category: failed ? "failure" : "work", outcome: failed ? "failed" : r.state === "succeeded" ? "ok" : null, actor: agent(r.agent_id), subject: { type: "task", id: String(r.id) }, detail: `${text(r.state, 20)}: ${text(r.title, 120)}`, span: end(num(r.started_at), r.state === "cancelled") });
@@ -95,12 +111,12 @@ export const PROBES: Probe[] = [
   },
   {
     source: "approvals", kind: "approval.requested", table: "agent_approvals",
-    sql: "select a.id, a.task_id, a.action, a.state, a.created_at, a.expires_at, a.decided_by, a.decided_at, t.agent_id from agent_approvals a left join agent_tasks t on t.id = a.task_id where a.created_at >= ? and a.created_at <= ? order by a.created_at, a.id limit ?",
+    sql: "select a.id, a.task_id, a.action, a.state, a.created_at, a.expires_at, a.decided_by, a.decided_at, t.agent_id from agent_approvals a left join agent_tasks t on t.id = a.task_id where a.created_at >= ? and a.created_at <= ? order by a.created_at, a.id limit ? offset ?",
     map: (r) => make({ sourceId: "approvals", table: "agent_approvals", id: String(r.id), stamp: "created_at", at: Number(r.created_at), kind: "approval.requested", category: "approval", actor: agent(r.agent_id), subject: { type: "task", id: String(r.task_id) }, detail: `Approval asked for: ${text(r.action, 120)}`, span: start(num(r.decided_at)) }),
   },
   {
     source: "approvals", kind: "approval.decided", table: "agent_approvals",
-    sql: "select a.id, a.task_id, a.action, a.state, a.created_at, a.expires_at, a.decided_by, a.decided_at, t.agent_id from agent_approvals a left join agent_tasks t on t.id = a.task_id where a.decided_at >= ? and a.decided_at <= ? order by a.decided_at, a.id limit ?",
+    sql: "select a.id, a.task_id, a.action, a.state, a.created_at, a.expires_at, a.decided_by, a.decided_at, t.agent_id from agent_approvals a left join agent_tasks t on t.id = a.task_id where a.decided_at >= ? and a.decided_at <= ? order by a.decided_at, a.id limit ? offset ?",
     map: (r) => {
       const refused = r.state === "denied";
       return make({ sourceId: "approvals", table: "agent_approvals", id: String(r.id), stamp: "decided_at", at: Number(r.decided_at), recordedAt: null, kind: "approval.decided", category: "approval", outcome: refused ? "failed" : "ok", actor: r.decided_by ? { type: "owner", id: text(r.decided_by, 120) } : { type: "service", id: "approvals" }, subject: { type: "task", id: String(r.task_id) }, detail: `${refused ? "Refused" : "Given"} (${text(r.state, 20)}): ${text(r.action, 120)}`, span: end(Number(r.created_at)) });
@@ -108,7 +124,7 @@ export const PROBES: Probe[] = [
   },
   {
     source: "reviews", kind: "review.started", table: "agent_reviews",
-    sql: "select r.id, r.root_task_id, r.state, r.phase, r.created_at, r.updated_at, r.author_route, r.reviewer_route, t.agent_id from agent_reviews r left join agent_tasks t on t.id = r.root_task_id where r.created_at >= ? and r.created_at <= ? order by r.created_at, r.id limit ?",
+    sql: "select r.id, r.root_task_id, r.state, r.phase, r.created_at, r.updated_at, r.author_route, r.reviewer_route, t.agent_id from agent_reviews r left join agent_tasks t on t.id = r.root_task_id where r.created_at >= ? and r.created_at <= ? order by r.created_at, r.id limit ? offset ?",
     map: (r) => {
       const done = ["accepted", "owner_accepted", "owner_rejected"].includes(String(r.state));
       return make({ sourceId: "reviews", table: "agent_reviews", id: String(r.id), stamp: "created_at", at: Number(r.created_at), kind: "review.started", category: "work", actor: r.agent_id ? agent(r.agent_id) : { type: "service", id: "reviews" }, subject: { type: "task", id: String(r.root_task_id) }, detail: `Review begun (author ${text(r.author_route, 60)}, reviewer ${text(r.reviewer_route, 60) || "not yet chosen"})`, span: start(done ? Number(r.updated_at) : null) });
@@ -116,7 +132,7 @@ export const PROBES: Probe[] = [
   },
   {
     source: "reviews", kind: "review.concluded", table: "agent_reviews",
-    sql: "select r.id, r.root_task_id, r.state, r.phase, r.created_at, r.updated_at, r.author_route, r.reviewer_route, t.agent_id from agent_reviews r left join agent_tasks t on t.id = r.root_task_id where r.updated_at >= ? and r.updated_at <= ? and r.state in ('accepted','owner_accepted','owner_rejected') order by r.updated_at, r.id limit ?",
+    sql: "select r.id, r.root_task_id, r.state, r.phase, r.created_at, r.updated_at, r.author_route, r.reviewer_route, t.agent_id from agent_reviews r left join agent_tasks t on t.id = r.root_task_id where r.updated_at >= ? and r.updated_at <= ? and r.state in ('accepted','owner_accepted','owner_rejected') order by r.updated_at, r.id limit ? offset ?",
     map: (r) => {
       const rejected = r.state === "owner_rejected";
       return make({ sourceId: "reviews", table: "agent_reviews", id: String(r.id), stamp: "updated_at", at: Number(r.updated_at), kind: "review.concluded", category: rejected ? "failure" : "work", outcome: rejected ? "failed" : "ok", actor: r.agent_id ? agent(r.agent_id) : { type: "service", id: "reviews" }, subject: { type: "task", id: String(r.root_task_id) }, detail: `Review ended: ${text(r.state, 30)}`, span: end(Number(r.created_at)) });
@@ -124,12 +140,12 @@ export const PROBES: Probe[] = [
   },
   {
     source: "leases", kind: "lease.started", table: "worker_leases",
-    sql: "select l.lease_id, l.task_id, l.executor, l.state, l.created_at, l.ended_at, l.end_reason, w.name as worker, t.agent_id from worker_leases l left join workers w on w.id = l.worker_id left join agent_tasks t on t.id = l.task_id where l.created_at >= ? and l.created_at <= ? order by l.created_at, l.lease_id limit ?",
+    sql: "select l.lease_id, l.task_id, l.executor, l.state, l.created_at, l.ended_at, l.end_reason, w.name as worker, t.agent_id from worker_leases l left join workers w on w.id = l.worker_id left join agent_tasks t on t.id = l.task_id where l.created_at >= ? and l.created_at <= ? order by l.created_at, l.lease_id limit ? offset ?",
     map: (r) => make({ sourceId: "leases", table: "worker_leases", id: String(r.lease_id), stamp: "created_at", at: Number(r.created_at), kind: "lease.started", category: "work", actor: r.agent_id ? agent(r.agent_id) : { type: "service", id: text(r.worker, 80) || "worker" }, subject: { type: "task", id: String(r.task_id) }, detail: `${text(r.worker, 80) || "A worker"} took the task (${text(r.executor, 40)})`, span: start(num(r.ended_at)) }),
   },
   {
     source: "leases", kind: "lease.ended", table: "worker_leases",
-    sql: "select l.lease_id, l.task_id, l.executor, l.state, l.created_at, l.ended_at, l.end_reason, w.name as worker, t.agent_id from worker_leases l left join workers w on w.id = l.worker_id left join agent_tasks t on t.id = l.task_id where l.ended_at >= ? and l.ended_at <= ? order by l.ended_at, l.lease_id limit ?",
+    sql: "select l.lease_id, l.task_id, l.executor, l.state, l.created_at, l.ended_at, l.end_reason, w.name as worker, t.agent_id from worker_leases l left join workers w on w.id = l.worker_id left join agent_tasks t on t.id = l.task_id where l.ended_at >= ? and l.ended_at <= ? order by l.ended_at, l.lease_id limit ? offset ?",
     map: (r) => {
       const bad = ["failed", "expired", "revoked"].includes(String(r.state));
       return make({ sourceId: "leases", table: "worker_leases", id: String(r.lease_id), stamp: "ended_at", at: Number(r.ended_at), kind: "lease.ended", category: bad ? "failure" : "work", outcome: bad ? "failed" : "ok", actor: r.agent_id ? agent(r.agent_id) : { type: "service", id: text(r.worker, 80) || "worker" }, subject: { type: "task", id: String(r.task_id) }, detail: `Lease ${text(r.state, 20)}${r.end_reason ? `: ${text(r.end_reason, 120)}` : ""}`, span: end(Number(r.created_at)) });
@@ -137,39 +153,39 @@ export const PROBES: Probe[] = [
   },
   {
     source: "executions", kind: "execution.started", table: "ws_executions",
-    sql: "select id, root_task_id, project, profile, author, reviewer, state, created_at, updated_at from ws_executions where created_at >= ? and created_at <= ? order by created_at, id limit ?",
+    sql: "select id, root_task_id, project, profile, author, reviewer, state, created_at, updated_at from ws_executions where created_at >= ? and created_at <= ? order by created_at, id limit ? offset ?",
     map: (r) => make({ sourceId: "executions", table: "ws_executions", id: String(r.id), stamp: "created_at", at: Number(r.created_at), kind: "execution.started", category: "work", actor: agent(r.author), subject: { type: "project", id: text(r.project, 120) }, detail: `Execution started (${text(r.profile, 20)}, reviewer ${text(r.reviewer, 60)})`, span: start(r.state === "running" ? null : Number(r.updated_at)) }),
   },
   {
     source: "executions", kind: "execution.ended", table: "ws_executions",
-    sql: "select id, root_task_id, project, profile, author, reviewer, state, created_at, updated_at from ws_executions indexed by timeline_executions_updated where updated_at >= ? and updated_at <= ? and state in ('delivered','stopped') order by updated_at, id limit ?",
+    sql: "select id, root_task_id, project, profile, author, reviewer, state, created_at, updated_at from ws_executions where updated_at >= ? and updated_at <= ? and state in ('delivered','stopped') order by updated_at, id limit ? offset ?",
     map: (r) => make({ sourceId: "executions", table: "ws_executions", id: String(r.id), stamp: "updated_at", at: Number(r.updated_at), kind: "execution.ended", category: "work", actor: agent(r.author), subject: { type: "project", id: text(r.project, 120) }, detail: `Execution ${text(r.state, 20)}`, span: end(Number(r.created_at)) }),
   },
   {
     source: "business", kind: "business.action", table: "business_audit",
-    sql: "select seq, at, workspace_id, adapter, actor, action, outcome from business_audit where at >= ? and at <= ? order by at, seq limit ?",
+    sql: "select seq, at, workspace_id, adapter, actor, action, outcome from business_audit where at >= ? and at <= ? order by at, seq limit ? offset ?",
     map: (r) => make({ sourceId: "business", table: "business_audit", id: String(r.seq), stamp: "at", at: Number(r.at), kind: "business.action", category: "other", outcome: r.outcome === "ok" ? "ok" : null, actor: who(r.actor), subject: { type: "service", id: `${text(r.workspace_id, 40)}/${text(r.adapter, 40)}` }, detail: `${text(r.action, 60)}: ${text(r.outcome, 40)}`, span: point }),
   },
   {
     source: "network", kind: "network.outage_started", table: "network_outages",
-    sql: "select source, target, kind, started, ended from network_outages where started >= ? and started <= ? order by started limit ?",
+    sql: "select source, target, kind, started, ended from network_outages where started >= ? and started <= ? order by started limit ? offset ?",
     map: (r) => make({ sourceId: "network", table: "network_outages", id: `${r.source}|${r.target}|${r.kind}|${r.started}`, stamp: "started", at: Number(r.started), kind: "network.outage_started", category: "infrastructure", outcome: "failed", actor: { type: "service", id: "network" }, subject: { type: "device", id: text(r.source, 80) }, detail: `Outage to ${text(r.target, 120)} (${text(r.kind, 20)}) began`, span: start(num(r.ended)) }),
   },
   {
     source: "network", kind: "network.outage_ended", table: "network_outages",
-    sql: "select source, target, kind, started, ended from network_outages where ended >= ? and ended <= ? order by ended limit ?",
+    sql: "select source, target, kind, started, ended from network_outages where ended >= ? and ended <= ? order by ended limit ? offset ?",
     map: (r) => make({ sourceId: "network", table: "network_outages", id: `${r.source}|${r.target}|${r.kind}|${r.started}`, stamp: "ended", at: Number(r.ended), kind: "network.outage_ended", category: "infrastructure", outcome: "ok", actor: { type: "service", id: "network" }, subject: { type: "device", id: text(r.source, 80) }, detail: `Outage to ${text(r.target, 120)} (${text(r.kind, 20)}) ended`, span: end(Number(r.started)) }),
   },
   {
     source: "hardware", kind: "hardware.event", table: "hardware_events",
-    sql: "select collector, at, kind, resource, until, epoch from hardware_events where at >= ? and at <= ? order by at limit ?",
+    sql: "select collector, at, kind, resource, until, epoch from hardware_events where at >= ? and at <= ? order by at limit ? offset ?",
     map: (r) => make({ sourceId: "hardware", table: "hardware_events", id: `${r.collector}|${r.at}|${r.kind}|${r.resource}`, stamp: "at", at: Number(r.at), kind: "hardware.event", category: "infrastructure", actor: { type: "service", id: "hardware" }, subject: { type: "device", id: text(r.collector, 80) }, detail: `${text(r.kind, 40)} on ${text(r.resource, 80)}`, span: point }),
   },
   ...(["at", "verified_at", "rehearsed_at"] as const).map((column): Probe => {
     const kind = column === "at" ? "backup.created" : column === "verified_at" ? "backup.verified" : "backup.rehearsed";
     return {
       source: "backups", kind, table: "resilience_backups",
-      sql: `select id, at, bytes, encrypted, created_by, verified_at, verify_ok, rehearsed_at, rehearsal_ok from resilience_backups where ${column} >= ? and ${column} <= ? order by ${column}, id limit ?`,
+      sql: `select id, at, bytes, encrypted, created_by, verified_at, verify_ok, rehearsed_at, rehearsal_ok from resilience_backups where ${column} >= ? and ${column} <= ? order by ${column}, id limit ? offset ?`,
       map: (r) => {
         const ok = column === "at" ? null : column === "verified_at" ? r.verify_ok : r.rehearsal_ok;
         const outcome: Outcome = ok === null || ok === undefined ? null : Number(ok) === 1 ? "ok" : "failed";
@@ -179,37 +195,57 @@ export const PROBES: Probe[] = [
   }),
   {
     source: "incidents", kind: "incident.opened", table: "resilience_incidents",
-    sql: "select id, opened_at, title, severity, state, opened_by from resilience_incidents where opened_at >= ? and opened_at <= ? order by opened_at, id limit ?",
+    sql: "select id, opened_at, title, severity, state, opened_by from resilience_incidents where opened_at >= ? and opened_at <= ? order by opened_at, id limit ? offset ?",
     map: (r) => make({ sourceId: "incidents", table: "resilience_incidents", id: String(r.id), stamp: "opened_at", at: Number(r.opened_at), kind: "incident.opened", category: "infrastructure", outcome: "failed", actor: who(r.opened_by), subject: { type: "service", id: "resilience" }, detail: `Incident (${text(r.severity, 20)}): ${text(r.title, 120)}`, span: start(null) }),
   },
   {
     source: "incidents", kind: "incident.event", table: "resilience_incident_events",
-    sql: "select seq, incident_id, at, actor, event, note from resilience_incident_events where at >= ? and at <= ? order by at, seq limit ?",
+    sql: "select seq, incident_id, at, actor, event, note from resilience_incident_events where at >= ? and at <= ? order by at, seq limit ? offset ?",
     map: (r) => make({ sourceId: "incidents", table: "resilience_incident_events", id: String(r.seq), stamp: "at", at: Number(r.at), kind: "incident.event", category: "infrastructure", actor: who(r.actor), subject: { type: "service", id: "resilience" }, detail: `${text(r.event, 40)}: ${text(r.note, 160)}`, span: point }),
   },
   {
     source: "security", kind: "security.incident_opened", table: "sys_incidents",
-    sql: "select id, severity, classification, title, state, first_seen, resolved_at from sys_incidents where first_seen >= ? and first_seen <= ? order by first_seen, id limit ?",
+    sql: "select id, severity, classification, title, state, first_seen, resolved_at from sys_incidents where first_seen >= ? and first_seen <= ? order by first_seen, id limit ? offset ?",
     map: (r) => make({ sourceId: "security", table: "sys_incidents", id: String(r.id), stamp: "first_seen", at: Number(r.first_seen), kind: "security.incident_opened", category: "security", outcome: "failed", actor: { type: "service", id: "sys" }, subject: { type: "service", id: "security" }, detail: `${text(r.severity, 20)} ${text(r.classification, 40)}: ${text(r.title, 120)}`, span: start(num(r.resolved_at)) }),
   },
   {
     source: "security", kind: "security.incident_resolved", table: "sys_incidents",
-    sql: "select id, severity, classification, title, state, first_seen, resolved_at from sys_incidents where resolved_at >= ? and resolved_at <= ? order by resolved_at, id limit ?",
+    sql: "select id, severity, classification, title, state, first_seen, resolved_at from sys_incidents where resolved_at >= ? and resolved_at <= ? order by resolved_at, id limit ? offset ?",
     map: (r) => make({ sourceId: "security", table: "sys_incidents", id: String(r.id), stamp: "resolved_at", at: Number(r.resolved_at), kind: "security.incident_resolved", category: "security", outcome: "ok", actor: { type: "service", id: "sys" }, subject: { type: "service", id: "security" }, detail: `Resolved: ${text(r.title, 120)}`, span: end(Number(r.first_seen)) }),
   },
   {
     source: "security", kind: "security.incident_event", table: "sys_incident_events",
-    sql: "select seq, incident_id, at, actor, event, note from sys_incident_events where at >= ? and at <= ? order by at, seq limit ?",
+    sql: "select seq, incident_id, at, actor, event, note from sys_incident_events where at >= ? and at <= ? order by at, seq limit ? offset ?",
     map: (r) => make({ sourceId: "security", table: "sys_incident_events", id: String(r.seq), stamp: "at", at: Number(r.at), kind: "security.incident_event", category: "security", actor: who(r.actor, "sys"), subject: { type: "service", id: "security" }, detail: `${text(r.event, 40)}: ${text(r.note, 160)}`, span: point }),
   },
   {
     source: "commissioning", kind: "commissioning.event", table: "commissioning_events",
-    sql: "select seq, at, kind from commissioning_events where at >= ? and at <= ? order by at, seq limit ?",
+    sql: "select seq, at, kind from commissioning_events where at >= ? and at <= ? order by at, seq limit ? offset ?",
     map: (r) => make({ sourceId: "commissioning", table: "commissioning_events", id: String(r.seq), stamp: "at", at: Number(r.at), kind: "commissioning.event", category: "infrastructure", actor: { type: "service", id: "commissioning" }, subject: { type: "service", id: "commissioning" }, detail: text(r.kind, 80), span: point }),
   },
   {
     source: "platform", kind: "platform.event", table: "platform_events",
-    sql: "select id, type, source, severity, observed_at, received_at from platform_events where observed_at >= ? and observed_at <= ? order by observed_at, id limit ?",
+    sql: "select id, type, source, severity, observed_at, received_at from platform_events where observed_at >= ? and observed_at <= ? order by observed_at, id limit ? offset ?",
     map: (r) => make({ sourceId: "platform", table: "platform_events", id: String(r.id), stamp: "observed_at", at: Number(r.observed_at), recordedAt: Number(r.received_at), kind: "platform.event", category: "infrastructure", outcome: r.severity === "critical" || r.severity === "warning" ? "failed" : null, actor: { type: "service", id: text(r.source, 80) }, subject: { type: "service", id: text(r.source, 80) }, detail: `${text(r.type, 80)} (${text(r.severity, 20)})`, span: point }),
   },
 ];
+
+/**
+ * Recorded boundary context for replay. Activities that began before the range and were still open at its start (or ended
+ * after it) have no event inside the range, so replay would lose them. These probes select those same source rows and map
+ * them with the same start mappers: the result is the real start event, with its record reference, only earlier than `from`.
+ * Nothing is invented. Params: from, limit.
+ */
+const byKind = (kind: string): Probe => PROBES.find((p) => p.kind === kind)!;
+const REVIEW_SELECT = "select r.id, r.root_task_id, r.state, r.phase, r.created_at, r.updated_at, r.author_route, r.reviewer_route, t.agent_id from agent_reviews r left join agent_tasks t on t.id = r.root_task_id";
+const LEASE_SELECT = "select l.lease_id, l.task_id, l.executor, l.state, l.created_at, l.ended_at, l.end_reason, w.name as worker, t.agent_id from worker_leases l left join workers w on w.id = l.worker_id left join agent_tasks t on t.id = l.task_id";
+export const BOUNDARY_PROBES: Probe[] = [
+  { ...byKind("task.started"), sql: `${TASK_SELECT} where finished_at >= ? and started_at < ? order by started_at, id limit ?`, table: "agent_tasks" },
+  { ...byKind("task.started"), sql: `${TASK_SELECT} where finished_at is null and started_at is not null and started_at < ? order by started_at, id limit ?` },
+  { ...byKind("lease.started"), sql: `${LEASE_SELECT} where l.ended_at >= ? and l.created_at < ? order by l.created_at, l.lease_id limit ?` },
+  { ...byKind("lease.started"), sql: `${LEASE_SELECT} where l.state = 'active' and l.ended_at is null and l.created_at < ? order by l.created_at, l.lease_id limit ?` },
+  { ...byKind("review.started"), sql: `${REVIEW_SELECT} where r.updated_at >= ? and r.created_at < ? and r.state in ('accepted','owner_accepted','owner_rejected') order by r.created_at, r.id limit ?` },
+  { ...byKind("review.started"), sql: `${REVIEW_SELECT} where r.state in ('in_progress','awaiting_owner') and r.created_at < ? order by r.created_at, r.id limit ?` },
+];
+/** Params for each boundary probe, in the order of BOUNDARY_PROBES. */
+export const boundaryParams = (from: number, limit: number): number[][] => [[from, from, limit], [from, limit], [from, from, limit], [from, limit], [from, from, limit], [from, limit]];

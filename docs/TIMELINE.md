@@ -49,9 +49,9 @@ Same gate as the office state: a signed-in operator with the agents module on. A
 
 ## Indexes (migration 0048, the only new storage)
 
-Each probe is one bounded range scan on one timestamp column, so each needs an index on it; without them a range read would scan the whole table. They are partial where the column can be null. They cost a few bytes per row on tables that are already capped. A test runs `explain query plan` for every probe and fails on a table scan.
+Each probe is one bounded range scan on one timestamp column, so it needs an index on it; without one a range read would scan the whole table. They are partial where the column can be null and cost a few bytes per row on tables that are already capped. The requirement is no full table scan: a test runs `explain query plan` for every probe (and every replay boundary query) and fails on a scan. An index is kept only where the plan needs it; `ws_executions(updated_at)` was dropped because the existing `state` index serves that probe with a search, and nothing was benchmarked to justify another.
 
-`audit_log(at)`; `agent_tasks(created_at)`, `(started_at)`, `(finished_at)`; `agent_approvals(created_at)`, `(decided_at)`; `agent_reviews(created_at)`, `(updated_at)`; `worker_leases(created_at)`, `(ended_at)`; `ws_executions(created_at)`, `(updated_at)`; `business_audit(at)`; `network_outages(ended)`; `resilience_backups(at)`, `(verified_at)`, `(rehearsed_at)`; `resilience_incidents(opened_at)`; `resilience_incident_events(at)`; `sys_incidents(first_seen)`, `(resolved_at)`; `sys_incident_events(at)`; `commissioning_events(at)`; `platform_events(observed_at)`. Existing indexes already serve `network_outages(started)` and `hardware_events(at)`. The number 0048 may clash with another branch; the name is unique, and the statements are `if not exists`.
+`audit_log(at)`; `agent_tasks(created_at)`, `(started_at)`, `(finished_at)`; `agent_approvals(created_at)`, `(decided_at)`; `agent_reviews(created_at)`, `(updated_at)`; `worker_leases(created_at)`, `(ended_at)`; `ws_executions(created_at)`; `business_audit(at)`; `network_outages(ended)`; `resilience_backups(at)`, `(verified_at)`, `(rehearsed_at)`; `resilience_incidents(opened_at)`; `resilience_incident_events(at)`; `sys_incidents(first_seen)`, `(resolved_at)`; `sys_incident_events(at)`; `commissioning_events(at)`; `platform_events(observed_at)`. Existing indexes already serve `network_outages(started)` and `hardware_events(at)`. The number 0048 may clash with another branch; the name is unique, and the statements are `if not exists`.
 
 ## Retention: what each source already keeps
 
@@ -60,13 +60,17 @@ The timeline adds none. It can only show what survives.
 - Audit log: newest 5,000 rows. Agent tasks: newest 5,000. Business audit: newest 5,000. Backups: newest 20. Resilience incidents: newest 500. For these, when the table is full the page marks the source "partial" for any range that starts before the oldest surviving row.
 - Platform events: 30 days (partial before that).
 - Agent approvals and reviews: kept with their task. Worker leases: kept. Executions: kept with their chat.
-- Network outages and hardware events: the policy and hardware retention windows, plus row caps. The page states this; it cannot tell exactly where the cut is, so "nothing notable" is never claimed beyond what can be checked.
-- Sys incidents: resolved incidents up to Sys's limit; live ones not seen for Sys's inactivity window are retired.
+- Network outages: the network policy's summary window (read from the policy; 90 days by default) and the newest 1,000 outages. Hardware events: the hardware hourly retention (90 days unless the host overrides it) and the newest 1,000 events. A range that starts before the window, or before the oldest row of a full table, is marked partial.
+- Sys incidents: the newest 2,000 resolved incidents (the oldest go first); live ones unseen for 30 days are retired, not deleted. Partial once 2,000 resolved rows exist and the range starts before the oldest kept. Sys also trims repeat events per incident to 50, so a long-running incident may show fewer repeat events than happened.
 - Ozo approvals and questions: purged after 30 days and not read here.
+
+## Filters
+
+The actor filter is applied while reading, page by page, so the limit counts matching events only and a requested actor is never missed behind other actors' rows; `truncated` reflects matching rows. If a probe has to examine more than 50,000 rows to find them, that source is marked partial and the result truncated. A source the kind filter leaves out is shown as "Excluded by filter", never "read".
 
 ## Universe hook
 
-`replayFrame(events, t)` in `src/lib/mission/timeline/replay.ts` is pure: for time `t` it returns which agents had a recorded open task, lease or review, with `endKnown: false` where the end was never recorded, plus the items that ended later with no recorded start. It uses a recorded end event's `span.otherAt`, so a range that starts mid-task still works. It does not touch `universe-scene.ts`.
+`replayFrame(events, t)` in `src/lib/mission/timeline/replay.ts` is pure: for time `t` it returns which agents had a recorded open task, lease or review, with `endKnown: false` where the end was never recorded, plus the items that ended later with no recorded start. It uses a recorded end event's `span.otherAt`. The timeline result also carries `boundary`: the real start events (same rows, same record references, earlier than `from`) of tasks, leases and reviews that were open when the range began or ended after it. They are never listed as range events; pass `[...boundary, ...events]` to `replayFrame`. It does not touch `universe-scene.ts`.
 
 ## Tests
 

@@ -416,9 +416,9 @@ describe("deployment safeguards", () => {
     // the one-row host identity table.
     const emptyViewerRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where (name in ('viewer_devices', 'companion_credentials', 'host_identity') or name like 'sqlite\\_autoindex\\_viewer\\_devices%' escape '\\' or name like 'sqlite\\_autoindex\\_companion\\_credentials%' escape '\\') and rootpage>0").get()?.n);
     assert.equal(emptyViewerRoots, 5);
-    // The time machine adds 24 empty indexes (migration 0048); each takes one empty root page.
+    // The time machine adds 23 empty indexes (migration 0048); each takes one empty root page.
     const emptyTimelineRoots = Number(host.db.prepare("select count(*) as n from sqlite_schema where name like 'timeline\\_%' escape '\\' and rootpage>0").get()?.n);
-    assert.equal(emptyTimelineRoots, 24);
+    assert.equal(emptyTimelineRoots, 23);
     const schemaSpill = 4;
     for (const table of ["hardware_samples", "hardware_hourly", "hardware_state", "hardware_buckets", "hardware_epochs", "hardware_events"])
       assert.equal(host.db.prepare(`select count(*) as n from ${table}`).get()?.n, 0, table);

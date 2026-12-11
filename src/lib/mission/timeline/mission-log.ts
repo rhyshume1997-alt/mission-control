@@ -42,7 +42,7 @@ export function buildMissionLog(result: TimelineResult): MissionLog {
     partial: result.sources.filter((s) => s.state === "partial").map((s) => ({ id: s.id, label: s.label, reason: s.reason ?? "trimmed by the host" })),
     truncated: result.truncated,
     completedTasks: { count: 0, byAgent: {} }, approvals: { given: [], refused: [] }, failures: [], infrastructure: [], security: [],
-    backups: { made: 0, checksPassed: 0, rehearsalsPassed: 0, failed: [] }, routine: { events: result.events.length, tasksStarted: 0, ownerActions: 0 },
+    backups: { made: 0, checksPassed: 0, rehearsalsPassed: 0, failed: [] }, routine: { events: 0, tasksStarted: 0, ownerActions: 0 },
   };
   for (const e of result.events) {
     switch (e.kind) {
@@ -68,6 +68,8 @@ export function buildMissionLog(result: TimelineResult): MissionLog {
   }
   const notable = log.approvals.given.length + log.approvals.refused.length + log.failures.length + log.infrastructure.length + log.security.length + log.backups.failed.length;
   const blind = log.unreadable.length > 0 || log.withheld.length > 0 || log.partial.length > 0 || log.truncated;
+  // Only the events that were collapsed into counts: every listed item came from exactly one event.
+  log.routine.events = result.events.length - notable;
   log.nothingNotable = notable === 0 && !blind;
   if (log.nothingNotable) log.headline = "Nothing notable. Every source was read for this whole range.";
   else if (blind) {

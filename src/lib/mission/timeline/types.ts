@@ -45,7 +45,7 @@ export type SourceId = (typeof SOURCE_IDS)[number];
 
 export type Role = "operator" | "viewer";
 
-export type SourceState = "read" | "unreadable" | "withheld" | "partial";
+export type SourceState = "read" | "unreadable" | "withheld" | "partial" | "excluded";
 export type SourceStatus = {
   id: SourceId;
   label: string;
@@ -65,6 +65,8 @@ export type TimelineQuery = {
   limit?: number;
   role: Role;
   now: number;
+  /** Host settings that change what is kept (hardware limits), so coverage is judged against the real retention. */
+  retention?: { hardwareRetentionMs?: number; hardwareEventRows?: number };
 };
 
 export type TimelineResult = {
@@ -72,6 +74,8 @@ export type TimelineResult = {
   to: number;
   limit: number;
   events: TimelineEvent[];
+  /** Real start events from before `from` for activities still open at the start of the range (or ending after it), so replay can show them. Never listed as range events. */
+  boundary: TimelineEvent[];
   /** True when more than `limit` events matched: the earliest `limit` are returned and `truncatedAfter` is the last time shown. */
   truncated: boolean;
   truncatedAfter: number | null;

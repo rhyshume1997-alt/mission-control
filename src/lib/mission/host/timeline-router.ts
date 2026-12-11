@@ -35,9 +35,10 @@ export function createTimeline(db: DatabaseSync, config: HostConfig) {
     const to = parsed.data.to ?? defaults.to;
     if (!(from < to)) return c.json({ error: "invalid_range", detail: "from must be before to" }, 400);
     if (to - from > MAX_RANGE_MS) return c.json({ error: "range_too_long", detail: "The longest range is 31 days." }, 400);
+    const retention = { hardwareRetentionMs: config.hardwareLimits?.hourlyRetentionMs, hardwareEventRows: config.hardwareLimits?.eventRows };
     const headers = new Headers({ "cache-control": "no-store" });
-    if (c.path === "/api/v1/mission-log") return c.json({ replay: true, asOf: now, log: readMissionLog(db, { from, to, role: "operator", now }) }, 200, headers);
+    if (c.path === "/api/v1/mission-log") return c.json({ replay: true, asOf: now, log: readMissionLog(db, { from, to, role: "operator", now, retention }) }, 200, headers);
     const q = parsed.data as { kinds?: string[]; actors?: string[]; limit?: number };
-    return c.json({ replay: true, asOf: now, ...readTimeline(db, { from, to, kinds: q.kinds, actors: q.actors, limit: q.limit, role: "operator", now }) }, 200, headers);
+    return c.json({ replay: true, asOf: now, ...readTimeline(db, { from, to, kinds: q.kinds, actors: q.actors, limit: q.limit, role: "operator", now, retention }) }, 200, headers);
   };
 }
