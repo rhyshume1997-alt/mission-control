@@ -18,9 +18,9 @@ import { rateAt, costOf } from "./tariff.ts";
 import { addDays, dayInfo, HALF_HOUR_MS, HOUR_MS, londonDate, londonParts, monthBounds } from "./time.ts";
 
 export type EnergySource = "none" | "home_assistant" | "demo";
-/** Per-sensor source update times (Home Assistant's own last_updated). readAt is the newest of them (each reading is judged on its own time). */
+/** Per-sensor liveness times (Home Assistant's last_reported when present, else last_updated). readAt is the newest of them (each reading is judged on its own time). */
 export type SensorTimes = Partial<Record<"gridW" | "solarW" | "batteryW" | "evW" | "workstationW" | "serverW", number | null>>;
-export type NowReadings = { readAt: number | null; updatedAt?: SensorTimes; /** Why a configured sensor's value was withheld upstream (stale, unavailable, wrong unit), so the answer can say so. */ withheld?: Partial<Record<keyof SensorTimes, string>>; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
+export type NowReadings = { readAt: number | null; updatedAt?: SensorTimes; /** Configuration evidence that a battery exists (its power entity is set up), independent of whether it can be read now. */ batteryConfigured?: boolean; /** Why a configured sensor's value was withheld upstream (stale, unavailable, wrong unit), so the answer can say so. */ withheld?: Partial<Record<keyof SensorTimes, string>>; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
 export type History = { import?: Slot[]; export?: Slot[]; solar?: Slot[]; ev?: Slot[]; workstation?: Slot[]; server?: Slot[] };
 export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; failure?: string | null };
 /** The same limit Home Assistant readings are held to (power is the strictest kind). Applied to each reading on its own source time. */
@@ -133,13 +133,15 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
   const sv = rd(readings.serverW, "Server power at the wall", "serverW");
   const num = (f: Figure) => (f.available ? f.value : null);
   const g = num(grid), s = num(solar), b = num(batW);
-  const houseKnown = g !== null && (s !== null || i.hasSolar === false);
+  // Installed comes from configuration, never from whether a reading is available now.
+  const batteryInstalled = i.batteryInstalled === true || readings.batteryConfigured === true;
+  const batteryReadable = !batteryInstalled || b !== null;
+  const houseKnown = g !== null && (s !== null || i.hasSolar === false) && batteryReadable;
   const houseW = houseKnown ? Math.max(0, g + (s ?? 0) + (b ?? 0)) : null;
-  const house: Figure = houseW === null ? unavailable("estimate", g === null ? "Grid power is not available." : "Solar power is not available (say there is none if that is so).", "Grid power plus solar generation (adjusted for battery power when known).")
+  const house: Figure = houseW === null ? unavailable("estimate", g === null ? "Grid power is not available." : !batteryReadable ? `Battery power is not available, so the house load cannot be worked out. ${(batW as { reason: string }).reason}` : "Solar power is not available (say there is none if that is so).", "Grid power plus solar generation (adjusted for battery power when known).")
     : figure("estimate", round(houseW, 0), "W", "Grid power plus solar generation plus battery power (positive is discharging into the house).", ["Assumes grid power is positive when importing", "Battery power is positive when discharging into the house and negative when charging", "Includes everything in the home, such as the EV charger and computers"], readings.readAt);
   const computersW = [num(ws), num(sv)].filter((x): x is number => x !== null);
   const computers: Figure = computersW.length ? figure("measured", round(computersW.reduce((a, c) => a + c, 0), 0), "W", "Wall-meter power of the metered computers.", [`${computersW.length} wall meter${computersW.length === 1 ? "" : "s"} configured`], readings.readAt) : unavailable("measured", "No wall meter is configured for the computers. CPU and GPU power below is not a substitute.", "Wall-meter power of the metered computers.");
-  const batteryInstalled = i.batteryInstalled === true || b !== null;
   const nodes: Node[] = [
     { id: "solar", name: "Solar", watts: solar, note: i.hasSolar === false ? "No solar configured." : null },
     { id: "grid", name: "Grid", watts: grid, note: g !== null ? (g >= 0 ? "Importing" : "Exporting") : null },

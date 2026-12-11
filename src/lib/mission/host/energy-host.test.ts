@@ -125,6 +125,50 @@ describe("GET /api/v1/energy", () => {
       assert.equal(body.view.nodes.find((n: any) => n.id === "house").watts.available, false, "house load needs solar too");
     } finally { f.close(); }
   });
+  describe("battery: installed is a fact about configuration, not about the current reading", () => {
+    const states = (over: Record<string, unknown>) => (fx("ha-states.fixture.json") as any[]).map((s) => (s.entity_id === "sensor.battery_power" ? { ...s, ...over } : s));
+    const get = async (st: unknown, cfg = home) => {
+      const f = await setup({}, true, cfg, st);
+      try {
+        const text = await (await f.get("/api/v1/energy")).text();
+        const body = JSON.parse(text);
+        return { body, text, node: (id: string) => body.view.nodes.find((n: any) => n.id === id) };
+      } finally { f.close(); }
+    };
+    it("installed with a fresh reading: the battery is shown and the house load is available", async () => {
+      const r = await get(fx("ha-states.fixture.json"));
+      assert.equal(r.node("battery").name, "Battery");
+      assert.equal(r.node("battery").watts.available, true);
+      assert.equal(r.node("house").watts.available, true);
+      assert.equal(r.node("house").watts.value, 1250 + 2100 - 450);
+    });
+    it("installed with a stale reading: the battery stays installed with its reason, and the house load is withheld", async () => {
+      const r = await get(states({ last_updated: "2026-12-10T10:30:00+00:00" }));
+      assert.equal(r.node("battery").name, "Battery", "a stale reading does not make the battery 'not installed'");
+      assert.equal(r.node("battery").futureBattery, false);
+      assert.equal(r.node("battery").watts.available, false);
+      assert.match(r.node("battery").watts.reason, /too old to count as current/);
+      assert.equal(r.node("house").watts.available, false, "the house load must not assume the battery contributes 0 W");
+      assert.match(r.node("house").watts.reason, /Battery power is not available/);
+      assert.equal(r.body.view.battery.installed, true);
+    });
+    it("installed and genuinely at 0 W: the house load is available", async () => {
+      const r = await get(states({ state: "0", last_updated: "2026-12-10T11:55:00+00:00" }));
+      assert.equal(r.node("battery").watts.available, true);
+      assert.equal(r.node("battery").watts.value, 0);
+      assert.equal(r.node("house").watts.available, true);
+      assert.equal(r.node("house").watts.value, 1250 + 2100);
+    });
+    it("explicitly not installed (no battery entity configured): a 0 W contribution is allowed", async () => {
+      const { battery: _drop, ...entities } = (home as any).entities;
+      const r = await get(fx("ha-states.fixture.json"), { ...home, entities } as typeof home);
+      assert.equal(r.node("battery").name, "Battery (not installed)");
+      assert.equal(r.node("battery").futureBattery, true);
+      assert.equal(r.node("house").watts.available, true);
+      assert.equal(r.node("house").watts.value, 1250 + 2100);
+      assert.equal(r.body.view.battery.installed, false);
+    });
+  });
   it("with Home Assistant configured and readable, real readings are measured and the token never appears", async () => {
     const f = await setup({}, true);
     try {

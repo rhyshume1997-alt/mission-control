@@ -28,6 +28,7 @@ export function createEnergy(config: HostConfig, deps: { home: HomeClient; clock
     const reasons = h.groups.flatMap((g) => g.readings.filter((x) => !x.ok && x.reason).map((x) => `${x.label}: ${x.reason}`));
     const readings: NowReadings = {
       readAt: times.length ? Math.max(...times) : null,
+      batteryConfigured: h.groups.some((g) => g.readings.some((x) => x.id === "battery-power")),
       updatedAt: { gridW: grid?.at ?? null, solarW: solar?.at ?? null, batteryW: bat?.at ?? null },
       gridW: grid?.v ?? null, solarW: solar?.v ?? null,
       batteryW: bat === null ? null : h.batteryPositiveMeans === "charging" ? -bat.v : bat.v,
