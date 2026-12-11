@@ -103,6 +103,41 @@ describe("completeness is tracked per series, from the real period", () => {
   });
 });
 
+describe("so-far bill never pretends to be net when export is excluded", () => {
+  const days = ["2026-06-01", "2026-06-02", "2026-06-03"].map((date) => ({ date, importPence: 400, exportPence: null as number | null }));
+  it("discloses excluded export in method and assumptions, and the sum has no export deducted", async () => {
+    const { estimateMonthlyBill } = await import("./bill.ts");
+    const { soFar, bill } = estimateMonthlyBill(T(), days, NOW);
+    assert.ok(soFar.available && bill.available);
+    assert.equal(soFar.value, (3 * 400 + 3 * 50) / 100);
+    assert.match(soFar.method, /NOT deducted/);
+    assert.ok(soFar.assumptions.some((a) => /Export revenue is not included/.test(a)));
+    assert.match(bill.method, /NOT deducted/);
+    const net = estimateMonthlyBill(T(), days.map((d) => ({ ...d, exportPence: 40 })), NOW).soFar;
+    assert.ok(net.available && !/NOT deducted/.test(net.method) && net.value === (3 * 360 + 150) / 100);
+  });
+  const dates = range("2026-06-01", 9);
+  const imp = slots(dates, () => 1);
+  it("no export tariff: so-far is flagged as export not included", () => {
+    const v = view({ import: imp, export: slots(dates, () => 0.1), solar: slots(dates, () => 0.2) }, T({ export: undefined }));
+    assert.ok(v.bill.soFar.available && v.bill.soFar.assumptions.some((a) => /Export revenue is not included/.test(a)) && /NOT deducted/.test(v.bill.soFar.method));
+  });
+  it("missing export readings: so-far is flagged as export not included", () => {
+    const v = view({ import: imp, solar: slots(dates, () => 0.2) });
+    assert.ok(v.bill.soFar.available && v.bill.soFar.assumptions.some((a) => /Export revenue is not included/.test(a)));
+  });
+  it("unknown export rate: days are excluded, so no so-far figure is offered at all", () => {
+    const hh = T({ export: { kind: "halfHourly", slots: daySlots("2026-06-02").slice(0, 4).map((startMs) => ({ startMs, endMs: startMs + HALF_HOUR_MS, pencePerKwh: 9 })) } });
+    const v = view({ import: imp, export: slots(dates, () => 0.1) }, hh);
+    assert.equal(v.bill.soFar.available, false);
+  });
+  it("historical facts are as of the end of the stored data, not the time of the view", () => {
+    const v = view({ import: imp, export: slots(dates, () => 0.1), solar: slots(dates, () => 0.2) });
+    assert.equal(v.dataThrough, dayInfo("2026-06-09").endMs);
+    assert.equal(energySummaryForOzo(v).facts.find((f) => /monthly bill/.test(f.text))?.asOf, v.dataThrough);
+  });
+});
+
 describe("battery scenario does not carry state across gaps", () => {
   it("a gap between charging and discharging resets the battery, so the stored energy is not used", async () => {
     const { simulateBattery } = await import("./battery.ts");

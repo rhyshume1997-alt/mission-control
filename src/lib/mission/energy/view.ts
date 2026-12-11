@@ -31,6 +31,8 @@ export type Charts = { hourly: Bucket[]; daily: Bucket[]; weekly: Bucket[]; mont
 
 export type EnergyView = {
   generatedAt: number;
+  /** The end of the latest complete stored half hour: what historical aggregates are as of. Null with no history. */
+  dataThrough: number | null;
   status: "not_configured" | "demo" | "unavailable" | "stale" | "live";
   statusText: string;
   demo: boolean;
@@ -185,7 +187,7 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
   const recs = !tariff ? [] : JOBS.map((j) => recommend(j, tariff, now));
 
   return {
-    generatedAt: now, status, statusText, demo, readAt: readings.readAt, nodes, flows, telemetry, today: todaySum, last7, charts,
+    generatedAt: now, dataThrough: (h?.import ?? []).reduce<number | null>((m, x) => (x.complete && x.kwh !== null && (m === null || x.end > m) ? x.end : m), null), status, statusText, demo, readAt: readings.readAt, nodes, flows, telemetry, today: todaySum, last7, charts,
     historyNote: hasHistory ? null : "No energy history is stored yet. Home Assistant is read for current values only, so history, costs and the monthly bill appear when half-hourly readings are available.",
     cheapest: upcomingCheapest(tariff, now), recommendations: recs, unusual, bill,
     battery: { installed: batteryInstalled, scenarios, note: batteryInstalled ? "A battery is configured. The scenarios below compare a different size." : "No battery is installed. These are illustrative scenarios built from your own history, not quotes." },
@@ -209,7 +211,7 @@ export function energySummaryForOzo(v: EnergyView): OzoSummary {
   const missing: { name: string; reason: string }[] = [];
   const put = (name: string, x: Figure | null | undefined, period: string, text: (x: Extract<Figure, { available: true }>) => string) => {
     if (!x) { missing.push({ name, reason: "There is no stored history." }); return; }
-    if (x.available) facts.push({ text: text(x), label: x.label, asOf: x.asOf ?? v.generatedAt, period, method: x.method, assumptions: x.assumptions });
+    if (x.available) facts.push({ text: text(x), label: x.label, asOf: x.asOf ?? (period.startsWith("now") ? v.generatedAt : v.dataThrough), period, method: x.method, assumptions: x.assumptions });
     else missing.push({ name, reason: x.reason });
   };
   for (const n of v.nodes) {

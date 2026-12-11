@@ -147,7 +147,7 @@ function Body({ p, onDemo, onReal }: { p: Payload; onDemo: () => void; onReal: (
           </div>
         ) : <p className="text-sm text-muted">{v.historyNote}</p>}
         <h3 className="mt-3 text-sm font-medium">This month</h3>
-        <ul className="divide-y divide-border"><FigureRow name="Estimated monthly bill" f={v.bill.estimate} /><FigureRow name="So far this month" f={v.bill.soFar} /></ul>
+        <ul className="divide-y divide-border"><FigureRow name="Estimated monthly bill" f={v.bill.estimate} /><FigureRow name={v.bill.soFar.available && v.bill.soFar.assumptions.some((a) => /Export revenue is not included/.test(a)) ? "Import cost plus standing charge so far (export not included)" : "So far this month (net of export)"} f={v.bill.soFar} /></ul>
         {v.tariffName && <p className="text-xs text-subtle">Tariff: {v.tariffName} ({v.tariffSource === "owner" ? "entered by you" : "supplier fixture"}).</p>}
       </Panel>
 

@@ -25,7 +25,9 @@ export function estimateMonthlyBill(tariff: Tariff | null, days: DayCost[], nowM
   const assumptions = [`Based on ${n} complete day${n === 1 ? "" : "s"} so far this month`, "Assumes the rest of the month looks like the average of those days (weekends, weather and holidays will move it)", `Standing charge of ${tariff.standingChargePencePerDay}p a day for all ${month.days} days`, ...(useExport ? [] : ["Export revenue is not included because it cannot be stated for these days"]), "Uses your tariff as entered; excludes anything not on it, such as one-off charges or credits"];
   const soFar = (ok.reduce((a, d) => a + d.importPence - (useExport ? (d.exportPence as number) : 0), 0) + tariff.standingChargePencePerDay * n) / 100;
   return {
-    bill: figure("estimate", round(projected, 2), "GBP", method, assumptions),
-    soFar: figure("estimate", round(soFar, 2), "GBP", "Standing charge plus import cost less export revenue for the complete days so far.", assumptions.slice(0, 1)),
+    bill: figure("estimate", round(projected, 2), "GBP", useExport ? method : "Standing charge for every day of the month, plus the average daily import cost so far times the days in the month. Export revenue is NOT deducted because it could not be calculated.", assumptions),
+    soFar: figure("estimate", round(soFar, 2), "GBP",
+      useExport ? "Standing charge plus import cost, less export revenue, for the complete days so far." : "Standing charge plus import cost for the complete days so far. Export revenue is NOT deducted because it could not be calculated, so this is not a net figure.",
+      [assumptions[0]!, `Standing charge of ${tariff.standingChargePencePerDay}p a day for ${n} day${n === 1 ? "" : "s"}`, ...(useExport ? [] : ["Export revenue is not included because it cannot be stated for these days"])]),
   };
 }
