@@ -7,7 +7,7 @@ import {
   routeContext, routeMessages, routeSchema, ruleRoute, summaryPrompt, summaryTemplate, type ProgressFacts, type Route,
 } from "../workspace/ozo-route.ts";
 import { relayLabel, type RelayTool } from "../workspace/relay.ts";
-import { judge } from "../workspace/ozo-policy.ts";
+import { judge, type Executor } from "../workspace/ozo-policy.ts";
 
 /**
  * Ozo's routing for what the owner types without naming a tool. Deterministic parsers and keyword rules first, the small
@@ -19,7 +19,7 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
   const lastReply = (user: SessionUser, chatId: string) => {
     const e = deps.executions.list(user.id, chatId).find((x) => x.state === "delivered" && isRelayTool(x.author));
     if (!e) return null;
-    try { return { who: relayLabel[e.author as keyof typeof relayLabel], project: deps.projectOf(user.id, chatId), reply: deps.relay.original(user, e.id).reply }; } catch { return null; }
+    try { return { id: e.id, tool: (e.author === "claude_code" ? "claude" : e.author) as Executor, who: relayLabel[e.author as keyof typeof relayLabel], project: deps.projectOf(user.id, chatId), reply: deps.relay.original(user, e.id).reply }; } catch { return null; }
   };
   const paused = (why: Parameters<typeof pausedMessage>[0]): Route => ({ kind: "paused", reason: why.kind, message: pausedMessage(why, deps.local?.modeName() ?? "Normal") });
   const offline = (): Route => paused({ kind: "offline", detail: "" });
@@ -29,14 +29,14 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
     async route(user: SessionUser, chatId: string, text: string): Promise<Route> {
       guard(user);
       const last = lastReply(user, chatId);
-      const byRules = ruleRoute(text, last !== null, last?.project ?? null);
+      const byRules = ruleRoute(text, last !== null, last?.project ?? null, last?.tool ?? null);
       if (byRules) return byRules;
       if (!deps.local) return offline();
       // Too long for a 4,096 token window: a stronger model by proposal, not by guessing and not by trimming the owner's words.
-      if (text.length > ozoInputLimit) return modelRoute(null, text, last !== null, last?.project ?? null);
+      if (text.length > ozoInputLimit) return modelRoute(null, text, last !== null, last?.project ?? null, last?.tool ?? null);
       const r = await deps.local.run(routeMessages(text, routeContext(last)), { format: routeSchema });
       if (!r.ok) return paused(r.why);
-      return modelRoute(parseDecision(r.text), text, last !== null, last?.project ?? null);
+      return modelRoute(parseDecision(r.text), text, last !== null, last?.project ?? null, last?.tool ?? null);
     },
     /** Two short lines about a tool's reply: the model when allowed, otherwise the first two sentences. */
     async summary(user: SessionUser, executionId: string): Promise<{ text: string; by: "model" | "template"; note: string | null }> {
@@ -72,7 +72,7 @@ export function createOzoRouting(deps: { executions: Executions; relay: Relay; l
     recheck(user: SessionUser, chatId: string, original: string, to: RelayTool | null): { ok: true } | { ok: false; message: string } {
       guard(user);
       const last = lastReply(user, chatId);
-      const v = judge(original, { hasLastReply: last !== null, lastProject: last?.project ?? null });
+      const v = judge(original, { hasLastReply: last !== null, lastProject: last?.project ?? null, lastExecutor: last?.tool ?? null });
       if (v.kind === "ask") return { ok: false, message: v.question };
       const wanted = v.recipient === "muse" ? null : v.recipient === "claude" ? "claude_code" : v.recipient;
       if (wanted !== null && to !== null && wanted !== to) return { ok: false, message: `Your words ask for ${relayLabel[wanted]}, not ${relayLabel[to]}. Nothing was sent.` };

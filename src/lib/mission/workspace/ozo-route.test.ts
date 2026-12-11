@@ -16,7 +16,7 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
 });
 
 test("explicit commands are deterministic: the model is never needed for them", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra", "ask ChatGPT what lowStock does in Tolra"]) {
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra"]) {
     assert.equal(ruleRoute(t, true, "Tolra")?.kind, "deterministic", t);
   }
 });
@@ -68,7 +68,7 @@ test("a confident forward becomes a proposal, never an action", () => {
 });
 
 test("a task is extracted with its priority and goes as a proposal", () => {
-  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task for Claude on Tolra", false);
+  const r = modelRoute(decision({ action: "create_task", provider: "claude", project: "Tolra", title: "Fix the onboarding crash", priority: "high" }), "add a high priority task for Claude on Tolra to fix the onboarding crash", false);
   assert.equal(r.kind, "propose");
   assert.deepEqual(r.kind === "propose" && r.action, { type: "send", to: "claude_code", text: "(High priority) Fix the onboarding crash" });
   assert.equal(r.kind === "propose" && r.project, "Tolra");

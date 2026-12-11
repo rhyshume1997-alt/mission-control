@@ -13,7 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
-import { applyPolicy, isTaskRequest, judge } from "./ozo-policy.ts";
+import { applyPolicy, isTaskRequest, judge, type Executor } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -132,8 +132,8 @@ export function describe(a: Action): string {
  * Steps 1 and 2: no model. Null means the model (or the owner) has to decide. The policy's one judgement runs first, before any
  * parser or keyword can pick a tool: two recipients ask, and anything a parser or keyword would send needs its project.
  */
-export function ruleRoute(text: string, hasLastReply: boolean, lastProject: string | null = null): Route | null {
-  const v = judge(text, { hasLastReply, lastProject });
+export function ruleRoute(text: string, hasLastReply: boolean, lastProject: string | null = null, lastExecutor: Executor | null = null): Route | null {
+  const v = judge(text, { hasLastReply, lastProject, lastExecutor });
   const askOf = (question: string): Route => ({ kind: "ask", question, by: "rules" });
   if (v.kind === "ask" && v.hard) return askOf(v.question);
   const named = parseNamedTool(text), fwd = parseForward(text), manual = parseManual(text);
@@ -162,7 +162,7 @@ export function ruleRoute(text: string, hasLastReply: boolean, lastProject: stri
 }
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
-export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null): Route {
+export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null, lastExecutor: Executor | null = null): Route {
   const stronger = (why: string, to: RelayTool = "claude_code", project: string | null = null, task = false): Route => {
     const action: Action = { type: "send", to, text: text.trim() };
     return { kind: "stronger", why, summary: `${why} Hand it to ${relayLabel[to]} instead? ${describe(action)}`, action, project, task };
@@ -172,7 +172,7 @@ export function modelRoute(proposed: Decision | null, text: string, hasLastReply
     // with Claude Code as the stand-in executor only when the owner named nobody.
     const own = text.trim();
     const stand: Decision = { action: "forward", provider: "none", project: "none", message: own, question: "", title: "", priority: "normal", needsOther: false };
-    const checked = applyPolicy(stand, text, { hasLastReply, lastProject });
+    const checked = applyPolicy(stand, text, { hasLastReply, lastProject, lastExecutor });
     if (checked.forcedAsk) return { kind: "ask", by: "rules", question: checked.decision.question };
     const c = checked.decision, project = c.project === "none" ? null : c.project, isTask = c.action === "create_task";
     if (c.provider === "chatgpt") {
@@ -185,7 +185,7 @@ export function modelRoute(proposed: Decision | null, text: string, hasLastReply
     return stronger(to === "claude_code" ? "My small local model could not make sense of that." : `My small local model could not make sense of that, but you asked for ${relayLabel[to]}.`, to, project, isTask);
   }
   // The model proposes; the policy layer decides (ozo-policy.ts). Everything below reads the checked decision only.
-  const policy = applyPolicy(proposed, text, { hasLastReply, lastProject });
+  const policy = applyPolicy(proposed, text, { hasLastReply, lastProject, lastExecutor });
   const d = policy.decision;
   if (policy.forcedAsk) return { kind: "ask", by: "rules", question: d.question };
   if (d.action === "ask") return { kind: "ask", by: "model", question: d.question || "Which tool should I use, and for which project?" };

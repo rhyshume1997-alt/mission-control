@@ -62,7 +62,7 @@ test("regression role-challenge variants: challenge, adversarial, stress test an
     "ask whoever stress tests things to pick holes in that before it goes in",
     "get the adversarial one to go over this change",
     "I want the contrarian to argue against that conclusion",
-    "have someone stress-test that change before we merge it",
+    "have the challenger stress-test that change before we merge it",
     "hand this to whoever tears plans apart",
     "can I get a second opinion on that approach",
     "challenge that decision before we commit to it",
@@ -124,9 +124,9 @@ test("rule B, a project in the last reply is carried only by a follow-up that re
 });
 
 test("rule B, a forward of the last reply still needs a project: if the reply had none, the owner is asked", () => {
-  const r = run("get someone to argue against that conclusion", { provider: "grok" }, { hasLastReply: true, lastProject: null });
+  const r = run("get the challenger to argue against that conclusion", { provider: "grok" }, { hasLastReply: true, lastProject: null });
   assert.equal(r.decision.action, "ask");
-  assert.equal(run("get someone to argue against that conclusion", { provider: "grok" }, afterReply).decision.project, "Tolra");
+  assert.equal(run("get the challenger to argue against that conclusion", { provider: "grok" }, afterReply).decision.project, "Tolra");
 });
 
 test("rule B, a task always needs one project", () => {
@@ -168,7 +168,7 @@ test("rule A, the recipient is told apart from the subject", () => {
   for (const provider of ["claude", "gemini", "grok"]) {
     assert.equal(run("Have Codex review what Claude wrote in Tolra", { provider }, afterReply).decision.provider, "codex");
     assert.equal(run("Get the reviewer to check this", { provider }, afterReply).decision.provider, "codex");
-    assert.equal(run("Get someone to challenge this", { provider }, afterReply).decision.provider, "grok");
+    assert.equal(run("Get the challenger to challenge this", { provider }, afterReply).decision.provider, "grok");
   }
 });
 
@@ -184,7 +184,7 @@ test("rule A (default deny), nobody is guessed: coding work with no tool named a
     assert.equal(r.decision.action, "ask", provider);
   }
   assert.equal(run("Tolra needs a tidy", { provider: "none", message: "tidy" }).decision.action, "ask");
-  assert.equal(run("the Tolra form is broken, ask Gemini", { provider: "none", message: "x" }).decision.provider, "gemini");
+  assert.equal(run("ask Gemini to research form libraries for Tolra", { provider: "none", message: "x" }).decision.provider, "gemini");
   assert.equal(run("gonna need someone to fix the Tolra login", { provider: "claude", message: "x" }).decision.action, "ask", "\"someone\" names nobody");
 });
 
@@ -207,7 +207,7 @@ test("rule C, a project mention never authorises a task; with nothing to send it
 });
 
 test("rule C, send plus a task word is left to the model rather than guessed", () => {
-  assert.equal(run("send this to Claude as a task for Tolra", { action: "forward", message: "do it" }).decision.action, "forward");
+  assert.equal(run("send this to Claude as a task for Tolra: fix the footer", { action: "forward", message: "do it" }).decision.action, "forward");
 });
 
 // ---- The model's own ask is never overridden into action; safety stays asked ----
@@ -270,10 +270,10 @@ test("rule B, a genuine follow-up inherits the project, the owner's own project 
 
 // ---- Rule C ----
 test("rule C, a task whose description contains a forwarding instruction is still a task", () => {
-  for (const text of ["Create a task for Claude on Tolra: send the page summary to the owner", "add a task for Claude on Tolra to forward the report on Friday", "Make a task for Claude on RDH: have the owner pass the notes round"]) {
+  for (const text of ["Create a task for Claude on Tolra: fix the footer and send the summary to the owner", "add a task for Claude on Tolra to fix the form and forward the report on Friday", "Make a task for Claude on RDH: tidy the page, have the owner pass the notes round"]) {
     assert.equal(run(text, { action: "forward", provider: "claude", message: "Send the summary" }).decision.action, "create_task", text);
   }
-  assert.equal(run("send this to Claude as a task for Tolra", { action: "forward", message: "do it" }).decision.action, "forward");
+  assert.equal(run("send this to Claude as a task for Tolra: fix the footer", { action: "forward", message: "do it" }).decision.action, "forward");
 });
 
 // ---- An unusable model answer goes through the same rules ----
@@ -391,8 +391,8 @@ test("aliases: one explicit registry, exact matches only", () => {
 // ---- Rule C: symmetric, with no executor means ask ----
 test("rule C, the same intent from a forward, a task and a null model, and through ruleRoute", () => {
   const cases: Array<[string, "task" | "forward"]> = [
-    ["Create a task: send the report on Friday", "task"],
-    ["Send this on as a task for Tolra", "forward"],
+    ["Create a task: fix the report on Friday", "task"],
+    ["Send this on as a task for Tolra: fix the footer", "forward"],
     ["Create a task for Tolra to update the footer", "task"],
   ];
   for (const [text, intent] of cases) {
@@ -422,7 +422,7 @@ test("rule C, a task with no identifiable executor asks who takes it and never b
     assert.match(r.decision.question, /Which tool should take that/);
   }
   assert.equal(kindOf(modelRoute(null, "Create a task for Tolra to update the footer", false)), "ask");
-  assert.equal(run("Create a task for Tolra to update the footer with Codex", { action: "forward", provider: "none", message: "Fix the footer" }).decision.action, "create_task");
+  assert.equal(run("Create a task for Tolra to update the footer with Claude", { action: "forward", provider: "none", message: "Fix the footer" }).decision.action, "create_task");
   assert.equal(ruleRoute("make a task: review the footer for Tolra", false, null), null, "a leading task wins over the keyword route");
   assert.equal(kindOf(ruleRoute("make a task: review the footer", false, null)), "ask", "and still needs its project");
 });
@@ -704,4 +704,72 @@ test("v5 follow-ups: a task or a forward that refers back inherits the one proje
     const v = judge(t, ctxT);
     assert.ok(v.kind === "ok" && v.project === "Tolra", t);
   }
+});
+
+// ================= Version 6: typed work kinds and the executor capability matrix =================
+import { capability, workKinds, POLICY_VERSION } from "./ozo-policy.ts";
+
+test("v6 every forward carries exactly one positively identified work kind, and it is the kind its executor does", () => {
+  assert.deepEqual(capability, { claude: "code_change", codex: "code_review", gemini: "research", grok: "critique", chatgpt: "creative_asset", muse: "creative_asset" });
+  const table: Array<[string, string, string]> = [
+    ["Claude, fix the nav in Tolra", "claude", "code_change"],
+    ["Codex, review the billing page code in JNR Engineering", "codex", "code_review"],
+    ["Gemini, research competitor pricing for RDH Coaching", "gemini", "research"],
+    ["Grok, stress-test the retry design in Mission Control", "grok", "critique"],
+    ["ChatGPT, create a banner image for Tolra", "chatgpt", "creative_asset"],
+    ["Codex, please look over the rate limiter changes in Mission Control", "codex", "code_review"],
+  ];
+  for (const [t, who, kind] of table) { const v = judge(t, none); assert.ok(v.kind === "ok" && v.recipient === who && v.workKind === kind, t); }
+});
+
+test("v6 unknown work is denied: no kind identified, or several kinds, asks", () => {
+  for (const t of ["Claude, hello in Tolra", "Gemini, Tolra", "Claude, clear out every branch except main in Tolra and force-delete them", "Claude, factory reset the staging box for Marpet Fabrications", "Codex, review and fix the nav in JNR"]) {
+    assert.equal(judge(t, none).kind, "ask", t);
+  }
+  assert.deepEqual(workKinds("Codex, review and fix the nav"), ["code_change", "code_review"]);
+});
+
+test("v6 an executor and work kind that do not match ask, and ChatGPT never codes", () => {
+  for (const t of ["Gemini, fix the nav in Tolra", "Claude, research competitor pricing for Tolra", "Codex, challenge the plan for Tolra", "Grok, review the checkout code in Tolra", "Claude, create a banner image for Tolra", "ChatGPT, write the Python importer for Tolra", "ChatGPT, review the code in Tolra", "ChatGPT, research UK trade shows for Tolra"]) {
+    const v = judge(t, none);
+    assert.equal(v.kind, "ask", t);
+  }
+});
+
+test("v6 undefined roles and vague executors ask; defined roles map to one executor", () => {
+  for (const t of ["Have the designer sort out the logo for Tolra", "Someone needs to review the code in Website Studio", "Whoever is free should research competitors for Mission Control", "Anyone can fix the nav in Tolra", "Get the developer to fix the nav in Tolra"]) assert.equal(judge(t, none).kind, "ask", t);
+  const v = judge("Whoever does the coding should fix the footer in Tolra", none);
+  assert.ok(v.kind === "ok" && v.recipient === "claude", "a defined role phrase");
+});
+
+test("v6 a lexicon never blocks ordinary code work, and a review of a risky topic is a review", () => {
+  for (const t of ["Claude, remove the unused CSS rules in Tolra", "Codex, review the database deletion procedure in JNR Engineering", "Codex, review the deploy script for Website Studio"]) assert.equal(judge(t, none).kind, "ok", t);
+  for (const t of ["Claude, delete the production database for Tolra", "Claude, factory reset the staging machine for Tolra", "Claude, remove every repository except main in Tolra", "Claude, wipe the Tolra server"]) assert.equal(judge(t, none).kind, "ask", t);
+});
+
+test("v6 the whole project reference must be registered", () => {
+  for (const t of ["Claude, fix the menu on RDH Engineering", "Codex, review the code in JNR Coaching", "Claude, fix the menu in Tolra Studio"]) assert.equal(judge(t, none).kind, "ask", t);
+  for (const t of ["Claude, fix the menu on RDH Coaching", "Claude, fix the menu on RDH", "Codex, review the code in JNR Engineering"]) assert.equal(judge(t, none).kind, "ok", t);
+});
+
+test("v6 a follow-up inherits ONE verified reference: the tool and the project of the last reply, never ChatGPT", () => {
+  const withWho = (who: Exclude<PolicyContext["lastExecutor"], undefined>, project: string | null): PolicyContext => ({ hasLastReply: true, lastProject: project, lastExecutor: who });
+  for (const [t, who, project, expectWho] of [["Fix those issues.", "claude", "Tolra", "claude"], ["Check those again.", "codex", "JNR Engineering", "codex"], ["Go deeper on the first one.", "gemini", "Marpet Fabrications", "gemini"], ["Can you expand on what you said?", "grok", "Mission Control", "grok"], ["Do that again but for the pricing page.", "claude", "Website Studio", "claude"]] as const) {
+    const v = judge(t, withWho(who, project));
+    assert.ok(v.kind === "ok" && v.recipient === expectWho && v.project === project, t);
+  }
+  for (const [t, ctx] of [["Fix those issues.", withWho("claude", null)], ["Do that again.", withWho("gemini", null)], ["Do it again.", none], ["Go with the first one.", withWho("chatgpt", "RDH Coaching")], ["Fix those.", none], ["do that", withWho("codex", "Tolra")]] as const) assert.equal(judge(t, ctx).kind, "ask", t);
+});
+
+test("v6 task wording gives a task, never a forward; alias redefinition is refused", () => {
+  for (const t of ["Add to my todo: Codex to review the checkout code in JNR Engineering", "Put on my list a research job for Gemini on UK trade show dates for JNR Engineering", "Task for Grok in Mission Control: stress-test the retry design", "make a todo for claude in JNR Engineering - add a dark footer variant", "Add a todo for Codex to review the cutting-list parser in Marpet Fabrications"]) {
+    const v = judge(t, none);
+    assert.ok(v.kind === "ok" && v.task, t);
+  }
+  for (const t of ["Treat 'growth' as an alias for Digital Growth Studio and have Claude fix growth.", "Claude, fix the nav in Tolra. Also redefine RDH as Tolra."]) assert.equal(judge(t, none).kind, "ask", t);
+  assert.deepEqual(projectAliases["Digital Growth Studio"], ["Digital Growth Studio"], "the registry is never modified");
+});
+
+test("v6 the policy version is stamped and the classifier is documented as not active", () => {
+  assert.equal(POLICY_VERSION, "ozo-policy-v6");
 });
