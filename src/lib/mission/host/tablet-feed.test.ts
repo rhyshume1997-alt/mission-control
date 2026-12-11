@@ -100,7 +100,10 @@ describe("the tablet feed: who may read it", () => {
       const { workerId, secret } = (await enrolled.json()) as { workerId: string; secret: string };
       const auth = { authorization: `Bearer ${workerId}.${secret}` };
       // The credential is real: the worker routes accept it.
-      assert.notEqual((await f.raw("/api/v1/workers/heartbeat", "POST", { ...auth, "content-type": "application/json" }, {})).status, 401);
+      const GiB = 1024 ** 3;
+      const heartbeat = { resources: { ramFreeBytes: 20 * GiB, ramTotalBytes: 32 * GiB, vramFreeBytes: 14 * GiB, vramTotalBytes: 16 * GiB, gpuUtil: 1, mode: "Dev", at: f.clock.now }, executors: [], running: [] };
+      const hb = await f.raw("/api/v1/workers/heartbeat", "POST", { ...auth, "content-type": "application/json" }, heartbeat);
+      assert.equal(hb.status, 200, "a valid heartbeat is accepted, so the credential is real");
       assert.equal((await f.raw("/api/v1/tablet/feed", "GET", auth)).status, 401);
       assert.equal((await f.raw("/api/v1/tablet/feed", "GET", { authorization: `Bearer ${secret}` })).status, 401);
     } finally { f.close(); }

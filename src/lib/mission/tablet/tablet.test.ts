@@ -277,9 +277,9 @@ describe("the tablet feed: no free text from other systems", () => {
       { id: "home-assistant", name: SENT.address, group: SENT.path, state: "operational", label: SENT.task, stale: false, evidenceAt: NOW - 1000, reason: SENT.email },
     ];
     const home = { configured: true, readAt: NOW - 1000, estimateTodayPence: 123, evidence: noEvidence(MIN), groups: [{ id: SENT.token, name: SENT.address, configured: true, readings: [
-      { id: "usage-power", label: SENT.email, ok: true, value: 450, unit: SENT.path, reason: SENT.task, updatedAt: NOW - 30_000 },
-      { id: "sensor.sentinel_entity", label: SENT.address, ok: true, value: SENT.token, unit: "W", reason: SENT.email, updatedAt: NOW - 30_000 },
-      { id: "battery-soc", label: SENT.container, ok: false, value: null, unit: null, reason: SENT.address, updatedAt: null },
+      { id: "usage-power", label: SENT.email, ok: true, value: 450, unit: SENT.path, reason: SENT.task, updatedAt: NOW - 30_000, reportedAt: null, liveAt: NOW - 30_000 },
+      { id: "sensor.sentinel_entity", label: SENT.address, ok: true, value: SENT.token, unit: "W", reason: SENT.email, updatedAt: NOW - 30_000, reportedAt: null, liveAt: NOW - 30_000 },
+      { id: "battery-soc", label: SENT.container, ok: false, value: null, unit: null, reason: SENT.address, updatedAt: null, reportedAt: null, liveAt: null },
     ] }] };
     const sec = { source: "windows-security", device: SENT.container, status: "current", presence: "available", reason: SENT.task, lastReportAt: NOW - 1000, lastSuccessfulAt: NOW - 1000, attention: [SENT.task, SENT.path], notRead: [SENT.address],
       reading: { observedAt: NOW - 1000, intervalSec: 60, windowHours: 24, state: "ok", reason: SENT.email, defender: { state: "ok", antivirusEnabled: true, signaturesOutOfDate: false }, products: null, firewall: { state: "ok", profiles: [{ name: SENT.container, enabled: true }] }, events: [], counts: { counted: 3 }, threats: null, sysmon: null, truncated: false } } as never;
@@ -310,7 +310,7 @@ describe("the tablet feed: no free text from other systems", () => {
     assert.ok(keys.includes("disk.used.1") && keys.includes("disk.used.2") && keys.includes("fan.1"));
     assert.ok(!keys.some((k) => /sentinel|ledger|users/i.test(k)));
     assert.deepEqual(feed.energy.readings.map((r) => r.id).sort(), ["battery-soc", "usage-power"]);
-    assert.deepEqual(feed.energy.readings.find((r) => r.id === "usage-power"), { id: "usage-power", label: "Power now", value: 450, unit: "W", ok: true, updatedAt: NOW - 30_000, reasonCode: null, reason: null });
+    assert.deepEqual(feed.energy.readings.find((r) => r.id === "usage-power"), { id: "usage-power", label: "Power now", value: 450, unit: "W", ok: true, updatedAt: NOW - 30_000, liveAt: NOW - 30_000, reasonCode: null, reason: null });
     for (const s of feed.services.items) assert.ok(["n8n automation", "Home Assistant", "Notifications", "Uptime Kuma", "Device collectors", "Workers", "Business integrations", "Demonstration integrations", "Other services"].includes(s.name), s.name);
     assert.deepEqual(feed.security.facts.map((f) => f.label).filter((l) => /Sentinel|ledger/i.test(l)), []);
   });
@@ -326,7 +326,7 @@ describe("the tablet feed: no free text from other systems", () => {
 const svc = (over: Record<string, unknown>) => ({ id: "x", name: "N", group: "g", state: "operational", label: "L", stale: false, evidenceAt: NOW - MIN, reason: "r", ...over });
 const homeWith = (readings: Record<string, unknown>[], readAt = NOW - 1000) => ({ configured: true, readAt, estimateTodayPence: 50, evidence: noEvidence(MIN), groups: [{ id: "electricity", name: "n", configured: true, readings }] });
 const energyFeed = (readings: Record<string, unknown>[], readAt = NOW - 1000) => buildTabletFeed(facts({ overview: { services: [svc({ id: "home-assistant" })], home: homeWith(readings, readAt), approvals: { pending: 0 } } as never })).energy;
-const rd = (id: string, over: Record<string, unknown> = {}) => ({ id, label: "x", ok: true, value: 100, unit: "W", reason: null, updatedAt: NOW - 30_000, ...over });
+const rd = (id: string, over: Record<string, unknown> = {}) => { const o = { id, label: "x", ok: true, value: 100, unit: "W", reason: null, updatedAt: NOW - 30_000, ...over }; return { reportedAt: null, ...o, liveAt: "liveAt" in over ? over.liveAt : o.updatedAt }; };
 
 describe("the tablet feed: inherited object keys are never trusted", () => {
   const ODD = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"];
@@ -356,7 +356,7 @@ describe("the tablet feed: energy is current only by its own sensor's update tim
     assert.equal(by("usage-power").reasonCode, "not_updated");
     assert.equal(by("usage-power").value, null);
     assert.equal(by("usage-energy").ok, true);           // energy counter: 2 hour limit
-    assert.equal(by("solar-power").reasonCode, "no_timestamp");
+    assert.equal(by("solar-power").reasonCode, "no_update_time");
     assert.equal(by("battery-power").reasonCode, "clock_ahead");
     assert.equal(by("battery-soc").reasonCode, "not_updated");
     assert.equal(by("sunshine-status").ok, true);        // on/off: 24 hour limit
@@ -385,5 +385,31 @@ describe("the tablet feed: grouped services show the worst state and the oldest 
     assert.equal(row.evidenceAt, NOW - 3_600_000);
     const none = buildTabletFeed(facts({ overview: { services: [svc({ id: "worker:a", evidenceAt: null }), svc({ id: "worker:b", evidenceAt: NOW - 1000 })], home: homeWith([]), approvals: { pending: 0 } } as never }));
     assert.equal(none.services.items.find((i) => i.name === "Workers")!.evidenceAt, null);
+  });
+});
+
+describe("the tablet feed: the specific freshness reason survives the pipeline", () => {
+  it("a reading Home Assistant's client rejected as too old shows as not updated, and one with no time as no update time, never as a source error", () => {
+    const e = energyFeed([
+      rd("usage-power", { ok: false, value: null, unit: null, reason: "It last changed 90 minutes ago, which is too old to count as current.", updatedAt: NOW - 90 * MIN }),
+      rd("solar-power", { ok: false, value: null, unit: null, reason: "Home Assistant has no such entity.", updatedAt: null, liveAt: null }),
+      rd("battery-power", { ok: false, value: null, unit: null, reason: "Its update time is in the future, so the clock cannot be trusted.", updatedAt: NOW + 20 * MIN }),
+      rd("battery-soc", { ok: false, value: null, unit: null, reason: "Its unit is not %." }),
+    ]);
+    const code = (id: string) => e.readings.find((r) => r.id === id)!.reasonCode;
+    assert.equal(code("usage-power"), "not_updated");
+    assert.equal(code("solar-power"), "no_update_time");
+    assert.equal(code("battery-power"), "clock_ahead");
+    assert.equal(code("battery-soc"), "source_error"); // fresh, but unusable: that one really is a source problem
+  });
+  it("freshness uses last_reported over last_updated: a steady sensor that keeps reporting stays current", () => {
+    const e = energyFeed([rd("usage-power", { updatedAt: NOW - 3 * 3_600_000, reportedAt: NOW - MIN, liveAt: NOW - MIN })]);
+    assert.equal(e.readings[0]!.ok, true);
+    assert.equal(e.readings[0]!.liveAt, NOW - MIN);
+  });
+  it("the fetch time never stands in for a missing sensor time", () => {
+    const e = energyFeed([rd("usage-power", { updatedAt: null, liveAt: null })], NOW - 1000);
+    assert.equal(e.readings[0]!.ok, false);
+    assert.equal(e.readings[0]!.reasonCode, "no_update_time");
   });
 });

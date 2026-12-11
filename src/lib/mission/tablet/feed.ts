@@ -15,6 +15,7 @@ import { briefing, type BriefingItem } from "./briefing.ts";
 import { ENERGY_REASON, ENERGY_REASON_TEXT, ENERGY_SENSORS, REASON_TEXT, own, type EnergyReasonCode, SECURITY_HEADLINES, SECURITY_LABELS, SECURITY_VALUE, SERVICE_CATEGORIES, SERVICE_LABELS, SERVICE_OTHER, SERVICE_REASON, levelText, reasonCodeOf, type ReasonCode } from "./codes.ts";
 import { STATE_LABELS } from "../integrations/status.ts";
 import { FRESH_LIMIT_MS } from "../integrations/home.ts";
+import { checkSourceTime } from "../energy/view.ts";
 
 /**
  * The tablet feed: everything the Command Centre shows, built in one pure function from facts the host has gathered.
@@ -50,7 +51,7 @@ export type ServiceView = { id: string; name: string; group: string; state: Inte
 export type EnergyView = {
   state: IntegrationState; label: string; configured: boolean; current: boolean; readAt: number | null; reason: string;
   /** Each reading is judged on its own sensor's update time from Home Assistant, never on when Mission Control fetched it. */
-  readings: { id: string; label: string; value: number | boolean | null; unit: string | null; ok: boolean; updatedAt: number | null; reasonCode: EnergyReasonCode | null; reason: string | null }[];
+  readings: { id: string; label: string; value: number | boolean | null; unit: string | null; ok: boolean; updatedAt: number | null; liveAt: number | null; reasonCode: EnergyReasonCode | null; reason: string | null }[];
   estimateTodayPence: number | null;
 };
 export type SecurityView = SecuritySummary & { vpn: { value: string; tone: "muted" }; current: boolean };
@@ -221,15 +222,19 @@ function energyView(overview: TabletFacts["overview"], now: number): EnergyView 
     const known = own(ENERGY_SENSORS, r.id);
     if (!known) continue;
     const updatedAt = finite(r.updatedAt);
+    // The sensor's own liveness time (last_reported, else last_updated) from Home Assistant. Never the fetch time.
+    const liveAt = finite(r.liveAt);
     const shapeOk = r.ok === true && (known.boolean ? typeof r.value === "boolean" : typeof r.value === "number" && Number.isFinite(r.value));
     let code: EnergyReasonCode | null = null;
     if (!fetched) code = "not_read";
-    else if (!shapeOk) code = "source_error";
-    else if (updatedAt === null) code = "no_timestamp";
-    else if (updatedAt > now + CLOCK_SKEW_MS) code = "clock_ahead";
-    else if (now - updatedAt > FRESH_LIMIT_MS[known.kind]) code = "not_updated";
+    else {
+      // Time is judged first, so a reading Home Assistant's client rejected as too old shows as "not updated", not as a source error.
+      const t = checkSourceTime(liveAt, now, FRESH_LIMIT_MS[known.kind]);
+      if (!t.ok) code = liveAt === null ? "no_update_time" : liveAt > now ? "clock_ahead" : "not_updated";
+      else if (!shapeOk) code = "source_error";
+    }
     const ok = code === null;
-    readings.push({ id: r.id, label: known.label, value: ok ? (r.value as number | boolean) : null, unit: known.unit, ok, updatedAt, reasonCode: code, reason: code ? ENERGY_REASON_TEXT[code] : null });
+    readings.push({ id: r.id, label: known.label, value: ok ? (r.value as number | boolean) : null, unit: known.unit, ok, updatedAt, liveAt, reasonCode: code, reason: code ? ENERGY_REASON_TEXT[code] : null });
   }
   const current = fetched && readings.some((r) => r.ok);
   const usage = readings.find((r) => r.id === "usage-energy");

@@ -87,11 +87,11 @@ export function own<T>(table: Record<string, T>, key: unknown): T | undefined {
   return typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined;
 }
 /** Why an energy reading is not current. "Not updated" (Home Assistant says it has not changed) is kept apart from "no timestamp" (it never said when). */
-export type EnergyReasonCode = "not_read" | "source_error" | "no_timestamp" | "not_updated" | "clock_ahead";
+export type EnergyReasonCode = "not_read" | "source_error" | "no_update_time" | "not_updated" | "clock_ahead";
 export const ENERGY_REASON_TEXT: Record<EnergyReasonCode, string> = {
   not_read: "Mission Control has not read Home Assistant recently.",
   source_error: "Reading unavailable, source error.",
-  no_timestamp: "Home Assistant gave no update time for this sensor.",
+  no_update_time: "Home Assistant gave no update time for this sensor.",
   not_updated: "Home Assistant has not updated this sensor recently.",
   clock_ahead: "The sensor's update time is ahead of Mission Control's clock.",
 };

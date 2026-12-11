@@ -18,10 +18,20 @@ const SETTINGS_KEY = "mc-kiosk-settings-v1";
 const browser = await chromium.launch({ executablePath: process.env.MC_AUDIT_BROWSER || undefined });
 const sizes = [{ name: "1340x800-landscape", width: 1340, height: 800 }, { name: "800x1340-portrait", width: 800, height: 1340 }, { name: "1440x900", width: 1440, height: 900 }];
 
-async function open(size, url, opts = {}) {
-  const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, hasTouch: true, reducedMotion: opts.reduced ? "reduce" : "no-preference", colorScheme: "light" });
+// Sign in ONCE and reuse the session. The host allows 8 sign-ins per account per 15 minutes (createLoginLimiter in
+// src/lib/mission/host/auth.ts, answering 429 "rate_limited"), and the earlier version of this script signed in for every
+// page, so its later sign-ins were refused. That was the script's fault, not the host's.
+const signIn = await (async () => {
+  const context = await browser.newContext();
   const login = await context.request.post(`${base}/api/v1/auth/login`, { headers: { "x-mc-request": "1" }, data: { email: "tablet@localhost", password: viewerPw } });
-  check(`viewer signs in (${size.name})`, login.ok());
+  check("viewer signs in once", login.ok(), `HTTP ${login.status()}`);
+  const state = await context.storageState();
+  await context.close();
+  return state;
+})();
+
+async function open(size, url, opts = {}) {
+  const context = await browser.newContext({ storageState: signIn, viewport: { width: size.width, height: size.height }, hasTouch: true, reducedMotion: opts.reduced ? "reduce" : "no-preference", colorScheme: "light" });
   const page = await context.newPage();
   await page.addInitScript(([k, v]) => { if (!sessionStorage.getItem("seeded")) { sessionStorage.setItem("seeded", "1"); localStorage.setItem(k, v); } }, [SETTINGS_KEY, JSON.stringify({ dimEnabled: false, wakeLock: false, rotate: false })]);
   await page.goto(`${base}${url}`, { waitUntil: "domcontentloaded", timeout: 90000 });
