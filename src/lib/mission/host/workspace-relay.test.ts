@@ -397,6 +397,47 @@ it("a plain yes approves nothing: no execution, no job and no change to the prop
   }
 });
 
+it("Ozo suggests ChatGPT to check a reply once it is signed in, and Codex or Claude Code until then", async () => {
+  const f = await setup(2_000_000);
+  try {
+    // Signed in: ChatGPT is reported, so Ozo suggests it, read-only with no repository.
+    const signedIn = [...tools, "chatgpt"].map((id) => ({ id, version: "FIXTURE 1.0", verified: true, models: ["fixture-model"] }));
+    await f.worker("heartbeat", { resources: resources(f.clock.t), executors: signedIn, running: [] });
+    const c = await f.chat();
+    const sent = await f.call("workspace/relay/send", "POST", { chatId: c.id, text: "hand this to Claude: FIXTURE what does lowStock do?", ...bare });
+    assert.equal(sent.status, 201, await sent.clone().text());
+    await reply(f, "FIXTURE reply from Claude Code.");
+    const { hop } = await f.json(await hopCall(f, "hop-suggest", { chatId: c.id }));
+    assert.equal(hop.to, "chatgpt");
+    assert.equal(hop.toLabel, "ChatGPT");
+    const { execution } = await f.json(await hopCall(f, "hop-approve", { hopId: hop.id, digest: hop.digest }));
+    assert.equal(execution.author, "chatgpt");
+    assert.equal(execution.profile, "read_only");
+    assert.equal(execution.repo, null);
+    // A reply from ChatGPT itself is never sent back to ChatGPT.
+    const admissible = [...pairs, { executor: "chatgpt", model: null }];
+    const job = (await f.json(await f.worker("claim", { capabilities: ["start_check"], resources: resources(f.clock.t), admissible }))).job;
+    assert.equal(job?.executor, "chatgpt");
+    await f.complete(job, "FIXTURE reply from ChatGPT.");
+    await f.call("workspace/executions");
+    const next = (await f.json(await hopCall(f, "hop-suggest", { chatId: c.id }))).hop;
+    assert.notEqual(next.to, "chatgpt");
+  } finally {
+    f.close();
+  }
+  // Not signed in: ChatGPT is not reported, so Ozo falls back to Codex.
+  const g = await setup(2_000_000);
+  try {
+    await g.beat();
+    const c = await g.chat();
+    await g.call("workspace/relay/send", "POST", { chatId: c.id, text: "hand this to Claude: FIXTURE what does lowStock do?", ...bare });
+    await reply(g, "FIXTURE reply from Claude Code.");
+    assert.equal((await g.json(await hopCall(g, "hop-suggest", { chatId: c.id }))).hop.to, "codex");
+  } finally {
+    g.close();
+  }
+});
+
 it("at most three hops follow one message of the owner's; a fourth is refused until they write again", async () => {
   const f = await setup(2_000_000);
   try {
