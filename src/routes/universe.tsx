@@ -12,7 +12,7 @@ export const Route = createFileRoute("/universe")({
   validateSearch: universeSearch,
   component: function UniverseRoute() {
     const s = Route.useSearch();
-    const page = <UniversePage fixture={s.fixture === "1"} initialRenderer={s.renderer} focus={s.focus} tablet={s.mode === "tablet"} />;
+    const page = <UniversePage fixture={s.fixture === "1"} initialRenderer={s.renderer} focus={s.focus} view={s.view} tablet={s.mode === "tablet"} />;
     return <Shell bare={s.mode === "tablet"}>{page}</Shell>;
   },
 });

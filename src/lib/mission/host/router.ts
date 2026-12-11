@@ -282,6 +282,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       refusals,
       // Preview and simulated hosts hold fixtures: they never notify anyone or queue an investigation.
       fixture: config.previewSession || config.platformSimulation === true,
+      provenance: config.platformSimulation === true ? "simulated" : config.previewSession ? "fixture" : "real",
       // Called only for incidents Sys's automation chose (genuine, medium or above or a confirmed threat, within the
       // hourly cap). Title and summary are Sys's own words; collector text stays in the evidence.
       notify: (incident, kind) => {
@@ -599,7 +600,7 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
         },
       });
     }
-    if (path === "/api/v1/energy") {
+    if (path === "/api/v1/energy" || path === "/api/v1/energy/recommendations") {
       return await ctx.energy({ request, path, json, url, operator: () => { const session = userFromRequest(ctx, request); return session?.role === "operator" ? session : null; } });
     }
     if (path.startsWith("/api/v1/integrations/")) {

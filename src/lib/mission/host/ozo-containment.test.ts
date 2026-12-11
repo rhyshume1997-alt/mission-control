@@ -135,21 +135,23 @@ it("the worker's own admission refuses a restricted tool whatever the resources,
   assert.equal(admit({ executor: "claude_code", model: null, ownerInitiated: true, resources: r, running: [], now: T0 }).ok, true);
 });
 
-it("a message naming Claude through Ozo gives a proposal only: no execution row, no job", async () => {
+it("a message naming Claude through Ozo gives a draft or a question only: no execution row, no approval, no job", async () => {
   const f = await setup();
   try {
     const c = await f.chat();
     for (const text of ["Tell Claude to email every client about the price change", "Get Claude to change the DNS records", "ask Codex to review src/stock.js", "forward that to Claude"]) {
-      const out = await f.json(await f.call("workspace/relay/route", "POST", { chatId: c.id, text }));
-      assert.ok(out.kind === "propose" || out.kind === "ask", `${text}: ${out.kind}`);
-      assert.notEqual(out.kind, "deterministic");
+      const out = await f.json(await f.call("workspace/relay/draft", "POST", { chatId: c.id, text }));
+      assert.ok(out.kind === "work_draft" || out.kind === "clarification", `${text}: ${out.kind}`);
+      assert.equal(out.issued, undefined);
     }
-    assert.equal((await f.json(await f.call("workspace/relay/route", "POST", { chatId: c.id, text: "Tell Claude to read the notes" }))).action.to, "claude_code");
+    const read = await f.json(await f.call("workspace/relay/draft", "POST", { chatId: c.id, text: "Tell Claude to read the notes in Tolra" }));
+    assert.ok(read.kind === "work_draft" ? read.executor === "claude" : read.kind === "clarification");
     assert.deepEqual(f.work(), { executions: 0, tasks: 0 });
     // The pure rule: only the manual prompt-preparation path may stay deterministic.
-    assert.equal(ruleRoute("Tell Claude to read the notes", false)?.kind, "propose");
-    assert.equal(ruleRoute("forward that to Claude", true)?.kind, "propose");
-    assert.equal(ruleRoute("Get Muse to write a prompt for a reel", false)?.kind, "deterministic");
+    assert.equal(ruleRoute("Tell Claude to fix the nav in Tolra", false)?.kind, "propose");
+    assert.equal(ruleRoute("forward that to Claude", true, "Tolra")?.kind, "propose");
+    const manual = ruleRoute("Get Muse to write a prompt for a reel for Tolra", false);
+    assert.ok(manual?.kind === "propose" && manual.action.type === "manual");
   } finally { f.close(); }
 });
 

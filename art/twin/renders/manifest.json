@@ -1,0 +1,50 @@
+{
+  "name": "Illustrative energy house",
+  "note": "An original stylised miniature. It is not the layout of any real home and shows no real equipment.",
+  "generator": "art/twin/blender/gen_house.py",
+  "blender": "5.3.1",
+  "parts": [
+    "ground",
+    "house",
+    "solar_panels",
+    "grid_pole",
+    "meter",
+    "ev_charger",
+    "ev",
+    "battery_slot",
+    "server",
+    "router",
+    "workstation"
+  ],
+  "selectable": [
+    "solar_panels",
+    "meter",
+    "house",
+    "ev_charger",
+    "ev",
+    "server",
+    "workstation",
+    "router",
+    "battery_slot",
+    "grid_pole"
+  ],
+  "render": {
+    "engine": "BLENDER_EEVEE",
+    "samples": 16,
+    "size": 768
+  },
+  "files": {
+    "house.glb": {
+      "bytes": 197664,
+      "sha256": "ad33a8fcd0b3c7f5c58352b8b6c0fe25103e7f1285b7a70aeb366a45d4f39b2c"
+    },
+    "house.blend": {
+      "bytes": 166005,
+      "sha256": "09d2fc2a1ad6e153c3d84b671f94ac6254d1249809d89bcaa465baf05782d0fb"
+    },
+    "house.webp": {
+      "bytes": 23430,
+      "sha256": "19eb90f459cd20a2b9b7ac641a57d1c32f80eaf4aceb0805e0a6f960d1c45ccb"
+    }
+  }
+}

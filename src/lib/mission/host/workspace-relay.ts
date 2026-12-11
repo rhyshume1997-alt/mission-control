@@ -107,7 +107,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const sessionNote = asked ? resumeNote(relayLabel[tool], asked.at, null, false) : newSessionNote(relayLabel[tool], prior, summarised, refusal);
     return { projectId, text: ctx?.text ?? null, contextNote, sessionNote, prior, resume: asked, session: stable ? { key: projectId!, resumeId: asked?.sessionId ?? null } : null };
   };
-  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { context?: boolean; exclude?: string; memories?: boolean; /** The context text the owner saw and approved: sent as it is, never rebuilt. */ contextText?: string | null; /** What an approved part binds (see Executions.approvalFor); sent with the job so every step is checked against it at the worker claim. */ approved?: { agentId: string; project: string; digest: string }; /** An explicit reviewer (or none), decided by the caller. Read-only work with a named reviewer is still reviewed. */ reviewer?: RelayTool | null } = {}) => {
+  const start = (user: SessionUser, chatId: string, a: { author: RelayTool; objective: string; repo: string | null; profile: Profile; reviewer?: string }, kind: string, opts: { /** Set only by Ozo's approval, from its own record. */ ozoProposal?: string; context?: boolean; exclude?: string; memories?: boolean; /** The context text the owner saw and approved: sent as it is, never rebuilt. */ contextText?: string | null; /** What an approved part binds (see Executions.approvalFor); sent with the job so every step is checked against it at the worker claim. */ approved?: { agentId: string; project: string; digest: string }; /** An explicit reviewer (or none), decided by the caller. Read-only work with a named reviewer is still reviewed. */ reviewer?: RelayTool | null } = {}) => {
     if (a.objective.length > relayLimits.brief) throw new ExecutionRefused("That brief is too long to send.");
     // ChatGPT through OpenCode is read-only for now: no repository, no edits.
     if (a.author === "chatgpt" && (a.profile === "develop" || a.repo)) throw new ExecutionRefused("ChatGPT is read-only for now: it can read and answer, but it cannot work in a repository or edit files.");
@@ -121,7 +121,7 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
     const text = opts.contextText !== undefined ? opts.contextText : hand?.text ?? null;
     // An approved part never continues a session or moves to another folder: it runs exactly as approved.
     const session = opts.approved || opts.memories === false ? undefined : hand?.session;
-    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: text, ...(opts.approved ? { approved: opts.approved, contextApproved: true } : {}), ...(session ? { session } : {}) });
+    const execution = executions.start(user, chatId, { objective: a.objective, repo: a.repo, profile: a.profile, author: a.author, reviewer, maxRevisions: reviewer ? 1 : 0, context: text, ...(opts.approved ? { approved: opts.approved, contextApproved: true } : {}), ...(session ? { session } : {}), ...(opts.ozoProposal ? { ozoProposal: opts.ozoProposal } : {}) });
     if (hand && projects) projects.record(user.id, { executionId: execution.id, chatId, projectId: hand.projectId, tool: a.author, kind, context: text ?? "", contextNote: hand.contextNote, sessionNote: hand.sessionNote, priorSession: hand.prior, resumeSession: hand.resume?.sessionId ?? null, resumeAt: hand.resume?.at ?? null, sessionFolder: session?.key ?? null });
     writeAudit(db, user.email, `Relay ${kind}`, `${execution.id} ${a.author} ${reviewer ? `reviewed by ${reviewer}` : "no reviewer"}, ${a.profile}${a.repo ? `, ${a.repo}` : ""}`);
     return execution;
@@ -319,12 +319,12 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
      * The owner's own words. A named tool ("hand this to Codex: ...") starts a job at once with exactly those words.
      * With no tool named, Ozo proposes one tool and the exact brief, and nothing runs until the owner approves it.
      */
-    send(user: SessionUser, chatId: string, input: { text: string; repo: string | null; profile: Profile }) {
+    send(user: SessionUser, chatId: string, input: { text: string; repo: string | null; profile: Profile }, link?: { ozoProposal: string }) {
       guard(user);
       const named = parseNamedTool(input.text);
       if (named) {
         if (named.objective.trim().length < 2) throw new ExecutionRefused(`Say what you want ${relayLabel[named.tool]} to do, after its name.`);
-        return { kind: "started" as const, execution: start(user, chatId, { author: named.tool, objective: named.objective, repo: input.repo, profile: input.profile }, "sent") };
+        return { kind: "started" as const, execution: start(user, chatId, { author: named.tool, objective: named.objective, repo: input.repo, profile: input.profile }, "sent", link) };
       }
       if (!plans) throw new ExecutionRefused("Delegated work is switched off on this host.");
       const plan = plans.propose(user, chatId, { objective: input.text, repo: input.repo });
@@ -426,13 +426,15 @@ export function createRelay(db: DatabaseSync, executions: Executions, plans: Pla
      * One reply sent to a different tool the owner names, as one new job. Access is read only unless the owner asks for
      * more. Each call is one owner action and starts one job: nothing here forwards on its own, so it cannot loop.
      */
-    forward(user: SessionUser, executionId: string, input: { to: RelayTool; note: string; profile?: Profile }) {
+    forward(user: SessionUser, executionId: string, input: { to: RelayTool; note: string; profile?: Profile }, link?: { ozoProposal: string }) {
       guard(user);
       notFromDevice(executionId);
       const { e, reply } = source(user.id, executionId);
       if (input.to === e.author) throw new ExecutionRefused("That reply came from this tool. Use a follow-up to write back to it.");
       const objective = forwardBrief({ from: e.author as RelayTool, reply, note: input.note });
-      return start(user, e.chatId, { author: input.to, objective, repo: e.repo, profile: input.profile ?? "read_only" }, "forward", { exclude: e.id });
+      // Work Ozo approved is recorded with no repository. A reply that came from repository work is therefore never forwarded through an approval, rather than inheriting the repository.
+      if (link?.ozoProposal && e.repo) throw new ExecutionRefused("That reply came from work in a repository, so it can't be forwarded through an Ozo approval. Start the new work yourself from the repository's chat.");
+      return start(user, e.chatId, { author: input.to, objective, repo: link?.ozoProposal ? null : e.repo, profile: input.profile ?? "read_only" }, "forward", { exclude: e.id, ...(link ?? {}) });
     },
   };
 }

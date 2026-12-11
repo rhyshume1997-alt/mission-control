@@ -317,3 +317,8 @@ html[data-sidebar="narrow"] aside[data-mc-sidebar]:not([data-ready]) {
 .universe-label[data-state="unverified"] { border-color: #e0a93a; }
 .universe-edge-label { font: 500 11px/1.2 system-ui, sans-serif; color: #e8ecf6; background: rgb(5 7 15 / 0.8); border-radius: 6px; padding: 2px 6px; white-space: nowrap; }
 .universe-edge-label[data-kind="planned"] { color: #aab4c8; font-style: italic; }
+
+/* Sys radar: the sweep is decoration only. It carries no data and stops under reduced motion. */
+.radar-sweep { transform-origin: 200px 200px; animation: radar-sweep 8s linear infinite; }
+@keyframes radar-sweep { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .radar-sweep { animation: none; } }

@@ -7,7 +7,7 @@ import { createMissionHost } from "./router.ts";
 import type { CompleteOptions, OzoProvider } from "./ozo-provider.ts";
 
 /** Ozo's routing through the real host with a fake Ollama: the mode switch, the plain pause, a question when unsure, and nothing loaded while idle. */
-it("the host routes with the small local model only in Normal mode, and idles with nothing loaded", async () => {
+it("the host routes by rules alone in every mode, never contacts the local model for a route, and idles with nothing loaded", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "ozo-qwen-"));
   const calls: { kind: string; options?: CompleteOptions }[] = [];
   const provider: OzoProvider = {
@@ -26,6 +26,7 @@ it("the host routes with the small local model only in Normal mode, and idles wi
     const call = (path: string, method = "GET", body?: object) => raw(path, method, { "x-mc-request": "1", cookie, "content-type": "application/json" }, body);
     const json = async (res: Response) => (await res.json()) as any;
     assert.equal((await call("platform/modules/assistant", "PUT", { enabled: true, viewerRead: false })).status, 200);
+    await call("workspace/projects/seed", "POST", {});
     const chat = (await json(await call("workspace/chats", "POST", {}))).chat;
     assert.equal(calls.length, 0, "nothing contacted the runtime while idle");
 
@@ -34,24 +35,24 @@ it("the host routes with the small local model only in Normal mode, and idles wi
     assert.equal(calls.length, 0, "reading the status never loads the model");
 
     // A named tool never reaches the model; the ask comes from the model only for an unnamed message.
-    assert.equal((await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "ask Codex to review src/stock.js" }))).kind, "propose", "a named tool is a proposal now, never an automatic send");
+    { const r = await json(await call("workspace/relay/draft", "POST", { chatId: chat.id, text: "ask Codex to review src/stock.js in Tolra" })); assert.equal(r.kind, "work_draft"); assert.equal(r.issued, undefined, "v9: free text never records an approval"); assert.match(r.unavailable, /containment verification/); }
     assert.equal(calls.length, 0);
-    const ask = await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }));
-    assert.deepEqual(ask, { kind: "ask", by: "model", question: "Which reply, and to which tool?" });
-    assert.deepEqual(calls[0]!.options, { numCtx: 4096, numPredict: 300, temperature: 0, keepAlive: "30s", think: false, format: calls[0]!.options!.format });
+    // v7: no model decides a route. An unnamed message that cannot be judged is a fixed question from the rules, with the model never contacted.
+    const ask = await json(await call("workspace/relay/draft", "POST", { chatId: chat.id, text: "send this on" }));
+    assert.equal(ask.kind, "clarification");
+    assert.equal(calls.filter((c) => c.kind === "complete").length, 0, "routing never asks the model");
 
-    // Creative mode: the owner's switch, the existing mode endpoint. The model stays out of it and Ozo says so.
+    // Creative mode and low resource mode pause the model's summaries, not the routing: the same rules answer the same way, and the status says why.
     assert.equal((await call("agents/mode", "PUT", { mode: "editing" })).status, 200);
-    const before = calls.filter((c) => c.kind === "complete").length;
-    const paused = await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }));
-    assert.equal(paused.kind, "paused");
-    assert.match(paused.message, /^Local model paused in Creative mode: say which tool to use/);
-    assert.equal(calls.filter((c) => c.kind === "complete").length, before);
+    const again = await json(await call("workspace/relay/draft", "POST", { chatId: chat.id, text: "send this on" }));
+    const bare = (r: any) => ({ ...r, clarify: r.clarify ? { ...r.clarify, id: undefined } : undefined });
+    assert.deepEqual(bare(again), bare(ask), "the same question (each one is recorded under its own id)");
     assert.equal((await json(await call("workspace/relay/local"))).allowed, false);
     assert.equal((await call("agents/mode", "PUT", { mode: "low_resource" })).status, 200);
-    assert.match((await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }))).message, /Low resource mode/);
+    assert.match((await json(await call("workspace/relay/local"))).message, /Low resource mode/);
+    assert.equal(calls.filter((c) => c.kind === "complete").length, 0);
     // The keyword rules still work with no model.
-    assert.equal((await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "research UK steel prices with sources" }))).kind, "propose");
+    const kw = await json(await call("workspace/relay/draft", "POST", { chatId: chat.id, text: "research UK steel prices with sources for Tolra" })); assert.equal(kw.kind, "work_draft", JSON.stringify(kw));
   } finally {
     host.close();
     rmSync(dataDir, { recursive: true, force: true });

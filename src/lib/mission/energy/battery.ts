@@ -12,7 +12,16 @@ import type { Slot } from "./intervals.ts";
 import { rateAt, type Tariff } from "./tariff.ts";
 import { HALF_HOUR_MS, londonDate } from "./time.ts";
 
-export type BatterySpec = { capacityKwh: number; usableFraction: number; roundTripEfficiency: number; maxPowerKw: number; installedCostGbp?: number };
+export type AssumedField = "capacityKwh" | "usableFraction" | "roundTripEfficiency" | "maxPowerKw";
+/** `assumed` names the fields Mission Control filled in itself (not entered by the owner); each is stated as an assumption in the result. */
+export type BatterySpec = { capacityKwh: number; usableFraction: number; roundTripEfficiency: number; maxPowerKw: number; installedCostGbp?: number; assumed?: AssumedField[] };
+export const DEFAULT_BATTERY: BatterySpec = { capacityKwh: 5, usableFraction: 0.9, roundTripEfficiency: 0.9, maxPowerKw: 2.5, assumed: ["capacityKwh", "usableFraction", "roundTripEfficiency", "maxPowerKw"] };
+const ASSUMED_TEXT = (s: BatterySpec): Record<AssumedField, string> => ({
+  capacityKwh: `Battery size of ${s.capacityKwh} kWh is an example chosen by Mission Control, not yours`,
+  usableFraction: `${Math.round(s.usableFraction * 100)} percent of the battery is usable: an assumption, not a figure you entered`,
+  roundTripEfficiency: `${Math.round(s.roundTripEfficiency * 100)} percent round-trip efficiency: an assumption, not a figure you entered`,
+  maxPowerKw: `A power limit of ${s.maxPowerKw} kW is an assumption, not a figure you entered`,
+});
 export type BatteryMode = "solar_only" | "solar_and_cheap_grid";
 export const MIN_HISTORY_DAYS = 7;
 
@@ -76,6 +85,7 @@ export function simulateBattery(spec: BatterySpec, mode: BatteryMode, tariff: Ta
   const years = (days / 365);
   const perYear = saved / 100 / years;
   const assumptions = [
+    ...(spec.assumed ?? []).map((k) => `Assumed: ${ASSUMED_TEXT(spec)[k]}`),
     `Replayed ${round(days, 1)} days of your own history${unpriced ? ` (${unpriced} half hours without a known price skipped)` : ""}; a different season would give a different answer`,
     `Battery: ${spec.capacityKwh} kWh, ${Math.round(spec.usableFraction * 100)} percent usable, ${Math.round(spec.roundTripEfficiency * 100)} percent round trip, ${spec.maxPowerKw} kW`,
     mode === "solar_only" ? "Charges only from surplus solar that would have been exported" : "Also charges from the grid in the cheapest quarter of the day's prices when prices differ",

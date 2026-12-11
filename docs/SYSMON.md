@@ -122,3 +122,81 @@ so the choice is always visible; record it in your notes if you make it.
 No agent, worker or collector in Mission Control installs Sysmon, changes its configuration, adds anyone to a group or
 reads the Security log with elevated rights. If any of that is ever proposed, it needs your explicit approval and is
 done by you.
+
+## The radar and the observatory (Security page, owner only)
+
+The Security page has three views: Incidents (the page as it was), **Radar** and **Observatory**. Both new views only read
+records Mission Control already holds. They scan nothing, probe nothing and collect nothing new, and they make no network
+calls. Only the signed-in operator can see them (the same rule as every other Sys route; anyone else gets "not found"),
+and the tablet viewer feed is unchanged: no device identity goes to it.
+
+### What is on the radar
+
+Every contact is a real record: a registered collector, a desktop worker, a tailnet device that Sys's inventory reading
+lists, or an open or acknowledged Sys incident. The angle comes from a hash of the record's id, so a contact never moves.
+The ring comes from recorded fields, not from a guess about what the device is: Windows collectors and workers are
+*Mission Control hosts*, Ubuntu collectors are the *home lab*, a tailnet device you have approved is *network* (or *IoT
+and other* when Tailscale reports a phone or an unfamiliar operating system), and a tailnet device you have not approved
+is *unknown*. An incident sits on the ring for the source of its rule. A collector's own machine is not listed a second
+time as a tailnet device. Revoked collectors and workers are left out.
+
+The sweep is decoration. It is drawn from no data, it cannot create, move or light up a contact, and it stops when your
+system asks for reduced motion. With no records the radar says "No devices recorded yet". There is no sound.
+
+### The five states, kept apart
+
+| State | Marker | What it means | What it does not mean |
+| --- | --- | --- | --- |
+| Reporting | filled circle | A fresh record exists (telemetry within three reporting intervals, a worker contact in the last two minutes, or a current inventory reading). | Not that the device is healthy or secure. |
+| Stale | dashed circle | No recent telemetry. The last seen time is shown. | Not that the device is offline. |
+| Offline (recorded) | square | A current reading explicitly says so: Tailscale's own online flag is false. | Silence never produces this. An old reading that says offline is shown as stale. |
+| Unknown device | diamond | A tailnet device that is not on your approved list (or you have not reviewed that list yet). | Not that it is hostile. |
+| Unresolved incident | triangle | A Sys incident that is open or acknowledged but not resolved, with its severity. The details panel and the table say which. | Not that the related device is compromised. |
+
+Colour is never the only signal: each state has its own shape, a text label and a row in the table below the radar. An
+unknown device that is also offline is shown as unknown, and its details say it is offline too.
+
+Tailnet devices come from the **last successful** tailnet inventory. If a later reading could not read the tailnet
+(unavailable or invalid), the devices stay on the radar, shown as stale from their last observation, and the observatory
+counts that reading as a failure. Only a successful reading with an empty list removes them.
+Sys's own retention now also keeps the latest reading whose tailnet was read successfully (one extra row per collector,
+no migration), so a long run of failed readings cannot push it out. If no such reading is kept at all, the radar says
+"Inventory history no longer available" for that collector instead of dropping its devices. A successful reading whose
+list was cut short (`truncated`) is shown with a note that devices not listed may still exist. "Last" and "later" are
+both ordered by the time Mission Control received the reading, then its id.
+
+A banner at the top of both views says when the data is not real: **FIXTURE DATA** (a preview host, or the dev-only
+`?fixture=1`) or **SIMULATED DATA** (a simulation host). It comes from the `provenance` field of the response
+(`real`, `fixture` or `simulated`), not from how the page was opened. Real data shows no banner. Acknowledge is offered
+only for real data.
+
+### Details and actions
+
+The details panel shows the id, kind, first seen, last seen, the source of the record, why it has that state and related
+incidents (incidents whose recorded subject names that collector or device). The only action is the existing
+**Acknowledge incident** button on an incident contact; it uses the same call as the incident list. There is nothing to
+scan, ping or approve here. Approving a tailnet device is still done under "Known tailnet devices" in the Incidents view.
+First seen for a tailnet device is the time Tailscale records for adding it, or "not recorded".
+
+### The observatory
+
+- Incidents first recorded in the last 24 hours and 7 days, by severity, and how many are open or acknowledged now. These are counts of retained records (counted in the database with no row limit): Sys keeps a bounded number of resolved incidents, so ones it no longer holds are not counted.
+- For every collector: when it last sent telemetry and a 24-hour strip of how many records arrived each hour. Each hour is
+  one of four things: it has records; it is **missing telemetry** (a confirmed gap inside the history Mission Control
+  keeps); it is **not retained** (older than that history, shown as ?, never counted as missing); or it is before the host
+  was registered. Failures are counted separately: records that say a reading **failed** (a Windows security reading, or
+  an inventory reading, marked unavailable or invalid, including an inventory whose tailnet or ports part could not be
+  read). A gap is not a failure and a failure is not a gap; the two are never added.
+- What each host reports, from its latest telemetry sample: CPU use and temperature, memory, storage, network traffic,
+  GPU, coolant temperature, pump speed, fans and containers. Anything not in the sample says **Not reported**. Nothing is
+  substituted: a CPU temperature is never shown as coolant. A host with no sample says nothing is known.
+
+Limits to know about: Mission Control keeps only the newest 200 telemetry samples, 600 inventory readings and 2,000
+Windows security readings per collector. Once a stream has reached its limit, hours before the oldest of its newest kept
+rows are marked not retained instead of missing. Inventory readings are kept to at most 602 per collector: the newest 600
+plus the latest successful reading and the latest reading whose tailnet was read, which may be old. Those two protected
+rows are single observations and never count as continuous history. The fixtures behind `/security?view=radar&fixture=1` (dev
+server only, labelled FIXTURE DATA) are made up and never stored.
+
+The two read routes are `GET /api/v1/sys/radar` and `GET /api/v1/sys/observatory`. They accept no query (anything else is
+refused with 400), read only, and never run Sys's evaluation.

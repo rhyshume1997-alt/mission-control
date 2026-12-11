@@ -4,6 +4,7 @@ import { INCIDENT_ID, RELAY_ID, SysError, type BaselineKind, type SysStore } fro
 import { RULES, SEVERITIES } from "../sys/rules.ts";
 import { COVERAGE } from "../sys/coverage.ts";
 import { AUTOMATION_LIMITS, PLAYBOOK } from "../sys/automation.ts";
+import { radarQuery } from "./sys-radar.ts";
 import { AskError, askLimits, type AskSys } from "./sys-ask.ts";
 
 /**
@@ -30,6 +31,8 @@ export function createSysRouter(store: SysStore, options: { ask?: AskSys } = {})
       if (m === "GET") {
         const url = new URL(request.url);
         if (route === "state") return json(store.state());
+        if (route === "radar") { radarQuery.parse(Object.fromEntries(url.searchParams)); return json(store.radar()); }
+        if (route === "observatory") { radarQuery.parse(Object.fromEntries(url.searchParams)); return json(store.observatory()); }
         if (route === "briefing") return json({ briefing: store.briefing() });
         if (route === "rules") return json({ rules: RULES, coverage: COVERAGE });
         if (route === "automation") return json({ automation: store.automation(), playbook: PLAYBOOK });

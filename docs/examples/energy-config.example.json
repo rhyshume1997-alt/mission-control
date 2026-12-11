@@ -1,0 +1,18 @@
+{
+  "tariffName": "Example time-of-use (invented numbers, replace with yours)",
+  "standingChargePencePerDay": 40,
+  "import": {
+    "kind": "timeOfUse",
+    "bands": [
+      { "from": "23:30", "to": "05:30", "pencePerKwh": 8 },
+      { "from": "05:30", "to": "23:30", "pencePerKwh": 30 }
+    ]
+  },
+  "export": { "kind": "flat", "pencePerKwh": 10 },
+  "devices": {
+    "workstation": { "idleWatts": 60, "loadedWatts": 350, "loadedHoursPerDay": 4 },
+    "server": { "idleWatts": 45 }
+  },
+  "battery": { "capacityKwh": 5, "installedCostGbp": 3000, "usableFraction": 0.9, "roundTripEfficiency": 0.9, "maxPowerKw": 2.5 },
+  "notify": { "ntfy": { "enabled": false, "includePrices": false, "quietFrom": "22:00", "quietTo": "07:00" } }
+}

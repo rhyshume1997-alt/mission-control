@@ -454,7 +454,7 @@ it("upgrades an existing database: the new table is added, everything already th
   const file = join(dataDir, "mission.sqlite");
   const old = new DatabaseSync(file);
   old.exec("create table schema_migrations (name text primary key, applied_at integer not null)");
-  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql", "0046_companion_work.sql"];
+  const added = ["0031_viewer_devices.sql", "0045_companion_credentials.sql", "0046_companion_work.sql", "0047_ozo_approvals.sql"];
   for (const m of MIGRATIONS.filter((x) => !added.includes(x.name))) {
     old.exec(m.sql);
     old.prepare("insert into schema_migrations (name, applied_at) values (?, ?)").run(m.name, 1);
