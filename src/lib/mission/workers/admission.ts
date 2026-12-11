@@ -1,3 +1,4 @@
+import { restrictedExecutors } from "./delegation-clearance.ts";
 import { gpuExecutors, subscriptionExecutors, type ExecutorId, type Resources, type WorkerMode } from "./protocol.ts";
 
 const GiB = 1024 ** 3;
@@ -41,6 +42,8 @@ const gb = (b: number) => (b / GiB).toFixed(1);
  */
 export function admit(input: { executor: ExecutorId; model: string | null; ownerInitiated: boolean; resources: Resources; running: Running[]; now: number }): Verdict {
   const { executor, resources: r, running } = input;
+  // Never deferred: a tool that cannot be held to reading only is not admitted by any worker, whoever queued the job.
+  if (restrictedExecutors.includes(executor)) return { ok: false, reason: `${executor} is not cleared to be given work, so it was not started`, defer: false };
   if (subscriptionExecutors.includes(executor) && !input.ownerInitiated) return { ok: false, reason: "subscription executors only run jobs the owner started", defer: false };
   if (gpuExecutors.includes(executor) && !input.model) return { ok: false, reason: "a local model job must name its model", defer: false };
   if (input.now - r.at > admissionLimits.staleMs) return { ok: false, reason: "resource readings are stale", defer: true };

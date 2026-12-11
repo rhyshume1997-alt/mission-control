@@ -63,16 +63,16 @@ test("a refusal comes from the worker's own admission rule on its last report, f
   const worker = (ramFreeBytes: number, leases: { executor: string; expiresAt?: number }[] = [], vramFreeBytes = 14 * GiB) => ({
     online: true, revokedAt: null, leases,
     resources: { ramFreeBytes, ramTotalBytes: 32 * GiB, vramFreeBytes, vramTotalBytes: 16 * GiB, gpuUtil: 2, mode: "Dev", at: now },
-    executors: [{ id: "codex", version: "FIXTURE", verified: true, models: [] }, { id: "grok", version: "FIXTURE", verified: false, models: [] },
+    executors: [{ id: "claude_code", version: "FIXTURE", verified: true, models: [] }, { id: "opencode", version: "FIXTURE", verified: false, models: [] },
       { id: "ollama", version: "FIXTURE", verified: true, models: ["qwen2.5-coder:7b", "qwen2.5-coder:32b"] }],
   });
-  assert.equal(workerRefusal([worker(20 * GiB)], now)("codex", null), null);
-  assert.match(workerRefusal([worker(4 * GiB)], now)("codex", null)!, /RAM free/);
+  assert.equal(workerRefusal([worker(20 * GiB)], now)("claude_code", null), null);
+  assert.match(workerRefusal([worker(4 * GiB)], now)("claude_code", null)!, /RAM free/);
   const live = now + 60_000;
-  assert.match(workerRefusal([worker(20 * GiB, [{ executor: "codex", expiresAt: live }, { executor: "claude_code", expiresAt: live }])], now)("codex", null)!, /maximum number of jobs/);
-  assert.equal(workerRefusal([worker(20 * GiB, [{ executor: "codex", expiresAt: now - 1 }, { executor: "claude_code", expiresAt: now - 1 }])], now)("codex", null), null, "leases that have run out do not count");
-  assert.equal(workerRefusal([worker(4 * GiB), worker(20 * GiB)], now)("codex", null), null, "another online worker would take it");
-  assert.equal(workerRefusal([{ ...worker(4 * GiB), online: false }], now)("codex", null), null, "an offline worker is reported elsewhere");
+  assert.match(workerRefusal([worker(20 * GiB, [{ executor: "claude_code", expiresAt: live }, { executor: "opencode", expiresAt: live }])], now)("claude_code", null)!, /maximum number of jobs/);
+  assert.equal(workerRefusal([worker(20 * GiB, [{ executor: "claude_code", expiresAt: now - 1 }, { executor: "opencode", expiresAt: now - 1 }])], now)("claude_code", null), null, "leases that have run out do not count");
+  assert.equal(workerRefusal([worker(4 * GiB), worker(20 * GiB)], now)("claude_code", null), null, "another online worker would take it");
+  assert.equal(workerRefusal([{ ...worker(4 * GiB), online: false }], now)("claude_code", null), null, "an offline worker is reported elsewhere");
   // The queued model decides, not the worker's first advertised one: a small model fits where a large one does not.
   const tight = worker(20 * GiB, [], 6 * GiB);
   assert.equal(workerRefusal([tight], now)("ollama", "qwen2.5-coder:7b"), null);

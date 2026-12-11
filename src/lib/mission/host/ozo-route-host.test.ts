@@ -34,7 +34,7 @@ it("the host routes with the small local model only in Normal mode, and idles wi
     assert.equal(calls.length, 0, "reading the status never loads the model");
 
     // A named tool never reaches the model; the ask comes from the model only for an unnamed message.
-    assert.equal((await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "ask Codex to review src/stock.js" }))).kind, "deterministic");
+    assert.equal((await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "ask Codex to review src/stock.js" }))).kind, "propose", "a named tool is a proposal now, never an automatic send");
     assert.equal(calls.length, 0);
     const ask = await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }));
     assert.deepEqual(ask, { kind: "ask", by: "model", question: "Which reply, and to which tool?" });

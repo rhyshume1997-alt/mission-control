@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { restrictedExecutors } from "../../src/lib/mission/workers/delegation-clearance.ts";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admit } from "../../src/lib/mission/workers/admission.ts";
@@ -216,6 +217,8 @@ export function createWorker(deps: WorkerDeps) {
     try {
       const executor = deps.executors.find((e) => e.id === job.executor);
       if (!executor) throw new ExecError(`${job.executor} is not enabled on this worker`, false);
+      // Whatever the resources say (or if none has been read yet): Codex, Gemini and Grok cannot be held to reading only, so this worker never launches them.
+      if (restrictedExecutors.includes(job.executor)) throw new ExecError(`${job.executor} is not cleared to be given work, so it was not started`, false);
       const verdict = lastResources ? admit({ executor: job.executor, model: job.model, ownerInitiated: job.ownerInitiated, resources: lastResources, running: [...running.values()].filter((r) => r.job.leaseId !== job.leaseId).map((r) => ({ executor: r.job.executor })), now: Date.now() }) : { ok: true as const };
       if (!verdict.ok) throw new ExecError(verdict.reason, verdict.defer);
       const dirs = jobDirs(deps.dataDir, job);
