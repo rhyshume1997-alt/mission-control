@@ -400,13 +400,15 @@ async function main() {
     const collectorPids = longLived.map((p) => p.pid);
     const cw = windowsOf(collectorPids);
     const collectorAttachments = longLived.map(consoleAttachment);
-    record([7, 2], "the collector is detached and still sends telemetry after WM_CLOSE", !cw.some(hasVisibleWindow) && collectorAttachments.length === 2 && collectorAttachments.every(detached) && await (async () => {
-      const n = posts.length;
-      windowsOf(collectorPids, true);
-      await sleep(12_000);
-      const snapshotAfterClose = snapshot();
-      return posts.length > n && longLived.length === 2 && longLived.every((p) => same(snapshotAfterClose, p));
-    })(), `core windows: ${JSON.stringify(cw)}; AttachConsole results: ${JSON.stringify(collectorAttachments)}`);
+    const beforeClose = posts.length;
+    windowsOf(collectorPids, true);
+    const reportedAgain = await waitFor("the next telemetry report after closing the collector windows", () => posts.length > beforeClose, 60_000)
+      .then(() => true, () => false);
+    const snapshotAfterClose = snapshot();
+    record([7, 2], "the collector is detached and still sends telemetry after WM_CLOSE",
+      !cw.some(hasVisibleWindow) && collectorAttachments.length === 2 && collectorAttachments.every(detached)
+        && reportedAgain && longLived.every((p) => same(snapshotAfterClose, p)),
+      `core windows: ${JSON.stringify(cw)}; AttachConsole results: ${JSON.stringify(collectorAttachments)}; telemetry reports: ${beforeClose} before, ${posts.length} after`);
     const env = { ...process.env, MC_COLLECTOR_CONFIG: join(install2, "collector.json") };
     const second = spawnSync(python, ["windows_collector.py"], { cwd: install2, env, encoding: "utf8", windowsHide: true, timeout: 60_000 });
     startTask(collectorTask);
