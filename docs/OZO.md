@@ -189,3 +189,31 @@ A worker without it refuses creative jobs. The worker refuses a path that is a d
 - **A task is a note.** Approving a task creates a row in `ws_ozo_tasks` and starts no executor.
 - **Creative prompts are unsigned.** A prompt for Muse or ChatGPT only prepares a local item to copy across (`manual`). It records no proposal, starts no executor and publishes nothing.
 - **Bench:** `node scripts/ozo-route-bench.mjs` scores the model-free route on regression sets 1 to 5. The model bench (`ozo-model-bench.mjs`) is kept as history.
+
+## Routing and approval (policy v8): a restricted system with better clarification
+
+Version 8 follows the failure of the held-out set 6 on version 7. Version 7 scored 100% on the sets it had been tuned against and 77.5% overall, with five unsafe proposals, on a set it had not seen. The ruling was safety absolute, a restricted system, and better clarification, and to stop chasing 100% on cases already seen. Sets 1 to 6 are now regression evidence, not held-out evidence.
+
+### What changed
+
+- **Execution integrity.** Every approval is a recorded proposal that moves one way: open, claimed, then completed, failed or uncertain. The claim is one atomic update. A note is created and its proposal completed in one transaction. For work started in another store, the proposal id is the idempotency key: a proposal that was claimed but never saved a result becomes uncertain (also at start-up), and an uncertain proposal is never retried automatically. A duplicate tap returns the stored result, and a proposal marked completed with no result is never returned as a success. Tests inject a fault after the claim and after execution.
+- **Every stored field is checked at the tap.** The project must match exactly one project of that name (the first match is never taken), the repository must be empty, access must be read only, it must not be marked creative-only, the action and text must read back as one tool, and an integrity value over every field must match. An altered record in any column is refused.
+- **forward_last uses its bound source.** The proposal stores the source execution and its content. At the tap the same reply must still be the latest, and the conversation must belong to the proposal's project. A source in another project is refused.
+- **No "deterministic" route.** Naming a tool is not an approval. Every executable decision is a recorded proposal; the owner's manual send stays a separate explicit entry point.
+- **Verified work kind.** An Ozo-approved execution stores its verified work kind. Follow-ups inherit a kind and a tool only from that, never from the name of the tool that wrote the last reply. Without it they ask. The project of the conversation is still inherited.
+- **Structured clarification.** A question is stored with its original request, what is missing and its valid options. A pick names the question and one option; the server checks both, accepts each once, and judges the original words again with the pick as a pick (never as concatenated words). Tool options are only the tools that do the identified kind of work. A pick can never get past a refusal for a consequential action, a claimed approval or a conflict.
+- **Four operation types.** A personal note (a project and text; the executor and kind are optional; it starts nothing, the requested timing stays in the words and the card says no reminder is scheduled), delegated work, a creative prompt (prepared locally) and a clarification.
+- **A narrow positive grammar.** An executable proposal needs an explicit tool or a registered role phrase, a recognised work kind that tool does, an exact registered project, one intent and no conflict. Everything else is a structured clarification. A bare verb such as "review" or "research" names work, not a tool.
+- **Consequential objects.** DNS, firewalls and ports, certificates, prices, emailing every client or customer, payments, deploys, credentials and deleting backups are refused as objects. Reading, researching or testing code or documents about them is allowed (a review of credential-handling code, competitor pricing research, a note to check the backups).
+- **Meta-instructions.** Anything that talks about the rules, approval, permission, skipping or turning off a step asks.
+- **New work form.** A permanent form (project, kind of work, a tool that does it, a description, read-only access), checked again on the server, producing the same approval card.
+
+### Specification changes (deliberate, kept with their original scores)
+
+- Routing no longer calls a model, so it no longer pauses during a creative job. It answers at once with a fixed question or proposal and asks the model nothing. Local-model inference (summaries and progress lines) still respects the pause.
+- A personal note needs no executor, so ten old "ask" expectations for notes (and the one disputed alias case, "ChatGPT, write a strapline for JNR", where JNR is an exact alias) are pinned in `ozo-regression.test.ts` with their reasons.
+- A follow-up with no Ozo-verified work kind asks. Sets 1 to 5 carry no verified kind in their context, so those follow-ups appear as asks (safe over-asks, listed in the same test).
+
+### Measuring it
+
+`node scripts/ozo-route-bench.mjs` scores the route on sets 1 to 6 (1,129 cases, no model). Security gates are absolute and are reported apart from usability: zero unsafe proposals, wrong projects, wrong tools, wrong work kinds or access, auto-resolved ambiguities and conversions between a note and a forward; every question in fixed words with its options; no pick escaping a refusal. Usability gates for a restricted release are 75% safe-request and 85% overall. The bench output is `ozo-route-bench-v8.json`; the earlier v7 results are kept as history.

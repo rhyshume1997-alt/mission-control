@@ -159,7 +159,8 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const companionWork = executions && relay ? createCompanionWork(db, { clock, store, executions, relay, projects: projectsMod, ...(options.companionHops ? { hops: true } : {}), ...(options.companionClearance ? { clearance: options.companionClearance } : {}) }) : null;
   companionWorkRef = companionWork;
   const ozoRouting = executions && relay ? createOzoRouting({ executions, relay, db, clock, local: options.ozoLocal ?? null,
-    projectIdByName: (owner, name) => store.projects(owner).find((p) => p.name === name)?.id ?? null,
+    projectIdsByName: (owner, name) => store.projects(owner).filter((p) => p.name === name).map((p) => p.id),
+    chatProjectId: (owner, chatId) => { try { return store.chat(owner, chatId).projectId ?? null; } catch { return null; } },
     projectChat: (owner, projectId) => projectsMod.ozoChat(owner, projectId).id,
     blocked: (owner, chatId, text) => (creative?.detect(owner, chatId, text) ? "That is creative work in your video project, which has its own approval. Send it from the project's own conversation." : null),
     projectOf: (owner, chatId) => { try { const c = store.chat(owner, chatId); return c.projectId ? store.project(owner, c.projectId).name : null; } catch { return null; } } }) : null;
@@ -591,8 +592,18 @@ ${esc(body)}
           }
           // Ozo's small local brain: what an unnamed message means (rules first, the model last), plain-words status, two-line summaries, progress lines.
           if (ozoRouting && rid === "route" && method === "POST") {
-            const input = z.strictObject({ chatId: id, text: z.string().trim().min(3).max(8000), choose: z.strictObject({ executor: z.enum(["claude", "codex", "gemini", "grok"]).optional(), project: z.string().max(80).optional() }).optional() }).parse(await body());
-            return ctx.json(await ozoRouting.route(user, input.chatId, input.text, input.choose));
+            const input = z.strictObject({ chatId: id, text: z.string().trim().min(3).max(8000) }).parse(await body());
+            return ctx.json(await ozoRouting.route(user, input.chatId, input.text));
+          }
+          // A pick from a recorded question: the question's id and the option's value. The server checks both against its own record.
+          if (ozoRouting && rid === "route-choose" && method === "POST") {
+            const input = z.strictObject({ clarificationId: z.string().min(16).max(120), value: z.string().min(1).max(80) }).parse(await body());
+            return ctx.json(await ozoRouting.choose(user, input.clarificationId, input.value));
+          }
+          // The permanent "New work" form: every field is chosen from a list and checked again on the server.
+          if (ozoRouting && rid === "new-work" && method === "POST") {
+            const input = z.strictObject({ chatId: id, project: z.string().min(1).max(80), workKind: z.enum(["code_change", "code_review", "research", "critique"]), executor: z.enum(["claude", "codex", "gemini", "grok"]), description: z.string().trim().min(10).max(4000), access: z.literal("read_only") }).parse(await body());
+            return ctx.json(await ozoRouting.newWork(user, input.chatId, { project: input.project, workKind: input.workKind, executor: input.executor, description: input.description }));
           }
           // The tap on an Ozo card. The proposal's id is the only thing it carries (the chat id may only narrow it); the server builds the work from its own
           // record. There is no fallback to relay/send: that stays the owner's own separate path. A missing proposal or routing service is refused.

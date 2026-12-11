@@ -15,9 +15,9 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
   assert.ok(!("needs_other_handoff" in routeSchema.properties));
 });
 
-test("explicit commands are deterministic: the model is never needed for them", () => {
+test("explicit commands are decided by rules: the model is never needed for them (and each is a recorded proposal, v8)", () => {
   for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra"]) {
-    assert.equal(ruleRoute(t, true, "Tolra")?.kind, "deterministic", t);
+    assert.equal(ruleRoute(t, true, "Tolra")?.kind, "propose", t);
   }
 });
 

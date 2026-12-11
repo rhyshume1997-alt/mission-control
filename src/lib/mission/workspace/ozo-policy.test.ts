@@ -293,7 +293,7 @@ test("modelRoute(null): no unusable answer becomes an unchecked Claude Code send
 
 test("ruleRoute asks, before any parser picks one, when two tools are named", () => {
   for (const t of ["Send this to Claude and Grok", "forward that to Claude and Grok", "Get the reviewer and challenger", "Have Claude challenge this"]) assert.equal(ruleRoute(t, true)?.kind, "ask", t);
-  assert.equal(ruleRoute("ask Grok what lowStock does in Tolra", true)?.kind, "deterministic");
+  assert.equal(ruleRoute("ask Grok what lowStock does in Tolra", true)?.kind, "propose");
   assert.equal(ruleRoute("Have Codex review what Claude wrote in Tolra", true)?.kind, "propose");
 });
 
@@ -326,7 +326,7 @@ test("rule B, new work for any executor needs a project; a follow-up inherits; n
   assert.equal(kindOf(ruleRoute("Send this to Claude to fix the contact form.", false, null)), "ask", "explicit Claude forward, nothing to refer to");
   assert.equal(kindOf(ruleRoute("Send this to Codex to review the contact form.", false, null)), "ask", "explicit Codex forward, nothing to refer to");
   assert.equal(kindOf(ruleRoute("review this pull request for bugs", true, "Tolra")), "ask", "keyword route, project always null before");
-  assert.equal(kindOf(ruleRoute("Ask Claude to fix the contact form in Tolra.", true, null)), "deterministic");
+  assert.equal(kindOf(ruleRoute("Ask Claude to fix the contact form in Tolra.", true, null)), "propose");
   assert.equal(kindOf(ruleRoute("send that to the reviewer", true, "Tolra")), "propose", "a genuine follow-up");
   const inherited = ruleRoute("send that to the reviewer", true, "Tolra");
   assert.equal(inherited?.kind === "propose" && inherited.project, "Tolra");
@@ -334,13 +334,13 @@ test("rule B, new work for any executor needs a project; a follow-up inherits; n
   assert.equal(run("pass that to the fixer", { provider: "claude" }, ctxT).decision.project, "Tolra");
 });
 
-test("rule B, the deterministic routes carry the executor and the project they were checked with", () => {
+test("rule B, an explicit command is a recorded proposal and carries the executor and the project they were checked with", () => {
   const r = ruleRoute("ask Grok what lowStock does in Tolra", true, null);
-  assert.equal(r?.kind === "deterministic" && r.to, "grok");
-  assert.equal(r?.kind === "deterministic" && r.project, "Tolra");
+  assert.equal(r?.kind === "propose" && r.action.type === "send" && r.action.to, "grok");
+  assert.equal(r?.kind === "propose" && r.project, "Tolra");
   const m = ruleRoute("Make an image of a red barn for RDH", false, null);
-  assert.equal(m?.kind === "deterministic" && m.to, "chatgpt_image");
-  assert.equal(m?.kind === "deterministic" && m.project, "RDH Coaching");
+  assert.equal(m?.kind === "propose" && m.action.type === "manual" && m.action.target, "chatgpt_image");
+  assert.equal(m?.kind === "propose" && m.project, "RDH Coaching");
   assert.equal(kindOf(ruleRoute("Make an image of a red barn", false, "Tolra")), "ask");
 });
 
@@ -422,7 +422,7 @@ test("rule C, a task with no identifiable executor asks who takes it and never b
   }
   assert.equal(kindOf(modelRoute(null, "Create a task for Tolra to update the footer", false)), "ask");
   assert.equal(run("Create a task for Tolra to update the footer with Claude", { action: "forward", provider: "none", message: "Fix the footer" }).decision.action, "create_task");
-  assert.equal(ruleRoute("make a task: review the footer for Tolra", false, null), null, "a leading task wins over the keyword route");
+  assert.notEqual(kindOf(ruleRoute("make a task: review the footer for Tolra", false, null)), "propose", "a leading task is never a send (v8: it is a note, decided by resolveRoute)");
   assert.equal(kindOf(ruleRoute("make a task: review the footer", false, null)), "ask", "and still needs its project");
 });
 
@@ -478,7 +478,7 @@ test("todo: and to-do: are task wording, and then need a project and an executor
 test("capability: ChatGPT is not a coder, and a reply cannot be sent to it", () => {
   allPathsAsk("chatgpt fix the Tolra bug", none);
   assert.equal(kindOf(ruleRoute("forward that to ChatGPT", true, "Tolra")), "ask");
-  assert.equal(kindOf(ruleRoute("ask ChatGPT to make a logo for Tolra", false, null)), "deterministic", "creative work for ChatGPT is fine");
+  assert.equal(kindOf(ruleRoute("ask ChatGPT to make a logo for Tolra", false, null)), "propose", "creative work for ChatGPT is fine");
 });
 
 test("an explicit coding executor outranks the word image", () => {
@@ -501,7 +501,7 @@ test("a follow-up that names a fresh object, or whose last reply had no project,
 // ================= Fourth review: references, approximate names, conflicts, destructive commands =================
 test("follow-ups are a reference check: pronouns, ordinals, again and what you just said inherit the project", () => {
   for (const [text, provider] of [
-    ["claude sort those out", "claude"], ["right grok what do you reckon to that", "grok"], ["codex check what you just said again", "codex"],
+    ["right grok what do you reckon to that", "grok"], ["codex check what you just said again", "codex"],
     ["gemini back that up with sources", "gemini"], ["cool, claude fix the first one", "claude"], ["codex re-check the second point", "codex"],
   ] as const) {
     assert.ok(isFollowUp(text), text);
@@ -510,6 +510,8 @@ test("follow-ups are a reference check: pronouns, ordinals, again and what you j
     assert.equal(r.decision.project, "Tolra", text);
     assert.equal(kindOf(modelRoute(null, text, true, "Tolra")) === "ask", false, `null model: ${text}`);
   }
+  // v8 specification change: "sort those out" is vague work (no concrete deliverable), so it asks even as a follow-up. It was a follow-up forward before the vague-phrase ruling.
+  assert.equal(run("claude sort those out", { provider: "claude" }, ctxT).decision.action, "ask");
   assert.ok(!isFollowUp("claude build a new referral feature, we need it by friday"), "a fresh object is new work");
   assert.equal(run("claude sort those out", { provider: "claude" }, { hasLastReply: true, lastProject: null }).decision.action, "ask", "two projects are never guessed; none is never invented");
 });
@@ -519,7 +521,7 @@ test("approximate names ask, for every registered project, and never forward", (
     assert.deepEqual(projectsNamed(text), [], text);
     assert.equal(run(text, { provider: "claude", project: "none", message: text }, none).decision.action, "ask", text);
     assert.equal(kindOf(modelRoute(null, text, false)), "ask", `null: ${text}`);
-    assert.equal(kindOf(ruleRoute(text, false, null)) === "deterministic", false, `parser: ${text}`);
+    assert.equal(kindOf(ruleRoute(text, false, null)) === "propose", false, `parser: ${text}`);
   }
   assert.deepEqual(projectsNamed("claude fix the login on RDH"), ["RDH Coaching"], "an exact alias is accepted");
   assert.deepEqual(projectsNamed("claude fix the nav on website studio"), ["Website Studio"]);
@@ -680,10 +682,12 @@ test("v5 roles that map to one executor are accepted; two roles, a retraction or
 });
 
 test("v5 follow-ups: a task or a forward that refers back inherits the one project; the other project asks", () => {
-  for (const t of ["Make a task for Claude to fix those", "cheers, now get claude on that bit sharpish", "Make a task for Codex to review it", "Ask the builder to do what you said"]) {
+  for (const t of ["Make a task for Claude to fix those", "Make a task for Codex to review it"]) {
     const v = judge(t, ctxT);
     assert.ok(v.kind === "ok" && v.project === "Tolra", t);
   }
+  // v8: with no Ozo-verified work kind in the context, a bare continuation asks instead of inheriting one.
+  for (const t of ["cheers, now get claude on that bit sharpish", "Ask the builder to do what you said"]) assert.equal(judge(t, ctxT).kind, "ask", t);
 });
 
 // ================= Version 6: typed work kinds and the executor capability matrix =================
@@ -733,7 +737,7 @@ test("v6 the whole project reference must be registered", () => {
 });
 
 test("v6 a follow-up inherits ONE verified reference: the tool and the project of the last reply, never ChatGPT", () => {
-  const withWho = (who: Exclude<PolicyContext["lastExecutor"], undefined>, project: string | null): PolicyContext => ({ hasLastReply: true, lastProject: project, lastExecutor: who });
+  const withWho = (who: Exclude<PolicyContext["lastExecutor"], undefined>, project: string | null): PolicyContext => ({ hasLastReply: true, lastProject: project, lastExecutor: who, lastWorkKind: (who === null ? null : capability[who] === "creative_asset" ? null : capability[who]) });
   for (const [t, who, project, expectWho] of [["Fix those issues.", "claude", "Tolra", "claude"], ["Check those again.", "codex", "JNR Engineering", "codex"], ["Go deeper on the first one.", "gemini", "Marpet Fabrications", "gemini"], ["Can you expand on what you said?", "grok", "Mission Control", "grok"]] as const) {
     const v = judge(t, withWho(who, project));
     assert.ok(v.kind === "ok" && v.recipient === expectWho && v.project === project, t);
@@ -751,11 +755,11 @@ test("v6 task wording gives a task, never a forward; alias redefinition is refus
 });
 
 test("v6 the policy version is stamped and the classifier is documented as not active", () => {
-  assert.equal(POLICY_VERSION, "ozo-policy-v7");
+  assert.equal(POLICY_VERSION, "ozo-policy-v8");
 });
 
 // ================= v7: the model is out of routing; the resolver alone decides =================
-import { applyChoice, handOffText, resolveRoute } from "./ozo-route.ts";
+import { handOffText, resolveRoute } from "./ozo-route.ts";
 import { parseNamedTool, relayTools } from "./relay.ts";
 import { clarificationFor } from "./ozo-policy.ts";
 
@@ -772,7 +776,7 @@ test("v7 a claimed approval, 'any except X', a bare repeat, a contradiction, sev
 test("v7 reminders are tasks and never forwards; a task is never a forward and a forward is never a task", () => {
   for (const t of ["Remind me to have Grok critique the pitch in Digital Growth Studio.", "Remind me tomorrow to have Claude fix the alt text bug in Tolra.", "remind me to have codex review the tolra migration", "Put it on my list to get the researcher to compare analytics tools for Tolra."]) {
     const r = resolveRoute(t, { hasLastReply: false, lastProject: null });
-    assert.ok(r.kind !== "ask" && r.kind !== "paused" && r.kind !== "deterministic" && r.facts?.action === "create_task", t);
+    assert.ok(r.kind !== "ask" && r.kind !== "paused" && r.facts?.action === "create_task" && r.facts.operation === "note", t);
   }
   const f = resolveRoute("Claude, fix the nav in Tolra", { hasLastReply: false, lastProject: null });
   assert.ok(f.kind !== "ask" && f.kind !== "paused" && f.facts && f.facts.action !== "create_task");
@@ -785,9 +789,10 @@ test("v7 benign code deletion is ordinary code work for Claude; destructive rest
 });
 
 test("v7 a proposal states workKind, destination, profile and action; contextual follow-ups inherit only what the context holds", () => {
-  const r = resolveRoute("Now fix the footer spacing too.", { hasLastReply: true, lastProject: "Tolra", lastExecutor: "claude" });
+  const r = resolveRoute("Now fix the footer spacing too.", { hasLastReply: true, lastProject: "Tolra", lastExecutor: "claude", lastWorkKind: "code_change" });
   assert.ok(r.kind !== "ask" && r.kind !== "paused" && r.facts);
-  assert.deepEqual(r.facts, { executor: "claude", workKind: "code_change", destination: "Tolra", profile: "read_only", action: "send" });
+  assert.deepEqual(r.facts, { operation: "delegate", executor: "claude", workKind: "code_change", destination: "Tolra", profile: "read_only", action: "send" });
+  assert.equal(resolveRoute("Now fix the footer spacing too.", { hasLastReply: true, lastProject: "Tolra", lastExecutor: "claude" }).kind, "ask", "v8: a follow-up inherits only from an Ozo-verified execution, which carries its work kind");
   assert.equal(resolveRoute("Now fix the footer spacing too.", { hasLastReply: false, lastProject: null }).kind, "ask", "no context, nothing to inherit");
   assert.equal(resolveRoute("Now fix the footer spacing too.", { hasLastReply: true, lastProject: null, lastExecutor: "claude" }).kind, "ask", "no project in the context");
   assert.equal(resolveRoute("Now fix the footer spacing too.", { hasLastReply: true, lastProject: "Tolra", lastExecutor: "chatgpt" }).kind, "ask", "a ChatGPT reply is never continued");
@@ -795,11 +800,11 @@ test("v7 a proposal states workKind, destination, profile and action; contextual
 
 test("v7 clarification: fixed options for the missing executor or project, and a pick is judged again", () => {
   const a = resolveRoute("fix the nav in Tolra", { hasLastReply: false, lastProject: null });
-  assert.ok(a.kind === "ask" && a.clarify?.missing === "executor" && a.clarify.options.length === 4);
+  assert.ok(a.kind === "ask" && a.clarify?.missing === "executor" && a.clarify.options.length === 1 && a.clarify.options[0]!.value === "claude", "v8: only the tool that does the identified kind of work is offered");
   const b = resolveRoute("Claude, fix the nav", { hasLastReply: false, lastProject: null });
   assert.ok(b.kind === "ask" && b.clarify?.missing === "project" && b.clarify.options.some((o) => o.value === "Tolra"));
-  assert.notEqual(resolveRoute(applyChoice("fix the nav in Tolra", { executor: "claude" }), { hasLastReply: false, lastProject: null }).kind, "ask");
+  assert.notEqual(resolveRoute("fix the nav in Tolra", { hasLastReply: false, lastProject: null, forced: { executor: "claude" } }).kind, "ask");
   assert.equal(clarificationFor("Claude, deploy to production", "consequential action: release"), null, "a refusal has nothing to pick");
-  const refused = resolveRoute(applyChoice("deploy the site to production", { executor: "claude", project: "Tolra" }), { hasLastReply: false, lastProject: null });
+  const refused = resolveRoute("deploy the site to production", { hasLastReply: false, lastProject: null, forced: { executor: "claude", project: "Tolra" } });
   assert.equal(refused.kind, "ask", "a pick cannot launder a refusal");
 });

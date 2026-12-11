@@ -35,7 +35,7 @@ it("the host routes by rules alone in every mode, never contacts the local model
     assert.equal(calls.length, 0, "reading the status never loads the model");
 
     // A named tool never reaches the model; the ask comes from the model only for an unnamed message.
-    assert.equal((await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "ask Codex to review src/stock.js in Tolra" }))).kind, "deterministic");
+    { const r = await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "ask Codex to review src/stock.js in Tolra" })); assert.equal(r.kind, "propose"); assert.ok(r.issued.id, "v8: every executable decision is recorded"); }
     assert.equal(calls.length, 0);
     // v7: no model decides a route. An unnamed message that cannot be judged is a fixed question from the rules, with the model never contacted.
     const ask = await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }));
@@ -45,7 +45,8 @@ it("the host routes by rules alone in every mode, never contacts the local model
     // Creative mode and low resource mode pause the model's summaries, not the routing: the same rules answer the same way, and the status says why.
     assert.equal((await call("agents/mode", "PUT", { mode: "editing" })).status, 200);
     const again = await json(await call("workspace/relay/route", "POST", { chatId: chat.id, text: "send this on" }));
-    assert.deepEqual(again, ask);
+    const bare = (r: any) => ({ ...r, clarify: r.clarify ? { ...r.clarify, id: undefined } : undefined });
+    assert.deepEqual(bare(again), bare(ask), "the same question (each one is recorded under its own id)");
     assert.equal((await json(await call("workspace/relay/local"))).allowed, false);
     assert.equal((await call("agents/mode", "PUT", { mode: "low_resource" })).status, 200);
     assert.match((await json(await call("workspace/relay/local"))).message, /Low resource mode/);

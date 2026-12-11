@@ -185,7 +185,7 @@ function routing(p: OzoProvider, state: { mode?: ModeId; heavy?: string | null }
     executions: { list: () => (last ? [{ id: "e1", state: "delivered", author: "claude_code" }] : []) } as never,
     relay: { original: () => ({ reply: last?.reply ?? "" }) } as never,
     local: l.brain, projectOf: () => "Website Studio",
-    db: db(), clock: () => 1, projectIdByName: () => "p1", projectChat: () => "c",
+    db: db(), clock: () => 1, projectIdsByName: () => ["p1"], chatProjectId: () => "p1", projectChat: () => "c",
   });
   return { r, l };
 }
@@ -193,7 +193,7 @@ function routing(p: OzoProvider, state: { mode?: ModeId; heavy?: string | null }
 test("routing order: named tools and keywords are rules; an unnamed message is judged by the same rules, and the model is never asked", async () => {
   const f = fake(() => JSONOK({ action: "forward", provider: "claude", message: "" }));
   const { r, l } = routing(f.provider, {}, { reply: "I changed the splice logic." });
-  assert.equal((await r.route(operator, "c", "hand this to Codex: review src/stock.js")).kind, "deterministic");
+  assert.ok(["propose", "stronger", "ask"].includes((await r.route(operator, "c", "hand this to Codex: review src/stock.js")).kind), "v8: no deterministic kind; it is a recorded proposal or a question");
   assert.equal((await r.route(operator, "c", "send that to the reviewer")).kind, "propose");
   const out = await r.route(operator, "c", "give the findings to the one that does the coding");
   assert.ok(out.kind === "propose" || out.kind === "stronger" || out.kind === "ask", out.kind);
@@ -205,7 +205,8 @@ test("routing order: named tools and keywords are rules; an unnamed message is j
 test("routing does not depend on the operating mode, a heavy app or Ollama: it is rules only, and the status still says why the model is paused", async () => {
   const f = fake();
   const { r, l } = routing(f.provider, { mode: "editing", heavy: "DaVinci Resolve" }, { reply: "x" });
-  assert.equal((await r.route(operator, "c", "now get it reviewed")).kind, "propose");
+  { const a = await r.route(operator, "c", "now get it reviewed"); assert.equal(a.kind, "ask", "v8: a bare verb is not a registered role, so it asks which tool (only Codex does reviews)"); assert.deepEqual(a.kind === "ask" && a.clarify?.options.map((o) => o.value), ["codex"]); }
+  assert.equal((await r.route(operator, "c", "send that to the reviewer")).kind, "propose");
   const out = await r.route(operator, "c", "send this on");
   assert.notEqual(out.kind, "paused");
   assert.match((await r.status()).message ?? "", /paused/);
@@ -228,7 +229,7 @@ test("when the rules cannot tell, the owner is asked a fixed question; a fully s
   const out = await b.r.route(operator, "c", "Claude, sort out the Tolra thing");
   assert.equal(out.kind, "ask", "no work kind named: asks for a concrete deliverable");
   const ok = await b.r.route(operator, "c", "Claude, fix the nav in Tolra");
-  assert.ok(ok.kind === "stronger" || ok.kind === "propose" || ok.kind === "deterministic");
+  assert.ok(ok.kind === "stronger" || ok.kind === "propose");
   b.l.brain.close();
   const long = fake();
   const c = routing(long.provider);

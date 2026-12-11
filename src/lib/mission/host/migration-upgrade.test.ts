@@ -109,7 +109,7 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     conn.exec("drop table viewer_devices; delete from schema_migrations where name = '0031_viewer_devices.sql'");
     // Nor were companion credentials and the host identity (0045).
     // 0046 added the work scope to them, so its tables go first.
-    conn.exec("drop table ws_ozo_tasks; drop table ws_ozo_proposals; delete from schema_migrations where name = '0047_ozo_approvals.sql'");
+    conn.exec("drop table ws_ozo_clarifications; drop table ws_ozo_tasks; drop table ws_ozo_proposals; delete from schema_migrations where name = '0047_ozo_approvals.sql'");
     conn.exec("drop table companion_work_executions; drop table companion_work_proposals; delete from schema_migrations where name = '0046_companion_work.sql'");
     conn.exec("drop table companion_credentials; drop table host_identity; delete from schema_migrations where name = '0045_companion_credentials.sql'");
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a

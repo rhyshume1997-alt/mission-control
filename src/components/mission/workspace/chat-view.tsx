@@ -10,7 +10,7 @@ import { parseManual } from "@/lib/mission/workspace/manual";
 import { HopCard, type HopView } from "./hop-card";
 import { CreativeCard, type CreativeView } from "./creative-card";
 import { detectCreative } from "@/lib/mission/workspace/creative";
-import { OzoModeChip, OzoRouteCard } from "./ozo-route-card";
+import { NewWorkForm, OzoModeChip, OzoRouteCard } from "./ozo-route-card";
 import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace/ozo-route";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
@@ -465,13 +465,13 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
   };
   /** Unnamed text that reads like a hand-off: Ozo's routing (rules first, the small local model last) returns a proposal, a question or a pause. */
   const [ozoDone, setOzoDone] = useState<string | null>(null);
-  const [ozoRoute, setOzoRoute] = useState<{ content: string; route: Exclude<Route, { kind: "deterministic" }>; plain: () => void } | null>(null);
-  const askOzo = async (content: string, plain: () => void, choose?: { executor?: string; project?: string }) => {
+  const [ozoRoute, setOzoRoute] = useState<{ content: string; route: Route; plain: () => void } | null>(null);
+  const askOzo = async (content: string, plain: () => void, pick?: { clarificationId: string; value: string }) => {
     setError(null);
     setOzoRoute(null);
     try {
-      const route = await ws<Route>("POST", "relay/route", { chatId, text: content, ...(choose ? { choose } : {}) });
-      if (route.kind === "deterministic") plain(); else setOzoRoute({ content, route, plain });
+      const route = await ws<Route>("POST", pick ? "relay/route-choose" : "relay/route", pick ? pick : { chatId, text: content });
+      setOzoRoute({ content, route, plain });
     } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not route that."); }
   };
   /**
@@ -629,6 +629,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
             else if (execs && looksLikeRelay(content)) void askOzo(content, plain);
             else plain();
           }} />
+        {execs && <NewWorkForm chatId={chatId} onRoute={(content, route) => { setError(null); setOzoDone(null); setOzoRoute({ content, route, plain: () => undefined }); }} />}
         <OzoModeChip />
         <p className="mt-1.5 hidden text-center text-[11px] text-subtle md:block">Replies can be wrong. Each reply shows which model wrote it and what it cost.</p>
       </div>
