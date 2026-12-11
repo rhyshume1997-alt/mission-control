@@ -168,3 +168,54 @@ the models were still loading, then a 105 s sustained run with the 10 s polling 
 textures at 25 after every remount; JS heap rose and fell between about 49 and 110 MB (garbage collection) with no upward
 trend over the sustained run; there were no page errors. This does not cover a real context loss, which is handled by
 switching to the simple map but was not provoked here.
+
+## Ships, Space Traffic Control, close-ups and search (W-SHIPS)
+
+**Ships.** One per agent (nine with Codex), docked at its home world; the Codex tender exists only with the Codex moon. A ship
+is "in transit" only while `planTravel` says its agent travels and a record backs it (`planShips`, `src/lib/mission/universe/ships.ts`):
+a running task naming a project, a worker lease, or a recorded review. Being connected, available, idle, waiting or queued
+never moves a ship. A Codex task is carried by the Codex tender and ChatGPT's own ship stays docked. There is no progress or
+percentage anywhere; where a ship is drawn between worlds means nothing. Unavailable agents (not connected or disconnected) dock,
+dimmed. On a simulation, fixture or unknown host the same journeys are marked `demo` ("Demonstration, not real work").
+Level of detail (`shipLevel`): detailed model near, light model middle, a flat icon far away; low-resource mode (data saving,
+2 GB or less, 2 or fewer cores) shows icons only and never fetches the ship models. Reduced motion places ships docked or at
+their destination with no tween. The 2D map draws a small ship glyph in the same places.
+
+**Beacons.** An amber beacon marks a world with a real pending approval, on the agent's world and on the project its task names
+(`planBeacons`). On a non-real host the beacon is dim and labelled "demonstration". Beacons never come from availability.
+
+**Space Traffic Control.** `/universe?view=traffic`, or the "Traffic control" button (it replaces the map, so it needs no WebGL).
+Lists active journeys (agent, from, to, the reason record such as task or review id, since when, "in transit"), agent
+availability, pending approvals, and recorded reviews and handoffs. Empty state: "No recorded journeys". Times are relative
+("started 2 minutes ago"); there is no arrival time and no percentage. `buildTraffic` is in `traffic.ts`.
+
+**Planet close-up.** Choose a world, then "Enter <world>". The camera moves in, other worlds, links and ships are hidden, and the
+world's facilities (the Blender landmark concepts, scenery only) are labelled. The panel holds only real records: an agent's
+tasks and finished runs ("outputs") from `/api/v1/office/state`, a system's services and states from the integrations overview,
+Energy's readings or "Not configured". "Back to system" (or Escape) returns focus to the Enter button. A planned world has nothing
+to enter.
+
+**Search.** The box searches agents, projects, services, businesses and systems, picks the first hit on Enter, flies the 3D camera
+(or centres the 2D map) and opens the panel. It searches the graph, so a viewer or unauthenticated session can find only Ozo.
+
+**Access.** Everything above is built from the role-filtered graph and checks `viewer.role === "operator"` itself, so handing the
+builders the full operator facts with a viewer or unauthenticated role still yields only Ozo and an empty traffic board
+(tested for both roles, including search, close-up, beacons and journeys). The task-to-project map is still sent only by the
+operator route. While adding this, the model was found to attach Ozo's "Demonstration records" list from the overview even to a
+non-operator; it now requires the operator.
+
+**Availability rules (exact).** An agent whose channel is disconnected or not connected docks, and is dimmed (its far icon and 2D glyph
+are drawn faint; the Traffic Control list says "Unavailable" with the reason). This holds when it has no running task. A recorded running
+task is itself evidence the agent is live (the office state machine makes presence "live" while a task runs), so an agent with a running
+task and a project, lease or review still journeys even if its channel looks down. Two intentional exceptions: Ozo is always available
+(it is the host's own assistant and has no channel to lose), and the Codex tender follows its moon, so it is unavailable only while the
+Codex moon is Not configured. All three are tested in `ships.test.ts`.
+
+**Close-up wording** follows provenance. A real host reads "Records shown below come from the selected data source." Any other host adds
+"Demonstration and unverified records aren't real work." `buildCloseup` also refuses every non-operator role itself (it returns only Ozo's
+empty close-up), so access does not depend on the graph it is handed.
+
+**Last gate.** The page builds everything it shows (worlds list, search, detail panel, close-up, traffic) from `visibleGraph(graph, role)`
+(`access.ts`). For any role but the operator it reduces even a full operator graph to Ozo alone with no rows, lists, links, connections,
+statuses or project registry, so no panel can fall back to private data. Tested for viewer and none, for every node kind. This is a
+model-level test; there is no browser test of a viewer session over an operator graph because the page never receives one.
