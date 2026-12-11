@@ -214,12 +214,22 @@ export class TwinScene {
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
     const w = this.host.clientWidth, h = this.host.clientHeight;
-    for (const l of this.labels) {
-      const p = l.at.clone().project(this.camera);
-      const behind = p.z > 1;
-      l.el.style.display = behind ? "none" : "block";
-      l.el.style.left = `${((p.x + 1) / 2) * w}px`;
-      l.el.style.top = `${((1 - p.y) / 2) * h}px`;
+    // Place each label at its link, then nudge any that would overlap another downwards so every caption stays readable.
+    const placed: { x: number; y: number; w: number; h: number }[] = [];
+    const order = this.labels.map((l) => { const p = l.at.clone().project(this.camera); return { l, x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, behind: p.z > 1 }; }).sort((p, q) => p.y - q.y);
+    for (const o of order) {
+      o.l.el.style.display = o.behind ? "none" : "block";
+      if (o.behind) continue;
+      const bw = o.l.el.offsetWidth || 120, bh = o.l.el.offsetHeight || 18;
+      let y = o.y;
+      for (let guard = 0; guard < 12; guard++) {
+        const hit = placed.find((q) => Math.abs(q.x - o.x) < (q.w + bw) / 2 && Math.abs(q.y - y) < (q.h + bh) / 2);
+        if (!hit) break;
+        y = hit.y + (hit.h + bh) / 2 + 2;
+      }
+      placed.push({ x: o.x, y, w: bw, h: bh });
+      o.l.el.style.left = `${o.x}px`;
+      o.l.el.style.top = `${y}px`;
     }
     if (this.moving() && this.onScreen && this.visible) this.raf = requestAnimationFrame(this.frame);
   };

@@ -60,7 +60,7 @@ Prices only count where they are known. A half-hourly file knows prices only as 
 
 ## Advice (recommendations only)
 
-`GET /api/v1/energy/recommendations` (operator only) returns plain-text forecasts such as "Cheapest 3 hours tonight: 01:00 to 04:00 (from your tariff file)", for Ozo and the briefing. The block length comes from the duration, or from the energy and charge rate (kWh divided by kW), and the cheapest **contiguous** stretch is chosen, not the cheapest single half hour. A flat tariff says no time is cheaper. The same response holds a **notification preview** built from your `notify.ntfy` switches. Mission Control builds the message but does not send it: there is no delivery channel yet (see `docs/HOME-INTEGRATIONS.md`). Nothing in this feature starts, stops or schedules the car, a battery, Home Assistant or the tariff.
+`GET /api/v1/energy/recommendations` (operator only) returns plain-text forecasts such as "Cheapest 3 hours tonight: 01:00 to 04:00 (from your tariff file)", for Ozo and the briefing. The block length comes from the duration, or from the energy and charge rate (kWh divided by kW), and the cheapest **contiguous** stretch is chosen, not the cheapest single half hour. A flat tariff says no time is cheaper, but only when prices are known across the whole next day and at least two stretches can be compared. If your half-hourly file stops early, or only one stretch is priced, the text says how far prices are known and does not claim anything about the rest. The same response holds a **notification preview** built from your `notify.ntfy` switches. Energy for a job is costed half hour by half hour, with the last half hour only partly used (20 kWh at 7 kW is 2.857 hours), at the rate in force while it is drawn. When a window touches the hour that repeats when the clocks go back, each end shows GMT or BST. The page and this endpoint use one tariff: your file if there is one, otherwise the Home Assistant tariff entry, and the text says which. Mission Control builds the message but does not send it: there is no delivery channel yet (see `docs/HOME-INTEGRATIONS.md`). Nothing in this feature starts, stops or schedules the car, a battery, Home Assistant or the tariff.
 
 Historical costs (measured readings at your tariff) are kept apart from forecasts (this month's bill with a range, the cheapest times, the battery what-if). The range is the average day moved by one standard deviation and needs five complete days.
 
@@ -91,3 +91,11 @@ Not yet wired to the page: Home Assistant entities for EV, wall meters and store
 ## Tests
 
 `node --test src/lib/mission/energy/*.test.ts src/lib/mission/host/energy-host.test.ts` now also covers the energy file (including a band crossing midnight), duration-aware cheapest windows, 23 and 25 hour days, computer cost without a meter, the bill forecast range, recommendation honesty, the notification builder and the twin state mapping (animation rule, grey links, stale sensors, battery sign).
+
+## Battery what-if
+
+The calculator sends your capacity and optional installed cost by POST (operator only), so they are not in a web address. They are not saved to your account or configuration. Bad values (capacity not above 0 and at most 100 kWh, cost not above 0 and at most 100000 pounds) are refused with the reason; nothing is filled in silently. Every figure you did not enter (usable share, round-trip efficiency, power limit, and the size when none is given) appears in the result as "Assumed: ...". The result stays Unavailable until there are at least seven days of stored import and export readings.
+
+## Browser acceptance
+
+`PW_CHROMIUM_EXE=<chromium or headless shell> node scripts/energy-browser-acceptance.ts <outDir>` starts a throwaway local host and checks Actual and Demo, in 3D and the flat diagram: the FIXTURE warning is visible above the model in Demo and absent in Actual, grey links say Not measured, beads move only for measured flows, and captions do not overlap.

@@ -14,7 +14,7 @@ import { estimateMonthlyBill, forecastMonthlyBill, type DayCost } from "./bill.t
 import { deviceRunningCost, type DeviceCost } from "./analysis.ts";
 import { buildRecommendations, type RecSet } from "./recommendations.ts";
 import type { DeviceAssumption } from "./config-file.ts";
-import { simulateBattery, type BatteryResult, type BatterySpec } from "./battery.ts";
+import { DEFAULT_BATTERY, simulateBattery, type BatteryResult, type BatterySpec } from "./battery.ts";
 import type { Tariff } from "./tariff.ts";
 import { FRESH_LIMIT_MS } from "../integrations/home.ts";
 import { rateAt, costOf } from "./tariff.ts";
@@ -25,7 +25,7 @@ export type EnergySource = "none" | "home_assistant" | "demo";
 export type SensorTimes = Partial<Record<"gridW" | "solarW" | "batteryW" | "evW" | "workstationW" | "serverW", number | null>>;
 export type NowReadings = { readAt: number | null; updatedAt?: SensorTimes; /** Configuration evidence that a battery exists (its power entity is set up), independent of whether it can be read now. */ batteryConfigured?: boolean; /** Why a configured sensor's value was withheld upstream (stale, unavailable, wrong unit), so the answer can say so. */ withheld?: Partial<Record<keyof SensorTimes, string>>; /** When the CPU and GPU figures were taken, if different from readAt. */ telemetryReadAt?: number | null; gridW?: number | null; solarW?: number | null; batteryW?: number | null; batterySocPct?: number | null; evW?: number | null; workstationW?: number | null; serverW?: number | null; cpuW?: number | null; gpuW?: number | null };
 export type History = { import?: Slot[]; export?: Slot[]; solar?: Slot[]; ev?: Slot[]; workstation?: Slot[]; server?: Slot[] };
-export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; devices?: { workstation?: DeviceAssumption; server?: DeviceAssumption }; failure?: string | null };
+export type EnergyInput = { now: number; source: EnergySource; readings: NowReadings; tariff: Tariff | null; history?: History; hasSolar?: boolean; batteryInstalled?: boolean; batteryScenario?: BatterySpec; devices?: { workstation?: DeviceAssumption; server?: DeviceAssumption }; /** "from your tariff file" or "from your Home Assistant tariff entry": where the prices came from, for the advice text. */ tariffSourceText?: string; failure?: string | null };
 /** The same limit Home Assistant readings are held to (power is the strictest kind). Applied to each reading on its own source time. */
 export const POWER_FRESH_MS = FRESH_LIMIT_MS.power;
 
@@ -217,10 +217,10 @@ export function buildEnergyView(i: EnergyInput): EnergyView {
   }
   const billed = estimateMonthlyBill(tariff, dayCosts, now);
   const bill = { estimate: billed.bill, soFar: billed.soFar };
-  const scenarioSpec: BatterySpec = i.batteryScenario ?? { capacityKwh: 5, usableFraction: 0.9, roundTripEfficiency: 0.9, maxPowerKw: 2.5 };
+  const scenarioSpec: BatterySpec = i.batteryScenario ?? DEFAULT_BATTERY;
   const scenarios = h?.import && h.export ? (["solar_only", "solar_and_cheap_grid"] as const).map((m) => simulateBattery(scenarioSpec, m, tariff, h.import!, h.export!)) : null;
   const billForecast = forecastMonthlyBill(tariff, dayCosts, now);
-  const advice = buildRecommendations(tariff, now);
+  const advice = buildRecommendations(tariff, now, undefined, undefined, i.tariffSourceText);
   const devices = tariff || i.devices ? { workstation: deviceRunningCost("workstation", sevenFrom, todayTo > sevenFrom ? todayTo : today.endMs, tariff, last7 ? { kwh: last7.workstationKwh, cost: last7.workstationCost } : null, i.devices?.workstation), server: deviceRunningCost("server", sevenFrom, todayTo > sevenFrom ? todayTo : today.endMs, tariff, last7 ? { kwh: last7.serverKwh, cost: last7.serverCost } : null, i.devices?.server) } : null;
   const recs = !tariff ? [] : JOBS.map((j) => recommend(j, tariff, now));
 

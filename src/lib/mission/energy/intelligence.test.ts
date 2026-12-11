@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseEnergyConfig } from "./config-file.ts";
-import { cheapestForEnergy, cheapestForHours, deviceRunningCost, averageWatts } from "./analysis.ts";
+import { cheapestForEnergy, cheapestForHours, deviceRunningCost, averageWatts, dayWord, windowText } from "./analysis.ts";
 import { forecastMonthlyBill, type DayCost } from "./bill.ts";
 import { buildNtfyMessage, buildRecommendations, inQuietHours } from "./recommendations.ts";
 import { twinFromView, TWIN_TITLE } from "./twin.ts";
@@ -53,7 +53,7 @@ describe("energy file", () => {
 
 /** 24 hours of half-hourly prices starting 2030-01-01 00:00 London (= UTC in January). 30p, a 10p block 02:00-05:00 and a single 0p slot at 12:00. */
 const D0 = Date.parse("2030-01-01T00:00:00Z");
-const slotsFor = (n: number, start = D0, price = (i: number) => 30) => Array.from({ length: n }, (_, i) => ({ start: new Date(start + i * HALF_HOUR_MS).toISOString(), pencePerKwh: price(i) }));
+const slotsFor = (n: number, start = D0, price = (_i: number) => 30) => Array.from({ length: n }, (_, i) => ({ start: new Date(start + i * HALF_HOUR_MS).toISOString(), pencePerKwh: price(i) }));
 const spiky = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(96, D0, (i) => (i >= 4 && i < 10 ? 10 : i === 24 ? 0 : 30)) } }).tariff;
 
 describe("cheapest windows take the requested duration into account", () => {
@@ -70,7 +70,7 @@ describe("cheapest windows take the requested duration into account", () => {
     const r = cheapestForEnergy(spiky, D0, 21, 7, { count: 1 });
     assert.ok(r.ok);
     assert.equal(r.windows[0]!.endMs - r.windows[0]!.startMs, 3 * 3_600_000);
-    assert.deepEqual(r.costPence, [210]);
+    assert.equal(r.windows[0]!.costPence, 210);
     assert.equal(cheapestForEnergy(spiky, D0, 0, 7).ok, false);
   });
   it("uses only known prices and names the gap", () => {
@@ -283,3 +283,126 @@ describe("digital twin state", () => {
   });
 });
 const POWER_OLD = 3_600_000;
+
+describe("energy jobs are costed from the energy drawn in each half hour", () => {
+  const slotsAt = (prices: Record<number, number>, fallback: number) => must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(96, D0, (i) => prices[i] ?? fallback) } }).tariff;
+  it("prices the partial last slot, and chooses by true cost where averages tie", () => {
+    // 20 kWh at 7 kW is five full half hours (3.5 kWh each) and 2.5 kWh in a sixth.
+    const prices: Record<number, number> = { 0: 30, 1: 10, 2: 10, 3: 10, 4: 10, 5: 10, 17: 30 };
+    for (let i = 12; i <= 16; i++) prices[i] = 10;
+    const t = slotsAt(prices, 60);
+    const r = cheapestForEnergy(t, D0, 20, 7, { count: 2 });
+    assert.ok(r.ok);
+    // Start 00:00: 30p slot then four 10p slots, partial slot at 10p: 105 + 140 + 25 = 270. Start 06:00: five 10p then a partial 30p slot: 175 + 75 = 250.
+    // Both have the same plain average (13.33p), so only the true cost separates them: the earlier, dearer one must not win.
+    assert.equal(r.windows[0]!.startMs, D0 + 6 * 3_600_000);
+    assert.equal(r.windows[0]!.costPence, 250);
+    assert.equal(r.windows[1]!.costPence, 270);
+    assert.equal(r.windows[0]!.endMs - r.windows[0]!.startMs, Math.round((20 / 7) * 3_600_000));
+  });
+  it("uses the rate in force while the partial slot is drawn, even when the price changes inside it", () => {
+    // Cheap until 05:15 (London, winter), dear after. The sixth slot, 05:00 to 05:30, is drawn for about 21 minutes.
+    const t = must({ ...baseFile, import: { kind: "timeOfUse", bands: [{ from: "00:00", to: "05:15", pencePerKwh: 10 }, { from: "05:15", to: "24:00", pencePerKwh: 50 }] } }).tariff;
+    const now = D0 + 2 * 3_600_000 + 15 * 60_000; // 02:15
+    const r = cheapestForEnergy(t, now, 20, 7, { horizonHours: 4, count: 3 });
+    assert.ok(r.ok);
+    const first = r.windows[0]!;
+    // Start 02:30: five 10p slots (175) plus 2.5 kWh drawn 05:00 to about 05:21, 15 minutes at 10p and the rest at 50p.
+    assert.equal(first.startMs, D0 + 2.5 * 3_600_000);
+    assert.ok(Math.abs(first.costPence - 230) < 3, `cost ${first.costPence}`);
+    // A plain whole-slot average would have said 175 + 2.5 * 30 = 250; the time-weighted figure is lower and is what is reported.
+    assert.ok(first.costPence < 250);
+  });
+  it("prices an exact multiple of the half hour with no partial slot", () => {
+    const r = cheapestForEnergy(must(baseFile).tariff, D0, 7, 7, { count: 1 });
+    assert.ok(r.ok);
+    assert.equal(r.windows[0]!.costPence, 140);
+    assert.equal(r.windows[0]!.endMs - r.windows[0]!.startMs, 3_600_000);
+  });
+});
+
+describe("windows over the repeated autumn hour", () => {
+  const T = (iso: string) => Date.parse(iso);
+  const w = (a: string, b: string) => ({ startMs: T(a), endMs: T(b) });
+  it("names the zone on both occurrences of 01:00 to 02:00", () => {
+    assert.equal(windowText(w("2026-10-24T23:30:00Z", "2026-10-25T00:30:00Z")), "00:30 to 01:30 BST");
+    assert.equal(windowText(w("2026-10-25T00:00:00Z", "2026-10-25T01:00:00Z")), "01:00 BST to 01:00 GMT");
+    assert.equal(windowText(w("2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z")), "01:30 BST to 01:30 GMT");
+    assert.equal(windowText(w("2026-10-25T01:00:00Z", "2026-10-25T02:00:00Z")), "01:00 to 02:00 GMT");
+    assert.equal(windowText(w("2026-10-25T01:30:00Z", "2026-10-25T04:30:00Z")), "01:30 to 04:30 GMT");
+  });
+  it("leaves ordinary windows without a zone", () => {
+    assert.equal(windowText(w("2026-10-25T03:00:00Z", "2026-10-25T04:00:00Z")), "03:00 to 04:00");
+    assert.equal(windowText(w("2026-06-10T01:00:00Z", "2026-06-10T04:00:00Z")), "02:00 to 05:00");
+  });
+  it("says tonight and tomorrow correctly across the change", () => {
+    const now = T("2026-10-24T23:30:00Z"); // 00:30 BST on the 25 hour day
+    assert.equal(dayWord(T("2026-10-25T01:30:00Z"), now), "tonight"); // 01:30 GMT, the second 01:30
+    assert.equal(dayWord(T("2026-10-25T00:30:00Z"), now), "tonight"); // 01:30 BST, the first 01:30
+    assert.equal(dayWord(T("2026-10-26T08:00:00Z"), now), "tomorrow"); // 24 hours later is still the 25th; the 26th is tomorrow
+    assert.equal(dayWord(T("2026-10-25T10:00:00Z"), now), "today");
+  });
+  it("shows the zone in a recommendation line that lands on the repeated hour", () => {
+    const d = dayInfo("2026-10-25");
+    const t = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(d.slots, d.startMs, (i) => (i >= 3 && i < 7 ? 5 : 30)) } }).tariff;
+    const set = buildRecommendations(t, d.startMs - 3_600_000, [], 2);
+    assert.match(set.lines[0]!.text, /01:30 BST to 01:30 GMT|BST|GMT/);
+  });
+});
+
+describe("never say every stretch costs the same without the coverage to know it", () => {
+  it("one candidate window is not a comparison", () => {
+    const t = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(6) } }).tariff; // exactly three hours of prices
+    const r = cheapestForHours(t, D0, 3);
+    assert.ok(r.ok && r.candidates === 1 && r.limited && !r.allSame);
+    const set = buildRecommendations(t, D0, [], 3);
+    assert.match(set.lines[0]!.text, /only one stretch could be priced/);
+    assert.doesNotMatch(set.lines[0]!.text, /costs the same|cheapest/i);
+    assert.equal(set.lines[0]!.startMs, null);
+    assert.match(set.lines[0]!.text, /prices until 03:00/);
+  });
+  it("equal prices with limited coverage are not called flat, and say how far prices are known", () => {
+    const t = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(16) } }).tariff; // 8 hours, all 30p
+    const r = cheapestForHours(t, D0, 2, { count: 1 });
+    assert.ok(r.ok && r.limited && !r.allSame && r.candidates > 1);
+    const set = buildRecommendations(t, D0, [], 2);
+    assert.doesNotMatch(set.lines[0]!.text, /costs the same/);
+    assert.match(set.lines[0]!.text, /Your file only has prices until 08:00/);
+  });
+  it("a truly flat tariff, and a half-hourly file covering the whole horizon, are still called the same", () => {
+    const flatT = must(baseFile).tariff;
+    const r = cheapestForHours(flatT, D0, 3);
+    assert.ok(r.ok && r.allSame && !r.limited);
+    const full = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(96) } }).tariff;
+    const f = cheapestForHours(full, D0, 3);
+    assert.ok(f.ok && f.allSame && !f.limited);
+  });
+});
+
+describe("battery what-if states its assumptions", () => {
+  it("lists every default as an assumption and keeps unavailable without history", () => {
+    const v = buildEnergyView({ now: Date.parse("2026-06-10T12:20:00Z"), source: "home_assistant", tariff: must(baseFile).tariff, readings: { readAt: null } });
+    assert.equal(v.battery.scenarios, null);
+    const h = demoHistory(Date.parse("2026-06-10T12:20:00Z"));
+    const w = buildEnergyView({ now: Date.parse("2026-06-10T12:20:00Z"), source: "demo", tariff: demoTariff(), history: h, readings: { readAt: null } });
+    const first = w.battery.scenarios![0]!;
+    assert.ok(first.savedPerYear.available);
+    const text = first.assumptions.join(" | ");
+    for (const part of [/Battery size of 5 kWh is an example/, /90 percent of the battery is usable/, /90 percent round-trip/, /2\.5 kW is an assumption/]) assert.match(text, part);
+  });
+});
+
+describe("the twin model matches its manifest", () => {
+  it("house.glb, and the render files, have the hashes the manifest records", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { createHash } = await import("node:crypto");
+    const root = new URL("../../../../", import.meta.url);
+    const manifest = JSON.parse(readFileSync(new URL("public/twin/manifest.json", root), "utf8")) as { files: Record<string, { sha256: string; bytes: number }> };
+    const where: Record<string, string> = { "house.glb": "public/twin/house.glb", "house.blend": "art/twin/renders/house.blend", "house.webp": "art/twin/renders/house.webp" };
+    for (const [name, rel] of Object.entries(where)) {
+      const bytes = readFileSync(new URL(rel, root));
+      assert.equal(createHash("sha256").update(bytes).digest("hex"), manifest.files[name]!.sha256, name);
+      assert.equal(bytes.length, manifest.files[name]!.bytes, name);
+    }
+  });
+});

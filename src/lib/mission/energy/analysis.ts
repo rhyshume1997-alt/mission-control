@@ -8,14 +8,14 @@ import { figure, round, unavailable, type Figure } from "./types.ts";
 import { averageRate, costOf, type Tariff } from "./tariff.ts";
 import { cheapestWindows, candidateWindows, type Window } from "./windows.ts";
 import type { DeviceAssumption } from "./config-file.ts";
-import { HALF_HOUR_MS, HOUR_MS, localHHMM, londonDate, londonParts } from "./time.ts";
+import { addDays, HALF_HOUR_MS, HOUR_MS, localHHMM, londonDate, londonParts, londonZoneName, touchesRepeatedHour } from "./time.ts";
 
 /** Names a time in plain words relative to now ("tonight", "today", "tomorrow", or the date). */
 export function dayWord(startMs: number, now: number): string {
   const p = londonParts(startMs);
   const today = londonDate(now);
   const date = londonDate(startMs);
-  const tomorrow = londonDate(now + 24 * HOUR_MS);
+  const tomorrow = addDays(today, 1);
   const evening = p.hour >= 18 || p.hour < 6;
   if (evening && (date === today && p.hour >= 18)) return "tonight";
   if (evening && date === tomorrow && p.hour < 6) return "tonight";
@@ -24,10 +24,17 @@ export function dayWord(startMs: number, now: number): string {
   if (date === tomorrow) return "tomorrow";
   return `on ${date}`;
 }
-export const windowText = (w: Window): string => `${localHHMM(w.startMs)} to ${localHHMM(w.endMs)}`;
+/**
+ * "01:00 to 04:00". Whenever the window touches the hour that happens twice when the clocks go back, each end carries its
+ * zone ("01:30 BST to 01:30 GMT") so the two 01:00 to 02:00 hours cannot be confused.
+ */
+export function windowText(w: { startMs: number; endMs: number }): string {
+  if (!touchesRepeatedHour(w.startMs, w.endMs)) return `${localHHMM(w.startMs)} to ${localHHMM(w.endMs)}`;
+  return `${localHHMM(w.startMs)} ${londonZoneName(w.startMs)} to ${localHHMM(w.endMs)} ${londonZoneName(w.endMs)}`.replace(/(\d\d:\d\d) (\w+)( to \d\d:\d\d) \2$/, "$1$3 $2");
+}
 
 export type CheapestResult =
-  | { ok: true; label: "forecast"; hours: number; windows: Window[]; pricesKnownUntil: number | null; allSame: boolean; method: string; assumptions: string[] }
+  | { ok: true; label: "forecast"; hours: number; windows: Window[]; pricesKnownUntil: number | null; allSame: boolean; candidates: number; limited: boolean; method: string; assumptions: string[] }
   | { ok: false; label: "forecast"; reason: string; method: string; assumptions: string[] };
 
 /** The `count` cheapest non-overlapping windows of `hours` hours in the next `horizonHours`, using only prices the tariff knows. */
@@ -43,9 +50,12 @@ export function cheapestForHours(tariff: Tariff | null, now: number, hours: numb
   const all = candidateWindows(tariff.import, now, horizon, duration).filter((w) => deadlineMs === undefined || w.endMs <= deadlineMs);
   if (all.length === 0) return fail(`The tariff does not know the prices for any ${hours} hour stretch in the next ${opts.horizonHours ?? 24} hours.`);
   const windows = cheapestWindows(tariff.import, now, horizon, duration, opts.count ?? 3, deadlineMs);
-  const allSame = all.every((w) => Math.abs(w.averagePencePerKwh - all[0]!.averagePencePerKwh) < 0.0005);
   const pricesKnownUntil = tariff.import.kind === "halfHourly" ? Math.max(...tariff.import.slots.map((s) => s.endMs)) : null;
-  return { ok: true, label: "forecast", hours, windows, pricesKnownUntil, allSame, method, assumptions };
+  // "Limited" means the prices stop before the end of the horizon, so a cheaper time may exist that the file cannot show.
+  const limited = pricesKnownUntil !== null && pricesKnownUntil < Math.min(now + horizon, deadlineMs ?? Infinity);
+  // Only a tariff whose prices are known across the whole horizon, with at least two stretches to compare, can truly be "the same everywhere".
+  const allSame = !limited && all.length >= 2 && all.every((w) => Math.abs(w.averagePencePerKwh - all[0]!.averagePencePerKwh) < 0.0005);
+  return { ok: true, label: "forecast", hours, windows, pricesKnownUntil, allSame, candidates: all.length, limited, method, assumptions };
 }
 
 export type DeviceCost = {
@@ -98,14 +108,53 @@ export function deviceRunningCost(name: string, from: number, to: number, tariff
 /** Average import rate over a window, exposed for text builders. */
 export const averageImportRate = (t: Tariff, w: Window): number | null => averageRate(t.import, w.startMs, w.endMs);
 
+export type EnergyWindow = { startMs: number; endMs: number; costPence: number; averagePencePerKwh: number };
+export type EnergyCheapest =
+  | { ok: true; label: "forecast"; windows: EnergyWindow[]; pricesKnownUntil: number | null; allSame: boolean; candidates: number; limited: boolean; method: string; assumptions: string[] }
+  | { ok: false; label: "forecast"; reason: string; method: string; assumptions: string[] };
+
 /**
- * The cheapest contiguous block to deliver `energyKwh` at `powerKw`. The block length comes from the energy and the rate
- * (energy divided by power, rounded up to whole half hours), so a longer job is judged on its whole length and not on its
- * single cheapest half hour. The cost shown is the energy at the average price of that block.
+ * The cheapest contiguous block to deliver `energyKwh` at `powerKw`. The energy drawn in each half hour is worked out
+ * exactly: full slots draw powerKw / 2 kWh, and a last PARTIAL slot draws only what is left (20 kWh at 7 kW is five full
+ * slots and then 2.5 kWh in the sixth, 2.857 hours in all). Each slot's energy is priced at that slot's own rate, so a price
+ * change inside the final partial slot counts correctly, and candidate starts are compared by this true total cost.
  */
-export function cheapestForEnergy(tariff: Tariff | null, now: number, energyKwh: number, powerKw: number, opts: { horizonHours?: number; count?: number; deadlineMs?: number } = {}): CheapestResult & { costPence?: number[] } {
-  if (!(energyKwh > 0) || !(powerKw > 0) || !Number.isFinite(energyKwh + powerKw)) return { ok: false, label: "forecast", reason: "The energy and the charge rate must both be above zero.", method: "", assumptions: [] };
-  const r = cheapestForHours(tariff, now, energyKwh / powerKw, opts);
-  if (!r.ok) return r;
-  return { ...r, assumptions: [`The job draws a steady ${powerKw} kW to deliver ${energyKwh} kWh, so it runs for ${round(energyKwh / powerKw, 2)} hours without a break`, ...r.assumptions], costPence: r.windows.map((w) => round(w.averagePencePerKwh * energyKwh, 1)) };
+export function cheapestForEnergy(tariff: Tariff | null, now: number, energyKwh: number, powerKw: number, opts: { horizonHours?: number; count?: number; deadlineMs?: number } = {}): EnergyCheapest {
+  const method = "Worked out the energy drawn in each half hour of every possible start time (the last half hour only partly used), priced each at the rates in force while it is drawn, and picked the lowest total.";
+  const base = ["Only prices in your tariff file are used; a time with no known price is never guessed", "Prices are as typed in by you, including VAT if you entered them that way", "This is advice only: Mission Control never starts or schedules anything"];
+  const fail = (reason: string): EnergyCheapest => ({ ok: false, label: "forecast", reason, method, assumptions: base });
+  if (!(energyKwh > 0) || !(powerKw > 0) || !Number.isFinite(energyKwh + powerKw)) return fail("The energy and the charge rate must both be above zero.");
+  if (!tariff) return fail("No tariff has been entered.");
+  const hours = energyKwh / powerKw;
+  if (hours > 24) return fail("The job would run for more than 24 hours.");
+  const perSlot = powerKw / 2;
+  const nSlots = Math.ceil(hours * 2 - 1e-9);
+  const horizon = (opts.horizonHours ?? 24) * HOUR_MS;
+  const exactMs = Math.round(hours * HOUR_MS);
+  // The energy of a slot is drawn at full power from the start of the slot, so a partial last slot spans only the part actually used.
+  const slotCost = (t: number, kwh: number) => costOf(tariff.import, t, t + Math.max(1, Math.round((kwh / powerKw) * HOUR_MS)), kwh);
+  const all: EnergyWindow[] = [];
+  for (let start = Math.ceil(now / HALF_HOUR_MS) * HALF_HOUR_MS; start + nSlots * HALF_HOUR_MS <= now + horizon; start += HALF_HOUR_MS) {
+    if (opts.deadlineMs !== undefined && start + exactMs > opts.deadlineMs) continue;
+    let pence = 0, left = energyKwh, known = true;
+    for (let k = 0; k < nSlots && known; k++) {
+      const kwh = Math.min(perSlot, left);
+      left -= kwh;
+      const c = slotCost(start + k * HALF_HOUR_MS, kwh);
+      if (c === null) known = false; else pence += c;
+    }
+    if (known) all.push({ startMs: start, endMs: start + exactMs, costPence: round(pence, 3), averagePencePerKwh: round(pence / energyKwh, 3) });
+  }
+  if (all.length === 0) return fail(`The tariff does not know the prices for any stretch of ${round(hours, 2)} hours in the next ${opts.horizonHours ?? 24} hours.`);
+  const sorted = [...all].sort((a, b) => a.costPence - b.costPence || a.startMs - b.startMs);
+  const chosen: EnergyWindow[] = [];
+  for (const w of sorted) {
+    if (chosen.length >= (opts.count ?? 3)) break;
+    const wEnd = w.startMs + nSlots * HALF_HOUR_MS;
+    if (chosen.every((c) => wEnd <= c.startMs || w.startMs >= c.startMs + nSlots * HALF_HOUR_MS)) chosen.push(w);
+  }
+  const pricesKnownUntil = tariff.import.kind === "halfHourly" ? Math.max(...tariff.import.slots.map((s) => s.endMs)) : null;
+  const limited = pricesKnownUntil !== null && pricesKnownUntil < Math.min(now + horizon, opts.deadlineMs ?? Infinity);
+  const allSame = !limited && all.length >= 2 && all.every((w) => Math.abs(w.costPence - all[0]!.costPence) < 0.0005);
+  return { ok: true, label: "forecast", windows: chosen, pricesKnownUntil, allSame, candidates: all.length, limited, method, assumptions: [`The job draws a steady ${powerKw} kW to deliver ${energyKwh} kWh, so it runs for ${round(hours, 3)} hours without a break (the last half hour only partly)`, ...base] };
 }

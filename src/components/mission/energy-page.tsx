@@ -98,7 +98,7 @@ function BarChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
   );
 }
 
-function Body({ p, onDemo, onReal, onScenario }: { p: Payload; onDemo: () => void; onReal: () => void; onScenario: (kwh: string, cost: string) => void }) {
+function Body({ p, onDemo, onReal, onScenario, scnError }: { p: Payload; onDemo: () => void; onReal: () => void; onScenario: (kwh: string, cost: string) => void; scnError: string | null }) {
   const v = p.view;
   const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches, []);
   const [grain, setGrain] = useState<Grain>("daily");
@@ -200,8 +200,9 @@ function Body({ p, onDemo, onReal, onScenario }: { p: Payload; onDemo: () => voi
           <label className="text-xs text-muted">Capacity (kWh)<input inputMode="decimal" value={kwh} onChange={(e) => setKwh(e.target.value)} className="ml-1 w-20 rounded border border-border bg-transparent px-1 py-0.5 text-sm" /></label>
           <label className="text-xs text-muted">Installed cost (£)<input inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value)} className="ml-1 w-24 rounded border border-border bg-transparent px-1 py-0.5 text-sm" /></label>
           <Button size="sm" variant="secondary" type="submit">Work it out</Button>
-          <span className="text-xs text-subtle">Hypothetical: nothing is bought or changed. Your numbers are not stored.</span>
+          <span className="text-xs text-subtle">Hypothetical: nothing is bought or changed. Your numbers are sent privately and are not saved to your account or configuration.</span>
         </form>
+        {scnError && <p role="alert" className="text-sm text-bad" data-testid="scenario-error">{scnError}</p>}
         {v.battery.scenarios ? <ul className="divide-y divide-border">{v.battery.scenarios.map((s) => <div key={s.mode}><h3 className="pt-2 text-sm font-medium">{s.mode === "solar_only" ? "Store surplus solar only" : "Store surplus solar and cheap grid power"}</h3><FigureRow name="Saving per year" f={s.savedPerYear} /><FigureRow name="Payback" f={s.paybackYears} /></div>)}</ul> : <p className="text-sm text-subtle">Needs half-hourly import and export history.</p>}
       </Panel>
       </>}
@@ -213,14 +214,19 @@ export function EnergyPage(): ReactNode {
   const session = usePlatformSession();
   const operator = session.role === "operator";
   const [mode, setMode] = useState<"real" | "demo">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "real"));
-  const [scn, setScn] = useState("");
+  const [scn, setScn] = useState<{ kwh: number | null; cost: number | null } | null>(null);
+  const [scnError, setScnError] = useState<string | null>(null);
   const [state, setState] = useState<{ s: "loading" } | { s: "failed"; text: string } | { s: "ready"; p: Payload }>({ s: "loading" });
   useEffect(() => {
     if (!operator) return;
     const abort = new AbortController();
-    const load = () => fetch((mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy?x=1") + scn, { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: abort.signal })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."))))
-      .then((b) => { const p = asPayload(b); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
+    const url = mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy";
+    const load = () => fetch(url, { credentials: "same-origin", method: scn ? "POST" : "GET", headers: { "x-mc-request": "1", ...(scn ? { "content-type": "application/json" } : {}) }, ...(scn ? { body: JSON.stringify({ batteryKwh: scn.kwh, ...(scn.cost !== null ? { batteryCostGbp: scn.cost } : {}) }) } : {}), signal: abort.signal })
+      .then(async (r) => {
+        if (r.status === 400 && scn) { const j = (await r.json().catch(() => null)) as { reason?: string } | null; setScnError(j?.reason ?? "Those battery numbers were refused."); setScn(null); return null; }
+        return r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."));
+      })
+      .then((b) => { if (b === null) return; const p = asPayload(b); if (scn) setScnError(null); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
       .catch((e: Error) => { if (!abort.signal.aborted) { if (mode === "demo") setMode("real"); setState((old) => (old.s === "ready" && mode === "real" ? old : { s: "failed", text: e.message })); } });
     void load();
     const t = setInterval(() => void load(), 30_000);
@@ -232,7 +238,7 @@ export function EnergyPage(): ReactNode {
       {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
         : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
         : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
-        : <Body p={state.p} onDemo={() => { setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setState({ s: "loading" }); setMode("real"); }} onScenario={(k, c) => { const kk = Number(k), cc = Number(c); setScn(Number.isFinite(kk) && kk > 0 ? `&batteryKwh=${kk}${Number.isFinite(cc) && cc > 0 ? `&batteryCostGbp=${cc}` : ""}` : ""); }} />}
+        : <Body p={state.p} onDemo={() => { setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={(k, c) => { setScnError(null); setScn(k.trim() === "" && c.trim() === "" ? null : { kwh: k.trim() === "" ? null : Number(k), cost: c.trim() === "" ? null : Number(c) }); }} />}
     </div>
   );
 }

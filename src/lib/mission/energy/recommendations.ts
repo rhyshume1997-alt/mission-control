@@ -7,8 +7,7 @@
  */
 import type { Tariff } from "./tariff.ts";
 import { cheapestForEnergy, cheapestForHours, dayWord, windowText } from "./analysis.ts";
-import { localHHMM, londonParts } from "./time.ts";
-import { HOUR_MS } from "./time.ts";
+import { londonParts } from "./time.ts";
 
 export type JobSpec = { id: "ev" | "ai" | "render"; name: string; powerKw: number; energyKwh: number };
 /** Example sizes only. The owner's real charger and jobs may differ, and the text says so. */
@@ -31,32 +30,40 @@ export type RecLine = {
 };
 export type RecSet = { label: "forecast"; source: string; lines: RecLine[]; unavailable: { name: string; reason: string }[]; notice: string };
 
-const SOURCE = "from your tariff file";
 const num = (n: number) => (Math.round(n * 10) / 10).toString();
 
-export function buildRecommendations(tariff: Tariff | null, now: number, jobs: JobSpec[] = DEFAULT_JOBS, headlineHours = 3): RecSet {
+/** Says how far prices are known when the tariff has gaps in its coverage. */
+const knownText = (until: number | null) => (until === null ? "" : ` Your file only has prices until ${windowText({ startMs: until, endMs: until }).split(" to ")[0]}.`);
+
+export function buildRecommendations(tariff: Tariff | null, now: number, jobs: JobSpec[] = DEFAULT_JOBS, headlineHours = 3, source = "from your tariff file"): RecSet {
   const lines: RecLine[] = [];
   const unavailable: RecSet["unavailable"] = [];
   const notice = "Forecasts from your own tariff, as advice only. Nothing is started, scheduled or changed for you.";
-  if (!tariff) return { label: "forecast", source: SOURCE, lines, unavailable: [{ name: "Recommendations", reason: "No tariff has been entered, so there are no prices to compare." }], notice };
+  if (!tariff) return { label: "forecast", source, lines, unavailable: [{ name: "Recommendations", reason: "No tariff has been entered, so there are no prices to compare." }], notice };
 
-  const knownUntil = (r: { pricesKnownUntil: number | null }) => (r.pricesKnownUntil !== null && r.pricesKnownUntil < now + 24 * HOUR_MS ? ` Your file only has prices until ${localHHMM(r.pricesKnownUntil)}.` : "");
+  // One shape for the three outcomes that must never be confused: a real saving, a truly flat tariff, and too little price coverage to say.
+  const decide = (id: string, subject: string, r: { windows: { startMs: number; endMs: number }[]; allSame: boolean; limited: boolean; candidates: number; pricesKnownUntil: number | null; assumptions: string[] }, price: (i: number) => string | null) => {
+    if (r.allSame) { lines.push({ id, label: "forecast", text: `${subject}: every stretch costs the same on your tariff, so no time is cheaper (${source}).`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); return; }
+    if (r.candidates === 1) { lines.push({ id, label: "forecast", text: `${subject}: only one stretch could be priced, so there is nothing to compare (${source}).${knownText(r.pricesKnownUntil)}`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); return; }
+    const w = r.windows[0]!;
+    lines.push({ id, label: "forecast", text: `${subject}: cheapest ${dayWord(w.startMs, now)} ${windowText(w)} (${source}).${r.limited ? knownText(r.pricesKnownUntil) : ""}`, priceText: price(0), startMs: w.startMs, endMs: w.endMs, assumptions: r.assumptions });
+  };
+
   const head = cheapestForHours(tariff, now, headlineHours, { count: 1 });
   if (!head.ok) unavailable.push({ name: `Cheapest ${headlineHours} hours`, reason: head.reason });
-  else if (head.allSame) lines.push({ id: "cheapest", label: "forecast", text: `Every ${headlineHours} hour stretch costs the same on your tariff, so no time is cheaper (${SOURCE}).`, priceText: null, startMs: null, endMs: null, assumptions: head.assumptions });
   else {
-    const w = head.windows[0]!;
-    lines.push({ id: "cheapest", label: "forecast", text: `Cheapest ${headlineHours} hours ${dayWord(w.startMs, now)}: ${windowText(w)} (${SOURCE}).${knownUntil(head)}`, priceText: `Average ${num(w.averagePencePerKwh)}p per kWh over that stretch.`, startMs: w.startMs, endMs: w.endMs, assumptions: head.assumptions });
+    if (!head.allSame && head.candidates > 1) {
+      const w = head.windows[0]!;
+      lines.push({ id: "cheapest", label: "forecast", text: `Cheapest ${headlineHours} hours ${dayWord(w.startMs, now)}: ${windowText(w)} (${source}).${head.limited ? knownText(head.pricesKnownUntil) : ""}`, priceText: `Average ${num(w.averagePencePerKwh)}p per kWh over that stretch.`, startMs: w.startMs, endMs: w.endMs, assumptions: head.assumptions });
+    } else decide("cheapest", `${headlineHours} hour stretch`, head, () => null);
   }
   for (const j of jobs) {
     const r = cheapestForEnergy(tariff, now, j.energyKwh, j.powerKw, { count: 1 });
     const name = `${j.name} (${num(j.energyKwh)} kWh at ${num(j.powerKw)} kW, about ${num(j.energyKwh / j.powerKw)} hours)`;
     if (!r.ok) { unavailable.push({ name: j.name, reason: r.reason }); continue; }
-    if (r.allSame) { lines.push({ id: j.id, label: "forecast", text: `${name}: any time costs the same on your tariff (${SOURCE}).`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); continue; }
-    const w = r.windows[0]!;
-    lines.push({ id: j.id, label: "forecast", text: `${name}: cheapest ${dayWord(w.startMs, now)} ${windowText(w)} (${SOURCE}).${knownUntil(r)}`, priceText: `About £${((r.costPence?.[0] ?? 0) / 100).toFixed(2)} at ${num(w.averagePencePerKwh)}p per kWh.`, startMs: w.startMs, endMs: w.endMs, assumptions: r.assumptions });
+    decide(j.id, name, r, () => `About £${(r.windows[0]!.costPence / 100).toFixed(2)} at an average of ${num(r.windows[0]!.averagePencePerKwh)}p per kWh.`);
   }
-  return { label: "forecast", source: SOURCE, lines, unavailable, notice };
+  return { label: "forecast", source, lines, unavailable, notice };
 }
 
 export type NtfyPrefs = { enabled: boolean; includePrices: boolean; quietFrom: string | null; quietTo: string | null };

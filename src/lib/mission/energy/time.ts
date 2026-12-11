@@ -88,3 +88,20 @@ export function localHHMM(ms: number): string {
   const p = londonParts(ms);
   return `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`;
 }
+
+/** "GMT" or "BST" for an instant in London. */
+export function londonZoneName(ms: number): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, timeZoneName: "short" }).formatToParts(ms).find((x) => x.type === "timeZoneName")?.value ?? "";
+}
+
+/** True when [startMs, endMs] touches the repeated hour on the October change day, where one wall-clock hour happens twice. */
+export function touchesRepeatedHour(startMs: number, endMs: number): boolean {
+  for (const date of new Set([londonDate(startMs), londonDate(Math.max(startMs, endMs - 1))])) {
+    const d = dayInfo(date);
+    if (d.hours !== 25) continue;
+    const p = date.split("-").map(Number) as [number, number, number];
+    const first = londonToUtc(p[0], p[1], p[2], 1, 0);
+    if (first !== null && startMs <= first + 2 * HOUR_MS && endMs >= first) return true;
+  }
+  return false;
+}

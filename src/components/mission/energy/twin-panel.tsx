@@ -73,7 +73,7 @@ export function TwinPanel({ view }: { view: EnergyView }) {
   const state = useMemo(() => twinFromView(view), [view]);
   const [env, setEnv] = useState<ReturnType<typeof detectEnvironment> | null>(null);
   useEffect(() => { setEnv(detectEnvironment()); }, []);
-  const [pref, setPref] = useState<RendererPreference>(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("twin") === "2d" ? "2d" : "auto"));
+  const [pref, setPref] = useState<RendererPreference>(() => { const q = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("twin") : null; return q === "2d" ? "2d" : q === "3d" ? "3d" : "auto"; });
   const [failed, setFailed] = useState<string | null>(null);
   const [selected, setSelected] = useState<TwinComponentId | null>(null);
   const choice = env ? chooseRenderer(failed ? { ...env, webgl: false } : env, pref) : null;

@@ -56,7 +56,7 @@ export type DeviceAssumption = z.infer<typeof deviceAssumption>;
 export type EnergyConfig = {
   tariff: Tariff;
   devices: { workstation?: DeviceAssumption; server?: DeviceAssumption };
-  battery: { capacityKwh: number; installedCostGbp: number; usableFraction: number; roundTripEfficiency: number; maxPowerKw: number } | null;
+  battery: { capacityKwh: number; installedCostGbp: number; usableFraction: number; roundTripEfficiency: number; maxPowerKw: number; /** Fields the owner left out, so Mission Control used its own default (stated as assumptions in results). */ assumed: ("usableFraction" | "roundTripEfficiency" | "maxPowerKw")[] } | null;
   ntfy: { enabled: boolean; includePrices: boolean; quietFrom: string | null; quietTo: string | null };
 };
 
@@ -102,7 +102,7 @@ export function parseEnergyConfig(input: unknown): { ok: true; config: EnergyCon
     config: {
       tariff: t.tariff,
       devices: f.devices ?? {},
-      battery: b ? { capacityKwh: b.capacityKwh, installedCostGbp: b.installedCostGbp, usableFraction: b.usableFraction ?? 0.9, roundTripEfficiency: b.roundTripEfficiency ?? 0.9, maxPowerKw: b.maxPowerKw ?? 2.5 } : null,
+      battery: b ? { capacityKwh: b.capacityKwh, installedCostGbp: b.installedCostGbp, usableFraction: b.usableFraction ?? 0.9, roundTripEfficiency: b.roundTripEfficiency ?? 0.9, maxPowerKw: b.maxPowerKw ?? 2.5, assumed: (["usableFraction", "roundTripEfficiency", "maxPowerKw"] as const).filter((k) => b[k] === undefined) } : null,
       ntfy: { enabled: n?.enabled ?? false, includePrices: n?.includePrices ?? false, quietFrom: n?.quietFrom ?? null, quietTo: n?.quietTo ?? null },
     },
   };
