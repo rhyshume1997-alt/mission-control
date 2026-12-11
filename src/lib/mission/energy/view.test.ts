@@ -96,6 +96,14 @@ describe("energy view: real Home Assistant readings", () => {
 describe("energy view: demonstration", () => {
   const history = demoHistory(NOW);
   const v = buildEnergyView({ ...base, source: "demo", readings: { readAt: NOW, gridW: 300, solarW: 900, evW: 0, workstationW: 110, cpuW: 35, gpuW: 70 }, tariff: demoTariff(), history, batteryInstalled: false });
+  it("describes the battery scenario and unusual-use baseline as demonstration history", () => {
+    assert.match(v.battery.note, /invented demonstration history/);
+    assert.doesNotMatch(v.battery.note, /your own history/);
+    const assumptions = v.unusual?.assumptions.join("\n") ?? "";
+    assert.match(assumptions, /demonstration readings/);
+    assert.doesNotMatch(assumptions, /your own history/);
+  });
+
   it("is marked demonstration in the status and in Ozo's notice, and yields no facts", () => {
     assert.equal(v.status, "demo");
     assert.match(v.statusText, /invented/);
