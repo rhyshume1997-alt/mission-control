@@ -63,6 +63,7 @@ import { createViewerDevices } from "./viewer-devices.ts";
 import { createTabletFeed, type TabletFeedBuilder } from "./tablet-feed-host.ts";
 import { companionActor, companionScopesFor, createCompanionCredentials } from "./companion-credentials.ts";
 import { deviceTools, policyFingerprint } from "./companion-work.ts";
+import { isRestricted } from "../workers/delegation-clearance.ts";
 import { companionApprovals, decideForCompanion } from "./companion-approvals.ts";
 import { officeState, type OfficeSnapshot } from "../characters/office-state.ts";
 import { companionFeed, companionSys, companionWork } from "../characters/companion-view.ts";
@@ -170,6 +171,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
       cloudLive: config.agentsCloudLive === true && config.agentsLive === true && production,
       workerLive: config.agentsWorkerLive === true && config.agentsLive === true && production,
       devicePolicy: () => policyFingerprint({ ...deviceTools, ...(config.companionClearance as object | undefined) } as never),
+      toolRestricted: (tool) => isRestricted(tool, config.companionClearance as never),
       deviceToolCleared: (tool) => { const c = (config.companionClearance as Record<string, { ok: boolean }> | undefined)?.[tool]; return c ? c.ok : tool === "claude_code"; },
       cloudFetcher: config.agentsCloudFetcher,
       secretsDir: config.integrationSecretDir ?? join(config.dataDir, "integration-secrets"),
@@ -506,7 +508,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       const session = userFromRequest(ctx, request);
       if (!session || session.role !== "operator" || !ctx.platform.enabled("agents")) return json({ error: "not_found" }, 404);
       if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
-      return json(officeSnapshot(ctx));
+      // The task-to-project map is added here only: this route is the operator's. The shared snapshot (which the companion feed is built from) never carries it.
+      return json({ ...officeSnapshot(ctx), taskProjects: Object.fromEntries(ctx.agents.projectsOfOpenTasks()) });
     }
     if (path === "/api/v1/office/companion") {
       // A viewer device's only route: read-only. Only a viewer-device bearer credential is accepted here; a session

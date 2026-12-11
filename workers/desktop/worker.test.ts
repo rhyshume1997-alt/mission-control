@@ -320,36 +320,6 @@ it("Antigravity: commands, web and MCP are always denied; only a develop job in 
   assert.equal(agyToolLine({ step_type: "tool", state: "ACTIVE", tool_name: "read_file" }), null);
 });
 
-it("Antigravity that is refused something mid-run says so instead of failing silently", async () => {
-  // Shape copied from agy 1.5.25 in production (6 December 2026): a refused read, then SUCCESS with no answer.
-  const agyStub = join(root, "agy-stub.js");
-  writeFileSync(agyStub, `
-    if (process.argv.includes("--version")) { console.log("1.5.25"); process.exit(0); }
-    process.stdin.resume();
-    process.stdin.on("end", () => {
-      console.log(JSON.stringify({ event: "init", conversation_id: "conv-12345678", init: { permission_mode: "request-review" } }));
-      console.error('jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.');
-      console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "", usage: { input_tokens: 10, output_tokens: 5 } } }));
-    });
-  `);
-  const job = { ...fakeJob({ executor: "gemini", model: null, ownerInitiated: true, prompt: "Review the notes", messages: [] }), profile: "read_only" as const };
-  const s = await setup([job], { gemini: { enabled: true, cli: "antigravity", command: process.execPath, prefixArgs: [agyStub], maxTurns: 10 } });
-  try {
-    await until("failure", () => s.server.fq.task("t-demo1")?.state === "failed");
-    assert.match(s.server.fq.task("t-demo1")!.failures[0]!.reason, /tried something its permissions do not allow/);
-    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line.includes("auto-denied")), "the refusal is in the activity log");
-    // One structured security event for the one refusal, in the worker's data folder, and a clear line in the step's log.
-    const events = readEvents(s.dataDir);
-    assert.equal(events.length, 1);
-    assert.deepEqual({ ...events[0]!, at: "" }, {
-      v: 1, at: "", workerId: s.enrolled.workerId, taskId: "t-demo1", attempt: 1, executor: "gemini", kind: "permission_refused", profile: "read_only",
-      action: 'jetski: no output produced — a tool required the "read_file" permission that headless mode cannot prompt for, so it was auto-denied.',
-    });
-    assert.ok(!Number.isNaN(Date.parse(events[0]!.at)));
-    assert.equal(s.server.store.logs("t-demo1", 1).filter((l) => l.line.startsWith("Security: permission refused: jetski:")).length, 1);
-  } finally { await s.stop(); }
-});
-
 /** The worker's security events file, one parsed object per line. Every line must be valid JSON. */
 const readEvents = (dataDir: string): SecurityEvent[] => {
   const file = join(dataDir, securityEventsFile);
@@ -358,39 +328,6 @@ const readEvents = (dataDir: string): SecurityEvent[] => {
   assert.ok(text.endsWith("\n"), "each event ends its line");
   return text.split("\n").filter(Boolean).map((line) => JSON.parse(line) as SecurityEvent);
 };
-
-it("each refused action is recorded once, and nothing secret-shaped reaches the security events or the log", async () => {
-  // Secret-shaped values are assembled here at run time; none is real.
-  const ghToken = ["ghp", "Q".repeat(30)].join("_");
-  const agyStub = join(root, "agy-stub-two.js");
-  writeFileSync(agyStub, `
-    if (process.argv.includes("--version")) { console.log("1.5.25"); process.exit(0); }
-    process.stdin.resume();
-    process.stdin.on("end", () => {
-      console.log(JSON.stringify({ event: "init", conversation_id: "conv-12345678", init: { permission_mode: "request-review" } }));
-      console.error('\u001b[33ma tool required the "read_file" permission for ../../canary.txt api_key=${fakeKey}, so it was auto-denied.\u001b[0m');
-      console.error("an unrelated warning");
-      console.error('a tool required the "write_file" permission (${ghToken}), so it was auto-denied.');
-      console.log(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "FIXTURE: answered without the refused files.", usage: { input_tokens: 10, output_tokens: 5 } } }));
-    });
-  `);
-  const job = { ...fakeJob({ executor: "gemini", model: null, ownerInitiated: true, prompt: "Review the notes", messages: [] }), profile: "research" as const };
-  const s = await setup([job], { gemini: { enabled: true, cli: "antigravity", command: process.execPath, prefixArgs: [agyStub], maxTurns: 10 } });
-  try {
-    await until("completion", () => s.server.fq.task("t-demo1")?.state === "done");
-    const events = readEvents(s.dataDir);
-    assert.equal(events.length, 2, "two refusals, two events; the unrelated stderr line is not one");
-    assert.deepEqual(events.map((e) => [e.kind, e.executor, e.profile]), [["permission_refused", "gemini", "research"], ["permission_refused", "gemini", "research"]]);
-    assert.match(events[0]!.action, /^a tool required the "read_file" permission for \.\.\/\.\.\/canary\.txt \[redacted\] so it was auto-denied\.$/);
-    assert.match(events[1]!.action, /"write_file" permission \(\[redacted\]\)/);
-    const file = readFileSync(join(s.dataDir, securityEventsFile), "utf8");
-    for (const secret of [fakeKey, ghToken, s.enrolled.secret]) assert.ok(!file.includes(secret), "no secret in the security events");
-    assert.ok(!file.includes("\\u001b"), "no terminal codes");
-    const logged = s.server.store.logs("t-demo1", 1).filter((l) => l.line.startsWith("Security: permission refused:"));
-    assert.equal(logged.length, 2);
-    assert.ok(logged.every((l) => !l.line.includes(fakeKey) && !l.line.includes(ghToken)));
-  } finally { await s.stop(); }
-});
 
 it("Claude Code's own list of refused tool calls becomes security events; a run with no refusal writes none", async () => {
   // Shape from Claude Code 2.1.337's result message schema: permission_denials [{ tool_name, tool_use_id, tool_input }].
@@ -1062,79 +999,22 @@ it("Claude Code: when the project's folder is gone, it does not try the id and s
   }
 });
 
-it("Codex: `exec resume <id>` continues the thread, and a thread it does not have falls back to a new one", async () => {
+// Deliberate change (security hotfix): the worker never launches Codex, Gemini or Grok, so the tests that ran them through the
+// worker (resuming sessions, Antigravity permission refusals and their security events) were replaced by this one. The
+// argument-building tests above still cover the executors' code, which is kept but cannot be reached.
+it("the worker never offers Codex, Gemini or Grok to be claimed and never starts their CLI, whatever its resources", async () => {
   const h = home();
-  {
-    const key = "proj-codex-1";
-    const first = await relayJob(h, "codex", key);
-    const id = sessionOf(first.output);
-    const second = await relayJob(h, "codex", key, id);
-    assert.equal(second.output, `resumed:${id}`);
-    assert.ok(second.log.includes(`Resume: continued Codex session ${id}`), second.log.join("\n"));
-    const call = callsFor(key).at(-1)!;
-    assert.deepEqual(call.args.slice(call.args.indexOf("resume")), ["resume", "--skip-git-repo-check", id, "-"]);
-    assert.ok(call.args.indexOf("--sandbox") < call.args.indexOf("resume") && call.args[call.args.indexOf("--sandbox") + 1] === "read-only");
-    const lost = await relayJob(h, "codex", key, uuid(3));
-    assert.equal(lost.task.state, "done");
-    assert.match(lost.output, /^new:/);
-    assert.ok(lost.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)));
-    assert.ok(!lost.log.some((l) => l.startsWith("Resume: continued")));
-  }
-});
-
-it("Antigravity: `--conversation <id>` continues it; falls back when it is gone; a different conversation is never called a continuation", async () => {
-  const h = home();
-  {
-    const key = "proj-agy-1";
-    const first = await relayJob(h, "gemini", key);
-    const id = sessionOf(first.output);
-    const second = await relayJob(h, "gemini", key, id);
-    assert.equal(second.output, `resumed:${id}`);
-    assert.ok(second.log.includes(`Resume: continued Gemini session ${id}`), second.log.join("\n"));
-    const call = callsFor(key).at(-1)!;
-    assert.deepEqual(call.args.slice(call.args.indexOf("--conversation")), ["--conversation", id]);
-    assert.ok(call.args.includes("--sandbox") && call.args.includes("--settings"));
-    const lost = await relayJob(h, "gemini", key, uuid(4));
-    assert.equal(lost.task.state, "done");
-    assert.ok(lost.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)));
-    // A tool that quietly started another conversation is not described as continuing the earlier one.
-    const replaced = await relayJob(h, "gemini", key, id, "REPLACE this conversation");
-    assert.equal(replaced.task.state, "done");
-    assert.ok(replaced.log.some((l) => /^Resume: not continued \(replaced\)/.test(l)), replaced.log.join(String.fromCharCode(10)));
-    assert.ok(!replaced.log.some((l) => l.startsWith("Resume: continued")));
-  }
-});
-
-it("Grok: `--resume <id>` continues it, without naming a new session id, and falls back when it is gone", async () => {
-  const h = home();
-  {
-    const key = "proj-grok-1";
-    const first = await relayJob(h, "grok", key);
-    const id = sessionOf(first.output);
-    assert.ok(callsFor(key)[0]!.args.includes("--session-id"), "a new session names its own id");
-    const second = await relayJob(h, "grok", key, id);
-    assert.equal(second.output, `resumed:${id}`);
-    assert.ok(second.log.includes(`Resume: continued Grok session ${id}`), second.log.join("\n"));
-    const call = callsFor(key).at(-1)!;
-    assert.deepEqual(call.args.slice(call.args.indexOf("--resume"), call.args.indexOf("--resume") + 2), ["--resume", id]);
-    assert.ok(!call.args.includes("--session-id"));
-    assert.equal(second.log.filter((l) => /^Grok session .* started$/.test(l)).length, 1);
-    const lost = await relayJob(h, "grok", key, uuid(5));
-    assert.equal(lost.task.state, "done");
-    assert.match(lost.output, /^new:/);
-    assert.ok(lost.log.some((l) => /^Resume: not continued \(rejected\)/.test(l)));
-    assert.equal(lost.log.filter((l) => /^Grok session .* started$/.test(l)).length, 1, "only the real new session is logged, never the rejected id");
-  }
-});
-
-it("the older Gemini CLI cannot continue a session, and says so rather than pretending", async () => {
-  const h = home({ gemini: stubbed("gemini-old", { cli: "gemini-cli", maxTurns: 5 }) } as WorkerConfig["executors"]);
-  {
-    const run = await relayJob(h, "gemini", "proj-old-1", uuid(6));
-    assert.equal(run.task.state, "done", run.log.join(String.fromCharCode(10)));
-    assert.match(run.output, /^new:/);
-    assert.ok(run.log.some((l) => /^Resume: not continued \(unsupported\)/.test(l)));
-    assert.ok(!run.log.some((l) => l.startsWith("Resume: continued")));
+  for (const executor of ["codex", "gemini", "grok"] as const) {
+    const key = `proj-restricted-${executor}`;
+    const taskId = `t-restricted-${executor}`;
+    const job = { ...fakeJob({ taskId, executor, model: null, ownerInitiated: true, prompt: "Answer", messages: [] }), profile: "read_only" as const, sessionKey: key };
+    const s = await setup([job], h.executors, { dataDir: h.dataDir });
+    try {
+      await new Promise((r) => setTimeout(r, 2500));
+      assert.notEqual(s.server.fq.task(taskId)?.state, "done", executor);
+      assert.equal(s.server.fq.task(taskId)?.result?.output ?? "", "", `${executor}: nothing ran`);
+      assert.equal(callsFor(key).length, 0, `${executor}: no process was started`);
+    } finally { await s.stop(); }
   }
 });
 

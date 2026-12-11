@@ -1,0 +1,170 @@
+# Ozo Universe (experimental)
+
+An experimental route, `/universe`, that draws Mission Control as a small universe: Ozo's command station at the centre,
+the agents as worlds around it, then infrastructure systems, business worlds and projects. It is read only. It never
+starts, approves, sends or changes anything. It is not in the sidebar; the sidebar stays when you visit it.
+
+## Entry points
+
+- `/universe` is the page, inside the normal shell.
+- `/universe?mode=tablet` is Universe mode for the tablet: full screen, larger panel. Another branch can link to
+  `UNIVERSE_TABLET_PATH` from `src/lib/mission/universe/entry.ts`. The tablet page itself was not touched.
+- `?renderer=2d|3d` forces a view, `?focus=agent:claude` opens on a world, `?stats=1` shows frame timings.
+- `?fixture=1` shows a labelled demonstration set, on the dev server only (`import.meta.env.DEV`); builds ignore it. The
+  screen says "FIXTURE DATA" in three places. It is never the default.
+
+## Where the data comes from (nothing new is stored)
+
+The browser reads four existing, read only routes and hands the answers to a pure builder (`src/lib/mission/universe/model.ts`):
+
+| Fact | Route | Notes |
+| --- | --- | --- |
+| Services and their five states | `/api/v1/integrations/overview` | state decided by the existing status model, never by the scene |
+| Agents, tasks, approvals, reviews, workers | `/api/v1/office/state` | the office's own state machine (`officeState`) decides each character's presence |
+| Which project a task was given | same route, new `taskProjects` field | one small addition to `officeSnapshot` in `router.ts`: the existing `projectsOfOpenTasks()` map |
+| Projects | `/api/v1/workspace/projects` | operator only; if the Projects module is off the route is 404 and the page says so |
+| Business workspaces | `/api/v1/business/state` | operator only; only names and counts are used |
+
+## Honesty rules (all unit tested)
+
+- A node with a backend record shows that record's state. A system the host knows nothing about (Jellyfin, Private
+  cloud, Network and VPN, Knowledge) is drawn as a faint wire outline, labelled "planned", state Not configured.
+- A link is solid only when a record supports it: a registered worker or collector that reports, a worker lease on a
+  running task, a running task with a project, a recorded review between two agents. Everything else is dashed and says
+  why ("Planned: not yet verified"). On a simulation host or fixture set no hub link is solid.
+- Fixture and simulated facts can never read better than Configured but unverified.
+- Characters sit at home. A character travels only when its own running task names a project, or a worker lease places it
+  on a machine, or a recorded review sends the reviewer to the author. When the record ends it walks home. Idle characters
+  are dimmed and labelled "decoration, not work".
+- Business worlds and projects appear for the operator only; a business shows counts, never its data. A viewer session
+  sees Ozo alone, plus a note.
+- Codex is ChatGPT's own moon and exists only when the host records a Codex channel, worker or task.
+- Energy shows its readings from Home Assistant, or "Not configured".
+
+## Choosing 3D or the simple map
+
+`chooseRenderer` (pure, tested) picks the 2D SVG orbit map when WebGL is missing or fails to start, when reduced motion or
+data saving is on, on devices reporting 2 GB or less memory or 2 or fewer cores, and on small touch screens. The person's
+own choice (View: Automatic, 3D, Simple map) wins whenever WebGL exists.
+
+## The 3D scene
+
+`src/components/mission/universe/universe-scene.ts`, plain three.js (no react-three-fiber or drei: not needed). Displaced
+icosphere planets with height-tinted vertex colours, instanced landmark buildings per world style, fresnel atmosphere
+shells, rings, orbiting moons, Ozo's station and Sys's radar station, a soft key and rim light, a starfield and additive
+nebula sprites. No real-time shadows, pixel ratio capped at 1.5, `powerPreference: low-power`. The loop runs at 30 fps,
+drops to 8 fps after 90 s without interaction, stops when the tab is hidden or the view scrolls away, and under reduced
+motion draws only when something changes. Characters are billboards of the existing portraits in
+`public/characters/v0.1`.
+
+Art direction (palettes per world) lives in `src/lib/mission/universe/art.ts` and is mirrored for Blender in
+`art/universe/blender/art_direction.py`; a test keeps the colours in step.
+
+## Dependencies added
+
+- `three` 0.187.0, MIT. The renderer. Loaded only on `/universe` (lazy chunk).
+- `@types/three` 0.187.0, MIT, dev dependency. Types. Its own dependencies are MIT or Apache-2.0
+  (`@dimforge/rapier3d-compat` Apache-2.0, `@tweenjs/tween.js`, `fflate`, `meshoptimizer`, `@types/stats.js`, `@types/webxr`: MIT).
+
+This repository has no `licences` script, so none was run; the licences above were read from `package-lock.json`.
+
+## Not done
+
+- No physical tablet test. No test on a real low-power device; the weak-device rule is covered by unit tests only.
+- The glTF assets from Blender are built but not used by the scene (see UNIVERSE-ASSETS.md).
+- Projects were not visible on the simulation host because the Projects module answers 404 there.
+
+## Measured (2026-12-11, this machine)
+
+Microsoft Edge (Playwright channel `msedge`, headless, hardware WebGL on the RTX 5080), Vite dev server on a disposable
+data directory with `MC_PREVIEW_SESSION=1` and `MC_PLATFORM_SIMULATION=1` (so the data is a simulation host, not real).
+Dev build, so numbers are pessimistic. Raw numbers: `universe-evidence/report.json` in the session scratchpad.
+
+| Viewport | Draw calls | Triangles | Render CPU per frame (avg) | Frame rate (capped) | JS heap |
+| --- | --- | --- | --- | --- | --- |
+| 1440x900 | 166 | 33,966 | 1.6 ms | about 27 fps | 48 MB |
+| 1340x800 | 166 | 33,966 | 2.0 ms | about 27 fps | 51 MB |
+| 390x844 | 141 | 27,870 | 1.8 ms | about 27 fps | 48 MB |
+
+Zoomed onto one world the view draws about 29 calls and 5,000 triangles. GPU, from nvidia-smi: with the machine quiet, the
+page held about 2 to 4 percent against a baseline of 1 to 3 percent (fixture run). Other runs overlapped heavy GPU use by
+another program (60 to 96 percent, up to 14 GB, before the page opened), so those GPU figures cannot be attributed to the
+Universe and are not claimed. The capture was run despite that, which the brief said to avoid when the GPU is busy; it is
+light, but it should have waited.
+
+Screenshots in the scratchpad `universe-evidence\`: `*-3d-whole.png` (whole system), `*-3d-claude.png` (zoomed onto Claude
+with its panel), `*-2d-*.png` (the simple map), `*-fixture-*.png` (labelled fixture set, where Claude is shown travelling to a
+project). Headless Chromium returned stale frames for WebGL canvases, so the 3D screenshots are taken from a frame the page
+renders and reads in the same task (`?stats=1` exposes that hook); the page text around it is a normal screenshot.
+
+## Creative pass 2
+
+- Worlds are Blender models (`public/universe/*.glb`) swapped in over the procedural stand-ins; see `UNIVERSE-ASSETS.md`.
+  Worlds draw 1.45 times their layout radius so they read as places at system zoom.
+- Labels avoid each other: highest priority first (selection, hover, agents, then systems, businesses, services, projects,
+  moons); a colliding label tries its first word, then waits until there is room (closer zoom or hover).
+- The detail panel shows each sentence once (`src/lib/mission/universe/text.ts`), with the activity plan first, then the
+  reason and summary, then readings, lists and connections.
+- Default camera is a gentle tilt from the front left; a soft additive halo sprite per world stands in for bloom; ACES tone
+  mapping at 0.85 exposure.
+- Measured (Edge headless, dev build, simulation host, 27 fps cap): 143 draw calls and about 54.5k triangles at system zoom
+  at 1440 x 900 (a little over the 50k target), 110 calls and 43k at 390 x 844; zoomed onto one world 47 calls and 27k.
+  Evidence: `universe-evidence/v2/` in the session scratchpad.
+
+## Pass 2 measurements (Edge headless, dev build, simulation host, quiet GPU)
+
+| Viewport | Draw calls | Triangles | Render CPU per frame | Frame rate | JS heap |
+| --- | --- | --- | --- | --- | --- |
+| 1440x900 | 143 | 54,504 | 1.8 ms | about 27 | 61 MB |
+| 1340x800 | 143 | 54,504 | 1.8 ms | about 26 | 59 MB |
+| 390x844 | 134 | 50,418 | 1.4 ms | about 26 | 57 MB |
+
+GPU use during capture was 1 to 2 percent (nvidia-smi). The triangle count is slightly over the 50k target at system zoom.
+Screenshots: `universe-evidence\v2\` (before: `v2\before\`). The world-select key art is
+`art/universe/renders/key-art-world-select.webp`. `public/universe/*.glb` (5.9 MB) is committed; regenerate it with the
+commands in `docs/UNIVERSE-ASSETS.md` and copy the GLBs from `art/universe/export/`.
+
+## Review fixes (pass 3)
+
+**Provenance.** The graph carries `provenance`: `real` only when the services overview was read and says the host is not a
+simulation; `simulated`, `fixture`, or `unknown` (no overview to say). Anything other than `real` clamps every state to
+unverified at best, and the page says so. Activity from a simulation or fixture (running tasks, worker leases, reviews) is
+drawn as `demo` links, labelled "Demonstration", never counted as real links and never given a travelling bead. Character
+journeys on such hosts carry `demo: true` and a "Demonstration (not real work)" reason. A missing overview never promotes
+office activity to real; once the overview returns, the same data becomes real again (tested).
+
+**Link states.** Operational is solid green (a real source, working). Connected is solid blue (real, reachable, not shown
+working). Degraded is interrupted amber-red and its text says it is failing, never "ready". Unverified is dashed. Planned
+is faint dotted. Only operational, connected, task and handoff count as real links. Codex's state does not come from an online
+worker alone: only a channel recorded as ready makes it connected; a worker alone is unverified.
+
+**Authorisation.** `taskProjects` (task id to project reference) is added only on `GET /api/v1/office/state`, the operator
+route. The shared office snapshot, which the companion feed is built from, no longer carries it. The only two callers of the
+snapshot are that route and `/api/v1/office/companion`. Tested for: operator (yes), ordinary viewer, viewer-device token, a
+companion-style credential and no credentials (all 404), and the companion feed (no map). `MC_TABLET_VIEWERS` does not exist
+in this tree, so there is nothing to test for it; the tablet page is the operator's own session.
+
+**Project identity.** A task's project reference is matched by stable project id first, then by an exact name only when exactly
+one project has it. More than one match keeps the character at home with "Destination not verified". No normalised or fuzzy
+matching.
+
+**Render lifecycle.** `dispose()` sets a permanent flag; late model loads and wake-ups check it. A removed world frees its own
+geometry, materials and small textures; cached model templates and shared glow textures are freed once, at dispose. The page
+drops its camera, snapshot and stats hooks on unmount. A lost WebGL context switches to the simple map. Checked with a
+headless Edge script (repeated 3D and 2D switching, switching away mid-load, a sustained run); see TESTING.
+
+**Dependencies added with `three`** (all from `package-lock.json`): `three` and `@types/three` 0.187.0 (MIT), plus transitive
+`@dimforge/rapier3d-compat` 0.12.0 (Apache-2.0), `@tweenjs/tween.js` 23.1.3, `@types/stats.js`, `@types/webxr`, `fflate`,
+`meshoptimizer` (all MIT). The lock diff is saved with the review evidence.
+
+### Pass 3 measurements and lifecycle run (headless Edge, dev build, simulation host)
+
+At system zoom, 1440x900 and 1340x800: 111 to 112 draw calls, 24,948 triangles (the far worlds now use the LOD2 models), about
+28 fps, render CPU about 1.4 ms per frame, JS heap 53 to 75 MB. At 390x844: 112 calls, 24,948 triangles. The frame rates are
+headless and capped at 30; they are not a measure of a real desktop session. GPU use during capture was 1 to 4 percent.
+
+Lifecycle run (`ulife.mjs`, not part of the suite): 8 switches between 3D and the simple map, 6 page loads switched away while
+the models were still loading, then a 105 s sustained run with the 10 s polling on. WebGL geometries stayed at 106 and
+textures at 25 after every remount; JS heap rose and fell between about 49 and 110 MB (garbage collection) with no upward
+trend over the sustained run; there were no page errors. This does not cover a real context loss, which is handled by
+switching to the simple map but was not provoked here.

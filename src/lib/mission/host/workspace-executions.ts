@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
 import type { WorkspaceStore } from "./workspace-store.ts";
 import { admit } from "../workers/admission.ts";
+import { delegationRefusal } from "../workers/delegation-clearance.ts";
 import { approvalDigest } from "../workspace/plan.ts";
 import { creativeBrief } from "../workspace/creative.ts";
 import { executorIds, gpuExecutors, resourcesSchema, type ExecutorId } from "../workers/protocol.ts";
@@ -210,7 +211,7 @@ export function progressText(view: ChainView | null, logs: (taskId: string) => s
   return `**${name}** is ${current.state === "running" ? "working" : current.state}${pickUp}: ${current.title}${why}\n\n${tail}`;
 }
 
-export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: ExecutionPort, clock: () => number = Date.now) {
+export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: ExecutionPort, clock: () => number = Date.now, clearance?: Record<string, { ok: boolean }>) {
   const get = (owner: string, id: string): ExecutionRow => {
     const r = db.prepare("select * from ws_executions where id = ? and owner = ?").get(id, owner) as Row | undefined;
     if (!r) throw new ExecutionNotFound();
@@ -286,6 +287,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       // asked for, never from anything the caller says about review; the routes cannot pass null at all except through the relay.
       if (input.reviewer === null && (input.profile !== "read_only" || input.repo || input.approved)) throw new ExecutionRefused("Only read-only work with no repository can run without a second tool checking it.");
       if (input.author === input.reviewer) throw new ExecutionRefused("The reviewer must be a different tool from the one doing the work.");
+      // The shared boundary for every way of starting work (relay, forward, approved hops, plans, device work): a tool that cannot be held to reading only is refused before anything is created.
+      for (const tool of [input.author, input.reviewer]) { const why = tool ? delegationRefusal(tool, clearance) : null; if (why) throw new ExecutionRefused(why); }
       if (port.stopped()) throw new ExecutionRefused("The global stop is on, so nothing new can start.");
       const chat = store.chat(user.id, chatId);
       // Claude Code, Codex, Gemini and Grok all send the work to their providers' servers; only OpenCode stays on this computer,

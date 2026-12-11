@@ -1,3 +1,4 @@
+import { liftedForTests } from "./test-clearance.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +23,7 @@ async function setup(limit: number) {
   const clock = { t: T0 };
   const host = createMissionHost({
     dataDir, operatorEmail: "operator@localhost", operatorPassword: "isolated-reserve-test-pw", previewSession: false, sessionMs: 3_600_000,
-    now: () => clock.t, agentsLive: true, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
+    now: () => clock.t, agentsLive: true, companionClearance: liftedForTests, agentsWorkerLive: true, execAgent: "reviewer", execRepos: [{ id: "exec-test", project: "exec-test" }],
   });
   const raw = (path: string, method = "GET", headers: Record<string, string> = {}, body?: object) =>
     host.handle(new Request("http://localhost/api/v1/" + path, { method, headers, body: body ? JSON.stringify(body) : undefined }));

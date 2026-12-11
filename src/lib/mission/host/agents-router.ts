@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { isRestricted } from "../workers/delegation-clearance.ts";
 import { ZodError, z } from "zod";
 import type { MemoryEvidence } from "../ai/estimator.ts";
 import { modes, inWindow, type ModeId } from "../agents/modes.ts";
@@ -61,6 +62,8 @@ export type AgentsOptions = {
   workerLive?: boolean;
   /** Whether a tool may run work started from a desktop device (the companion work clearance). Default: Claude Code only. */
   deviceToolCleared?: (tool: string) => boolean;
+  /** Test hook only, as `deviceToolCleared`: a tool the host treats as unrestricted. Production never sets it, so Codex, Gemini and Grok are never claimed. */
+  toolRestricted?: (tool: string) => boolean;
   /** The host's current fingerprint of the device-work policy; a step approved under another is not started. */
   devicePolicy?: () => string;
   /** Test hook only: a local double for the guarded cloud client. */
@@ -915,6 +918,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
       return r && Number.isInteger(Number(r.max_turns)) && Number(r.max_turns) > 0 && Number.isInteger(Number(r.step_ceiling)) && Number(r.step_ceiling) > 0 ? r : null;
     } catch { return null; }
   };
+  const toolRestricted = options.toolRestricted ?? ((tool: string) => isRestricted(tool));
   const deviceToolCleared = options.deviceToolCleared ?? ((tool: string) => tool === "claude_code");
   function workerCheck(t: TaskRow, filter: ClaimFilter): Verdict {
     const executor = executorOf(t.route.providerId);
@@ -962,6 +966,8 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
         return { ok: false, reason: why, defer: true };
       }
     }
+    // A job queued before a tool was restricted must not start now: the same clearance the execution boundary uses, checked at claim.
+    if (toolRestricted(executor)) return { ok: false, reason: `${executor} is not cleared to be given work, so it was not started` };
     // A local model on the desktop shares Ollama with Ozo: wait while anything holds the shared inference lease.
     if (gpuExecutors.includes(executor) && lease?.busy()) return { ok: false, reason: "the local model is in use (Ozo or another agent)", defer: true };
     return { ok: true, reason: "" };
