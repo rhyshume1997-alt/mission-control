@@ -148,6 +148,7 @@ export class RealScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.info.autoReset = false; // several passes draw per frame; the stats sum them, reset once per frame
     this.renderer.shadowMap.enabled = this.profile.shadows !== "off";
     this.renderer.shadowMap.type = this.profile.shadows === "soft-2048" ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     this.renderer.setClearColor(0x000000, 1);
@@ -171,7 +172,7 @@ export class RealScene {
     this.labelLayer.style.cssText = "position:absolute;inset:0;overflow:hidden;pointer-events:none";
     host.appendChild(this.labelLayer);
     this.controlsBar = document.createElement("div");
-    this.controlsBar.style.cssText = "position:absolute;left:8px;bottom:8px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:auto";
+    this.controlsBar.style.cssText = "position:absolute;left:8px;top:40px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:auto";
     host.appendChild(this.controlsBar);
     this.caption = document.createElement("p");
     this.caption.style.cssText = "position:absolute;right:8px;bottom:8px;max-width:30ch;margin:0;padding:4px 8px;border-radius:10px;background:rgba(0,0,0,0.55);color:#c8d0dc;font:11px/1.35 system-ui,sans-serif;pointer-events:none";
@@ -362,7 +363,7 @@ export class RealScene {
     this.loading.add(id);
     const first = await this.load(`planet_${kind}_1k.glb`);
     this.loading.delete(id);
-    if (!first || this.disposed || this.planets.has(id)) { if (!first) this.opts.onNote?.("A realistic world model could not be loaded; the view continues without it."); return; }
+    if (!first || this.disposed || this.planets.has(id)) { if (!first && !this.disposed) this.opts.onNote?.("A realistic world model could not be loaded; the view continues without it."); return; }
     const sceneRoot = first.scene;
     const surface = sceneRoot.getObjectByName("Planet_LOD0") as THREE.Mesh | undefined;
     const surface1 = sceneRoot.getObjectByName("Planet_LOD1") as THREE.Mesh | undefined;
@@ -415,6 +416,7 @@ export class RealScene {
     if (atmoMesh) this.owned.push(atmoMesh.geometry);
     this.registerBloom(group);
     this.loadedFlags[kind] = true;
+    this.pathKey = ""; this.updateShip();
     this.addLabel(id, node.label, () => group.position.clone().add(new THREE.Vector3(0, radius * 1.25, 0)), node.label);
     this.dirty = true;
     this.wake();
@@ -497,9 +499,10 @@ export class RealScene {
     this.scene.add(group);
     this.ship = { group, lods, mixer, exhaust, mats };
     this.loadedFlags.ship = true;
+    this.pathKey = "";
     this.registerBloom(group);
     this.addLabel("ship:claude", "Claude ship", () => group.position.clone().add(new THREE.Vector3(0, 1.6, 0)), "Claude's ship");
-    this.updateShipLabel();
+    this.updateShip();
     this.dirty = true; this.wake();
   }
 
@@ -708,7 +711,8 @@ export class RealScene {
     this.view = { kind: "node", id };
     const sunAz = Math.atan2(SUN_DIR.x, SUN_DIR.z);
     const toStation = Math.atan2(-n.pos.x, -n.pos.z);
-    const az = id === this.slice.station?.id ? 0.9 : toStation + (Math.sin(toStation - sunAz) > 0 ? -0.9 : 0.9);
+    const az = id === this.slice.station?.id ? 0.9 : sunAz + (Math.sin(toStation - sunAz) > 0 ? 0.75 : -0.75);
+    void toStation;
     this.startTransition({ target: { x: n.pos.x, y: n.pos.y, z: n.pos.z }, azimuth: az, elevation: 0.28, distance: Math.max(8, n.radius * closeness) }, instant);
     this.fitShadow(n.pos, Math.max(9, n.radius * 1.6));
   }
@@ -797,7 +801,8 @@ export class RealScene {
     this.frames++;
     this.dirty = false;
     // Adaptive resolution from the smoothed frame time, only while frames run continuously.
-    if (!onChangeOnly) {
+    const warm = this.frames > 150 && this.loadedFlags.ship && this.loadedFlags.claude;
+    if (!onChangeOnly && warm) {
       this.smoothMs += (dtMs - this.smoothMs) * 0.1;
       this.adapt = adaptScale(this.adapt, this.smoothMs, this.profile);
       if (Math.abs(this.adapt.scale - this.lastScaleApplied) > 0.03) { this.lastScaleApplied = this.adapt.scale; this.resize(); }
@@ -851,6 +856,7 @@ export class RealScene {
   }
 
   private render() {
+    this.renderer.info.reset();
     const t = this.gpuBegin();
     if (this.composerBloom && this.composerFinal) {
       for (const b of this.bloomItems) {
@@ -1005,6 +1011,5 @@ export class RealScene {
     this.scene.clear();
     this.labelLayer.remove(); this.controlsBar.remove(); this.caption.remove(); this.liveRegion.remove();
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
   }
 }
