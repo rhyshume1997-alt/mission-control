@@ -15,12 +15,17 @@ const OFFLINE_RECHECK_MS = 5_000;
  * `fixture` (development builds only, see kiosk-flag.ts) replaces the network with labelled stand-in data.
  */
 export function useKioskFeed(fixture: OfficeSnapshot | null): FeedState {
-  const [feed, dispatch] = useReducer(reduceFeed, fixture, (f) => (f ? reduceFeed(initialFeed(), { type: "fixture", snapshot: f, at: Date.now() }) : initialFeed()));
+  return usePolledFeed<OfficeSnapshot>("/api/v1/office/state", fixture, (f) => ({ ...f, at: Date.now() }));
+}
+
+/** The same connection logic for any read-only JSON feed: the Command Centre polls its restricted tablet feed with it. */
+export function usePolledFeed<S>(url: string, fixture: S | null, refreshFixture: (fixture: S) => S = (f) => f, pollMs?: number): FeedState<S> {
+  const [feed, dispatch] = useReducer(reduceFeed<S>, fixture, (f) => (f ? reduceFeed<S>(initialFeed<S>(), { type: "fixture", snapshot: f, at: Date.now() }) : initialFeed<S>()));
 
   useEffect(() => {
     if (fixture) {
       // Keep the stand-in reading fresh so it does not age out while a screenshot is prepared.
-      const id = setInterval(() => dispatch({ type: "fixture", snapshot: { ...fixture, at: Date.now() }, at: Date.now() }), 5_000);
+      const id = setInterval(() => dispatch({ type: "fixture", snapshot: refreshFixture(fixture), at: Date.now() }), 5_000);
       return () => clearInterval(id);
     }
     let alive = true;
@@ -49,7 +54,7 @@ export function useKioskFeed(fixture: OfficeSnapshot | null): FeedState {
       const mine = controller;
       abortTimer = setTimeout(() => mine.abort(), REQUEST_TIMEOUT_MS);
       try {
-        const r = await fetch("/api/v1/office/state", { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: mine.signal });
+        const r = await fetch(url, { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: mine.signal });
         if (!alive) return;
         if (r.status === 401 || r.status === 404) {
           dispatch({ type: "signed-out", nextTryAt: Date.now() + SIGNED_OUT_RETRY_MS });
@@ -57,12 +62,12 @@ export function useKioskFeed(fixture: OfficeSnapshot | null): FeedState {
           return schedule(SIGNED_OUT_RETRY_MS);
         }
         if (!r.ok) throw new Error(`status ${r.status}`);
-        const snapshot = (await r.json()) as OfficeSnapshot;
+        const snapshot = (await r.json()) as S;
         if (!alive) return;
         failures = 0;
         dispatch({ type: "ok", snapshot, at: Date.now() });
         finish();
-        return schedule(backoffDelay(0));
+        return schedule(pollMs ?? backoffDelay(0));
       } catch {
         if (!alive) return; // unmounted: the abort is ours, not a failure
         failures += 1;
@@ -90,7 +95,7 @@ export function useKioskFeed(fixture: OfficeSnapshot | null): FeedState {
       window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [fixture]);
+  }, [fixture, url, pollMs]);
 
   return feed;
 }

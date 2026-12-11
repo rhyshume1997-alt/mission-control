@@ -37,7 +37,7 @@ function offlineStatuses(why: string): CharacterStatus[] {
 }
 
 /** The dark layer for night hours. While it is up, a touch, Enter or Space brightens the screen briefly and does nothing else. */
-function NightLayer({ level, seconds, onWake }: { level: string; seconds: number; onWake: () => void }) {
+export function NightLayer({ level, seconds, onWake }: { level: string; seconds: number; onWake: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   return (
@@ -183,6 +183,7 @@ function KioskScreen({ fixture, banner }: { fixture: OfficeSnapshot | null; bann
           <Link to="/approvals" className="inline-flex min-h-11 items-center rounded-xl border border-border px-3 text-sm" data-testid="kiosk-approvals">
             Approvals <strong className={`ml-1.5 text-base ${approvals ? "text-warn" : ""}`}>{approvals === null ? "unknown" : approvals}</strong>
           </Link>
+          <Link to="/kiosk" search={{ mode: "command" }} className="inline-flex min-h-11 items-center rounded-xl border border-border px-3 text-sm" data-testid="kiosk-command-centre">Command Centre</Link>
           <span className={`text-sm ${toneClass[headline.tone]}`} data-testid="kiosk-monitoring">{headline.text}</span>
           <span className="text-xl tabular-nums" aria-label="Time">{clock}</span>
         </div>
