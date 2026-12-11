@@ -6,7 +6,7 @@
  * A flat tariff has no cheaper time, and a tariff that does not know the prices says so instead of guessing.
  */
 import type { Tariff } from "./tariff.ts";
-import { cheapestForEnergy, cheapestForHours, dayWord, windowText } from "./analysis.ts";
+import { cheapestForEnergy, cheapestForHours, coverageText, dayWord, windowText, type Coverage } from "./analysis.ts";
 import { londonParts } from "./time.ts";
 
 export type JobSpec = { id: "ev" | "ai" | "render"; name: string; powerKw: number; energyKwh: number };
@@ -33,7 +33,7 @@ export type RecSet = { label: "forecast"; source: string; lines: RecLine[]; unav
 const num = (n: number) => (Math.round(n * 10) / 10).toString();
 
 /** Says how far prices are known when the tariff has gaps in its coverage. */
-const knownText = (until: number | null) => (until === null ? "" : ` Your file only has prices until ${windowText({ startMs: until, endMs: until }).split(" to ")[0]}.`);
+const knownText = (c: Coverage) => (c.full ? "" : ` ${coverageText(c)}`);
 
 export function buildRecommendations(tariff: Tariff | null, now: number, jobs: JobSpec[] = DEFAULT_JOBS, headlineHours = 3, source = "from your tariff file"): RecSet {
   const lines: RecLine[] = [];
@@ -42,19 +42,20 @@ export function buildRecommendations(tariff: Tariff | null, now: number, jobs: J
   if (!tariff) return { label: "forecast", source, lines, unavailable: [{ name: "Recommendations", reason: "No tariff has been entered, so there are no prices to compare." }], notice };
 
   // One shape for the three outcomes that must never be confused: a real saving, a truly flat tariff, and too little price coverage to say.
-  const decide = (id: string, subject: string, r: { windows: { startMs: number; endMs: number }[]; allSame: boolean; limited: boolean; candidates: number; pricesKnownUntil: number | null; assumptions: string[] }, price: (i: number) => string | null) => {
+  const decide = (id: string, subject: string, r: { windows: { startMs: number; endMs: number }[]; allSame: boolean; equalPriced: boolean; limited: boolean; candidates: number; coverage: Coverage; assumptions: string[] }, price: (i: number) => string | null) => {
     if (r.allSame) { lines.push({ id, label: "forecast", text: `${subject}: every stretch costs the same on your tariff, so no time is cheaper (${source}).`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); return; }
-    if (r.candidates === 1) { lines.push({ id, label: "forecast", text: `${subject}: only one stretch could be priced, so there is nothing to compare (${source}).${knownText(r.pricesKnownUntil)}`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); return; }
+    if (r.equalPriced) { lines.push({ id, label: "forecast", text: `${subject}: every stretch that could be priced costs the same, but that is not every stretch.${knownText(r.coverage)} A cheaper time may exist that your file cannot show (${source}).`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); return; }
+    if (r.candidates === 1) { lines.push({ id, label: "forecast", text: `${subject}: only one stretch could be priced, so there is nothing to compare (${source}).${knownText(r.coverage)}`, priceText: null, startMs: null, endMs: null, assumptions: r.assumptions }); return; }
     const w = r.windows[0]!;
-    lines.push({ id, label: "forecast", text: `${subject}: cheapest ${dayWord(w.startMs, now)} ${windowText(w)} (${source}).${r.limited ? knownText(r.pricesKnownUntil) : ""}`, priceText: price(0), startMs: w.startMs, endMs: w.endMs, assumptions: r.assumptions });
+    lines.push({ id, label: "forecast", text: `${subject}: cheapest ${dayWord(w.startMs, now)} ${windowText(w)} (${source}).${r.limited ? knownText(r.coverage) : ""}`, priceText: price(0), startMs: w.startMs, endMs: w.endMs, assumptions: r.assumptions });
   };
 
   const head = cheapestForHours(tariff, now, headlineHours, { count: 1 });
   if (!head.ok) unavailable.push({ name: `Cheapest ${headlineHours} hours`, reason: head.reason });
   else {
-    if (!head.allSame && head.candidates > 1) {
+    if (!head.allSame && !head.equalPriced && head.candidates > 1) {
       const w = head.windows[0]!;
-      lines.push({ id: "cheapest", label: "forecast", text: `Cheapest ${headlineHours} hours ${dayWord(w.startMs, now)}: ${windowText(w)} (${source}).${head.limited ? knownText(head.pricesKnownUntil) : ""}`, priceText: `Average ${num(w.averagePencePerKwh)}p per kWh over that stretch.`, startMs: w.startMs, endMs: w.endMs, assumptions: head.assumptions });
+      lines.push({ id: "cheapest", label: "forecast", text: `Cheapest ${headlineHours} hours ${dayWord(w.startMs, now)}: ${windowText(w)} (${source}).${head.limited ? knownText(head.coverage) : ""}`, priceText: `Average ${num(w.averagePencePerKwh)}p per kWh over that stretch.`, startMs: w.startMs, endMs: w.endMs, assumptions: head.assumptions });
     } else decide("cheapest", `${headlineHours} hour stretch`, head, () => null);
   }
   for (const j of jobs) {

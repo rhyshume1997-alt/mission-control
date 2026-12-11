@@ -110,7 +110,7 @@ describe("recommendations", () => {
   it("says so when the file's prices run out", () => {
     const part = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(20, D0, (i) => (i < 6 ? 30 : 12)) } }).tariff;
     const set = buildRecommendations(part, D0, [], 3);
-    assert.match(set.lines[0]!.text, /only has prices until 10:00/);
+    assert.match(set.lines[0]!.text, /Prices are known 00:00–10:00 only/);
   });
   it("gives nothing without a tariff, and no invented advice", () => {
     const set = buildRecommendations(null, D0);
@@ -309,9 +309,9 @@ describe("energy jobs are costed from the energy drawn in each half hour", () =>
     const first = r.windows[0]!;
     // Start 02:30: five 10p slots (175) plus 2.5 kWh drawn 05:00 to about 05:21, 15 minutes at 10p and the rest at 50p.
     assert.equal(first.startMs, D0 + 2.5 * 3_600_000);
-    assert.ok(Math.abs(first.costPence - 230) < 3, `cost ${first.costPence}`);
-    // A plain whole-slot average would have said 175 + 2.5 * 30 = 250; the time-weighted figure is lower and is what is reported.
-    assert.ok(first.costPence < 250);
+    assert.ok(Math.abs(first.costPence - 230) < 1e-6, `cost ${first.costPence}`);
+    // 2.5 kWh takes 21.43 minutes: 15 minutes at 10p and 6.43 at 50p, exactly 0.7 and 0.3 of the draw, so 22p average and 55p; a whole-slot average would say 75p.
+    assert.ok(Math.abs(first.costPence - 230) < 1e-6);
   });
   it("prices an exact multiple of the half hour with no partial slot", () => {
     const r = cheapestForEnergy(must(baseFile).tariff, D0, 7, 7, { count: 1 });
@@ -359,15 +359,16 @@ describe("never say every stretch costs the same without the coverage to know it
     assert.match(set.lines[0]!.text, /only one stretch could be priced/);
     assert.doesNotMatch(set.lines[0]!.text, /costs the same|cheapest/i);
     assert.equal(set.lines[0]!.startMs, null);
-    assert.match(set.lines[0]!.text, /prices until 03:00/);
+    assert.match(set.lines[0]!.text, /Prices are known 00:00–03:00 only/);
   });
   it("equal prices with limited coverage are not called flat, and say how far prices are known", () => {
     const t = must({ ...baseFile, import: { kind: "halfHourly", slots: slotsFor(16) } }).tariff; // 8 hours, all 30p
     const r = cheapestForHours(t, D0, 2, { count: 1 });
     assert.ok(r.ok && r.limited && !r.allSame && r.candidates > 1);
     const set = buildRecommendations(t, D0, [], 2);
-    assert.doesNotMatch(set.lines[0]!.text, /costs the same/);
-    assert.match(set.lines[0]!.text, /Your file only has prices until 08:00/);
+    assert.doesNotMatch(set.lines[0]!.text, /costs the same on your tariff|no time is cheaper/);
+    assert.match(set.lines[0]!.text, /Prices are known 00:00–08:00 only/);
+    assert.match(set.lines[0]!.text, /every stretch that could be priced costs the same, but that is not every stretch/);
   });
   it("a truly flat tariff, and a half-hourly file covering the whole horizon, are still called the same", () => {
     const flatT = must(baseFile).tariff;
@@ -404,5 +405,59 @@ describe("the twin model matches its manifest", () => {
       assert.equal(createHash("sha256").update(bytes).digest("hex"), manifest.files[name]!.sha256, name);
       assert.equal(bytes.length, manifest.files[name]!.bytes, name);
     }
+  });
+});
+
+describe("price gaps are never papered over", () => {
+  // 24 hours from 2030-01-01 00:00 London: gaps are made by leaving slots out.
+  const sl = (from: number, to: number, p = 20) => Array.from({ length: to - from }, (_, i) => ({ start: new Date(D0 + (from + i) * HALF_HOUR_MS).toISOString(), pencePerKwh: p }));
+  const file = (slots: unknown[]) => must({ ...baseFile, import: { kind: "halfHourly", slots } }).tariff;
+  it("a leading gap (no prices 00:00 to 08:00, 20p after) is not 'every stretch costs the same'", () => {
+    const t = file(sl(16, 48)); // 08:00 to 24:00
+    const r = cheapestForHours(t, D0, 3, { count: 1 });
+    assert.ok(r.ok && !r.allSame && r.limited && r.equalPriced);
+    assert.equal(r.coverage.leadingGap, true);
+    assert.equal(r.coverage.full, false);
+    const set = buildRecommendations(t, D0, [{ id: "ev", name: "EV charge", powerKw: 7, energyKwh: 20 }], 3);
+    for (const l of set.lines) {
+      assert.doesNotMatch(l.text, /every stretch costs the same on your tariff|no time is cheaper/);
+      assert.match(l.text, /Prices are known 08:00–00:00 only \(none before that\)/);
+      assert.equal(l.startMs, null);
+    }
+  });
+  it("an internal gap is reported and blocks the 'same' claim", () => {
+    const t = file([...sl(0, 12), ...sl(20, 48)]); // missing 06:00 to 10:00
+    const r = cheapestForHours(t, D0, 2, { count: 1 });
+    assert.ok(r.ok && !r.allSame && r.limited && r.coverage.internalGaps === 1 && !r.coverage.leadingGap);
+    const set = buildRecommendations(t, D0, [], 2);
+    assert.match(set.lines[0]!.text, /Prices are known 00:00–06:00 and 10:00–00:00 only \(1 gap between\)/);
+    assert.doesNotMatch(set.lines[0]!.text, /costs the same on your tariff/);
+  });
+  it("a priced window straddling an internal gap is never offered", () => {
+    const t = file([...sl(0, 12, 30), ...sl(20, 48, 30)]);
+    const r = cheapestForHours(t, D0, 2, { count: 100 });
+    assert.ok(r.ok);
+    assert.ok(r.windows.every((w) => w.endMs <= D0 + 6 * 3_600_000 || w.startMs >= D0 + 10 * 3_600_000));
+  });
+  it("with zero valid windows the answer still says how far prices are known", () => {
+    const t = file(sl(0, 4)); // two hours of prices; a three hour job cannot fit
+    const h = cheapestForHours(t, D0, 3);
+    assert.ok(!h.ok);
+    assert.match(h.reason, /Prices are known 00:00–02:00 only/);
+    const e = cheapestForEnergy(t, D0, 21, 7);
+    assert.ok(!e.ok);
+    assert.match(e.reason, /Prices are known 00:00–02:00 only/);
+    const set = buildRecommendations(t, D0, [{ id: "ev", name: "EV charge", powerKw: 7, energyKwh: 21 }], 3);
+    assert.equal(set.lines.length, 0);
+    assert.ok(set.unavailable.length >= 2 && set.unavailable.every((u) => /Prices are known 00:00–02:00 only/.test(u.reason)));
+  });
+  it("no prices at all in the horizon says so", () => {
+    const t = file(sl(200, 210));
+    const r = cheapestForHours(t, D0, 1);
+    assert.ok(!r.ok && /No prices are known/.test(r.reason));
+  });
+  it("continuous coverage across the horizon still allows the 'same' claim", () => {
+    const r = cheapestForHours(file(sl(0, 96)), D0, 3);
+    assert.ok(r.ok && r.allSame && r.coverage.full);
   });
 });

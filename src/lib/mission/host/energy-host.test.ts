@@ -330,6 +330,8 @@ describe("the demonstration feeds Ozo and the recommendations nothing", () => {
       assert.equal(demo.view.demo, true);
       assert.deepEqual(demo.ozo.facts, []);
       assert.ok(demo.view.advice.lines.length > 0, "the page itself shows demonstration advice");
+      assert.ok(demo.view.advice.lines.every((l: any) => /from the invented demonstration tariff/.test(l.text) && !/your tariff file/.test(l.text)), "demonstration advice names the demonstration tariff as its source");
+      assert.match(demo.view.advice.source, /invented demonstration tariff/);
       const recs = (await (await f.get("/api/v1/energy/recommendations?demo=1")).json()) as any;
       assert.equal(recs.advice.lines.length, 0, "nothing from the demonstration reaches the recommendations");
       assert.match(recs.advice.unavailable[0].reason, /No tariff/);

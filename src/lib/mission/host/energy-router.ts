@@ -105,7 +105,7 @@ export function createEnergy(config: HostConfig, deps: { home: HomeClient; clock
     if (c.url.searchParams.get("demo") === "1") {
       if (config.energyDemo !== true) return c.json({ error: "not_found" }, 404);
       const demoScenario: BatterySpec | undefined = override ? { capacityKwh: override.kwh, usableFraction: DEFAULT_BATTERY.usableFraction, roundTripEfficiency: DEFAULT_BATTERY.roundTripEfficiency, maxPowerKw: DEFAULT_BATTERY.maxPowerKw, assumed: ["usableFraction", "roundTripEfficiency", "maxPowerKw"], ...(override.cost !== null ? { installedCostGbp: override.cost } : {}) } : undefined;
-      const view = buildEnergyView({ now, source: "demo", readings: { readAt: now - 30_000, gridW: 420, solarW: 1850, evW: 0, workstationW: 135, serverW: 48, cpuW: 38, gpuW: 74, telemetryReadAt: now - 30_000 }, tariff: demoTariff(), history: demoHistory(now), batteryInstalled: false, devices: { server: { idleWatts: 40 } }, ...(demoScenario ? { batteryScenario: demoScenario } : {}) });
+      const view = buildEnergyView({ now, source: "demo", readings: { readAt: now - 30_000, gridW: 420, solarW: 1850, evW: 0, workstationW: 135, serverW: 48, cpuW: 38, gpuW: 74, telemetryReadAt: now - 30_000 }, tariff: demoTariff(), tariffSourceText: "from the invented demonstration tariff", history: demoHistory(now), batteryInstalled: false, devices: { server: { idleWatts: 40 } }, ...(demoScenario ? { batteryScenario: demoScenario } : {}) });
       return c.json({ view, ozo: energySummaryForOzo(view), demoNotice: DEMO_NOTICE, configError: null });
     }
     const view = await real(now, override);

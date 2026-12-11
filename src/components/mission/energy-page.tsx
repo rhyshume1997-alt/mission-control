@@ -121,7 +121,7 @@ function Body({ p, onDemo, onReal, onScenario, scnError }: { p: Payload; onDemo:
         {([["overview", "Overview"], ["twin", "Twin"]] as const).map(([id, name]) => <Button key={id} size="sm" role="tab" id={`tab-${id}`} aria-selected={tab === id} variant={tab === id ? "default" : "secondary"} onClick={() => setTab(id)}>{name}</Button>)}
       </div>
       {tab === "twin" ? <Panel title="Digital twin (illustrative)"><TwinPanel view={v} /></Panel> : <>
-      <Panel title="Advice: cheapest times (a forecast, from your tariff file)" extra={<LabelChip label="forecast" />}>
+      <Panel title={`Advice: cheapest times (a forecast, ${v.advice.source})`} extra={<LabelChip label="forecast" />}>
         {v.advice.lines.length === 0 ? <p className="text-sm text-muted" data-testid="advice-empty">Not configured. {v.advice.unavailable[0]?.reason ?? "Add a tariff file to see the cheapest times."} See docs/ENERGY.md.</p> : (
           <ul className="space-y-1" data-testid="advice-lines">{v.advice.lines.map((l: RecLine) => <li key={l.id} className="text-sm">{l.text}{l.priceText ? <span className="text-xs text-subtle"> {l.priceText}</span> : null}</li>)}</ul>
         )}
@@ -214,31 +214,43 @@ export function EnergyPage(): ReactNode {
   const session = usePlatformSession();
   const operator = session.role === "operator";
   const [mode, setMode] = useState<"real" | "demo">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "real"));
-  const [scn, setScn] = useState<{ kwh: number | null; cost: number | null } | null>(null);
+  // The what-if result from ONE submitted POST. Background refreshes below are always GET and never re-send the inputs.
+  const [scnBattery, setScnBattery] = useState<EnergyView["battery"] | null>(null);
   const [scnError, setScnError] = useState<string | null>(null);
   const [state, setState] = useState<{ s: "loading" } | { s: "failed"; text: string } | { s: "ready"; p: Payload }>({ s: "loading" });
   useEffect(() => {
     if (!operator) return;
     const abort = new AbortController();
     const url = mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy";
-    const load = () => fetch(url, { credentials: "same-origin", method: scn ? "POST" : "GET", headers: { "x-mc-request": "1", ...(scn ? { "content-type": "application/json" } : {}) }, ...(scn ? { body: JSON.stringify({ batteryKwh: scn.kwh, ...(scn.cost !== null ? { batteryCostGbp: scn.cost } : {}) }) } : {}), signal: abort.signal })
-      .then(async (r) => {
-        if (r.status === 400 && scn) { const j = (await r.json().catch(() => null)) as { reason?: string } | null; setScnError(j?.reason ?? "Those battery numbers were refused."); setScn(null); return null; }
-        return r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."));
-      })
-      .then((b) => { if (b === null) return; const p = asPayload(b); if (scn) setScnError(null); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
+    const load = () => fetch(url, { credentials: "same-origin", method: "GET", headers: { "x-mc-request": "1" }, signal: abort.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."))))
+      .then((b) => { const p = asPayload(b); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
       .catch((e: Error) => { if (!abort.signal.aborted) { if (mode === "demo") setMode("real"); setState((old) => (old.s === "ready" && mode === "real" ? old : { s: "failed", text: e.message })); } });
     void load();
     const t = setInterval(() => void load(), 30_000);
     return () => { abort.abort(); clearInterval(t); };
-  }, [operator, mode, scn]);
+  }, [operator, mode]);
+  // One calculation is one POST. The result is kept here; nothing re-sends it.
+  const submitScenario = (k: string, c: string) => {
+    setScnError(null);
+    if (k.trim() === "" && c.trim() === "") { setScnBattery(null); return; }
+    const body = { batteryKwh: k.trim() === "" ? null : Number(k), ...(c.trim() === "" ? {} : { batteryCostGbp: Number(c) }) };
+    void fetch(mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy", { credentials: "same-origin", method: "POST", headers: { "x-mc-request": "1", "content-type": "application/json" }, body: JSON.stringify(body) })
+      .then(async (r) => {
+        if (r.status === 400) { const j = (await r.json().catch(() => null)) as { reason?: string } | null; setScnError(j?.reason ?? "Those battery numbers were refused."); setScnBattery(null); return; }
+        if (!r.ok) { setScnError("The what-if could not be worked out."); return; }
+        const p = asPayload(await r.json());
+        if (p) setScnBattery(p.view.battery); else setScnError("The what-if was not in the expected shape.");
+      })
+      .catch(() => setScnError("The what-if could not be worked out."));
+  };
   return (
     <div className="space-y-4">
       <PageIntro kicker="Home" title="Energy" lede="What the house, the solar and the computers use and cost, in plain figures. Every number says whether it was measured, estimated or forecast." />
       {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
         : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
         : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
-        : <Body p={state.p} onDemo={() => { setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={(k, c) => { setScnError(null); setScn(k.trim() === "" && c.trim() === "" ? null : { kwh: k.trim() === "" ? null : Number(k), cost: c.trim() === "" ? null : Number(c) }); }} />}
+        : <Body p={scnBattery ? { ...state.p, view: { ...state.p.view, battery: scnBattery } } : state.p} onDemo={() => { setScnBattery(null); setState({ s: "loading" }); setMode("demo"); }} onReal={() => { setScnBattery(null); setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={submitScenario} />}
     </div>
   );
 }

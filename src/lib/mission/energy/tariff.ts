@@ -72,22 +72,25 @@ export function rateAt(s: RateSchedule, ms: number): number | null {
 }
 
 /**
- * The average rate over [start, end), weighted by time, or null if any part of it has no known rate. Time-of-use is
- * checked minute by minute, so a band edge inside an interval is split correctly.
+ * The average rate over [start, end), weighted by the exact time spent at each rate, or null if any part of it has no
+ * known rate. Rates only ever change on a whole minute, so the interval is cut at whole minutes and each piece is weighted
+ * by its true length in milliseconds. The ends need not be whole minutes (a partly used half hour ends mid-minute), and a
+ * band edge inside the interval is split correctly.
  */
 export function averageRate(s: RateSchedule, start: number, end: number): number | null {
   if (!(end > start)) return null;
   if (s.kind === "flat") return s.pencePerKwh;
-  const step = 60_000;
+  const MIN = 60_000;
   let total = 0;
-  let n = 0;
-  for (let t = start; t < end; t += step) {
-    const rate = rateAt(s, t);
+  let t = start;
+  while (t < end) {
+    const next = Math.min(end, (Math.floor(t / MIN) + 1) * MIN);
+    const rate = rateAt(s, Math.floor(t / MIN) * MIN);
     if (rate === null) return null;
-    total += rate;
-    n += 1;
+    total += rate * (next - t);
+    t = next;
   }
-  return total / n;
+  return total / (end - start);
 }
 
 /** The cost in pence of `kwh` spread evenly over [start, end), or null when a rate is unknown. */

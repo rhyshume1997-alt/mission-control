@@ -101,6 +101,26 @@ async function main() {
     await page.goto(`${BASE}/energy`, { waitUntil: "domcontentloaded" });
     await page.locator("text=Not configured").first().waitFor({ timeout: 60_000 });
     check("actual overview: Not configured and no demonstration banner", !/DEMONSTRATION/.test(await page.locator("body").innerText()));
+    // The battery what-if is one POST on submit. Background refreshes every 30 seconds must be GET only and never re-send the inputs.
+    const page2 = await ctx.newPage();
+    await page2.clock.install();
+    const calls: { method: string; url: string }[] = [];
+    page2.on("request", (r) => { if (/\/api\/v1\/energy(\?|$)/.test(r.url())) calls.push({ method: r.method(), url: r.url() }); });
+    await page2.goto(`${BASE}/energy?demo=1`, { waitUntil: "domcontentloaded" });
+    await page2.getByLabel("Capacity (kWh)").waitFor({ timeout: 90_000 });
+    await page2.getByLabel("Capacity (kWh)").fill("6");
+    await page2.getByLabel(/Installed cost/).fill("3500");
+    const posted = page2.waitForResponse((r) => r.request().method() === "POST" && /\/api\/v1\/energy/.test(r.url()), { timeout: 60_000 });
+    await page2.getByRole("button", { name: "Work it out" }).click();
+    check("what-if POST succeeds", (await posted).status() === 200);
+    const before = calls.filter((c) => c.method === "GET").length;
+    await page2.clock.fastForward(95_000); // three 30 second refreshes
+    await page2.waitForTimeout(3000);
+    const posts = calls.filter((c) => c.method === "POST").length, gets = calls.filter((c) => c.method === "GET").length;
+    check("exactly one POST after the calculation and 95 seconds of refreshes", posts === 1, `${posts} POST`);
+    check("the background refreshes ran and were all GET", gets > before, `${before} GET before, ${gets} after`);
+    check("no query string carries battery inputs", calls.every((c) => !/battery/i.test(c.url)));
+    check("the what-if result stays on screen across refreshes", (await page2.locator("text=Assumed: ").count()) > 0 || (await page2.locator("body").innerText()).includes("Assumed"));
     check("no uncaught page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
   } finally {
     await browser.close();
