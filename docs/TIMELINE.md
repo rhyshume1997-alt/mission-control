@@ -53,6 +53,8 @@ Each probe is one bounded range scan on one timestamp column, so it needs an ind
 
 `audit_log(at)`; `agent_tasks(created_at)`, `(started_at)`, `(finished_at)`; `agent_approvals(created_at)`, `(decided_at)`; `agent_reviews(created_at)`, `(updated_at)`; `worker_leases(created_at)`, `(ended_at)`; `ws_executions(created_at)`; `business_audit(at)`; `network_outages(ended)`; `resilience_backups(at)`, `(verified_at)`, `(rehearsed_at)`; `resilience_incidents(opened_at)`; `resilience_incident_events(at)`; `sys_incidents(first_seen)`, `(resolved_at)`; `sys_incident_events(at)`; `commissioning_events(at)`; `platform_events(observed_at)`. Existing indexes already serve `network_outages(started)` and `hardware_events(at)`. The number 0048 may clash with another branch; the name is unique, and the statements are `if not exists`.
 
+Migration 0048 has never been applied to any persistent host (nothing is deployed), so changing the index set needs no removal migration; the indexes are edited in place.
+
 ## Retention: what each source already keeps
 
 The timeline adds none. It can only show what survives.
@@ -61,12 +63,12 @@ The timeline adds none. It can only show what survives.
 - Platform events: 30 days (partial before that).
 - Agent approvals and reviews: kept with their task. Worker leases: kept. Executions: kept with their chat.
 - Network outages: the network policy's summary window (read from the policy; 90 days by default) and the newest 1,000 outages. Hardware events: the hardware hourly retention (90 days unless the host overrides it) and the newest 1,000 events. A range that starts before the window, or before the oldest row of a full table, is marked partial.
-- Sys incidents: the newest 2,000 resolved incidents (the oldest go first); live ones unseen for 30 days are retired, not deleted. Partial once 2,000 resolved rows exist and the range starts before the oldest kept. Sys also trims repeat events per incident to 50, so a long-running incident may show fewer repeat events than happened.
+- Sys incidents: Sys keeps the newest 2,000 resolved incidents **by resolved time** and deletes the rest with their events; a live incident is never deleted (one unseen for 30 days is retired, that is, resolved). So once 2,000 resolved rows exist, the boundary is the oldest resolved time kept, and a range starting before it is partial (an old live incident does not move it, and first_seen is not used). Sys also keeps at most 50 recurred, returned or cleared events per incident, deleting the oldest. When an incident overlapping the range has reached that cap and its oldest kept repeat event is after the range start, the source is marked partial with that reason. The deletion policy is derived from the code, not recorded: no prune cutoff is stored.
 - Ozo approvals and questions: purged after 30 days and not read here.
 
 ## Filters
 
-The actor filter is applied while reading, page by page, so the limit counts matching events only and a requested actor is never missed behind other actors' rows; `truncated` reflects matching rows. If a probe has to examine more than 50,000 rows to find them, that source is marked partial and the result truncated. A source the kind filter leaves out is shown as "Excluded by filter", never "read".
+Every probe uses keyset paging (the next page starts after the last time and key seen), so rows examined equal rows returned; there is no offset that re-walks earlier pages. The actor filter is applied while paging, so the limit counts matching events only and a requested actor is never missed behind other actors' rows; `truncated` reflects matching rows. If a probe has to examine 50,000 rows without finding enough matches, that source is marked partial and the result truncated. Replay boundary queries page the same way with the actor filter applied, return at most 500 activities per query, and mark the source partial ("Replay context is incomplete") if more were open or the 50,000-row bound was hit. A source the kind filter leaves out is shown as "Excluded by filter", never "read".
 
 ## Universe hook
 

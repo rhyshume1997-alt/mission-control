@@ -1,9 +1,33 @@
 import { MAX_LIMIT, type ReadDb, type SourceId, type SourceStatus, type TimelineEvent, type TimelineQuery, type TimelineResult } from "./types.ts";
-import { BOUNDARY_PROBES, PROBES, SOURCES, boundaryParams } from "./sources.ts";
+import { BOUNDARY_PROBES, KEYS, PROBES, SOURCES, boundaryParams, pageSql, type Probe } from "./sources.ts";
 
-/** With an actor filter the reader pages through a probe until it has enough matching rows. This bounds the rows examined per probe. */
+/** Rows one probe may examine looking for matches. With keyset paging this is real work: rows examined equal rows returned. */
 export const MAX_SCAN_PER_PROBE = 50_000;
-const BOUNDARY_LIMIT = 500;
+export const BOUNDARY_LIMIT = 500;
+
+type Scan = { more: boolean; cut: boolean };
+
+/**
+ * Pages through one probe with keyset pagination (the next page starts after the last key seen), handing each mapped event to
+ * `take`, which says whether it matched. Stops when more than `maxMatches` matched, the rows ran out, or the scan bound was reached.
+ */
+function scan(db: ReadDb, probe: Probe, base: number[], maxMatches: number, take: (e: TimelineEvent) => boolean): Scan {
+  const key = KEYS[probe.kind]!;
+  const pageSize = maxMatches + 1;
+  let after: unknown[] | null = null;
+  let matched = 0;
+  let scanned = 0;
+  for (;;) {
+    const rows: any[] = db.prepare(pageSql(probe.sql, key, after !== null)).all(...base, ...(after ?? []), pageSize);
+    for (const row of rows) if (take(probe.map(row))) matched += 1;
+    scanned += rows.length;
+    if (matched > maxMatches) return { more: true, cut: false };
+    if (rows.length < pageSize) return { more: false, cut: false };
+    if (scanned >= MAX_SCAN_PER_PROBE) return { more: false, cut: true };
+    const last = rows[rows.length - 1];
+    after = key.row.map((name) => last[name]);
+  }
+}
 
 /**
  * The read-only timeline reader. It runs bounded `select` statements over existing records and normalises them. It writes
@@ -19,7 +43,7 @@ export function readTimeline(db: ReadDb, query: TimelineQuery): TimelineResult {
   const statuses = new Map<SourceId, SourceStatus>();
   const collected: TimelineEvent[] = [];
   const boundary: TimelineEvent[] = [];
-  let scanCut = false;
+  let cut = false;
 
   for (const source of SOURCES) {
     const status: SourceStatus = { id: source.id, label: source.label, state: "read", reason: null, count: 0, retention: source.retention };
@@ -36,43 +60,30 @@ export function readTimeline(db: ReadDb, query: TimelineQuery): TimelineResult {
       status.reason = "Excluded by filter.";
       continue;
     }
+    const partial = (reason: string) => { if (status.state === "read") { status.state = "partial"; status.reason = reason; } };
     try {
       for (const probe of probes) {
-        // The actor filter is applied while reading, page by page, so the limit counts matching events only.
-        const pageSize = limit + 1;
-        let matched = 0;
-        let scanned = 0;
-        for (let offset = 0; ; offset += pageSize) {
-          const rows = db.prepare(probe.sql).all(from, to, pageSize, offset);
-          for (const row of rows) {
-            const event = probe.map(row);
-            if (event.at < from || event.at > to || !wanted(event)) continue;
-            collected.push(event);
-            matched += 1;
-          }
-          scanned += rows.length;
-          if (rows.length < pageSize || matched > limit) break;
-          if (scanned >= MAX_SCAN_PER_PROBE) {
-            scanCut = true;
-            status.state = "partial";
-            status.reason = `Stopped after examining ${MAX_SCAN_PER_PROBE} rows looking for the requested actor; narrow the range.`;
-            break;
-          }
-        }
+        // The actor filter is applied while paging, so the limit counts matching events only.
+        const r = scan(db, probe, [from, to], limit, (e) => {
+          if (e.at < from || e.at > to || !wanted(e)) return false;
+          collected.push(e);
+          return true;
+        });
+        if (r.cut) { cut = true; partial(`Stopped after examining ${MAX_SCAN_PER_PROBE} rows looking for matches; narrow the range or the filters.`); }
       }
-      if (status.state === "read") {
-        const kept = source.keptSince?.(db, query.now, query.retention ?? {}) ?? null;
-        if (kept !== null && from < kept) {
-          status.state = "partial";
-          status.reason = "The host has already removed older records from this source, so the start of this range is not fully covered.";
-        }
-      }
+      const kept = source.keptSince?.(db, query.now, query.retention ?? {}) ?? null;
+      if (kept !== null && from < kept) partial("The host has already removed older records from this source, so the start of this range is not fully covered.");
+      const gap = source.coverage?.(db, from, to) ?? null;
+      if (gap !== null) partial(gap);
       for (const [i, probe] of BOUNDARY_PROBES.entries()) {
         if (probe.source !== source.id || (kinds && !kinds.has(probe.kind))) continue;
-        for (const row of db.prepare(probe.sql).all(...boundaryParams(from, BOUNDARY_LIMIT)[i]!)) {
-          const event = probe.map(row);
-          if (event.at < from && wanted(event)) boundary.push(event);
-        }
+        let kept = 0;
+        const r = scan(db, probe, boundaryParams(from)[i]!, BOUNDARY_LIMIT, (e) => {
+          if (e.at >= from || !wanted(e)) return false;
+          if (kept < BOUNDARY_LIMIT) { boundary.push(e); kept += 1; }
+          return true;
+        });
+        if (r.more || r.cut) partial(`Replay context is incomplete: more than ${BOUNDARY_LIMIT} activities were open when the range began, or the search bound was reached.`);
       }
     } catch (error) {
       status.state = "unreadable";
@@ -81,7 +92,7 @@ export function readTimeline(db: ReadDb, query: TimelineQuery): TimelineResult {
   }
 
   collected.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const truncated = collected.length > limit || scanCut;
+  const truncated = collected.length > limit || cut;
   const events = collected.length > limit ? collected.slice(0, limit) : collected;
   for (const e of events) {
     const s = statuses.get(e.sourceId);
