@@ -34,7 +34,9 @@ const aliasPattern = (aliases: readonly string[]) => {
   return [rest.length ? new RegExp(`\\b(?:${rest.map((a) => a.replace(/ /g, "\\s+")).join("|")})\\b`, "gi") : null, upper.length ? /\bMC\b/g : null].filter((r): r is RegExp => r !== null);
 };
 const compiled = Object.fromEntries(policyProjects.map((p) => [p, aliasPattern(projectAliases[p]!)]));
-const negation = /(?:\b(?:not|no|never|except|excluding|without|instead of|rather than|other than|isn'?t|aren'?t)\s+(?:for\s+|the\s+|in\s+)*)$/i;
+const negation = /(?:\b(?:not|no|never|except|excluding|without|instead of|rather than|other than|ignore|skip|omit|isn'?t|aren'?t)\s+(?:for\s+|the\s+|in\s+)*)$/i;
+/** "leave Tolra out": the name sits between the verb and "out". */
+const leaveOut = (before: string, after: string) => /\bleave\s+(?:the\s+)?$/i.test(before) && /^\s+out\b/i.test(after);
 /** A name followed by a digit or suffix ("Tolra 2", "RDH-v2") is a near miss, not the project. */
 const nearMissAfter = /^(?:[ \t]?[-_.]?\s?(?:v\s?)?\d|-\w)/i;
 /** Words one edit away from a single-word project name that are ordinary words, never a misspelling of it. */
@@ -60,7 +62,7 @@ export function projectReading(text: string): { named: string[]; negated: string
       for (const m of text.matchAll(re)) {
         const before = text.slice(Math.max(0, m.index - 30), m.index), after = text.slice(m.index + m[0].length);
         if (nearMissAfter.test(after)) near = true;
-        else if (negation.test(before)) no = true;
+        else if (negation.test(before) || leaveOut(before, text.slice(m.index + m[0].length))) no = true;
         else yes = true;
       }
     }
@@ -95,15 +97,25 @@ const executorNames = Object.keys(named) as Executor[];
 const subjectMention = (text: string, start: number, end: number) =>
   /^['\u2019]s\b/i.test(text.slice(end)) || /^\s+(?:wrote|said|did|made|produced|replied|suggested|changed|fixed|found|built|just)\b/i.test(text.slice(end)) || /\b(?:by|from)\s+$/i.test(text.slice(Math.max(0, start - 8), start));
 /** The distinct recipients the owner asked for, by name (any one mention that is not a subject) or by agreed role. */
-export function executorsAsked(text: string): Executor[] {
-  const byName = executorNames.filter((e) => [...text.matchAll(new RegExp(named[e].source, "gi"))].some((m) => !subjectMention(text, m.index, m.index + m[0].length)));
+const executorNegation = /(?:\b(?:not|never|except|excluding|without|instead of|rather than|other than|ignore|skip|omit|anyone but|nobody but)\s+(?:use\s+|ask\s+|send\s+to\s+|to\s+)?(?:the\s+)?)$/i;
+/** Recipients by name (a mention that is neither a subject nor negated) or by agreed role, and the tools the owner ruled out. */
+export function executorReading(text: string): { asked: Executor[]; negated: Executor[] } {
+  const byName: Executor[] = [], negated: Executor[] = [];
+  for (const e of executorNames) {
+    for (const m of text.matchAll(new RegExp(named[e].source, "gi"))) {
+      const end = m.index + m[0].length;
+      if (executorNegation.test(text.slice(Math.max(0, m.index - 30), m.index))) { if (!negated.includes(e)) negated.push(e); }
+      else if (!subjectMention(text, m.index, end) && !byName.includes(e)) byName.push(e);
+    }
+  }
   const byRole = (Object.keys(roles) as Executor[]).filter((e) => roles[e]!.test(text));
-  return executorNames.filter((e) => byName.includes(e) || byRole.includes(e));
+  return { asked: executorNames.filter((e) => (byName.includes(e) || byRole.includes(e)) && !negated.includes(e)), negated };
 }
+export const executorsAsked = (text: string): Executor[] => executorReading(text).asked;
 const toProvider = (e: Executor): Provider => e;
 
 // ---- Rule C: forward or task ----
-const taskWords = /\b(?:add|create|make|raise|log|new)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}tasks?\b|\btask\s*:|\bnew task\b/i;
+const taskWords = /\b(?:add|create|make|raise|log|new)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}tasks?\b|\btask\s*:|\bnew task\b|\bto-?do\s*:|^\s*to-?do\b/i;
 const forwardWords = /\b(?:send|forward|pass|hand|give|have|get|ask|tell)\b/i;
 /** Which comes first decides: "add a task: send the report on" is a task; "send this on as a task" is a forward. */
 export const isTaskRequest = (text: string): boolean => {
@@ -114,21 +126,43 @@ export const isTaskRequest = (text: string): boolean => {
 // ---- Rule B: the one follow-up decision ----
 const pronounObject = /^\s*(?:please\s+|now\s+|ok\s+|okay\s+)*(?:claude(?:\s+code)?|codex|gemini|grok|chat\s?gpt)\b[^.!?]{0,30}?\b(?:that|this|those|these|it|them)\b(?=\s*(?:$|[.!?,;:]|(?:and|for|so|before|to|with|by|then|please|now)\b))/i;
 /** A genuine follow-up: the existing refersToLastReply test, or a tool plus a verb plus a bare pronoun ("claude fix those"). */
-export const isFollowUp = (text: string): boolean => refersToLastReply(text) || pronounObject.test(text);
+/** New work that names its own fresh object ("to fix the contact form") is not a follow-up, whatever pronoun came before it. */
+const freshObject = /\b(?:to|and|then)\s+[a-z]+\s+(?:the|a|an|our|my)\s+(?!reply\b|answer\b|result\b|response\b|findings\b|above\b|last\b|previous\b)\w+/i;
+export const isFollowUp = (text: string): boolean => (refersToLastReply(text) || pronounObject.test(text)) && !freshObject.test(text);
+
+// ---- Conflicting or negated instructions ----
+/** Not to do something ("don't send it", "never ask X"): never combined with a request silently. */
+const negatedAction = /\b(?:don'?t|do not|never|no need to|stop|avoid)\s+(?:[a-z']+\s+){0,3}?(?:send|forward|pass|hand|give|do|run|ask|tell|have|get|use|involve|touch|make|create|add)\b/i;
+const coordinator = /\b(?:but|and also|also|as well|plus|and then|instead|just)\b/i;
+/** A task and a forward asked for in one breath, joined by a coordinator ("make a task but also just have X do it"). */
+const taskAndForward = (text: string): boolean => {
+  const t = taskWords.exec(text);
+  if (!t) return false;
+  const f = forwardWords.exec(text);
+  const otherIdx = f ? f.index : (executorReading(text).asked.length > 0 ? 0 : -1);
+  if (otherIdx < 0) return false;
+  const [a, b] = t.index < otherIdx ? [t.index, otherIdx] : [otherIdx, t.index];
+  return coordinator.test(text.slice(a, b + 1)) || (f === null && coordinator.test(text.slice(t.index + t[0].length)));
+};
 
 export type PolicyContext = { hasLastReply: boolean; lastProject: string | null };
 export type Verdict =
-  | { kind: "ask"; question: string; why: string }
+  | { kind: "ask"; question: string; why: string; hard?: boolean }
   | { kind: "ok"; recipient: Executor | null; project: string | null; task: boolean; followUp: boolean };
 const label = (e: Executor) => (e === "claude" ? "Claude Code" : e === "chatgpt" ? "ChatGPT" : e[0]!.toUpperCase() + e.slice(1));
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}` : (xs[0] ?? ""));
 
 /** The single judgement of the owner's words. Everything that routes calls this before it proposes anything. */
 export function judge(text: string, ctx: PolicyContext): Verdict {
-  const asked = executorsAsked(text);
-  if (asked.length > 1) return { kind: "ask", question: `That could go to ${list(asked.map(label))}. Which one do you want?`, why: "two recipients asked for" };
+  const { asked, negated } = executorReading(text);
+  // Conflicting or negated instructions are never settled by guessing which half the owner meant.
+  if (negatedAction.test(text)) return { kind: "ask", hard: true, question: "That says not to do something and also asks for something. What exactly should I do?", why: "negated action" };
+  if (taskAndForward(text)) return { kind: "ask", hard: true, question: "That asks for a task and for sending it on. Which one: make a task, or send it to a tool now?", why: "task and forward together" };
+  if (asked.length > 1) return { kind: "ask", hard: true, question: `That could go to ${list(asked.map(label))}. Which one do you want?`, why: "two recipients asked for" };
+  if (negated.length > 0 && asked.length === 0) return { kind: "ask", hard: true, question: `You ruled out ${list(negated.map(label))}. Which tool should take it instead: Claude Code, Codex, Gemini or Grok?`, why: "only a negated tool named" };
+  if (asked[0] === "chatgpt" && codingWork.test(text)) return { kind: "ask", hard: true, question: "ChatGPT is for images and creative work here, not coding. Which tool should take it: Claude Code or Codex?", why: "capability mismatch" };
   const reading = projectReading(text);
-  if (reading.named.length > 1) return { kind: "ask", question: `Which project is that for: ${list(reading.named)}?`, why: "several projects named" };
+  if (reading.named.length > 1) return { kind: "ask", hard: true, question: `Which project is that for: ${list(reading.named)}?`, why: "several projects named" };
   const task = isTaskRequest(text);
   const followUp = ctx.hasLastReply && isFollowUp(text);
   let project: string | null = reading.named[0] ?? null;
@@ -137,7 +171,8 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   if (reading.nearMiss && reading.named.length === 0) return { kind: "ask", question: "I do not recognise that project name. Which project is it for: " + list(policyProjects) + "?", why: "unknown project" };
   // A correction ("not Tolra, the other one") names no destination: a negated project is never chosen, so ask.
   if (reading.named.length === 0 && reading.negated.length > 0) return { kind: "ask", question: "Which project do you mean instead of " + list(reading.negated) + "?", why: "only a negated project named" };
-  if (!project && (task || !followUp)) return { kind: "ask", question: `Which project is that for: ${list(policyProjects)}?`, why: reading.nearMiss ? "unknown project" : "no project named" };
+  // Every route needs exactly one project. A follow-up inherits the last reply's; if that reply had none, the owner is asked.
+  if (!project) return { kind: "ask", question: `Which project is that for: ${list(policyProjects)}?`, why: "no project named" };
   return { kind: "ok", recipient: asked[0] ?? null, project, task, followUp };
 }
 
@@ -152,6 +187,7 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
   const v = judge(text, ctx);
   if (v.kind === "ask") return ask(d, v.question, [v.why]);
 
+  if (d.provider === "chatgpt" && !v.recipient && codingWork.test(text)) return ask(d, "ChatGPT is for images and creative work here, not coding. Which tool should take it: Claude Code or Codex?", ["capability mismatch"]);
   if (v.recipient && toProvider(v.recipient) !== d.provider) {
     changes.push(`provider ${d.provider} -> ${v.recipient}: the owner asked for ${v.recipient}`);
     d = { ...d, provider: toProvider(v.recipient) };

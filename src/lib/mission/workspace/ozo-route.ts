@@ -135,7 +135,7 @@ export function describe(a: Action): string {
 export function ruleRoute(text: string, hasLastReply: boolean, lastProject: string | null = null): Route | null {
   const v = judge(text, { hasLastReply, lastProject });
   const askOf = (question: string): Route => ({ kind: "ask", question, by: "rules" });
-  if (v.kind === "ask" && (v.why === "two recipients asked for" || v.why === "several projects named")) return askOf(v.question);
+  if (v.kind === "ask" && v.hard) return askOf(v.question);
   const named = parseNamedTool(text), fwd = parseForward(text), manual = parseManual(text);
   const k = keywordTarget(text);
   const task = isTaskRequest(text);
@@ -144,6 +144,9 @@ export function ruleRoute(text: string, hasLastReply: boolean, lastProject: stri
   if (v.kind === "ask") return askOf(v.question);
   // A leading "create / add / make a task" wins over every parser and keyword: it is shaped as a task by the model's route, never forwarded here.
   if (task) return null;
+  // A reply cannot be sent to ChatGPT, and an explicit tool outranks a keyword's role guess ("claude put that image on the page" is code work for Claude).
+  if (fwd?.to === "chatgpt") return askOf("ChatGPT cannot be sent a reply directly. Say what image you want and I will prepare a prompt for you to copy across.");
+  if (!named && !fwd && !manual && v.recipient !== null && providerTool[keywordProvider[k!]] !== (v.recipient === "claude" ? "claude_code" : v.recipient)) return null;
   if (named || fwd || manual) return { kind: "deterministic", why: "The message names its tool, so it goes the ordinary way.", to: named?.tool ?? fwd?.to ?? manual!.target, project: v.project };
   const provider = keywordProvider[k!];
   if (refersToLastReply(text)) {

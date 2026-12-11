@@ -16,8 +16,8 @@ test("the model, window and load options are the owner's: 4B, 4096 tokens, no th
 });
 
 test("explicit commands are deterministic: the model is never needed for them", () => {
-  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does in Tolra", "forward that to ChatGPT"]) {
-    assert.equal(ruleRoute(t, true)?.kind, "deterministic", t);
+  for (const t of ["hand this to Codex: review src/stock.js", "ask Grok what lowStock does in Tolra", "forward that to Gemini", "Get Muse to write the Friday email for Tolra", "Make an image of a red barn for Tolra", "Give this to ChatGPT: summarise the notes", "ask ChatGPT what lowStock does in Tolra"]) {
+    assert.equal(ruleRoute(t, true, "Tolra")?.kind, "deterministic", t);
   }
 });
 
@@ -27,7 +27,7 @@ test("keyword rules decide image, research, review and second-opinion hand-offs"
   assert.equal(keywordTarget("generate three thumbnail images for the reel"), "chatgpt");
   assert.equal(keywordTarget("get a second opinion on that"), "grok");
   assert.equal(keywordTarget("review the research"), null, "two kinds in one message is not a keyword match");
-  const r = ruleRoute("send that to the reviewer", true);
+  const r = ruleRoute("send that to the reviewer", true, "Tolra");
   assert.deepEqual(r && r.kind === "propose" && r.action, { type: "forward_last", to: "codex", note: "" });
   const n = ruleRoute("review this pull request for bugs in Tolra", true);
   assert.deepEqual(n && n.kind === "propose" && n.action, { type: "send", to: "codex", text: "review this pull request for bugs in Tolra" });
@@ -62,7 +62,7 @@ test("the model's answer is checked strictly; anything else is not used", () => 
 });
 
 test("a confident forward becomes a proposal, never an action", () => {
-  const r = modelRoute(decision({ provider: "claude" }), "give the findings to the one that does the coding", true);
+  const r = modelRoute(decision({ provider: "claude" }), "give the findings to the one that does the coding", true, "Tolra");
   assert.equal(r.kind, "propose");
   assert.deepEqual(r.kind === "propose" && r.action, { type: "forward_last", to: "claude_code", note: "" });
 });
@@ -82,7 +82,7 @@ test("uncertainty is a question, never a guess", () => {
 });
 
 test("needs a stronger model: a proposal to hand the owner's own words to Claude Code, which the owner approves", () => {
-  const bad = modelRoute(null, "please pass that on and untangle this long thing", true);
+  const bad = modelRoute(null, "please pass that on and untangle this long thing", true, "Tolra");
   assert.equal(bad.kind, "stronger");
   assert.deepEqual(bad.kind === "stronger" && bad.action, { type: "send", to: "claude_code", text: "please pass that on and untangle this long thing" });
   const noTask = modelRoute(decision({ action: "create_task", provider: "codex" }), "add a task for Tolra", true);
@@ -90,7 +90,7 @@ test("needs a stronger model: a proposal to hand the owner's own words to Claude
 });
 
 test("the model's needs_other flag is ignored: it never sets it and keyword rules decide", () => {
-  const r = modelRoute(decision({ provider: "claude", message: "fix it", needs_other: true }), "pass that to Claude to fix it", true);
+  const r = modelRoute(decision({ provider: "claude", message: "fix it", needs_other: true }), "pass that to Claude to fix it", true, "Tolra");
   assert.equal(r.kind, "propose");
 });
 
