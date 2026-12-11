@@ -50,7 +50,7 @@ export function planTravel(graph: UniverseGraph, facts: Pick<UniverseFacts, "off
     const key = office.taskProjects?.[task.id];
     const hit = resolveProject(graph.projects, key);
     if (hit && "ambiguous" in hit) { plans.push({ ...working, reason: tag(`${task.title}. Destination not verified: more than one project matches "${key}".`) }); continue; }
-    const project = hit ? graph.nodes.find((n) => n.id === hit.node) : undefined;
+    const project = hit && "node" in hit ? graph.nodes.find((n) => n.id === hit.node) : undefined;
     if (project) { plans.push({ ...working, destination: project.id, activity: "away", reason: tag(`Working on ${project.label}: ${task.title}`) }); continue; }
     const worker = facts.overview?.workerActivity.workers.find((w) => w.leases.some((l) => l.taskId === task.id));
     const machine = worker ? graph.nodes.find((n) => n.serviceIds.includes(`worker:${worker.id}`)) : undefined;

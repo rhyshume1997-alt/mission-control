@@ -25,16 +25,24 @@ export type EdgeKind = "operational" | "connected" | "degraded" | "unverified" |
 /** Only a link a real record backs and that is not failing counts as a real link. */
 export const isSolidEdge = (k: EdgeKind) => k === "operational" || k === "connected" || k === "task" || k === "handoff";
 export type Provenance = "real" | "simulated" | "fixture" | "unknown";
-/** Matches a project reference from a task to a project world by stable id, then by exact name when that is unique. */
-export type ProjectRef = { id: string; name: string; node: string };
-export function resolveProject(projects: readonly ProjectRef[], key: string | undefined): { node: string } | { ambiguous: true } | null {
+/** A project a task can point at. `node` is null when the project exists but is not drawn (past the display limit). */
+export type ProjectRef = { id: string; name: string; node: string | null };
+/**
+ * Resolves a task's project reference against the COMPLETE registry: by stable id first (an id beats any name), then by exact
+ * name. More than one distinct world matching is ambiguous; a unique match that is not drawn is `undrawn`.
+ */
+export function resolveProject(projects: readonly ProjectRef[], key: string | undefined): { node: string } | { ambiguous: true } | { undrawn: true } | null {
   if (!key) return null;
+  const pick = (hits: ProjectRef[]) => {
+    const distinct = new Set(hits.map((p) => p.node ?? `undrawn:${p.id}`));
+    if (distinct.size > 1) return { ambiguous: true as const };
+    const only = hits[0]!;
+    return only.node ? { node: only.node } : { undrawn: true as const };
+  };
   const byId = projects.filter((p) => p.id === key);
-  if (byId.length === 1) return { node: byId[0]!.node };
-  if (byId.length > 1) return { ambiguous: true };
+  if (byId.length) return pick(byId);
   const byName = projects.filter((p) => p.name === key);
-  if (byName.length === 1) return { node: byName[0]!.node };
-  return byName.length > 1 ? { ambiguous: true } : null;
+  return byName.length ? pick(byName) : null;
 }
 
 export type DetailList = { title: string; items: { text: string; tone?: IntegrationState | "note" }[]; empty?: string };
@@ -154,6 +162,11 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
       parent: null, state: "not_configured", stateLabel: STATE_LABELS.not_configured, stateReason: "", backing: "record", source: "none", character: null, badge: null,
       summary: "", rows: [], lists: [], links: [], aliases: [], serviceIds: [], projectKeys: [], ...n,
     };
+    // The clamp lives here, so no way of building a node can skip it: a host not known to be real never shows verified.
+    if (provenance !== "real") {
+      if (full.source === "real") full.source = provenance;
+      if (full.state === "operational" || full.state === "connected") { full.state = "unverified"; full.stateReason = `${full.stateReason} (Not verified: this host is not known to be real.)`.trim(); }
+    }
     full.stateLabel = STATE_LABELS[full.state];
     nodes.push(full);
     return full;
@@ -315,16 +328,27 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   // Tasks point at projects by stable id first, then by exact name when exactly one project has it. Nothing is fuzzy-matched.
   const projectIndex: ProjectRef[] = businessNodes.map((b) => ({ id: b.projectKeys[0]!, name: b.projectKeys[1]!, node: b.id }));
   if (operator && f.projects) {
-    const absorbing = (p: { id: string; name: string }) => businessNodes.find((x) => x.projectKeys[0] === p.id || x.projectKeys[1] === p.name);
-    const separate = f.projects.filter((p) => !absorbing(p));
+    // A project joins a business only when exactly one business matches it (its id first, then its exact name). More than one
+    // match is ambiguous, so the project stays separate rather than being filed under a guess.
+    const absorbing = (p: { id: string; name: string }): UniverseNode | null => {
+      const byId = businessNodes.filter((x) => x.projectKeys[0] === p.id);
+      if (byId.length) return byId.length === 1 ? byId[0]! : null;
+      const byName = businessNodes.filter((x) => x.projectKeys[1] === p.name);
+      return byName.length === 1 ? byName[0]! : null;
+    };
+    const absorbed = new Map<string, UniverseNode>();
+    for (const p of f.projects) { const b = absorbing(p); if (b) absorbed.set(p.id, b); }
+    const separate = f.projects.filter((p) => !absorbed.has(p.id));
     for (const p of f.projects) {
-      const b = absorbing(p);
+      const b = absorbed.get(p.id);
       if (b) { b.lists.length || b.lists.push({ title: "Projects", items: [] }); b.lists[0]!.items.push({ text: p.name }); projectIndex.push({ id: p.id, name: p.name, node: b.id }); }
     }
-    for (const p of separate.slice(0, MAX_PROJECTS)) {
+    // The registry is complete before the display limit: projects past it are indexed too (undrawn), so they still count for ambiguity.
+    separate.forEach((p, i) => {
+      if (i >= MAX_PROJECTS) { projectIndex.push({ id: p.id, name: p.name, node: null }); return; }
       const n = node({ id: `project:${p.id}`, label: p.name, kind: "project", style: "project", state: "not_configured", source: provenance, stateReason: "A project has no health state; it is a place work happens.", summary: "A workspace project.", links: [{ label: "Open Projects", to: "/projects" }], projectKeys: [p.id, p.name], aliases: ["project"] });
       projectIndex.push({ id: p.id, name: p.name, node: n.id });
-    }
+    });
     if (separate.length > MAX_PROJECTS) {
       node({ id: "project:more", label: `+${separate.length - MAX_PROJECTS} more projects`, kind: "project", style: "project", summary: "Not all projects are drawn.", stateReason: "Open Projects for the full list.", lists: [{ title: "Not drawn", items: separate.slice(MAX_PROJECTS).map((p) => ({ text: p.name })) }], links: [{ label: "Open Projects", to: "/projects" }] });
     }
@@ -358,7 +382,7 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
   const linkKind = (n: UniverseNode | undefined): EdgeKind => {
     if (!n || n.backing !== "record") return "planned";
     if (n.state === "degraded") return "degraded";
-    if (n.state === "operational" || n.state === "connected") return n.source === "real" ? n.state : "unverified";
+    if (n.state === "operational" || n.state === "connected") return provenance === "real" && n.source === "real" ? n.state : "unverified";
     return n.state === "unverified" ? "unverified" : "planned";
   };
   const wording = (kind: EdgeKind, working: string, planned: string): string => {

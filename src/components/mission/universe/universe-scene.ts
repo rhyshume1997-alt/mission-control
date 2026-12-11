@@ -16,6 +16,7 @@ import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
 import { extent, framingDistance, moonPosition, type Placement, type Vec3 } from "@/lib/mission/universe/layout";
 import { surfaceScale, seedOf } from "@/lib/mission/universe/noise";
 import type { UniverseEdge, UniverseGraph, UniverseNode } from "@/lib/mission/universe/model";
+import { PortraitCache } from "./portrait-cache";
 import { homePoint, stepWalker, visitPoint, type TravelPlan, type Walker } from "@/lib/mission/universe/travel";
 
 export type SceneStats = { cpuMsAvg: number; cpuMsP95: number; frames: number; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; fps: number };
@@ -108,7 +109,7 @@ export class UniverseScene {
   /** Set for good by dispose(): late loads and late wake-ups check it and do nothing. */
   private disposed = false;
   private observers: (() => void)[] = [];
-  private textures = new Map<string, THREE.Texture>();
+  private portraits = new PortraitCache<THREE.Texture>((url, ok, fail) => new THREE.TextureLoader().load(url, ok, undefined, fail), (t) => { t.colorSpace = THREE.SRGBColorSpace; });
   private downAt: { x: number; y: number } | null = null;
   private edgeLabel: HTMLElement;
   private frameDone = false;
@@ -589,7 +590,6 @@ export class UniverseScene {
         sprite.center.set(0.5, 0);
         sprite.renderOrder = 5;
         this.scene.add(sprite);
-        this.disposables.push(mat);
         const hp = homePoint(homeBody.place);
         c = { id: p.character, sprite, walker: { pos: { ...hp }, phase: "home" }, plan: p, home: hp, ready: false };
         this.characters.set(p.character, c);
@@ -604,7 +604,7 @@ export class UniverseScene {
 
   private loadPortrait(c: CharacterSprite) {
     const url = c.id === "sys" ? "/characters/v0.1/sys/sys-still.png" : `/characters/v0.1/characters/${c.id}.png`;
-    const apply = (t: THREE.Texture) => {
+    this.portraits.request(url, () => !this.disposed && this.characters.get(c.id) === c, (t) => {
       const mat = c.sprite.material as THREE.SpriteMaterial;
       mat.map = t;
       mat.opacity = 1;
@@ -614,10 +614,7 @@ export class UniverseScene {
       c.sprite.scale.set(h * (img.width / img.height), h, 1);
       c.ready = true;
       this.wake();
-    };
-    const cached = this.textures.get(url);
-    if (cached) return apply(cached);
-    new THREE.TextureLoader().load(url, (t) => { t.colorSpace = THREE.SRGBColorSpace; this.textures.set(url, t); apply(t); }, undefined, () => { /* a missing portrait leaves the world without a figure */ });
+    });
   }
 
   /** The default view: a gentle tilt from the front-left, so near worlds sit low and large and far ones sit high and small. */
@@ -691,7 +688,8 @@ export class UniverseScene {
     this.clearEdges();
     this.disposables.forEach((d) => d.dispose());
     for (const p of this.models.values()) void p.then((m) => m?.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry.dispose(); (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((x) => x.dispose()); } }));
-    this.textures.forEach((t) => t.dispose());
+    this.portraits.dispose();
+    for (const c of this.characters.values()) (c.sprite.material as THREE.SpriteMaterial).dispose();
     for (const b of this.bodies.values()) { b.own.forEach((d) => d.dispose()); b.label.remove(); b.parts = null; }
     this.shared.forEach((d) => d.dispose());
     this.bodies.clear();
@@ -736,6 +734,7 @@ export class UniverseScene {
   private wake() { if (this.disposed) return; this.dirty = true; this.lastInteraction = performance.now(); this.syncLoop(); }
 
   private syncLoop() {
+    if (this.disposed) return;
     const want = this.visible && this.onScreen;
     if (want && !this.running) { this.running = true; this.raf = requestAnimationFrame(this.tick); }
     if (!want && this.running) { this.running = false; cancelAnimationFrame(this.raf); }

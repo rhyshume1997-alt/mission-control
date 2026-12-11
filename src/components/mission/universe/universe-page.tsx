@@ -119,7 +119,7 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
           {graph?.fixture && <div className="pointer-events-none absolute left-3 top-3 rounded-full border border-warn bg-black/70 px-3 py-1 text-xs font-semibold text-warn">FIXTURE DATA</div>}
           {showStats && stats && <pre data-testid="universe-stats" className="absolute bottom-2 left-2 rounded-lg bg-black/70 p-2 text-[10px] text-white">{`cpu ${stats.cpuMsAvg.toFixed(2)} ms (p95 ${stats.cpuMsP95.toFixed(2)})\nfps ${stats.fps.toFixed(0)}  calls ${stats.drawCalls}  tris ${stats.triangles}\ndpr ${stats.pixelRatio}`}</pre>}
         </div>
-          <Legend />
+          <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />
         </div>
         <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
           {node && graph ? <Detail node={node} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
@@ -156,9 +156,9 @@ function Worlds({ graph, onPick }: { graph: NonNullable<ReturnType<typeof buildU
   );
 }
 
-function Legend() {
+function Legend({ kinds: present }: { kinds: string[] }) {
   const dashClass = { solid: "border-solid", dashed: "border-dashed", interrupted: "border-dashed", dotted: "border-dotted" } as const;
-  const kinds = ["operational", "connected", "degraded", "unverified", "planned", "demo"] as const;
+  const kinds = (["operational", "connected", "degraded", "unverified", "planned", "demo", "task", "handoff"] as const).filter((k) => !["task", "handoff"].includes(k) || present.includes(k));
   return (
     <details className="rounded-2xl border border-border bg-surface px-3 py-2 text-xs text-muted" open aria-label="Legend">
       <summary className="cursor-pointer font-medium text-fg">Legend</summary>
