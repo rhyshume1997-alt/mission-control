@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 import { createMissionHost } from "./router.ts";
 import { DatabaseSync } from "node:sqlite";
 import { applyMigrations } from "./db.ts";
-import { createSysStore } from "./sys-store.ts";
+import { createSysStore, ingestSysSources } from "./sys-store.ts";
 import { observatorySchema, radarSchema } from "../sys/radar-schema.ts";
 
 async function host() {
@@ -156,6 +156,91 @@ describe("radar and observatory routes", () => {
     }
     assert.equal(createSysStore(db, { backupsEnabled: () => false }).radar().provenance, "real", "real unless the host says otherwise");
     db.close();
+  });
+
+  const iso = (t: number) => new Date(Math.floor(t / 1000) * 1000).toISOString().replace(".000Z", "Z");
+  const report = (t: number, tailnet: object) => ({ schema: 1, source: "sys-sources", observedAt: iso(t), intervalSec: 60, tailnet, listeningPorts: { state: "not_configured", ports: [], truncated: false } });
+  const listed = (ids: string[], truncated = false) => ({ state: "ok", truncated, devices: ids.map((id) => ({ id, name: id, dnsLabel: id, os: "linux", online: true, self: false, createdAt: null })) });
+  const radarOf = async (s: S) => { const r = radarSchema.parse(await (await s.get("sys/radar")).json()); return { ...r, contacts: r.contacts.filter((c) => c.kind === "tailnet_device") }; };
+  const enrol = (s: S) => s.h.db.prepare("insert into collectors (id, name, platform, token_hash, interval_sec, created_at, created_by) values ('c1', 'Desk', 'windows', 'h1', 30, ?, 'op')").run(s.clock.t - 86_400_000);
+
+  it("keeps the last good inventory through 650 consecutive failed ones, as stale devices, and never as gone", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      assert.equal(ingestSysSources(s.h.db, "c1", report(now - 3_000_000, listed(["dev-a", "dev-b"])), now - 3_000_000).stored, true);
+      for (let i = 0; i < 650; i++) ingestSysSources(s.h.db, "c1", report(now - 2_000_000 + i * 1000, { state: "unavailable", devices: [], truncated: false }), now - 2_000_000 + i * 1000);
+      assert.ok(Number(s.h.db.prepare("select count(*) as n from sys_source_readings").get()!.n) <= 601, "storage stays bounded");
+      const by = Object.fromEntries((await radarOf(s)).contacts.map((c) => [c.id, c]));
+      assert.deepEqual(Object.keys(by).sort(), ["tailnet_device:dev-a", "tailnet_device:dev-b"]);
+      assert.equal(by["tailnet_device:dev-a"]!.state, "unknown", "not approved: unknown, but still present");
+      assert.match(by["tailnet_device:dev-a"]!.reason, /later inventory reading failed|not current/);
+    } finally { s.done(); }
+  });
+
+  it("says inventory history is unavailable when no successful tailnet reading is kept at all", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      ingestSysSources(s.h.db, "c1", report(now - 1000, { state: "unavailable", devices: [], truncated: false }), now - 1000);
+      const r = await radarOf(s);
+      assert.deepEqual(r.contacts, []);
+      assert.deepEqual(r.notes.map((n) => n.kind), ["inventory_history_unavailable"]);
+    } finally { s.done(); }
+  });
+
+  it("a successful but truncated inventory is incomplete: it is said so, and omitted devices are not called gone", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      ingestSysSources(s.h.db, "c1", report(now - 1000, listed(["dev-a"], true)), now - 1000);
+      const r = await radarOf(s);
+      assert.deepEqual(r.contacts.map((c) => c.id), ["tailnet_device:dev-a"]);
+      assert.deepEqual(r.notes.map((n) => n.kind), ["inventory_truncated"]);
+      assert.match(r.notes[0]!.text, /may still exist/);
+    } finally { s.done(); }
+  });
+
+  it("chooses the latest reading by receipt time then id, whatever order the rows were inserted in", async () => {
+    const s = await host();
+    try {
+      enrol(s);
+      const now = s.clock.t;
+      // Rows are stored in the parsed shape: observedAt is a number.
+      const put = (received: number, payload: { observedAt: string }, state = "ok") => s.h.db.prepare("insert into sys_source_readings (collector_id, received_at, observed_at, state, payload) values ('c1', ?, ?, ?, ?)").run(received, received, state, JSON.stringify({ ...payload, observedAt: Date.parse(payload.observedAt) }));
+      // Inserted first but received last: this is the latest good reading.
+      put(now - 10_000, report(now - 10_000, listed(["newest"])));
+      put(now - 50_000, report(now - 50_000, listed(["older"])));
+      let ids = (await radarOf(s)).contacts.map((c) => c.id);
+      assert.deepEqual(ids, ["tailnet_device:newest"]);
+      // A failure inserted later (higher id) but received BEFORE the good reading is not "later".
+      put(now - 20_000, report(now - 20_000, { state: "unavailable", devices: [], truncated: false }));
+      assert.equal((await radarOf(s)).contacts[0]!.state, "unknown", "no newer failure, so not forced stale");
+      assert.doesNotMatch((await radarOf(s)).contacts[0]!.reason, /later inventory reading failed/);
+      // A failure inserted earlier (lower id) is later when it was received later.
+      put(now - 5_000, report(now - 5_000, { state: "invalid", devices: [], truncated: false }));
+      ids = (await radarOf(s)).contacts.map((c) => c.reason);
+      assert.match(ids[0]!, /later inventory reading failed/);
+    } finally { s.done(); }
+  });
+
+  it("counts every incident: 2,000 resolved plus live ones, by severity, with no row limit", async () => {
+    const s = await host();
+    try {
+      const now = s.clock.t;
+      const ins = s.h.db.prepare(`insert into sys_incidents (id, fingerprint, rule_id, rule_version, ruleset, severity, classification, title, subject, summary, evidence, action, state, occurrences, first_seen, last_seen, last_key, active, resolved_at, updated_at)
+        values (?, ?, 'backups.stale', 1, 'x', ?, 'unusual_activity', 't', 'backups', 's', '{}', 'a', ?, 1, ?, ?, null, 0, ?, ?)`);
+      s.h.db.exec("begin");
+      for (let i = 0; i < 2000; i++) ins.run(`si-${String(i).padStart(12, "0")}`, `r${i}`, "low", "resolved", now - 3_600_000, now - 3_600_000, now, now);
+      for (let i = 0; i < 5; i++) ins.run(`si-f${String(i).padStart(11, "0")}`, `l${i}`, i < 2 ? "high" : "medium", i === 4 ? "acknowledged" : "open", now - 3_600_000, now - 1000, null, now);
+      s.h.db.exec("commit");
+      const o = observatorySchema.parse(await (await s.get("sys/observatory")).json());
+      assert.deepEqual(o.incidents.map((w) => [w.total, w.bySeverity.low, w.bySeverity.high, w.bySeverity.medium]), [[2005, 2000, 2, 3], [2005, 2000, 2, 3]]);
+      assert.deepEqual([o.openNow.total, o.openNow.bySeverity.high, o.openNow.bySeverity.medium, o.openNow.bySeverity.low], [5, 2, 3, 0]);
+    } finally { s.done(); }
   });
 
   it("the observatory counts incidents, separates failures from gaps and says what a host does not report", async () => {

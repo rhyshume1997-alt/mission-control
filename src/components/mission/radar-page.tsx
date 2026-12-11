@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Panel, formatWhen } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
-import { CONTACT_STATES, type Provenance, KIND_LABEL, RING_LABEL, RINGS, STATE_LABEL, STATE_MEANING, type Contact, type ContactState } from "@/lib/mission/sys/radar";
+import { CONTACT_STATES, INCIDENT_BASIS, type Provenance, KIND_LABEL, RING_LABEL, RINGS, STATE_LABEL, STATE_MEANING, type Contact, type ContactState } from "@/lib/mission/sys/radar";
 import { RADAR_CENTRE, RADAR_SIZE, radarScene, type Blip } from "@/lib/mission/sys/radar-scene";
 import { observatorySchema, radarSchema, type ObservatoryResponse, type RadarResponse } from "@/lib/mission/sys/radar-schema";
 import { SEVERITIES } from "@/lib/mission/sys/rules";
@@ -156,6 +156,11 @@ export function RadarView() {
   return (
     <div className="space-y-4">
       <ProvenanceBanner provenance={data.provenance} />
+      {data.notes.length > 0 && (
+        <ul aria-label="What the radar cannot know" className="space-y-1 rounded-2xl border border-border px-4 py-2 text-sm text-muted">
+          {data.notes.map((n) => <li key={`${n.kind}:${n.collectorId}`} data-note={n.kind}>{n.text}</li>)}
+        </ul>
+      )}
       <p className="text-sm text-muted">Each contact is a record Mission Control already holds. The sweep is decoration and finds nothing. Angle comes from the record's id, so a contact never moves. Recorded {when(data.at)}.</p>
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Radar">
@@ -209,7 +214,8 @@ export function ObservatoryView() {
     <div className="space-y-4">
       <ProvenanceBanner provenance={data.provenance} />
       <p className="text-sm text-muted">Summaries of records already held, as at {when(data.at)}. A gap in the records is shown as missing telemetry. A failure is shown only where a record says a reading failed. The two are never added together.</p>
-      <Panel title="Incidents by severity">
+      <Panel title="Incidents by severity (counts of retained records)">
+        <p className="mb-2 text-xs text-muted">{INCIDENT_BASIS}</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[30rem] text-left text-sm">
             <caption className="sr-only">Incidents first recorded in each period, by severity</caption>

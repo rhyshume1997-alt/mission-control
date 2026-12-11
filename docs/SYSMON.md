@@ -159,6 +159,11 @@ unknown device that is also offline is shown as unknown, and its details say it 
 Tailnet devices come from the **last successful** tailnet inventory. If a later reading could not read the tailnet
 (unavailable or invalid), the devices stay on the radar, shown as stale from their last observation, and the observatory
 counts that reading as a failure. Only a successful reading with an empty list removes them.
+Sys's own retention now also keeps the latest reading whose tailnet was read successfully (one extra row per collector,
+no migration), so a long run of failed readings cannot push it out. If no such reading is kept at all, the radar says
+"Inventory history no longer available" for that collector instead of dropping its devices. A successful reading whose
+list was cut short (`truncated`) is shown with a note that devices not listed may still exist. "Last" and "later" are
+both ordered by the time Mission Control received the reading, then its id.
 
 A banner at the top of both views says when the data is not real: **FIXTURE DATA** (a preview host, or the dev-only
 `?fixture=1`) or **SIMULATED DATA** (a simulation host). It comes from the `provenance` field of the response
@@ -175,7 +180,7 @@ First seen for a tailnet device is the time Tailscale records for adding it, or 
 
 ### The observatory
 
-- Incidents first recorded in the last 24 hours and 7 days, by severity, and how many are open or acknowledged now.
+- Incidents first recorded in the last 24 hours and 7 days, by severity, and how many are open or acknowledged now. These are counts of retained records (counted in the database with no row limit): Sys keeps a bounded number of resolved incidents, so ones it no longer holds are not counted.
 - For every collector: when it last sent telemetry and a 24-hour strip of how many records arrived each hour. Each hour is
   one of four things: it has records; it is **missing telemetry** (a confirmed gap inside the history Mission Control
   keeps); it is **not retained** (older than that history, shown as ?, never counted as missing); or it is before the host

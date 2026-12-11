@@ -45,7 +45,9 @@ export const inventoryFreshMs = (intervalSec: number) => Math.max(180_000, inter
 export type CollectorRecord = { id: string; name: string; platform: "windows" | "ubuntu"; intervalSec: number; createdAt: number; lastSeenAt: number | null };
 export type WorkerRecord = { id: string; name: string; createdAt: number; lastSeen: number | null };
 /** The last SUCCESSFUL tailnet inventory for a collector. `newerFailure`: a later reading from it could not read the tailnet. */
-export type TailnetRecord = { collectorId: string; collectorName: string; observedAt: number; intervalSec: number; devices: TailnetDevice[]; newerFailure: boolean };
+export type TailnetRecord = { collectorId: string; collectorName: string; observedAt: number; intervalSec: number; devices: TailnetDevice[]; newerFailure: boolean;
+  /** The reading says its device list is cut short: devices not listed may still exist. */
+  truncated: boolean };
 /** Where the data on screen comes from. Anything but "real" is labelled on the screen. */
 export const PROVENANCES = ["real", "fixture", "simulated"] as const;
 export type Provenance = (typeof PROVENANCES)[number];
@@ -62,7 +64,17 @@ export type RadarRecords = {
   approvedTailnet: string[] | null;
   /** Live incidents only (open or acknowledged). */
   incidents: IncidentRecord[];
+  /** Collectors whose tailnet could not be read in any inventory reading still kept, so no devices are known from them. */
+  inventoryGaps: { collectorId: string; collectorName: string }[];
 };
+export type RadarNote = { kind: "inventory_history_unavailable" | "inventory_truncated"; collectorId: string; text: string };
+/** Things the radar cannot know, said plainly. Silence is never turned into "gone". */
+export function buildNotes(r: RadarRecords): RadarNote[] {
+  return [
+    ...r.inventoryGaps.map((g): RadarNote => ({ kind: "inventory_history_unavailable", collectorId: g.collectorId, text: `Inventory history no longer available for ${g.collectorName}: its tailnet could not be read in any reading Mission Control still keeps. Devices it listed before may still exist; this does not mean they are gone.` })),
+    ...r.tailnet.filter((t) => t.truncated).map((t): RadarNote => ({ kind: "inventory_truncated", collectorId: t.collectorId, text: `The latest tailnet inventory from ${t.collectorName} is incomplete (the list was cut short). Devices not shown may still exist; this does not mean they are gone.` })),
+  ];
+}
 
 // ---- Contacts out ------------------------------------------------------------------------------------------------------
 
@@ -213,10 +225,23 @@ export type HostObservation = {
   /** Explicit failure records in the last 24 hours: a reading marked unavailable or invalid, outer or nested (tailnet, ports). */
   failureRecords: number;
 };
-export type ObservedIncident = { severity: Severity; firstSeen: number; state: IncidentRecord["state"] };
-export type ObservatoryRecords = { now: number; hosts: HostObservation[]; incidents: ObservedIncident[] };
-
 export type SeverityCounts = Record<Severity, number>;
+/** Counted in SQL over every stored incident, so no row limit can drop any. Sys itself retains a bounded number of resolved ones. */
+export type IncidentCounts = { last24h: SeverityCounts; last7d: SeverityCounts; unresolved: SeverityCounts };
+export type ObservatoryRecords = { now: number; hosts: HostObservation[]; incidentCounts: IncidentCounts };
+export const INCIDENT_BASIS = "Counts of retained records. Sys keeps a bounded number of resolved incidents and retires old ones, so incidents it no longer holds are not counted.";
+export const zeroCounts = (): SeverityCounts => ({ info: 0, low: 0, medium: 0, high: 0, critical: 0 });
+/** The same counts, from a list (used by fixtures and tests; the host counts in SQL). */
+export function countIncidents(now: number, list: { severity: Severity; firstSeen: number; state: IncidentRecord["state"] }[]): IncidentCounts {
+  const c: IncidentCounts = { last24h: zeroCounts(), last7d: zeroCounts(), unresolved: zeroCounts() };
+  for (const i of list) {
+    if (i.firstSeen <= now && i.firstSeen >= now - 24 * 3_600_000) c.last24h[i.severity]++;
+    if (i.firstSeen <= now && i.firstSeen >= now - 7 * 24 * 3_600_000) c.last7d[i.severity]++;
+    if (i.state !== "resolved") c.unresolved[i.severity]++;
+  }
+  return c;
+}
+
 export type HostView = {
   id: string; name: string; platform: "windows" | "ubuntu";
   freshness: "fresh" | "stale" | "never";
@@ -242,18 +267,12 @@ export type Observatory = {
   hosts: HostView[];
 };
 const HOUR = 3_600_000;
-const zero = (): SeverityCounts => ({ info: 0, low: 0, medium: 0, high: 0, critical: 0 });
 
 export function buildObservatory(r: ObservatoryRecords): Observatory {
   const windows = [{ windowLabel: "Last 24 hours", windowMs: 24 * HOUR }, { windowLabel: "Last 7 days", windowMs: 7 * 24 * HOUR }];
-  const incidents = windows.map((w) => {
-    const bySeverity = zero();
-    let total = 0;
-    for (const i of r.incidents) if (i.firstSeen >= r.now - w.windowMs && i.firstSeen <= r.now) { bySeverity[i.severity]++; total++; }
-    return { ...w, total, bySeverity };
-  });
-  const openNow = { total: 0, bySeverity: zero() };
-  for (const i of r.incidents) if (i.state !== "resolved") { openNow.bySeverity[i.severity]++; openNow.total++; }
+  const sum = (c: SeverityCounts) => SEVERITIES.reduce((n, s) => n + c[s], 0);
+  const incidents = [r.incidentCounts.last24h, r.incidentCounts.last7d].map((bySeverity, k) => ({ ...windows[k]!, total: sum(bySeverity), bySeverity }));
+  const openNow = { total: sum(r.incidentCounts.unresolved), bySeverity: r.incidentCounts.unresolved };
 
   const startHour = Math.floor(r.now / HOUR) * HOUR;
   const hosts = r.hosts.map((h): HostView => {

@@ -15,6 +15,7 @@ export const contactSchema = z.strictObject({
 });
 export const radarSchema = z.strictObject({
   provenance: z.enum(PROVENANCES), at: z.number(), contacts: z.array(contactSchema).max(1000),
+  notes: z.array(z.strictObject({ kind: z.enum(["inventory_history_unavailable", "inventory_truncated"]), collectorId: z.string(), text: z.string().max(600) })).max(100),
   counts: z.strictObject({ reporting: z.number(), stale: z.number(), offline: z.number(), unknown: z.number(), incident: z.number() }),
 });
 const counts = z.strictObject({ info: z.number(), low: z.number(), medium: z.number(), high: z.number(), critical: z.number() });

@@ -3,7 +3,7 @@
  * the same functions, so the screen can be checked without real machines. The page labels it FIXTURE and loads it only on
  * the dev server (`/security?view=radar&fixture=1`). Nothing here is a real device, and nothing is ever stored.
  */
-import { buildContacts, buildObservatory, countByState, type HostObservation, type ObservatoryRecords, type RadarRecords } from "./radar.ts";
+import { buildContacts, buildNotes, buildObservatory, countByState, countIncidents, type HostObservation, type ObservatoryRecords, type RadarRecords } from "./radar.ts";
 import type { TailnetDevice } from "./sources.ts";
 
 const MIN = 60_000;
@@ -20,10 +20,11 @@ export function fixtureRecords(now: number): RadarRecords {
       { id: "fx-new", name: "Fixture new collector", platform: "ubuntu", intervalSec: 60, createdAt: now - 2 * HOUR, lastSeenAt: null },
     ],
     workers: [{ id: "fx-worker", name: "Fixture worker", createdAt: now - 10 * DAY, lastSeen: now - 5_000 }],
-    tailnet: [{ collectorId: "fx-desk", collectorName: "Fixture desktop", observedAt: now - 40_000, intervalSec: 60, newerFailure: false, devices: [
+    tailnet: [{ collectorId: "fx-desk", collectorName: "Fixture desktop", observedAt: now - 40_000, intervalSec: 60, newerFailure: false, truncated: false, devices: [
       device("fx-self", "fixture-desktop", "windows", true, true), device("fx-laptop", "fixture-laptop", "macOS", true), device("fx-phone", "fixture-phone", "iOS", true),
       device("fx-nas", "fixture-nas", "linux", false), device("fx-stranger", "fixture-stranger", "other", true),
     ] }],
+    inventoryGaps: [],
     approvedTailnet: ["fx-laptop", "fx-phone", "fx-nas"],
     incidents: [
       { id: "si-000000000001", ruleId: "defender.signatures_old", severity: "medium", classification: "unusual_activity", title: "Defender signatures are out of date", subject: "desktop:fx-desk", summary: "Fixture: signatures are old.", state: "open", firstSeen: now - 5 * HOUR, lastSeen: now - 10 * MIN },
@@ -43,14 +44,14 @@ export function fixtureObservatory(now: number): ObservatoryRecords {
   ];
   return {
     now, hosts,
-    incidents: [
+    incidentCounts: countIncidents(now, [
       { severity: "medium", firstSeen: now - 5 * HOUR, state: "open" }, { severity: "medium", firstSeen: now - 2 * HOUR, state: "open" }, { severity: "low", firstSeen: now - 3 * HOUR, state: "acknowledged" },
       { severity: "high", firstSeen: now - 3 * DAY, state: "resolved" }, { severity: "info", firstSeen: now - 6 * DAY, state: "resolved" }, { severity: "low", firstSeen: now - 6 * DAY, state: "resolved" },
-    ],
+    ]),
   };
 }
 
 export function fixtureViews(now: number) {
   const contacts = buildContacts(fixtureRecords(now));
-  return { radar: { provenance: "fixture" as const, at: now, contacts, counts: countByState(contacts) }, observatory: { ...buildObservatory(fixtureObservatory(now)), provenance: "fixture" as const } };
+  return { radar: { provenance: "fixture" as const, at: now, contacts, counts: countByState(contacts), notes: buildNotes(fixtureRecords(now)) }, observatory: { ...buildObservatory(fixtureObservatory(now)), provenance: "fixture" as const } };
 }

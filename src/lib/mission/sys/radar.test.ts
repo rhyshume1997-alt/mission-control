@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { STATE_LABEL, RINGS, angleOf, buildContacts, buildObservatory, countByState, coverageOf, freshWindowMs, hash32, subjectTarget, type IncidentRecord, type RadarRecords } from "./radar.ts";
+import { STATE_LABEL, RINGS, angleOf, buildContacts, buildNotes, countIncidents, buildObservatory, countByState, coverageOf, freshWindowMs, hash32, subjectTarget, type IncidentRecord, type RadarRecords } from "./radar.ts";
 import { EMPTY_TEXT, RING_RADIUS, place, radarScene } from "./radar-scene.ts";
 import { fixtureObservatory, fixtureRecords } from "./radar-fixtures.ts";
 import { observatorySchema, radarSchema } from "./radar-schema.ts";
@@ -10,10 +10,10 @@ import { observatorySchema, radarSchema } from "./radar-schema.ts";
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const base = (over: Partial<RadarRecords> = {}): RadarRecords => ({ now: NOW, collectors: [], workers: [], tailnet: [], approvedTailnet: [], incidents: [], ...over });
+const base = (over: Partial<RadarRecords> = {}): RadarRecords => ({ now: NOW, collectors: [], workers: [], tailnet: [], approvedTailnet: [], incidents: [], inventoryGaps: [], ...over });
 const collector = (over: Partial<RadarRecords["collectors"][number]> = {}) => ({ id: "c1", name: "Desk", platform: "windows" as const, intervalSec: 30, createdAt: NOW - 9 * HOUR, lastSeenAt: NOW - 10_000, ...over });
 const dev = (id: string, over: Record<string, unknown> = {}) => ({ id, name: id, dnsLabel: id, os: "linux" as const, online: true, self: false, createdAt: null, ...over });
-const tail = (devices: ReturnType<typeof dev>[], over: Partial<RadarRecords["tailnet"][number]> = {}) => [{ collectorId: "c1", collectorName: "Desk", observedAt: NOW - 30_000, intervalSec: 60, devices, newerFailure: false, ...over }];
+const tail = (devices: ReturnType<typeof dev>[], over: Partial<RadarRecords["tailnet"][number]> = {}) => [{ collectorId: "c1", collectorName: "Desk", observedAt: NOW - 30_000, intervalSec: 60, devices, newerFailure: false, truncated: false, ...over }];
 const incident = (over: Partial<IncidentRecord> = {}): IncidentRecord => ({ id: "si-aaaaaaaaaaaa", ruleId: "firewall.active_profile_off", severity: "high", classification: "unusual_activity", title: "Firewall off", subject: "desktop:c1", summary: "s", state: "open", firstSeen: NOW - HOUR, lastSeen: NOW - MIN, ...over });
 const one = (r: RadarRecords, id: string) => buildContacts(r).find((c) => c.id === id)!;
 
@@ -59,6 +59,17 @@ describe("contact states: reporting, stale, offline, unknown and incident stay d
     assert.match(failed.reason, /later inventory reading failed/);
     assert.equal(failed.lastSeen, NOW - 30_000, "shown from its last observation");
     assert.equal(buildContacts(base({ approvedTailnet: ["d1"], tailnet: tail([]) })).length, 0, "a successful empty list removes them");
+  });
+  it("a truncated inventory and a missing inventory history are said plainly, never as devices being gone", () => {
+    const trunc = base({ approvedTailnet: ["d1"], tailnet: tail([dev("d1")], { truncated: true }) });
+    assert.equal(one(trunc, "tailnet_device:d1").state, "reporting", "what was listed is still shown");
+    const notes = buildNotes(trunc);
+    assert.deepEqual(notes.map((n) => n.kind), ["inventory_truncated"]);
+    assert.match(notes[0]!.text, /may still exist/);
+    const gap = buildNotes(base({ inventoryGaps: [{ collectorId: "c1", collectorName: "Desk" }] }));
+    assert.deepEqual(gap.map((n) => n.kind), ["inventory_history_unavailable"]);
+    assert.match(gap[0]!.text, /does not mean they are gone/);
+    assert.deepEqual(buildNotes(base()), []);
   });
   it("a device missing from a newer reading is simply absent: silence creates no offline contact", () => {
     assert.equal(buildContacts(base({ tailnet: tail([]), approvedTailnet: ["gone"] })).length, 0);
@@ -189,6 +200,11 @@ describe("observatory", () => {
     assert.deepEqual(o.incidents[1]!.bySeverity, { info: 1, low: 2, medium: 2, high: 1, critical: 0 });
     assert.equal(o.openNow.total, 3);
   });
+  it("counts incidents from their own list without any row limit", () => {
+    const list = Array.from({ length: 5_000 }, (_, i) => ({ severity: "low" as const, firstSeen: NOW - 3 * HOUR, state: i < 3 ? ("open" as const) : ("resolved" as const) }));
+    const c = countIncidents(NOW, list);
+    assert.deepEqual([c.last24h.low, c.last7d.low, c.unresolved.low], [5_000, 5_000, 3]);
+  });
   it("tells a failure from missing telemetry: a gap is not a failure, and a failure is not a gap", () => {
     const o = buildObservatory(obs());
     const desk = o.hosts.find((h) => h.id === "fx-desk")!;
@@ -236,7 +252,7 @@ describe("observatory", () => {
 describe("the responses parse with their schemas", () => {
   it("the radar and observatory shapes are accepted, and unexpected fields are refused", () => {
     const contacts = buildContacts(fixtureRecords(NOW));
-    const radar = { at: NOW, contacts, counts: countByState(contacts) };
+    const radar = { at: NOW, contacts, counts: countByState(contacts), notes: [] };
     const full = { ...radar, provenance: "real" as const };
     assert.ok(radarSchema.safeParse(full).success);
     assert.ok(!radarSchema.safeParse(radar).success, "provenance is required");

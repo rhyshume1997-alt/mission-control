@@ -108,8 +108,9 @@ export function ingestSysSources(db: DatabaseSync, collectorId: string, input: u
     db.prepare(
       `delete from sys_source_readings where collector_id = ? and id in (
          select id from sys_source_readings where collector_id = ? order by received_at desc, id desc limit -1 offset ?)
-       and id is not (select id from sys_source_readings where collector_id = ? and state = 'ok' order by received_at desc, id desc limit 1)`,
-    ).run(collectorId, collectorId, sysLimits.readingsPerCollector, collectorId);
+       and id is not (select id from sys_source_readings where collector_id = ? and state = 'ok' order by received_at desc, id desc limit 1)
+       and id is not (select id from sys_source_readings where collector_id = ? and state = 'ok' and json_extract(payload, '$.tailnet.state') = 'ok' order by received_at desc, id desc limit 1)`,
+    ).run(collectorId, collectorId, sysLimits.readingsPerCollector, collectorId, collectorId);
     db.exec("release sys_sources");
   } catch {
     db.exec("rollback to sys_sources");
