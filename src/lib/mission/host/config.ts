@@ -1,5 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { checkUrl } from "./integration-http.ts";
+import { homeConfigSchema } from "../integrations/home.ts";
 
 export type HostConfig = {
   dataDir: string;
@@ -56,9 +58,48 @@ export type HostConfig = {
   agentsWorkerLive?: boolean;
   /** Test hook only: replaces the guarded client for cloud model requests with a local double. */
   agentsCloudFetcher?: import("./integration-http.ts").Fetcher;
+  /**
+   * The n8n automation centre: n8n's address and a read-only API key. The key comes from a file (preferred) or the
+   * environment, is read on the server only, and is never returned or logged. Unset means "not configured".
+   */
+  n8n?: import("./n8n-client.ts").N8nConfig;
+  /** Test hook only: replaces the guarded network client for n8n with a local double. */
+  n8nFetcher?: import("./integration-http.ts").Fetcher;
+  /**
+   * Home Assistant (read only): its address, which entities mean what, and the owner's tariff, from a JSON file
+   * (MC_HOME_CONFIG_FILE); and a long-lived token from a file (MC_HA_TOKEN_FILE). Unset means "not configured".
+   */
+  home?: import("./home-client.ts").HomeServerConfig;
+  /** Test hooks only: a local double for the Home Assistant client, or recorded-shape fixture states (never real). */
+  homeFetcher?: import("./integration-http.ts").Fetcher;
+  homeFixtureStates?: unknown;
+  /** Allow the clearly labelled energy demonstration preview. Only ever on in a preview or simulated host (MC_ENERGY_DEMO=1). */
+  energyDemo?: boolean;
   /** Run the agent scheduler and dispatcher ticker. On in a production build only; tests opt in explicitly. */
   agentsTicker?: boolean;
 };
+
+
+function n8nFromEnv(env: NodeJS.ProcessEnv, live: boolean): HostConfig["n8n"] {
+  const url = env.MC_N8N_URL?.trim();
+  if (!live || !url) return undefined;
+  const checked = checkUrl({ url, rule: "owner_service" }, []);
+  if (!checked.ok) throw new Error(`MC_N8N_URL is not accepted: ${checked.reason}`);
+  const file = env.MC_N8N_API_KEY_FILE?.trim();
+  const key = env.MC_N8N_API_KEY?.trim();
+  return { baseUrl: url.replace(/\/+$/, ""), ...(file ? { apiKeyFile: file } : key ? { apiKey: key } : {}) };
+}
+
+function homeFromEnv(env: NodeJS.ProcessEnv, live: boolean): HostConfig["home"] {
+  const file = env.MC_HOME_CONFIG_FILE?.trim();
+  if (!live || !file) return undefined;
+  const parsed = homeConfigSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+  if (!parsed.success) throw new Error("MC_HOME_CONFIG_FILE is not a valid home configuration");
+  const checked = checkUrl({ url: parsed.data.haUrl, rule: "owner_service" }, []);
+  if (!checked.ok) throw new Error(`The Home Assistant address is not accepted: ${checked.reason}`);
+  const tokenFile = env.MC_HA_TOKEN_FILE?.trim();
+  return { home: { ...parsed.data, haUrl: parsed.data.haUrl.replace(/\/+$/, "") }, ...(tokenFile ? { tokenFile } : {}) };
+}
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
   const hours = Number(env.MC_SESSION_HOURS ?? 12);
@@ -101,6 +142,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
     execDevelop: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_EXEC_DEVELOP === "1",
     aiRuntimeLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1",
     aiActionsLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_AI_RUNTIME_LIVE === "1" && env.MC_AI_ACTIONS_LIVE === "1",
+    home: homeFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),
+    energyDemo: env.MC_ENERGY_DEMO === "1" && (previewSession || env.MC_PLATFORM_SIMULATION === "1"),
+    n8n: n8nFromEnv(env, !previewSession && env.MC_PLATFORM_SIMULATION !== "1"),
     networkLive: !previewSession && env.MC_PLATFORM_SIMULATION !== "1" && env.MC_NETWORK_LIVE === "1",
   };
 }

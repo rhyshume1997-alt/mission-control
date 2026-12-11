@@ -34,6 +34,7 @@ export const navEntries: NavEntry[] = [
   { to: "/ai", label: "Local AI", group: "Machines", icon: "local-ai", module: "models", hint: "Models on your own computers" },
   { to: "/systems", label: "Systems", group: "Machines", icon: "systems", hint: "How your machines are doing" },
   { to: "/security", label: "Security", group: "Machines", icon: "security", hint: "Sys's incidents, daily briefing and what is monitored" },
+  { to: "/energy", label: "Energy", group: "Machines", icon: "systems", hint: "Power, solar and running costs" },
   { to: "/devices", label: "Devices", group: "Machines", icon: "fleet", module: "fleet", hint: "Every device you have recorded" },
   { to: "/network", label: "Network", group: "Machines", icon: "network", module: "network", hint: "Connections and Tailscale" },
   { to: "/storage", label: "Backups", group: "Machines", icon: "backups", module: "backups", hint: "Backups, storage and recovery" },

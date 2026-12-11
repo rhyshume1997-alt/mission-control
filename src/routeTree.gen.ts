@@ -21,6 +21,7 @@ import { Route as CommissioningRouteImport } from './routes/commissioning'
 import { Route as ConnectionsRouteImport } from './routes/connections'
 import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DocsRouteImport } from './routes/docs'
+import { Route as EnergyRouteImport } from './routes/energy'
 import { Route as IntegrationsRouteImport } from './routes/integrations'
 import { Route as KioskRouteImport } from './routes/kiosk'
 import { Route as LabRouteImport } from './routes/lab'
@@ -102,6 +103,11 @@ const DevicesRoute = DevicesRouteImport.update({
 const DocsRoute = DocsRouteImport.update({
   id: '/docs',
   path: '/docs',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EnergyRoute = EnergyRouteImport.update({
+  id: '/energy',
+  path: '/energy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IntegrationsRoute = IntegrationsRouteImport.update({
@@ -228,6 +234,7 @@ export interface FileRoutesByFullPath {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
+  '/energy': typeof EnergyRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -264,6 +271,7 @@ export interface FileRoutesByTo {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
+  '/energy': typeof EnergyRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -301,6 +309,7 @@ export interface FileRoutesById {
   '/connections': typeof ConnectionsRoute
   '/devices': typeof DevicesRoute
   '/docs': typeof DocsRoute
+  '/energy': typeof EnergyRoute
   '/integrations': typeof IntegrationsRoute
   '/kiosk': typeof KioskRoute
   '/lab': typeof LabRoute
@@ -339,6 +348,7 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
+    | '/energy'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -375,6 +385,7 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
+    | '/energy'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -411,6 +422,7 @@ export interface FileRouteTypes {
     | '/connections'
     | '/devices'
     | '/docs'
+    | '/energy'
     | '/integrations'
     | '/kiosk'
     | '/lab'
@@ -448,6 +460,7 @@ export interface RootRouteChildren {
   ConnectionsRoute: typeof ConnectionsRoute
   DevicesRoute: typeof DevicesRoute
   DocsRoute: typeof DocsRoute
+  EnergyRoute: typeof EnergyRoute
   IntegrationsRoute: typeof IntegrationsRoute
   KioskRoute: typeof KioskRoute
   LabRoute: typeof LabRoute
@@ -556,6 +569,13 @@ declare module '@tanstack/react-router' {
       path: '/docs'
       fullPath: '/docs'
       preLoaderRoute: typeof DocsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/energy': {
+      id: '/energy'
+      path: '/energy'
+      fullPath: '/energy'
+      preLoaderRoute: typeof EnergyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/integrations': {
@@ -728,6 +748,7 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectionsRoute: ConnectionsRoute,
   DevicesRoute: DevicesRoute,
   DocsRoute: DocsRoute,
+  EnergyRoute: EnergyRoute,
   IntegrationsRoute: IntegrationsRoute,
   KioskRoute: KioskRoute,
   LabRoute: LabRoute,

@@ -1,0 +1,11 @@
+{
+  "data": [
+    { "id": 9006, "finished": false, "mode": "trigger", "retryOf": null, "retrySuccessId": null, "startedAt": "2026-12-10T11:00:00.000Z", "stoppedAt": "2026-12-10T11:00:02.000Z", "workflowId": "wf1", "waitTill": null, "status": "error" },
+    { "id": 9005, "finished": true, "mode": "trigger", "retryOf": null, "retrySuccessId": null, "startedAt": "2026-12-10T10:00:00.000Z", "stoppedAt": "2026-12-10T10:00:01.000Z", "workflowId": "wf1", "waitTill": null, "status": "success" },
+    { "id": 9004, "finished": true, "mode": "trigger", "retryOf": null, "retrySuccessId": null, "startedAt": "2026-12-10T08:00:00.000Z", "stoppedAt": "2026-12-10T08:00:03.000Z", "workflowId": "wf2", "waitTill": null, "status": "success" },
+    { "id": 9003, "finished": false, "mode": "trigger", "retryOf": null, "retrySuccessId": null, "startedAt": "2026-12-09T06:00:00.000Z", "stoppedAt": "2026-12-09T06:00:04.000Z", "workflowId": "wf2", "waitTill": null, "status": "crashed" },
+    { "id": 9002, "finished": false, "mode": "trigger", "retryOf": null, "retrySuccessId": null, "startedAt": "2026-12-08T09:00:00.000Z", "stoppedAt": null, "workflowId": "wf3", "waitTill": "2026-12-20T00:00:00.000Z", "status": "waiting" },
+    { "id": 9001, "finished": true, "mode": "trigger", "retryOf": null, "retrySuccessId": null, "startedAt": "2026-12-07T09:00:00.000Z", "stoppedAt": "2026-12-07T09:00:05.000Z", "workflowId": "wf4", "waitTill": null, "status": "error" }
+  ],
+  "nextCursor": "MTIzNA"
+}

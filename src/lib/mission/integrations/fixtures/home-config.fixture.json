@@ -1,0 +1,10 @@
+{
+  "haUrl": "https://homeassistant.example.test:8123",
+  "entities": {
+    "electricity": { "power": "sensor.house_power", "energyToday": "sensor.house_energy_today" },
+    "solar": { "power": "sensor.solar_power", "energyToday": "sensor.solar_energy_today" },
+    "battery": { "stateOfCharge": "sensor.battery_charge", "power": "sensor.battery_power" },
+    "sunshine": { "status": "binary_sensor.sunshine_running" }
+  },
+  "tariff": { "currency": "GBP", "unitRatePencePerKwh": 25.5, "standingChargePencePerDay": 45.2, "note": "Example tariff for tests only" }
+}

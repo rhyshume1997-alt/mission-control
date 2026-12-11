@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/mission/bits";
 import { pageQuery, platformRequest, usePlatformSession } from "@/lib/mission/platform/client";
+import { coveredByOverview } from "@/lib/mission/integrations/present";
 import { DEFAULT_ASSISTANT_NAME, moduleLabel, modules } from "@/lib/mission/platform/modules";
 import { useMission } from "@/lib/mission/store";
 import { refreshSession } from "@/lib/mission/sync-client";
@@ -588,13 +589,14 @@ export function PlatformIntegrations() {
   return (
     <Panel
       className="mt-5"
-      title="Platform adapter register"
+      title="Older capability list (simulated adapters)"
       extra={
         <Button variant="secondary" onClick={query.reload}>
           Refresh
         </Button>
       }
     >
+      <p className="mb-3 text-sm text-muted">This is the older list of simulated adapters. For whether a real service is connected or working, use Services and connections above: where that covers a service, its state is shown there and not repeated here.</p>
       <Status error={action.error || query.error}>
         {!query.data && "Loading adapter register…"}
       </Status>
@@ -602,11 +604,15 @@ export function PlatformIntegrations() {
         {query.data?.integrations.map((integration) => (
           <li key={integration.id} className="rounded-xl border border-border p-3 text-sm">
             <h3 className="font-medium">{integration.label}</h3>
-            <p className="text-muted">
-              {integration.simulated ? "Simulation · " : ""}
-              {integration.connection.replaceAll("_", " ")} ·{" "}
-              {integration.configuration.replaceAll("_", " ")}
-            </p>
+            {coveredByOverview(integration.id) ? (
+              <p className="text-muted">State: see Services and connections above.</p>
+            ) : (
+              <p className="text-muted">
+                {integration.simulated ? "Simulation · " : ""}
+                {integration.connection.replaceAll("_", " ")} ·{" "}
+                {integration.configuration.replaceAll("_", " ")}
+              </p>
+            )}
             <p className="text-muted">{integration.capabilities.join(", ")}</p>
             {integration.simulated && (
               <>
