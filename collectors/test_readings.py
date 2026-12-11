@@ -217,7 +217,9 @@ class WindowsCollectorIntegration(unittest.TestCase):
         with patch.object(R, "open_hwinfo_windows", return_value=("absent", None)):
             groups = self.w._collect_readings("GPU, 40, 5, 30, 100, 200, 1000, 2000, 0, 40\n")
         self.assertEqual([g["source"] for g in groups], ["nvidia_smi", "windows_processes", "hwinfo"])
-        self.assertEqual(groups[2]["reason"], "HWiNFO shared memory not enabled")
+        # The collector runs on Windows; on another platform (Linux CI) HWiNFO is honestly reported as Windows-only.
+        expected = "HWiNFO shared memory not enabled" if R.sys.platform == "win32" else "HWiNFO is a Windows program"
+        self.assertEqual(groups[2]["reason"], expected)
         with patch.object(R, "open_hwinfo_windows", side_effect=OSError("boom")):
             self.assertEqual([g["source"] for g in self.w._collect_readings(None)], ["nvidia_smi", "windows_processes"])
 
