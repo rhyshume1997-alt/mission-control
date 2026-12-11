@@ -13,7 +13,7 @@
  */
 import { parseForward, parseNamedTool, relayLabel, relayTools, type RelayTool } from "./relay.ts";
 import { parseManual, type ManualTarget } from "./manual.ts";
-import { applyPolicy, isTaskRequest, judge, type Executor, type SealedProposal } from "./ozo-policy.ts";
+import { applyPolicy, clarificationFor, isTaskRequest, judge, workKinds, type Clarification, type Executor, type WorkKind } from "./ozo-policy.ts";
 
 export const ozoModel = "qwen3.5:4b-q4_K_M";
 /** Loaded only when needed: a small window, no thinking, no randomness, and unloaded 30 seconds after the last use. */
@@ -112,15 +112,22 @@ export type Action =
   | { type: "forward_last"; to: RelayTool; note: string }
   | { type: "send"; to: RelayTool; text: string }
   | { type: "manual"; target: ManualTarget; text: string };
-/** What the host adds to a proposal so the approval can be checked against it (see SealedProposal). */
-export type Seal = { fields: SealedProposal; token: string };
+/**
+ * What a proposal will do, read straight from the resolver's judgement so a scorer or a card never has to infer it: who takes it, what kind of work,
+ * which project it is for, the access it runs with, and what an approval does ("prepare_prompt" only prepares a local prompt and starts nothing).
+ */
+export type Facts = { executor: Executor; workKind: WorkKind; destination: string | null; profile: "read_only"; action: "send" | "forward_last" | "create_task" | "prepare_prompt" };
+/** What the host adds when it records a proposal on the server: the owner's tap carries only this id. */
+export type Issued = { id: string; expiresAt: number; destinationProjectId: string | null };
 /** The words the page sends to hand work to a tool; one definition for the proposal and for the approval check. */
-export const handOffText = (to: RelayTool, text: string) => `Hand this to ${relayLabel[to]}: ${text}`;
+/** The plain name the hand-off parser reads: "Gemini (Antigravity)" would leave "(Antigravity):" at the start of the brief. */
+const handOffName: Record<RelayTool, string> = { claude_code: "Claude Code", codex: "Codex", gemini: "Gemini", grok: "Grok", chatgpt: "ChatGPT" };
+export const handOffText = (to: RelayTool, text: string) => `Hand this to ${handOffName[to]}: ${text}`;
 export type Route =
-  | { kind: "deterministic"; why: string; to: RelayTool | ManualTarget; project: string | null }
-  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action; task?: boolean; seal?: Seal }
-  | { kind: "ask"; question: string; by: "keywords" | "model" | "rules" }
-  | { kind: "stronger"; summary: string; why: string; action: Action; project: string | null; task: boolean; seal?: Seal }
+  | { kind: "deterministic"; why: string; to: RelayTool | ManualTarget; project: string | null; facts?: Facts }
+  | { kind: "propose"; by: "keywords" | "model"; summary: string; project: string | null; action: Action; task?: boolean; facts?: Facts; issued?: Issued }
+  | { kind: "ask"; question: string; by: "keywords" | "model" | "rules"; clarify?: Clarification }
+  | { kind: "stronger"; summary: string; why: string; action: Action; project: string | null; task: boolean; facts?: Facts; issued?: Issued }
   | { kind: "paused"; message: string; reason: string };
 
 const NO_REPLY = "Which reply do you mean? There is no reply from a tool in this chat yet. Name the tool and say what you want, for example \"ask Codex to review src/stock.js\".";
@@ -144,7 +151,7 @@ export function ruleRoute(text: string, hasLastReply: boolean, lastProject: stri
   const k = keywordTarget(text);
   const task = isTaskRequest(text);
   if (!named && !fwd && !manual && !k && !task) return null;
-  if (refersToLastReply(text) && !hasLastReply && !named && !fwd && !manual) return askOf(NO_REPLY);
+  if (refersToLastReply(text) && !hasLastReply && !named && !fwd && !manual && !task) return askOf(NO_REPLY);
   if (v.kind === "ask") return askOf(v.question);
   // A leading "create / add / make a task" wins over every parser and keyword: it is shaped as a task by the model's route, never forwarded here.
   if (task) return null;
@@ -167,8 +174,8 @@ export function ruleRoute(text: string, hasLastReply: boolean, lastProject: stri
 
 /** Step 3: what the model said, turned into a proposal, a question, or a suggestion to ask a stronger model. Never a guess. */
 export function modelRoute(proposed: Decision | null, text: string, hasLastReply: boolean, lastProject: string | null = null, lastExecutor: Executor | null = null): Route {
-  const stronger = (why: string, to: RelayTool = "claude_code", project: string | null = null, task = false): Route => {
-    const action: Action = { type: "send", to, text: text.trim() };
+  const stronger = (why: string, to: RelayTool = "claude_code", project: string | null = null, task = false, carry: string | null = null): Route => {
+    const action: Action = carry !== null ? { type: "forward_last", to, note: carry } : { type: "send", to, text: text.trim() };
     return { kind: "stronger", why, summary: `${why} Hand it to ${relayLabel[to]} instead? ${describe(action)}`, action, project, task };
   };
   if (!proposed) {
@@ -185,8 +192,9 @@ export function modelRoute(proposed: Decision | null, text: string, hasLastReply
       return { kind: "propose", by: "keywords", project, summary: describe(action), action, task: isTask };
     }
     const to = providerTool[c.provider];
-    if (!to) return { kind: "ask", by: "rules", question: "My small local model could not make sense of that. Which tool should I use: Claude Code, Codex, Gemini or Grok?" };
-    return stronger(to === "claude_code" ? "My small local model could not make sense of that." : `My small local model could not make sense of that, but you asked for ${relayLabel[to]}.`, to, project, isTask);
+    if (!to) return { kind: "ask", by: "rules", question: "Which tool should take that: Claude Code, Codex, Gemini or Grok?" };
+    // "Give the findings to the builder" carries the last reply on; it is never sent as bare words that point at nothing.
+    return stronger(`I read that as ${isTask ? "a task" : "work"} for ${relayLabel[to]}.`, to, project, isTask, !isTask && hasLastReply && refersToLastReply(text) ? (workKinds(text).length === 0 ? "" : text.trim()) : null);
   }
   // The model proposes; the policy layer decides (ozo-policy.ts). Everything below reads the checked decision only.
   const policy = applyPolicy(proposed, text, { hasLastReply, lastProject, lastExecutor });
@@ -263,3 +271,40 @@ export function checkProgress(text: string, f: ProgressFacts): string | null {
 }
 
 export const isRelayTool = (t: string): t is RelayTool => (relayTools as readonly string[]).includes(t);
+
+// ---- The model-free route: the one entry point production uses, and the one the tests and the bench score ----
+export type RouteContext = { hasLastReply: boolean; lastProject: string | null; lastExecutor?: Executor | null };
+const executorLabel = (e: Executor): string => (e === "claude" ? "Claude" : e === "chatgpt" ? "ChatGPT" : e[0]!.toUpperCase() + e.slice(1));
+/** The owner's words with one structured choice added ("Codex, ..." or "... in Tolra"); the resolver then judges the result like any other message. */
+export function applyChoice(text: string, choose: { executor?: Executor; project?: string }): string {
+  let t = text.trim();
+  if (choose.project) t = `${t.replace(/[.!?\s]+$/, "")} in ${choose.project}.`;
+  if (choose.executor) t = `${executorLabel(choose.executor)}, ${t}`;
+  return t;
+}
+const factsOf = (route: Exclude<Route, { kind: "ask" | "paused" }>, v: Extract<ReturnType<typeof judge>, { kind: "ok" }>): Facts => {
+  const taskRoute = (route.kind === "propose" || route.kind === "stronger") && route.task === true;
+  const type = route.kind === "deterministic" ? (route.to === "muse" || route.to === "chatgpt_image" ? "manual" : "send") : route.action.type;
+  const action: Facts["action"] = type === "manual" ? "prepare_prompt" : taskRoute ? "create_task" : type === "forward_last" ? "forward_last" : "send";
+  return { executor: v.recipient, workKind: v.workKind, destination: v.project, profile: "read_only", action };
+};
+/**
+ * Decide a route with no model at all. The deterministic resolver is the only decider: an unambiguous request gives a proposal, anything uncertain
+ * gives a question, and a question carries fixed options for the missing executor or project. The proposal and the question are checked against the
+ * one judgement of the owner's words before they are returned, so a route that disagrees with it is replaced by a question.
+ */
+export function resolveRoute(text: string, ctx: RouteContext): Route {
+  const lastExecutor = ctx.lastExecutor ?? null;
+  const route = ruleRoute(text, ctx.hasLastReply, ctx.lastProject, lastExecutor) ?? modelRoute(null, text, ctx.hasLastReply, ctx.lastProject, lastExecutor);
+  const v = judge(text, { hasLastReply: ctx.hasLastReply, lastProject: ctx.lastProject, lastExecutor });
+  if (route.kind === "ask") {
+    const clarify = v.kind === "ask" ? clarificationFor(text, v.why) : null;
+    return clarify ? { ...route, clarify } : route;
+  }
+  if (route.kind === "paused") return route;
+  if (v.kind !== "ok") return { kind: "ask", by: "rules", question: v.question, ...(clarificationFor(text, v.why) ? { clarify: clarificationFor(text, v.why)! } : {}) };
+  const target = route.kind === "deterministic" ? route.to : route.action.type === "manual" ? route.action.target : route.action.to;
+  const wanted = target === "claude_code" ? "claude" : target === "chatgpt_image" ? "chatgpt" : target;
+  if (wanted !== v.recipient) return { kind: "ask", by: "rules", question: "That proposal does not match your words, so I have not made it. Say which tool, and for which project." };
+  return { ...route, facts: factsOf(route, v) };
+}

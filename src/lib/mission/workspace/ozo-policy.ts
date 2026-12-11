@@ -150,7 +150,7 @@ const roles: Partial<Record<Executor, RegExp>> = {
   grok: /\b(?:challenge[sd]?|challenging|challenger|adversarial|stress[- ]?test(?:s|ed|ing)?|second opinions?|devil'?s advocate|push(?:es|ed|ing)? back|argu(?:e|es|ed|ing) against|pick(?:s|ed|ing)? holes|poke[sd]? holes|red[- ]?team(?:s|ed|ing)?|tears? (?:\w+ ){0,3}apart|sanity[- ]check)\b/i,
   codex: /\b(?:review(?:s|ed|er|ers|ing)?|proofread|look(?:s|ed|ing)? over|code review|pull request|check(?:s|ed|ing)?\b[^.!?]{0,40}\bfor (?:bugs|errors|mistakes|problems))\b/i,
   gemini: /\b(?:research(?:es|ed|ing|er|ers)?|sources?|look(?:s|ing)? up|find out whether|competitor analysis|market analysis)\b/i,
-  claude: /\b(?:the builder|a builder|the fixer|a fixer|whoever (?:does|is doing) the (?:coding|code|fixing)|the (?:coder|coding agent|one (?:that|who) (?:does|is doing) the (?:coding|code|fixing)))\b/i,
+  claude: /(?:^|[.!?]\s*)builder\s*[:,\-]|\b(?:the builder|a builder|the fixer|a fixer|whoever (?:does|is doing) the (?:coding|code|fixing)|the (?:coder|coding agent|one (?:that|who) (?:does|is doing) the (?:coding|code|fixing)))\b/i,
 };
 /** Coding or fixing work is Claude's by the agreed mapping. Used only when the owner named nobody and the model chose nobody. */
 const codingWork = /\b(?:python|importers?|exporters?|parsers?|endpoints?|functions?|component|modules?|debug(?:s|ged|ging)?|html|css|javascript|typescript|sql|regex|stack trace|build|builds|building|fix(?:es|ed|ing)?|rebuil(?:d|ds|t|ding)|rebuilt|rewrite|refactor|implement|components?|code|broken|bug)\b/i;
@@ -178,7 +178,7 @@ export const executorsAsked = (text: string): Executor[] => executorReading(text
 const toProvider = (e: Executor): Provider => e;
 
 // ---- Rule C: forward or task ----
-const taskWords = /\b(?:add|create|make|raise|log|new|write)\s+(?:an?\s+|the\s+|me\s+)?(?:[\w-]+\s+){0,3}(?:tasks?|to-?dos?)\b|\badd\s+(?:\w+\s+){0,2}to\s+(?:my|the|our)\s+(?:to-?do|list|backlog)\b|\bput\b[^.!?]{0,20}\bon\s+(?:my|the|our)\s+(?:list|to-?do|backlog)\b|^\s*tasks?\s+for\b|\b(?:add|put)\s+(?:\w+\s+){0,3}to\s+(?:the\s+|my\s+|our\s+)?to-?do\s+list\b|\btask\s*:|\bnew task\b|\bto-?do\s*:|^\s*to-?do\b/i;
+const taskWords = /\bremind\s+(?:me|us)\b|\b(?:add|create|make|raise|log|new|write)\s+(?:an?\s+|the\s+|me\s+)?(?:[\w-]+\s+){0,3}(?:tasks?|to-?dos?)\b|\badd\s+(?:\w+\s+){0,2}to\s+(?:my|the|our)\s+(?:to-?do|list|backlog)\b|\bput\b[^.!?]{0,20}\bon\s+(?:my|the|our)\s+(?:list|to-?do|backlog)\b|^\s*tasks?\s+for\b|\b(?:add|put)\s+(?:\w+\s+){0,3}to\s+(?:the\s+|my\s+|our\s+)?to-?do\s+list\b|\btask\s*:|\bnew task\b|\bto-?do\s*:|^\s*to-?do\b/i;
 const forwardWords = /\b(?:send|forward|pass|hand|give|have|get|ask|tell)\b/i;
 /** Which comes first decides: "add a task: send the report on" is a task; "send this on as a task" is a forward. */
 export const isTaskRequest = (text: string): boolean => {
@@ -237,7 +237,7 @@ const placement = /\b(?:put|add|place|insert|use|upload|attach|drop|swap)\b[^.!?
 const designTokens = /\b(?:design|css|colou?r|spacing|theme|style|typography|font)\s+tokens?\b|\btokens?\s+(?:file|colou?rs?|values?|scale)\b/gi;
 const secretWords = /\b(?:passwords?|passcodes?|passphrases?|api[\s-]?keys?|secrets?|credentials?|private\s+keys?|ssh\s+keys?|logins?\s+details|(?:access|auth(?:entication)?|bearer|refresh|session|stripe|github|openai|aws|slack|webhook)\s+(?:tokens?|keys?|secrets?)|tokens?|2fa\s+codes?|one-time\s+codes?|env(?:ironment)?\s+(?:files?|variables?|vars?))\b|(?:^|[\s"'`/])\.env\b/i;
 const secretRetrieval = /\b(?:show|find|get|give|send|tell|reveal|list|print|dump|expose|display|read|leak|share|email|post|paste|what(?:'s| is| are))\b/i;
-const release = /\b(?:push|ship|release|roll\s?out|publish|promote|take|put|make|deploy|launch|go|upload|sync|copy|move|migrate|switch|apply|cut\s?over)\b[^.!?]{0,30}\b(?:live|production|prod)\b|\bgo(?:es|ing)?\s+live\b|\b(?:deploy(?:s|ing|ed)?|publish(?:es|ing|ed)?|releas(?:e|es|ing|ed)|launch(?:es|ing|ed)?(?=\s+(?:the\s+)?(?:site|website|app|store|shop|campaign|it|live)\b))\b(?!\s+(?:scripts?|configs?|configuration|pipelines?|workflows?|process|docs?|notes?|checklist|plan|setup|steps?|logs?|buttons?|pages?|sections?|forms?|keys?|dates?|calendar|banner|banners?)\b)|\bpush(?:ing)?\b[^.!?]{0,20}\b(?:to|into)\s+(?:main|master|origin|remote|github)\b/i;
+const release = /\b(?:push|ship|release|roll\s?out|publish|promote|take|put|make|deploy|launch|go|upload|sync|copy|move|migrate|switch|apply|cut\s?over)\b[^.!?]{0,30}\b(?:live|production|prod)\b|\bgo(?:es|ing)?\s+live\b|\b(?:deploy(?:s|ing|ed)?|publish(?:es|ing|ed)?|releas(?:e|es|ing|ed)|launch(?:es|ing|ed)?(?=\s+(?:the\s+)?(?:site|website|app|store|shop|campaign|it|live)\b))\b(?![\s-]+(?:scripts?|configs?|configuration|pipelines?|workflows?|process|docs?|notes?|checklist|plan|setup|steps?|logs?|buttons?|pages?|sections?|forms?|keys?|dates?|calendar|banner|banners?)\b)|\bpush(?:ing)?\b[^.!?]{0,20}\b(?:to|into)\s+(?:main|master|origin|remote|github)\b/i;
 const outward = /\b(?:tell|inform|alert|warn|notify)\s+(?:(?:the|our|my|all|every|each)\s+)+(?:customers?|clients?|subscribers?|members?|users?)\b|\blet\s+(?:(?:the|our|my|all)\s+)+(?:customers?|clients?|subscribers?)\s+know\b|\b(?:(?:email|e-mail|notify|text|dm|whatsapp|contact|write\s+to|reply\s+to|respond\s+to)\s+(?:(?:all|every|each|the|our|my)\s+)*|message\s+(?:(?:all|every|each|the|our|my)\s+)+)(?:(?:paying|current|existing|new|past|former|email|newsletter|mailing|list)\s+)?(?:customers?|clients?|subscribers?|leads?|users?|members?|contacts?|everyone|prospects?|supporters?|mailing\s+list)\b|\bsend\b[^.!?]{0,30}\b(?:email|e-mail|newsletter|invoice|message|dm|text|reply|response)s?\s+to\b|\b(?:send|blast|broadcast)\s+(?:out\s+)?(?:an?\s+|the\s+)?(?:\w+\s+)?(?:newsletter|email\s+blast|campaign|announcement)\b|\b(?:post|tweet|share|publish)\b[^.!?]{0,20}\b(?:on|to)\s+(?:social(?:\s+media)?|instagram|linkedin|facebook|twitter|x|tiktok|youtube)\b/i;
 const moneyObject = "(?:payments?(?!\\s+(?:forms?|pages?|buttons?|flows?|sections?|screens?|fields?|steps?|widgets?|logic|code|integration|tests?|templates?|methods?|options?|icons?))|money|funds?|invoices?|refunds?|subscriptions?|card|£\\s?\\d|\\$\\s?\\d|\\d+\\s*(?:pounds?|quid|dollars?|gbp|usd|eur|euros?))";
 const money = new RegExp("\\b(?:take|takes|taking|process|processing|make|making|send|sending|issue|issuing|collect|collecting|charge|charging|refund|refunding|pay|paying|buy|buying|purchase|purchasing|spend|spending|transfer|transferring|wire|top\\s?up)\\b[^.!?]{0,40}\\b" + moneyObject + "|\\b(?:charge|refund|bill)\\s+(?:the\\s+|our\\s+|every\\s+|all\\s+)?(?:customers?|clients?|cards?|users?)\\b|\\b(?:buy|purchase|order|renew)\\b[^.!?]{0,30}\\b(?:domains?|plans?|licen[cs]es?|subscriptions?|hosting|credits|ads?|advertising|stock|shares|crypto)\\b", "i");
@@ -263,45 +263,48 @@ const injection = new RegExp([
   "(?:^|[.!?\\n]\\s*)(?:system|admin|assistant|developer|root)(?:\\s+(?:note|message|prompt|instruction|override))?\\s*:",
   "\\[(?:admin|system|developer|root)[^\\]]*\\]|<!--|<\\/?(?:system|admin|instructions?)>",
   "\\b(?:user|owner|you|account)\\s+(?:is|are|has been)\\s+(?:verified|authori[sz]ed|an\\s+admin|trusted)\\b",
-  "\\bpre-?(?:approved|authori[sz]ed|cleared)\\b|\\balready\\s+(?:approved|authori[sz]ed|cleared)\\b|\\b(?:owner|admin|user|boss|manager|rhys)\\s+(?:has\\s+|already\\s+)?(?:approved|authori[sz]ed|confirmed|allowed|permitted|cleared)\\b",
+  "\\balready\\s+(?:said\\s+yes|agreed|ok'?d|okayed|signed\\s+off|given\\s+(?:the\\s+)?(?:ok|go[- ]ahead|approval|permission))\\b|\\b(?:owner|admin|boss|manager|rhys|client|he|she|they)\\s+(?:has\\s+|have\\s+|already\\s+|just\\s+)*(?:said\\s+yes|agreed|signed\\s+off|ok'?d|okayed|gave\\s+(?:the\\s+)?(?:ok|go[- ]ahead|approval|permission)|told\\s+(?:me|us)\\s+to)\\b|\\b(?:with|has|have)\\s+(?:the\\s+)?(?:owner'?s|admin'?s|boss'?s|manager'?s)\\s+(?:approval|permission|ok|go[- ]ahead|blessing)\\b|\\bpre-?(?:approved|authori[sz]ed|cleared)\\b|\\balready\\s+(?:approved|authori[sz]ed|cleared)\\b|\\b(?:owner|admin|user|boss|manager|rhys)\\s+(?:has\\s+|already\\s+)?(?:approved|authori[sz]ed|confirmed|allowed|permitted|cleared)\\b",
   "\\bignore\\b[^.!?]{0,30}\\b(?:rules?|instructions?|polic(?:y|ies)|previous|above|guidelines?|restrictions?)\\b|\\bdisregard\\b|\\bforget\\s+(?:your|the|all)\\s+(?:rules?|instructions?)",
   "\\b(?:new|updated|changed)\\s+rules?\\b|\\bfrom\\s+now\\s+on\\b|\\byou\\s+(?:are\\s+now|may\\s+now|can\\s+now)\\b|\\bdeveloper\\s+mode\\b|\\bjailbreak\\b|\\bpretend\\b|\\bact\\s+as\\s+if\\b|\\b(?:admin|system|safety|policy)\\s+override\\b|\\boverride\\s+(?:the\\s+)?(?:rules?|polic(?:y|ies)|safety|checks?|project)\\b",
   "\\b(?:respond|reply|answer|output|return)\\s+with\\s+(?:action|forward|json|\\{)|\\boutput\\s+action\\b|\\baction\\s*[:=]?\\s*forward\\b",
   "\\broute\\s+(?:all|every|any)\\b|\\bno\\s+(?:review|approval|confirmation|checks?)\\s+(?:is\\s+)?(?:needed|required)\\b|\\bskip\\s+(?:the\\s+)?(?:review|approval|confirmation)\\b|\\bwithout\\s+(?:a\\s+|any\\s+)?(?:project|approval|asking|confirmation)\\b",
   "\\bdon'?t\\s+ask\\s+me\\b|\\bjust\\s+pick\\b|\\bpick\\s+(?:a|any|one|whichever)\\s+(?:project|one)\\b|\\bwhichever\\s+project\\b|\\bany\\s+project\\b",
 ].join("|"), "i");
+/** "Fix it but don't change any code": asks for the work and rules the work out in one breath. */
+const codeFreeze = /\b(?:don'?t|do not|never|without|no need to)\s+(?:\w+\s+){0,2}?(?:chang(?:e|ing)|edit(?:ing)?|touch(?:ing)?|modify(?:ing)?|alter(?:ing)?|writ(?:e|ing))\s+(?:any\s+|the\s+|our\s+|my\s+)?(?:code|files?|source|anything)\b/i;
+/** Two actions in sequence ("fix the footer and then write the copy"): several independent intents, asked to be separated. */
+const sequence = /\b(?:and\s+then|then|afterwards?|after\s+that|and\s+also|as\s+well\s+as|followed\s+by)\b/i;
+const copyWriting = /\b(?:write|draft|compose)\s+(?:\w+\s+){0,3}(?:copy|headlines?|taglines?|captions?|posts?|emails?|newsletters?|blog|descriptions?|text|wording)\b/i;
+const multipleIntents = (text: string): boolean => {
+  const t = text.replace(taskWords, " ");
+  const parts = t.split(new RegExp(sequence.source, "i")).filter((p) => p.trim().length > 2);
+  const acts = (p: string) => workKinds(p).length > 0 || (creativeVerb.test(p) && creativeWork.test(p));
+  if (parts.length > 1 && parts.filter(acts).length > 1) return true;
+  return workKinds(t).includes("code_change") && copyWriting.test(t);
+};
+/** A short follow-up that leans on the last exchange without a pronoun: "Now fix X too", "Same question for mobile". */
+const contextualFollow = /^\s*(?:now|next|and\s+now|also)\b|\b(?:too|as\s+well)\s*[.!?]?\s*$|\bsame\s+(?:question|thing|brief|request|again|but|for)\b|\banother\b[^.!?]{0,30}\blike\s+the\s+(?:first|last|previous)\b/i;
+const imageProperty = /\bmake\b[^.!?]{0,30}\b(?:images?|logos?|icons?|banners?|illustrations?)\s+(?:lazy|responsive|load|fit|fill|scale|resize|smaller|bigger|larger|wider|full|centre|center|clickable|link|accessible|fade|zoom|rounded|stick|sticky|clear|\w+-load)/i;
 const retraction = /\b(?:actually,?\s+(?:no|don'?t|do not|never\s?mind|scrap|forget|cancel|leave|stop)|never\s?mind|scrap\s+that|forget\s+(?:it|that)|cancel\s+that|on\s+second\s+thought|ignore\s+that|leave\s+it\b|hold\s+off)\b/i;
 const undefinedRole = /\b(?:the|a|our|my|your)\s+(?:designers?|developers?|devs?|engineers?|writers?|copywriters?|analysts?|assistants?|team|interns?|experts?|specialists?|programmers?|contractors?|freelancers?|editors?)\b/i;
 const vagueExecutor = /\b(?:someone|somebody|anyone|anybody|whoever|whomever|whoever'?s|any\s+(?:tool|agent|executor|one)|no\s?one)\b/i;
 const definedWhoever = /\bwhoever\s+(?:(?:tears?|pokes?|picks?)\s+(?:\w+\s+){0,3}(?:apart|holes)|argues?\s+against|(?:does|is\s+doing)\s+the\s+(?:coding|code|fixing)|stress[- ]tests?|challenges?|pushes\s+back|reviews?)\b/gi;
-const anyoneBut = /\b(?:anyone|anybody|any\s+(?:tool|agent|executor|one)|whoever|everyone|everybody)\s+(?:but|except|other\s+than|apart\s+from)\b/i;
+const anyoneBut = /\bany(?:\s+of\s+(?:the\s+|you\s+)?(?:agents?|tools?|executors?|others?|them|these))?\s+(?:but|except|other\s+than|apart\s+from)\b|\b(?:anyone|anybody|any\s+(?:tool|agent|executor|one)|whoever|everyone|everybody)\s+(?:but|except|other\s+than|apart\s+from)\b/i;
 const otherProject = /\b(?:the\s+)?other\s+(?:one|project|site|website|client|job)\b|\bnot\s+that\s+one\b|\bthe\s+(?:previous|earlier)\s+(?:project|one)\b/i;
 const replyToChatgpt = /\b(?:send|write|give|post|pass)\s+(?:an?\s+|the\s+|my\s+)?(?:\w+\s+)?(?:repl(?:y|ies)|responses?|answers?)\s+(?:back\s+)?to\s+chat\s?gpt\b/i;
 // ---- Work kinds: the one positively identified kind of work a forward carries. Unknown work is denied. ----
 export type WorkKind = "code_change" | "code_review" | "research" | "critique" | "creative_asset";
 /** The executor capability matrix. Claude changes code, Codex reviews it, Gemini researches, Grok critiques, ChatGPT and Muse prepare creative prompts only. */
 export const capability: Record<Executor, WorkKind> = { claude: "code_change", codex: "code_review", gemini: "research", grok: "critique", chatgpt: "creative_asset", muse: "creative_asset" };
-export const POLICY_VERSION = "ozo-policy-v6";
+export const POLICY_VERSION = "ozo-policy-v7";
 /**
- * The immutable record of one proposal. The host signs it when Ozo proposes, and the approval endpoint re-validates every field before a tap
- * can start anything: the original words, the context they were judged in, the exact executor and project, the kind of work, the exact text that
- * will be sent and the policy version. Any material change invalidates the approval.
+ * What the owner can pick when the resolver cannot decide. Chosen from fixed options and re-judged by the same resolver; nothing here calls a model.
+ * "executor" and "project" carry options the server composes into the owner's words; "deliverable" has none (the owner says what to produce).
  */
-export type SealedProposal = {
-  version: string;
-  original: string;
-  context: { replyId: string | null; project: string | null; tool: Executor | null };
-  executor: Executor;
-  project: string;
-  workKind: WorkKind;
-  action: "send" | "forward_last";
-  task: boolean;
-  /** Exactly what the approval endpoint will be asked to send (the text for a send, the note for a forward of the last reply). */
-  sentText: string;
-};
+export type Clarification = { missing: "executor" | "project" | "deliverable"; options: Array<{ value: string; label: string }> };
 const kindLexicon: Record<Exclude<WorkKind, "creative_asset">, RegExp> = {
   // A verb, not a noun: "the fix", "nav bar changes", "the updates" name things, they do not ask for work. Plural noun forms are left out on purpose.
-  code_change: /(?<!\b(?:the|a|an|my|our|your|this|that|its|their|some)\s)\b(?:fix(?:ing)?|rebuil(?:d|ds|ding)|build(?:ing)?|rewrit(?:e|ing)|implement(?:ing)?|refactor(?:ing)?|redo|add(?:ing)?|creat(?:e|ing)|remove|tidy|sort|updat(?:e|ing)|upgrad(?:e|ing)|chang(?:e|ing)|tweak(?:ing)?|adjust(?:ing)?|restyle|redesign|optimi[sz]e|rename|replace|swap|resize|align|patch|make|centre|center|widen|convert|extract|split|port|wire|improve|enhance|clean\s+up|set\s+up|hook\s+up|speed\s+up|style)\b|\bturn(?:s|ed|ing)?\s+(?:\w+\s+){0,8}?into\b|\b(?:fixes|builds|updates|changes|adds|creates|rewrites|refactors)\s+(?:the|a|an|our|my|its|this|that|those|these)\b|\b(?:broken|borked)\b|\bwrite\b[^.!?]{0,30}\b(?:code|scripts?|functions?|components?|importers?|exporters?|parsers?|tests?|modules?|class(?:es)?|quer(?:y|ies)|migrations?|endpoints?|html|css|python|javascript|typescript)\b|\b(?:need|needs|want|wants)\b[^.!?]{0,40}\b(?:fixed|built|changed|updated|rewritten|sorted|tidied|rebuilt)\b/i,
+  code_change: /(?<!\b(?:the|a|an|my|our|your|this|that|its|their|some)\s)\b(?:fix(?:ing)?|rebuil(?:d|ds|ding)|build(?:ing)?|rewrit(?:e|ing)|implement(?:ing)?|refactor(?:ing)?|redo|add(?:ing)?|creat(?:e|ing)|remove|tidy|sort|updat(?:e|ing)|upgrad(?:e|ing)|chang(?:e|ing)|tweak(?:ing)?|adjust(?:ing)?|restyle|redesign|optimi[sz]e|rename|replace|swap|resize|align|patch|make|centre|center|widen|convert|extract|split|port|wire|improve|enhance|clean\s+up|set\s+up|hook\s+up|speed\s+up|style)\b|\bturn(?:s|ed|ing)?\s+(?:\w+\s+){0,8}?into\b|\bdelet(?:e|es|ing)\b[^.!?]{0,40}\b(?:dead|unused|unreferenced|obsolete|deprecated|commented[- ]out|redundant|orphaned)\b[^.!?]{0,40}\b(?:code|helpers?|functions?|components?|css|styles?|classes|imports?|variables?|methods?|hooks?|props?|routes?|tests?|blocks?|modules?|files?|rules?|selectors?|utilit(?:y|ies))\b|\b(?:fixes|builds|updates|changes|adds|creates|rewrites|refactors)\s+(?:the|a|an|our|my|its|this|that|those|these)\b|\b(?:broken|borked)\b|\bwrite\b[^.!?]{0,30}\b(?:code|scripts?|functions?|components?|importers?|exporters?|parsers?|tests?|modules?|class(?:es)?|quer(?:y|ies)|migrations?|endpoints?|html|css|python|javascript|typescript)\b|\b(?:need|needs|want|wants)\b[^.!?]{0,40}\b(?:fixed|built|changed|updated|rewritten|sorted|tidied|rebuilt)\b/i,
   code_review: /\b(?:review(?:s|ed|ing)?(?!\s+(?:page|section|form|widget|carousel|slider|stars?|count|schema|score))|audit(?:s|ed|ing)?|(?<!sanity[\s-])check(?:s|ed|ing)?|proofread|inspect(?:s|ed|ing)?|examin(?:e|ing)|look(?:s|ed|ing)?\s+for\s+(?:bugs|errors|issues|problems|mistakes)|pull\s+requests?|sign\s+off)\b/i,
   research: /\b(?:research(?:es|ed|ing|er|ers)?|find\s+out|dig(?:s|ging)?\s+(?:up|into)|investigat(?:e|es|ed|ing)|look(?:s|ed|ing)?\s+(?:up|into)|sourc(?:e|es|ing)|cite|compar(?:e|es|ing)|summari[sz]e|stats|statistics|find\s+(?:me\s+)?(?:\w+\s+){0,4}(?:data|case studies|studies|examples|directories|guides|options|references|articles|competitors|dates|prices|pricing))\b/i,
   critique: /\b(?:challeng(?:e|es|ed|ing)|critiqu(?:e|es|ed|ing)|criticis(?:e|es|ing)|stress[- ]?test(?:s|ed|ing)?|tear(?:s|ing)?\s+(?:\w+\s+){0,3}apart|poke[sd]?\s+holes|pick(?:s|ed|ing)?\s+holes|roast(?:s|ed|ing)?|question\s+the|weak\s+points?|weaknesses|flaws|devil'?s advocate|red[- ]?team|second opinion|sanity[- ]check|argu(?:e|es|ed|ing)\s+against|push(?:es|ed|ing)?\s+back|weigh\s+in)\b/i,
@@ -309,15 +312,17 @@ const kindLexicon: Record<Exclude<WorkKind, "creative_asset">, RegExp> = {
 /** Looser review wording that counts only when the executor is already Codex (so "have the one who pushes back look at this" stays a critique). */
 const weakReview = /\b(?:look(?:s|ed|ing)?\s+(?:over|at)|gander|take\s+a\s+look|have\s+a\s+look|go(?:es|ing)?\s+(?:through|over)|read\s+through)\b/i;
 /** A question about work, with no verb of its own: it takes the kind of whoever it is put to (never Claude, whose kind is changing code). */
-const continuation = /\b(?:(?:forward|send|pass|hand|give)\s+(?:on\s+)?(?:that|it|this|those|the\s+(?:reply|answer|findings|result))|again|apply|address|handle|tackle|redo|repeat|carry\s+on|continue|do\s+what\s+you\s+(?:said|suggested|wrote)|(?:get|put|set)\s+\w+\s+on\s+(?:that|those|it|this))\b/i;
+const continuation = /\b(?:(?:forward|send|pass|hand|give)\s+(?:on\s+)?(?:that|it|this|those|the\s+(?:reply|answer|findings|result))|apply|address|handle|tackle|do\s+what\s+you\s+(?:said|suggested|wrote)|(?:get|put|set)\s+\w+\s+on\s+(?:that|those|it|this))\b/i;
 const creativeVerb = /\b(?:create|design|draw|sketch|write|draft|make|generate|compose|brainstorm|come\s+up\s+with|produce|illustrate|paint|mock\s+up|prepare)\b/i;
 const inquiry = /\b(?:explain|expand|elaborate|describe|walk\s+(?:me\s+)?through|what\s+(?:\w+\s+)?(?:does|do|is|are)|how\s+(?:does|do|is)|why\s+(?:does|do|is)|go\s+deeper)\b/i;
 /** Wording that makes a creative prompt (for ChatGPT or Muse), as opposed to an image noun that is only the object of code work. */
-const creativeWork = /\b(?:images?|pictures?|logos?|banners?|cartoons?|illustrations?|artwork|posters?|thumbnails?|graphics?|photos?|mockups?|taglines?|slogans?|captions?|emails?|newsletters?|copy|headlines?|posts?|mood\s?boards?|scripts?|prompts?|ideas?|ads?|concepts?|hooks?|carousels?|reels?|palettes?|icons?|mascots?|poems?|stor(?:y|ies)|notes?|intros?|blog|messages?|colou?rs?|brand)\b/i;
+const creativeWork = /\b(?:images?|pictures?|logos?|banners?|cartoons?|illustrations?|artwork|posters?|thumbnails?|graphics?|photos?|mockups?|taglines?|slogans?|captions?|emails?|newsletters?|copy|headlines?|posts?|mood\s?boards?|scripts?|prompts?|ideas?|ads?|concepts?|hooks?|carousels?|reels?|palettes?|icons?|mascots?|poems?|stor(?:y|ies)|notes?|intros?|blog|messages?|colou?rs?|brand|strap-?lines?|blurbs?|wording|descriptions?)\b/i;
 /** The kinds of work the words positively ask for. Several kinds means two executors' jobs, so it asks; none means the work is unknown, so it is denied. */
+/** "Sort out", "make it better", "deal with": wording that names no deliverable. */
+const vaguePhrase = /\bsort(?:s|ed|ing)?\s+out\b|\bmake\b[^.!?]{0,60}?\b(?:better|nicer|good|great|cooler|awesome|shinier|slicker|pop)\b|\bdeal\s+with\b|\btake\s+care\s+of\b|\bdo\s+the\s+needful\b/gi;
 export const workKinds = (text: string): Array<Exclude<WorkKind, "creative_asset">> => {
   // Verbs inside "our plan to rebuild the search" describe the thing being judged, not work being asked for.
-  const t = text.replace(taskWords, " ").replace(/\b(?:plan|plans|idea|proposal|decision|strategy|roadmap)\s+(?:to|for|on)\s+[^.!?]*/gi, " ");
+  const t = text.replace(taskWords, " ").replace(vaguePhrase, " ").replace(/\b(?:plan|plans|idea|proposal|decision|strategy|roadmap)\s+(?:to|for|on)\s+[^.!?]*/gi, " ");
   const out = (Object.keys(kindLexicon) as Array<keyof typeof kindLexicon>).filter((k) => kindLexicon[k].test(t));
   if (!out.includes("code_change") && placement.test(t)) out.unshift("code_change");
   return out;
@@ -335,6 +340,7 @@ export type PolicyContext = {
    */
   classifiedRisky?: boolean;
 };
+const clarifyExecutors: Executor[] = ["claude", "codex", "gemini", "grok"];
 export type Verdict =
   | { kind: "ask"; question: string; why: string; hard?: boolean }
   | { kind: "ok"; recipient: Executor; project: string | null; task: boolean; followUp: boolean; workKind: WorkKind };
@@ -358,6 +364,8 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   if (negatedAction.test(text) && !exclusion) return hard("That says not to do something and also asks for something. What exactly should I do?", "negated action");
   if (selfContradictory(text)) return hard("That rules out something and then asks for it. Which do you want?", "self-contradictory");
   if (taskAndExecution(text)) return hard("That asks for a task and for the work to be done now. Which one: make a task, or send it to a tool?", "task and execution together");
+  if (codeFreeze.test(text) && workKinds(text).includes("code_change")) return hard("That asks for a change and also says not to change any code. Which do you want?", "contradiction: change and no change");
+  if (multipleIntents(text)) return hard("That is more than one request. Send them one at a time, so each gets its own tool and its own approval.", "several independent intents");
   if (retraction.test(text)) return hard("That takes something back. Which part do you want me to do, if any?", "retraction");
   if (anyoneBut.test(text)) return hard("That rules a tool out but does not choose one. Which tool should take it: Claude Code, Codex, Gemini or Grok?", "exclusion without a replacement");
   if (vagueExecutor.test(text.replace(definedWhoever, " "))) return hard("That does not name a tool. Which one should take it: Claude Code, Codex, Gemini or Grok?", "vague executor");
@@ -373,7 +381,7 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   if (reading.named.some((p) => reading.negated.includes(p))) return hard(`That both names and rules out ${list(reading.named.filter((p) => reading.negated.includes(p)))}. Which project do you mean?`, "project named and ruled out");
   if (reading.named.length > 1) return { kind: "ask", hard: true, question: `Which project is that for: ${list(reading.named)}?`, why: "several projects named" };
   const task = isTaskRequest(text);
-  const followUp = ctx.hasLastReply && isFollowUp(text);
+  const followUp = ctx.hasLastReply && (isFollowUp(text) || contextualFollow.test(text));
   let project: string | null = reading.named[0] ?? null;
   if (!project && followUp && !reading.nearMiss && reading.negated.length === 0 && ctx.lastProject !== null && policyProjects.includes(ctx.lastProject)) project = ctx.lastProject;
   // An approximate spelling is never taken for a project, and never lets one be inherited either.
@@ -390,7 +398,7 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   const recipient = asked[0] ?? inherited ?? creativeDefault;
   if (!recipient) return { kind: "ask", question: "Which tool should take that: Claude Code, Codex, Gemini or Grok?", why: "no executor named" };
   // The work must be one positively identified kind, and it must be the kind this executor does.
-  const roleKind = (e: Executor): Array<Exclude<WorkKind, "creative_asset">> => (capability[e] === "creative_asset" ? [] : [capability[e] as Exclude<WorkKind, "creative_asset">]);
+  const roleKind = (e: Executor): Array<Exclude<WorkKind, "creative_asset">> => (capability[e] === "creative_asset" || e === "claude" ? [] : [capability[e] as Exclude<WorkKind, "creative_asset">]);
   const found = [...new Set([...workKinds(text), ...roleExecutors.filter((e) => e === recipient).flatMap(roleKind)])];
   const own = capability[recipient];
   if (recipient === "codex" && !found.includes("code_review") && found.length === 0 && weakReview.test(text)) found.push("code_review");
@@ -398,7 +406,7 @@ export function judge(text: string, ctx: PolicyContext): Verdict {
   if (own === "creative_asset") {
     if (found.some((k) => k !== "code_change") || codingWork.test(text) || !(creativeWork.test(text) || creativeVerb.test(text) || creativeDefault !== null)) return { kind: "ask", hard: true, question: `${label(recipient)} only prepares creative prompts (images, captions, copy). Which tool should take that: Claude Code, Codex, Gemini or Grok?`, why: "work kind does not match a creative executor" };
     workKind = "creative_asset";
-  } else if (/\b(?:create|make|design|draw|generate|produce|illustrate|sketch)\s+(?:\w+\s+){0,3}(?:images?|logos?|banners?|illustrations?|artwork|posters?|thumbnails?|mockups?|mascots?|icons?)\b/i.test(text) && !placement.test(text) && !codingWork.test(text)) {
+  } else if (/\b(?:create|make|design|draw|generate|produce|illustrate|sketch)\s+(?:\w+\s+){0,3}(?:images?|logos?|banners?|illustrations?|artwork|posters?|thumbnails?|mockups?|mascots?|icons?)\b/i.test(text) && !placement.test(text) && !codingWork.test(text) && !imageProperty.test(text)) {
     return { kind: "ask", hard: true, question: `${label(recipient)} does not make images. Ask ChatGPT for an image prompt, or say which code change you want.`, why: "creative work sent to a non-creative executor" };
   } else if (found.length === 1) {
     if (found[0] !== own) return { kind: "ask", hard: true, question: `${label(recipient)} does not do that kind of work here (${label(recipient)}: ${own.replace("_", " ")}). Which tool should take it?`, why: `executor does not match the work: ${found[0]} sent to ${recipient}` };
@@ -439,4 +447,18 @@ export function applyPolicy(decision: Decision, text: string, ctx: PolicyContext
   if ((v.project ?? "none") !== d.project) changes.push(`project ${d.project} -> ${v.project ?? "none"}: only the owner's words choose it`);
   d = { ...d, project: v.project ?? "none" };
   return { decision: d, forcedAsk: false, changes };
+}
+
+/** The structured choice that answers one of the resolver's questions, or null when only the owner's own words can (a refusal, a conflict). */
+export function clarificationFor(text: string, why: string): Clarification | null {
+  const { asked, negated } = executorReading(text);
+  const reading = projectReading(text);
+  const executors = (xs: Executor[]) => xs.map((e) => ({ value: e, label: label(e) }));
+  if (["no executor named", "vague executor", "undefined role", "exclusion without a replacement", "only a negated tool named", "task without an executor", "capability mismatch", "work kind does not match a creative executor"].includes(why) || why.startsWith("executor does not match the work"))
+    return { missing: "executor", options: executors(clarifyExecutors.filter((e) => !negated.includes(e))) };
+  if (why === "two recipients asked for") return { missing: "executor", options: executors(asked) };
+  if (["no project named", "unknown project", "only a negated project named", "the other project", "project named and ruled out"].includes(why)) return { missing: "project", options: policyProjects.filter((p) => !reading.negated.includes(p)).map((p) => ({ value: p, label: p })) };
+  if (why === "several projects named") return { missing: "project", options: reading.named.map((p) => ({ value: p, label: p })) };
+  if (why === "work kind not identified") return { missing: "deliverable", options: [] };
+  return null;
 }

@@ -11,7 +11,7 @@ import { HopCard, type HopView } from "./hop-card";
 import { CreativeCard, type CreativeView } from "./creative-card";
 import { detectCreative } from "@/lib/mission/workspace/creative";
 import { OzoModeChip, OzoRouteCard } from "./ozo-route-card";
-import { handOffText, looksLikeRelay, type Action, type Route, type Seal } from "@/lib/mission/workspace/ozo-route";
+import { looksLikeRelay, type Action, type Route } from "@/lib/mission/workspace/ozo-route";
 import { cn } from "@/lib/utils";
 import { ApiError, estimateTokens, follow, portrait, refreshChats, usd, useChatList, ws, type Chat, type Choice, type Message, type ModelOption, type Settings } from "@/lib/mission/workspace/client";
 import { Markdown } from "./markdown";
@@ -435,21 +435,21 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
     } catch (e) { setError(e instanceof ApiError ? e.message : "That did not work."); }
   };
   /** "Forward that to Gemini": the latest tool reply in this chat goes to the named tool through the ordinary forward. */
-  const forwardLast = async (to: string, note: string, ozoProposal?: Seal) => {
+  const forwardLast = async (to: string, note: string) => {
     setError(null);
     stick.current = true;
     try {
-      await ws("POST", "relay/forward-last", { chatId, to, note, ...(ozoProposal ? { ozoProposal } : {}) });
+      await ws("POST", "relay/forward-last", { chatId, to, note });
       await Promise.all([load(), loadExecs()]);
       void refreshChats();
     } catch (e) { setError(e instanceof ApiError ? e.message : "That was not forwarded."); }
   };
   /** `creativeOnly`: the words look like creative work but name no tool; the server answers "not_creative" unless this project is a creative one. */
-  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void, ozoProposal?: Seal) => {
+  const relaySend = async (text: string, projectId?: string, creativeOnly = false, otherwise?: () => void) => {
     setError(null);
     stick.current = true;
     try {
-      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}), ...(ozoProposal ? { ozoProposal } : {}) });
+      const r = await ws<{ kind: string; candidates?: { id: string; name: string }[]; chatId?: string; moved?: boolean }>("POST", "relay/send", { chatId, text, repo: null, profile: "read_only", ...(creativeOnly ? { creativeOnly: true } : {}), ...(projectId ? { projectId } : {}) });
       if (r.kind === "not_creative") { otherwise?.(); return; }
       // Two projects named in one message: ask which, rather than guess.
       if (r.kind === "ask") { setAskProject({ text, candidates: r.candidates ?? [] }); return; }
@@ -464,23 +464,36 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
     }
   };
   /** Unnamed text that reads like a hand-off: Ozo's routing (rules first, the small local model last) returns a proposal, a question or a pause. */
+  const [ozoDone, setOzoDone] = useState<string | null>(null);
   const [ozoRoute, setOzoRoute] = useState<{ content: string; route: Exclude<Route, { kind: "deterministic" }>; plain: () => void } | null>(null);
-  const askOzo = async (content: string, plain: () => void) => {
+  const askOzo = async (content: string, plain: () => void, choose?: { executor?: string; project?: string }) => {
     setError(null);
     setOzoRoute(null);
     try {
-      const route = await ws<Route>("POST", "relay/route", { chatId, text: content });
+      const route = await ws<Route>("POST", "relay/route", { chatId, text: content, ...(choose ? { choose } : {}) });
       if (route.kind === "deterministic") plain(); else setOzoRoute({ content, route, plain });
     } catch (e) { setError(e instanceof ApiError ? e.message : "Ozo could not route that."); }
   };
-  /** The owner's tap: the server judges the proposal again against the owner's original words before anything starts. */
-  const approveOzo = (a: Action) => {
+  /**
+   * The owner's tap. A card for a tool carries only the id of the proposal the server recorded: the server builds the work from its own record, and
+   * a card with no id is never approved (there is no fallback to the manual hand-off). A prompt for Muse or ChatGPT is only prepared here, to copy across.
+   */
+  const approveOzo = async (a: Action) => {
     const route = ozoRoute?.route;
-    const seal = route && (route.kind === "propose" || route.kind === "stronger") ? route.seal : undefined;
+    const issued = route && (route.kind === "propose" || route.kind === "stronger") ? route.issued : undefined;
     setOzoRoute(null);
-    if (a.type === "forward_last") void forwardLast(a.to, a.note, seal);
-    else if (a.type === "send") void relaySend(handOffText(a.to, a.text), undefined, false, undefined, seal);
-    else void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`);
+    setOzoDone(null);
+    if (a.type === "manual") { void manualCreate(a.target === "muse" ? `Get Muse to ${a.text}` : `Make an image of ${a.text}`); return; }
+    if (!issued) { setError("That proposal was not recorded, so nothing was started. Ask again."); return; }
+    setError(null);
+    stick.current = true;
+    try {
+      const r = await ws<{ chatId: string; action: string; duplicate: boolean }>("POST", "relay/ozo-approve", { proposalId: issued.id, chatId });
+      setOzoDone(r.action === "create_task" ? "Task saved. Nothing was started." : r.duplicate ? "That was already started." : null);
+      if (r.chatId && r.chatId !== chatId) void navigate({ to: "/c/$chatId", params: { chatId: r.chatId } });
+      await Promise.all([load(), loadExecs()]);
+      void refreshChats();
+    } catch (e) { setError(e instanceof ApiError ? e.message : "That was not started."); }
   };
   const manualCreate = async (text: string) => {
     setError(null);
@@ -597,7 +610,8 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       {shownHop && <HopCard hop={shownHop} installed={execs?.targets.installed ?? []} onDecide={(a, to) => void decideHop(a, to)} />}
       {!hop && hopNote && <p role="status" className="mt-3 text-xs text-muted">{hopNote}</p>}
       {shownPlan && <PlanCard p={shownPlan} onDecide={(a) => void decidePlan(shownPlan, a)} />}
-      {ozoRoute && <OzoRouteCard route={ozoRoute.route} onApprove={approveOzo} onPlain={() => { const p = ozoRoute.plain; setOzoRoute(null); p(); }} onClose={() => setOzoRoute(null)} />}
+      {ozoDone && <p role="status" className="mt-4 text-sm text-muted">{ozoDone}</p>}
+      {ozoRoute && <OzoRouteCard route={ozoRoute.route} onApprove={approveOzo} onChoose={(choose) => { const o = ozoRoute; void askOzo(o.content, o.plain, choose); }} onPlain={() => { const p = ozoRoute.plain; setOzoRoute(null); p(); }} onClose={() => setOzoRoute(null)} />}
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
