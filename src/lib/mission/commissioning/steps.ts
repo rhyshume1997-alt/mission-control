@@ -52,10 +52,10 @@ export const steps: StepDef[] = [
       { label: "All migrations applied", ok: f.install.migrationsApplied === f.install.migrationsExpected, detail: `${f.install.migrationsApplied} of ${f.install.migrationsExpected}` },
       { label: "No critical configuration findings", ok: f.install.configCritical.length === 0, detail: f.install.configCritical.join("; ") || "none" },
       { label: "Database integrity check passes", ok: f.install.dbIntegrityOk, detail: f.install.dbIntegrityOk ? "ok" : "failed" },
-      { label: "Data directory is private to the service user", ok: f.install.dataDirPrivate !== false, detail: f.install.dataDirPrivate === null ? "could not be read" : f.install.dataDirPrivate ? "mode 0700" : "readable by others" },
+      { label: "Data directory is private to the service user", ok: f.install.dataDirPrivate !== false, detail: f.install.dataDirPrivate === null ? "permissions need the operator's confirmation" : f.install.dataDirPrivate ? "mode 0700" : "readable by others" },
       { label: "Production mode (no preview or simulation)", ok: f.install.productionMode, detail: f.install.productionMode ? "yes" : "preview or simulation is on" },
       { label: "Free disk space is not low", ok: f.install.freeRatio === null || f.install.freeRatio >= 0.15, detail: pct(f.install.freeRatio) },
-    ], false),
+    ], f.install.dataDirPrivate === null),
   },
   {
     id: "connectivity", title: "Private connectivity", machine: "both",
@@ -183,7 +183,10 @@ export function evaluateAll(f: Facts): { steps: StepView[]; signedOff: number; c
     const signed = f.signoffs[s.id] ?? null;
     const canSignOff = !signed && (evaluation.status === "verified" || evaluation.status === "attest");
     const reason = signed ? "Signed off." : evaluation.status === "failing" ? "Some checks are failing." : evaluation.status === "waiting" ? "Waiting for you to do this step." : "";
-    return { id: s.id, title: s.title, machine: s.machine, purpose: s.purpose, actions: s.actions, attestation: s.attestation, evaluation, signedOff: signed, canSignOff, reason };
+    const attestation = s.id === "install" && f.install.dataDirPrivate === null
+      ? "I checked that access to the Mission Control data directory is restricted to the service account and system administrators."
+      : s.attestation;
+    return { id: s.id, title: s.title, machine: s.machine, purpose: s.purpose, actions: s.actions, attestation, evaluation, signedOff: signed, canSignOff, reason };
   });
   const n = views.filter((v) => v.signedOff).length;
   return { steps: views, signedOff: n, complete: n === steps.length };

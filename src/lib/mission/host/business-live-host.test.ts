@@ -67,8 +67,11 @@ it("connecting needs an enabled, scoped integration and a correctly protected cr
     assert.equal((await f.live("rdh", "github", "connect", GH_CONFIG)).status, 409, "the integration must be enabled first");
     await f.enable("rdh", "github", GH_SCOPES);
     assert.equal((await f.json(await f.live("rdh", "github", "connect", GH_CONFIG))).error, "secret_missing");
-    f.secret("rdh", "github", "ghp_exampletokenvalue1234567890", 0o644);
-    assert.equal((await f.json(await f.live("rdh", "github", "connect", GH_CONFIG))).error, "secret_permissions", "a world-readable credential file is refused");
+    // Node's Windows mode bits do not describe the NTFS ACL.
+    if (process.platform !== "win32") {
+      f.secret("rdh", "github", "ghp_exampletokenvalue1234567890", 0o644);
+      assert.equal((await f.json(await f.live("rdh", "github", "connect", GH_CONFIG))).error, "secret_permissions", "a world-readable credential file is refused");
+    }
     f.secret("rdh", "github", "short");
     assert.equal((await f.live("rdh", "github", "connect", GH_CONFIG)).status, 200, "connecting only records the configuration");
     assert.equal((await f.json(await f.live("rdh", "github", "refresh"))).error, "not_approved", "approval is checked before the credential is even read");

@@ -27,7 +27,9 @@ it("a fresh installation verifies only what it can read, waits on everything phy
     const s = await f.state();
     assert.equal(s.steps.length, 11);
     assert.match(s.statement, /performs no step on any device/);
-    assert.equal(f.step(s, "install").evaluation.status, "verified");
+    const install = f.step(s, "install");
+    assert.equal(install.evaluation.status, process.platform === "win32" ? "attest" : "verified");
+    if (process.platform === "win32") assert.match(install.attestation, /access to the Mission Control data directory is restricted/);
     for (const id of ["collectors", "ollama", "hardware", "inference", "agent_task", "backup", "devices", "measurements", "stop_drill"]) assert.equal(f.step(s, id).evaluation.status, "waiting", id);
     assert.equal(f.step(s, "connectivity").evaluation.status, "failing");
     assert.equal(s.complete, false);
@@ -42,7 +44,12 @@ it("sign-off needs a verified step, the typed phrase and, where the server canno
   const f = await fixture();
   try {
     assert.equal((await f.call("commissioning/steps/install/signoff", "POST", { confirm: "yes" })).status, 400);
-    assert.equal((await f.call("commissioning/steps/install/signoff", "POST", { confirm: "SIGN OFF install", note: "checked\u0007 on the Lenovo" })).status, 200);
+    if (process.platform === "win32") {
+      const withoutAttestation = await f.call("commissioning/steps/install/signoff", "POST", { confirm: "SIGN OFF install" });
+      assert.equal(withoutAttestation.status, 400);
+      assert.equal((await f.json(withoutAttestation)).error, "attestation_required");
+    }
+    assert.equal((await f.call("commissioning/steps/install/signoff", "POST", { confirm: "SIGN OFF install", attested: process.platform === "win32", note: "checked\u0007 on the Lenovo" })).status, 200);
     assert.equal((await f.call("commissioning/steps/install/signoff", "POST", { confirm: "SIGN OFF install" })).status, 409, "once only");
     const s = await f.state();
     assert.deepEqual([s.signedOff, f.step(s, "install").signedOff.by, f.step(s, "install").signedOff.note], [1, "operator@localhost", "checked on the Lenovo"]);

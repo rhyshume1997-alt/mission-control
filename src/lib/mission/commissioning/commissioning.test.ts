@@ -39,6 +39,20 @@ it("a fully commissioned system verifies every step, and steps that need an atte
   assert.equal(signoffPhrase("install"), "SIGN OFF install");
 });
 
+it("unreadable permissions require attestation and known unsafe permissions prevent sign-off", () => {
+  const check = (dataDirPrivate: boolean | null) => {
+    const f = base();
+    f.install.dataDirPrivate = dataDirPrivate;
+    return evaluateAll(f).steps.find((step) => step.id === "install")!;
+  };
+  const unreadable = check(null);
+  assert.equal(unreadable.evaluation.status, "attest");
+  assert.match(unreadable.attestation ?? "", /restricted to the service account/);
+  assert.equal(unreadable.canSignOff, true);
+  assert.equal(check(false).canSignOff, false);
+  assert.equal(check(true).evaluation.status, "verified");
+});
+
 it("a fresh installation is waiting or failing, never verified by default", () => {
   const f: Facts = { ...base(), connectivity: { origin: null, originHttps: false, requestMatchesOrigin: false, secureCookie: false, preview: true }, collectors: [], ollama: { runtimes: [], inspectGate: false, runtimeLive: false }, hardware: { grantedCollectors: 0, memory: null, ambiguous: false }, inference: { actionsLive: false, inferenceGate: false, perfRecords: 0, lastTokensPerSecond: null, lastAt: null }, agentTask: { localRuns: 0, localAccepted: 0 }, backup: { total: 0, encrypted: 0, deepVerified: 0, rehearsed: 0 }, devices: { iphoneSessions: 0, tabletSessions: 0 }, measurements: { count: 0, lastAt: null, hadHardware: false }, stopDrill: { passedAt: null } };
   const all = evaluateAll(f);

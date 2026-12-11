@@ -477,7 +477,10 @@ describe("deployment safeguards", () => {
       headers: { authorization: `Bearer ${collector.token}` },
     })).status, 403);
     const previous = join(dir, "pre-restore.sqlite");
-    assert.equal(statSync(previous).mode & 0o777, 0o600);
+    const previousStat = statSync(previous);
+    assert.ok(previousStat.size > 0, "the previous database was saved");
+    // POSIX mode bits are synthetic on Windows and do not represent its ACL.
+    if (process.platform !== "win32") assert.equal(previousStat.mode & 0o777, 0o600);
     const previousDb = new DatabaseSync(previous, { readOnly: true });
     try {
       assert.equal(previousDb.prepare("pragma integrity_check").get()?.integrity_check, "ok");

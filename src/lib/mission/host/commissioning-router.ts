@@ -36,7 +36,9 @@ export function createCommissioning(db: DatabaseSync, config: HostConfig, option
     const integrity = db.prepare("pragma integrity_check").all().map((r) => String(r.integrity_check));
     let mode: number | null = null;
     let freeRatio: number | null = null;
-    try { mode = statSync(config.dataDir).mode & 0o777; } catch { /* unknown */ }
+    if (process.platform !== "win32") {
+      try { mode = statSync(config.dataDir).mode & 0o777; } catch { /* unknown */ }
+    }
     try { const s = statfsSync(config.dataDir); freeRatio = Number(s.bavail) / Math.max(1, Number(s.blocks)); } catch { /* unknown */ }
     const critical = validateConfig({ production: env.NODE_ENV === "production", previewSession: config.previewSession, simulation: config.platformSimulation === true, publicOrigin: config.publicOrigin ?? null, passwordConfigured: Boolean(config.operatorPassword), sessionHours: Math.round(config.sessionMs / 3_600_000), liveFlags: [], dataDirMode: mode }).filter((f) => f.severity === "critical").map((f) => f.text);
     const requestOrigin = (() => { try { return new URL(request.url).origin; } catch { return ""; } })();
@@ -116,7 +118,7 @@ export function createCommissioning(db: DatabaseSync, config: HostConfig, option
         const view = evaluateAll(facts(request)).steps.find((s) => s.id === def.id)!;
         if (!view.canSignOff) { writeAudit(db, user.email, "Commissioning sign-off refused", def.id); return json({ error: "not_ready", reason: view.reason, checks: view.evaluation.checks.filter((c) => !c.ok) }, 409); }
         if (parsed.confirm !== signoffPhrase(def.id)) return json({ error: "confirmation_required", expected: signoffPhrase(def.id) }, 400);
-        if (def.attestation && !parsed.attested) return json({ error: "attestation_required", attestation: def.attestation }, 400);
+        if (view.attestation && !parsed.attested) return json({ error: "attestation_required", attestation: view.attestation }, 400);
         db.prepare("insert into commissioning_signoffs values (?,?,?,?)").run(def.id, user.email, clock(), untrustedText(parsed.note).slice(0, 300));
         writeAudit(db, user.email, "Commissioning step signed off", def.id);
         return json({ ok: true });

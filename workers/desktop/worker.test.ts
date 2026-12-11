@@ -656,14 +656,14 @@ it("a start answer held in transit while the owner cancels: the worker hears of 
   }
 });
 
-it("a start answer held in transit past the lease: the worker hears the lease is gone and launches nothing", async () => {
+it("a start answer held in transit past the lease: the worker hears the lease is gone and launches nothing", { timeout: 45_000 }, async () => {
   const s = await setup([ownerJob()], startClaude, {
     holdStart: async (call, server, skew, said) => {
       if (call !== 1) return;
+      // Hold attempt 2 before expiring attempt 1, so a claim cannot race the heartbeat.
+      server.fq.setPaused(true);
       skew.ms += 95_000; // Mission Control's clock passes the 90 s lease while the answer is held
       await until("a heartbeat to report the lost lease", () => said.some((l) => l === "Stopping t-demo1 (lease lost)"));
-      // Hold attempt 2 back: it would run in the same job folder and write the file this test looks for.
-      server.fq.setPaused(true);
     },
   });
   try {
@@ -835,7 +835,7 @@ it("after the tool has exited, its process group is signalled only while somethi
 // Continuing an earlier session (Ozo relay follow-ups). Stub CLIs below keep "sessions" the way the real ones do: Claude
 // Code's belong to the working folder, the others are global. A stub rejects an id it does not know, as the real CLIs do.
 // ---------------------------------------------------------------------------------------------------------------------
-const resumeStub = join(root, "resume-stub.js");
+const resumeStub = join(root, "resume-stub.cjs");
 const resumeStore = join(root, "resume-store");
 const resumeCalls = join(root, "resume-calls.jsonl");
 writeFileSync(resumeStub, `
