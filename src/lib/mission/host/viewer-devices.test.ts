@@ -486,3 +486,57 @@ it("upgrades an existing database: the new table is added, everything already th
     assert.equal((again.db.prepare("select count(*) as n from host_identity").get() as { n: number }).n, 1, "the identity is created once");
   } finally { again.close(); }
 });
+
+it("through the host: an actually issued companion credential and an authorised tablet viewer never receive the private task-to-project mapping", async () => {
+  const dataDir = tempDir();
+  const clock = { t: T0 };
+  const tabletEmail = "tablet@localhost";
+  const tabletPassword = ["tablet", "viewer", "test", "pw"].join("-");
+  const host = boot(dataDir, clock, { tabletViewers: new Set([tabletEmail]) });
+  try {
+    const json = async (r: Response) => (await r.json()) as any;
+    const cookie = await login(host);
+    const op = { "x-mc-request": "1", cookie };
+    const admin = { ...op, "sec-fetch-site": "same-origin" };
+    const call = (path: string, method = "GET", body?: object) => raw(host, path, method, op, body ? JSON.stringify(body) : undefined);
+    const marker = (what: string) => ["private", what, String(T0)].join("-");
+
+    // A real task carrying a private project name, so the operator's mapping is non-empty.
+    await call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
+    await call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
+    await call("agents/budgets", "PUT", { id: "agent-builder", dimension: "tokens", limit: 100_000 });
+    const made = await call("agents/tasks", "POST", { agentId: "builder", title: marker("title"), input: marker("brief"), budgetId: "agent-builder", budget: { tokens: 2000 }, route: { providerId: "worker-claude_code", modelId: "default" }, params: { repo: marker("repo"), project: marker("project") }, review: { reviewer: "owner" } });
+    assert.equal(made.status, 201);
+    const mapOf = (text: string) => (JSON.parse(text) as { taskProjects?: Record<string, string> }).taskProjects ?? {};
+    const operatorText = await (await call("office/state")).text();
+    assert.deepEqual(Object.values(mapOf(operatorText)), [marker("project")], "operator: has the mapping, so the refusals below mean something");
+
+    // (a) A credential issued by the real issuing route, not a string of the right shape.
+    const issued = await raw(host, "companion-credentials", "POST", admin, JSON.stringify({ name: "Desk PC", expiresInDays: 30 }));
+    assert.equal(issued.status, 201);
+    const credential: string = (await json(issued)).token;
+    assert.match(credential, /^mcc1\.[0-9a-f]{16}\.cc-[0-9a-f]{16}\.[A-Za-z0-9_-]{43}$/);
+    const bearer = { authorization: `Bearer ${credential}`, "x-mc-request": "1" };
+    assert.equal((await raw(host, "companion/session", "GET", bearer)).status, 200, "the credential is genuinely live");
+    const refused = await raw(host, "office/state", "GET", bearer);
+    assert.equal(refused.status, 404, "an issued companion credential cannot open the operator's office route");
+    assert.equal((await refused.text()).includes(marker("project")), false);
+    const companionFeed = await raw(host, "office/companion", "GET", bearer);
+    assert.equal((await companionFeed.text()).includes(marker("project")), false, "nor does the companion feed carry the project");
+
+    // (b) An owner-authorised tablet viewer opens the tablet feed but gets no mapping or operator-only data.
+    assert.equal((await raw(host, "admin/viewers", "POST", op, JSON.stringify({ email: tabletEmail, password: tabletPassword }))).status, 200);
+    const tablet = { cookie: await login(host, tabletEmail, tabletPassword), "x-mc-request": "1", "sec-fetch-site": "same-origin" };
+    const feed = await raw(host, "tablet/feed", "GET", tablet);
+    assert.equal(feed.status, 200, "an authorised tablet viewer opens the tablet feed");
+    const feedText = await feed.text();
+    for (const secret of [marker("project"), marker("title"), marker("brief"), marker("repo"), "taskProjects"]) assert.equal(feedText.includes(secret), false, `the tablet feed does not carry ${secret}`);
+    const state = await raw(host, "office/state", "GET", tablet);
+    assert.equal(state.status, 404, "the tablet viewer gets no office state, so no task-to-project mapping");
+    assert.equal((await state.text()).includes("taskProjects"), false);
+    assert.equal((await raw(host, "viewer-devices", "GET", tablet)).status, 404, "nor the viewer-device list");
+    assert.equal((await raw(host, "companion-credentials", "GET", tablet)).status, 404, "nor the companion credential list");
+  } finally {
+    host.close();
+  }
+});
