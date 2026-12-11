@@ -24,14 +24,14 @@ bc_have_passphrase() { [[ -n ${MC_BACKUP_PASSPHRASE_FILE:-} || -n ${MC_BACKUP_PA
 # Sets bc_pass_arg (a "file:..." or "env:..." reference, never the secret). Returns non-zero with a message on stderr.
 bc_prepare() {
   command -v openssl >/dev/null || { echo "openssl is not installed; it is needed for encrypted backups." >&2; return 1; }
-  # Supported: OpenSSL 1.1.1 or newer (needs enc -pbkdf2 -iter -salt -S and dgst -binary). Tested here with OpenSSL 4.1.0 only; see docs/BACKUP-AND-RESTORE.md.
-  # LibreSSL (the macOS system openssl) and OpenSSL older than 1.1.1 are refused, because their `enc` does not behave the same and a backup you cannot read back is worse than none.
+  # Supported: OpenSSL 3.0 or newer ONLY, because only those were verified (3.0.22 on Linux, 4.1.0 on Windows). OpenSSL 1.1.1 and 3.x differ in whether `enc -salt -S`
+  # writes the Salted__ header, and cross-version create-and-restore has not been proved, so 1.x is refused rather than claimed. LibreSSL is refused too.
   local ver; ver=$(openssl version 2>/dev/null) || ver=""
   if [[ $ver =~ ^OpenSSL\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
-    local mj=${BASH_REMATCH[1]} mn=${BASH_REMATCH[2]} pt=${BASH_REMATCH[3]}
-    (( mj > 1 || (mj == 1 && (mn > 1 || (mn == 1 && pt >= 1))) )) || { echo "OpenSSL $mj.$mn.$pt is too old; 1.1.1 or newer is needed for encrypted backups." >&2; return 1; }
+    local mj=${BASH_REMATCH[1]}
+    (( mj >= 3 )) || { echo "OpenSSL ${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]} is not supported; encrypted backups need OpenSSL 3.0 or newer (only 3.x was verified)." >&2; return 1; }
   else
-    echo "unsupported openssl ('${ver:-unknown}'): only OpenSSL 1.1.1 or newer is supported for encrypted backups." >&2; return 1
+    echo "unsupported openssl ('${ver:-unknown}'): only OpenSSL 3.0 or newer is supported for encrypted backups." >&2; return 1
   fi
   if [[ -n ${MC_BACKUP_PASSPHRASE_FILE:-} ]]; then
     local f=$MC_BACKUP_PASSPHRASE_FILE
