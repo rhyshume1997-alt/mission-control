@@ -38,3 +38,12 @@ blender -b --factory-startup -t 4 -P art/universe/blender/key_art.py -- --render
 `gen_planet.py`, `gen_rings.py`, `gen_station.py`, `render.py`, `key_art.py`, `build_all.py`.
 Use `--only claude ozo` to build a few worlds. Pass 1 notes (kept for history): 20 assets in about 14 s; random landmark
 scatter; the GLBs were not wired in.
+
+## Why the export and the committed GLBs differ (pass 4 finding)
+
+Two reasons. First, `art/universe/export` still held the pass-1 generation (random landmark scatter) because pass 2 built into
+a scratch folder and copied from there, so the two sets were different generations. Second, the Blender export is not
+byte-for-byte reproducible: two identical runs of `build_all.py` give the same glTF structure but differ in a few hundred bytes
+of float data in about half the files, so hashes cannot be compared across runs. Reconciled: the export was rebuilt from the
+committed scripts and copied over `public/universe` with `node scripts/sync-universe-models.mjs`, which copies and prints a
+sha256 for each file. Treat `public/universe` as the reference copy; the manifest in the review evidence lists its hashes.

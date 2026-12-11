@@ -374,3 +374,42 @@ describe("project identity", () => {
     assert.equal(plan.destination?.startsWith("project:") ?? false, false);
   });
 });
+
+describe("project registry and central provenance", () => {
+  const build = (businesses: { id: string; name: string }[], projects: { id: string; name: string }[], key: string) => {
+    const facts = sampleFacts();
+    facts.businesses = businesses.map((b) => ({ ...b, integrations: 0 }));
+    facts.projects = projects;
+    facts.office!.taskProjects = { "t-claude": key };
+    const g = buildUniverse(facts);
+    return { g, plan: planTravel(g, facts).find((p) => p.character === "claude")! };
+  };
+  it("lets a stable id beat a name match listed before it", () => {
+    const { g } = build([{ id: "b1", name: "Alpha" }, { id: "b2", name: "Beta" }], [{ id: "b2", name: "Alpha" }], "b2");
+    assert.ok(node(g, "business:b2").lists.some((l) => l.items.some((i) => i.text === "Alpha")), "filed under the id match");
+    assert.equal(node(g, "business:b1").lists.length, 0);
+    assert.equal(g.projects.find((p) => p.id === "b2" && p.name === "Alpha")?.node, "business:b2");
+  });
+  it("never files a project under an ambiguous business", () => {
+    const { g, plan } = build([{ id: "b1", name: "Same" }, { id: "b2", name: "Same" }], [{ id: "p1", name: "Same" }], "Same");
+    assert.ok(g.nodes.some((n) => n.id === "project:p1"), "the project stays separate");
+    assert.equal(node(g, "business:b1").lists.length + node(g, "business:b2").lists.length, 0);
+    assert.equal(plan.destination?.startsWith("project:") || plan.destination?.startsWith("business:") || false, false, "a duplicate business name is not a destination");
+  });
+  it("counts projects beyond the display limit when checking for ambiguity", () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: `x${i}`, name: `Project ${i}` }));
+    many.push({ id: "late", name: "Project 0" });   // far past the limit, same name as the first
+    const { g, plan } = build([], many, "Project 0");
+    assert.ok(g.projects.some((p) => p.id === "late" && p.node === null), "undrawn projects are in the registry");
+    assert.equal(plan.destination?.startsWith("project:") ?? false, false);
+    assert.match(plan.reason, /Destination not verified/);
+  });
+  it("clamps an inconsistent real-looking service on a simulated host, and draws no real link", () => {
+    const facts = sampleFacts({ simulated: true });
+    facts.overview!.services = facts.overview!.services.map((s) => ({ ...s, state: "operational", source: "real", label: "Operational" }));
+    const g = buildUniverse(facts);
+    assert.equal(g.provenance, "simulated");
+    for (const n of g.nodes) { assert.ok(n.state !== "operational" && n.state !== "connected", `${n.id} ${n.state}`); assert.notEqual(n.source, "real", n.id); }
+    assert.equal(g.edges.filter((e) => isSolidEdge(e.kind)).length, 0);
+  });
+});
