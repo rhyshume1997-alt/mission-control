@@ -118,7 +118,7 @@ test("resource budget: every compose limit is in the table and the table has no 
   const sum = (p) => [...code(p).matchAll(/mem_limit:\s*\d+[mg]/g)].map((m) => mb(m[0])).reduce((a, b) => a + b, 0);
   const files = { "mission-control": "deploy/docker-compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml",
     n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
-    searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml" };
+    searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", ntfy: "deploy/homelab/ntfy/compose.yml" };
   assert.deepEqual([...rows.keys()].sort(), Object.keys(files).sort());
   for (const [svc, f] of Object.entries(files)) assert.equal(rows.get(svc), sum(f), `${svc} budget equals its compose mem_limit`);
 });
@@ -198,4 +198,119 @@ test("iptv: the command line exits 0 for a good file and 1 for a rejected one, a
   assert.equal(run().status, 2);
   const src = code("deploy/homelab/jellyfin/iptv/iptv-validate.mjs");
   assert.doesNotMatch(src, /\bfetch\(|node:https?|node:net\b.*connect|writeFile|child_process|http:\/\/[a-z]+\.(com|tv|net)/i, "no network, no writes, no child processes");
+});
+
+// ---------- one architecture for every service (static; reads the compose files as text) ----------
+const SERVICES = {
+  "mission-control": "deploy/docker-compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml",
+  n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
+  searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml",
+  ntfy: "deploy/homelab/ntfy/compose.yml",
+};
+// Documented exceptions, each with its reason in docs/homelab/ARCHITECTURE.md. Anything not listed here must follow the rule.
+const EXCEPT = {
+  hostNetwork: new Set(["uptime-kuma"]), // must reach services that listen only on the Lenovo's loopback
+  restartNo: new Set(["adguard"]), // DNS is started by homelab-adguard.service only after Docker and Tailscale are up
+  capAdd: { "stirling-pdf": ["CHOWN", "DAC_READ_SEARCH", "FOWNER", "SETGID", "SETUID"] },
+  noReadOnly: new Set(["umami", "n8n", "adguard", "stirling-pdf"]), // not (yet) shown to run with a read-only root; reasons in ARCHITECTURE.md
+};
+// Service blocks: [name, text] for each entry under "services:" (two-space indent).
+function blocks(text) {
+  const body = text.split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
+  const m = body.match(/^services:\n([\s\S]*?)(?=^\S)/m);
+  const sec = m ? m[1] : "";
+  return [...sec.split(/^(?=  [a-z][a-z0-9-]*:\n)/m)].filter((b) => /^  [a-z]/.test(b)).map((b) => [b.match(/^  ([a-z0-9-]+):/)[1], b]);
+}
+const all = Object.entries(SERVICES).flatMap(([svc, f]) => blocks(read(f)).map(([name, b]) => ({ svc, f, name, b, body: code(f) })));
+
+test("architecture: every service in every file was found (guards the parser itself)", () => {
+  assert.deepEqual([...new Set(all.map((x) => x.svc))].sort(), Object.keys(SERVICES).sort());
+  assert.ok(all.length >= 9, `found ${all.length} containers (umami has two)`);
+});
+test("architecture: images are pinned by exact version and digest, or by digest, never latest", () => {
+  for (const { f, name, b } of all) {
+    const img = b.match(/^\s+image:\s*(\S+)/m)?.[1];
+    if (!img && /^\s+build:/m.test(b)) { // Mission Control is built here; its base images must be exact versions
+      for (const from of read("deploy/Dockerfile").matchAll(/^FROM (\S+)/gm)) assert.match(from[1], /:\d+\.\d+\.\d+/, `${f}: base image ${from[1]} has an exact version`);
+      continue;
+    }
+    assert.ok(img, `${f}/${name} has an image`);
+    assert.doesNotMatch(img, /:latest\b/, `${f}/${name}`);
+    assert.match(img, /@sha256:[0-9a-f]{64}$/, `${f}/${name} is pinned by digest: ${img}`);
+  }
+});
+test("architecture: every container has mem_limit, cpus, a health check, restart unless-stopped, no-new-privileges and cap_drop ALL", () => {
+  for (const { svc, f, name, b } of all) {
+    const id = `${f}/${name}`;
+    assert.match(b, /mem_limit:\s*\d+[mg]\b/, `${id} mem_limit`);
+    assert.match(b, /cpus:\s*[\d.]+/, `${id} cpus`);
+    assert.match(b, /healthcheck:/, `${id} healthcheck`);
+    assert.match(b, /no-new-privileges:true/, `${id} no-new-privileges`);
+    assert.match(b, /cap_drop:\s*\n\s+- ALL/, `${id} cap_drop ALL`);
+    assert.doesNotMatch(b, /privileged:\s*true|docker\.sock|network_mode:\s+(?!host)|pid:\s*host|ipc:\s*host/, id);
+    const restart = b.match(/restart:\s*"?([a-z-]+)"?/)?.[1];
+    if (EXCEPT.restartNo.has(svc)) assert.equal(restart, "no", id); else assert.equal(restart, "unless-stopped", id);
+  }
+});
+test("architecture: capability additions match the written allow-list exactly; nothing else adds any", () => {
+  for (const { svc, f, name, b } of all) {
+    const added = (b.match(/cap_add:\s*\n((?:\s+- [A-Z_]+\n?)+)/)?.[1].match(/[A-Z_]{3,}/g) ?? []).sort();
+    assert.deepEqual(added, EXCEPT.capAdd[svc] ?? [], `${f}/${name}`);
+  }
+});
+test("architecture: ports are published on 127.0.0.1 (or an address the installer must supply), never on every interface", () => {
+  for (const { f, name, b, body } of all) {
+    for (const m of b.matchAll(/^\s+- "([^"]+:\d+(?::\d+)?(?:\/(?:tcp|udp))?)"/gm)) {
+      if (!/^\S+:\d+:\d+(\/\w+)?$|^\S+:\d+$/.test(m[1])) continue;
+      assert.match(m[1], /^(127\.0\.0\.1:|\$\{HOMELAB_ADGUARD_DNS_BIND(:\?[^}]*)?\}:)/, `${f}/${name} publishes ${m[1]} on a private address only`);
+    }
+    assert.doesNotMatch(b, /^\s+- "?\d+:\d+/m, `${f}/${name}: a bare host:container port would bind every interface`);
+    assert.doesNotMatch(body.replace(/GRANIAN_HOST: 0\.0\.0\.0|N8N_LISTEN_ADDRESS: 0\.0\.0\.0|HOSTNAME: 0\.0\.0\.0/g, ""), /0\.0\.0\.0:\d|HOST_IP:\s*0\.0\.0\.0/, f);
+  }
+});
+test("architecture: each service has its own named network, not shared and not the default; only the documented exception uses host networking", () => {
+  const seen = new Map();
+  for (const [svc, f] of Object.entries(SERVICES)) {
+    const t = code(f);
+    if (EXCEPT.hostNetwork.has(svc)) { assert.match(t, /network_mode: host/, f); assert.doesNotMatch(t, /^networks:/m, f); continue; }
+    assert.doesNotMatch(t, /network_mode:|\n\s+- default\b|\ndefault:/, `${f} uses no default or host network`);
+    const names = [...t.matchAll(/^\s{4}name:\s*(\S+)/gm)].map((m) => m[1]).filter((n) => /_/.test(n) && !/\$\{/.test(n.split(":")[0]) || /^[a-z]+_[a-z-]+$/.test(n));
+    const nets = t.match(/^networks:\n([\s\S]*?)(?=^\S|$(?![\r\n]))/m)?.[1] ?? "";
+    for (const n of nets.matchAll(/^\s{4}name:\s*(\S+)/gm)) { assert.ok(!seen.has(n[1]), `${n[1]} is shared by ${f} and ${seen.get(n[1])}`); seen.set(n[1], f); }
+    assert.ok(nets.length > 0, `${f} defines a network`);
+    void names;
+  }
+});
+test("architecture: persistent data is in named volumes with fixed names, and no host path other than the media folder is mounted writable", () => {
+  for (const [svc, f] of Object.entries(SERVICES)) {
+    const t = code(f);
+    if (svc !== "searxng") assert.match(t, /^volumes:\n/m, `${f} has named volumes`); // SearXNG keeps no data
+    for (const m of t.matchAll(/^\s+- (\/[^\s:]+|\.\/[^\s:]+):\/\S+$/gm)) assert.fail(`${f} mounts the host path ${m[1]} as a short bind; use named volumes`);
+    void svc;
+  }
+});
+test("architecture: Jellyfin and Kuma run with a read-only root and a memory-backed /tmp, as proved with the real images", () => {
+  for (const f of [SERVICES.jellyfin, SERVICES["uptime-kuma"]]) {
+    assert.match(code(f), /read_only: true/, f);
+    assert.match(code(f), /tmpfs:\n\s+- \/tmp:/, f);
+  }
+});
+test("ntfy: deny-all by default, no sign-up, no attachments, no relay unless the owner turns it on, no secrets in the file", () => {
+  const t = code("deploy/homelab/ntfy/server.yml");
+  assert.match(t, /^auth-default-access: "deny-all"$/m);
+  assert.match(t, /^enable-signup: false$/m);
+  assert.match(t, /^attachment-cache-dir: ""$/m);
+  assert.match(t, /^behind-proxy: true$/m);
+  assert.doesNotMatch(t, /^upstream-base-url:/m, "the relay is an owner decision and stays commented out");
+  assert.doesNotMatch(t, /^(auth-users|auth-tokens|smtp-.*pass|web-push-private)/m, "no credentials in the settings file");
+  assert.match(read("deploy/homelab/ntfy/server.yml"), /# upstream-base-url: "https:\/\/ntfy\.sh"/);
+});
+
+test("SearXNG: the settings template names no plugin that fetches rule lists at start-up, and removes the Tor-only engines", () => {
+  const t = code("deploy/homelab/searxng/settings.yml.template");
+  assert.doesNotMatch(t, /tracker_url_remover|tor_check/);
+  assert.match(t, /^plugins:\n/m);
+  assert.match(t, /remove:\n\s+- ahmia\n\s+- torch/);
+  assert.doesNotMatch(t, /jsdelivr|clearurls/i);
+  assert.match(read("deploy/homelab/searxng/settings.yml.template"), /jsdelivr[\s\S]*clearurls/i, "the reason is written in a comment");
 });

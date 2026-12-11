@@ -7,6 +7,8 @@
 # - Host networking, so it can check services that listen only on the Lenovo's loopback (Mission Control on
 #   127.0.0.1:8080, later Jellyfin and n8n). Kuma itself listens on 127.0.0.1:3001 only: nothing on the LAN or the
 #   internet can reach it. Publish it to the tailnet with Tailscale Serve (never Funnel, no router port forwarding).
+# - The one service on host networking, on purpose (docs/homelab/ARCHITECTURE.md): it must reach services that listen only on the
+#   Lenovo's loopback. It has no Docker network, listens on 127.0.0.1 only and publishes nothing.
 # - No Docker socket: Kuma cannot see or control other containers.
 # - The official image, pinned by version and digest (upgrades are a reviewed change to this file, never automatic),
 #   in its rootless, slim variant: runs as a non-root user, without the bundled browser or database server.
@@ -22,6 +24,17 @@ services:
     volumes:
       - kuma-data:/app/data
     restart: unless-stopped
+    # Read-only root; Kuma writes only to its data volume and /tmp. Run for real on a PC with this image (10 December 2026): healthy.
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    healthcheck:
+      # The image's own check script; it asks Kuma on its configured host and port.
+      test: ["CMD", "node", "extra/healthcheck.js"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     cap_drop:
       - ALL
     security_opt:

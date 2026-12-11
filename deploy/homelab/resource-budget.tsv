@@ -7,3 +7,4 @@ adguard	512	120	500	image, config, query log
 umami	1152	550	3000	app (768m) plus PostgreSQL (384m), images and database
 searxng	512	200	800	image only; no data volume
 stirling-pdf	1536	700	1200	ultra-lite image; uploads are in memory, not on disk
+ntfy	128	30	200	push notifications; users and a 72 hour message cache
