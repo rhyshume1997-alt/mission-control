@@ -6,13 +6,13 @@ import { universeSearch } from "@/lib/mission/universe/entry";
 /**
  * /universe is experimental and is not in the sidebar. Read only: it never starts anything.
  * ?mode=tablet is Universe mode for the tablet (full screen), for another branch to link to (UNIVERSE_TABLET_PATH).
- * ?fixture=1 shows labelled demonstration data on the dev server only. ?renderer=2d|3d forces a view. ?stats=1 shows frame timings.
+ * ?fixture=1 shows labelled demonstration data on the dev server only. ?renderer=2d|3d|real forces a view (real is the experimental Realistic (beta) view; ?profile=cinematic|high|balanced|low|ambient|static picks its quality). ?stats=1 shows frame timings.
  */
 export const Route = createFileRoute("/universe")({
   validateSearch: universeSearch,
   component: function UniverseRoute() {
     const s = Route.useSearch();
-    const page = <UniversePage fixture={s.fixture === "1"} initialRenderer={s.renderer} focus={s.focus} view={s.view} tablet={s.mode === "tablet"} />;
+    const page = <UniversePage fixture={s.fixture === "1"} initialRenderer={s.renderer} initialProfile={s.profile} focus={s.focus} view={s.view} tablet={s.mode === "tablet"} />;
     return <Shell bare={s.mode === "tablet"}>{page}</Shell>;
   },
 });

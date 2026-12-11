@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
 import { STATE_HEX } from "@/lib/mission/universe/art";
 import { chooseRenderer, detectEnvironment, lowResource, type RendererPreference } from "@/lib/mission/universe/fallback";
+import { chooseProfile, isProfileId, PROFILE_IDS, PROFILES, type ProfileId } from "@/lib/mission/universe/real/profiles";
 import { buildCloseup } from "@/lib/mission/universe/closeup";
 import { planBeacons, planShips } from "@/lib/mission/universe/ships";
 import { buildTraffic, sinceText, type TrafficBoard } from "@/lib/mission/universe/traffic";
@@ -18,8 +19,11 @@ import { Universe2D } from "./universe-2d";
 import { useUniverseFacts } from "./use-universe-data";
 
 const Universe3D = lazy(() => import("./universe-3d"));
+/** The experimental realistic renderer is its own chunk: it is only fetched when the person chooses Realistic (beta). */
+const Universe3DReal = lazy(() => import("./universe-3d-real"));
+const PROFILE_KEY = "mc.universe.profile";
 
-export function UniversePage({ fixture = false, initialRenderer, focus: initialFocus, tablet = false, view: initialView }: { fixture?: boolean; initialRenderer?: "2d" | "3d"; focus?: string; tablet?: boolean; view?: "traffic" }) {
+export function UniversePage({ fixture = false, initialRenderer, initialProfile, focus: initialFocus, tablet = false, view: initialView }: { fixture?: boolean; initialRenderer?: "2d" | "3d" | "real"; initialProfile?: ProfileId; focus?: string; tablet?: boolean; view?: "traffic" }) {
   const { facts, loading } = useUniverseFacts(fixture);
   // Read in an effect, never during render, so the server's HTML and the first client render agree.
   const [env, setEnv] = useState<ReturnType<typeof detectEnvironment> | null>(null);
@@ -27,6 +31,9 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
   useEffect(() => { setEnv(detectEnvironment()); setShowStats(new URLSearchParams(window.location.search).get("stats") === "1"); }, []);
   const [pref, setPref] = useState<RendererPreference>(initialRenderer ?? "auto");
   const [failed, setFailed] = useState<string | null>(null);
+  const [profilePref, setProfilePref] = useState<ProfileId | "auto">(initialProfile ?? "auto");
+  const [realNote, setRealNote] = useState<string | null>(null);
+  useEffect(() => { if (initialProfile) return; try { const v = window.localStorage.getItem(PROFILE_KEY); if (isProfileId(v)) setProfilePref(v); } catch { /* storage may be blocked */ } }, [initialProfile]);
   const [selected, setSelected] = useState<string | null>(initialFocus ?? null);
   const [focus, setFocus] = useState<string | null>(initialFocus ?? null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -39,6 +46,7 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
   const plans = useMemo(() => (graph && facts ? planTravel(graph, facts) : []), [graph, facts]);
   const choice = env ? chooseRenderer(failed ? { ...env, webgl: false } : env, pref) : null;
   const reduced = env?.reducedMotion ?? false;
+  const profileChoice = env ? chooseProfile(env, { tablet, lightweight: false }, profilePref === "auto" ? null : profilePref) : null;
   const node = graph?.nodes.find((n) => n.id === selected) ?? null;
   const hits = graph ? searchUniverse(graph, query) : [];
   const ships = useMemo(() => (graph && facts ? planShips(graph, facts, plans) : []), [graph, facts, plans]);
@@ -133,8 +141,15 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
         <div className="flex items-center gap-2 text-xs">
           <label htmlFor="universe-renderer" className="text-muted">View</label>
           <select id="universe-renderer" value={pref} onChange={(e) => { setFailed(null); setPref(e.target.value as RendererPreference); }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg">
-            <option value="auto">Automatic</option><option value="3d">3D</option><option value="2d">Simple map</option>
+            <option value="auto">Automatic</option><option value="3d">3D</option><option value="real">Realistic (beta)</option><option value="2d">Simple map</option>
           </select>
+          {choice?.mode === "real" && profileChoice && (<>
+            <label htmlFor="universe-quality" className="text-muted">Quality</label>
+            <select id="universe-quality" value={profilePref} onChange={(e) => { const v = e.target.value; setProfilePref(isProfileId(v) ? v : "auto"); try { if (isProfileId(v)) window.localStorage.setItem(PROFILE_KEY, v); else window.localStorage.removeItem(PROFILE_KEY); } catch { /* storage may be blocked */ } }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg" data-testid="quality-select" aria-describedby="universe-quality-why">
+              <option value="auto">Automatic ({profileChoice.profile.label})</option>
+              {PROFILE_IDS.map((id) => <option key={id} value={id}>{PROFILES[id].label}</option>)}
+            </select>
+          </>)}
           <button type="button" className="h-10 rounded-2xl border border-border bg-surface px-3 text-fg" aria-pressed={view === "traffic"} data-testid="traffic-toggle" onClick={() => showView(view === "traffic" ? "map" : "traffic")}>{view === "traffic" ? "Show map" : `Traffic control${traffic?.visible && traffic.journeys.length ? ` (${traffic.journeys.length})` : ""}`}</button>
           <button type="button" className="h-10 rounded-2xl border border-border bg-surface px-3 text-fg" onClick={back}>{selected ? "Back" : "Reset view"}</button>
           {!tablet && <Link to="/universe" search={{ mode: "tablet" }} className="h-10 content-center rounded-2xl border border-border bg-surface px-3 text-fg">Universe mode</Link>}
@@ -143,13 +158,22 @@ export function UniversePage({ fixture = false, initialRenderer, focus: initialF
 
       {banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
       {graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
+      {choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} This view shows Ozo's station, Claude's world and one project world; the other worlds are in the list and the standard views.</p>}
+      {realNote && <p role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted" data-testid="real-note">{realNote}</p>}
       {choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
 
       <div className={`grid min-w-0 gap-3 ${tablet ? "flex-1 lg:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>
         <div className="grid min-w-0 content-start gap-2">
         {view === "traffic" && traffic ? <TrafficPanel board={traffic} now={facts?.now ?? Date.now()} onPick={pickHit} /> : (
         <div className={`relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[60dvh]" : "h-[58dvh] min-h-[360px]"}`}>
-          {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "3d" ? (
+          {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "real" && profileChoice ? (
+            <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the realistic view…</p>}>
+              <Universe3DReal key={profileChoice.profile.id} graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} closeup={closeupId} profile={profileChoice.profile} showStats={showStats} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced}
+                onSelect={choose} onNote={setRealNote} onStats={(read) => { readStats.current = read; }}
+                onFail={(why) => { setPref("3d"); setFailed(null); setRealNote(`${why} The standard 3D view is shown instead.`); }}
+                onContextLost={() => { setFailed("The realistic view lost its graphics context and did not recover, so the simple map is shown."); }} />
+            </Suspense>
+          ) : choice.mode === "3d" ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the 3D view…</p>}>
               <Universe3D graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} closeup={closeupId} lowResource={low} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced} onSelect={choose} onFail={setFailed}
                 onStats={(read) => { readStats.current = read; }} />
