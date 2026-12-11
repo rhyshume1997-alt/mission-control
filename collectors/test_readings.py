@@ -205,6 +205,13 @@ class WindowsCollectorIntegration(unittest.TestCase):
         self.assertEqual(argv[1], "--query-gpu=" + R.NVIDIA_QUERY)
         self.assertEqual(len(argv), 3)
 
+    def test_process_list_off_windows_is_unavailable_not_dropped(self):
+        from unittest.mock import patch
+        with patch.object(R.sys, "platform", "linux"):
+            self.assertIsNone(R.process_names_windows())
+        group = R.process_group(None, (), 1)
+        self.assertEqual((group["source"], group["state"]), ("windows_processes", "unavailable"))
+
     def test_readings_block_never_raises_and_has_both_sources(self):
         from unittest.mock import patch
         with patch.object(R, "open_hwinfo_windows", return_value=("absent", None)):

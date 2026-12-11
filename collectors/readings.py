@@ -282,7 +282,9 @@ RESOLVE_NAMES = ("resolve.exe",)
 
 def process_names_windows() -> set | None:
     """Lower-case executable names of the running processes, from the toolhelp snapshot: one in-process call, no
-    subprocess. None when the snapshot cannot be taken."""
+    subprocess. None when the snapshot cannot be taken, including on any platform other than Windows."""
+    if sys.platform != "win32":
+        return None
     import ctypes
     from ctypes import wintypes
 
