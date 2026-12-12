@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { readFileSync } from "node:fs";
 import { admit, executorNeeds, modeHeadroomBytes } from "./admission.ts";
-import { artefactSchema, checkpointRequest, jobSchema, safeArtefactPath, type Resources } from "./protocol.ts";
+import { artefactSchema, checkpointRequest, executorLogPhrase, executorOfficeWords, executorUnverifiedNote, jobSchema, plainExecutorReason, safeArtefactPath, type Resources } from "./protocol.ts";
 
 const GiB = 1024 ** 3;
 const now = 10_000_000;
@@ -60,4 +61,28 @@ it("defers on unknown or busy GPU, a second GPU job, stale readings and full con
   // A CLI job does not need the GPU, so a busy GPU does not stop it.
   assert.equal(admit({ executor: "claude_code", model: null, ownerInitiated: true, resources: res({ gpuUtil: 95 }), running: [{ executor: "ollama" }], now }).ok, true);
   assert.deepEqual(admit({ executor: "ollama", model: null, ownerInitiated: false, resources: res(), running: [], now }), { ok: false, reason: "a local model job must name its model", defer: false });
+});
+
+it("an unverified executor shows its stored reason, and a verified one does not", () => {
+  const reason = "needs sign-in (OpenAI is not connected in OpenCode yet)";
+  const broken = { id: "chatgpt", version: "opencode v2.4.5", verified: false, reason: `${reason}\nsecond` };
+  assert.equal(executorLogPhrase(broken), `chatgpt not available: ${reason} second`);
+  assert.equal(executorUnverifiedNote(broken), ` (not verified: ${reason} second)`);
+  assert.equal(executorOfficeWords(broken), `not verified: ${reason} second`);
+  const quiet = { id: "claude_code", version: null, verified: false as const };
+  assert.equal(executorLogPhrase(quiet), "claude_code not available");
+  assert.equal(executorUnverifiedNote(quiet), " (not verified)");
+  assert.equal(executorOfficeWords(quiet), "not verified");
+  const ok = { id: "claude_code", version: "2.1.337 (Claude Code)", verified: true, reason: "ignored" };
+  assert.equal(executorLogPhrase(ok), "claude_code 2.1.337 (Claude Code)");
+  assert.equal(executorUnverifiedNote(ok), "");
+  assert.equal(executorOfficeWords(ok), "installed, version checked");
+  assert.equal(plainExecutorReason("  \n\t"), null);
+  assert.equal(executorLogPhrase({ id: "chatgpt", version: null, verified: false, reason: "x".repeat(200) }).endsWith("x".repeat(120)), true);
+  const panel = readFileSync(new URL("../../../components/mission/workers-panel.tsx", import.meta.url), "utf8");
+  const sheet = readFileSync(new URL("../../../components/mission/characters/office-profile.tsx", import.meta.url), "utf8");
+  const log = readFileSync(new URL("../../../../workers/desktop/worker.ts", import.meta.url), "utf8");
+  assert.match(panel, /executorUnverifiedNote\(e\)/);
+  assert.match(sheet, /executorOfficeWords\(e\)/);
+  assert.match(log, /executorLogPhrase\(i\)/);
 });
