@@ -544,13 +544,17 @@ async function main() {
   }
 
   section("D. Existing credential handling and executor boundaries");
-  const unchanged = spawnSync("git", ["diff", "--exit-code", "github/main", "--",
+  // Compare our branch to the common ancestor, not to unrelated changes already on github/main.
+  const common = spawnSync("git", ["merge-base", "HEAD", "github/main"], { cwd: repo, encoding: "utf8" });
+  if (common.status !== 0 || !/^[0-9a-f]{40}$/.test(common.stdout.trim())) throw new Error("Could not establish the GitHub base for the containment check.");
+  const baseCommit = common.stdout.trim();
+  const unchanged = spawnSync("git", ["diff", "--exit-code", baseCommit, "--",
     "workers/desktop/config.ts", "workers/desktop/env.ts", "workers/desktop/client.ts",
     "workers/desktop/executors.ts", "workers/desktop/worker.ts",
     "src/lib/mission/workers/protocol.ts", "src/lib/mission/workers/delegation-clearance.ts"],
   { cwd: repo, encoding: "utf8" });
   record([6], "worker configuration, credential handling and executor containment files match the base",
-    unchanged.status === 0, `git diff --exit-code github/main on the listed files returned ${unchanged.status}`);
+    unchanged.status === 0, `git diff --exit-code ${baseCommit} (common ancestor with github/main) on the listed files returned ${unchanged.status}`);
   return { commit };
 }
 
