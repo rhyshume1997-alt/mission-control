@@ -59,12 +59,13 @@ class InstanceLockTests(unittest.TestCase):
             with patch.object(transport, "post", return_value={"ok": True}), patch.object(transport, "exchange", return_value={}):
                 self.assertEqual(transport.run_collector(lambda: {"hostname": "fixture", "errors": []}, True), 0)
 
-    def test_a_folder_that_cannot_be_locked_does_not_stop_telemetry(self):
+    def test_a_folder_that_cannot_be_locked_refuses_to_collect(self):
         err = io.StringIO()
         with patch.object(transport, "run_lock", side_effect=PermissionError(13, "denied")), redirect_stderr(err):
-            with self.assertRaises(Stop):
-                self.run_forever()
-        self.assertIn("continuing without it", err.getvalue())
+            with patch.object(transport, "_collect_loop") as loop:
+                self.assertEqual(transport.run_collector(lambda: {}, False), 3)
+                loop.assert_not_called()
+        self.assertIn("refusing to start", err.getvalue())
 
     def test_a_killed_holder_leaves_nothing_stale(self):
         code = ("import sys, time; sys.path.insert(0, %r); import transport; from pathlib import Path\n"

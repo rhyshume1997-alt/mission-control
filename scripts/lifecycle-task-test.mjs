@@ -2,7 +2,7 @@
 /**
  * Real Windows scheduled-task test of the worker and collector process lifecycle.
  *
- *   node scripts/lifecycle-task-test.mjs [--out docs/WORKER-LIFECYCLE-TEST-RESULTS.md] [--skip-legacy] [--skip-collector]
+ *   node scripts/lifecycle-task-test.mjs [--out docs/WORKER-LIFECYCLE-TEST-RESULTS.md] [--skip-legacy] [--skip-collector] [--collector-only]
  *
  * It registers SEPARATELY NAMED test tasks ("MC-Lifecycle-Test-*"), runs the real installers against throw-away folders, runs the
  * real worker (workers/desktop/main.ts) against the real worker routes (an in-memory test server on 127.0.0.1) with a stand-in
@@ -176,28 +176,7 @@ const pidFiles = (cfgDir) => readdirSync(join(cfgDir, "ctl")).filter((f) => /^pi
 const readPids = (cfgDir, file) => JSON.parse(readFileSync(join(cfgDir, "ctl", file), "utf8"));
 const workerProcs = (snap, cfgDir) => [...snap.values()].filter((p) => p.name === "node.exe" && /main\.ts/i.test(p.cmd ?? "") && (p.cmd ?? "").toLowerCase().includes(cfgDir.toLowerCase()) && /\srun(\s|$)/.test(p.cmd ?? ""));
 
-async function main() {
-  const commit = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
-  console.log(`Lifecycle task test at ${commit}, ${new Date().toISOString()}, Windows ${release()}, node ${process.version}`);
-  note(`test folder ${base}`);
-
-  const cfg = join(base, "worker");
-  const decoys = [];
-  const startDecoy = (label, extraArgs) => {
-    const child = spawn(node, [decoyScript, ...extraArgs], { stdio: "ignore", detached: true, windowsHide: true });
-    child.unref();
-    decoys.push({ label, pid: child.pid });
-  };
-  startDecoy("plain node", []);
-  startDecoy("node that looks like a worker (main.ts run, other folder)", ["C:\\elsewhere\\workers\\desktop\\main.ts", "run"]);
-  startDecoy("node that looks like Claude", ["claude", "--print", "claude.exe"]);
-  await sleep(1500);
-  const snap0 = snapshot();
-  const decoyProcs = decoys.map((d) => snap0.get(d.pid)).filter(Boolean);
-  remember(...decoyProcs);
-  const decoysAlive = () => { const s = snapshot(); return decoyProcs.filter((p) => same(s, p)).length; };
-  note(`decoys started: ${decoys.map((d) => `${d.label} (#${d.pid})`).join("; ")}`);
-
+async function runWorkerScenarios(cfg, decoys, decoyProcs, decoysAlive) {
   // Is the machine able to admit the stand-in job right now? (Real memory and GPU readings decide.)
   const workerId = await enrol(cfg, "LifecycleTest");
   // The worker's own admission rules read real free memory and GPU use, so a busy computer can refuse the stand-in job (it needs
@@ -255,29 +234,41 @@ async function main() {
     const survivors = tree2.filter((p) => p.pid !== root2.pid && same(snap, p) && /node/.test(p.name));
     record([1], "old task: Stop-ScheduledTask ends only cmd.exe; the worker and its tool are left running (the fault)", !same(snap, root2) && survivors.length >= 3,
       `cmd.exe#${root2.pid} ended; still running: ${survivors.map(brief).join(", ")} (stand-in tool #${pids2.stub}, its helper #${pids2.grandchild})`);
-    // Upgrade path: the installer refuses to replace the task while that orphan lives, unless asked.
+    // The owner migration is required and neither installer invocation may terminate the orphan.
     server.fq.cancel("t-legacy-1");
     const lockedPid = Number(readFileSync(join(cfg, "worker.lock"), "utf8"));
     if (!survivors.some((process) => process.pid === lockedPid && /main\.ts/.test(process.cmd ?? ""))) {
       throw new Error("The legacy lock does not name a recorded worker PID.");
     }
-    const refuse = psFile(join(repo, "workers", "desktop", "install-worker.ps1"), ["-TaskName", workerTask, "-ConfigDirectory", cfg]);
-    record([3], "installer refuses to replace the old task while its orphaned worker still runs, and says how to proceed", refuse.status !== 0 && /StopRunningWorker/.test(refuse.out) && survivors.every((p) => same(snapshot(), p)), `installer exit ${refuse.status}: ${refuse.out.split(/\r?\n/).filter(Boolean).slice(-2).join(" ")}`);
+    const installer = join(repo, "workers", "desktop", "install-worker.ps1");
+    const installArgs = ["-TaskName", workerTask, "-ConfigDirectory", cfg];
+    const refuse = psFile(installer, installArgs);
+    const disable = ps("Disable-ScheduledTask -TaskName '" + workerTask + "' -ErrorAction Stop | Out-Null");
+    if (disable.status !== 0) throw new Error("Could not disable the isolated legacy task: " + disable.err);
+    const stillAlive = psFile(installer, [...installArgs, "-LegacyMigrationConfirmed"]);
     snap = snapshot();
-    record([3], "the orphaned worker also refuses to be joined by a new one (single instance), exit code 3", (() => {
-      const second = spawnSync(node, [mainTs, "run", "--config", cfg, "--lock-wait", "2"], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
-      note(`second worker: exit ${second.status}, ${second.stderr.trim() || second.stdout.trim()}`);
-      return second.status === 3 && /already running/.test(second.stderr);
-    })(), "a second `main.ts run` for the same folder, while the orphan lives, exited 3 with \"another worker is already running\"");
+    record([3], "the installer requires owner migration and refuses to overwrite a disabled legacy task while its worker lives",
+      refuse.status !== 0 && /LegacyMigrationConfirmed/.test(refuse.out) && stillAlive.status !== 0
+        && /previous worker is still running/.test(stillAlive.out) && survivors.every((p) => same(snap, p)),
+      "installer exits: without owner migration " + refuse.status + "; confirmed with a live orphan " + stillAlive.status);
+    const second = spawnSync(node, [mainTs, "run", "--config", cfg, "--lock-wait", "2"], { encoding: "utf8", windowsHide: true, timeout: 60_000 });
+    record([3], "a second worker refuses to start while the old worker is alive",
+      second.status === 3 && /already running/.test(second.stderr), "second worker exit " + second.status);
+    // Fixture-only stand-in for the owner. Nothing in the installer terminates these processes.
+    killTracked(survivors);
+    await waitFor("the fixture's manual migration cleanup", () => {
+      const current = snapshot();
+      return legacyTree.every((p) => !same(current, p));
+    }, 30_000);
     summariseDecoys("A (before upgrade)", decoysAlive, decoyProcs.length);
   }
 
   // ============================================================ B. Upgrade with the real installer, then the fixed task
   section("B. The fixed task (installed by the real installer): stop, restart, duplicates, closing windows, lease recovery");
   if (flag("--skip-legacy")) { mkdirSync(join(cfg, "logs"), { recursive: true }); }
-  const install = psFile(join(repo, "workers", "desktop", "install-worker.ps1"), ["-TaskName", workerTask, "-ConfigDirectory", cfg, "-StopRunningWorker"]);
+  const install = psFile(join(repo, "workers", "desktop", "install-worker.ps1"), ["-TaskName", workerTask, "-ConfigDirectory", cfg, ...(flag("--skip-legacy") ? [] : ["-LegacyMigrationConfirmed"])]);
   await sleep(2000);
-  record([1, 3], "installer replaces the old task, ending the orphaned worker and the tool it started (and nothing else)", install.status === 0 && snapshotGone(), `installer exit ${install.status}: ${install.out.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}`);
+  record([1, 3], "installer registers the supervisor once the isolated owner migration is complete", install.status === 0 && snapshotGone(), `installer exit ${install.status}: ${install.out.split(/\r?\n/).filter(Boolean).slice(-3).join(" | ")}`);
   function snapshotGone() { const s = snapshot(); return mine.filter((p) => !decoyProcs.some((d) => d.pid === p.pid)).every((p) => !same(s, p)) && decoysAlive() === decoyProcs.length; }
   const action = taskAction(workerTask);
   record([2], "new task action runs the supervisor, hidden, not cmd.exe or node directly", /powershell\.exe/i.test(action) && /mc-supervisor\.ps1/.test(action) && /-WindowStyle Hidden/.test(action), action.slice(0, 220));
@@ -345,6 +336,62 @@ async function main() {
   record([5], "the killed attempt published nothing after it died (no completion for attempt 1)", !server.fq.calls.some((c) => /^complete t-fixed-1#1/.test(c)), `queue calls: ${server.fq.calls.filter((c) => /t-fixed-1/.test(c)).join(" | ")}`);
   note(`worker log tail: ${existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split(/\r?\n/).slice(-3).join(" || ") : "(no log)"}`);
 
+  // Crash just the worker, not the task or its supervisor, while an executor and its helper are alive.
+  writeFileSync(join(cfg, "ctl", "mode"), "hang");
+  const beforeCrash = pidFiles(cfg).length;
+  queue("t-worker-crash");
+  await waitFor("the crashing worker's executor and helper", () => pidFiles(cfg).length > beforeCrash, 150_000);
+  const crashSnap = snapshot();
+  const crashWorker = workerProcs(crashSnap, cfg)[0];
+  const crashSupervisor = crashWorker && crashSnap.get(crashWorker.ppid);
+  const crashPids = readPids(cfg, pidFiles(cfg).at(-1));
+  if (!crashSupervisor || !(crashSupervisor.cmd ?? "").includes("supervisor-worker.json")
+      || !(crashSupervisor.cmd ?? "").includes(cfg)) throw new Error("No isolated supervisor for the crash regression.");
+  const crashTree = [crashSupervisor, ...descendants(crashSnap, crashSupervisor.pid)];
+  if (![crashWorker.pid, crashPids.stub, crashPids.grandchild].every((id) => crashTree.some((p) => p.pid === id))) {
+    throw new Error("The old worker, executor and helper must all be alive and in the fixture tree before the crash.");
+  }
+  remember(...crashTree);
+  guard(workerTask);
+  const crash = ps(
+    '$ErrorActionPreference = "Stop"; $set = @($env:T_PROCESSES | ConvertFrom-Json); $tracked = @{}; ' +
+    'foreach ($i in $set) { ' +
+    '  $p = Get-Process -Id ([int]$i.pid) -ErrorAction Stop; $null = $p.Handle; ' +
+    '  $c = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $i.pid) -ErrorAction Stop; ' +
+    '  if (!$c -or $c.CreationDate.ToUniversalTime().ToString("o") -ne $i.created -or $p.HasExited) { throw "Test process identity changed" }; ' +
+    '  $tracked[[int]$i.pid] = $p ' +
+    '}; ' +
+    '$worker = $tracked[[int]$env:T_WORKER]; $worker.Kill(); ' +
+    'Start-ScheduledTask -TaskName $env:T_TASK -TaskPath \\; ' +
+    '$exits = @($set | ForEach-Object { $p = $tracked[[int]$_.pid]; if (!$p.WaitForExit(20000)) { throw "Old test process survived" }; $p.ExitTime.ToUniversalTime().ToString("o") }); ' +
+    '$exits | ConvertTo-Json -Compress',
+    { env: { T_PROCESSES: JSON.stringify(crashTree.map(({ pid, created }) => ({ pid, created }))), T_WORKER: String(crashWorker.pid), T_TASK: workerTask } },
+  );
+  if (crash.status !== 0) throw new Error("Isolated worker crash probe failed: " + crash.err);
+  const exits = JSON.parse(crash.out);
+  if (!Array.isArray(exits) || exits.length !== crashTree.length || exits.some((t) => !Number.isFinite(Date.parse(t)))) {
+    throw new Error("The OS did not report an exit time for every old test process.");
+  }
+  const lastExit = exits.sort().at(-1);
+  // The immediate request can be ignored by IgnoreNew while the old task winds down. Retry after it settles, without
+  // stopping the supervisor ourselves. Preserve the first replacement's creation time even if it already started.
+  const restarted = await waitFor("a replacement after the worker crash", () => {
+    const s = snapshot();
+    const newWorkers = workerProcs(s, cfg).filter((p) => !same(crashSnap, p));
+    if (newWorkers.length) return newWorkers;
+    if (taskState(workerTask) !== "Running") startTask(workerTask);
+    return null;
+  }, 90_000);
+  record([1, 3], "after a worker-only crash, immediate restart never overlaps the old executor or helper",
+    restarted.length === 1 && restarted[0].created >= lastExit,
+    "OS exit time of last old process: " + lastExit + "; first new worker creation: " + restarted[0].created +
+      "; every old PID was held and observed to exit.");
+  const newSnap = snapshot();
+  const newParent = newSnap.get(restarted[0].ppid);
+  remember(newParent, ...restarted, ...(newParent ? descendants(newSnap, newParent.pid) : []));
+  writeFileSync(join(cfg, "ctl", "mode"), "finish");
+  skew.ms += 120_000;
+
   // Criterion 3 again: stop and restart straight away, repeatedly, while the previous tree may still be dying.
   let maxWorkers = 0;
   let maxSupervisors = 0;
@@ -368,14 +415,38 @@ async function main() {
   await sleep(3000);
   unregisterTask(workerTask);
   record([4], "decoys still alive at the end of the worker scenarios", decoysAlive() === decoyProcs.length, `${decoysAlive()}/${decoyProcs.length}`);
+}
 
+async function main() {
+  const commit = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
+  console.log(`Lifecycle task test at ${commit}, ${new Date().toISOString()}, Windows ${release()}, node ${process.version}`);
+  note(`test folder ${base}`);
+
+  const cfg = join(base, "worker");
+  const decoys = [];
+  const startDecoy = (label, extraArgs) => {
+    const child = spawn(node, [decoyScript, ...extraArgs], { stdio: "ignore", detached: true, windowsHide: true });
+    child.unref();
+    decoys.push({ label, pid: child.pid });
+  };
+  startDecoy("plain node", []);
+  startDecoy("node that looks like a worker (main.ts run, other folder)", ["C:\\elsewhere\\workers\\desktop\\main.ts", "run"]);
+  startDecoy("node that looks like Claude", ["claude", "--print", "claude.exe"]);
+  await sleep(1500);
+  const snap0 = snapshot();
+  const decoyProcs = decoys.map((d) => snap0.get(d.pid)).filter(Boolean);
+  remember(...decoyProcs);
+  const decoysAlive = () => { const s = snapshot(); return decoyProcs.filter((p) => same(s, p)).length; };
+  note(`decoys started: ${decoys.map((d) => `${d.label} (#${d.pid})`).join("; ")}`);
+
+  if (flag("--collector-only") && flag("--skip-collector")) throw new Error("Choose one collector test mode.");
+  if (!flag("--collector-only")) await runWorkerScenarios(cfg, decoys, decoyProcs, decoysAlive);
   // ============================================================ C. The collector
   if (!flag("--skip-collector")) {
     section("C. The Windows collector under the same supervisor (real installer, real collector, stand-in telemetry endpoint)");
     const posts = [];
     const telemetry = createServer((req, res) => {
-      let body = "";
-      req.on("data", (c) => { body += c; });
+      req.resume();
       req.on("end", () => { if (req.method === "POST" && req.url === "/api/v1/telemetry") posts.push(Date.now()); res.writeHead(200, { "content-type": "application/json" }); res.end('{"ok":true}'); });
     });
     await new Promise((r) => telemetry.listen(0, "127.0.0.1", r));
@@ -387,8 +458,43 @@ async function main() {
     const decoyC = snapshot().get(decoys.at(-1).pid);
     remember(decoyC);
     const python = process.env.MC_LIFECYCLE_PYTHON ?? "python.exe";
+    // Exercise replacement of a running unsupervised legacy task, not just a fresh registration. The fixture
+    // uses an absolute script argument so its command line cannot be confused with Rhys's live, relative action.
+    const legacyScript = join(install2, "windows_collector.py");
+    const installedConfig = join(install2, "collector.json");
+    const oldConfig = '{"fixture":"not the new configuration"}';
+    writeFileSync(installedConfig, oldConfig);
+    writeFileSync(legacyScript, "from pathlib import Path\nimport time\nPath('legacy-running').write_text('started')\nwhile True: time.sleep(1)\n");
+    const legacyRegistration = ps(
+      '$ErrorActionPreference = "Stop"; ' +
+      '$a = New-ScheduledTaskAction -Execute $env:T_PY -Argument ([string][char]34 + $env:T_SCRIPT + [char]34) -WorkingDirectory $env:T_WD; ' +
+      '$p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Limited; ' +
+      'Register-ScheduledTask -TaskName $env:T_TASK -Action $a -Principal $p -Force | Out-Null; ' +
+      'Start-ScheduledTask -TaskName $env:T_TASK',
+      { env: { T_PY: python, T_SCRIPT: legacyScript, T_WD: install2, T_TASK: collectorTask } },
+    );
+    if (legacyRegistration.status !== 0) throw new Error("Legacy collector fixture did not start: " + legacyRegistration.err);
+    await waitFor("the isolated legacy collector marker", () => existsSync(join(install2, "legacy-running")), 60_000);
+    const legacySnap = snapshot();
+    const legacyCollectors = [...legacySnap.values()].filter((p) => /python/i.test(p.name) && (p.cmd ?? "").includes(legacyScript));
+    if (!legacyCollectors.length) throw new Error("The isolated legacy collector was not observed running.");
+    remember(...legacyCollectors);
+    const survivedUntilEnrolment = [];
+    const checkAtEnrolment = (req) => {
+      if (req.method !== "POST" || req.url !== "/api/v1/telemetry" || survivedUntilEnrolment.length) return;
+      const atEnrolment = snapshot();
+      survivedUntilEnrolment.push(legacyCollectors.some((p) => same(atEnrolment, p)));
+    };
+    telemetry.on("request", checkAtEnrolment);
     const ci = await installCollector(join(repo, "deploy", "install-windows-collector.ps1"), ["-ConfigPath", configPath, "-TaskName", collectorTask, "-InstallDirectory", install2, "-Python", python]);
     record([7], "the real collector installer registers the test collector under the supervisor", ci.status === 0 && /mc-supervisor\.ps1/.test(taskAction(collectorTask)), `installer exit ${ci.status}; action: ${taskAction(collectorTask).slice(0, 200)}${ci.status === 0 ? "" : `\n${ci.out.slice(-600)}`}`);
+    telemetry.off("request", checkAtEnrolment);
+    const afterInstall = snapshot();
+    record([7], "replacing the real legacy task ends the old collector before the one-off enrolment",
+      ci.status === 0 && survivedUntilEnrolment.length === 1 && !survivedUntilEnrolment[0]
+        && legacyCollectors.every((p) => !same(afterInstall, p))
+        && readFileSync(installedConfig, "utf8") !== oldConfig,
+      "legacy PIDs: " + legacyCollectors.map(brief).join(", ") + "; active at enrolment: " + survivedUntilEnrolment[0]);
     if (ci.status !== 0) throw new Error("The collector installer did not complete.");
     await waitFor("the enrolment check and two scheduled collector reports", () => posts.length >= 3, 120_000);
     let s = snapshot();

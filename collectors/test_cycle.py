@@ -244,12 +244,15 @@ class CycleTests(unittest.TestCase):
         self.assertTrue(all(p.get("hostname") == "fixture" for _, p in self.posts))
         self.assertTrue(all("hardware" not in p for _, p in self.posts))
 
-    def test_lock_file_permission_failure_does_not_stop_legacy_posts(self):
+    def test_lock_file_permission_failure_stops_before_any_read_or_post(self):
         with patch.object(transport, "run_lock", side_effect=PermissionError(13, "denied")), redirect_stderr(io.StringIO()):
-            self.loop(4, self.hardware())
-        self.assert_legacy_flows()
+            with patch.object(transport, "post") as post, patch.object(transport, "exchange") as exchange:
+                result = transport.run_collector(lambda: self.fail("telemetry was collected without a lock"),
+                                                 False, self.hardware(), clock=self.clock)
+                self.assertEqual(result, 3)
+                post.assert_not_called()
+                exchange.assert_not_called()
         self.assertEqual(self.collected, [])
-        self.assertIn("Hardware collection skipped: local storage or permission problem", self.posts[0][1]["errors"])
 
     def test_missing_state_directory_does_not_stop_legacy_posts(self):
         # The lock file lives beside the budget file. A vanished directory raises FileNotFoundError.

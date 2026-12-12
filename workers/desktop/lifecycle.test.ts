@@ -80,6 +80,24 @@ describe("instance lock (Windows: named pipe)", { skip: !isWindows && "named pip
     next.release();
   });
 
+  it("refuses to start when the previous process cannot be inspected and releases its tentative pipe", async () => {
+    const dir = dirOf("inspection-failed");
+    writeFileSync(join(dir, "worker.lock"), "4242");
+    await assert.rejects(acquireInstanceLock(dir, {
+      commandLineOf: async () => { throw new Error("inspection denied"); },
+    }), /inspection denied/);
+    assert.equal(readFileSync(join(dir, "worker.lock"), "utf8"), "4242");
+    const next = await acquireInstanceLock(dir, { commandLineOf: async () => null });
+    next.release();
+  });
+
+  it("does not replace an invalid legacy lock", async () => {
+    const dir = dirOf("invalid-legacy-lock");
+    writeFileSync(join(dir, "worker.lock"), "not a PID");
+    await assert.rejects(acquireInstanceLock(dir), /does not name a valid PID/);
+    assert.equal(readFileSync(join(dir, "worker.lock"), "utf8"), "not a PID");
+  });
+
   it("ignores a worker.lock whose process ID now belongs to something else, or to nothing", async () => {
     const dir = dirOf("reused");
     writeFileSync(join(dir, "worker.lock"), "4242");

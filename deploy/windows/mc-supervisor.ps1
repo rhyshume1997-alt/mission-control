@@ -12,7 +12,7 @@
      this process's. When this process ends for any reason (Stop-ScheduledTask, End Task, crash, sign-out), Windows ends the
      whole tree, including the executors the worker started. Nothing is left holding the log or the lock.
   2. One supervisor per name. A named mutex (released by Windows the moment the owner dies, so it is never stale) stops a
-     second copy; a restart waits for the old one to finish dying instead of racing it.
+     second copy. The named job also fences a restart until every member of the old job has terminated.
   3. No console to close. The script frees its own console straight away, and the child is started with no window of its own, so
      closing a console window, or logging off the window's owner, cannot reach the background process.
 
@@ -107,9 +107,17 @@ public static class McJob {
   }
   static IntPtr job = IntPtr.Zero; // Held for the life of this process. The only handle to the job: closing it ends the tree.
   /// <summary>Creates a kill-on-close job and puts the calling process in it. Returns "ok" or a description of what failed.</summary>
-  public static string EnterKillOnCloseJob() {
-    job = CreateJobObjectW(IntPtr.Zero, null);
-    if (job == IntPtr.Zero) return "CreateJobObject failed: " + Marshal.GetLastWin32Error();
+  public static string EnterKillOnCloseJob(string jobName) {
+    job = CreateJobObjectW(IntPtr.Zero, jobName);
+    int createError = Marshal.GetLastWin32Error();
+    if (job == IntPtr.Zero) return "CreateJobObject failed: " + createError;
+    // The old job is destroyed only after its last handle closes and all its members terminate.
+    // Never configure or enter an existing job. Drop the temporary handle before retrying.
+    if (createError == 183) { // ERROR_ALREADY_EXISTS
+      if (!CloseHandle(job)) return "CloseHandle failed: " + Marshal.GetLastWin32Error();
+      job = IntPtr.Zero;
+      return "previous job still exists";
+    }
     EXTENDED info = new EXTENDED();
     info.Basic.LimitFlags = 0x2000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
     int length = Marshal.SizeOf(typeof(EXTENDED));
@@ -139,7 +147,12 @@ if (-not $owned) {
 }
 
 try {
-  $entered = [McJob]::EnterKillOnCloseJob()
+  $deadline = [DateTime]::UtcNow.AddSeconds($wait)
+  do {
+    $entered = [McJob]::EnterKillOnCloseJob("Local\MissionControl.Job.$name.$scope")
+    if ($entered -ne 'previous job still exists') { break }
+    Start-Sleep -Milliseconds 100
+  } while ([DateTime]::UtcNow -lt $deadline)
   if ($entered -ne 'ok') {
     # Fail closed: without the job the guarantee would be a lie.
     Write-SupervisorLog "cannot start: $entered"
@@ -156,6 +169,7 @@ try {
   Write-SupervisorLog "'$name' exited with code $code; ending anything it left behind"
   exit $code
 } finally {
-  try { $mutex.ReleaseMutex() } catch { }
-  $mutex.Dispose()
+  # Keep ownership until process exit. The named job additionally covers any descendants still terminating.
+  # The mutex is abandoned on exit; the next supervisor handles AbandonedMutexException above.
+  [GC]::KeepAlive($mutex)
 }

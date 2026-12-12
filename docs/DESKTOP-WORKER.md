@@ -174,17 +174,21 @@ The scheduled task runs `deploy\windows\mc-supervisor.ps1` hidden. The superviso
 | --- | --- |
 | Stopping the task ends the worker **and** the tools it started | The supervisor puts itself in a Windows Job Object set to kill on close, before it starts anything, so every descendant is a member from its first instruction. The job's only handle is the supervisor's, so when the supervisor ends for any reason (Stop-ScheduledTask, End in Task Scheduler, a crash, sign-out) Windows ends the whole tree. Before this, stopping the task ended only `cmd.exe` and left `node.exe` holding the log. |
 | Closing a console window does not end the worker | There is no console window: the task starts the supervisor hidden, and the supervisor frees its own console and starts the worker with no window. The worker also treats a closed console (`SIGHUP`) and Ctrl+Break as a tidy stop, the same as Ctrl+C: running jobs are stopped and reported as interrupted instead of being cut off with exit code `0xC000013A`. |
-| A restart never makes two workers | Four layers, each released by Windows the moment its owner dies, so none can be stale: Task Scheduler's own "do not start a new instance" setting; a named mutex scoped to the state directory (a restart that arrives while the old tree is dying waits up to 30 seconds for it); a named pipe in the worker (`worker.lock` is only information); and, for a worker left running by the *old* task, a check of the process named in `worker.lock`. A second worker exits with code 3 and says which process holds the lock. |
-| Unrelated processes are left alone | Nothing is killed by name or image. The job holds only what the supervisor started. The installer's clean-up of an old orphaned worker (`-StopRunningWorker`) acts only on the process ID in `worker.lock` after checking it is `node` running this repository's `main.ts run`, and ends only that process and its own descendants. |
+| A restart never makes two workers | Task Scheduler ignores duplicate starts. A named mutex scopes the supervisor to the state directory; a named Job Object prevents a replacement from starting until the old job has disappeared, including its executors and helpers. A named pipe excludes other worker processes for the same configuration. The worker also checks the process named by an older worker's lock file and refuses to start if it cannot verify that process. |
+| Unrelated processes are left alone | The Job Object contains only the supervisor and its descendants. Legacy process cleanup is a one-time owner operation; the installer does not kill legacy PIDs. |
 | Lease recovery still works | Nothing about leases changed. A worker that dies cannot renew, so Mission Control expires the lease after 90 seconds and puts the job back in the queue as retryable; the tool the dead worker started is now killed with it, so it cannot go on working (or publish) behind the new attempt's back. A tidy stop (Ctrl+C, closed console, SIGTERM) still reports the job as interrupted straight away. |
 | Credentials, permissions, containment unchanged | The supervisor and the lock only start and stop processes. `worker.json`, the job environment allow-list, `claude_isolation_v1`, the profiles and the Claude launcher check are untouched. |
 
-**Replacing the old task.** A worker started by the old task can still be running after that task is stopped. `install-worker.ps1` checks for it (from `worker.lock`) and stops without changing anything unless you add `-StopRunningWorker`:
+**One-time migration from the old task (owner only).** Use an agreed maintenance window. Export the old task for rollback and close delegation. Before stopping it, identify its worker and descendant tree using the full command lines, executable paths, parent relationships and start times. Disable the old task in Task Scheduler and stop it. If the old worker or any of its verified descendants survive, use the existing manual shutdown procedure and check that each process has exited. Do not end processes by image name, guess at reused PIDs or continue when the process tree cannot be verified. Leave the task disabled and ask for help if anything is unclear. Do not delete or edit `worker.json` or remove a lock simply to force a restart.
+
+Only once the old tree is confirmed absent, run:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File workers\desktop\install-worker.ps1 -StopRunningWorker
+powershell -ExecutionPolicy Bypass -File workers\desktop\install-worker.ps1 -LegacyMigrationConfirmed
 Start-ScheduledTask -TaskName 'Mission Control Worker'
 ```
+
+The flag records the owner's confirmation; it is not a kill switch and does not bypass the check for a live old worker.
 
 Any job the old worker was running goes back to the queue when its lease ends. A console window may flash for a moment at sign-in while the supervisor starts; nothing is left on screen to close.
 

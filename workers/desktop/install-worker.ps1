@@ -7,9 +7,8 @@
   Windows Job Object. Stopping the task (Stop-ScheduledTask, End in Task Scheduler) therefore ends the worker AND those tools;
   the worker has no console window to close; and a second start cannot create a second worker. See docs/DESKTOP-WORKER.md.
 
-  Replacing an older task: a worker started by the OLD task can outlive it (stopping that task ended only cmd.exe). If one is
-  still running this script stops and says so; add -StopRunningWorker to end it (it is found from worker.lock and checked to be
-  this repository's `main.ts run`; nothing else is touched). Any job it was running goes back to the queue when its lease ends.
+  Replacing an older task requires the one-time owner migration in docs/DESKTOP-WORKER.md. This script does not end
+  legacy processes. -LegacyMigrationConfirmed means the old task is disabled and the owner has checked its tree is gone.
 
   Run it yourself, after enrolling (see docs/DESKTOP-WORKER.md):
     powershell -ExecutionPolicy Bypass -File workers\desktop\install-worker.ps1
@@ -24,7 +23,7 @@ param(
   [string]$NodePath = (Get-Command node -ErrorAction Stop).Source,
   # Lets Node trust the Windows certificate store (the tailnet certificate chain). Node 22.15 or later.
   [string]$NodeArguments = '--use-system-ca',
-  [switch]$StopRunningWorker
+  [switch]$LegacyMigrationConfirmed
 )
 $ErrorActionPreference = 'Stop'
 
@@ -43,18 +42,22 @@ if (-not (Test-Path $supervisor)) { throw "Cannot find $supervisor" }
 
 $configDir = Split-Path -Parent $config
 $logDir = Join-Path $configDir 'logs'
-New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'worker.log'
-
-# A worker started by the old task may still be running. It holds the old lock, so a new one would refuse to start beside it.
-$existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
-if ($existing -and $existing.State -eq 'Running') { Stop-ScheduledTask -TaskName $TaskName }
-$legacy = Find-McLegacyWorker -ConfigDirectory $configDir -MainScript $main
-if ($legacy) {
-  if (-not $StopRunningWorker) { throw "A worker from the old task is still running (process $($legacy.ProcessId)). Run this script again with -StopRunningWorker to end it and the tools it started." }
-  Write-Host "Stopping the old worker (process $($legacy.ProcessId)) and the tools it started"
-  Stop-McProcessTree -RootPid ([int]$legacy.ProcessId)
+$existing = Get-McTask -TaskName $TaskName
+if ($existing) {
+  $actions = @($existing.Actions)
+  $expectedConfig = [regex]::Escape((Join-Path $logDir 'supervisor-worker.json'))
+  $supervised = $actions.Count -eq 1 -and $actions[0].Arguments -match ('(?:^|\s)-ConfigFile\s+"?' + $expectedConfig + '"?\s*$')
+  if (-not $supervised -and (-not $LegacyMigrationConfirmed -or $existing.Settings.Enabled -or $existing.State -in @('Running', 'Queued'))) {
+    throw 'Legacy migration required. Disable the old task and verify its worker and every descendant have exited, then rerun with -LegacyMigrationConfirmed. See docs/DESKTOP-WORKER.md.'
+  }
+  if ($supervised) {
+    Disable-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop | Out-Null
+    Stop-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+  }
 }
+$old = Find-McLegacyWorker -ConfigDirectory $configDir
+if ($old) { throw "A previous worker is still running (PID $($old.ProcessId)). The installer will not terminate it. See docs/DESKTOP-WORKER.md." }
 
 # The supervisor starts Node directly and captures its output in the worker log.
 $runArguments = if ($PSBoundParameters.ContainsKey('ConfigDirectory')) { "run --config `"$configDir`"" } else { 'run' }

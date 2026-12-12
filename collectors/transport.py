@@ -503,7 +503,7 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
         return _collect_loop(config, directory, collect, once, hardware_collect, clock, sleep, security_observe, sources_observe)
     # One long-running collector per configuration folder. The lock is held by the OS for as long as this process lives and is
     # released the instant it ends however it ends, so a killed collector never leaves a stale lock and a restart never
-    # runs two copies. `--once` (the installer's enrolment check) does not take it, so it can run beside the service.
+    # runs two copies. `--once` is a diagnostic; the installer runs it only after the old collector has stopped.
     with ExitStack() as stack:
         try:
             stack.enter_context(run_lock(directory / "collector-instance.json"))
@@ -511,8 +511,8 @@ def run_collector(collect, once: bool, hardware_collect=None, clock=None, sleep=
             print("Another collector is already running for this configuration; this one is exiting", file=sys.stderr)
             return 3
         except OSError as error:
-            # Telemetry matters more than the guard: a folder this process cannot lock in must not stop it reporting.
-            print(f"Single-instance lock unavailable ({type(error).__name__}); continuing without it", file=sys.stderr)
+            print(f"Single-instance lock unavailable ({type(error).__name__}); refusing to start", file=sys.stderr)
+            return 3
         return _collect_loop(config, directory, collect, once, hardware_collect, clock, sleep, security_observe, sources_observe)
 
 

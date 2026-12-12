@@ -33,7 +33,7 @@ export type LockEnv = {
   pid?: number;
   /** Is this process alive? (POSIX lock only.) */
   alive?: (pid: number) => boolean;
-  /** The command line of a process, or null if there is no such process. (Windows legacy check only.) */
+  /** The command line, null only for confirmed absence, or a rejected promise if inspection failed. (Windows only.) */
   commandLineOf?: (pid: number) => Promise<string | null>;
   /** Called with a line about what the lock is doing. */
   say?: (line: string) => void;
@@ -138,25 +138,39 @@ export async function acquireInstanceLock(dir: string, options: { waitMs?: numbe
 async function refuseLegacyHolder(file: string, pid: number, options: LockEnv, deadline: number, wait: (ms: number) => Promise<void>): Promise<void> {
   const commandLineOf = options.commandLineOf ?? windowsCommandLine;
   for (;;) {
-    let holder = 0;
-    try { holder = Number(readFileSync(file, "utf8").trim()); } catch { return; }
-    if (!(holder > 0) || holder === pid) return;
+    let holder: number;
+    try {
+      holder = Number(readFileSync(file, "utf8").trim());
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw new Error("Cannot check the previous worker lock; refusing to start", { cause: error });
+    }
+    if (!Number.isSafeInteger(holder) || holder <= 0 || holder > 0xffffffff) {
+      throw new Error("The previous worker lock does not name a valid PID; refusing to start");
+    }
+    if (holder === pid) return;
     const line = await commandLineOf(holder);
-    if (!line || !/main\.ts"?\s+run(\s|$)/i.test(line) || !/node(\.exe)?"?\s/i.test(line)) return;
+    if (line === null || !/main\.ts"?\s+run(\s|$)/i.test(line) || !/node(\.exe)?"?\s/i.test(line)) return;
     if (Date.now() >= deadline) throw new AlreadyRunning(holder);
     options.say?.(`A worker started by an older version is still running (process ${holder}); waiting for it to end`);
     await wait(500);
   }
 }
 
-/** The command line of a process, from Windows. Null when there is no such process or it cannot be read. */
+/** A missing process and a failed inspection are different outcomes; only confirmed absence returns null. */
 export function windowsCommandLine(pid: number): Promise<string | null> {
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p) { $p.CommandLine }`;
-  return new Promise((resolveLine) => {
+  const script = "$ErrorActionPreference = 'Stop'; " +
+    '$p = Get-CimInstance Win32_Process -Filter "ProcessId=' + Math.trunc(pid) + '"; ' +
+    "if ($null -eq $p) { 'MISSING' } " +
+    "elseif ([string]::IsNullOrWhiteSpace($p.CommandLine)) { throw 'Command line unavailable' } " +
+    "else { 'FOUND:' + $p.CommandLine }";
+  return new Promise((resolveLine, reject) => {
     execFile(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, timeout: 15_000 }, (error, stdout) => {
       const text = String(stdout ?? "").trim();
-      resolveLine(error || !text ? null : text);
+      if (!error && text === "MISSING") resolveLine(null);
+      else if (!error && text.startsWith("FOUND:") && text.slice(6).trim()) resolveLine(text.slice(6));
+      else reject(new Error("Cannot inspect the process named in the previous worker lock (PID " + pid + "); refusing to start", { cause: error }));
     });
   });
 }

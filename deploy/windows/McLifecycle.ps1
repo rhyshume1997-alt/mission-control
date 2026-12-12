@@ -1,6 +1,5 @@
 <#
-  Helpers shared by the Mission Control Windows installers (dot-source this file). Nothing here kills by name or image: every
-  process it ends is one it was handed by process ID, checked against what that process is, plus its own children.
+  Helpers shared by the Mission Control Windows installers. Process discovery is read-only; shutdown is through Task Scheduler.
 #>
 
 function New-McSupervisedAction {
@@ -27,51 +26,104 @@ function New-McSupervisedAction {
   New-ScheduledTaskAction -Execute $powershell -Argument $argument -WorkingDirectory $WorkingDirectory
 }
 
-function Get-McChildren {
-  <# The processes that descend from $RootPid. A child counts only if it was created after its parent (a reused parent ID never matches an older process). #>
-  param([Parameter(Mandatory)][int]$RootPid)
-  $all = @(Get-CimInstance Win32_Process)
-  $byId = @{}
-  foreach ($p in $all) { $byId[[int]$p.ProcessId] = $p }
-  $found = New-Object System.Collections.Generic.List[object]
-  $queue = New-Object System.Collections.Generic.Queue[int]
-  $queue.Enqueue($RootPid)
-  while ($queue.Count -gt 0) {
-    $parent = $queue.Dequeue()
-    $parentStart = if ($byId.ContainsKey($parent)) { $byId[$parent].CreationDate } else { [datetime]::MinValue }
-    foreach ($p in $all) {
-      if ([int]$p.ParentProcessId -eq $parent -and [int]$p.ProcessId -ne $parent -and $p.CreationDate -ge $parentStart) { $found.Add($p); $queue.Enqueue([int]$p.ProcessId) }
-    }
+function Get-McTask {
+  param([Parameter(Mandatory)][string]$TaskName)
+  if ($TaskName -notmatch '^[a-zA-Z0-9 _.-]+$') { throw 'Invalid scheduled task name.' }
+  try {
+    Get-ScheduledTask -TaskPath '\' -TaskName $TaskName -ErrorAction Stop
+  } catch {
+    if ($_.FullyQualifiedErrorId -notlike 'CmdletizationQuery_NotFound*') { throw }
   }
-  $found
 }
 
 function Find-McLegacyWorker {
-  <#
-    A worker started by the old scheduled task (cmd.exe wrapper) can outlive that task: Stop-ScheduledTask ended cmd.exe only.
-    It is identified from the worker's own lock file (worker.lock holds its process ID) and checked: the process must be node
-    and its command line must be `<main.ts> run` for this repository. Returns the process or $null.
-  #>
-  param([Parameter(Mandatory)][string]$ConfigDirectory, [Parameter(Mandatory)][string]$MainScript)
+  <# Read-only check. Never guess whether an unreadable result means the old worker has stopped. #>
+  param([Parameter(Mandatory)][string]$ConfigDirectory)
   $lock = Join-Path $ConfigDirectory 'worker.lock'
-  if (-not (Test-Path -LiteralPath $lock)) { return $null }
-  $text = (Get-Content -LiteralPath $lock -Raw -ErrorAction SilentlyContinue)
+  try { $text = Get-Content -LiteralPath $lock -Raw -ErrorAction Stop }
+  catch [System.Management.Automation.ItemNotFoundException] { return }
   $workerPid = 0
-  if (-not $text -or -not [int]::TryParse($text.Trim(), [ref]$workerPid) -or $workerPid -le 0) { return $null }
-  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$workerPid" -ErrorAction SilentlyContinue
-  if (-not $p -or $p.Name -ne 'node.exe') { return $null }
-  $command = [string]$p.CommandLine
-  if ($command.IndexOf($MainScript, [StringComparison]::OrdinalIgnoreCase) -lt 0 -or $command -notmatch '\srun(\s|$)') { return $null }
-  # The lock was written when that process started, so the process cannot be younger than its lock file.
-  if ($p.CreationDate -gt (Get-Item -LiteralPath $lock).LastWriteTime.AddSeconds(5)) { return $null }
-  $p
+  if (-not $text -or -not [int]::TryParse($text.Trim(), [ref]$workerPid) -or $workerPid -le 0) {
+    throw 'The previous worker lock does not name a valid PID. Confirm the old worker has stopped before retrying.'
+  }
+  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$workerPid" -ErrorAction Stop
+  if (-not $p -or $p.Name -ne 'node.exe') { return }
+  if ([string]::IsNullOrWhiteSpace($p.CommandLine)) { throw "Cannot inspect the worker lock holder (PID $workerPid)." }
+  if ($p.CommandLine -match 'main\.ts"?\s+run(\s|$)') { $p }
 }
 
-function Stop-McProcessTree {
-  <# Ends one verified process and everything that descends from it. Children first. #>
-  param([Parameter(Mandatory)][int]$RootPid)
-  $tree = @(Get-McChildren -RootPid $RootPid)
-  [array]::Reverse($tree)
-  foreach ($p in $tree) { Stop-Process -Id ([int]$p.ProcessId) -Force -ErrorAction SilentlyContinue }
-  Stop-Process -Id $RootPid -Force -ErrorAction SilentlyContinue
+function Get-McCollectorProcesses {
+  param([string]$Directory, [string]$LegacyImage)
+  $config = [regex]::Escape((Join-Path $Directory 'logs\supervisor-collector.json'))
+  $script = [regex]::Escape((Join-Path $Directory 'windows_collector.py'))
+  $legacyName = if ($LegacyImage) { [IO.Path]::GetFileName($LegacyImage) } else { '' }
+  $all = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+  $roots = @($all | Where-Object {
+    $p = $_
+    $line = [string]$p.CommandLine
+    if ($p.Name -eq 'powershell.exe') { return $line -match ('(?:^|\s)-ConfigFile\s+"?' + $config + '"?\s*$') }
+    if ($p.Name -notmatch '^python(?:[\d.]+)?w?\.exe$' -and $p.Name -ne $legacyName) { return $false }
+    if ($line -match ('(?:^|\s)"?' + $script + '"?(?:\s|$)')) { return $true }
+    # Old installers used a relative script argument. Windows does not expose the current directory via CIM.
+    # With the old executable name, treat any unresolved relative match as a possible incumbent, not a PID to kill.
+    if ($legacyName -and ($p.Name -eq $legacyName -or $p.Name -match '^python(?:[\d.]+)?w?\.exe$')) {
+      if (-not $line) { throw "Cannot inspect a possible legacy collector (PID $($p.ProcessId))." }
+      return $line -match '(?:^|\s)"?windows_collector\.py"?(?:\s|$)'
+    }
+    return $false
+  })
+  $known = @{}
+  $queue = [System.Collections.Generic.Queue[object]]::new()
+  foreach ($p in $roots) { if (!$p.CreationDate) { throw 'Cannot verify a collector process start time.' }; $queue.Enqueue($p) }
+  while ($queue.Count) {
+    $p = $queue.Dequeue()
+    if ($known.ContainsKey([int]$p.ProcessId)) { continue }
+    $known[[int]$p.ProcessId] = $p
+    foreach ($child in $all) {
+      if ($child.ParentProcessId -eq $p.ProcessId -and $child.ProcessId -ne $p.ProcessId) {
+        if (!$child.CreationDate) { throw 'Cannot verify a collector descendant start time.' }
+        if ($child.CreationDate -ge $p.CreationDate) { $queue.Enqueue($child) }
+      }
+    }
+  }
+  $known.Values
+}
+
+function Stop-McCollectorTask {
+  param([Parameter(Mandatory)][string]$TaskName, [Parameter(Mandatory)][string]$Directory)
+  $task = Get-McTask -TaskName $TaskName
+  if (-not $task) { return }
+  Disable-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop | Out-Null
+  # Stop must still run if inspecting the old action fails. No installation files have been touched.
+  $legacyImage = ''
+  try {
+    $actions = @($task.Actions)
+    if ($actions.Count -ne 1) { throw 'Cannot verify the existing collector task action.' }
+    $action = $actions[0]
+    $config = [regex]::Escape((Join-Path $Directory 'logs\supervisor-collector.json'))
+    $script = [regex]::Escape((Join-Path $Directory 'windows_collector.py'))
+    if ($action.Arguments -notmatch ('(?:^|\s)-ConfigFile\s+"?' + $config + '"?\s*$')) {
+      if ($action.Arguments -notmatch ('^\s*"?(?:windows_collector\.py|' + $script + ')"?\s*$') -or
+          -not $action.WorkingDirectory -or [IO.Path]::GetFullPath($action.WorkingDirectory).TrimEnd('\') -ne $Directory.TrimEnd('\')) {
+        throw 'Cannot verify that the existing collector action belongs to this installation.'
+      }
+      if ($action.Arguments -match '^\s*"?windows_collector\.py"?\s*$') { $legacyImage = $action.Execute }
+    }
+    $before = @(Get-McCollectorProcesses -Directory $Directory -LegacyImage $legacyImage)
+  } finally {
+    Stop-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+  }
+  $deadline = [DateTime]::UtcNow.AddSeconds(30)
+  do {
+    $now = Get-McTask -TaskName $TaskName
+    if (-not $now -or $now.Settings.Enabled) { throw 'The existing collector task is no longer disabled.' }
+    $still = @(Get-McCollectorProcesses -Directory $Directory -LegacyImage $legacyImage)
+    foreach ($p in $before) {
+      $current = Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$p.ProcessId)" -ErrorAction Stop
+      if ($current -and (!$current.CreationDate -or $current.CreationDate -eq $p.CreationDate)) { $still += $current }
+    }
+    if ($now.State -notin @('Running', 'Queued') -and $still.Count -eq 0) { return }
+    Start-Sleep -Milliseconds 400
+  } while ([DateTime]::UtcNow -lt $deadline)
+  throw 'The previous collector or a possible descendant is still running. The task remains disabled; identify and stop the old collector before retrying.'
 }
