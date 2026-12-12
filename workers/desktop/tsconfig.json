@@ -4,5 +4,5 @@
     "types": ["node"],
     "baseUrl": "../.."
   },
-  "include": [".", "../../src/lib/mission/workers", "../../src/lib/mission/host/worker-store.ts", "../../src/lib/mission/host/worker-router.ts"]
+  "include": [".", "../../scripts/diagnose-chatgpt.ts", "../../src/lib/mission/workers", "../../src/lib/mission/host/worker-store.ts", "../../src/lib/mission/host/worker-router.ts"]
 }
