@@ -354,7 +354,7 @@ async function runWorkerScenarios(cfg, decoys, decoyProcs, decoysAlive) {
   remember(...crashTree);
   guard(workerTask);
   const crash = ps(
-    '$ErrorActionPreference = "Stop"; $set = @($env:T_PROCESSES | ConvertFrom-Json); $tracked = @{}; ' +
+    '$ErrorActionPreference = "Stop"; $set = ConvertFrom-Json -InputObject $env:T_PROCESSES; $tracked = @{}; ' +
     'foreach ($i in $set) { ' +
     '  $p = Get-Process -Id ([int]$i.pid) -ErrorAction Stop; $null = $p.Handle; ' +
     '  $c = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $i.pid) -ErrorAction Stop; ' +
