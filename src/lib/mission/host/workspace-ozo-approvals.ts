@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { SessionUser } from "./auth.ts";
+import { DelegationGateClosed } from "./agents-store.ts";
 import { ExecutionRefused, type Executions } from "./workspace-executions.ts";
 import type { Relay } from "./workspace-relay.ts";
 import { handOffText } from "../workspace/ozo-route.ts";
@@ -266,10 +267,13 @@ export function createOzoApprovals(db: DatabaseSync, deps: {
           result = { action: "send", executionId, taskId: null, chatId: target };
         }
       } catch (e) {
-        // A refusal from the relay happens before anything is created: failed. Anything else leaves it unknown: uncertain, never retried.
-        const known = e instanceof ExecutionRefused;
-        db.prepare("update ws_ozo_proposals set state = ?, finished_at = ? where id = ?").run(known ? "failed" : "uncertain", deps.clock(), rec.id);
-        return { ok: false, state: known ? "failed" : "uncertain", message: e instanceof Error ? e.message : "That could not be done." };
+        // Only a known refusal before task creation is a clean failure. An unknown outcome is never retried.
+        const gateClosed = e instanceof DelegationGateClosed;
+        const state = gateClosed || e instanceof ExecutionRefused ? "failed" : "uncertain";
+        const message = gateClosed ? "The agents scheduling gate is closed, so no task was created."
+          : e instanceof Error ? e.message : "That could not be done.";
+        db.prepare("update ws_ozo_proposals set state = ?, finished_at = ? where id = ?").run(state, deps.clock(), rec.id);
+        return { ok: false, state, message };
       }
       deps.fault?.("after_execute");
       db.prepare("update ws_ozo_proposals set state = 'completed', result = ?, execution_id = ?, finished_at = ? where id = ? and state = 'claimed'").run(JSON.stringify(result), executionId, deps.clock(), rec.id);

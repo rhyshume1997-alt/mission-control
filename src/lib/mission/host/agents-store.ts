@@ -22,6 +22,13 @@ export class AgentsError extends Error {
     this.status = status;
   }
 }
+// Raised by delegation before it creates a task.
+export class DelegationGateClosed extends AgentsError {
+  constructor() {
+    super(403, "gate_closed");
+  }
+}
+
 const fail = (status: number, code: string): never => {
   throw new AgentsError(status, code);
 };

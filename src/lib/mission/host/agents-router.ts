@@ -38,7 +38,7 @@ import { chainStepInput, chainStepTitle, createReviewStore, reviewRequest, type 
 import { capabilityRegistry } from "../agents/capabilities.ts";
 import { active as activeState } from "../agents/task-state.ts";
 import { estimateReservation, reservationLimits, stepRole, type StepRole } from "../agents/reservation.ts";
-import { AgentsError, agentLimits, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
+import { AgentsError, DelegationGateClosed, agentLimits, cloudCapBudget, createAgentsStore, dimensions, gatesSchema, isCloudRoute, registerInput, type TaskRow } from "./agents-store.ts";
 
 export type AgentsOptions = {
   /** Develop access (an agent editing its own branch). Off unless the host switches it on; read-only and research are unaffected. */
@@ -1193,7 +1193,7 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
      * exactly as if the owner had created it on the Agents page. Same gates, budgets, review rules and global stop.
      */
     delegate(user: SessionUser, input: { agentId: string; title: string; objective: string; project: string; repo: string | null; baseBranch: string | null; profile: "read_only" | "research" | "develop"; author: ExecutorId; reviewer: ExecutorId | null; authorModel?: string | null; reviewerModel?: string | null; maxRevisions: number; timeoutMs: number; approval?: string; /** A relay follow-up in a project: the stable folder key, and the earlier session the host looked up (never one a client sent). */ session?: { key: string; resumeId: string | null}; /** Creative work in the owner's video project. Only the relay's own creative path sets it. */ creative?: { renders: boolean } }): { rootTaskId: string; reviewId: string } {
-      if (!store.gates().schedule) throw new AgentsError(403, "gate_closed");
+      if (!store.gates().schedule) throw new DelegationGateClosed();
       if (store.stopped()) throw new AgentsError(409, "global_stop");
       if (input.profile === "develop" && !options.developLive) throw new AgentsError(403, "develop_disabled");
       if (input.creative && (input.author !== "claude_code" || input.profile !== "develop" || input.repo || input.session)) throw new AgentsError(400, "creative_needs_claude_code_develop");
