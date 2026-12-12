@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import type { CharacterManifest, CharacterId } from "@/lib/mission/characters/manifest";
 import { cast } from "@/lib/mission/characters/cast";
 import { characterForRoute, usageFor, type CharacterStatus, type OfficeSnapshot } from "@/lib/mission/characters/office-state";
+import { executorOfficeWords } from "@/lib/mission/workers/protocol";
 import { CharacterSprite } from "./sprite";
 import { CharacterActions } from "./office-actions";
 import { SysMonitoring } from "./office-sys-monitoring";
@@ -45,7 +46,7 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
   const models = status.id === "qwen"
     ? [...new Set([...(snapshot?.workers.flatMap((w) => w.executors.filter((e) => e.id === "ollama").flatMap((e) => e.models)) ?? []), ...(snapshot?.localModels ?? [])])].filter((m) => m.toLowerCase().startsWith("qwen"))
     : status.id === "ozo" ? (snapshot?.ozo?.warmModel ? [`${snapshot.ozo.warmModel} (loaded)`] : [])
-    : tool ? (snapshot?.workers.flatMap((w) => w.executors.filter((e) => e.id === tool.id).map((e) => `${tool.label}: ${e.verified ? "installed, version checked" : "not verified"}`)) ?? [])
+    : tool ? (snapshot?.workers.flatMap((w) => w.executors.filter((e) => e.id === tool.id).map((e) => `${tool.label}: ${executorOfficeWords(e)}`)) ?? [])
     : [];
 
   return (

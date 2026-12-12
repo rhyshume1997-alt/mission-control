@@ -15,7 +15,7 @@ export const ONE_SHOT_WINDOW_MS = 20_000;
 export type OfficeTask = { id: string; agentId: string; title: string; kind: string; state: string; providerId: string; modelId: string; createdAt: number; startedAt: number | null; finishedAt: number | null };
 export type OfficeRun = { id: string; taskId: string; providerId: string; modelId: string; locality: string; finishedAt: number; outcome: string; tokens: number | null; apiUsdMicro: number | null };
 export type OfficeReview = { id: string; state: string; phase: "author" | "review"; currentTaskId: string; rootTaskId: string; revisions: number; authorRoute: { providerId: string; modelId: string }; reviewerRoute: { providerId: string; modelId: string } | null; updatedAt: number };
-export type OfficeWorker = { id: string; name: string; online: boolean; lastSeen: number | null; resources: { ramFreeBytes: number; ramTotalBytes: number; vramFreeBytes: number | null; vramTotalBytes: number | null; gpuUtil: number | null; mode: string } | null; executors: { id: string; verified: boolean; models: string[] }[] };
+export type OfficeWorker = { id: string; name: string; online: boolean; lastSeen: number | null; resources: { ramFreeBytes: number; ramTotalBytes: number; vramFreeBytes: number | null; vramTotalBytes: number | null; gpuUtil: number | null; mode: string } | null; executors: { id: string; verified: boolean; reason?: string; models: string[] }[] };
 export type OfficeSnapshot = {
   at: number;
   ozo: { configured: boolean; admission: string | null; generation: "busy" | "quarantined" | "idle"; warmModel: string | null } | null;
