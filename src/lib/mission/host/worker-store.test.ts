@@ -45,6 +45,14 @@ it("a restricted device Claude step is started only by a worker that declared cl
 
 const lost = (fn: () => unknown) => assert.throws(fn, (e: unknown) => e instanceof WorkerError && e.status === 409);
 
+it("a heartbeat keeps an unverified executor's reason for the owner to read", () => {
+  const s = setup();
+  const reason = "needs sign-in (OpenAI is not connected in OpenCode yet)";
+  s.store.heartbeat(s.worker, { resources: resources(s.now()), executors: [{ id: "chatgpt", version: "opencode v2.4.5", verified: false, reason, models: [] }], running: [] });
+  const listed = s.store.list().find((w) => w.id === s.workerId);
+  assert.deepEqual(listed?.executors, [{ id: "chatgpt", version: "opencode v2.4.5", verified: false, reason, models: [] }]);
+});
+
 it("enrolment tokens are single use, expire after 15 minutes and are stored only as hashes", () => {
   const s = setup();
   const { token } = s.store.createEnrolment("owner@example.test");

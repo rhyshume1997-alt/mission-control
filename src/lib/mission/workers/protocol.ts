@@ -84,6 +84,37 @@ export const executorInfo = z.strictObject({
 });
 export type ExecutorInfo = z.infer<typeof executorInfo>;
 
+/** One line of plain text from a stored reason. Controls and newlines cannot start a second log line. */
+export function plainExecutorReason(reason: string | undefined): string | null {
+  if (!reason) return null;
+  const text = reason.replace(/[^\x20-\x7e]/g, " ").replace(/ +/g, " ").trim().slice(0, 120);
+  return text || null;
+}
+
+/**
+ * The worker log's phrase for one executor. The stored reason is appended only when the check did not pass.
+ * A verified executor shows its version, and a reason on that row is not printed.
+ */
+export function executorLogPhrase(info: { id: string; verified: boolean; version: string | null; reason?: string }): string {
+  if (info.verified) return `${info.id} ${info.version ?? "ok"}`;
+  const why = plainExecutorReason(info.reason);
+  return why ? `${info.id} not available: ${why}` : `${info.id} not available`;
+}
+
+/** The Agents page note. Empty when the executor passed its check. */
+export function executorUnverifiedNote(info: { verified: boolean; reason?: string }): string {
+  if (info.verified) return "";
+  const why = plainExecutorReason(info.reason);
+  return why ? ` (not verified: ${why})` : " (not verified)";
+}
+
+/** The character sheet's words for the same check. */
+export function executorOfficeWords(info: { verified: boolean; reason?: string }): string {
+  if (info.verified) return "installed, version checked";
+  const why = plainExecutorReason(info.reason);
+  return why ? `not verified: ${why}` : "not verified";
+}
+
 const leaseAuth = { leaseId: leaseIdSchema, leaseToken: secretish };
 
 export const heartbeatRequest = z.strictObject({

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client";
+import { executorUnverifiedNote } from "@/lib/mission/workers/protocol";
 
 /**
  * The desktop worker: enrol it with a single-use token, see whether it is online and what it reports, read job logs and
@@ -10,7 +11,7 @@ import { usePlatformSession, moduleVisible } from "@/lib/mission/platform/client
 type Worker = {
   id: string; name: string; createdAt: number; revokedAt: number | null; lastSeen: number | null; online: boolean; upgradeNeeded?: boolean;
   resources: { ramFreeBytes: number; ramTotalBytes: number; vramFreeBytes: number | null; vramTotalBytes: number | null; gpuUtil: number | null; mode: string } | null;
-  executors: { id: string; version: string | null; verified: boolean; models: string[] }[] | null;
+  executors: { id: string; version: string | null; verified: boolean; reason?: string; models: string[] }[] | null;
   leases: { leaseId: string; taskId: string; attempt: number; executor: string; expiresAt: number }[];
 };
 
@@ -81,7 +82,7 @@ export function WorkersPanel() {
               </p>
             )}
             {w.executors && w.executors.length > 0 && (
-              <p className="mt-1 text-sm text-muted">Executors: {w.executors.map((e) => `${e.id}${e.verified ? "" : " (not verified)"}`).join(", ")}</p>
+              <p className="mt-1 text-sm text-muted">Executors: {w.executors.map((e) => `${e.id}${executorUnverifiedNote(e)}`).join(", ")}</p>
             )}
             {w.leases.map((l) => (
               <p key={l.leaseId} className="mt-1 text-sm">

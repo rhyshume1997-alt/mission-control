@@ -3,7 +3,7 @@ import { restrictedExecutors } from "../../src/lib/mission/workers/delegation-cl
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admit } from "../../src/lib/mission/workers/admission.ts";
-import { gpuExecutors, workerLimits, type ExecutorInfo, type Job, type Resources } from "../../src/lib/mission/workers/protocol.ts";
+import { executorLogPhrase, gpuExecutors, workerLimits, type ExecutorInfo, type Job, type Resources } from "../../src/lib/mission/workers/protocol.ts";
 import { collectArtefacts } from "./artefacts.ts";
 import { ServerError, type Client } from "./client.ts";
 import type { WorkerConfig } from "./config.ts";
@@ -137,7 +137,7 @@ export function createWorker(deps: WorkerDeps) {
   async function refreshInfo() {
     const env = jobEnv({ tempDir: deps.dataDir, emptyHooksDir: hooksDir, source: deps.baseEnv });
     infos = await Promise.all(deps.executors.map((e) => e.info(env, deps.dataDir)));
-    say(`Executors: ${infos.map((i) => `${i.id} ${i.verified ? (i.version ?? "ok") : "not available"}`).join(", ") || "none enabled"}`);
+    say(`Executors: ${infos.map((i) => executorLogPhrase(i)).join(", ") || "none enabled"}`);
   }
 
   /** The (executor, model) pairs this desktop could start right now. Subscription CLIs are offered for owner-started jobs only; the server and the executor both check that again. */

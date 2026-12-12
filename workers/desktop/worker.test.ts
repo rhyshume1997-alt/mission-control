@@ -567,6 +567,37 @@ it("a Claude Code launcher with extra or widening arguments is never run: it is 
   assert.equal(asked, 0);
   assert.equal(existsSync(ran), false);
 });
+
+it("an unverified executor's stored reason is printed, and that executor is still not offered", async () => {
+  const said: string[] = [];
+  const dataDir = mkdtempSync(join(root, "reason-"));
+  const reason = "needs sign-in (OpenAI is not connected in OpenCode yet)";
+  const worker = createWorker({
+    config: { dataDir } as WorkerConfig,
+    dataDir,
+    client: {} as never,
+    say: (line) => said.push(line),
+    probe,
+    executors: [
+      {
+        id: "chatgpt",
+        info: async () => ({ id: "chatgpt", version: "opencode v2.4.5", verified: false, reason: `${reason}\nsecond line`, models: [] }),
+        run: async () => { throw new Error("not started"); },
+      },
+      {
+        id: "claude_code",
+        info: async () => ({ id: "claude_code", version: "2.1.337 (Claude Code)", verified: true, reason: "should not be printed", models: [] }),
+        run: async () => { throw new Error("not started"); },
+      },
+    ],
+  });
+  await worker.refreshInfo();
+  assert.deepEqual(said, [`Executors: chatgpt not available: ${reason} second line, claude_code 2.1.337 (Claude Code)`]);
+  const pairs = worker.admissiblePairs(await probe());
+  assert.equal(pairs.some((p) => p.executor === "chatgpt"), false);
+  assert.deepEqual(pairs.map((p) => p.executor), ["claude_code"]);
+});
+
 it("research jobs may read the web but never edit, write or run commands", () => {
   const research = claudeToolPolicy("research", ["Read", "Edit", "Bash(npm test:*)"]);
   assert.deepEqual(research.tools, ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "the worker's develop list is not used");
