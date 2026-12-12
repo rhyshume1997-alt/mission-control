@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Panel } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
-import { inOzoOrder, ozoHeadline, ozoSectionTitles } from "@/lib/mission/ozo/updates";
+import { briefingClosing, currentBriefingLead, inOzoOrder, ozoHeadline, ozoSectionTitles, staleBriefingLead } from "@/lib/mission/ozo/updates";
 import type { Briefing } from "@/lib/mission/agents/briefing";
 
 /**
@@ -56,10 +56,10 @@ export function OzoBriefing({ heading = "Morning briefing" }: { heading?: string
                   {s.current.map((i) => (
                     <li key={i.id} className="min-w-0 break-words">
                       <span className={`mr-2 text-xs font-medium uppercase ${tone[i.severity ?? "info"]}`}>{i.severity && i.severity !== "info" ? i.severity : ""}</span>
-                      {i.title}. <span className="text-muted">{i.detail}</span>
+                      {currentBriefingLead(i.origin)}{i.title}. <span className="text-muted">{i.detail}</span>
                     </li>
                   ))}
-                  {s.stale.map((i) => <li key={i.id} className="break-words text-muted">Older than 36 hours, not counted: {i.title}.</li>)}
+                  {s.stale.map((i) => <li key={i.id} className="break-words text-muted">{staleBriefingLead(i.origin)}{i.title}.</li>)}
                 </ul>
               )}
             </section>
@@ -67,7 +67,7 @@ export function OzoBriefing({ heading = "Morning briefing" }: { heading?: string
           {latest.briefing.sourcesUnavailable.length > 0 && (
             <p className="text-muted">Not connected, so not reported: {inOzoOrder(latest.briefing.sourcesUnavailable.map((id) => ({ id }))).map(({ id }) => ozoSectionTitles[id] ?? id).join(", ")}.</p>
           )}
-          <p className="text-xs text-subtle">Every line comes from a recorded job, proposal, incident or service report. Nothing is estimated.</p>
+          <p className="text-xs text-subtle">{briefingClosing(latest.briefing)}</p>
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3 text-xs text-muted">

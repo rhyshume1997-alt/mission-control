@@ -177,6 +177,28 @@ export function ozoHeadline(b: Briefing): string {
 
 const longDate = (ms: number, zone: string) => new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(ms);
 
+/** True when any line was supplied as demonstration data. The morning-briefing builder never sets this; a fixture can. */
+export function isDemonstration(b: Briefing): boolean {
+  return b.sections.some((s) => [...s.current, ...s.stale].some((i) => i.origin === "fixture"));
+}
+
+/** Words in front of a current line. A fixture is named as demo even when its source text looks like a real record. */
+export function currentBriefingLead(origin: BriefingItem["origin"]): string {
+  return origin === "fixture" ? "Demo, not a record: " : "";
+}
+
+/** Words in front of a stale line. Stale stays labelled stale, and a stale fixture stays labelled demo as well. */
+export function staleBriefingLead(origin: BriefingItem["origin"]): string {
+  return origin === "fixture" ? "Older than 36 hours, not counted, demo, not a record: " : "Older than 36 hours, not counted: ";
+}
+
+/** The last sentence. It claims every line is a record only when none of them is a demonstration. */
+export function briefingClosing(b: Briefing): string {
+  return isDemonstration(b)
+    ? "This briefing includes demonstration lines. A demo line is not a recorded job, proposal, incident or service report."
+    : "Every line comes from a recorded job, proposal, incident or service report. Nothing is estimated.";
+}
+
 /** The factual list: the same sections in plain text, for a person or a screen reader. Nothing here needs a model. */
 export function briefingText(b: Briefing, o: { since: number | null; zone: string }): string {
   const lines: string[] = [`Morning briefing, ${longDate(b.generatedAt, o.zone)}`];
@@ -188,12 +210,12 @@ export function briefingText(b: Briefing, o: { since: number | null; zone: strin
     if (s.state === "unavailable") { unavailable.push(title); continue; }
     lines.push(title);
     if (s.state === "empty") lines.push("- Nothing recorded.");
-    for (const i of s.current) lines.push(`- ${i.title}${i.title.endsWith("?") ? "" : "."} ${i.detail}${(i as { overdue: boolean }).overdue ? " Overdue." : ""}`);
-    for (const i of s.stale) lines.push(`- Older than 36 hours, not counted: ${i.title}. ${i.detail}`);
+    for (const i of s.current) lines.push(`- ${currentBriefingLead(i.origin)}${i.title}${i.title.endsWith("?") ? "" : "."} ${i.detail}${(i as { overdue: boolean }).overdue ? " Overdue." : ""}`);
+    for (const i of s.stale) lines.push(`- ${staleBriefingLead(i.origin)}${i.title}. ${i.detail}`);
     lines.push("");
   }
   if (unavailable.length) lines.push(`Not connected, so not reported: ${unavailable.join(", ")}.`);
-  lines.push("Every line comes from a recorded job, proposal, incident or service report. Nothing is estimated.");
+  lines.push(briefingClosing(b));
   return lines.join("\n");
 }
 

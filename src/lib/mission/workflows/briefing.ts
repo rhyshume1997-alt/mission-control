@@ -43,14 +43,17 @@ export function briefingInput(f: BriefingFacts): BriefingInput {
   return out;
 }
 
+const demoTag = (origin: BriefingItem["origin"]) => (origin === "fixture" ? "[demo, not a record] " : "");
+
 export function renderBriefing(b: Briefing, workspace: string): string {
   const lines = [`# Daily business briefing: ${clean(workspace, 40)}`, `Generated ${new Date(b.generatedAt).toISOString()}. ${b.headline}`, ""];
+  if (b.sections.some((s) => [...s.current, ...s.stale].some((i) => i.origin === "fixture"))) lines.push("Demonstration items are labelled demo and are not records.", "");
   for (const s of b.sections) {
     lines.push(`## ${s.title}`);
     if (s.state === "unavailable") lines.push("Not connected: no data source supplies this, so it is unknown (not clear).");
     else if (s.state === "empty") lines.push("Nothing recorded.");
-    else for (const i of s.current) lines.push(`- [${i.severity ?? "info"}] ${i.title}: ${i.detail} (${i.source}, ${new Date(i.at).toISOString().slice(0, 16).replace("T", " ")} UTC${i.overdue ? ", overdue" : ""})`);
-    for (const i of s.stale) lines.push(`- [stale, not counted] ${i.title} (${i.source}, ${new Date(i.at).toISOString().slice(0, 10)})`);
+    else for (const i of s.current) lines.push(`- ${demoTag(i.origin)}[${i.severity ?? "info"}] ${i.title}: ${i.detail} (${i.source}, ${new Date(i.at).toISOString().slice(0, 16).replace("T", " ")} UTC${i.overdue ? ", overdue" : ""})`);
+    for (const i of s.stale) lines.push(`- [stale, not counted] ${demoTag(i.origin)}${i.title} (${i.source}, ${new Date(i.at).toISOString().slice(0, 10)})`);
     lines.push("");
   }
   return lines.join("\n").slice(0, 30_000);
