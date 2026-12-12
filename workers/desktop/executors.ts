@@ -4,6 +4,7 @@ import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { validSessionId, type ExecutorId, type ExecutorInfo, type Job, type Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
+import { codexRefusal, geminiCliRefusal, grokRefusal } from "./containment.ts";
 import { NotLaunched, runProcess, runQuick, type RunOptions, type RunResult } from "./process.ts";
 import { resolveRenderStart, resolveRenderOther } from "../../src/lib/mission/workspace/creative.ts";
 import type { CreativeRun, JobDirs } from "./workspace.ts";
@@ -492,6 +493,9 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
             if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
             const event = parseLine(line);
             if (!event) return;
+            // Reported only from Codex's own output (containment.ts); Codex stays refused whatever this reports.
+            const refusal = codexRefusal(event);
+            if (refusal) ctx.refused(refusal.action);
             const item = obj(event.item);
             if (!begun && resumeId && (event.type === "thread.started" || event.type === "turn.started" || event.type === "item.completed")) {
               begun = true;
@@ -805,6 +809,7 @@ export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Gemini approval mode ${mode}`);
       let text = "";
       let session: string | null = null;
+      const uses = new Map<string, string>();
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
       const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
@@ -812,6 +817,8 @@ export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"
           if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
           const event = parseLine(line);
           if (!event) return;
+          const refusal = geminiCliRefusal(event, uses);
+          if (refusal) ctx.refused(refusal.action);
           if (event.type === "init" && typeof event.session_id === "string" && !session) {
             session = event.session_id;
             ctx.log(`Gemini session ${session} started (model ${typeof event.model === "string" ? clip(event.model, 60) : "unknown"})`);
@@ -881,6 +888,8 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
               saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
             }
             if (!event) { if (line.trim()) ctx.log(clip(stripAnsi(line), 300)); return; }
+            const refusal = grokRefusal(event);
+            if (refusal) ctx.refused(refusal.action);
             if (event.type === "assistant") {
               for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
                 const p = obj(part);
