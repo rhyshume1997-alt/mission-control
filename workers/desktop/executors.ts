@@ -939,15 +939,53 @@ export function parseOpenAiModels(listing: string): string[] {
   return out.slice(0, 32);
 }
 /**
- * How OpenAI is connected, from the names in `opencode auth list` (no secrets are printed there and none are read here).
- * Only a ChatGPT sign-in counts. An API key bills the owner's API account, so it is refused, and so is anything not
- * recognisably the ChatGPT sign-in.
+ * LEGACY plain-text reading of `opencode auth list`. It can tell an API key from "nothing", but a line of text cannot show
+ * that a sign-in is current ("OpenAI OAuth expired", "ChatGPT not connected"), so it NEVER establishes eligibility: it
+ * answers "api_key", "none" or "unclear", and the production check (`openAiConnectionFrom`) does not accept text at all.
  */
-export function openAiConnection(authList: string): "chatgpt_sign_in" | "api_key" | "unclear" | "none" {
+export function openAiConnection(authList: string): "api_key" | "unclear" | "none" {
   const lines = stripAnsi(authList).split(/\r?\n/).filter((l) => /openai/i.test(l));
   if (!lines.length) return "none";
-  if (lines.some((l) => /\b(api|key|api_key|apikey)\b/i.test(l) && !/oauth/i.test(l))) return "api_key";
-  return lines.some((l) => /oauth|chatgpt|subscription/i.test(l)) ? "chatgpt_sign_in" : "unclear";
+  // An API key marker anywhere on an OpenAI line is refused, even beside "oauth": it would bill the owner's API account.
+  return lines.some((l) => /\b(api|key|api_key|apikey)\b/i.test(l)) ? "api_key" : "unclear";
+}
+/** A connection is current only when it says nothing negative. Unknown words for status, state or expiry are refused. */
+const connectionCurrent = (c: Record<string, unknown>): boolean => {
+  for (const k of ["status", "state"]) if (k in c && !(typeof c[k] === "string" && /^(connected|active|ok|valid|ready)$/i.test(c[k] as string))) return false;
+  if (c.expired === true || c.connected === false || c.valid === false || c.error !== undefined && c.error !== null) return false;
+  return true;
+};
+/**
+ * The answer from `opencode auth list --format json` (OpenCode 2.4), which names each connection's method. THE ONLY
+ * READING THAT CAN SAY "chatgpt_sign_in". The whole output must be one valid JSON array: text, warnings before or after it,
+ * a different shape, a connection that is not current, or anything unrecognised is "unclear" and refuses. Only each
+ * integration's id and name and each connection's method and status words are looked at; no secret is read.
+ */
+export function openAiConnectionFrom(output: string): "chatgpt_sign_in" | "api_key" | "unclear" | "none" {
+  let parsed: unknown;
+  try { parsed = JSON.parse(output); } catch {
+    // Not JSON: never eligible. Only the refusals of the legacy reading are kept, so the owner is told about an API key.
+    const legacy = openAiConnection(output);
+    return legacy === "none" && /^\s*[[{]/.test(output) ? "unclear" : legacy;
+  }
+  if (!Array.isArray(parsed)) return "unclear";
+  const methods: string[] = [];
+  let current = true;
+  for (const item of parsed) {
+    if (!item || typeof item !== "object") continue;
+    const { id, name, connections } = item as { id?: unknown; name?: unknown; connections?: unknown };
+    if (![id, name].some((v) => typeof v === "string" && /^openai$/i.test(v.trim()))) continue;
+    if (!Array.isArray(connections)) { methods.push(""); continue; }
+    for (const c of connections) {
+      const o = c && typeof c === "object" ? (c as Record<string, unknown>) : null;
+      methods.push(o && typeof o.method === "string" ? o.method.trim().toLowerCase() : "");
+      if (!o || !connectionCurrent(o)) current = false;
+    }
+  }
+  if (!methods.length) return "none";
+  // An API key anywhere is refused: it bills the owner's API account.
+  if (methods.some((m) => /api|key/.test(m))) return "api_key";
+  return current && methods.every((m) => m === "oauth") ? "chatgpt_sign_in" : "unclear";
 }
 /** The OpenCode configuration for one ChatGPT job: only the openai provider, read-only, no shell, no sharing, web only for research. */
 export function chatGptConfig(model: string, research: boolean): Record<string, unknown> {
@@ -966,9 +1004,15 @@ export function chatGptArgs(prefixArgs: string[], model: string, prompt: string)
   // No --session or --continue: a ChatGPT job is always a new session (its earlier exchange travels in the prompt).
   return [...prefixArgs, "run", "--standalone", "--archived", "--format", "json", "--model", `openai/${model}`, prompt];
 }
+/** `containmentAccepted` is for tests only: no production code path sets it, so ChatGPT stays unavailable. */
+export type ChatGptOptions = { containmentAccepted?: boolean };
 export type ChatGptStatus = { ok: true; version: string; models: string[] } | { ok: false; version: string | null; reason: string; installed: boolean };
 /** Is ChatGPT usable now? The CLI must be 2.4 or newer, an openai model must be listed, and OpenAI must be the ChatGPT sign-in. */
-export async function chatGptStatus(c: { command: string; prefixArgs: string[] }, env: Record<string, string>, cwd: string): Promise<ChatGptStatus> {
+export async function chatGptStatus(c: { command: string; prefixArgs: string[] }, env: Record<string, string>, cwd: string, opts: ChatGptOptions = {}): Promise<ChatGptStatus> {
+  // Production never sets this. Being signed in is not clearance: ChatGPT is not available for work until a containment
+  // acceptance test has passed (subscription sign-in verified, API credentials refused, an outside-workspace file refused,
+  // shell refused, file edits refused, unapproved external tools unavailable, a device-started hop refused). No such test exists yet.
+  if (!process.env.NODE_TEST_CONTEXT || opts.containmentAccepted !== true) return { ok: false, version: null, installed: false, reason: "ChatGPT work is switched off until its containment acceptance test has passed" };
   const first = await runQuick(c.command, [...c.prefixArgs, "--version"], cwd, env, 8_000);
   const version = first ? clip(first.split(/\r?\n/)[0] ?? "", 80) : null;
   if (!version) return { ok: false, version: null, installed: false, reason: "the OpenCode desktop app's command line could not be run" };
@@ -976,21 +1020,22 @@ export async function chatGptStatus(c: { command: string; prefixArgs: string[] }
   const listing = await runQuick(c.command, [...c.prefixArgs, "models"], cwd, env, 15_000);
   const models = parseOpenAiModels(listing ?? "");
   if (!models.length) return { ok: false, version, installed: false, reason: "needs sign-in (OpenAI is not connected in OpenCode yet)" };
-  const connection = openAiConnection((await runQuick(c.command, [...c.prefixArgs, "auth", "list"], cwd, env, 15_000)) ?? "");
+  // The JSON listing names the method ("oauth" is Sign in with ChatGPT); the plain listing does not. Secrets are not in either.
+  const connection = openAiConnectionFrom((await runQuick(c.command, [...c.prefixArgs, "auth", "list", "--format", "json"], cwd, env, 15_000)) ?? "");
   if (connection === "api_key") return { ok: false, version, installed: false, reason: "OpenAI is connected with an API key, which is billed; only Sign in with ChatGPT is accepted" };
   if (connection !== "chatgpt_sign_in") return { ok: false, version, installed: false, reason: connection === "none" ? "needs sign-in (OpenAI is not connected in OpenCode yet)" : "could not confirm that OpenAI is the ChatGPT sign-in, so it is not used" };
   return { ok: true, version, models };
 }
 
 /** ChatGPT, read-only, in the job's sandbox folder with a deny-by-default configuration, on the owner's ChatGPT subscription only. */
-export function chatGptExecutor(c: NonNullable<WorkerConfig["executors"]["chatgpt"]>): Executor {
+export function chatGptExecutor(c: NonNullable<WorkerConfig["executors"]["chatgpt"]>, opts: ChatGptOptions = {}): Executor {
   return {
     id: "chatgpt",
     async info(env, cwd) {
       // Never slows the others: each check has its own short limit, and the whole thing gives up after 20 seconds.
       const gaveUp = new Promise<ChatGptStatus>((resolve) => setTimeout(() => resolve({ ok: false, version: null, installed: false, reason: "OpenCode did not answer in time" }), 20_000).unref());
       try {
-        const s = await Promise.race([chatGptStatus(c, env, cwd), gaveUp]);
+        const s = await Promise.race([chatGptStatus(c, env, cwd, opts), gaveUp]);
         return s.ok ? { id: "chatgpt", version: s.version, verified: true, models: s.models } : { id: "chatgpt", version: s.version, verified: false, reason: s.reason, models: [] };
       } catch {
         return { id: "chatgpt", version: null, verified: false, reason: "OpenCode could not be checked", models: [] };
@@ -1001,7 +1046,7 @@ export function chatGptExecutor(c: NonNullable<WorkerConfig["executors"]["chatgp
       if (ctx.job.profile === "develop" || ctx.job.workspace.repo !== null) throw new ExecError("ChatGPT is read-only for now", false);
       if (ctx.job.prompt.length > 30_000) throw new ExecError("the prompt is too long to pass to OpenCode", false);
       // Checked again now, at the moment of use: signed in, 2.4 or newer, and the ChatGPT sign-in rather than an API key.
-      const status = await chatGptStatus(c, ctx.env({ OPENCODE_DISABLE_AUTOUPDATE: "1" }), ctx.cwd);
+      const status = await chatGptStatus(c, ctx.env({ OPENCODE_DISABLE_AUTOUPDATE: "1" }), ctx.cwd, opts);
       if (!status.ok) throw new ExecError(`ChatGPT is not usable: ${status.reason}`, false);
       const wanted = ctx.job.model ?? c.model ?? null;
       const model = wanted && status.models.includes(wanted) ? wanted : status.models[0]!;
