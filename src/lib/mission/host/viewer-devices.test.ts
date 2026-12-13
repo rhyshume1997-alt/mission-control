@@ -317,19 +317,36 @@ it("through the host: only a signed-in operator with the request header creates,
 });
 
 
-it("through the host: a viewer-device token opens nothing but the companion route: on every other route it gets exactly what an anonymous caller gets", async () => {
+it("through the host: tablet and desktop viewer-device tokens have equal scope and open nothing but the companion route: on every other route it gets exactly what an anonymous caller gets", async () => {
   const dataDir = tempDir();
   const clock = { t: T0 };
   const host = boot(dataDir, clock);
   try {
     const cookie = await login(host);
     const made = (await (await raw(host, "viewer-devices", "POST", { "x-mc-request": "1", cookie, "sec-fetch-site": "same-origin" }, JSON.stringify({ name: "Desktop" }))).json()) as { token: string };
+    const tablet = await (await raw(host, "viewer-devices", "POST", { "x-mc-request": "1", cookie, "sec-fetch-site": "same-origin" }, JSON.stringify({ name: "Tablet" }))).json() as { token: string };
+    assert.ok(tablet.token && made.token && tablet.token !== made.token);
+    const display = { authorization: "Bearer " + tablet.token };
+    const desk = { authorization: "Bearer " + made.token };
+    const read = await raw(host, "office/companion", "GET", display);
+    assert.equal(read.status, 200);
+    assert.deepEqual(await read.json(), await (await raw(host, "office/companion", "GET", desk)).json());
+    for (const headers of [display, desk]) {
+      assert.equal((await raw(host, "tablet/feed", "GET", headers)).status, 401);
+      for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+        assert.equal((await raw(host, "office/companion", method, { ...headers, "x-mc-request": "1" })).status, 405);
+      }
+    }
     const headersOf = (r: Response) => JSON.stringify([...r.headers].sort());
     let probes = 0;
     for (const [method, path] of everyRoute.filter(([, p]) => p !== "office/companion")) {
       for (const header of [{}, { "x-mc-request": "1" }] as Record<string, string>[]) {
         const anonymous = await raw(host, path, method, header);
         const withToken = await raw(host, path, method, { ...header, authorization: `Bearer ${made.token}` });
+        const onTablet = await raw(host, path, method, { ...header, ...display });
+        assert.equal(onTablet.status, withToken.status, method + " " + path);
+        assert.equal(headersOf(onTablet), headersOf(withToken));
+        assert.equal(await onTablet.text(), await withToken.clone().text(), path);
         probes += 1;
         assert.equal(withToken.status, anonymous.status, `${method} ${path}: token ${withToken.status}, anonymous ${anonymous.status}`);
         assert.equal(headersOf(withToken), headersOf(anonymous), `${method} ${path}: the same headers as anonymous`);
@@ -348,13 +365,22 @@ it("through the host: a viewer-device token opens nothing but the companion rout
 it("through the host: a viewer token cannot submit a prompt, cancel, approve or execute anything; each attempt gets the anonymous result and changes nothing", async () => {
   const dataDir = tempDir();
   const clock = { t: T0 };
-  const host = boot(dataDir, clock);
+  const host = boot(dataDir, clock, { tabletViewers: new Set(["tablet@localhost"]) });
   try {
     const cookie = await login(host);
     const op = { "x-mc-request": "1", cookie };
     const json = async (r: Response) => (await r.json()) as any;
     const call = (path: string, method = "GET", body?: object) => raw(host, path, method, op, body ? JSON.stringify(body) : undefined);
     const viewer = await json(await raw(host, "viewer-devices", "POST", { ...op, "sec-fetch-site": "same-origin" }, JSON.stringify({ name: "Display" })));
+    const sameOrigin = { "x-mc-request": "1", "sec-fetch-site": "same-origin" };
+    const issued = await json(await raw(host, "viewer-devices", "POST", { ...op, ...sameOrigin }, JSON.stringify({ name: "Tablet" })));
+    const tabletToken = { ...sameOrigin, authorization: "Bearer " + issued.token };
+    // The actual tablet feed accepts a named viewer session, a separate access path.
+    const account = { email: "tablet@localhost", password: "tablet-fixture-password" };
+    assert.equal((await call("admin/viewers", "POST", account)).status, 200);
+    const tabletSession = { ...sameOrigin, cookie: await login(host, account.email, account.password) };
+    assert.equal((await raw(host, "tablet/feed", "GET", tabletSession)).status, 200);
+    assert.equal((await raw(host, "office/companion", "GET", tabletToken)).status, 200);
     // Real things to act on: a task awaiting approval, a queued task, an Ozo conversation, a workspace chat.
     await call("agents/gates", "PUT", { register: true, schedule: true, execute: true });
     await call("agents/agents", "POST", { id: "builder", templateId: "website-prospect-researcher", name: "Builder" });
@@ -367,6 +393,9 @@ it("through the host: a viewer token cannot submit a prompt, cancel, approve or 
     const chat = await json(await call("ozo/conversations", "POST", { title: "Owner's chat", model: "fixture:local", personality: "classic", detail: "standard", useMemory: false }));
     assert.ok(typeof ap.id === "string" && typeof queued.id === "string" && typeof chat.id === "string", JSON.stringify({ ap, queued, chat }));
     const before = () => JSON.stringify({
+      work: ["ws_chats", "ws_executions", "ws_hops", "agent_tasks", "agent_approvals", "agent_runs", "worker_leases", "ozo_turns"]
+        .map(table => host.db.prepare("select * from " + table + " order by rowid").all()),
+      gates: host.db.prepare("select * from agent_gates").all(),
       approvals: host.db.prepare("select id, state, decided_by from agent_approvals order by id").all(),
       tasks: host.db.prepare("select id, state from agent_tasks order by id").all(),
       turns: host.db.prepare("select count(*) as n from ozo_turns").get(),
@@ -398,12 +427,26 @@ it("through the host: a viewer token cannot submit a prompt, cancel, approve or 
       ["execute", "ai/actions", {}, "POST"],
     ];
     for (const [kind, path, body, method] of attempts) {
+      for (const headers of [tabletToken, tabletSession]) {
+        const result = await raw(host, path, method, headers, JSON.stringify(body));
+        assert.ok([401, 403, 404].includes(result.status), method + " " + path + " returned " + result.status);
+        assert.equal(before(), initial, "unchanged after " + path);
+      }
       const anonymous = await raw(host, path, method, { "x-mc-request": "1" }, JSON.stringify(body));
       const withToken = await raw(host, path, method, { "x-mc-request": "1", authorization: `Bearer ${viewer.token}` }, JSON.stringify(body));
       assert.ok(withToken.status >= 400, `${kind} ${path} answered ${withToken.status}`);
       assert.equal(withToken.status, anonymous.status, `${kind} ${path}`);
       assert.equal(await withToken.text(), await anonymous.text(), `${kind} ${path} body`);
     }
+    // Check the named viewer too, including valid same-origin request headers.
+    // Login and logout deliberately change the caller's own session.
+    for (const [method, path] of everyRoute) {
+      if (method === "GET" || path === "auth/login" || path === "auth/logout") continue;
+      const body = path === "workers/enrol" ? JSON.stringify({ token: fakeSecret("t"), name: "Tablet" }) : "{}";
+      const response = await raw(host, path, method, tabletSession, body);
+      assert.ok([401, 403, 404, 405].includes(response.status), method + " " + path + " returned " + response.status);
+    }
+    assert.equal((await raw(host, "tablet/feed", "GET", tabletSession)).status, 200);
     assert.equal(before(), initial, "no approval, task, turn, run or lease changed");
     assert.equal((host.db.prepare("select state from agent_approvals where id = ?").get(ap.id) as { state: string }).state, "pending");
   } finally { host.close(); }
