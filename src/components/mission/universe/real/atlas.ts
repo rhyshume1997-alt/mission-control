@@ -14,6 +14,7 @@ const designs: Record<string, Design> = {
   sys: [0x485667, 0xa7462b, 0.22, 0.4, 0.32, 0.19, 6, "radar"], // Armoured radar perimeter
   machine: [0x4d687c, 0x41bde3, 0.19, 0.6, 0, 0, 4, "forge"], // Steel radiator stacks
   workstation: [0x27446f, 0x97d8ff, 0.34, 0.38, 0.51, 0, 4, "sail"], // Cobalt solar cruciform
+  cloud: [0xb2c6de, 0x829dd1, 1.5, 0.9, 0.43, -0.22, 3, "dome"], // Pearl cloud banks
 };
 
 const moons: Record<string, string> = {
