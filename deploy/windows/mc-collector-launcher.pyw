@@ -31,6 +31,19 @@ class BasicLimits(ct.Structure):
     ]
 
 
+class JobAccounting(ct.Structure):
+    _fields_ = [
+        ("TotalUserTime", ct.c_int64),
+        ("TotalKernelTime", ct.c_int64),
+        ("ThisPeriodTotalUserTime", ct.c_int64),
+        ("ThisPeriodTotalKernelTime", ct.c_int64),
+        ("TotalPageFaultCount", win.DWORD),
+        ("TotalProcesses", win.DWORD),
+        ("ActiveProcesses", win.DWORD),
+        ("TotalTerminatedProcesses", win.DWORD),
+    ]
+
+
 class IoCounters(ct.Structure):
     _fields_ = [(name, ct.c_uint64) for name in (
         "ReadOperations", "WriteOperations", "OtherOperations",
@@ -65,6 +78,7 @@ def windows_api():
         ("CreateJobObjectW", (ct.c_void_p, win.LPCWSTR), win.HANDLE),
         ("SetInformationJobObject", (win.HANDLE, ct.c_int, ct.c_void_p, win.DWORD), win.BOOL),
         ("AssignProcessToJobObject", (win.HANDLE, win.HANDLE), win.BOOL),
+        ("QueryInformationJobObject", (win.HANDLE, ct.c_int, ct.c_void_p, win.DWORD, ct.c_void_p), win.BOOL),
         ("CloseHandle", (win.HANDLE,), win.BOOL),
     ]
     for name, args, result in signatures:
@@ -105,6 +119,22 @@ def enter_windowless_job(api, config):
     _job_handle = job
 
 
+def ready_to_restart(api, result, retries):
+    # A clean exit and the collector's duplicate refusal are terminal.
+    if result in (0, 3) or retries >= 3:
+        return False
+    # Keep the original job handle alive during the delay. Scheduler stop
+    # therefore cancels the retry and still closes the job on all descendants.
+    time.sleep(60)
+    accounting = JobAccounting()
+    if not api.QueryInformationJobObject(_job_handle, 1, ct.byref(accounting),
+                                         ct.sizeof(accounting), None):
+        raise ct.WinError(ct.get_last_error())
+    # Only this supervisor may remain. Exit and let kill-on-close clean up
+    # if any probe from the previous generation is still running.
+    return accounting.ActiveProcesses == 1
+
+
 def write_status(status, message):
     stamp = datetime.now(timezone.utc).isoformat()
     status.write(f"{stamp} [{os.getpid()}] {message}\n".encode("ascii"))
@@ -133,17 +163,20 @@ def main():
             enter_windowless_job(api, config)
             write_status(status, "Windowless collector supervisor: no console; kill-on-close job active.")
             with (log_dir / "collector-output.log").open("ab", buffering=0) as output:
-                with subprocess.Popen(
-                    [str(exe), str(script)], cwd=cwd,
-                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                    # Unlike CREATE_NO_WINDOW, detach the core process from any console.
-                    # It still inherits our Job Object; do not request job breakaway.
-                    shell=False, creationflags=subprocess.DETACHED_PROCESS,
-                ) as child:
-                    write_status(status, f"Started collector child {child.pid}.")
-                    result = child.wait()
-                    write_status(status, f"Collector exited with code {result}; ending its job.")
-                    return result
+                for retries in range(4):
+                    with subprocess.Popen(
+                        [str(exe), str(script)], cwd=cwd,
+                        stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                        # Unlike CREATE_NO_WINDOW, detach the core process from any console.
+                        # It still inherits our Job Object; do not request job breakaway.
+                        shell=False, creationflags=subprocess.DETACHED_PROCESS,
+                    ) as child:
+                        write_status(status, f"Started collector child {child.pid}.")
+                        result = child.wait()
+                    write_status(status, f"Collector exited with code {result}.")
+                    if not ready_to_restart(api, result, retries):
+                        return result
+                    write_status(status, "Restarting collector in the existing job.")
         except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
             write_status(status, f"Windowless collector refused or failed: {type(error).__name__}.")
             return 4
