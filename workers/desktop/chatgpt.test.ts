@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, it } from "node:test";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
 import { configSchema, defaultChatGptCli } from "./config.ts";
-import { assertNoBypass, chatGptArgs, chatGptConfig, chatGptExecutor, chatGptStatus, chatGptVersionOk, openAiConnection, parseOpenAiModels, type ExecContext } from "./executors.ts";
+import { assertNoBypass, chatGptArgs, chatGptConfig, chatGptExecutor, chatGptStatus, chatGptVersionOk, openAiConnection, openAiConnectionFrom, parseOpenAiModels, type ExecContext } from "./executors.ts";
 
 /**
  * ChatGPT through the OpenCode desktop app's command line, played by a fake executable. No real OpenCode runs and no
@@ -32,7 +32,14 @@ if (a[0] === "run") {
 process.exit(1);
 `);
 const state = (over: Record<string, unknown>) => writeFileSync(statePath, JSON.stringify({ version: "opencode v2.4.5", models: ["ollama/qwen4:latest", "opencode/big-pickle"], auth: "No authenticated integrations", ...over }));
-const signedIn = { models: ["ollama/qwen4:latest", "openai/fixture-model", "openai/fixture-mini"], auth: "OpenAI oauth" };
+const listing = (...connections: Record<string, unknown>[]) => JSON.stringify([
+  { id: "opencode", name: "OpenCode", connections: [{ type: "credential", id: "x", label: "FIXTURE", method: "api" }] },
+  { id: "openai", name: "OpenAI", connections },
+]);
+const conn = (method: string, extra: Record<string, unknown> = {}) => ({ type: "credential", id: "y", label: "FIXTURE", method, ...extra });
+const signedIn = { models: ["ollama/qwen4:latest", "openai/fixture-model", "openai/fixture-mini"], auth: listing(conn("oauth")) };
+/** Containment is accepted only inside these tests; production never passes it. */
+const accepted = { containmentAccepted: true };
 const cli = { command: process.execPath, prefixArgs: [fakeScript] };
 const env = { PATH: process.env.PATH ?? "" };
 const calls = () => (existsSync(argvLog) ? readFileSync(argvLog, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { args: string[]; config: Record<string, any> | null; openaiKey: string | null }) : []);
@@ -68,10 +75,62 @@ it("reads versions, the openai model listing and the OpenAI connection from the 
   assert.deepEqual(parseOpenAiModels("ollama/qwen4:latest\nopencode/big-pickle\nopenai/fixture-model\nopenai/fixture-model\nopenai/fixture-mini\nmyopenai/nope\n"), ["fixture-model", "fixture-mini"]);
   assert.deepEqual(parseOpenAiModels("ollama/qwen4:latest\nopencode/big-pickle"), []);
   assert.equal(openAiConnection("No authenticated integrations"), "none");
-  assert.equal(openAiConnection("opencode api\nOpenAI oauth"), "chatgpt_sign_in");
+  assert.equal(openAiConnection("opencode api\nOpenAI oauth"), "unclear", "plain text never establishes a sign-in");
   assert.equal(openAiConnection("OpenAI api"), "api_key");
   assert.equal(openAiConnection("OpenAI oauth\nOpenAI api key"), "api_key", "an API key anywhere is refused");
   assert.equal(openAiConnection("OpenAI something"), "unclear");
+  assert.equal(openAiConnection("OpenAI API key oauth"), "api_key", "an API key marker beside oauth on one line is refused");
+  assert.equal(openAiConnection("OpenAI apikey (oauth fallback)"), "api_key");
+});
+
+it("reads the sign-in method from OpenCode 2.4's JSON listing: oauth is accepted, an API key or anything unclear is not", () => {
+  const l = (...methods: string[]) => listing(...methods.map((m) => conn(m)));
+  assert.equal(openAiConnectionFrom(l("oauth")), "chatgpt_sign_in", "another provider's API key does not matter");
+  assert.equal(openAiConnectionFrom(l("api")), "api_key");
+  assert.equal(openAiConnectionFrom(l("oauth", "api")), "api_key", "an API key anywhere is refused");
+  assert.equal(openAiConnectionFrom(l("something")), "unclear");
+  assert.equal(openAiConnectionFrom(l()), "none", "an OpenAI entry with no connection is not signed in");
+  assert.equal(openAiConnectionFrom("[]"), "none");
+  assert.equal(openAiConnectionFrom(JSON.stringify({ openai: "oauth" })), "unclear");
+  assert.equal(openAiConnectionFrom('[{"id":"openai","connections":[{"method":"oauth"}'), "unclear", "broken JSON is refused, not read as plain text");
+  assert.equal(openAiConnectionFrom('  {"openai": "oauth" '), "unclear");
+  assert.equal(openAiConnectionFrom("No authenticated integrations"), "none");
+});
+
+it("sign-in is never established from text, a warning, a negative status or anything unexpected (fail closed)", () => {
+  for (const text of ["OpenAI oauth", "OpenAI OAuth expired", "OpenAI ChatGPT not connected", "ChatGPT subscription: OpenAI sign-in required", "OpenAI chatgpt\nOpenAI oauth"]) {
+    assert.notEqual(openAiConnectionFrom(text), "chatgpt_sign_in", text);
+  }
+  const good = listing(conn("oauth"));
+  assert.equal(openAiConnectionFrom(good), "chatgpt_sign_in");
+  // A warning around otherwise valid JSON is not recognised output.
+  assert.notEqual(openAiConnectionFrom(`warning: update available\n${good}`), "chatgpt_sign_in");
+  assert.notEqual(openAiConnectionFrom(`${good}\nwarning: token will expire`), "chatgpt_sign_in");
+  // A negative or unknown status on the connection.
+  for (const extra of [{ status: "expired" }, { status: "not connected" }, { state: "revoked" }, { expired: true }, { connected: false }, { valid: false }, { error: "token refresh failed" }, { status: 3 }]) {
+    assert.equal(openAiConnectionFrom(listing(conn("oauth", extra))), "unclear", JSON.stringify(extra));
+  }
+  assert.equal(openAiConnectionFrom(listing(conn("oauth", { status: "connected" }))), "chatgpt_sign_in");
+  // Mixed: one good sign-in beside one bad or unknown connection is refused; an API key beside it is refused as a key.
+  assert.equal(openAiConnectionFrom(listing(conn("oauth"), conn("oauth", { status: "expired" }))), "unclear");
+  assert.equal(openAiConnectionFrom(listing(conn("oauth"), conn(""))), "unclear");
+  assert.equal(openAiConnectionFrom(listing(conn("oauth"), conn("api"))), "api_key");
+  assert.equal(openAiConnectionFrom(listing(conn("oauth"), null as any)), "unclear");
+  // Unexpected shapes and empty output.
+  for (const text of ["", "null", "42", '"openai"', "{}", '[{"id":"openai"}]', "OpenAI"]) assert.notEqual(openAiConnectionFrom(text), "chatgpt_sign_in", text);
+});
+
+it("ChatGPT stays unavailable in production, even signed in, until a containment acceptance test has passed", async () => {
+  state(signedIn);
+  rmSync(argvLog, { force: true });
+  const s = await chatGptStatus(cli, env, root);
+  assert.equal(s.ok, false);
+  assert.match((s as any).reason, /containment acceptance test/);
+  assert.equal(calls().length, 0, "nothing was run");
+  const info = await chatGptExecutor({ enabled: true, ...cli }).info(env, root);
+  assert.equal(info.verified, false);
+  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }).run(context().ctx), /containment acceptance test/);
+  assert.ok(!calls().some((c) => c.args[0] === "run"));
 });
 
 it("the default command is the desktop app's 2.4.5 command line, and the config accepts ChatGPT with it", () => {
@@ -83,10 +142,10 @@ it("the default command is the desktop app's 2.4.5 command line, and the config 
 
 it("says 'needs sign-in' while OpenAI is not connected, and is not installed", async () => {
   state({});
-  const s = await chatGptStatus(cli, env, root);
+  const s = await chatGptStatus(cli, env, root, accepted);
   assert.equal(s.ok, false);
   assert.match((s as any).reason, /^needs sign-in/);
-  const info = await chatGptExecutor({ enabled: true, ...cli }).info(env, root);
+  const info = await chatGptExecutor({ enabled: true, ...cli }, accepted).info(env, root);
   assert.equal(info.verified, false);
   assert.match(info.reason ?? "", /^needs sign-in/);
   assert.deepEqual(info.models, []);
@@ -95,7 +154,7 @@ it("says 'needs sign-in' while OpenAI is not connected, and is not installed", a
 it("refuses the old npm OpenCode (1.19.6) and never lists models with it", async () => {
   state({ version: "1.19.6", ...signedIn });
   rmSync(argvLog, { force: true });
-  const s = await chatGptStatus(cli, env, root);
+  const s = await chatGptStatus(cli, env, root, accepted);
   assert.equal(s.ok, false);
   assert.match((s as any).reason, /too old/);
   assert.deepEqual(calls().map((c) => c.args[0]), ["--version"], "nothing else was run with the old program");
@@ -103,16 +162,16 @@ it("refuses the old npm OpenCode (1.19.6) and never lists models with it", async
 
 it("refuses an OpenAI API key: only the ChatGPT sign-in is accepted", async () => {
   state({ models: ["openai/fixture-model"], auth: "OpenAI api" });
-  const s = await chatGptStatus(cli, env, root);
+  const s = await chatGptStatus(cli, env, root, accepted);
   assert.equal(s.ok, false);
   assert.match((s as any).reason, /API key.*billed/);
   state({ models: ["openai/fixture-model"], auth: "OpenAI something odd" });
-  assert.match(((await chatGptStatus(cli, env, root)) as any).reason, /could not confirm/);
+  assert.match(((await chatGptStatus(cli, env, root, accepted)) as any).reason, /could not confirm/);
 });
 
 it("is installed only when the CLI works and an openai model is listed through the ChatGPT sign-in", async () => {
   state(signedIn);
-  const info = await chatGptExecutor({ enabled: true, ...cli }).info(env, root);
+  const info = await chatGptExecutor({ enabled: true, ...cli }, accepted).info(env, root);
   assert.equal(info.verified, true);
   assert.equal(info.version, "opencode v2.4.5");
   assert.deepEqual(info.models, ["fixture-model", "fixture-mini"]);
@@ -139,7 +198,7 @@ it("runs a read-only ChatGPT job in the sandbox with the per-job config and repo
   state(signedIn);
   rmSync(argvLog, { force: true });
   const { ctx, logs, dirs } = context();
-  const result = await chatGptExecutor({ enabled: true, ...cli }).run(ctx);
+  const result = await chatGptExecutor({ enabled: true, ...cli }, accepted).run(ctx);
   assert.equal(result.output, "FIXTURE reply from ChatGPT");
   assert.deepEqual(result.usage, { inputTokens: 11, outputTokens: 9, source: "subscription" });
   const run = calls().find((c) => c.args[0] === "run")!;
@@ -155,20 +214,20 @@ it("runs a read-only ChatGPT job in the sandbox with the per-job config and repo
 it("a research job may fetch web pages; a develop job or a repository is refused; an unattended job is refused", async () => {
   state(signedIn);
   rmSync(argvLog, { force: true });
-  await chatGptExecutor({ enabled: true, ...cli }).run(context({ profile: "research" } as any).ctx);
+  await chatGptExecutor({ enabled: true, ...cli }, accepted).run(context({ profile: "research" } as any).ctx);
   assert.equal(calls().find((c) => c.args[0] === "run")!.config?.permission.webfetch, "allow");
   rmSync(argvLog, { force: true });
-  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }).run(context({ profile: "develop" } as any).ctx), /read-only for now/);
-  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }).run(context({ workspace: { project: "p", repo: "site", baseBranch: "main" } } as any).ctx), /read-only for now/);
-  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }).run(context({ ownerInitiated: false } as any).ctx), /only runs jobs the owner started/);
+  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }, accepted).run(context({ profile: "develop" } as any).ctx), /read-only for now/);
+  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }, accepted).run(context({ workspace: { project: "p", repo: "site", baseBranch: "main" } } as any).ctx), /read-only for now/);
+  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }, accepted).run(context({ ownerInitiated: false } as any).ctx), /only runs jobs the owner started/);
   assert.ok(!calls().some((c) => c.args[0] === "run"), "none of them started OpenCode");
 });
 
 it("a job started before the owner signed in (or after they connected an API key) does not run", async () => {
   state({});
   rmSync(argvLog, { force: true });
-  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }).run(context().ctx), /needs sign-in/);
+  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }, accepted).run(context().ctx), /needs sign-in/);
   state({ models: ["openai/fixture-model"], auth: "OpenAI api" });
-  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }).run(context().ctx), /API key/);
+  await assert.rejects(chatGptExecutor({ enabled: true, ...cli }, accepted).run(context().ctx), /API key/);
   assert.ok(!calls().some((c) => c.args[0] === "run"));
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Panel, PageIntro, formatWhen } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
@@ -16,8 +16,11 @@ const asPayload = (b: unknown): Payload | null => {
   return v && typeof v.status === "string" && Array.isArray(v.nodes) ? (b as Payload) : null;
 };
 
+const DemoLabels = createContext(false);
+
 function LabelChip({ label }: { label: Label }) {
-  return <span className={`rounded border border-border px-1.5 py-0.5 text-[11px] ${LABEL_TONE[label]}`}>{LABEL_TEXT[label]}</span>;
+  const demo = useContext(DemoLabels);
+  return <span className={`rounded border border-border px-1.5 py-0.5 text-[11px] ${LABEL_TONE[label]}`}>{demo ? "Demo · " : ""}{LABEL_TEXT[label]}</span>;
 }
 
 function money(f: Figure) {
@@ -49,6 +52,7 @@ function FigureRow({ name, f }: { name: string; f: Figure }) {
 const POS: Record<Node["id"], [number, number]> = { solar: [90, 50], grid: [90, 190], house: [300, 120], ev: [510, 50], computers: [510, 190], battery: [300, 245] };
 
 function FlowDiagram({ nodes, flows, animate }: { nodes: Node[]; flows: Flow[]; animate: boolean }) {
+  const demo = useContext(DemoLabels);
   return (
     <svg viewBox="0 0 600 290" role="img" aria-label="Energy flow between solar, grid, house, EV charger, computers and a future battery" className="h-auto w-full max-w-3xl">
       {flows.map((f) => {
@@ -58,7 +62,7 @@ function FlowDiagram({ nodes, flows, animate }: { nodes: Node[]; flows: Flow[]; 
         return (
           <line key={`${f.from}-${f.to}`} x1={x1} y1={y1} x2={x2} y2={y2} stroke="currentColor" className="text-info" strokeWidth={w} strokeDasharray="8 8" strokeLinecap="round">
             {animate && <animate attributeName="stroke-dashoffset" from="32" to="0" dur={`${Math.max(0.6, 2.4 - f.watts / 2000)}s`} repeatCount="indefinite" />}
-            <title>{`${f.from} to ${f.to}: ${f.watts} W (${f.label})`}</title>
+            <title>{`${f.from} to ${f.to}: ${f.watts} W (${demo ? "demo " : ""}${f.label})`}</title>
           </line>
         );
       })}
@@ -126,7 +130,7 @@ function Body({ p, onDemo, onReal, onScenario, scnError, scnAt }: { p: Payload; 
           <ul className="space-y-1" data-testid="advice-lines">{v.advice.lines.map((l: RecLine) => <li key={l.id} className="text-sm">{l.text}{l.priceText ? <span className="text-xs text-subtle"> {l.priceText}</span> : null}</li>)}</ul>
         )}
         {v.advice.unavailable.length > 0 && v.advice.lines.length > 0 && <ul className="mt-1 text-xs text-subtle">{v.advice.unavailable.map((u) => <li key={u.name}>{u.name}: {u.reason}</li>)}</ul>}
-        <p className="mt-1 text-xs text-subtle">{v.advice.notice} Forecasts are kept apart from the measured history below.</p>
+        <p className="mt-1 text-xs text-subtle">{v.advice.notice} Forecasts are kept apart from the {v.demo ? "demonstration" : "measured"} history below.</p>
       </Panel>
 
       <Panel title="Where the energy is going now">
@@ -175,7 +179,7 @@ function Body({ p, onDemo, onReal, onScenario, scnError, scnAt }: { p: Payload; 
       </Panel>
 
       <Panel title="Running cost of the computers (last seven days)">
-        {v.devices ? <ul className="divide-y divide-border">{(["workstation", "server"] as const).map((k) => <li key={k} className="py-2"><h3 className="text-sm font-medium capitalize">{k} <span className="text-xs font-normal text-subtle">({v.devices![k].basis === "measured" ? "measured at the wall" : v.devices![k].basis === "estimate" ? "estimated from your own assumptions" : "no figure"})</span></h3><ul><FigureRow name="Energy" f={v.devices![k].kwh} /><FigureRow name="Cost" f={v.devices![k].cost} /></ul><p className="text-xs text-subtle">{v.devices![k].note}</p></li>)}</ul> : <p className="text-sm text-muted">Not configured. Map a wall-meter entity or add power assumptions to your energy file. CPU and GPU power is never used for cost.</p>}
+        {v.devices ? <ul className="divide-y divide-border">{(["workstation", "server"] as const).map((k) => <li key={k} className="py-2"><h3 className="text-sm font-medium capitalize">{k} <span className="text-xs font-normal text-subtle">({v.devices![k].basis === "measured" ? (v.demo ? "demo wall-meter readings" : "measured at the wall") : v.devices![k].basis === "estimate" ? (v.demo ? "estimated from demo assumptions" : "estimated from your own assumptions") : "no figure"})</span></h3><ul><FigureRow name="Energy" f={v.devices![k].kwh} /><FigureRow name="Cost" f={v.devices![k].cost} /></ul><p className="text-xs text-subtle">{v.demo ? "Uses demonstration readings, assumptions and prices." : v.devices![k].note}</p></li>)}</ul> : <p className="text-sm text-muted">Not configured. Map a wall-meter entity or add power assumptions to your energy file. CPU and GPU power is never used for cost.</p>}
       </Panel>
 
       <Panel title="Recommended times in detail (advice only)">
@@ -190,7 +194,7 @@ function Body({ p, onDemo, onReal, onScenario, scnError, scnAt }: { p: Payload; 
       </Panel>
 
       <Panel title="Unusual use" extra={v.unusual ? <LabelChip label="estimate" /> : null}>
-        {v.unusual === null ? <p className="text-sm text-muted">Needs stored readings.</p> : !v.unusual.available ? <p className="text-sm text-muted">Unavailable: {v.unusual.reason}</p> : v.unusual.anomalies.length === 0 ? <p className="text-sm text-muted">Nothing unusual in the last day, against your own earlier hours.</p> : <ul className="list-disc pl-5 text-sm">{v.unusual.anomalies.slice(0, 5).map((a) => <li key={a.startMs}>{a.explanation}</li>)}</ul>}
+        {v.unusual === null ? <p className="text-sm text-muted">Needs stored readings.</p> : !v.unusual.available ? <p className="text-sm text-muted">Unavailable: {v.unusual.reason}</p> : v.unusual.anomalies.length === 0 ? <p className="text-sm text-muted">Nothing unusual in the last day, compared with {v.demo ? "earlier demonstration readings" : "your own earlier readings"}.</p> : <ul className="list-disc pl-5 text-sm">{v.unusual.anomalies.slice(0, 5).map((a) => <li key={a.startMs}>{a.explanation}</li>)}</ul>}
         {v.unusual && <details className="text-xs text-subtle"><summary className="cursor-pointer">How this was worked out</summary><p className="mt-1">{v.unusual.method}</p><ul className="ml-4 list-disc">{v.unusual.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></details>}
       </Panel>
 
@@ -262,7 +266,9 @@ export function EnergyPage(): ReactNode {
       {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
         : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
         : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
-        : <Body p={scn && scn.mode === mode ? { ...state.p, view: { ...state.p.view, battery: scn.battery } } : state.p} scnAt={scn && scn.mode === mode ? scn.at : null} onDemo={() => { resetScenario(); setState({ s: "loading" }); setMode("demo"); }} onReal={() => { resetScenario(); setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={submitScenario} />}
+        : <DemoLabels.Provider value={state.p.view.demo}>
+            <Body p={scn && scn.mode === mode ? { ...state.p, view: { ...state.p.view, battery: scn.battery } } : state.p} scnAt={scn && scn.mode === mode ? scn.at : null} onDemo={() => { resetScenario(); setState({ s: "loading" }); setMode("demo"); }} onReal={() => { resetScenario(); setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={submitScenario} />
+          </DemoLabels.Provider>}
     </div>
   );
 }

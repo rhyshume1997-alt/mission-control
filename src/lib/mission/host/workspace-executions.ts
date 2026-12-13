@@ -276,6 +276,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       port.cancel(user, rootTaskId);
     },
     targets: () => port.targets(),
+    /** Why a tool may not be given work at all (the restricted-executor clearance, as `start` applies it); null when it may. */
+    delegationRefusal: (tool: string): string | null => delegationRefusal(tool, clearance),
     budgetFor: (agentId: string) => port.budgetFor?.(agentId),
     /**
      * `approved` is set for a part of an approved plan: the agent and project the owner approved, and the digest of what
@@ -286,6 +288,8 @@ export function createExecutions(db: DatabaseSync, store: WorkspaceStore, port: 
       // No reviewer is allowed only for read-only work with no repository and no plan approval. Decided here from the access
       // asked for, never from anything the caller says about review; the routes cannot pass null at all except through the relay.
       if (input.reviewer === null && (input.profile !== "read_only" || input.repo || input.approved)) throw new ExecutionRefused("Only read-only work with no repository can run without a second tool checking it.");
+      // ChatGPT never reviews: it is read-only and cannot see a repository. Refused here, whatever route the request came by.
+      if (input.reviewer === "chatgpt") throw new ExecutionRefused("ChatGPT cannot review work. Choose another tool to review it.");
       if (input.author === input.reviewer) throw new ExecutionRefused("The reviewer must be a different tool from the one doing the work.");
       // The shared boundary for every way of starting work (relay, forward, approved hops, plans, device work): a tool that cannot be held to reading only is refused before anything is created.
       for (const tool of [input.author, input.reviewer]) { const why = tool ? delegationRefusal(tool, clearance) : null; if (why) throw new ExecutionRefused(why); }
