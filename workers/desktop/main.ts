@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -7,6 +7,8 @@ import { checkServerUrl, configSchema, defaultConfigDir, loadConfig, saveConfig,
 import { jobEnv, emptyHooksDir } from "./env.ts";
 import { buildExecutors } from "./executors.ts";
 import { createProbe } from "./resources.ts";
+import { AlreadyRunning, acquireInstanceLock, type InstanceLock } from "./instance-lock.ts";
+import { installShutdownHandlers } from "./shutdown.ts";
 import { createWorker } from "./worker.ts";
 
 /**
@@ -23,22 +25,6 @@ function arg(args: string[], name: string): string | null {
   return i >= 0 && i + 1 < args.length ? args[i + 1]! : null;
 }
 const say = (line: string) => console.log(`${new Date().toISOString()} ${line}`);
-
-/** One worker per configuration folder. A stale lock (process gone) is replaced. */
-function takeLock(dir: string): () => void {
-  const file = join(dir, "worker.lock");
-  if (existsSync(file)) {
-    const pid = Number(readFileSync(file, "utf8").trim());
-    let alive = false;
-    if (pid > 0) { try { process.kill(pid, 0); alive = true; } catch { alive = false; } }
-    if (alive) throw new Error(`another worker is already running (process ${pid})`);
-    unlinkSync(file);
-  }
-  const fd = openSync(file, "wx");
-  writeSync(fd, String(process.pid));
-  closeSync(fd);
-  return () => { try { unlinkSync(file); } catch { /* already gone */ } };
-}
 
 async function enrol(args: string[], dir: string) {
   const server = arg(args, "--server");
@@ -89,16 +75,22 @@ async function main() {
     say(`Could start now: ${pairs.map((p) => `${p.executor}${p.model ? `/${p.model}` : ""}`).join(", ") || "nothing"}`);
     return;
   }
-  const release = takeLock(dir);
+  // One worker per configuration folder. A restart may arrive while the previous worker is still ending, so wait for it a while.
+  const lockWaitMs = Math.max(0, Math.min(120, Number(arg(args, "--lock-wait") ?? 20) || 0)) * 1000;
+  let lock: InstanceLock;
+  try {
+    lock = await acquireInstanceLock(dir, { waitMs: lockWaitMs, say });
+  } catch (error) {
+    if (error instanceof AlreadyRunning) { console.error(error.message); process.exitCode = 3; return; }
+    throw error;
+  }
   const ac = new AbortController();
-  const stop = () => { say("Stopping: running jobs are being stopped and reported"); ac.abort(); };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
+  installShutdownHandlers((signal) => { say(`Stopping (${signal}): running jobs are being stopped and reported`); ac.abort(); });
   try {
     say(`Worker ${config.workerId} starting (mode ${config.mode})`);
     await worker.run(ac.signal);
   } finally {
-    release();
+    lock.release();
   }
 }
 

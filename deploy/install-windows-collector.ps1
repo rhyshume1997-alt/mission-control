@@ -1,11 +1,19 @@
 param(
     [Parameter(Mandatory=$true)][string]$ConfigPath,
-    [string]$Python = "python.exe"
+    [string]$Python = "python.exe",
+    # Only the lifecycle tests change these two (with a separate task name and folder): the defaults are the real installation.
+    [string]$TaskName = "Mission Control Collector",
+    [string]$InstallDirectory = (Join-Path $env:LOCALAPPDATA "MissionControlCollector")
 )
 $ErrorActionPreference = "Stop"
 $pythonPath = (Get-Command $Python -CommandType Application).Source
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
-$target = Join-Path $env:LOCALAPPDATA "MissionControlCollector"
+$target = [IO.Path]::GetFullPath($InstallDirectory)
+$source = (Resolve-Path -LiteralPath $ConfigPath).Path
+$windows = Join-Path $PSScriptRoot 'windows'
+. (Join-Path $windows 'McLifecycle.ps1')
+# No installation write, ACL change or enrolment check until the old task and collector tree are down.
+Stop-McCollectorTask -TaskName $TaskName -Directory $target
 New-Item -Force -ItemType Directory -Path $target | Out-Null
 $acl = New-Object System.Security.AccessControl.DirectorySecurity
 $acl.SetAccessRuleProtection($true, $false)
@@ -17,7 +25,6 @@ foreach ($sid in @($identity.User, [System.Security.Principal.SecurityIdentifier
 }
 Set-Acl -Path $target -AclObject $acl
 $config = Join-Path $target "collector.json"
-$source = (Resolve-Path -LiteralPath $ConfigPath).Path
 if ($source -ne $config) {
     if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config }
     Copy-Item -LiteralPath $source -Destination $config
@@ -30,9 +37,12 @@ foreach ($sid in @($identity.User, [System.Security.Principal.SecurityIdentifier
 }
 Set-Acl -LiteralPath $config -AclObject $fileAcl
 $collectors = Join-Path (Split-Path -Parent $PSScriptRoot) "collectors"
-foreach ($name in @("windows_collector.py","parsers.py","transport.py","kuma.py","windows_security.py","sys_sources.py")) {
+# readings.py was missing from this list although windows_collector.py imports it.
+foreach ($name in @("windows_collector.py","parsers.py","transport.py","kuma.py","windows_security.py","sys_sources.py","readings.py")) {
     Copy-Item (Join-Path $collectors $name) $target -Force
 }
+Copy-Item (Join-Path $windows 'mc-supervisor.ps1') $target -Force
+Copy-Item (Join-Path $windows 'McLifecycle.ps1') $target -Force
 Push-Location $target
 try {
     $oldConfig = $env:MC_COLLECTOR_CONFIG
@@ -43,9 +53,14 @@ try {
     $env:MC_COLLECTOR_CONFIG = $oldConfig
     Pop-Location
 }
-$action = New-ScheduledTaskAction -Execute $pythonPath -Argument "windows_collector.py" -WorkingDirectory $target
+# The collector runs under the supervisor (see deploy\windows\mc-supervisor.ps1): one Windows Job Object holds it and anything it
+# starts, so stopping the task ends the whole tree, there is no console window to close, and a second copy cannot start.
+# The one-off check succeeded. Only now may the replacement task be enabled and started.
+$action = New-McSupervisedAction -Name "collector" -Exe $pythonPath -Arguments "windows_collector.py" -WorkingDirectory $target `
+    -SupervisorScript (Join-Path $target "mc-supervisor.ps1") -StateDirectory (Join-Path $target "logs")
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
-Register-ScheduledTask -TaskName "Mission Control Collector" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force
-Start-ScheduledTask -TaskName "Mission Control Collector"
+Register-ScheduledTask -TaskName $TaskName -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+Enable-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop | Out-Null
+Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
