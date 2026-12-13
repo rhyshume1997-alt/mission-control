@@ -764,6 +764,7 @@ function session(ctx: Ctx, request: Request): Response {
     authenticated: true,
     modules: ctx.platform.manifest(user),
     platformSimulation: ctx.config.platformSimulation === true,
+    ...(user.role === "operator" && ctx.config.energyDemo === true ? { energyDemo: true } : {}),
     email: user.email,
     role: user.role,
     expiresAt: user.expiresAt,

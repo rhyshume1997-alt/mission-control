@@ -12,6 +12,7 @@ export type SessionInfo = {
   preview?: boolean;
   modules?: ModuleState[];
   platformSimulation?: boolean;
+  energyDemo?: boolean;
 };
 
 type SyncState = {

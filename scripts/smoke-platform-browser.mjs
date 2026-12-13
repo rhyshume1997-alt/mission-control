@@ -31,6 +31,7 @@ const child = spawn(
       MC_DATA_DIR: directory,
       MC_OZO_INFERENCE: "0",
       MC_PREVIEW_SESSION: "1",
+      MC_ENERGY_DEMO: "0",
       MC_PLATFORM_SIMULATION: "1",
       VITE_GROK_EXTENSIONS: "0",
       MC_OPERATOR_EMAIL: "operator@localhost",
@@ -90,6 +91,29 @@ try {
     });
   assert.equal(requested.includes("/api/v1/platform/notifications"), false);
   assert.equal(requested.includes("/api/v1/fleet"), false);
+  // A normal operator has no host demonstration endpoint or configured sensors.
+  const energy = await context.newPage();
+  energy.on("pageerror", (error) => errors.push(error.message));
+  await energy.goto(origin + "/energy");
+  const modes = energy.getByRole("group", { name: "Data mode" });
+  const energyPreview = energy.getByRole("button", { name: "Preview the page with demonstration data" });
+  const warning = energy.getByRole("note").filter({ hasText: "DEMONSTRATION" });
+  const diagram = energy.getByRole("img", { name: /Energy flow between/ });
+  for (const control of [energyPreview, modes.getByRole("button", { name: "Demo" })]) {
+    await energyPreview.waitFor();
+    await control.click();
+    await warning.waitFor();
+    assert.match(await warning.innerText(), /invented readings/);
+    assert.match(await diagram.textContent(), /420 W/);
+    assert.match(await diagram.textContent(), /1850 W/);
+    await modes.getByRole("button", { name: "Actual" }).click();
+    await energyPreview.waitFor();
+    assert.equal(await warning.count(), 0);
+    assert.doesNotMatch(await diagram.textContent(), /420 W|1850 W/);
+  }
+  await energy.close();
+  console.log("Both Energy controls showed labelled Demo readings and returned to empty Actual.");
+
   await configure("notifications", true);
   await configure("approvals", true);
   for (const [width, height] of [
