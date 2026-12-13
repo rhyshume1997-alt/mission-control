@@ -17,6 +17,7 @@ const designs: Record<string, Design> = {
   cloud: [0xb2c6de, 0x829dd1, 1.5, 0.9, 0.43, -0.22, 3, "dome"], // Pearl cloud banks
   network: [0x307672, 0x0e484e, 0.28, 0.98, 0.17, 0.46, 5, "radar"], // Jade relay lattice
   energy: [0xe9a534, 0xfce088, 0.31, 0.56, 0.33, 0, 9, "sail"], // Helios solar fan
+  home: [0xd48753, 0x285e72, 0.69, 0.91, 0, 0, 4, "dome"], // Copper habitat gardens
 };
 
 const moons: Record<string, string> = {
