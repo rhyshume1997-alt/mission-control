@@ -23,7 +23,8 @@ foreach ($sid in @($identity.User, [System.Security.Principal.SecurityIdentifier
     )
     $acl.AddAccessRule($rule)
 }
-Set-Acl -Path $target -AclObject $acl
+# Set-Acl fails on a rerun over an already-protected folder (it asks for SeSecurityPrivilege). SetAccessControl writes only the DACL.
+(Get-Item -LiteralPath $target).SetAccessControl($acl)
 $config = Join-Path $target "collector.json"
 if ($source -ne $config) {
     if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config }
@@ -35,7 +36,7 @@ $fileAcl.SetAccessRuleProtection($true, $false)
 foreach ($sid in @($identity.User, [System.Security.Principal.SecurityIdentifier]::new("S-1-5-18"))) {
     $fileAcl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, "FullControl", "Allow"))
 }
-Set-Acl -LiteralPath $config -AclObject $fileAcl
+(Get-Item -LiteralPath $config).SetAccessControl($fileAcl)
 $collectors = Join-Path (Split-Path -Parent $PSScriptRoot) "collectors"
 # readings.py was missing from this list although windows_collector.py imports it.
 foreach ($name in @("windows_collector.py","parsers.py","transport.py","kuma.py","windows_security.py","sys_sources.py","readings.py")) {
