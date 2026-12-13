@@ -33,6 +33,7 @@ const designs: Record<string, Design> = {
   sunshine: [0xd87b47, 0xf5bd85, 0.64, 0.3, 0.5, 0, 4, "radar"], // Honeycomb transmitter
   maritime: [0x267778, 0x23568f, 0.87, 0.84, 0.17, 0, 5, "sail"], // Maritime trade platform
   highland: [0xc89051, 0x7c5347, 0.32, 0.3, 0, 0.52, 3, "dome"], // Highland exchange domes
+  ice: [0xced8f1, 0x4466ad, 0.34, 0.74, 0.2, -0.24, 3, "radar"], // Glacial research dock
 };
 
 const moons: Record<string, string> = {

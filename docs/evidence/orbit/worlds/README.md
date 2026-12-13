@@ -40,3 +40,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Sunshine | Honeycomb transmitter | [Wide](sunshine-wide.webp) · [Close](sunshine-close.webp) | 1,157,706 / 665,788 | 40.00 / 11.94 | 60 / 60 |
 | Business · maritime | Maritime trade platform | [Wide](maritime-wide.webp) · [Close](maritime-close.webp) | 1,157,706 / 665,788 | 39.92 / 12.00 | 60 / 60 |
 | Business · highland | Highland exchange domes | [Wide](highland-wide.webp) · [Close](highland-close.webp) | 1,157,706 / 665,788 | 39.92 / 11.94 | 60 / 60 |
+| Project · ice | Glacial research dock | [Wide](ice-wide.webp) · [Close](ice-close.webp) | 1,157,706 / 665,788 | 40.01 / 11.95 | 60 / 60 |
