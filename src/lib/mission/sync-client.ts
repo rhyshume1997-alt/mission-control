@@ -1,6 +1,7 @@
 import type { ModuleState } from "./platform/modules";
 import { sanitizeDocument, type MissionDocument } from "./snapshot.ts";
 import { useMission } from "./store.ts";
+import { bumpSessionGeneration, noteSessionChange } from "./workspace/session-generation.ts";
 import { useFleet, type FleetCollector } from "./fleet.ts";
 
 export type SessionInfo = {
@@ -43,7 +44,9 @@ export function subscribeSync(listener: () => void): () => void {
 }
 
 function setSync(patch: Partial<SyncState>) {
+  const before = sync.session;
   Object.assign(sync, patch);
+  noteSessionChange(before, sync.session);
   emit();
 }
 
@@ -94,8 +97,7 @@ function applyDocument(document: MissionDocument) {
 export async function refreshSession(): Promise<SessionInfo> {
   const response = await request("/api/v1/auth/session");
   if (!response.ok) {
-    sync.session = { authenticated: false };
-    setSync({ session: sync.session, phase: "signed-out", detail: "Signed out" });
+    setSync({ session: { authenticated: false }, phase: "signed-out", detail: "Signed out" });
     return sync.session;
   }
   const body = (await response.json()) as SessionInfo;
@@ -120,12 +122,16 @@ export async function login(email: string, password: string): Promise<string | n
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     return body.error === "rate_limited" ? "Too many attempts. Wait and try again." : "Email or password was rejected.";
   }
+  // A new session, even for the account that was signed in before.
+  bumpSessionGeneration();
   await refreshSession();
   await pullState(true);
   return null;
 }
 
 export async function logout(): Promise<void> {
+  // The session ends now: nothing still outstanding for it may land, however long the sign-out takes.
+  bumpSessionGeneration();
   await request("/api/v1/auth/logout", { method: "POST", body: "{}" });
   setSync({ session: { authenticated: false }, phase: "signed-out", detail: "Signed out" });
   await refreshSession().catch(() => undefined);

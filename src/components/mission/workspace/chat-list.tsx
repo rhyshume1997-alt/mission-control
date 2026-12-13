@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { ApiError, refreshChats, useChatList, ws, type ChatSummary } from "@/lib/mission/workspace/client";
+import { cacheKey } from "@/lib/mission/workspace/chat-gates";
+import { getSessionGeneration } from "@/lib/mission/workspace/session-generation";
+import { usePlatformSession } from "@/lib/mission/platform/client";
 
 const groupOrder = ["Pinned", "Today", "Yesterday", "Previous 7 days", "Previous 30 days", "Older"];
 
@@ -117,21 +120,26 @@ type Hit = { kind: string; ref: string; chatId: string | null; title: string; sn
 export function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
-  const [hits, setHits] = useState<Hit[] | null>(null);
+  // Results are kept with the login they were fetched for, and shown only to that login.
+  const who = cacheKey(usePlatformSession(), getSessionGeneration());
+  const [found, setFound] = useState<{ who: string; hits: Hit[] } | null>(null);
+  const hits = found && found.who === who ? found.hits : null;
   const [busy, setBusy] = useState(false);
+  useEffect(() => { setFound(null); setQ(""); setBusy(false); }, [who]);
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setBusy(false); return; }
     const term = q.trim();
-    if (term.length < 2) { setHits(null); return; }
+    if (term.length < 2) { setFound(null); setBusy(false); return; }
+    let live = true;
     const t = window.setTimeout(() => {
       setBusy(true);
       ws<{ results: Hit[] }>("GET", `search?q=${encodeURIComponent(term)}`)
-        .then((r) => setHits(r.results))
-        .catch(() => setHits([]))
-        .finally(() => setBusy(false));
+        .then((r) => { if (live) setFound({ who, hits: r.results }); })
+        .catch(() => { if (live) setFound({ who, hits: [] }); })
+        .finally(() => { if (live) setBusy(false); });
     }, 250);
-    return () => window.clearTimeout(t);
-  }, [q, open]);
+    return () => { live = false; window.clearTimeout(t); };
+  }, [q, open, who]);
   const seen = new Set<string>();
   const unique = (hits ?? []).filter((h) => { const k = `${h.kind}:${h.ref}`; if (seen.has(k)) return false; seen.add(k); return true; });
   return (

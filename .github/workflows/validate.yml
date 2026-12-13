@@ -36,6 +36,8 @@ jobs:
         if: matrix.check == 'browser'
         env:
           MC_NETWORK_SCREENSHOTS: ${{ runner.temp }}/network-demo
+      - run: node scripts/session-cache-browser.ts
+        if: matrix.check == 'browser'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: matrix.check == 'browser'
         with:

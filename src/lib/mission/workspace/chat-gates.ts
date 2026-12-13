@@ -8,6 +8,22 @@ export function canUseChat(session: { authenticated: boolean; role?: string }): 
   return session.authenticated && session.role === "operator";
 }
 
+/**
+ * Who is signed in, as a key for anything cached in the browser: the sign-in state, the account and its role. Cached chat
+ * lists and search results are kept only for the key they were fetched under, so a new login never sees the last one's.
+ */
+export function loginIdentity(session: { authenticated: boolean; email?: string; role?: string }): string {
+  return session.authenticated ? `in|${session.email ?? ""}|${session.role ?? ""}` : "out";
+}
+
+/**
+ * The key for anything cached in the browser for one session: the login plus the session generation, which changes on every
+ * sign-in and sign-out. The same account signing back in gets a new key, so an answer still on its way for the old session is dropped.
+ */
+export function cacheKey(session: { authenticated: boolean; email?: string; role?: string }, generation: number): string {
+  return `${loginIdentity(session)}#${generation}`;
+}
+
 /** The desktop coding tools that can do delegated work and review it. */
 export const agentTools: { id: string; label: string }[] = [
   { id: "claude_code", label: "Claude Code" },

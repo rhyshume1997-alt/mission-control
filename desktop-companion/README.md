@@ -39,8 +39,8 @@ powershell -ExecutionPolicy Bypass -File .\test.ps1
   shown, and nothing is ever animated as work that Mission Control did not report.
   Click one for its **project, task title, status, latest update, recent output (plain text, capped), whether it is
   waiting for you**, and **Open in Ozo**. If Mission Control has no update or output yet, the panel says so.
-- **When work finishes** (tray, or `finished` in the settings): `linger` (default) stays for `lingerSeconds` (30), then
-  goes; `disappear` goes at once; `office` goes back to the office, which here means hidden at once (the office page is
+- **When work finishes** (tray, or `finished` in the settings): `disappear` (default) goes as soon as Mission Control
+  stops reporting the work; `linger` stays for `lingerSeconds` (30), then goes; `office` goes back to the office, which here means hidden at once (the office page is
   where Mission Control shows them). A lingering character's panel says "Finished" and labels what it shows as the last
   thing received.
 - **Clickable without a mode.** Only a character's drawn pixels take the mouse (never focus); the transparent parts and
@@ -122,7 +122,7 @@ The companion loads every character from a registry, from committed art only (co
 | Character | Art now | Movement |
 |---|---|---|
 | Claude, Ozo | Animation pack v0.2 (`docs/art/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE`/`walk_SW`, `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
-| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | v0.2 `idle_front` or the v0.1 idle | **Not yet animated: they stand in place** and the panel and tray say so. No bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
+| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | v0.2 `idle_front` or the v0.1 idle | **Idle animation only: they play their idle loop in their spot but don't walk yet** (no walk clips in their art). The panel and tray label this "Not yet animated: stands in place", meaning no walking. No bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
 
 When a rigged atlas arrives at `public/characters/v0.3/<id>/atlas.json` (the office's atlas format: `frames`,
 `animations`, `meta.image`, `meta.size`; optional `durationsMs`), `build.ps1` copies it and its image, and the companion
@@ -156,9 +156,13 @@ themselves; tray → Reload settings picks up hand edits.
 | `stillsMayGlide` | `false` | Let characters without walk frames move as an unchanged still |
 | `hideNotConnected` | `false` | Hide characters Mission Control reports as not connected |
 | `pollSeconds` | `10` | Polling interval while live (5 to 300) |
-| `finished` | `"linger"` | `"linger"`, `"disappear"` or `"office"`: what a character does when its work ends |
+| `finished` | `"disappear"` | `"linger"`, `"disappear"` or `"office"`: what a character does when its work ends |
+| `settingsVersion` | `2` | Written by the app. Settings files from before version 2 have no such field |
 | `lingerSeconds` | `30` | How long `linger` lasts (5 to 600) |
 | `alwaysClickable` | `true` | Characters take the mouse on their drawn pixels without Interact mode |
+
+
+**Migration note.** Before settings version 2 the default was `"linger"` and the app wrote it into every saved file, so an old file cannot show whether `"linger"` was chosen or was just the default. When an older file is loaded, every `"linger"` therefore becomes `"disappear"`. Choose `"linger"` again after upgrading if you want it; a `"linger"` saved by version 2 or later is kept.
 
 Files in that folder, and nowhere else: `config.json`, `token.dat`, `interactive.dat` (only if you store an interactive
 credential), `companion.log` (problems only, capped at
