@@ -35,3 +35,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Collector relay | Ice relay pylons | [Wide](service-wide.webp) · [Close](service-close.webp) | 1,157,706 / 665,788 | 39.75 / 11.88 | 60 / 60 |
 | Worker | Nickel fabrication dock | [Wide](worker-wide.webp) · [Close](worker-close.webp) | 1,157,706 / 665,788 | 40.10 / 12.07 | 60 / 60 |
 | Electricity | Amber induction halo | [Wide](electricity-wide.webp) · [Close](electricity-close.webp) | 1,157,706 / 665,788 | 39.82 / 11.91 | 60 / 60 |
+| Solar battery | Solar storage petals | [Wide](battery-wide.webp) · [Close](battery-close.webp) | 1,157,706 / 665,788 | 39.84 / 11.95 | 60 / 60 |

@@ -28,6 +28,7 @@ const designs: Record<string, Design> = {
   service: [0x6487a6, 0xbdeafe, 0.12, 0.32, 0.12, 0, 4, "spire"], // Ice relay pylons
   worker: [0x756d67, 0x769da1, 0.1, 0.1, 0, 0, 5, "forge"], // Nickel fabrication dock
   electricity: [0xe8a447, 0x98b1ee, 0.3, 0.34, 0.4, 0.57, 6, "spire"], // Amber induction halo
+  battery: [0x894920, 0xf3ad55, 0.09, 0.26, 0.1, 0, 5, "sail"], // Solar storage petals
 };
 
 const moons: Record<string, string> = {
