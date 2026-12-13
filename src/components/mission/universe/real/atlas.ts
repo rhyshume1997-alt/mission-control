@@ -5,6 +5,7 @@ type Design = readonly [number, number, number, number, number, number, number, 
 // prettier-ignore
 const designs: Record<string, Design> = {
   ozo: [0x324267, 0xefb35a, 0.64, 0.45, 0.12, 0.29, 6, "crown"], // Crown of command
+  chatgpt: [0x46b986, 0x0a665e, 0.65, 1, 0, -0.38, 4, "vault"], // Emerald library
 };
 
 const moons: Record<string, string> = {

@@ -12,3 +12,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | --- | --- | --- | ---: | ---: | ---: |
 | Claude | Approved slice | [Wide](claude-wide.webp) · [Close](claude-close.webp) | 1,157,706 / 665,788 | 39.65 / 11.83 | 60 / 60 |
 | Ozo | Crown of command | [Wide](ozo-wide.webp) · [Close](ozo-close.webp) | 1,157,706 / 665,788 | 40.10 / 12.00 | 60 / 60 |
+| ChatGPT | Emerald library | [Wide](chatgpt-wide.webp) · [Close](chatgpt-close.webp) | 1,157,706 / 665,788 | 39.86 / 11.95 | 60 / 60 |
