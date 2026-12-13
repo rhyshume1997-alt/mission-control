@@ -30,6 +30,7 @@ const designs: Record<string, Design> = {
   electricity: [0xe8a447, 0x98b1ee, 0.3, 0.34, 0.4, 0.57, 6, "spire"], // Amber induction halo
   battery: [0x894920, 0xf3ad55, 0.09, 0.26, 0.1, 0, 5, "sail"], // Solar storage petals
   habitat: [0x3f856e, 0x629cb1, 0.75, 0.92, 0, 0, 6, "dome"], // Garden terraces
+  sunshine: [0xd87b47, 0xf5bd85, 0.64, 0.3, 0.5, 0, 4, "radar"], // Honeycomb transmitter
 };
 
 const moons: Record<string, string> = {

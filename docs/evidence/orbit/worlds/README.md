@@ -37,3 +37,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Electricity | Amber induction halo | [Wide](electricity-wide.webp) · [Close](electricity-close.webp) | 1,157,706 / 665,788 | 39.82 / 11.91 | 60 / 60 |
 | Solar battery | Solar storage petals | [Wide](battery-wide.webp) · [Close](battery-close.webp) | 1,157,706 / 665,788 | 39.84 / 11.95 | 60 / 60 |
 | Home Assistant | Garden terraces | [Wide](habitat-wide.webp) · [Close](habitat-close.webp) | 1,157,706 / 665,788 | 40.04 / 11.98 | 60 / 60 |
+| Sunshine | Honeycomb transmitter | [Wide](sunshine-wide.webp) · [Close](sunshine-close.webp) | 1,157,706 / 665,788 | 40.00 / 11.94 | 60 / 60 |
