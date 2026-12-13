@@ -200,6 +200,36 @@ function runtimeSnapshotOf(value: unknown): RuntimeSnapshot {
   return runtimeSnapshot.parse(value);
 }
 
+/** A reading with no models. Stored when a fresh probe cannot be saved, so the previous model list is not still current. */
+export function unreachableRuntimeReading(runtime: string, at: number): RuntimeSnapshot {
+  return runtimeSnapshotOf({
+    runtime, kind: "ollama", at, status: "unreachable", version: null, models: [], loaded: [], errors: ["unreachable"], source: "runtime",
+  });
+}
+
+/**
+ * Store the probe. If that store is refused, or the probe throws, store an unreachable reading with no models.
+ * If the store refuses both, the previous reading stays and this returns "unchanged".
+ */
+export async function ingestFreshReading(
+  ingest: (snapshot: RuntimeSnapshot) => void,
+  read: () => Promise<RuntimeSnapshot>,
+  runtime: string,
+  at: number,
+): Promise<"stored" | "unreachable" | "unchanged"> {
+  try {
+    ingest(await read());
+    return "stored";
+  } catch {
+    try {
+      ingest(unreachableRuntimeReading(runtime, at));
+      return "unreachable";
+    } catch {
+      return "unchanged";
+    }
+  }
+}
+
 /** Planned requests for the controlled actions. Building a plan never contacts the runtime. */
 export type PlannedRequest = { method: "GET" | "POST" | "DELETE"; path: string; body?: object; summary: string };
 export const ollamaPlans = {

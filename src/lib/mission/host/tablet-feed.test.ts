@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -239,11 +239,15 @@ describe("the tablet feed: what it holds", () => {
       await post(telemetry({ collectedAt: new Date(f.clock.now - 3000).toISOString(), gpu: { name: "RTX", utilPercent: 9, tempC: 90, powerW: 38, vramUsedBytes: 4e9, vramTotalBytes: 16e9, source: "nvidia-smi" } }));
       let w = ((await (await f.viewer("/api/v1/tablet/feed")).json()) as any).workstation;
       assert.equal(w.readings.find((r: any) => r.key === "gpu.temp").level, "no_threshold");
-      writeFileSync(join(f.dir, "telemetry-thresholds.json"), JSON.stringify({ "gpu.temp": { warnAbove: 80, criticalAbove: 88, reliability: "high" } }));
+      const thresholds = join(f.dir, "telemetry-thresholds.json");
+      const sameTimestamp = new Date("2026-12-10T12:00:00Z");
+      writeFileSync(thresholds, JSON.stringify({ "gpu.temp": { warnAbove: 80, criticalAbove: 88, reliability: "high" } }));
+      utimesSync(thresholds, sameTimestamp, sameTimestamp);
       f.clock.now += 5_000;
       w = ((await (await f.viewer("/api/v1/tablet/feed")).json()) as any).workstation;
       assert.equal(w.readings.find((r: any) => r.key === "gpu.temp").level, "critical");
-      writeFileSync(join(f.dir, "telemetry-thresholds.json"), "{ not json");
+      writeFileSync(thresholds, "{ not json");
+      utimesSync(thresholds, sameTimestamp, sameTimestamp);
       f.clock.now += 5_000;
       const bad = (await (await f.viewer("/api/v1/tablet/feed")).json()) as any;
       assert.equal(bad.thresholdProblems, 1);

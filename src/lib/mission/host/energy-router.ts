@@ -56,7 +56,8 @@ export function createEnergy(config: HostConfig, deps: { home: HomeClient; clock
     const { tariff, sourceText } = resolveTariff(h);
     const sc = scenario(override);
     const extra = { devices: file?.devices, tariffSourceText: sourceText, ...(sc ? { batteryScenario: sc } : {}) };
-    if (!h.configured || h.provenance !== "real") return buildEnergyView({ now, source: "none", readings: { readAt: null }, tariff, ...extra });
+    const hasEnergySensors = h.groups.some(({ group }) => group.configured && (group.id === "electricity" || group.id === "solar-battery"));
+    if (!h.configured || h.provenance !== "real" || !hasEnergySensors) return buildEnergyView({ now, source: "none", readings: { readAt: null }, tariff, ...extra });
     // Freshness comes from each sensor's own liveness time in Home Assistant (last_reported, else last_updated), never from when Mission Control fetched it. Each reading is judged on its own.
     const pick = (groupId: string, id: string): { v: number; at: number | null } | null => {
       const r = h.groups.find((g) => g.group.id === groupId)?.readings.find((x) => x.id === id);

@@ -49,9 +49,10 @@ namespace MissionControlCompanion.Core
         public bool FreeRoam = true;
         /// <summary>
         /// What a character does once its real work has finished: "linger" stays for LingerSeconds, "disappear" goes at once,
-        /// "office" goes back to the office (it is hidden here; the office is where Mission Control shows it).
+        /// "office" goes back to the office (it is hidden here; the office is where Mission Control shows it). The default is
+        /// "disappear": the others are on the desktop only while Mission Control reports their work as active.
         /// </summary>
-        public string Finished = "linger";
+        public string Finished = "disappear";
         public int LingerSeconds = 30;
         /// <summary>
         /// Characters can be clicked and dragged without Interact mode. Only the drawn pixels take the mouse: the transparent
@@ -60,6 +61,8 @@ namespace MissionControlCompanion.Core
         public bool AlwaysClickable = true;
 
         public static readonly string[] FinishedModes = { "linger", "disappear", "office" };
+        /// <summary>2: "disappear" became the default; an older file's "linger" was the old default, not a choice.</summary>
+        public const int SettingsVersion = 2;
         public static readonly string[] FocusModes = { "off", "ozo", "all" };
         public static readonly string[] Modes = { "desktop", "floating" };
 
@@ -152,7 +155,10 @@ namespace MissionControlCompanion.Core
             c.WindowEdges = Json.Bool(root, "windowEdges", c.WindowEdges);
             c.FreeRoam = Json.Bool(root, "freeRoam", c.FreeRoam);
             var finished = Json.Str(root, "finished");
-            if (Array.IndexOf(FinishedModes, finished) >= 0) c.Finished = finished;
+            // Builds before settings version 2 wrote their default, "linger", into every saved file, so an old "linger" was
+            // not a choice: it becomes the new default. A "linger" saved by this build or later is kept.
+            bool oldDefault = Json.Num(root, "settingsVersion", 1) < SettingsVersion && finished == "linger";
+            if (Array.IndexOf(FinishedModes, finished) >= 0 && !oldDefault) c.Finished = finished;
             c.LingerSeconds = (int)Clamp(Json.Num(root, "lingerSeconds", c.LingerSeconds), 5, 600);
             c.AlwaysClickable = Json.Bool(root, "alwaysClickable", c.AlwaysClickable);
             return c;
@@ -164,6 +170,7 @@ namespace MissionControlCompanion.Core
         {
             var b = new StringBuilder();
             b.Append("{\n");
+            b.Append("  \"settingsVersion\": ").Append(SettingsVersion.ToString(CultureInfo.InvariantCulture)).Append(",\n");
             b.Append("  \"missionControlUrl\": ").Append(Json.Quote(MissionControlUrl)).Append(",\n");
             b.Append("  \"characters\": {");
             for (int i = 0; i < Cast.Ids.Length; i++)

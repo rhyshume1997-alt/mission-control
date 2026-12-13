@@ -86,7 +86,7 @@ export function simulateBattery(spec: BatterySpec, mode: BatteryMode, tariff: Ta
   const perYear = saved / 100 / years;
   const assumptions = [
     ...(spec.assumed ?? []).map((k) => `Assumed: ${ASSUMED_TEXT(spec)[k]}`),
-    `Replayed ${round(days, 1)} days of your own history${unpriced ? ` (${unpriced} half hours without a known price skipped)` : ""}; a different season would give a different answer`,
+    `Replayed ${round(days, 1)} days of the supplied history${unpriced ? ` (${unpriced} half hours without a known price skipped)` : ""}; a different season would give a different answer`,
     `Battery: ${spec.capacityKwh} kWh, ${Math.round(spec.usableFraction * 100)} percent usable, ${Math.round(spec.roundTripEfficiency * 100)} percent round trip, ${spec.maxPowerKw} kW`,
     mode === "solar_only" ? "Charges only from surplus solar that would have been exported" : "Also charges from the grid in the cheapest quarter of the day's prices when prices differ",
     ...(gaps ? [`${gaps} gap${gaps === 1 ? "" : "s"} in the readings (missing or unpriced half hours): the battery is taken as empty after each one, not carried across or assumed idle`] : []),
