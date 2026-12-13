@@ -417,6 +417,21 @@ async function runWorkerScenarios(cfg, decoys, decoyProcs, decoysAlive) {
   record([4], "decoys still alive at the end of the worker scenarios", decoysAlive() === decoyProcs.length, `${decoysAlive()}/${decoyProcs.length}`);
 }
 
+// Identify only this fixture’s windowless launcher and its directly supervised collector.
+const collectorLaunchers = (snap, directory) => {
+  const launcher = join(directory, "mc-collector-launcher.pyw").toLowerCase();
+  const config = join(directory, "logs", "supervisor-collector.json").toLowerCase();
+  return [...snap.values()].filter((p) => {
+    const command = (p.cmd ?? "").toLowerCase();
+    return p.name?.toLowerCase() === "pythonw.exe" && command.includes(launcher) && command.includes(config);
+  });
+};
+const collectorChildren = (snap, launcher, directory) => {
+  const script = join(directory, "windows_collector.py").toLowerCase();
+  return descendants(snap, launcher.pid).filter((p) => p.ppid === launcher.pid
+    && p.name?.toLowerCase() === "python.exe" && (p.cmd ?? "").toLowerCase().includes(script));
+};
+
 async function main() {
   const commit = spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repo, encoding: "utf8" }).stdout.trim();
   console.log(`Lifecycle task test at ${commit}, ${new Date().toISOString()}, Windows ${release()}, node ${process.version}`);
@@ -443,7 +458,7 @@ async function main() {
   if (!flag("--collector-only")) await runWorkerScenarios(cfg, decoys, decoyProcs, decoysAlive);
   // ============================================================ C. The collector
   if (!flag("--skip-collector")) {
-    section("C. The Windows collector under the same supervisor (real installer, real collector, stand-in telemetry endpoint)");
+    section("C. The windowless Windows collector (real installer, real collector, stand-in telemetry endpoint)");
     const posts = [];
     const telemetry = createServer((req, res) => {
       req.resume();
@@ -487,7 +502,11 @@ async function main() {
     };
     telemetry.on("request", checkAtEnrolment);
     const ci = await installCollector(join(repo, "deploy", "install-windows-collector.ps1"), ["-ConfigPath", configPath, "-TaskName", collectorTask, "-InstallDirectory", install2, "-Python", python]);
-    record([7], "the real collector installer registers the test collector under the supervisor", ci.status === 0 && /mc-supervisor\.ps1/.test(taskAction(collectorTask)), `installer exit ${ci.status}; action: ${taskAction(collectorTask).slice(0, 200)}${ci.status === 0 ? "" : `\n${ci.out.slice(-600)}`}`);
+    const action = taskAction(collectorTask);
+    record([7], "the real installer registers the interactive test collector under pythonw",
+      ci.status === 0 && /pythonw\.exe(?:["\s]|$)/i.test(action)
+        && action.toLowerCase().includes(join(install2, "mc-collector-launcher.pyw").toLowerCase()),
+      `installer exit ${ci.status}; action: ${action.slice(0, 240)}${ci.status === 0 ? "" : `\n${ci.out.slice(-600)}`}`);
     telemetry.off("request", checkAtEnrolment);
     const afterInstall = snapshot();
     record([7], "replacing the real legacy task ends the old collector before the one-off enrolment",
@@ -496,13 +515,17 @@ async function main() {
         && readFileSync(installedConfig, "utf8") !== oldConfig,
       "legacy PIDs: " + legacyCollectors.map(brief).join(", ") + "; active at enrolment: " + survivedUntilEnrolment[0]);
     if (ci.status !== 0) throw new Error("The collector installer did not complete.");
-    await waitFor("the enrolment check and two scheduled collector reports", () => posts.length >= 3, 120_000);
+    await waitFor("the enrolment check and five scheduled collector reports", () => posts.length >= 6, 120_000);
     let s = snapshot();
-    const csup = [...s.values()].find((p) => p.name === "powershell.exe" && (p.cmd ?? "").includes("supervisor-collector.json") && (p.cmd ?? "").includes(install2));
+    const launchers = collectorLaunchers(s, install2);
+    if (launchers.length !== 1) throw new Error(`Expected one windowless collector launcher, found ${launchers.length}.`);
+    const [csup] = launchers;
     const ctree = [csup, ...descendants(s, csup.pid)];
     remember(...ctree);
     note(`collector tree: ${ctree.map(brief).join(" > ")}`);
-    const longLived = ctree.filter((p) => p.pid === csup.pid || p.name === "python.exe");
+    const children = collectorChildren(s, csup, install2);
+    if (children.length !== 1) throw new Error(`Expected one core collector, found ${children.length}.`);
+    const longLived = [csup, children[0]];
     const collectorPids = longLived.map((p) => p.pid);
     const cw = windowsOf(collectorPids);
     const collectorAttachments = longLived.map(consoleAttachment);
@@ -520,8 +543,11 @@ async function main() {
     startTask(collectorTask);
     await sleep(3000);
     s = snapshot();
-    const pythons = [...s.values()].filter((p) => p.name === "python.exe" && (p.cmd ?? "").includes("windows_collector.py") && ctree.some((c) => c.pid === p.ppid));
-    record([7, 3], "a second collector (hand-started, or the task started again) does not run beside the first", second.status === 3 && pythons.length === 1, `hand-started second collector exit ${second.status}: ${second.stderr.trim().split(/\r?\n/).pop()}; collector processes under the supervisor: ${pythons.length}`);
+    const currentLaunchers = collectorLaunchers(s, install2);
+    const pythons = currentLaunchers.length === 1 ? collectorChildren(s, currentLaunchers[0], install2) : [];
+    record([7, 3], "a second collector (hand-started, or the task started again) does not run beside the first",
+      second.status === 3 && currentLaunchers.length === 1 && pythons.length === 1 && longLived.every((p) => same(s, p)),
+      `hand-started collector exit ${second.status}: ${second.stderr.trim().split(/\r?\n/).pop()}; launchers: ${currentLaunchers.length}; collectors: ${pythons.length}`);
     const decoysC = decoysAlive();
     const activeCollectorTree = [csup, ...descendants(s, csup.pid)];
     remember(...activeCollectorTree);
@@ -533,11 +559,21 @@ async function main() {
     startTask(collectorTask);
     const resumed = await waitFor("reports to resume", () => posts.length > n0, 90_000).then(() => true, () => false);
     s = snapshot();
-    record([7, 3], "restart brings back exactly one collector", resumed && [...s.values()].filter((p) => p.name === "powershell.exe" && (p.cmd ?? "").includes("supervisor-collector.json") && (p.cmd ?? "").includes(install2)).length === 1, `reports resumed: ${resumed}`);
-    const ctree2 = (() => { const x = snapshot(); const r = [...x.values()].find((p) => p.name === "powershell.exe" && (p.cmd ?? "").includes("supervisor-collector.json") && (p.cmd ?? "").includes(install2)); return r ? [r, ...descendants(x, r.pid)] : []; })();
+    const restarted = collectorLaunchers(s, install2);
+    const restartedChildren = restarted.length === 1 ? collectorChildren(s, restarted[0], install2) : [];
+    const oldTreeGone = activeCollectorTree.every((p) => !same(s, p));
+    record([7, 3], "restart brings back exactly one windowless launcher and collector, without overlap",
+      resumed && restarted.length === 1 && restartedChildren.length === 1 && oldTreeGone,
+      `reports resumed: ${resumed}; launchers: ${restarted.length}; collectors: ${restartedChildren.length}; old tree gone: ${oldTreeGone}`);
+    const ctree2 = restarted.flatMap((p) => [p, ...descendants(s, p.pid)]);
     remember(...ctree2);
     stopTask(collectorTask);
-    await sleep(3000);
+    const restartTreeGone = await waitFor("the restarted collector tree to end", () => {
+      const stopped = snapshot();
+      return ctree2.length > 0 && ctree2.every((p) => !same(stopped, p));
+    }, 30_000).then(() => true, () => false);
+    record([7, 1], "stopping the restarted collector leaves no descendant", restartTreeGone,
+      `restarted tree (${ctree2.map(brief).join(", ")}) gone: ${restartTreeGone}`);
     unregisterTask(collectorTask);
     record([4, 7], "decoys still alive after the collector scenarios", decoysAlive() === decoysC && decoysAlive() >= decoyProcs.length, `${decoysAlive()} alive`);
     await new Promise((r) => telemetry.close(() => r()));

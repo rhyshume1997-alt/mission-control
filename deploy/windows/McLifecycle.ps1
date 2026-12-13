@@ -15,7 +15,9 @@ function New-McSupervisedAction {
     [Parameter(Mandatory)][string]$SupervisorScript,
     [Parameter(Mandatory)][string]$StateDirectory,
     [string]$OutputFile = "",
-    [int]$LockWaitSeconds = 30
+    [int]$LockWaitSeconds = 30,
+    [string]$WindowlessPython = "",
+    [string]$WindowlessLauncher = ""
   )
   New-Item -ItemType Directory -Force -Path $StateDirectory | Out-Null
   $configFile = Join-Path $StateDirectory "supervisor-$Name.json"
@@ -23,6 +25,14 @@ function New-McSupervisedAction {
   ($config | ConvertTo-Json) | Set-Content -LiteralPath $configFile -Encoding UTF8
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $argument = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$SupervisorScript`" -ConfigFile `"$configFile`""
+  if ($WindowlessPython -or $WindowlessLauncher) {
+    if (-not (Test-Path -LiteralPath $WindowlessPython -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $WindowlessLauncher -PathType Leaf)) {
+      throw 'The windowless collector launcher or its Python executable is missing.'
+    }
+    $argument = ('"{0}" -ConfigFile "{1}"' -f $WindowlessLauncher, $configFile)
+    return New-ScheduledTaskAction -Execute $WindowlessPython -Argument $argument -WorkingDirectory $WorkingDirectory
+  }
   New-ScheduledTaskAction -Execute $powershell -Argument $argument -WorkingDirectory $WorkingDirectory
 }
 
@@ -56,6 +66,7 @@ function Get-McCollectorProcesses {
   param([string]$Directory, [string]$LegacyImage)
   $config = [regex]::Escape((Join-Path $Directory 'logs\supervisor-collector.json'))
   $script = [regex]::Escape((Join-Path $Directory 'windows_collector.py'))
+  $launcher = [regex]::Escape((Join-Path $Directory 'mc-collector-launcher.pyw'))
   $legacyName = if ($LegacyImage) { [IO.Path]::GetFileName($LegacyImage) } else { '' }
   $all = @(Get-CimInstance Win32_Process -ErrorAction Stop)
   $roots = @($all | Where-Object {
@@ -64,6 +75,8 @@ function Get-McCollectorProcesses {
     if ($p.Name -eq 'powershell.exe') { return $line -match ('(?:^|\s)-ConfigFile\s+"?' + $config + '"?\s*$') }
     if ($p.Name -notmatch '^python(?:[\d.]+)?w?\.exe$' -and $p.Name -ne $legacyName) { return $false }
     if ($line -match ('(?:^|\s)"?' + $script + '"?(?:\s|$)')) { return $true }
+    if ($p.Name -match 'w\.exe$' -and $line -match ('(?:^|\s)"?' + $launcher + '"?(?:\s|$)') -and
+        $line -match ('(?:^|\s)-ConfigFile\s+"?' + $config + '"?\s*$')) { return $true }
     # Old installers used a relative script argument. Windows does not expose the current directory via CIM.
     # With the old executable name, treat any unresolved relative match as a possible incumbent, not a PID to kill.
     if ($legacyName -and ($p.Name -eq $legacyName -or $p.Name -match '^python(?:[\d.]+)?w?\.exe$')) {
