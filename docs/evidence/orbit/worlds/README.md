@@ -25,3 +25,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Network and VPN | Jade relay lattice | [Wide](network-wide.webp) · [Close](network-close.webp) | 1,157,706 / 665,788 | 40.10 / 11.97 | 60 / 60 |
 | Energy and solar | Helios solar fan | [Wide](energy-wide.webp) · [Close](energy-close.webp) | 1,157,706 / 665,788 | 40.00 / 12.05 | 60 / 60 |
 | Smart home | Copper habitat gardens | [Wide](home-wide.webp) · [Close](home-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.93 | 60 / 60 |
+| n8n automation | Vermilion gearworks | [Wide](automation-wide.webp) · [Close](automation-close.webp) | 1,157,706 / 665,788 | 40.05 / 12.05 | 60 / 60 |
