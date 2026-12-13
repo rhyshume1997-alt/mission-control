@@ -17,7 +17,7 @@ const DAY = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 
 export function detectUnusual(history: HourUse[], evaluate: HourUse[], basis: string): { available: true; label: "estimate"; anomalies: Anomaly[]; judged: number; method: string; assumptions: string[] } | Extract<Figure, { available: false }> {
   const method = "Compared each hour with the median of the same London hour on earlier weekdays (or weekends); flagged it when above the median plus a spread allowance.";
-  const assumptions = [`Based on ${basis}`, `Needs at least ${MIN_SAMPLES} earlier comparable hours`, "A flagged hour is unusual compared with your own history, not necessarily a fault", "Hours with missing readings are not in the history"];
+  const assumptions = [`Based on ${basis}`, `Needs at least ${MIN_SAMPLES} earlier comparable hours`, "A flagged hour differs from the earlier readings used for comparison. It can occur without a fault.", "Hours with missing readings are not in the history"];
   const key = (ms: number) => { const p = londonParts(ms); return `${p.weekday >= 5 ? "we" : "wd"}-${p.hour}`; };
   const groups = new Map<string, { start: number; kwh: number }[]>();
   for (const h of history) { if (!Number.isFinite(h.kwh)) continue; const k = key(h.startMs); groups.set(k, [...(groups.get(k) ?? []), { start: h.startMs, kwh: h.kwh }]); }

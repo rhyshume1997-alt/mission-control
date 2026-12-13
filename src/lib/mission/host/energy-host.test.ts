@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import type { RequestSpec, Result } from "../business/live/types.ts";
 import { homeConfigSchema } from "../integrations/home.ts";
 import { loadConfig } from "./config.ts";
+import type { EnergyView } from "../energy/view.ts";
 import { parseEnergyConfig } from "../energy/config-file.ts";
 import { createMissionHost } from "./router.ts";
 
@@ -30,7 +32,7 @@ async function setup(over: Record<string, unknown> = {}, realStates = false, hom
     return (path: string) => host.handle(new Request(`http://localhost${path}`, { headers: { cookie: vc, "x-mc-request": "1" } }));
   };
   const get = (path: string, method = "GET", withCookie = true, body?: unknown) => host.handle(new Request(`http://localhost${path}`, { method, headers: withCookie ? { cookie, "x-mc-request": "1", ...(body !== undefined ? { "content-type": "application/json" } : {}) } : {}, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }));
-  return { get, asViewer, close: () => { host.close(); rmSync(dir, { recursive: true, force: true }); } };
+  return { dir, get, asViewer, close: () => { host.close(); rmSync(dir, { recursive: true, force: true }); } };
 }
 
 describe("MC_ENERGY_DEMO gating (loadConfig)", () => {
@@ -65,6 +67,30 @@ describe("GET /api/v1/energy", () => {
       assert.deepEqual(body.ozo.facts, []);
     } finally { f.close(); }
   });
+  it("shows Not configured when Home Assistant is connected with no energy sensors mapped", async () => {
+    const sunshineOnly = homeConfigSchema.parse({ ...home, entities: { sunshine: home.entities.sunshine } });
+    const f = await setup({ energyDemo: true }, true, sunshineOnly);
+    try {
+      const response = await f.get("/api/v1/energy");
+      assert.equal(response.status, 200);
+      const { view, demoNotice } = await response.json() as { view: EnergyView; demoNotice: string | null };
+      assert.equal(view.status, "not_configured");
+      assert.match(view.statusText, /^Not configured/);
+      assert.ok(view.nodes.every((node) => !node.watts.available));
+      assert.equal(demoNotice, null);
+    } finally { f.close(); }
+  });
+
+  it("shows Unavailable when energy sensors are mapped but supply no readings", async () => {
+    const f = await setup({}, true, home, []);
+    try {
+      const response = await f.get("/api/v1/energy");
+      assert.equal(response.status, 200);
+      const { view } = await response.json() as { view: EnergyView };
+      assert.equal(view.status, "unavailable");
+    } finally { f.close(); }
+  });
+
   it("is operator only (404 without a session), GET or a what-if POST only (405 for anything else), and refuses demo outside a preview host", async () => {
     const f = await setup();
     try {
@@ -85,6 +111,46 @@ describe("GET /api/v1/energy", () => {
       assert.equal((await (await f.get("/api/v1/energy")).json() as any).view.status, "not_configured", "the real route never shows demo data");
     } finally { f.close(); }
   });
+  it("keeps Actual readings and stored records unchanged across Demo requests", async () => {
+    const f = await setup({ energyDemo: true }, true);
+    const observer = new DatabaseSync(join(f.dir, "mission.sqlite"), { readOnly: true });
+    try {
+      const actual = "/api/v1/energy";
+      const demo = `${actual}?demo=1`;
+      const read = async (path: string, method = "GET", input?: unknown) => {
+        const response = await f.get(path, method, true, input);
+        assert.equal(response.status, 200);
+        return await response.json() as { view: EnergyView; demoNotice: string | null };
+      };
+      const grid = (view: EnergyView) => view.nodes.find((node) => node.id === "grid")?.watts;
+      const before = await read(actual);
+      assert.equal(before.view.demo, false);
+      assert.equal(before.demoNotice, null);
+      assert.equal(before.view.status, "live");
+      const actualGrid = grid(before.view);
+      assert.ok(actualGrid?.available);
+      assert.equal(actualGrid.value, 1250);
+      assert.equal(actualGrid.label, "measured");
+      assert.equal(before.view.charts, null);
+
+      const version = observer.prepare("pragma data_version");
+      const beforeSwitching = version.get();
+      const preview = await read(demo);
+      assert.equal(preview.view.demo, true);
+      assert.match(preview.demoNotice ?? "", /DEMONSTRATION/);
+      assert.ok(preview.view.charts);
+      const demoGrid = grid(preview.view);
+      assert.ok(demoGrid?.available);
+      assert.equal(demoGrid.value, 420);
+      assert.deepEqual(await read(actual), before);
+
+      const scenario = await read(demo, "POST", { batteryKwh: 6, batteryCostGbp: 3500 });
+      assert.ok(scenario.view.battery.scenarios, "the Demo calculation returned a result");
+      assert.deepEqual(await read(actual), before, "Actual still has only the original meter data");
+      assert.deepEqual(version.get(), beforeSwitching, "switching views and calculating a Demo scenario made no database writes");
+    } finally { observer.close(); f.close(); }
+  });
+
   it("an authenticated viewer gets 404 on both the real and the demo route", async () => {
     const f = await setup({ energyDemo: true });
     try {

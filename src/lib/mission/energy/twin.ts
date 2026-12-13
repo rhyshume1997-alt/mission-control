@@ -42,13 +42,6 @@ export type TwinState = { title: string; fixture: boolean; components: TwinCompo
 
 const categoryOf = (f: Figure): TwinCategory => !f.available ? "unmeasured" : f.label === "measured" ? "measured" : f.label === "derived" ? "derived" : f.label === "scenario" ? "illustrative" : "estimated";
 
-function component(id: TwinComponentId, name: string, f: Figure | null, extra: { illustrative?: string; noReading?: string } = {}): TwinComponent {
-  if (extra.illustrative) return { id, name, category: "illustrative", watts: null, observedAt: null, detail: extra.illustrative, method: null, assumptions: [] };
-  if (!f) return { id, name, category: "unmeasured", watts: null, observedAt: null, detail: extra.noReading ?? "No power reading is configured for this.", method: null, assumptions: [] };
-  if (!f.available) return { id, name, category: "unmeasured", watts: null, observedAt: null, detail: f.reason, method: f.method, assumptions: f.assumptions };
-  return { id, name, category: categoryOf(f), watts: f.value, observedAt: f.asOf, detail: f.label === "measured" ? "Reading from your sensor." : f.method, method: f.method, assumptions: f.assumptions };
-}
-
 /** One link between two components, from the figure of the component it measures. */
 function link(id: string, from: TwinComponentId, to: TwinComponentId, f: Figure | null, what: string): TwinLink {
   if (!f || !f.available) return { id, from, to, state: "not_measured", animate: false, watts: null, category: "unmeasured", caption: `${what}: Not measured` };
@@ -59,6 +52,13 @@ function link(id: string, from: TwinComponentId, to: TwinComponentId, f: Figure 
 }
 
 export function twinFromView(v: EnergyView): TwinState {
+  function component(id: TwinComponentId, name: string, f: Figure | null, extra: { illustrative?: string; noReading?: string } = {}): TwinComponent {
+    if (extra.illustrative) return { id, name, category: "illustrative", watts: null, observedAt: null, detail: extra.illustrative, method: null, assumptions: [] };
+    if (!f) return { id, name, category: "unmeasured", watts: null, observedAt: null, detail: extra.noReading ?? "No power reading is configured for this.", method: null, assumptions: [] };
+    if (!f.available) return { id, name, category: "unmeasured", watts: null, observedAt: null, detail: f.reason, method: f.method, assumptions: f.assumptions };
+    return { id, name, category: categoryOf(f), watts: f.value, observedAt: f.asOf, detail: f.label === "measured" ? (v.demo ? "Invented demonstration reading." : "Reading from your sensor.") : f.method, method: f.method, assumptions: f.assumptions };
+  }
+
   const node = (id: string) => v.nodes.find((n) => n.id === id);
   const solar = node("solar"), grid = node("grid"), house = node("house"), ev = node("ev"), battery = node("battery");
   const wall = v.wall;
