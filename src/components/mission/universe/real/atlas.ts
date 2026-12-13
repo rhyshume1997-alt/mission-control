@@ -24,6 +24,7 @@ const designs: Record<string, Design> = {
   knowledge: [0xdbbb89, 0x887258, 0.2, 0.48, 0, 0, 6, "vault"], // Ivory archive stacks
   notifications: [0x8063a1, 0xffbe56, 0.33, 0.67, 0.32, 0, 5, "spire"], // Amber beacon
   business: [0x37786c, 0x95bc9a, 0.42, 0.94, 0, -0.31, 5, "vault"], // Gilded exchange
+  project: [0x737984, 0x55526c, 0.06, 0.1, 0, 0, 2, "forge"], // Basalt assembly yard
 };
 
 const moons: Record<string, string> = {

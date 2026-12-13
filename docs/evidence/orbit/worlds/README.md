@@ -31,3 +31,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Knowledge | Ivory archive stacks | [Wide](knowledge-wide.webp) · [Close](knowledge-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.97 | 60 / 60 |
 | Notifications | Amber beacon | [Wide](notifications-wide.webp) · [Close](notifications-close.webp) | 1,157,706 / 665,788 | 39.78 / 11.89 | 60 / 60 |
 | Business | Gilded exchange | [Wide](business-wide.webp) · [Close](business-close.webp) | 1,157,706 / 665,788 | 39.95 / 12.00 | 60 / 60 |
+| Project | Basalt assembly yard | [Wide](project-wide.webp) · [Close](project-close.webp) | 1,157,706 / 665,788 | 39.87 / 11.95 | 60 / 60 |
