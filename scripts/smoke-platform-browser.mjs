@@ -81,6 +81,16 @@ try {
     });
     assert.equal(response.status(), 200);
   }
+  await configure("fleet", false);
+  await page.goto(origin + "/notifications");
+  await page.getByText("This module is unavailable for this session.").waitFor();
+  await page
+    .waitForResponse((response) => response.url().endsWith("/api/v1/state"), { timeout: 5_000 })
+    .catch(async () => {
+      assert.ok(requested.includes("/api/v1/state"), "baseline sync should still run");
+    });
+  assert.equal(requested.includes("/api/v1/platform/notifications"), false);
+  assert.equal(requested.includes("/api/v1/fleet"), false);
   // A normal operator has no host demonstration endpoint or configured sensors.
   const energy = await context.newPage();
   energy.on("pageerror", (error) => errors.push(error.message));
@@ -104,16 +114,6 @@ try {
   await energy.close();
   console.log("Both Energy controls showed labelled Demo readings and returned to empty Actual.");
 
-  await configure("fleet", false);
-  await page.goto(origin + "/notifications");
-  await page.getByText("This module is unavailable for this session.").waitFor();
-  await page
-    .waitForResponse((response) => response.url().endsWith("/api/v1/state"), { timeout: 5_000 })
-    .catch(async () => {
-      assert.ok(requested.includes("/api/v1/state"), "baseline sync should still run");
-    });
-  assert.equal(requested.includes("/api/v1/platform/notifications"), false);
-  assert.equal(requested.includes("/api/v1/fleet"), false);
   await configure("notifications", true);
   await configure("approvals", true);
   for (const [width, height] of [
