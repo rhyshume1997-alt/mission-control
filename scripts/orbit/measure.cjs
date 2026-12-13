@@ -229,6 +229,7 @@
       assert.deepEqual(errors, []);
       await p.close();
     }
+    await (await import("./continuity.mjs")).continuity(b, base);
     console.log("Screenshots in", dir);
   } finally {
     await b?.close();

@@ -521,6 +521,12 @@ export function createOrbit(
     // Expiry also applies on the first frame after a suspended tab resumes.
     const current = !!data?.trip && Date.now() < data.expires;
     if (!current && data?.trip) flight.update(undefined, true);
+    // Losing a courier is not a navigation request. Leave the camera where
+    // it was, including when the record expires part-way through a fly-to.
+    if (inspecting && !current && !data?.displayModel) {
+      plan = null;
+      inspecting = following = false;
+    }
     uniforms.activity.value = current ? 1 : 0;
     const moving = current && !still && !paused;
     const pose = flight.sample(moving ? dt / 1000 : 0);
@@ -627,7 +633,6 @@ export function createOrbit(
       }
       data = value;
       courier.scale.setScalar(value.displayModel ? 9 : 3.2);
-      if (inspecting && !value.displayModel && !value.trip) go(false);
       paused = pause;
       station.visible = !!value.stationId;
       flight.update(value.trip, still);
