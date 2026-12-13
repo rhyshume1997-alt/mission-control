@@ -1,0 +1,78 @@
+.mc-orbit {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #030813;
+  color: #f1f7ff;
+  font:
+    500 14px/1.4 system-ui,
+    sans-serif;
+}
+.mc-orbit canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.mc-orbit :focus-visible {
+  outline: 3px solid #80dcff;
+  outline-offset: -3px;
+}
+.orbit-actions,
+.orbit-zoom,
+.orbit-caption {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.orbit-actions {
+  top: 14px;
+  right: 14px;
+  flex-wrap: wrap;
+  justify-content: end;
+  max-width: calc(100% - 120px);
+}
+[data-testid="universe-home"] .orbit-actions {
+  top: 72px;
+}
+.orbit-zoom {
+  right: 14px;
+  bottom: 18px;
+  flex-direction: column;
+}
+.mc-orbit button,
+.orbit-caption {
+  border: 1px solid #95b6d94d;
+  background: #061323eb;
+  color: #edf6ff;
+  border-radius: 22px;
+}
+.mc-orbit button {
+  cursor: pointer;
+  min-height: 42px;
+  padding: 8px 15px;
+}
+.mc-orbit button:hover,
+.mc-orbit button[aria-pressed="true"] {
+  background: #d5f0ff;
+  color: #092037;
+}
+.orbit-zoom button {
+  width: 42px;
+  font: 22px/1 system-ui;
+  padding: 0;
+}
+.orbit-caption {
+  left: 14px;
+  bottom: 18px;
+  padding: 10px 16px;
+  max-width: calc(100% - 90px);
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #d7e9ff;
+}
+.orbit-caption strong {
+  color: white;
+  margin-right: 6px;
+}

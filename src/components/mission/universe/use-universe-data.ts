@@ -1,3 +1,4 @@
+import { getSessionGeneration } from "@/lib/mission/workspace/session-generation";
 import { useEffect, useState } from "react";
 import { asOverview } from "@/lib/mission/integrations/present";
 import type { UniverseFacts } from "@/lib/mission/universe/model";
@@ -20,11 +21,14 @@ const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 export function useUniverseFacts(fixture: boolean): { facts: UniverseFacts | null; loading: boolean } {
   const session = usePlatformSession();
   const role: "operator" | "viewer" | "none" = session.authenticated ? (session.role === "operator" ? "operator" : "viewer") : "none";
-  const [facts, setFacts] = useState<UniverseFacts | null>(null);
+  const generation = getSessionGeneration();
+  const [reading, store] = useState<{ generation: number; fixture: boolean; facts: UniverseFacts } | null>(null);
+  const facts = reading?.generation === generation && reading.fixture === fixture && reading.facts.viewer.role === role ? reading.facts : null;
   useEffect(() => {
+    const setFacts = (value: UniverseFacts) => store({ generation, fixture, facts: value });
     if (fixture && import.meta.env.DEV) {
       let live = true;
-      void import("@/lib/mission/universe/fixtures").then((m) => { if (live) setFacts(m.sampleFacts({ fixture: true, simulated: true })); });
+      void import("@/lib/mission/universe/fixtures").then((m) => { if (live) setFacts(m.sampleFacts({ fixture: true, simulated: true, viewer: role })); });
       return () => { live = false; };
     }
     const abort = new AbortController();
@@ -51,6 +55,6 @@ export function useUniverseFacts(fixture: boolean): { facts: UniverseFacts | nul
     document.addEventListener("visibilitychange", onVisible);
     void load();
     return () => { abort.abort(); if (timer) clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [fixture, role]);
+  }, [fixture, role, generation]);
   return { facts, loading: facts === null };
 }

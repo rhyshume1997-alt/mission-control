@@ -1,0 +1,482 @@
+import * as T from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import {
+  planTransition,
+  poseToPosition,
+  positionToPose,
+  sampleTransition,
+  type TransitionPlan,
+} from "@/lib/mission/universe/real/camera";
+import {
+  adaptScale,
+  effectivePixelRatio,
+  shouldRun,
+  type Profile,
+} from "@/lib/mission/universe/real/profiles";
+import { planetShadowFactor } from "@/lib/mission/universe/real/slice";
+import { berth, Flight, type OrbitData } from "./real-scene";
+import { atmosphere, clouds, surface, vertexShader } from "./shaders";
+
+const base = "/universe/orbit/";
+// A session handover can remount the view during loading. Share only the two
+// immutable, public GLB byte arrays. Each mounted scene owns its GPU resources.
+const models = new Map<string, Promise<ArrayBuffer>>();
+function modelBytes(name: string) {
+  let bytes = models.get(name);
+  if (!bytes) {
+    bytes = new T.FileLoader()
+      .setResponseType("arraybuffer")
+      .loadAsync(base + name + ".glb") as Promise<ArrayBuffer>;
+    models.set(name, bytes);
+    void bytes.catch(() => models.delete(name));
+  }
+  return bytes;
+}
+const origin = new T.Vector3();
+const sun = new T.Vector3(-0.85, 0.51, 0.45).normalize();
+
+// Batch the procedural parts by material. Release the loader meshes immediately.
+function batch(root: T.Group) {
+  root.updateMatrixWorld();
+  const parts = new Map<T.Material, T.BufferGeometry[]>();
+  root.traverse((o) => {
+    if (!(o instanceof T.Mesh)) return;
+    const list = parts.get(o.material) ?? [];
+    list.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
+    parts.set(o.material, list);
+    o.geometry.dispose();
+  });
+  const group = new T.Group();
+  for (const [material, pieces] of parts) {
+    group.add(new T.Mesh(mergeGeometries(pieces), material));
+    pieces.forEach((p) => p.dispose());
+  }
+  return group;
+}
+
+function release(root: T.Object3D) {
+  root.traverse((o) => {
+    if (o instanceof T.Mesh || o instanceof T.Points) {
+      o.geometry.dispose();
+      o.material.dispose();
+    }
+  });
+}
+
+function starfield() {
+  const points = [],
+    colours = [];
+  let seed = 3421;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 19000; i++) {
+    const dir = new T.Vector3().setFromSphericalCoords(
+      3000,
+      Math.acos(2 * rand() - 1),
+      rand() * Math.PI * 2,
+    );
+    points.push(...dir.toArray());
+    const v = 0.025 + 0.93 * rand() ** 6;
+    colours.push(v * 0.8, v * 0.87, v);
+  }
+  const buffer = new T.BufferGeometry();
+  buffer.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+  buffer.setAttribute("color", new T.Float32BufferAttribute(colours, 3));
+  return new T.Points(
+    buffer,
+    new T.PointsMaterial({ size: 1.25, vertexColors: true, sizeAttenuation: false }),
+  );
+}
+
+export function createOrbit(
+  canvas: HTMLCanvasElement,
+  profile: Profile,
+  reduced: boolean,
+  select: (id: string | null) => void,
+  fail: (why: string) => void,
+) {
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    antialias: profile.antialias,
+    powerPreference: "high-performance",
+  });
+  renderer.setClearColor(0x030813);
+  const scene = new T.Scene();
+  const camera = new T.PerspectiveCamera(42, 1, 0.3, 5000);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enablePan = false;
+  controls.touches.TWO = T.TOUCH.DOLLY_ROTATE;
+  controls.maxDistance = 700;
+  controls.zoomSpeed = 0.85;
+  controls.rotateSpeed = 0.55;
+  const still = reduced || !profile.frameCap;
+  const frameTime = 1000 / (profile.frameCap || 60);
+  const big = profile.textureSize === 2048;
+  const segments = big ? 128 : profile.id === "balanced" ? 88 : 56;
+  const station = new T.Group(),
+    courier = new T.Group(),
+    orbit = new T.Group();
+  const stars = starfield();
+  station.position.copy(berth);
+  station.rotation.set(0.52, -0.54, -0.32);
+  station.scale.setScalar(6.3);
+  courier.scale.setScalar(4);
+  orbit.add(station, courier);
+  const key = new T.DirectionalLight(0xfff2db, 3.6);
+  key.position.copy(sun);
+  const rim = new T.DirectionalLight(0x98caff, 1.5);
+  rim.position.set(1, 0, -1);
+  scene.add(stars, orbit, key, rim, new T.HemisphereLight(0xcbe1ff, 0x7288ac, 1.25));
+  const axis = new T.Vector3(-berth.z, 0, berth.x).normalize();
+  const flight = new Flight();
+  const life = { documentHidden: document.hidden, onScreen: true, lost: false, disposed: false };
+  let data: OrbitData | undefined;
+  let raf = 0,
+    last = 0,
+    next = 0,
+    paused = false,
+    following = false,
+    ready = false;
+  let plan: TransitionPlan | null = null,
+    elapsed = 0;
+  let adapt = { scale: 1, over: 0, under: 0 };
+  const maps: T.Texture[] = [];
+  const uniforms = {
+    terrain: { value: null as T.Texture | null },
+    weather: { value: null as T.Texture | null },
+    sun: { value: sun },
+    activity: { value: 0 },
+  };
+  const planet = new T.Group();
+  planet.rotation.y = 0.22;
+  const shell = (radius: number, fragmentShader: string, side: T.Side = T.FrontSide) => {
+    const material = new T.ShaderMaterial({
+      vertexShader,
+      fragmentShader,
+      side,
+      uniforms,
+      defines: { STEPS: big ? 10 : 5 },
+      transparent: radius > 100,
+      depthWrite: radius === 100,
+      depthTest: radius !== 107,
+      blending: radius === 107 ? T.AdditiveBlending : T.NormalBlending,
+    });
+    const mesh = new T.Mesh(new T.SphereGeometry(radius, segments, segments / 2), material);
+    mesh.renderOrder = radius;
+    planet.add(mesh);
+    return mesh;
+  };
+  const ground = shell(100, surface);
+  shell(100.85, clouds);
+  shell(107, atmosphere, T.BackSide);
+  scene.add(planet);
+  renderer.debug.onShaderError = () => failure();
+  const events = new AbortController();
+  function failure() {
+    if (life.disposed || life.lost) return;
+    life.lost = true;
+    cancelAnimationFrame(raf);
+    fail("The orbital view could not be drawn. Showing the accessible map.");
+  }
+  function resize() {
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight;
+    if (!w || !h) return;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setDrawingBufferSize(
+      w,
+      h,
+      effectivePixelRatio(window.devicePixelRatio, profile, adapt.scale),
+    );
+    if (!following && !last && !ready) place(wide());
+    request();
+  }
+  function request() {
+    if (ready && !raf && shouldRun(life)) raf = requestAnimationFrame(draw);
+  }
+  function visibility() {
+    life.documentHidden = document.hidden;
+    cancelAnimationFrame(raf);
+    last = next = raf = 0;
+    request();
+  }
+  const observer = new IntersectionObserver(([entry]) => {
+    life.onScreen = !!entry?.isIntersecting;
+    visibility();
+  });
+  observer.observe(canvas);
+  const size = new ResizeObserver(resize);
+  size.observe(canvas);
+  document.addEventListener("visibilitychange", visibility, { signal: events.signal });
+  canvas.addEventListener("webglcontextlost", failure, { signal: events.signal });
+  const position = () => station.getWorldPosition(new T.Vector3());
+  function wide() {
+    return {
+      target: { x: 16, y: 0, z: 0 },
+      azimuth: 0,
+      elevation: 0.035,
+      distance: Math.max(358, 395 / camera.aspect),
+    };
+  }
+  function place(pose: ReturnType<typeof wide>) {
+    controls.target.copy(pose.target);
+    camera.position.copy(poseToPosition(pose));
+    controls.minDistance = following ? 47 : 110;
+    controls.update();
+  }
+  function go(close: boolean) {
+    following = close;
+    const dest = close
+      ? {
+          target: position(),
+          azimuth: Math.atan2(position().x, position().z) - 0.58,
+          elevation: 0.24,
+          distance: Math.max(112, 110 / camera.aspect),
+        }
+      : wide();
+    const from = positionToPose(camera.position, controls.target);
+    if (
+      camera.position.distanceTo(new T.Vector3().copy(poseToPosition(dest))) < 0.01 &&
+      controls.target.distanceTo(new T.Vector3().copy(dest.target)) < 0.01
+    ) {
+      plan = null;
+      return;
+    }
+    plan = planTransition(from, dest, { reducedMotion: still });
+    elapsed = 0;
+    if (still) {
+      place(dest);
+      plan = null;
+    }
+    request();
+  }
+  function interrupt() {
+    if (plan) {
+      plan = null;
+      following = false;
+      controls.minDistance = 47;
+    }
+    request();
+  }
+  function zoom(dir: number) {
+    interrupt();
+    const delta = camera.position.clone().sub(controls.target);
+    delta.setLength(
+      T.MathUtils.clamp(
+        delta.length() * Math.exp(dir * 0.24),
+        controls.minDistance,
+        controls.maxDistance,
+      ),
+    );
+    camera.position.copy(controls.target).add(delta);
+    controls.update();
+    request();
+  }
+  function keydown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      interrupt();
+      return;
+    }
+    if (
+      !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "Enter", "+", "=", "-"].includes(
+        e.key,
+      )
+    )
+      return;
+    e.preventDefault();
+    if (e.key === "Home") {
+      select(null);
+      go(false);
+      return;
+    }
+    if (e.key === "Enter" && data?.stationId) {
+      select(data.stationId);
+      go(true);
+      return;
+    }
+    if (!e.key.startsWith("Arrow")) {
+      zoom(e.key === "-" ? 1 : -1);
+      return;
+    }
+    interrupt();
+    const pose = positionToPose(camera.position, controls.target);
+    pose.azimuth += e.key === "ArrowLeft" ? -0.12 : e.key === "ArrowRight" ? 0.12 : 0;
+    pose.elevation = T.MathUtils.clamp(
+      pose.elevation + (e.key === "ArrowUp" ? 0.1 : e.key === "ArrowDown" ? -0.1 : 0),
+      -1.48,
+      1.48,
+    );
+    place(pose);
+  }
+  let down: T.Vector2 | null = null;
+  const point = (e: PointerEvent) => new T.Vector2(e.clientX, e.clientY);
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      down = e.isPrimary ? point(e) : null;
+      interrupt();
+    },
+    { signal: events.signal },
+  );
+  canvas.addEventListener(
+    "pointermove",
+    (e) => {
+      if (down && down.distanceTo(point(e)) > 5) down = null;
+    },
+    { signal: events.signal },
+  );
+  canvas.addEventListener(
+    "pointerup",
+    (e) => {
+      if (!down || down.distanceTo(point(e)) > 5 || !data || !ready) return;
+      down = null;
+      const r = canvas.getBoundingClientRect();
+      const ray = new T.Raycaster();
+      ray.setFromCamera(
+        new T.Vector2(
+          ((e.clientX - r.left) * 2) / r.width - 1,
+          1 - ((e.clientY - r.top) * 2) / r.height,
+        ),
+        camera,
+      );
+      const hits = ray.intersectObjects(
+        courier.visible ? [ground, station, courier] : [ground, station],
+      );
+      const obj = hits[0]?.object;
+      if (obj === ground) {
+        if (data.destination) select(data.destination);
+        go(false);
+      } else if (obj?.parent?.parent === courier && data.destination) select(data.destination);
+      else if (obj && data.stationId) {
+        select(data.stationId);
+        go(true);
+      }
+    },
+    { signal: events.signal },
+  );
+  canvas.addEventListener("keydown", keydown, { signal: events.signal });
+  controls.addEventListener("start", interrupt);
+  controls.addEventListener("change", request);
+
+  function draw(time: number) {
+    raf = 0;
+    if (!shouldRun(life)) return;
+    if (time < next - 1) {
+      request();
+      return;
+    }
+    const delta = last && time - last < 200 ? time - last : 0;
+    const dt = Math.min(60, delta);
+    last = time;
+    next = Math.max(time - frameTime * 0.4, next) + frameTime;
+    if (delta > 0 && delta < 100) {
+      const old = adapt.scale;
+      adapt = adaptScale(adapt, delta, profile);
+      if (old !== adapt.scale) resize();
+    }
+    const moving = !!data?.trip && !still && !paused;
+    if (moving) orbit.rotateOnAxis(axis, dt * 0.000065);
+    if (plan) {
+      elapsed += dt;
+      if (following) plan.to.target = position();
+      const sample = sampleTransition(plan, elapsed);
+      place(sample.pose);
+      if (sample.done) plan = null;
+    } else if (following && moving) {
+      const dest = position();
+      camera.position.add(dest.clone().sub(controls.target));
+      controls.target.copy(dest);
+    }
+    if (camera.position.length() < 109) camera.position.setLength(109);
+    camera.lookAt(controls.target);
+    stars.position.copy(camera.position);
+    const pose = flight.sample(moving ? dt / 1000 : 0);
+    courier.visible = !!pose || !!data?.displayModel;
+    if (data?.displayModel) {
+      // Static scale model in the labelled development preview. No route or work signal.
+      courier.position.copy(berth).add(new T.Vector3(-2, -13, 24));
+      courier.rotation.set(-0.18, -0.78, 0.3);
+    }
+    if (pose) {
+      courier.position.copy(pose.pos);
+      const forward = new T.Vector3().copy(pose.heading);
+      const up = new T.Vector3().copy(pose.up);
+      courier.quaternion.setFromRotationMatrix(
+        new T.Matrix4().makeBasis(up.clone().cross(forward), up, forward),
+      );
+    }
+    key.intensity = 3.6 * (1 - planetShadowFactor(position(), sun, [{ pos: origin, radius: 100 }]));
+    try {
+      renderer.render(scene, camera);
+    } catch {
+      failure();
+      return;
+    }
+    if (moving || plan) request();
+  }
+  resize();
+  place(wide());
+  const loader = new GLTFLoader();
+  async function model(name: string, group: T.Group) {
+    const bytes = await modelBytes(name);
+    if (life.disposed) return;
+    const asset = await loader.parseAsync(bytes, base);
+    if (life.disposed) {
+      release(asset.scene);
+      return;
+    }
+    group.add(batch(asset.scene));
+  }
+  async function texture(name: "terrain" | "weather") {
+    const map = await new T.TextureLoader().loadAsync(
+      base + name + "-" + profile.textureSize + ".webp",
+    );
+    if (life.disposed) {
+      map.dispose();
+      return;
+    }
+    map.wrapS = T.RepeatWrapping;
+    if (name === "terrain") map.colorSpace = T.SRGBColorSpace;
+    maps.push(map);
+    uniforms[name].value = map;
+  }
+  Promise.all([
+    texture("terrain"),
+    texture("weather"),
+    model("station", station),
+    model("courier", courier),
+  ])
+    .then(() => {
+      if (life.disposed) return;
+      ready = true;
+      canvas.dataset.ready = "true";
+      request();
+    })
+    .catch(failure);
+  return {
+    go,
+    zoom,
+    update(value: OrbitData, pause: boolean) {
+      data = value;
+      paused = pause;
+      station.visible = !!value.stationId;
+      flight.update(value.trip, still);
+      uniforms.activity.value = value.trip ? 1 : 0;
+      request();
+    },
+    dispose() {
+      life.disposed = true;
+      events.abort();
+      observer.disconnect();
+      size.disconnect();
+      cancelAnimationFrame(raf);
+      controls.dispose();
+      release(scene);
+      maps.forEach((t) => t.dispose());
+      renderer.dispose();
+      delete canvas.dataset.ready;
+    },
+  };
+}
