@@ -1,11 +1,11 @@
 /**
  * Energy twin browser acceptance, against a LOCAL fixture host only.
  *
- * Starts `vite dev` (with the preview session and the energy demonstration switched on, on a throwaway data folder), drives
+ * Starts `vite dev` (with a preview session and optional host demonstration API, on a throwaway data folder), drives
  * Playwright's Chromium through the Actual and Demo views in both the 3D and the flat diagram, asserts what is on screen and
  * writes screenshots. The demonstration is invented data; nothing here reaches a real service.
  *
- * Usage: node scripts/energy-browser-acceptance.ts <outDir> [--mode-switch-only]
+ * Usage: node scripts/energy-browser-acceptance.ts <outDir> [--mode-switch-only] [--local-demo]
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -16,6 +16,7 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 const outDir = process.argv[2];
 if (!outDir) { console.error("Usage: node scripts/energy-browser-acceptance.ts <outDir> [--mode-switch-only]"); process.exit(2); }
 mkdirSync(outDir, { recursive: true });
+const localDemo = process.argv.includes("--local-demo");
 const PORT = 5491;
 const BASE = `http://127.0.0.1:${PORT}`;
 const dataDir = mkdtempSync(join(tmpdir(), "energy-browser-"));
@@ -24,8 +25,9 @@ const check = (name: string, ok: boolean, detail?: string) => { results.push({ n
 
 let vite: ChildProcess | null = null;
 async function start() {
-  vite = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "dev", "--host", "127.0.0.1", "--port", String(PORT)], { env: { ...process.env, VITE_AUTH_ENABLED: "true", MC_PREVIEW_SESSION: "1", MC_ENERGY_DEMO: "1", VITE_GROK_EXTENSIONS: "0", MC_DATA_DIR: dataDir }, stdio: "ignore" });
+  vite = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "dev", "--host", "127.0.0.1", "--port", String(PORT), "--strictPort"], { env: { ...process.env, VITE_AUTH_ENABLED: "true", MC_PREVIEW_SESSION: "1", MC_ENERGY_DEMO: localDemo ? "0" : "1", VITE_GROK_EXTENSIONS: "0", MC_DATA_DIR: dataDir }, stdio: "ignore" });
   for (let i = 0; i < 120; i++) {
+    if (vite.exitCode !== null) throw new Error("Energy preview server exited");
     try { if ((await fetch(`${BASE}/energy`)).status === 200) return; } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -106,6 +108,7 @@ async function checkModeSwitch(ctx: BrowserContext) {
   await assertActual("before switching");
   await overview.getByRole("button", { name: "Preview the page with demonstration data" }).click();
   await demoBanner.waitFor({ timeout: 60_000 });
+  check("Preview selects Demo in the header", await overview.getByRole("group", { name: "Data mode" }).getByRole("button", { name: "Demo" }).getAttribute("aria-pressed") === "true");
   check("Demo labels the invented readings and history", /invented readings/.test(await demoBanner.innerText())
     && /420 W/.test(await flows.textContent() ?? "")
     && await history.getByText("Demo · Measured", { exact: true }).isVisible()
@@ -117,9 +120,40 @@ async function checkModeSwitch(ctx: BrowserContext) {
     && await meter.getByText("Invented demonstration reading.", { exact: true }).isVisible());
   await overview.getByRole("button", { name: "Back to real data" }).click();
   await assertActual("after switching");
-  check("switching in both directions uses GET only", reads.includes("GET ?demo=1")
+  check("switching in both directions uses GET only", (localDemo ? reads.every((r) => r === "GET") : reads.includes("GET ?demo=1"))
     && reads.filter((request) => request === "GET").length >= 2
     && reads.every((request) => request === "GET" || request === "GET ?demo=1"), reads.join(", "));
+  const toggle = overview.getByRole("group", { name: "Data mode" });
+  const actual = toggle.getByRole("button", { name: "Actual" });
+  const demo = toggle.getByRole("button", { name: "Demo" });
+  check("returning from Preview selects Actual", await actual.getAttribute("aria-pressed") === "true");
+  await demo.click();
+  await demoBanner.waitFor({ timeout: 60_000 });
+  check("the header Demo control shows labelled invented readings", await demo.getAttribute("aria-pressed") === "true"
+    && /invented readings/.test(await demoBanner.innerText()) && /420 W/.test(await flows.textContent() ?? "")
+    && /1850 W/.test(await flows.textContent() ?? "")
+    && await history.getByText("Demo · Measured", { exact: true }).isVisible());
+  if (localDemo) {
+    await overview.getByLabel("Capacity (kWh)").fill("6");
+    await overview.getByRole("button", { name: "Work it out" }).click();
+    await overview.getByTestId("scenario-at").waitFor();
+    check("the invented battery calculation stays in Demo", await demoBanner.isVisible());
+  }
+  await actual.click();
+  await assertActual("after header Actual");
+  if (localDemo) {
+    check("local preview never asks the host for demo readings", reads.every((r) => r === "GET"));
+    check("Actual drops the demonstration calculation", (await overview.getByTestId("scenario-at").count()) === 0);
+    await overview.route("**/api/v1/energy", async (route) => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      payload.view.demo = true;
+      await route.fulfill({ response, json: payload });
+    });
+    await overview.reload();
+    await overview.getByText("The readings did not match the selected data mode.").waitFor();
+    check("Actual rejects a mislabelled response", (await flows.count()) === 0 && (await demoBanner.count()) === 0);
+  }
   await overview.close();
 }
 
@@ -130,11 +164,12 @@ async function main() {
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 1100 } });
     await checkModeSwitch(ctx);
-    if (process.argv.includes("--mode-switch-only")) return;
+    if (localDemo || process.argv.includes("--mode-switch-only")) return;
     const page = await ctx.newPage();
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     for (const s of scenarios) { try { await run(page, s); } catch (e) { check(`${s.name}: ran`, false, (e as Error).message.split("\n")[0]); } }
+    await page.close();
     // The battery what-if is one POST on submit. Background refreshes every 30 seconds must be GET only and never re-send the inputs.
     const page2 = await ctx.newPage();
     await page2.clock.install();
@@ -158,6 +193,7 @@ async function main() {
     check("the background refreshes ran and were all GET", gets > before, `${before} GET before, ${gets} after`);
     check("no query string carries battery inputs", calls.every((c) => !/battery/i.test(c.url)));
     check("the what-if result stays on screen across refreshes", await calculation.isVisible() && await calculation.innerText() === calculatedAt);
+    await page2.close();
     // Stale what-if answers must never show. POSTs are delayed on purpose so responses arrive late or out of order.
     const submitOn = async (pg: Page, kwh: string, cost = "") => {
       await pg.getByLabel("Capacity (kWh)").fill(kwh);

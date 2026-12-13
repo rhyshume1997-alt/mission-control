@@ -2,12 +2,12 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Panel, PageIntro, formatWhen } from "@/components/mission/bits";
 import { Button } from "@/components/ui/button";
 import { usePlatformSession } from "@/lib/mission/platform/client";
-import type { Bucket, EnergyView, Flow, Node } from "@/lib/mission/energy/view";
+import type { Bucket, EnergyView, Flow, Node, OzoSummary } from "@/lib/mission/energy/view";
 import type { Figure, Label } from "@/lib/mission/energy/types";
 import { TwinPanel } from "@/components/mission/energy/twin-panel";
 import type { RecLine } from "@/lib/mission/energy/recommendations";
 
-type Payload = { view: EnergyView; ozo: { facts: { text: string; label: string }[]; unavailable: string[]; notice: string }; demoNotice: string | null; configError?: string | null };
+type Payload = { view: EnergyView; ozo: OzoSummary; demoNotice: string | null; configError?: string | null };
 const LABEL_TEXT: Record<Label, string> = { measured: "Measured", derived: "Derived", component_telemetry: "Component telemetry", estimate: "Estimate", forecast: "Forecast", scenario: "Illustrative scenario" };
 const LABEL_TONE: Record<Label, string> = { measured: "text-ok", derived: "text-ok", component_telemetry: "text-info", estimate: "text-warn", forecast: "text-info", scenario: "text-muted" };
 
@@ -215,13 +215,28 @@ function Body({ p, onDemo, onReal, onScenario, scnError, scnAt }: { p: Payload; 
   );
 }
 
-export function EnergyPage(): ReactNode {
+type Mode = "actual" | "demo";
+type Example = { preview?: Payload; battery?: EnergyView["battery"]; at?: number; reason?: string };
+function example(input: unknown, signal: AbortSignal): Promise<Example> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const worker = new Worker(new URL("./energy/preview.worker.ts", import.meta.url), { type: "module" });
+    const close = () => { worker.terminate(); signal.removeEventListener("abort", fail); };
+    const fail = () => { close(); reject(new Error("Demo unavailable")); };
+    signal.addEventListener("abort", fail, { once: true });
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }) => { close(); resolve(data); };
+    worker.postMessage(input);
+  });
+}
+export function EnergyPage({ mode, change }: { mode: Mode; change: (mode: Mode) => void }): ReactNode {
   const session = usePlatformSession();
   const operator = session.role === "operator";
-  const [mode, setMode] = useState<"real" | "demo">(() => (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("demo") === "1" ? "demo" : "real"));
+  const localDemo = mode === "demo" && !session.energyDemo;
   // The what-if result from ONE submitted POST. Background refreshes below are always GET and never re-send the inputs.
   // The result is tied to the data mode it was calculated for and to a request generation, so a late or superseded response can never show.
-  const [scn, setScn] = useState<{ battery: EnergyView["battery"]; at: number; mode: "real" | "demo" } | null>(null);
+  const [scn, setScn] = useState<{ battery: EnergyView["battery"]; at: number; mode: Mode } | null>(null);
   const scnGen = useRef(0);
   const scnCtl = useRef<AbortController | null>(null);
   const resetScenario = () => { scnGen.current += 1; scnCtl.current?.abort(); scnCtl.current = null; setScn(null); setScnError(null); };
@@ -231,14 +246,31 @@ export function EnergyPage(): ReactNode {
     if (!operator) return;
     const abort = new AbortController();
     const url = mode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy";
-    const load = () => fetch(url, { credentials: "same-origin", method: "GET", headers: { "x-mc-request": "1" }, signal: abort.signal })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 404 && mode === "demo" ? "The demonstration is not available on this host." : "The energy view could not be read."))))
-      .then((b) => { const p = asPayload(b); setState(p ? { s: "ready", p } : { s: "failed", text: "The energy view was not in the expected shape." }); })
-      .catch((e: Error) => { if (!abort.signal.aborted) { if (mode === "demo") setMode("real"); setState((old) => (old.s === "ready" && mode === "real" ? old : { s: "failed", text: e.message })); } });
+    const load = async () => {
+      try {
+        let p: Payload | null;
+        if (localDemo) {
+          p = (await example(null, abort.signal)).preview ?? null;
+        } else {
+          const response = await fetch(url, { credentials: "same-origin", headers: { "x-mc-request": "1" }, signal: abort.signal });
+          if (!response.ok) throw new Error("The energy view could not be read.");
+          p = asPayload(await response.json());
+        }
+        if (abort.signal.aborted) return;
+        if (!p || p.view.demo !== (mode === "demo")) {
+          setState({ s: "failed", text: "The readings did not match the selected data mode." });
+          return;
+        }
+        setState({ s: "ready", p });
+      } catch {
+        if (!abort.signal.aborted) setState((old) => old.s === "ready" ? old : { s: "failed", text: mode === "demo" ? "The demonstration could not be loaded." : "The energy view could not be read." });
+      }
+    };
     void load();
+    if (localDemo) return () => abort.abort();
     const t = setInterval(() => void load(), 30_000);
     return () => { abort.abort(); clearInterval(t); };
-  }, [operator, mode]);
+  }, [operator, mode, localDemo]);
   // Leaving the mode, or losing operator access, drops any result and cancels any request still on its way.
   useEffect(() => { resetScenario(); return () => { scnGen.current += 1; scnCtl.current?.abort(); }
   }, [mode, operator]);
@@ -250,13 +282,21 @@ export function EnergyPage(): ReactNode {
     scnCtl.current = ctl;
     const live = () => scnGen.current === gen && !ctl.signal.aborted;
     const body = { batteryKwh: k.trim() === "" ? null : Number(k), ...(c.trim() === "" ? {} : { batteryCostGbp: Number(c) }) };
+    if (localDemo) {
+      void example(body, ctl.signal).then(({ battery, at, reason }) => {
+        if (!live()) return;
+        if (battery && at) setScn({ battery, at, mode: forMode });
+        else setScnError(reason ?? "The demonstration calculation failed.");
+      }).catch(() => { if (live()) setScnError("The demonstration calculation failed."); });
+      return;
+    }
     void fetch(forMode === "demo" ? "/api/v1/energy?demo=1" : "/api/v1/energy", { credentials: "same-origin", method: "POST", headers: { "x-mc-request": "1", "content-type": "application/json" }, body: JSON.stringify(body), signal: ctl.signal })
       .then(async (r) => {
         if (r.status === 400) { const j = (await r.json().catch(() => null)) as { reason?: string } | null; if (live()) setScnError(j?.reason ?? "Those battery numbers were refused."); return; }
         if (!r.ok) { if (live()) setScnError("The what-if could not be worked out."); return; }
         const p = asPayload(await r.json());
         if (!live()) return;
-        if (p) setScn({ battery: p.view.battery, at: Date.now(), mode: forMode }); else setScnError("The what-if was not in the expected shape.");
+        if (p && p.view.demo === (forMode === "demo")) setScn({ battery: p.view.battery, at: Date.now(), mode: forMode }); else setScnError("The what-if was not in the expected shape.");
       })
       .catch(() => { if (live()) setScnError("The what-if could not be worked out."); });
   };
@@ -264,10 +304,10 @@ export function EnergyPage(): ReactNode {
     <div className="space-y-4">
       <PageIntro kicker="Home" title="Energy" lede="What the house, the solar and the computers use and cost, in plain figures. Every number says whether it was measured, estimated or forecast." />
       {!operator ? <Panel title="Energy"><p className="text-sm text-muted">Only the operator can see energy.</p></Panel>
-        : state.s === "loading" ? <p role="status" className="text-sm text-muted">Reading energy data…</p>
+        : state.s === "loading" ? <p role="status" className="text-sm text-muted">{mode === "demo" ? "Preparing invented demonstration readings…" : "Reading energy data…"}</p>
         : state.s === "failed" ? <Panel title="Energy"><p className="text-sm text-bad">{state.text}</p></Panel>
         : <DemoLabels.Provider value={state.p.view.demo}>
-            <Body p={scn && scn.mode === mode ? { ...state.p, view: { ...state.p.view, battery: scn.battery } } : state.p} scnAt={scn && scn.mode === mode ? scn.at : null} onDemo={() => { resetScenario(); setState({ s: "loading" }); setMode("demo"); }} onReal={() => { resetScenario(); setState({ s: "loading" }); setMode("real"); }} scnError={scnError} onScenario={submitScenario} />
+            <Body p={scn && scn.mode === mode ? { ...state.p, view: { ...state.p.view, battery: scn.battery } } : state.p} scnAt={scn && scn.mode === mode ? scn.at : null} onDemo={() => change("demo")} onReal={() => change("actual")} scnError={scnError} onScenario={submitScenario} />
           </DemoLabels.Provider>}
     </div>
   );
