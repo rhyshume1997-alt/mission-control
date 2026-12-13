@@ -11,6 +11,7 @@ const designs: Record<string, Design> = {
   grok: [0x767984, 0x373846, 0.12, 0.22, 0, 0, 3, "radar"], // Graphite observatory
   qwen: [0x834ed5, 0x295ccc, 0.37, 0.83, 0.34, -0.68, 8, "forge"], // Indigo compute torus
   meta: [0x89d6f2, 0x0754ba, 0.87, 1, 0.05, 0, 5, "dome"], // Pelagic observatory
+  sys: [0x485667, 0xa7462b, 0.22, 0.4, 0.32, 0.19, 6, "radar"], // Armoured radar perimeter
 };
 
 const moons: Record<string, string> = {

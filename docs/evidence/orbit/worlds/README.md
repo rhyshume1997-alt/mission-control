@@ -18,3 +18,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Grok | Graphite observatory | [Wide](grok-wide.webp) · [Close](grok-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.91 | 60 / 60 |
 | Qwen | Indigo compute torus | [Wide](qwen-wide.webp) · [Close](qwen-close.webp) | 1,157,706 / 665,788 | 40.26 / 12.15 | 60 / 60 |
 | Meta | Pelagic observatory | [Wide](meta-wide.webp) · [Close](meta-close.webp) | 1,157,706 / 665,788 | 39.97 / 11.96 | 60 / 60 |
+| Sys | Armoured radar perimeter | [Wide](sys-wide.webp) · [Close](sys-close.webp) | 1,157,706 / 665,788 | 40.19 / 12.00 | 60 / 60 |
