@@ -5,7 +5,7 @@ services:
   n8n:
     profiles: [draft]
     image: n8nio/n8n:3.4.5@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d
-    networks: [isolated]
+    network_mode: none
     environment:
       DB_TYPE: sqlite
       GENERIC_TIMEZONE: Europe/London
@@ -20,6 +20,7 @@ services:
       N8N_TEMPLATES_ENABLED: "false"
       N8N_COMMUNITY_PACKAGES_ENABLED: "false"
       N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+      NODES_INCLUDE: '["n8n-nodes-base.manualTrigger","n8n-nodes-base.set"]'
       NODES_EXCLUDE: '["n8n-nodes-base.executeCommand","n8n-nodes-base.localFileTrigger","n8n-nodes-base.readWriteFile","n8n-nodes-base.code"]'
     volumes:
       - data:/home/node/.n8n
@@ -32,10 +33,6 @@ services:
       retries: 3
       start_period: 120s
     restart: "no"
-
-networks:
-  isolated:
-    internal: true
 
 volumes:
   data:

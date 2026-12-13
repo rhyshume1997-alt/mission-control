@@ -1,29 +1,28 @@
-# Draft plan for n8n on the homelab
+# Isolated n8n pilot for owner review
 
-This proposal covers an isolated, fixture-only pilot. Installation, editor access and integration each require review before rollout. The standalone [Compose draft](compose.draft.yml) uses the existing image pin, a separate volume and an internal Docker network. It publishes no host ports and has no route to the LAN, tailnet or internet through that network. It is outside the existing installer and uses an explicit Compose profile.
+This is a draft for an offline check with a fresh, empty data volume. Nothing in the installer selects this file. Keep the usual n8n service and Mission Control integration separate and disabled for the pilot. The only permitted workflow nodes are Manual Trigger and Edit Fields. There is no email, publishing, messaging, webhook, command, code or HTTP node.
 
-## Mission Control owns approvals
+[Docker's none network](https://docs.docker.com/engine/network/drivers/none/) leaves only loopback. The editor has no published port. The [node allowlist](https://docs.n8n.io/hosting/configuration/environment-variables/nodes/) is a second restriction. Do not add a proxy, network, host mount, socket, real data or service credentials. The health check runs inside the container.
 
-Keep the existing [read-only n8n integration](../../../docs/N8N.md) disabled for the pilot. Its API access, if approved later, is limited to reading workflow and execution metadata. It provides no route for approval decisions or workflow execution.
+## Approval boundary
 
-Treat workflow output as evidence for a proposal. An authorised operator records the exact action and target in Mission Control and reviews it there. During the pilot, any separately approved real action is performed through the existing authorised process. Give n8n no Mission Control credentials, downstream write credentials, deployment keys or Docker socket access.
+Record the exact pilot scope and obtain owner approval in Mission Control before installation. n8n must never receive a Mission Control session or decide, submit or dispatch work. A manual example may only format invented fields into a labelled proposal. It must never send it. Any real action needs its own review and approval in Mission Control and must be performed outside this pilot. A rejected, expired or changed proposal authorises nothing.
 
-Any later proposal for automated execution needs its own design and approval. Require Mission Control to authorise and dispatch the exact approved action server-side. Bind the approval to the workspace, target and payload, expire it, and make dispatch idempotent. Missing, pending, rejected, expired or mismatched approval must prevent execution. Record the approver, proposal and outcome in Mission Control's audit trail.
+## Owner installation after approval
 
-## Review and rollout
+1. Check the pinned image digest against the approved image. Use a trusted Docker host with user namespace isolation and a new project volume. Stop if a previous volume exists. Review image availability separately before going offline.
+2. From the repository root on the approved host, have the secret manager supply a dedicated local encryption value as N8N_ENCRYPTION_KEY to the process. This is for local storage only. Never print it or paste it into a command. Keep it separately for recovery.
+3. Run the commands below only after approval. The first command validates without starting anything. The second requires the approved image to be present locally. Do not run the general installer.
 
-1. Review the pinned image and host isolation. Confirm the homelab Docker host is trusted and that the image's service UID is isolated from normal host users, for example through user namespace remapping. Review the private editor access design separately before enabling access. Keep host port publication, public proxies, Funnel and router forwarding out of the design.
-2. After approval, provision a dedicated encryption key through the homelab secret store. Keep it out of Git and Compose output. Back up the data volume and keep the encryption key separately. Rehearse restoration into an isolated volume before storing real data.
-3. In an authorised pilot, verify container health and isolation, including denied access to downstream systems and no published host ports. Use a manually run fixture without network, file or code nodes. Check that a run can produce a proposal without performing the proposed action.
-4. Consider read-only monitoring separately. If approved, keep the existing method and endpoint allowlist and use a dedicated key scoped to workflow and execution reads. If those scopes are unavailable, leave monitoring disabled. Before any future write-capable integration, verify that rejected requests, altered payloads and retries cause no unauthorised side effects.
-5. To roll back an approved pilot, stop the standalone project, revoke any separately issued credentials and remove any private access added during the pilot. Retain the volume and key for recovery under the agreed retention policy.
+```sh
+pilot() {
+  docker compose -f deploy/homelab/n8n/compose.draft.yml --profile draft "$@"
+}
+pilot config --quiet &&
+pilot up -d --pull never --no-build n8n
+pilot ps
+docker inspect --format '{{.HostConfig.NetworkMode}} {{json .HostConfig.PortBindings}}' "$(pilot ps -q n8n)"
+```
 
-## Static validation
-
-From the repository root in PowerShell, use a disposable value and quiet validation. This parses the Compose model without pulling or starting an image.
-
-~~~powershell
-$env:N8N_ENCRYPTION_KEY = 'validation-only'
-docker compose -f deploy/homelab/n8n/compose.draft.yml --profile draft config --quiet
-Remove-Item Env:N8N_ENCRYPTION_KEY
-~~~
+4. Require a healthy container, network mode `none` and no port bindings. If these checks fail, stop immediately. Check that no host credentials or existing data are mounted. Keep editor access disabled. Any future fixture import, editor access or monitoring requires a separate review. Do not connect real accounts.
+5. Run `pilot down` to stop and remove the standalone container. Retain the isolated volume and its encryption value under the agreed retention policy. Do not reuse the volume for a connected service.
