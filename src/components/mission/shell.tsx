@@ -43,6 +43,8 @@ import { OzoMark } from "@/components/mission/ozo";
 import { moduleLabel } from "@/lib/mission/platform/modules";
 import { currentEntry, foldedGroups, navEntries, navGroups, phoneBar, type NavEntry, type NavIcon } from "@/components/mission/nav";
 import { ChatList, SearchDialog } from "@/components/mission/workspace/chat-list";
+
+import { canUseChat } from "@/lib/mission/workspace/chat-gates";
 import { moduleVisible, usePlatformSession } from "@/lib/mission/platform/client";
 import { cn } from "@/lib/utils";
 
@@ -158,6 +160,9 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
   }, []);
 
   const session = usePlatformSession();
+  // Chats and chat search are the owner's only: a viewer, or a login not yet known, mounts neither and makes no workspace calls.
+  // The chat list's cache is tied to the login that fetched it (see useChatList), so nothing more is needed here.
+  const chats = canUseChat(session);
   const visibleNav = navEntries
     .filter((item) => !item.module || moduleVisible(item.module, session.modules))
     .filter((item) => !item.operatorOnly || session.role === "operator")
@@ -238,10 +243,10 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
                 className={cn("mb-1 flex h-10 items-center gap-3 rounded-lg border border-border bg-surface px-3 text-sm font-medium text-fg shadow-card hover:bg-surface-2", collapsed && "justify-center px-0")}>
                 <MessageSquarePlus className="size-[18px] shrink-0" />{!collapsed && "New chat"}
               </Link>
-              <button type="button" onClick={() => setSearching(true)} title="Search conversations (Ctrl+K)" aria-label={collapsed ? "Search conversations" : undefined}
+              {chats && <button type="button" onClick={() => setSearching(true)} title="Search conversations (Ctrl+K)" aria-label={collapsed ? "Search conversations" : undefined}
                 className={cn("flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-nav-active/60 hover:text-fg", collapsed && "justify-center px-0")}>
                 <Search className="size-[18px] shrink-0" />{!collapsed && <>Search<kbd className="ml-auto text-[10px] text-subtle">Ctrl K</kbd></>}
-              </button>
+              </button>}
             </div>
             <div className="mt-3 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
               <div className="flex flex-col gap-0.5">
@@ -249,7 +254,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
                   <NavLink key={item.to} item={item} active={isActive(item)} collapsed={collapsed} />
                 ))}
               </div>
-              {!collapsed && <div><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList /></div>}
+              {!collapsed && chats && <div><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList /></div>}
               <div className="flex flex-col gap-0.5">
                 <button type="button" onClick={toggleMore} aria-expanded={moreOpen} title="Every other page"
                   className={cn("flex h-9 items-center gap-2 rounded-lg px-3 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase hover:text-fg", collapsed && "justify-center px-0")}>
@@ -302,11 +307,11 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
           </div>
         </nav>
       )}
-      <SearchDialog open={searching} onOpenChange={setSearching} />
+      {chats && <SearchDialog open={searching} onOpenChange={setSearching} />}
       <Dialog open={more} onOpenChange={setMore} title="Go to">
         <div className="flex flex-col gap-3">
-          <button type="button" onClick={() => { setMore(false); setSearching(true); }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-surface-2"><Search className="size-[18px]" />Search conversations</button>
-          <section aria-label="Chats"><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList onNavigate={() => setMore(false)} /></section>
+          {chats && <button type="button" onClick={() => { setMore(false); setSearching(true); }} className="flex h-10 items-center gap-3 rounded-lg px-3 text-sm text-muted hover:bg-surface-2"><Search className="size-[18px]" />Search conversations</button>}
+          {chats && <section aria-label="Chats"><p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">Chats</p><ChatList onNavigate={() => setMore(false)} /></section>}
           {visibleGroups.map((group) => (
             <section key={group} aria-label={group}>
               <p className="px-3 pb-1 text-[11px] font-semibold tracking-[0.12em] text-subtle uppercase">{group}</p>
