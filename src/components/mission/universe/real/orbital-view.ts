@@ -1,4 +1,5 @@
 import * as T from "three";
+import { twinDrives } from "./exhaust";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
@@ -150,6 +151,7 @@ export function createOrbit(
   station.scale.setScalar(6.3);
 
   orbit.add(station, courier);
+  const drive = twinDrives(courier, big);
   const key = new T.DirectionalLight(0xfff2db, 3.6);
   const shadowSize = big ? 1024 : 512;
   key.shadow.mapSize.set(shadowSize, shadowSize);
@@ -270,14 +272,16 @@ export function createOrbit(
   }
   function go(close: boolean, model = false) {
     const fromModel = inspecting;
-    inspecting = model && !!data?.displayModel;
+    inspecting = model && !!(data?.displayModel || data?.trip);
     following = close;
     const dest = inspecting
       ? {
           target: position(),
-          azimuth: -0.19,
-          elevation: 0.34,
-          distance: Math.max(88, 94 / camera.aspect),
+          azimuth: data?.trip ? 1.38 : -0.19,
+          elevation: data?.trip ? 0.62 : 0.34,
+          distance: data?.trip
+            ? Math.max(50, 54 / camera.aspect)
+            : Math.max(88, 94 / camera.aspect),
         }
       : close
         ? {
@@ -436,6 +440,22 @@ export function createOrbit(
       if (old !== adapt.scale) resize();
     }
     const moving = !!data?.trip && !still && !paused;
+    const pose = flight.sample(moving ? dt / 1000 : 0);
+    courier.visible = !!pose || !!data?.displayModel;
+    if (data?.displayModel) {
+      // Static scale model in the labelled development preview. No route or work signal.
+      courier.position.set(65, -24, 190);
+      courier.rotation.set(0.22, -2.34, -0.39, "YXZ");
+    }
+    if (pose) {
+      courier.position.copy(pose.pos);
+      const forward = new T.Vector3().copy(pose.heading);
+      const up = new T.Vector3().copy(pose.up);
+      courier.quaternion.setFromRotationMatrix(
+        new T.Matrix4().makeBasis(up.clone().cross(forward), up, forward),
+      );
+    }
+    drive(moving && !!pose?.thrusting, dt / 1000);
     if (moving) orbit.rotateOnAxis(axis, dt * 0.000065);
     if (plan) {
       elapsed += dt;
@@ -455,21 +475,6 @@ export function createOrbit(
     camera.lookAt(controls.target);
     stars.position.copy(camera.position);
     galaxy.position.copy(camera.position);
-    const pose = flight.sample(moving ? dt / 1000 : 0);
-    courier.visible = !!pose || !!data?.displayModel;
-    if (data?.displayModel) {
-      // Static scale model in the labelled development preview. No route or work signal.
-      courier.position.set(65, -24, 190);
-      courier.rotation.set(0.22, -2.34, -0.39, "YXZ");
-    }
-    if (pose) {
-      courier.position.copy(pose.pos);
-      const forward = new T.Vector3().copy(pose.heading);
-      const up = new T.Vector3().copy(pose.up);
-      courier.quaternion.setFromRotationMatrix(
-        new T.Matrix4().makeBasis(up.clone().cross(forward), up, forward),
-      );
-    }
     const focus = data?.displayModel && (!following || inspecting) ? courier : station;
     focus.getWorldPosition(key.target.position);
     key.position.copy(key.target.position).addScaledVector(sun, 90);
@@ -528,7 +533,7 @@ export function createOrbit(
     update(value: OrbitData, pause: boolean) {
       data = value;
       courier.scale.setScalar(value.displayModel ? 9 : 3.2);
-      if (inspecting && !value.displayModel) go(false);
+      if (inspecting && !value.displayModel && !value.trip) go(false);
       paused = pause;
       station.visible = !!value.stationId;
       flight.update(value.trip, still);

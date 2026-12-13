@@ -102,9 +102,9 @@ export default function Universe3DReal({
             {station.label} station
           </button>
         )}
-        {data.displayModel && (
+        {(data.displayModel || data.trip) && (
           <button type="button" onClick={() => scene.current?.go(true, true)}>
-            Courier model
+            {data.displayModel ? "Courier model" : "Follow courier"}
           </button>
         )}
         {data.trip && !reducedMotion && !!profile.frameCap && (

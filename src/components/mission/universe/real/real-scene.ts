@@ -118,6 +118,10 @@ export class Flight {
   sample(dt: number) {
     this.stepShip(dt);
     if (!this.shipView || this.shipView.demo || !shipJourney(this.shipView).active) return null;
-    return poseAt(path, { ...this.motion, s: 0.16 * path.length + 0.72 * this.motion.s });
+    return {
+      // Leave clearance for the station trusses and the full length of the exhaust.
+      ...poseAt(path, { ...this.motion, s: 0.34 * path.length + 0.54 * this.motion.s }),
+      thrusting: dt > 0 && !this.still && this.motion.thrusting,
+    };
   }
 }

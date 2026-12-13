@@ -89,3 +89,20 @@ test("every orbital asset is local and under 500 KB, with self-contained 3D mesh
     }
   }
 });
+
+test("the main drives fire only under acceleration during a verified departure", () => {
+  const f = new Flight();
+  f.update(trip, false);
+  assert.equal(f.sample(0)?.thrusting, false);
+  assert.equal(f.sample(1 / 30)?.thrusting, true);
+  assert.equal(f.sample(0)?.thrusting, false);
+  assert.equal(f.sample(1 / 30)?.thrusting, true);
+  for (let i = 0; i < 150; i++) f.sample(1 / 30);
+  for (let i = 0; i < 600; i++) assert.equal(f.sample(1 / 30)?.thrusting, false);
+  f.update(undefined, false);
+  assert.equal(f.sample(1 / 30), null);
+  f.update(trip, true);
+  assert.equal(f.sample(1 / 30)?.thrusting, false);
+  f.update({ ...trip!, demo: true }, false);
+  assert.equal(f.sample(1 / 30), null);
+});
