@@ -31,6 +31,7 @@ const designs: Record<string, Design> = {
   battery: [0x894920, 0xf3ad55, 0.09, 0.26, 0.1, 0, 5, "sail"], // Solar storage petals
   habitat: [0x3f856e, 0x629cb1, 0.75, 0.92, 0, 0, 6, "dome"], // Garden terraces
   sunshine: [0xd87b47, 0xf5bd85, 0.64, 0.3, 0.5, 0, 4, "radar"], // Honeycomb transmitter
+  maritime: [0x267778, 0x23568f, 0.87, 0.84, 0.17, 0, 5, "sail"], // Maritime trade platform
 };
 
 const moons: Record<string, string> = {
