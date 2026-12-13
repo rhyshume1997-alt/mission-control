@@ -23,6 +23,7 @@ const designs: Record<string, Design> = {
   security: [0x3d5d7d, 0x162b57, 0.51, 0.8, 0, 0.67, 3, "crown"], // Polar watch
   knowledge: [0xdbbb89, 0x887258, 0.2, 0.48, 0, 0, 6, "vault"], // Ivory archive stacks
   notifications: [0x8063a1, 0xffbe56, 0.33, 0.67, 0.32, 0, 5, "spire"], // Amber beacon
+  business: [0x37786c, 0x95bc9a, 0.42, 0.94, 0, -0.31, 5, "vault"], // Gilded exchange
 };
 
 const moons: Record<string, string> = {
