@@ -19,3 +19,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Qwen | Indigo compute torus | [Wide](qwen-wide.webp) · [Close](qwen-close.webp) | 1,157,706 / 665,788 | 40.26 / 12.15 | 60 / 60 |
 | Meta | Pelagic observatory | [Wide](meta-wide.webp) · [Close](meta-close.webp) | 1,157,706 / 665,788 | 39.97 / 11.96 | 60 / 60 |
 | Sys | Armoured radar perimeter | [Wide](sys-wide.webp) · [Close](sys-close.webp) | 1,157,706 / 665,788 | 40.19 / 12.00 | 60 / 60 |
+| Lenovo | Steel radiator stacks | [Wide](machine-wide.webp) · [Close](machine-close.webp) | 1,157,706 / 665,788 | 39.95 / 11.99 | 60 / 60 |
