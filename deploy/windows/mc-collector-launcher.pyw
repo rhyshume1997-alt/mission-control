@@ -136,7 +136,9 @@ def main():
                 with subprocess.Popen(
                     [str(exe), str(script)], cwd=cwd,
                     stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
-                    shell=False, creationflags=subprocess.CREATE_NO_WINDOW,
+                    # Unlike CREATE_NO_WINDOW, detach the core process from any console.
+                    # It still inherits our Job Object; do not request job breakaway.
+                    shell=False, creationflags=subprocess.DETACHED_PROCESS,
                 ) as child:
                     write_status(status, f"Started collector child {child.pid}.")
                     result = child.wait()
