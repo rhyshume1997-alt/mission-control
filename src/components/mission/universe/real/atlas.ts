@@ -9,6 +9,7 @@ const designs: Record<string, Design> = {
   codex: [0xb6c2bb, 0x568e82, 0.04, 0.16, 0, 0, 3, "forge"], // Titanium foundry
   gemini: [0x6972ed, 0xcc90ef, 0.55, 0.66, 0.53, 0.56, 2, "spire"], // Twin crystal spires
   grok: [0x767984, 0x373846, 0.12, 0.22, 0, 0, 3, "radar"], // Graphite observatory
+  qwen: [0x834ed5, 0x295ccc, 0.37, 0.83, 0.34, -0.68, 8, "forge"], // Indigo compute torus
 };
 
 const moons: Record<string, string> = {

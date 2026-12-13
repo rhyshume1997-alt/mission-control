@@ -16,3 +16,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Codex | Titanium foundry | [Wide](codex-wide.webp) · [Close](codex-close.webp) | 1,157,706 / 665,788 | 39.87 / 11.95 | 60 / 60 |
 | Gemini | Twin crystal spires | [Wide](gemini-wide.webp) · [Close](gemini-close.webp) | 1,157,706 / 665,788 | 39.71 / 11.86 | 60 / 60 |
 | Grok | Graphite observatory | [Wide](grok-wide.webp) · [Close](grok-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.91 | 60 / 60 |
+| Qwen | Indigo compute torus | [Wide](qwen-wide.webp) · [Close](qwen-close.webp) | 1,157,706 / 665,788 | 40.26 / 12.15 | 60 / 60 |
