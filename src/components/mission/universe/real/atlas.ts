@@ -15,6 +15,7 @@ const designs: Record<string, Design> = {
   machine: [0x4d687c, 0x41bde3, 0.19, 0.6, 0, 0, 4, "forge"], // Steel radiator stacks
   workstation: [0x27446f, 0x97d8ff, 0.34, 0.38, 0.51, 0, 4, "sail"], // Cobalt solar cruciform
   cloud: [0xb2c6de, 0x829dd1, 1.5, 0.9, 0.43, -0.22, 3, "dome"], // Pearl cloud banks
+  network: [0x307672, 0x0e484e, 0.28, 0.98, 0.17, 0.46, 5, "radar"], // Jade relay lattice
 };
 
 const moons: Record<string, string> = {

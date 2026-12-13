@@ -22,3 +22,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Lenovo | Steel radiator stacks | [Wide](machine-wide.webp) · [Close](machine-close.webp) | 1,157,706 / 665,788 | 39.95 / 11.99 | 60 / 60 |
 | Workstation | Cobalt solar cruciform | [Wide](workstation-wide.webp) · [Close](workstation-close.webp) | 1,157,706 / 665,788 | 39.80 / 11.93 | 60 / 60 |
 | Private cloud | Pearl cloud banks | [Wide](cloud-wide.webp) · [Close](cloud-close.webp) | 1,157,706 / 665,788 | 39.85 / 11.91 | 60 / 59 |
+| Network and VPN | Jade relay lattice | [Wide](network-wide.webp) · [Close](network-close.webp) | 1,157,706 / 665,788 | 40.10 / 11.97 | 60 / 60 |
