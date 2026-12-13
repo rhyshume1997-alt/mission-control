@@ -1,3 +1,4 @@
+import { fixtureMode } from "./fixture-mode.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { it } from "node:test";
 import { createMissionHost } from "./router.ts";
 
 const T0 = Date.UTC(2026, 5, 1, 12);
-async function fixture(over: Record<string, unknown> = {}, base = "http://localhost") {
+async function fixture(over: Record<string, unknown> = {}, base = "http://localhost", mode: number | null | undefined = process.platform === "win32" ? 0o700 : undefined) {
   const dataDir = mkdtempSync(join(tmpdir(), "commissioning-"));
   const password = "isolated-commissioning-pw";
   const clock = { t: T0 };
@@ -18,7 +19,8 @@ async function fixture(over: Record<string, unknown> = {}, base = "http://localh
   const json = async (res: Response) => (await res.json()) as any;
   const state = async () => json(await call("commissioning/state"));
   const step = (s: any, id: string) => s.steps.find((x: any) => x.id === id);
-  return { host, raw, login, call, json, state, step, clock, close: () => { host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
+  const restore = mode === undefined ? undefined : fixtureMode(dataDir, mode);
+  return { host, raw, login, call, json, state, step, clock, close: () => { restore?.(); host.close(); rmSync(dataDir, { recursive: true, force: true }); } };
 }
 
 it("a fresh installation verifies only what it can read, waits on everything physical, and offers no sign-off for unverified steps", async () => {
@@ -161,4 +163,18 @@ it("commissioning routes are invisible to viewers, collectors and anonymous call
       assert.equal((await f.raw(p, m, { "x-mc-request": "1" }, m === "POST" ? {} : undefined)).status, 404, p);
     }
   } finally { f.close(); }
+});
+
+it("preserves the installation decision for private, shared and unreadable directories", async () => {
+  for (const [mode, status, code] of [[0o700, "verified", 200], [0o750, "failing", 409], [0o707, "failing", 409], [null, "verified", 200]] as const) {
+    const f = await fixture({}, "http://localhost", mode);
+    try {
+      const install = f.step(await f.state(), "install");
+      assert.equal(install.evaluation.status, status, String(mode));
+      assert.equal(install.canSignOff, code === 200);
+      const res = await f.call("commissioning/steps/install/signoff", "POST", { confirm: "SIGN OFF install" });
+      assert.equal(res.status, code);
+      if (code === 409) assert.equal((await f.json(res)).error, "not_ready");
+    } finally { f.close(); }
+  }
 });

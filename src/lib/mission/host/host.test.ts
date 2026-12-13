@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -470,14 +472,28 @@ describe("deployment safeguards", () => {
     });
     assert.equal((await restore("SQLite format 3\0corrupt")).status, 400);
     assert.equal((await api(host, "/api/v1/state", { cookie })).status, 200);
-    assert.equal((await restore(bytes)).status, 200);
+    // Record the real chmod and identify the file across the staging rename.
+    const chmod = fs.chmodSync;
+    const modes = new Map<bigint, fs.Mode>();
+    fs.chmodSync = (path, mode) => {
+      chmod(path, mode);
+      modes.set(statSync(path, { bigint: true }).ino, mode);
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.equal((await restore(bytes)).status, 200);
+    } finally {
+      fs.chmodSync = chmod;
+      syncBuiltinESMExports();
+    }
     assert.equal((await api(host, "/api/v1/state", { cookie })).status, 401);
     assert.equal((await api(host, "/api/v1/heartbeat", {
       method: "POST",
       headers: { authorization: `Bearer ${collector.token}` },
     })).status, 403);
     const previous = join(dir, "pre-restore.sqlite");
-    assert.equal(statSync(previous).mode & 0o777, 0o600);
+    assert.equal(modes.get(statSync(previous, { bigint: true }).ino), 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(previous).mode & 0o777, 0o600);
     const previousDb = new DatabaseSync(previous, { readOnly: true });
     try {
       assert.equal(previousDb.prepare("pragma integrity_check").get()?.integrity_check, "ok");

@@ -95,7 +95,7 @@ it("writes a deny-by-default OpenCode configuration for the local model only", (
 it("kills the whole process tree on abort, including grandchildren", async () => {
   const dir = join(root, "tree");
   mkdirSync(dir, { recursive: true });
-  const parent = join(dir, "parent.js");
+  const parent = join(dir, "parent.cjs");
   writeFileSync(parent, `
     const { spawn } = require("node:child_process");
     const fs = require("node:fs");
