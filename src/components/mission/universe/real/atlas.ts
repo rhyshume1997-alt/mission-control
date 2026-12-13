@@ -26,6 +26,7 @@ const designs: Record<string, Design> = {
   business: [0x37786c, 0x95bc9a, 0.42, 0.94, 0, -0.31, 5, "vault"], // Gilded exchange
   project: [0x737984, 0x55526c, 0.06, 0.1, 0, 0, 2, "forge"], // Basalt assembly yard
   service: [0x6487a6, 0xbdeafe, 0.12, 0.32, 0.12, 0, 4, "spire"], // Ice relay pylons
+  worker: [0x756d67, 0x769da1, 0.1, 0.1, 0, 0, 5, "forge"], // Nickel fabrication dock
 };
 
 const moons: Record<string, string> = {

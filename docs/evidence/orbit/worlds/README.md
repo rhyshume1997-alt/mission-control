@@ -33,3 +33,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Business | Gilded exchange | [Wide](business-wide.webp) · [Close](business-close.webp) | 1,157,706 / 665,788 | 39.95 / 12.00 | 60 / 60 |
 | Project | Basalt assembly yard | [Wide](project-wide.webp) · [Close](project-close.webp) | 1,157,706 / 665,788 | 39.87 / 11.95 | 60 / 60 |
 | Collector relay | Ice relay pylons | [Wide](service-wide.webp) · [Close](service-close.webp) | 1,157,706 / 665,788 | 39.75 / 11.88 | 60 / 60 |
+| Worker | Nickel fabrication dock | [Wide](worker-wide.webp) · [Close](worker-close.webp) | 1,157,706 / 665,788 | 40.10 / 12.07 | 60 / 60 |
