@@ -39,3 +39,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Home Assistant | Garden terraces | [Wide](habitat-wide.webp) · [Close](habitat-close.webp) | 1,157,706 / 665,788 | 40.04 / 11.98 | 60 / 60 |
 | Sunshine | Honeycomb transmitter | [Wide](sunshine-wide.webp) · [Close](sunshine-close.webp) | 1,157,706 / 665,788 | 40.00 / 11.94 | 60 / 60 |
 | Business · maritime | Maritime trade platform | [Wide](maritime-wide.webp) · [Close](maritime-close.webp) | 1,157,706 / 665,788 | 39.92 / 12.00 | 60 / 60 |
+| Business · highland | Highland exchange domes | [Wide](highland-wide.webp) · [Close](highland-close.webp) | 1,157,706 / 665,788 | 39.92 / 11.94 | 60 / 60 |
