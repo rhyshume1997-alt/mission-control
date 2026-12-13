@@ -1,5 +1,7 @@
 # Mission Control desktop companion (Windows)
 
+**Walking is off by default.** Select **Allow walking** in the desktop tray menu or the Office header to opt in. The companion saves this choice. The Office choice lasts for the current visit. Reduced motion always takes precedence. Animation effects, window edges, roaming and gliding settings alone cannot enable walking.
+
 Mission Control's characters on the Windows desktop, outside the browser. **Ozo is always there and clickable**; the
 others (Claude, ChatGPT/Codex, Gemini, Grok, Qwen, Meta and Sys) appear **only while their real worker is active**. They stand and walk on the top edge of the
 taskbar and on the top edges of application windows, or float wherever you put them, and show what Mission Control says

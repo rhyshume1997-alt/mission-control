@@ -23,10 +23,8 @@ namespace MissionControlCompanion.Core
         /// <summary>Character height in logical pixels (scaled by each monitor's DPI).</summary>
         public int SizePx = 96;
         public string InteractHotkey = "Ctrl+Alt+Shift+M";
-        /// <summary>
-        /// The office lets a character without walk frames move as an unchanged still. Off by default, so on the desktop only
-        /// characters with real walk frames (Sys today) stroll.
-        /// </summary>
+        /// <summary>Walking requires explicit consent even when animation effects and walk frames are available.</summary>
+        public bool WalkingEnabled = false;
         public bool StillsMayGlide = false;
         public bool HideNotConnected = false;
         public int PollSeconds = 10;
@@ -119,6 +117,7 @@ namespace MissionControlCompanion.Core
             var hk = Json.Str(root, "interactHotkey");
             Hotkey parsed;
             if (hk != null && Hotkey.TryParse(hk, out parsed)) c.InteractHotkey = Hotkey.Normalise(hk);
+            c.WalkingEnabled = Json.Bool(root, "walkingEnabled", false);
             c.StillsMayGlide = Json.Bool(root, "stillsMayGlide", c.StillsMayGlide);
             c.HideNotConnected = Json.Bool(root, "hideNotConnected", c.HideNotConnected);
             c.PollSeconds = (int)Clamp(Json.Num(root, "pollSeconds", c.PollSeconds), 5, 300);
@@ -183,6 +182,7 @@ namespace MissionControlCompanion.Core
             b.Append("  \"monitors\": ").Append(Json.Quote(Monitors)).Append(",\n");
             b.Append("  \"sizePx\": ").Append(SizePx.ToString(CultureInfo.InvariantCulture)).Append(",\n");
             b.Append("  \"interactHotkey\": ").Append(Json.Quote(InteractHotkey)).Append(",\n");
+            b.Append("  \"walkingEnabled\": ").Append(WalkingEnabled ? "true" : "false").Append(",\n");
             b.Append("  \"stillsMayGlide\": ").Append(StillsMayGlide ? "true" : "false").Append(",\n");
             b.Append("  \"hideNotConnected\": ").Append(HideNotConnected ? "true" : "false").Append(",\n");
             b.Append("  \"pollSeconds\": ").Append(PollSeconds.ToString(CultureInfo.InvariantCulture)).Append(",\n");

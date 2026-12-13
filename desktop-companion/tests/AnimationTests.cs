@@ -8,14 +8,30 @@ namespace MissionControlCompanion.Tests
     /// <summary>Walking rules (policy, range maths at several DPIs and monitor layouts, edge turning) and the real art of all eight characters.</summary>
     static partial class Program
     {
+        static void Test_WalkPolicy_OffUntilExplicitlyEnabled()
+        {
+            foreach (var cfg in new[] { CompanionConfig.Defaults(), CompanionConfig.Parse("{}"),
+                CompanionConfig.Parse("{\"freeRoam\":true,\"windowEdges\":true,\"stillsMayGlide\":true}"),
+                CompanionConfig.Parse("{\"walkingEnabled\":\"true\"}") })
+            {
+                True(!cfg.WalkingEnabled, "fresh, legacy and malformed settings keep walking off");
+                True(!WalkPolicy.CanWalk(cfg.WalkingEnabled, false, false, true, true), "frames and gliding cannot opt in");
+                foreach (var id in Cast.Ids)
+                    True(!StateMapping.For(id, FeedState.Demo(null), cfg, true, false).MayStroll, "no default stroll for " + id);
+                True(!StateMapping.For("claude", Live(0, S("claude", Presence.Available, "idle", "Ready.")), cfg, true, false).MayStroll, "no default live stroll");
+            }
+            var opted = CompanionConfig.Parse("{\"walkingEnabled\":true}");
+            True(CompanionConfig.Parse(opted.Serialize()).WalkingEnabled, "explicit opt-in survives saving");
+        }
+
         static void Test_WalkPolicy_NoWalkingUnlessAllowed()
         {
-            True(WalkPolicy.CanWalk(false, false, true, false), "desktop mode with real walk frames walks");
-            True(!WalkPolicy.CanWalk(true, false, true, false), "floating mode never walks");
-            True(!WalkPolicy.CanWalk(false, true, true, false), "reduced motion never walks");
-            True(!WalkPolicy.CanWalk(false, false, false, false), "no walk frames: no walking");
-            True(WalkPolicy.CanWalk(false, false, false, true), "only the owner's glide setting lets a still move");
-            True(!WalkPolicy.CanWalk(true, true, true, true), "floating and reduced motion beat everything");
+            True(WalkPolicy.CanWalk(true, false, false, true, false), "desktop mode with real walk frames walks");
+            True(!WalkPolicy.CanWalk(true, true, false, true, false), "floating mode never walks");
+            True(!WalkPolicy.CanWalk(true, false, true, true, false), "reduced motion never walks");
+            True(!WalkPolicy.CanWalk(true, false, false, false, false), "no walk frames: no walking");
+            True(WalkPolicy.CanWalk(true, false, false, false, true), "only the owner's glide setting lets a still move");
+            True(!WalkPolicy.CanWalk(true, true, true, true, true), "floating and reduced motion beat everything");
         }
 
         static void Test_WalkPolicy_PausedOrHiddenMeansNoMovement()

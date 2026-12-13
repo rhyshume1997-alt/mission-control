@@ -670,7 +670,7 @@ namespace MissionControlCompanion
                     r.WasShown = false;
                     continue;
                 }
-                bool canMove = WalkPolicy.CanWalk(Floating, reducedMotion, r.Art.HasWalk, cfg.StillsMayGlide);
+                bool canMove = WalkPolicy.CanWalk(cfg.WalkingEnabled, Floating, reducedMotion, r.Art.HasWalk, cfg.StillsMayGlide);
                 var slot = RangeFor(r);
                 if (!r.WasShown)
                 {
@@ -984,7 +984,7 @@ namespace MissionControlCompanion
             Color accent;
             try { accent = ColorTranslator.FromHtml(r.Art.Colour); } catch (Exception) { accent = Color.White; }
             string artNote = r.Art.ArtNote;
-            if (!r.Art.HasWalk && cfg.StillsMayGlide) artNote += " Gliding is on in settings: it may move as an unchanged still.";
+            if (cfg.WalkingEnabled && !r.Art.HasWalk && cfg.StillsMayGlide) artNote += " Gliding is on in settings: it may move as an unchanged still.";
             var model = PanelModel.For(r.Id, r.Art.Name, r.Art.Role, r.B, feed.State, artNote, cfg.MissionControlUrl, appear, clock.ElapsedMilliseconds, cfg);
             if (interactive != null) model.InteractiveNote = PanelModel.InteractiveAvailable;
             ShowPanel(model, accent, r.Scale, new Point(r.WinX + r.WinW / 2, r.WinY));
@@ -1075,7 +1075,8 @@ namespace MissionControlCompanion
             mode.DropDownItems.Add(Item("Desktop: stand on the taskbar and window tops", !Floating, () => SetMode("desktop")));
             mode.DropDownItems.Add(Item("Floating: stay where they are put", Floating, () => SetMode("floating")));
             mode.DropDownItems.Add(new ToolStripSeparator());
-            mode.DropDownItems.Add(Item("Walk on window tops", cfg.WindowEdges, () => { cfg.WindowEdges = !cfg.WindowEdges; SaveConfig(); Relayout(true); }));
+            mode.DropDownItems.Add(Item("Allow walking", cfg.WalkingEnabled, () => { cfg.WalkingEnabled = !cfg.WalkingEnabled; SaveConfig(); RefreshBehaviours(); }));
+            mode.DropDownItems.Add(Item("Stand on window tops", cfg.WindowEdges, () => { cfg.WindowEdges = !cfg.WindowEdges; SaveConfig(); Relayout(true); }));
             mode.DropDownItems.Add(Item("Roam the whole taskbar", cfg.FreeRoam, () => { cfg.FreeRoam = !cfg.FreeRoam; SaveConfig(); }));
             menu.Items.Add(mode);
 

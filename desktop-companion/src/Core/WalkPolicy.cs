@@ -10,9 +10,9 @@ namespace MissionControlCompanion.Core
     public static class WalkPolicy
     {
         /// <summary>The character may be moved along its strip: not floating, motion allowed, and real walk frames (or gliding stills switched on).</summary>
-        public static bool CanWalk(bool floating, bool reducedMotion, bool hasWalkFrames, bool stillsMayGlide)
+        public static bool CanWalk(bool enabled, bool floating, bool reducedMotion, bool hasWalkFrames, bool stillsMayGlide)
         {
-            return !floating && !reducedMotion && (hasWalkFrames || stillsMayGlide);
+            return enabled && !floating && !reducedMotion && (hasWalkFrames || stillsMayGlide);
         }
 
         /// <summary>

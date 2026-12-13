@@ -164,7 +164,7 @@ class IsoBoundary extends Component<{ onFail: (why: string) => void; children: R
 }
 
 /** The room with its furniture and characters. Used on the home page, the office page and the full-screen view. */
-export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; incident?: string | null; pendingApprovals?: number; isoNote?: ReactNode }) {
+export function OfficeScene(props: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; walkingEnabled?: boolean; timeScale?: number; renderer?: OfficeRenderer; readings?: ReadingStamps | null; incident?: string | null; pendingApprovals?: number; isoNote?: ReactNode }) {
   const [isoFailed, setIsoFailed] = useState<string | null>(null);
   const [webgl, setWebgl] = useState(true);
   useEffect(() => { setWebgl(hasWebGL()); }, []);
@@ -192,14 +192,14 @@ export function OfficeScene(props: { manifest: CharacterManifest; statuses: Char
   return <>{note}<FlatOfficeScene {...flat} renderer={chosen.renderer} /></>;
 }
 
-function FlatOfficeScene({ manifest, statuses, snapshot, onOpen, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; timeScale?: number; renderer?: OfficeRenderer }) {
+function FlatOfficeScene({ manifest, statuses, snapshot, onOpen, walkingEnabled, label = "The digital office", timeScale = 1, renderer = "dom" }: { manifest: CharacterManifest; statuses: CharacterStatus[]; snapshot: OfficeSnapshot | null; onOpen: (id: CharacterId) => void; label?: string; walkingEnabled?: boolean; timeScale?: number; renderer?: OfficeRenderer }) {
   const reducedMotion = useReducedMotion();
   const roomRef = useRef<HTMLDivElement>(null);
   const room = useRoomSize(roomRef);
   const { now, night } = useNight();
   const art = useArtOverrides();
   const actorSize = Math.round(Math.max(48, Math.min(150, room.w / 12.5)));
-  const { visuals, register, world, statuses: liveStatuses } = useLivingOffice(statuses, { room, size: actorSize }, reducedMotion, timeScale);
+  const { visuals, register, world, statuses: liveStatuses } = useLivingOffice(statuses, { room, size: actorSize }, reducedMotion, timeScale, walkingEnabled);
   return (
     <div className="office-viewport office-scroll" role="group" aria-label={label}>
       <div ref={roomRef} className="office-room" data-night={night ? "" : undefined} data-testid="office-room">
@@ -232,12 +232,13 @@ export function Roster({ manifest, statuses, onOpen }: { manifest: CharacterMani
   );
 }
 
-export const officeLegend = "Characters move and work only when a real record says so. Live: working on a recorded task. Available: has a working channel, nothing running. Disconnected: its channel is down. Not connected: no authorised channel yet. Idle characters stroll on real paths around the furniture and go back to work when a task arrives. Furniture is provisional artwork. Only Sys has walk frames so far (provisional, converted from his reference sheet); everyone else walks as a still picture, not a fake step. Simulated previews are only in the Character lab.";
+export const officeLegend = "Characters move and work only when a real record says so. Live: working on a recorded task. Available: has a working channel, nothing running. Disconnected: its channel is down. Not connected: no authorised channel yet. Walking is off by default. Select Allow walking to let idle characters stroll around the furniture. Simulated previews are only in the Character lab.";
 
 export function OfficePage({ full = false, renderer = DEFAULT_OFFICE_VIEW }: { full?: boolean; renderer?: OfficeView }) {
   const { manifest, error } = useCharacterManifest();
   const reducedMotion = useReducedMotion();
   const { feed, snapshot, statuses } = useOffice();
+  const [walking, setWalking] = useState(false);
   const [open, setOpen] = useState<CharacterId | null>(null);
   const openStatus = open ? statuses.find((s) => s.id === open) : undefined;
   const line = feedLine(feed, statuses);
@@ -249,6 +250,10 @@ export function OfficePage({ full = false, renderer = DEFAULT_OFFICE_VIEW }: { f
         <h1 className="text-2xl font-semibold tracking-tight">The team at work</h1>
       </div>
       <div className="flex items-center gap-3">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={walking && !reducedMotion} disabled={reducedMotion} onChange={e => setWalking(e.target.checked)} />
+          Allow walking
+        </label>
         <p role="status" className={`text-sm ${line.tone === "ok" ? "text-ok" : "text-warn"}`}>{line.text}</p>
         {full ? (
           <Link to="/office" search={renderer === "iso" ? { renderer: "iso" } : {}} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border border-border bg-surface px-3 text-sm whitespace-nowrap hover:bg-surface-2"><Minimize2 className="size-4" /> Leave full screen</Link>
@@ -269,7 +274,7 @@ export function OfficePage({ full = false, renderer = DEFAULT_OFFICE_VIEW }: { f
     <div className={full ? "office-full" : "space-y-4"}>
       {header}
       {error && <p role="alert" className="text-sm text-bad">The character manifest could not be loaded ({error}).</p>}
-      {manifest ? <OfficeScene manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} renderer={renderer === "iso" ? "iso" : "dom"} isoNote={isoNote} /> : <div className="office-viewport"><div className="office-room" /></div>}
+      {manifest ? <OfficeScene walkingEnabled={walking} manifest={manifest} statuses={statuses} snapshot={snapshot} onOpen={setOpen} renderer={renderer === "iso" ? "iso" : "dom"} isoNote={isoNote} /> : <div className="office-viewport"><div className="office-room" /></div>}
       {manifest && <Roster manifest={manifest} statuses={statuses} onOpen={setOpen} />}
       {!full && <p className="max-w-4xl text-xs text-muted">{officeLegend} <Link to="/lab" className="underline">Open the Character lab</Link>.</p>}
       {manifest && openStatus && <OfficeProfile manifest={manifest} status={openStatus} snapshot={snapshot} reducedMotion={reducedMotion} onClose={() => setOpen(null)} />}

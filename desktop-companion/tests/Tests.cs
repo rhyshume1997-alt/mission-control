@@ -148,6 +148,7 @@ namespace MissionControlCompanion.Tests
         static void Test_Demo_IdlesOnlyAndSaysSo()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.WalkingEnabled = true;
             var feed = FeedState.Demo(null);
             foreach (var id in Cast.Ids)
             {
@@ -164,6 +165,7 @@ namespace MissionControlCompanion.Tests
         static void Test_GlideSettingLetsStillsMove()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.WalkingEnabled = true;
             cfg.StillsMayGlide = true;
             True(StateMapping.For("chatgpt", FeedState.Demo(null), cfg, false, false).MayStroll, "chatgpt may glide when allowed");
         }
@@ -202,6 +204,7 @@ namespace MissionControlCompanion.Tests
         static void Test_LiveStatesMap()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.WalkingEnabled = true;
             var feed = Live(0,
                 S("chatgpt", Presence.Available, "idle", "Ready."),
                 S("gemini", Presence.Live, "wait", "Waiting for your approval."),

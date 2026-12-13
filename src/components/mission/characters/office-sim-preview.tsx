@@ -103,7 +103,7 @@ export function OfficeSimPreview({ manifest }: { manifest: CharacterManifest }) 
         </label>
         <p className="max-w-2xl text-sm text-muted">The same simulation as the office, fed made-up statuses. Idle characters have simulated idle life (wandering, visits, the sofa, a drink, Sys's round, dozing) every one to two minutes in real time, always labelled Idle; walking speed is unchanged when time runs faster.</p>
       </div>
-      <OfficeScene manifest={manifest} statuses={statuses} snapshot={null} onOpen={() => {}} label="Simulated office movement test" timeScale={timeScale} renderer={renderer} readings={readings} incident={incident} pendingApprovals={pendingApprovals} />
+      <OfficeScene walkingEnabled manifest={manifest} statuses={statuses} snapshot={null} onOpen={() => {}} label="Simulated office movement test" timeScale={timeScale} renderer={renderer} readings={readings} incident={incident} pendingApprovals={pendingApprovals} />
     </Panel>
   );
 }

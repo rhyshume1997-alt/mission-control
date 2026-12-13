@@ -1,5 +1,7 @@
 # Animation system: how characters walk, in the office and on the desktop
 
+**Walking is off by default.** Select **Allow walking** in the desktop tray menu or the Office header to opt in. The companion saves this choice. The Office choice lasts for the current visit. Reduced motion always takes precedence. Animation effects, window edges, roaming and gliding settings alone cannot enable walking.
+
 Written 11 December 2026 (overnight workstream 1). Plain summary: all eight characters have real frame-by-frame idle,
 standing, walk-right and walk-left clips, and the office and the Windows desktop companion read the same atlases. The
 two original characters' walks are the owner's drawn frames. The other six are **provisional cut-out rig animation** with
