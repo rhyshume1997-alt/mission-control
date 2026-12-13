@@ -20,6 +20,7 @@ const designs: Record<string, Design> = {
   home: [0xd48753, 0x285e72, 0.69, 0.91, 0, 0, 4, "dome"], // Copper habitat gardens
   automation: [0xc84631, 0xf98a5f, 0.25, 0.28, 0.24, -0.49, 10, "vault"], // Vermilion gearworks
   media: [0x784186, 0xa078e0, 0.52, 0.9, 0.4, 0, 2, "sail"], // Amethyst theatre
+  security: [0x3d5d7d, 0x162b57, 0.51, 0.8, 0, 0.67, 3, "crown"], // Polar watch
 };
 
 const moons: Record<string, string> = {

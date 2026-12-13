@@ -27,3 +27,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Smart home | Copper habitat gardens | [Wide](home-wide.webp) · [Close](home-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.93 | 60 / 60 |
 | n8n automation | Vermilion gearworks | [Wide](automation-wide.webp) · [Close](automation-close.webp) | 1,157,706 / 665,788 | 40.05 / 12.05 | 60 / 60 |
 | Jellyfin | Amethyst theatre | [Wide](media-wide.webp) · [Close](media-close.webp) | 1,157,706 / 665,788 | 39.72 / 11.88 | 60 / 60 |
+| Security | Polar watch | [Wide](security-wide.webp) · [Close](security-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.94 | 60 / 60 |
