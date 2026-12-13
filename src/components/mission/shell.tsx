@@ -146,6 +146,7 @@ export function Shell({ children, bare = false }: { children: ReactNode; bare?: 
 
   useEffect(() => {
     if (!ready) return;
+    if (document.documentElement.dataset.embed === "1") return; // inside the Universe tablet the glass look is dark
     document.documentElement.dataset.theme = theme;
   }, [ready, theme]);
 

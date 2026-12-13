@@ -1,0 +1,30 @@
+.mc-observatory {
+  position: absolute; inset: 0; container-type: size; color: #eef6ff;
+  background: #020611 url(/universe/observatory/sky.webp) center / cover;
+}
+.mc-orbits { position: absolute; inset: 4% 3% 10%; }
+.mc-orbital-sprite {
+  display: block; width: 100%; aspect-ratio: 1; background: url(/universe/observatory/worlds.webp) no-repeat;
+  background-size: 300% 300%; filter: drop-shadow(0 0 11px #538ec636);
+}
+.mc-world { position: absolute; transform: translate(-50%, -50%); min-width: 40px; border-radius: 50%; }
+.mc-world:is(:focus-visible,:hover,[aria-pressed=true]) { outline: 1px solid #abd9ff; outline-offset: 4px; }
+.mc-world-label {
+  display: block; position: absolute; top: calc(100% + 7px); left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 18cqw; text-align: center; font: 500 clamp(11px, 2.4cqmin, 16px)/1.2 "IBM Plex Sans", sans-serif;
+  text-shadow: 0 1px 4px #000; overflow-wrap: anywhere;
+}
+.mc-world-label small { display: block; font-size: 10px; color: #b3c9dc; }
+.mc-courier { position: absolute; width: clamp(24px,6cqmin,52px); pointer-events: none; }
+.mc-sky-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  position: absolute; inset: auto 0 0; padding: 6px 3%; min-height: 48px;
+  background: linear-gradient(transparent,#020611ee); color: #c8deee; font-size: 13px;
+}
+.mc-sky-footer div { display: flex; align-items: center; white-space: nowrap; gap: 9px; font-variant-numeric: tabular-nums; }
+.mc-sky-footer button { width: 40px; height: 40px; font-size: 23px; border: 1px solid #88b6d54a; border-radius: 50%; background: #081426; }
+@container (width < 510px) {
+  .mc-orbits { inset: 7% 4% 17%; }
+  .mc-sky-footer { font-size: 11px; }
+  .mc-world-label { font-size: 10px; max-width: 22cqw; }
+}
