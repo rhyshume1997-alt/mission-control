@@ -75,12 +75,25 @@ describe("briefings report recorded data, and label stale and demo lines", () =>
     assert.doesNotMatch(markdown, /demo/i);
   });
 
+  it("counts only current evidence in a mixed headline and owner total", () => {
+    const real = item({ id: "decision", origin: "evidence", at: NOW, severity: "attention" });
+    const demo = item({ id: "example", origin: "fixture", at: NOW, severity: "urgent", due: NOW - H });
+    const mixed = composeBriefing({
+      decisions: [demo, real, { ...real, id: "old", at: NOW - 80 * H }],
+      deadlines: [{ ...real, id: "due", severity: "info", due: NOW - H }],
+      failedAutomations: [{ ...demo, id: "failure" }],
+      completed: [{ ...real, id: "done" }],
+    }, NOW);
+    assert.equal(mixed.ownerAttention, 2);
+    assert.match(mixed.headline, /^1 decision\(s\) for you, 0 failed automation\(s\), 0 infrastructure problem\(s\), 0 opportunity\(ies\)/);
+    assert.equal(mixed.sections.find(s => s.id === "decisions")!.current.length, 2);
+  });
   it("a demonstration item is labelled demo even when its source text looks like a record", () => {
     const planted = composeBriefing({
       decisions: [item({ id: "fake", origin: "fixture", at: NOW - H, title: "Looks recorded", source: "Approvals", severity: "urgent" })],
       failedAutomations: [item({ id: "old-fake", origin: "fixture", at: NOW - 80 * H, title: "Old demonstration", source: "Automation history" })],
     }, NOW);
-    assert.equal(planted.ownerAttention >= 1, true, "the shared counts still include a demonstration item");
+    assert.equal(planted.ownerAttention, 0);
     const text = briefingText(planted, { since: null, zone: "Europe/London" });
     assert.match(text, /Demo, not a record: Looks recorded/);
     assert.match(text, /Older than 36 hours, not counted, demo, not a record: Old demonstration/);
@@ -94,7 +107,7 @@ describe("briefings report recorded data, and label stale and demo lines", () =>
     assert.match(markdown, /Demonstration items are labelled demo and are not records/);
 
     const fixture = composeBriefing(briefingFixture(NOW), NOW);
-    assert.match(fixture.headline, /1 decision\(s\) for you, 1 failed automation\(s\), 1 infrastructure problem\(s\), 2 opportunity\(ies\)/);
+    assert.match(fixture.headline, /0 decision\(s\) for you, 0 failed automation\(s\), 0 infrastructure problem\(s\), 0 opportunity\(ies\)/);
     const shown = renderBriefing(fixture, "rdh");
     assert.equal(shown.includes(fixture.headline), true);
     assert.match(shown, /\[demo, not a record\]/);
