@@ -29,3 +29,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Jellyfin | Amethyst theatre | [Wide](media-wide.webp) · [Close](media-close.webp) | 1,157,706 / 665,788 | 39.72 / 11.88 | 60 / 60 |
 | Security | Polar watch | [Wide](security-wide.webp) · [Close](security-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.94 | 60 / 60 |
 | Knowledge | Ivory archive stacks | [Wide](knowledge-wide.webp) · [Close](knowledge-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.97 | 60 / 60 |
+| Notifications | Amber beacon | [Wide](notifications-wide.webp) · [Close](notifications-close.webp) | 1,157,706 / 665,788 | 39.78 / 11.89 | 60 / 60 |
