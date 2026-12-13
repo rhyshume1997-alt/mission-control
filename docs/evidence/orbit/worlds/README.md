@@ -14,3 +14,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Ozo | Crown of command | [Wide](ozo-wide.webp) · [Close](ozo-close.webp) | 1,157,706 / 665,788 | 40.10 / 12.00 | 60 / 60 |
 | ChatGPT | Emerald library | [Wide](chatgpt-wide.webp) · [Close](chatgpt-close.webp) | 1,157,706 / 665,788 | 39.86 / 11.95 | 60 / 60 |
 | Codex | Titanium foundry | [Wide](codex-wide.webp) · [Close](codex-close.webp) | 1,157,706 / 665,788 | 39.87 / 11.95 | 60 / 60 |
+| Gemini | Twin crystal spires | [Wide](gemini-wide.webp) · [Close](gemini-close.webp) | 1,157,706 / 665,788 | 39.71 / 11.86 | 60 / 60 |
