@@ -19,6 +19,7 @@ const designs: Record<string, Design> = {
   energy: [0xe9a534, 0xfce088, 0.31, 0.56, 0.33, 0, 9, "sail"], // Helios solar fan
   home: [0xd48753, 0x285e72, 0.69, 0.91, 0, 0, 4, "dome"], // Copper habitat gardens
   automation: [0xc84631, 0xf98a5f, 0.25, 0.28, 0.24, -0.49, 10, "vault"], // Vermilion gearworks
+  media: [0x784186, 0xa078e0, 0.52, 0.9, 0.4, 0, 2, "sail"], // Amethyst theatre
 };
 
 const moons: Record<string, string> = {

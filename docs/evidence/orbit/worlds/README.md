@@ -26,3 +26,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Energy and solar | Helios solar fan | [Wide](energy-wide.webp) · [Close](energy-close.webp) | 1,157,706 / 665,788 | 40.00 / 12.05 | 60 / 60 |
 | Smart home | Copper habitat gardens | [Wide](home-wide.webp) · [Close](home-close.webp) | 1,157,706 / 665,788 | 39.91 / 11.93 | 60 / 60 |
 | n8n automation | Vermilion gearworks | [Wide](automation-wide.webp) · [Close](automation-close.webp) | 1,157,706 / 665,788 | 40.05 / 12.05 | 60 / 60 |
+| Jellyfin | Amethyst theatre | [Wide](media-wide.webp) · [Close](media-close.webp) | 1,157,706 / 665,788 | 39.72 / 11.88 | 60 / 60 |
