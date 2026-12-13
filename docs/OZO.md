@@ -28,7 +28,7 @@ Read-only work with no repository (a named tool, a follow-up, a forward, a hop) 
 
 After a reply to a relay job, Ozo may suggest passing it to another tool. The suggestion shows the tool, the exact brief and the access (always read-only, no repository). The brief is Ozo's fixed framing ("Check the reply below…") followed by the reply, marked as untrusted output from the first tool.
 
-- You approve it with one tap. Typing a plain yes ("yes", "go", "send it") also approves it, but only that exact suggestion: the page sends the suggestion's id and digest with your yes, and a yes for a suggestion that has since changed is ignored.
+- You approve it with one tap on the exact suggestion. A typed yes ("yes", "go", "send it") approves nothing and starts nothing: the server does not approve it; use the button. A suggestion never names a tool that has not been cleared to be given work (Codex, Gemini and Grok today), and ChatGPT is not available for work at all until its containment acceptance test has passed.
 - Each approval starts exactly one job. Nothing is filled in while a job runs.
 - At most 3 suggested steps follow one message of yours. A fourth needs a new message from you.
 - Choosing another tool makes a new suggestion, which you approve as shown.

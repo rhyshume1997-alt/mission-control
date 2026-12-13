@@ -165,7 +165,7 @@ export const inOzoOrder = <T extends { id: string }>(sections: T[]): T[] => [...
 export type StoredBriefing = { day: string; generatedAt: number; since: number; zone: string; briefing: Briefing; headline: string };
 
 export function ozoHeadline(b: Briefing): string {
-  const count = (id: string) => b.sections.find((s) => s.id === id)?.current.length ?? 0;
+  const count = (id: string) => b.sections.find((s) => s.id === id)?.current.filter((item) => item.origin === "evidence").length ?? 0;
   const known = (id: string) => b.sections.find((s) => s.id === id)?.state !== "unavailable";
   const parts: string[] = [];
   if (known("decisions")) parts.push(`${count("decisions")} waiting for you`);

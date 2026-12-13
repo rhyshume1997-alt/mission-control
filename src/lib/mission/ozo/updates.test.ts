@@ -133,3 +133,25 @@ test("the briefing time is the owner's chosen local time, across daylight saving
   assert.equal(nextBriefingLabel(Date.UTC(2026, 11, 8, 6, 0), "07:30", zone, "2026-12-07"), "today at 07:30");
   assert.equal(nextBriefingLabel(Date.UTC(2026, 11, 8, 9, 0), "07:30", zone, "2026-12-08"), "tomorrow at 07:30");
 });
+
+for (const [scenario, origins, expected] of [
+  ["demonstration only", ["fixture"], "0 waiting for you, 0 projects with finished jobs, 0 projects with jobs that did not finish, 0 system or service notes."],
+  ["mixed", ["fixture", "evidence"], "1 waiting for you, 1 project with finished jobs, 1 project with jobs that did not finish, 1 system or service note."],
+  ["evidence only", ["evidence", "evidence"], "2 waiting for you, 2 projects with finished jobs, 2 projects with jobs that did not finish, 2 system or service notes."],
+] as const) {
+  test("Ozo headline counts current evidence across all four sections — " + scenario, () => {
+    const now = Date.UTC(2026, 5, 1);
+    const rows = (section: string) => origins.map((origin, i) => ({
+      id: section + i, origin, title: section + i, detail: "Details", source: "Job history", at: now,
+    }));
+    const briefing = composeBriefing({
+      decisions: rows("Decision"), completed: rows("Completed"),
+      failedAutomations: rows("Failed"), infrastructure: rows("Service"),
+    }, now);
+    assert.equal(ozoHeadline(briefing), expected);
+    const text = briefingText(briefing, { since: null, zone: "Europe/London" });
+    assert.ok(text.includes(expected));
+    const labels = text.match(/Demo, not a record: (Decision|Completed|Failed|Service)0/g) ?? [];
+    assert.equal(labels.length, scenario === "evidence only" ? 0 : 4);
+  });
+}

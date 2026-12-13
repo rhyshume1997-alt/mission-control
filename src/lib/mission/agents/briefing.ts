@@ -44,9 +44,14 @@ export function composeBriefing(input: BriefingInput, now: number): Briefing {
       .sort((a, b) => rank[a.severity ?? "info"] - rank[b.severity ?? "info"] || (a.due ?? Infinity) - (b.due ?? Infinity) || a.id.localeCompare(b.id));
     return { id, title: titles[id], state: current.length || old.length ? "ok" : "empty", current, stale: old.sort((a, b) => b.at - a.at) };
   });
-  const attention = sections.flatMap((s) => (s.id === "completed" ? [] : s.current)).filter((i) => i.severity === "urgent" || i.severity === "attention" || (i as { overdue: boolean }).overdue).length;
+  // Keep demonstration lines visible with their labels, outside both totals.
+  const recorded = (section: BriefingSection) => section.current.filter((item) => item.origin === "evidence");
+  const attention = sections
+    .filter((section) => section.id !== "completed")
+    .flatMap(recorded)
+    .filter((item) => item.severity === "urgent" || item.severity === "attention" || item.overdue).length;
   const unavailable = sections.filter((s) => s.state === "unavailable").map((s) => s.id);
-  const count = (id: SectionId) => sections.find((s) => s.id === id)!.current.length;
+  const count = (id: SectionId) => recorded(sections.find((s) => s.id === id)!).length;
   return {
     generatedAt: now,
     sections,
