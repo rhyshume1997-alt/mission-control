@@ -17,7 +17,7 @@ import {
 } from "@/lib/mission/universe/real/profiles";
 import { planetShadowFactor } from "@/lib/mission/universe/real/slice";
 import { berth, Flight, type OrbitData } from "./real-scene";
-import { atmosphere, clouds, surface, vertexShader } from "./shaders";
+import { sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
 
 const base = "/universe/orbit/";
 // A session handover can remount the view during loading. Share only the two
@@ -50,7 +50,20 @@ function batch(root: T.Group) {
   });
   const group = new T.Group();
   for (const [material, pieces] of parts) {
-    group.add(new T.Mesh(mergeGeometries(pieces), material));
+    material.onBeforeCompile = (shader) => {
+      const varying = "varying vec3 localHull;\n";
+      shader.vertexShader =
+        varying +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          "#include <begin_vertex>\nlocalHull=position;",
+        );
+      shader.fragmentShader =
+        varying + shader.fragmentShader.replace("#include <color_fragment>", plating);
+    };
+    const mesh = new T.Mesh(mergeGeometries(pieces), material);
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
     pieces.forEach((p) => p.dispose());
   }
   return group;
@@ -118,16 +131,44 @@ export function createOrbit(
     courier = new T.Group(),
     orbit = new T.Group();
   const stars = starfield();
+  const galaxy = new T.Mesh(
+    new T.SphereGeometry(4100, 40, 24),
+    new T.ShaderMaterial({
+      vertexShader,
+      fragmentShader: sky,
+      defines: { LAYERS: big ? 6 : 4 },
+      side: T.BackSide,
+      depthWrite: false,
+    }),
+  );
+  galaxy.renderOrder = -2;
+  scene.add(galaxy);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
   station.position.copy(berth);
   station.rotation.set(0.52, -0.54, -0.32);
   station.scale.setScalar(6.3);
-  courier.scale.setScalar(4);
+
   orbit.add(station, courier);
   const key = new T.DirectionalLight(0xfff2db, 3.6);
-  key.position.copy(sun);
-  const rim = new T.DirectionalLight(0x98caff, 1.5);
+  const shadowSize = big ? 1024 : 512;
+  key.shadow.mapSize.set(shadowSize, shadowSize);
+  Object.assign(key.shadow.camera, {
+    left: -43,
+    right: 43,
+    bottom: -43,
+    top: 43,
+    near: 1,
+    far: 180,
+  });
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.normalBias = 0.049;
+  key.shadow.bias = -0.00016;
+  key.castShadow = true;
+  scene.add(key.target);
+  const rim = new T.DirectionalLight(0xa2cfff, 3.15);
   rim.position.set(1, 0, -1);
-  scene.add(stars, orbit, key, rim, new T.HemisphereLight(0xcbe1ff, 0x7288ac, 1.25));
+  scene.add(stars, orbit, key, rim, new T.HemisphereLight(0xcbe1ff, 0x7288ac, 0.69));
   const axis = new T.Vector3(-berth.z, 0, berth.x).normalize();
   const flight = new Flight();
   const life = { documentHidden: document.hidden, onScreen: true, lost: false, disposed: false };
@@ -136,6 +177,7 @@ export function createOrbit(
     last = 0,
     next = 0,
     paused = false,
+    inspecting = false,
     following = false,
     ready = false;
   let plan: TransitionPlan | null = null,
@@ -211,7 +253,7 @@ export function createOrbit(
   size.observe(canvas);
   document.addEventListener("visibilitychange", visibility, { signal: events.signal });
   canvas.addEventListener("webglcontextlost", failure, { signal: events.signal });
-  const position = () => station.getWorldPosition(new T.Vector3());
+  const position = () => (inspecting ? courier : station).getWorldPosition(new T.Vector3());
   function wide() {
     return {
       target: { x: 16, y: 0, z: 0 },
@@ -223,19 +265,28 @@ export function createOrbit(
   function place(pose: ReturnType<typeof wide>) {
     controls.target.copy(pose.target);
     camera.position.copy(poseToPosition(pose));
-    controls.minDistance = following ? 47 : 110;
+    controls.minDistance = following || plan ? 47 : 110;
     controls.update();
   }
-  function go(close: boolean) {
+  function go(close: boolean, model = false) {
+    const fromModel = inspecting;
+    inspecting = model && !!data?.displayModel;
     following = close;
-    const dest = close
+    const dest = inspecting
       ? {
           target: position(),
-          azimuth: Math.atan2(position().x, position().z) - 0.58,
-          elevation: 0.24,
-          distance: Math.max(112, 110 / camera.aspect),
+          azimuth: -0.19,
+          elevation: 0.34,
+          distance: Math.max(88, 94 / camera.aspect),
         }
-      : wide();
+      : close
+        ? {
+            target: position(),
+            azimuth: Math.atan2(position().x, position().z) - 0.58,
+            elevation: 0.24,
+            distance: Math.max(112, 110 / camera.aspect),
+          }
+        : wide();
     const from = positionToPose(camera.position, controls.target);
     if (
       camera.position.distanceTo(new T.Vector3().copy(poseToPosition(dest))) < 0.01 &&
@@ -245,6 +296,12 @@ export function createOrbit(
       return;
     }
     plan = planTransition(from, dest, { reducedMotion: still });
+    // The foreground inspection model is already between the camera and the
+    // planet. A full orbital pull-back would shrink it during the approach.
+    if (fromModel || inspecting) {
+      plan.swing = 0;
+      plan.durationMs = Math.min(plan.durationMs, 1400);
+    }
     elapsed = 0;
     if (still) {
       place(dest);
@@ -348,8 +405,10 @@ export function createOrbit(
       if (obj === ground) {
         if (data.destination) select(data.destination);
         go(false);
-      } else if (obj?.parent?.parent === courier && data.destination) select(data.destination);
-      else if (obj && data.stationId) {
+      } else if (obj?.parent?.parent === courier) {
+        if (data.displayModel) go(true, true);
+        else if (data.destination) select(data.destination);
+      } else if (obj && data.stationId) {
         select(data.stationId);
         go(true);
       }
@@ -383,7 +442,10 @@ export function createOrbit(
       if (following) plan.to.target = position();
       const sample = sampleTransition(plan, elapsed);
       place(sample.pose);
-      if (sample.done) plan = null;
+      if (sample.done) {
+        plan = null;
+        controls.minDistance = following ? 47 : 110;
+      }
     } else if (following && moving) {
       const dest = position();
       camera.position.add(dest.clone().sub(controls.target));
@@ -392,12 +454,13 @@ export function createOrbit(
     if (camera.position.length() < 109) camera.position.setLength(109);
     camera.lookAt(controls.target);
     stars.position.copy(camera.position);
+    galaxy.position.copy(camera.position);
     const pose = flight.sample(moving ? dt / 1000 : 0);
     courier.visible = !!pose || !!data?.displayModel;
     if (data?.displayModel) {
       // Static scale model in the labelled development preview. No route or work signal.
-      courier.position.copy(berth).add(new T.Vector3(-2, -13, 24));
-      courier.rotation.set(-0.18, -0.78, 0.3);
+      courier.position.set(65, -24, 190);
+      courier.rotation.set(0.22, -2.34, -0.39, "YXZ");
     }
     if (pose) {
       courier.position.copy(pose.pos);
@@ -407,7 +470,11 @@ export function createOrbit(
         new T.Matrix4().makeBasis(up.clone().cross(forward), up, forward),
       );
     }
-    key.intensity = 3.6 * (1 - planetShadowFactor(position(), sun, [{ pos: origin, radius: 100 }]));
+    const focus = data?.displayModel && (!following || inspecting) ? courier : station;
+    focus.getWorldPosition(key.target.position);
+    key.position.copy(key.target.position).addScaledVector(sun, 90);
+    key.intensity =
+      4.3 * (1 - planetShadowFactor(key.target.position, sun, [{ pos: origin, radius: 100 }]));
     try {
       renderer.render(scene, camera);
     } catch {
@@ -460,6 +527,8 @@ export function createOrbit(
     zoom,
     update(value: OrbitData, pause: boolean) {
       data = value;
+      courier.scale.setScalar(value.displayModel ? 9 : 3.2);
+      if (inspecting && !value.displayModel) go(false);
       paused = pause;
       station.visible = !!value.stationId;
       flight.update(value.trip, still);
@@ -473,6 +542,7 @@ export function createOrbit(
       size.disconnect();
       cancelAnimationFrame(raf);
       controls.dispose();
+      key.shadow.dispose();
       release(scene);
       maps.forEach((t) => t.dispose());
       renderer.dispose();

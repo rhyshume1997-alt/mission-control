@@ -102,6 +102,11 @@ export default function Universe3DReal({
             {station.label} station
           </button>
         )}
+        {data.displayModel && (
+          <button type="button" onClick={() => scene.current?.go(true, true)}>
+            Courier model
+          </button>
+        )}
         {data.trip && !reducedMotion && !!profile.frameCap && (
           <button type="button" onClick={() => pause(!paused)}>
             {paused ? "Resume" : "Pause"}

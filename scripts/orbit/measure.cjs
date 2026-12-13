@@ -70,7 +70,14 @@ const server = spawn(
             return old.apply(this, args);
           };
         };
-        watch("clear", () => frames.push(performance.now()));
+        // Shadow maps use an extra off-screen clear. Count the canvas pass only.
+        let offscreen = false;
+        watch("bindFramebuffer", (target, buffer) => {
+          if (target !== proto.READ_FRAMEBUFFER) offscreen = !!buffer;
+        });
+        watch("clear", () => {
+          if (!offscreen) frames.push(performance.now());
+        });
         watch("bindBuffer", (target, buf) => bound.set(target, buf));
         watch("bufferData", (target, arr) => bytes.set(bound.get(target), arr.byteLength ?? arr));
         watch("deleteBuffer", (buf) => bytes.delete(buf));
@@ -156,10 +163,16 @@ const server = spawn(
         await p.mouse.up();
         console.log(JSON.stringify(metrics));
       }
+      const model = p.getByRole("button", { name: "Courier model" });
+      await model.click();
+      await p.waitForTimeout(1700);
+      await p.screenshot({ path: dir + "-" + name + "-ship.png" });
+      if (name === "reduced") assert.ok((await read()) - before <= 3);
+      const stationStart = await read();
       await station.click();
       await p.waitForTimeout(1800);
       await p.screenshot({ path: dir + "-" + name + "-near.png" });
-      if (name === "reduced") assert.ok((await read()) - before <= 3);
+      if (name === "reduced") assert.ok((await read()) - stationStart <= 3);
       await p.getByRole("button", { name: "Wide view" }).click();
       await p.waitForTimeout(1500);
       if (name === "reduced") {

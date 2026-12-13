@@ -12,7 +12,6 @@ globalThis.FileReader = class {
 const box = new T.BoxGeometry();
 const tube = new T.CylinderGeometry(0.5, 0.5, 1, 24);
 const ring = new T.TorusGeometry(1, 0.095, 8, 64);
-const hull = new T.SphereGeometry(0.5, 24, 12);
 const palette = new Map();
 const pi = Math.PI;
 let model = new T.Group();
@@ -39,11 +38,11 @@ async function save(name) {
   console.log(name, bin.byteLength);
   model = new T.Group();
 }
-const white = 0xe1e6e5,
+const white = 0xbdbab2,
   grey = 0x727e8a,
   carbon = 0x1d2837,
-  gold = 0xe49a42,
-  blue = 0x183e87;
+  gold = 0xc05a26,
+  blue = 0x142236;
 part(tube, carbon, 0, 0, 0, 0.31, 10, 0.31, 0, 0, pi / 2);
 part(tube, white, 0, 0, 0, 1.02, 4.9, 1.02, pi / 2);
 for (const s of [-1, 1]) {
@@ -90,16 +89,251 @@ for (const s of [-1, 1]) {
   part(tube, grey, 0, 0, 2.62 * s, 0.52, 0.09, 0.52, pi / 2);
   part(tube, white, 0, 0, 2.68 * s, 0.18, 0.12, 0.18, pi / 2);
 }
-await save("station");
-part(hull, white, 0, 0, 0, 1.35, 1.12, 4);
-part(hull, carbon, 0, 0.32, 0.69, 1.02, 0.74, 1.84);
-part(tube, gold, 0, 0, -0.7, 1.34, 0.32, 1.34, pi / 2);
-for (const s of [-1, 1]) {
-  part(box, white, 0.96 * s, -0.15, -0.5, 1.8, 0.19, 1.3, 0, -s * 0.42);
-  part(box, gold, 1.55 * s, -0.15, -0.78, 0.21, 0.24, 1.38, 0, -s * 0.42);
-  part(box, grey, 0.61 * s, 0.45, -1.14, 0.15, 1.18, 0.64, 0, 0, -s * 0.4);
-  part(tube, grey, 0.78 * s, 0, -0.91, 0.64, 1.81, 0.64, pi / 2);
-  part(tube, carbon, 0.78 * s, 0, -1.79, 0.67, 0.45, 0.67, pi / 2);
-  part(tube, gold, 0.78 * s, 0, -2, 0.53, 0.12, 0.53, pi / 2);
+// Pressure sections, docking collars, trusses and radiator fins.
+const steel = 0x475160,
+  ivory = 0xe2dcc9,
+  rust = 0xa53922,
+  glass = 0x091523;
+for (let i = 0; i < 64; i++) {
+  const t = (i * pi) / 32;
+  const spoke = (r, z, w, h, d, c) =>
+    part(box, c, r * Math.cos(t), r * Math.sin(t), z, w, h, d, 0, 0, t);
+  spoke(1.61, 0, 0.24, 0.154, 0.86, steel);
+  for (const sign of [-1, 1]) {
+    spoke(1.63, sign * 0.603, 0.31, 0.145, 0.115, i % 8 === 0 ? gold : i % 3 ? white : grey);
+    spoke(1.64, sign * 0.665, 0.12, 0.116, 0.015, glass);
+    spoke(1.755, sign * 0.26, 0.064, 0.123, 0.27, i % 4 ? grey : white);
+    if (i % 4 === 0) spoke(1.79, sign * 0.36, 0.12, 0.05, 0.64, ivory);
+  }
+  if (i % 4 === 0) spoke(0.94, 0, 1, 0.09, 0.8, steel);
 }
+for (const sign of [-1, 1]) {
+  for (let i = 0; i < 28; i++) {
+    const x = sign * (2.34 + i * 0.089);
+    part(box, i % 3 ? grey : carbon, x, 0, 0, 0.052, 0.46, 0.41, 0, 0, 0.48);
+    part(box, white, x, 0.212, 0.22, 0.076, 0.04, 0.06);
+  }
+  for (let i = 0; i < 24; i++) {
+    const t = (i * pi) / 12;
+    part(
+      box,
+      i % 4 ? white : steel,
+      0.515 * Math.cos(t),
+      0.515 * Math.sin(t),
+      sign * 1.46,
+      0.097,
+      0.112,
+      0.57,
+      0,
+      0,
+      t,
+    );
+  }
+  for (let i = 0; i < 4; i++) {
+    part(tube, steel, sign * (1.98 + 0.06 * i), 1.21, 0, 0.025, 1.6 + i * 0.4, 0.025);
+    part(
+      tube,
+      grey,
+      0,
+      0,
+      sign * (2.43 + i * 0.064),
+      0.94 - i * 0.05,
+      0.038,
+      0.94 - i * 0.05,
+      pi / 2,
+    );
+  }
+}
+await save("station");
+
+// Chamfered hull extrusions. Each face has its own normals at the chines.
+function section(c, x, y, z, w, h, d, taper = 1, rise = 0) {
+  const corners = [
+    [-0.68, -1],
+    [0.68, -1],
+    [1, -0.5],
+    [1, 0.5],
+    [0.68, 1],
+    [-0.68, 1],
+    [-1, 0.5],
+    [-1, -0.5],
+  ];
+  const pos = [],
+    uv = [],
+    idx = [];
+  function face(...vertices) {
+    const start = pos.length / 3;
+    vertices.forEach(([a, b, k], i) => {
+      const factor = k ? taper : 1;
+      pos.push(a * factor, b * factor + k * rise, k - 0.5);
+      uv.push(a, b);
+      if (i >= 2) idx.push(start, start + i - 1, start + i);
+    });
+  }
+  const end = (k) => corners.map((pair) => [...pair, k]);
+  const back = end(0),
+    front = end(1);
+  face(...front);
+  face(...back.slice().reverse());
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8;
+    face(back[i], back[j], front[j], front[i]);
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  part(geo, c, x, y, z, w / 2, h / 2, d);
+}
+section(carbon, 0, 0, -0.32, 2.05, 1.12, 3.64, 0.8);
+section(steel, 0, 0, 1.98, 1.62, 0.9, 1.55, 0.53);
+for (const [z, w, d, c, t] of [
+  [-1.88, 2.15, 0.61, grey, 1],
+  [-1.31, 2.16, 0.46, white, 0.99],
+  [-0.86, 2.14, 0.38, rust, 0.97],
+  [-0.16, 2.06, 0.93, white, 0.94],
+  [0.68, 1.91, 0.66, ivory, 0.96],
+  [1.19, 1.83, 0.28, rust, 0.93],
+  [1.63, 1.69, 0.55, white, 0.8],
+  [2.23, 1.34, 0.57, white, 0.76],
+  [2.62, 1, 0.17, grey, 0.92],
+]) {
+  section(c, 0, 0, z, w, w * 0.57, d, t);
+}
+// Stepped flight deck, smoked canopy and longitudinal spine.
+section(steel, 0, 0.52, -0.53, 1.12, 0.54, 2.45, 0.77);
+section(white, 0, 0.68, 0.02, 0.97, 0.48, 0.87, 0.93);
+section(glass, 0, 0.67, 0.816, 0.94, 0.46, 0.73, 0.67, -0.78);
+section(ivory, 0, 0.897, 0.35, 0.63, 0.066, 0.49, 0.94);
+part(box, grey, 0, 0.741, 0.826, 0.038, 0.055, 0.74, 0.35);
+for (let i = 0; i < 12; i++)
+  part(box, i % 3 ? grey : carbon, 0, 0.79, -1.62 + i * 0.094, 0.64, 0.04, 0.052);
+const lip = new T.TorusGeometry(1, 0.052, 6, 32);
+const bell = new T.CylinderGeometry(0.35, 0.5, 1, 32, 1, true);
+for (const sign of [-1, 1]) {
+  const x = sign * 1.87;
+  // Recessed pylons with hydraulic lines running out to the nacelles.
+  for (const z of [-1.58, -0.37]) {
+    part(box, steel, sign * 1.28, 0, z, 1.12, 0.31, 0.51, 0, 0.22 * sign);
+    part(box, white, sign * 1.28, 0.148, z, 1.05, 0.09, 0.34, 0, 0.22 * sign);
+    for (const k of [-1, 1])
+      part(
+        tube,
+        k === 1 ? gold : grey,
+        sign * 1.28,
+        0,
+        z + k * 0.28,
+        0.063,
+        1.13,
+        0.063,
+        0,
+        0,
+        pi / 2,
+      );
+  }
+  for (let i = 0; i < 7; i++) {
+    part(box, i % 3 ? steel : grey, sign * 1.24, -0.08, -1.23 + i * 0.106, 0.68, 0.1, 0.07);
+  }
+
+  section(steel, x, -0.09, -0.7, 0.89, 0.82, 2.97, 0.85);
+  section(white, x, -0.09, 0.85, 0.78, 0.78, 1.18, 0.51);
+  section(carbon, x, -0.09, 1.48, 0.4, 0.4, 0.1);
+  for (let i = 0; i < 6; i++) {
+    const z = -1.81 + i * 0.39;
+    section(i === 4 ? rust : i % 3 ? white : grey, x, -0.09, z, 1, 0.96, 0.358);
+    part(box, steel, x, 0.4, z, 0.52, 0.054, 0.26);
+    for (let j = 0; j < 5; j++) part(box, carbon, x, 0.43, z - 0.1 + j * 0.05, 0.42, 0.02, 0.029);
+    part(box, carbon, sign * 2.38, -0.078, z, 0.05, 0.32, 0.317);
+    for (let j = 0; j < 3; j++)
+      part(box, j === 2 ? gold : grey, sign * 2.419, -0.18 + j * 0.096, z, 0.05, 0.035, 0.295);
+  }
+  for (let j = 0; j < 4; j++) {
+    part(
+      tube,
+      j === 0 ? gold : steel,
+      sign * (0.75 + j * 0.075),
+      0.48,
+      -0.53,
+      0.061,
+      2.65,
+      0.061,
+      pi / 2,
+    );
+  }
+  for (let i = 0; i < 17; i++) {
+    part(box, i % 4 ? grey : ivory, sign * 0.643, 0.549, -1.85 + i * 0.164, 0.18, 0.066, 0.12);
+  }
+  for (const [z, r, d, c] of [
+    [-2.07, 0.91, 0.22, carbon],
+    [-2.21, 0.94, 0.06, grey],
+    [-2.32, 0.79, 0.21, steel],
+    [-2.45, 0.7, 0.22, glass],
+  ]) {
+    part(tube, c, x, -0.09, z, r, d, r, pi / 2);
+  }
+  part(bell, grey, x, -0.09, -2.65, 0.94, 0.7, 0.94, pi / 2);
+  for (let j = 0; j < 32; j++) {
+    const a = (pi * j) / 16;
+    part(
+      box,
+      j % 4 ? steel : white,
+      x + 0.43 * Math.cos(a),
+      -0.09 + 0.43 * Math.sin(a),
+      -2.49,
+      0.069,
+      0.042,
+      0.5,
+      0,
+      0,
+      a,
+    );
+  }
+  for (let i = 0; i < 8; i++) {
+    const radius = 0.464 - i * 0.022;
+    part(lip, i % 2 ? carbon : grey, x, -0.09, -3 + i * 0.053, radius, radius, radius);
+  }
+  for (let j = 0; j < 24; j++) {
+    const a = (pi * j) / 12;
+    part(
+      box,
+      j % 3 ? carbon : steel,
+      x + 0.414 * Math.cos(a),
+      -0.09 + 0.414 * Math.sin(a),
+      -2.828,
+      0.056,
+      0.046,
+      0.325,
+      0,
+      0,
+      a,
+    );
+  }
+  part(tube, carbon, x, -0.09, -2.601, 0.65, 0.08, 0.65, pi / 2);
+  part(lip, grey, x, -0.09, -2.65, 0.209, 0.209, 0.209);
+  part(tube, steel, x, -0.09, -2.683, 0.18, 0.12, 0.18, pi / 2);
+  for (let n = 0; n < 9; n++) {
+    part(
+      box,
+      n % 3 ? steel : grey,
+      sign * 1.99,
+      0.45 + n * 0.041,
+      -1.99 - 0.026 * n,
+      0.134,
+      0.022,
+      0.116,
+      -0.52,
+      0,
+      -sign * 0.26,
+    );
+  }
+  part(box, white, sign * 1.99, 0.592, -1.74, 0.115, 0.8, 0.56, -0.52, 0, -sign * 0.26);
+  part(box, rust, sign * 2.07, 0.914, -1.93, 0.12, 0.144, 0.56, -0.52, 0, -sign * 0.26);
+  for (let j = 0; j < 3; j++)
+    part(box, j ? grey : gold, sign * 0.36, 0.12 - j * 0.095, 2.71, 0.054, 0.04, 0.29 + j * 0.11);
+  for (let j = 0; j < 12; j++)
+    part(box, j % 4 ? steel : gold, sign * 1.01, -0.056, -2.18 + j * 0.28, 0.17, 0.22, 0.18);
+}
+section(carbon, 0, 0, -2.22, 1.4, 0.74, 0.22);
+for (let i = 0; i < 17; i++) part(box, grey, -0.57 + i * 0.072, 0, -2.344, 0.024, 0.43, 0.06);
 await save("courier");
