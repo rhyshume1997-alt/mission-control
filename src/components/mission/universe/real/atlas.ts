@@ -13,6 +13,7 @@ const designs: Record<string, Design> = {
   meta: [0x89d6f2, 0x0754ba, 0.87, 1, 0.05, 0, 5, "dome"], // Pelagic observatory
   sys: [0x485667, 0xa7462b, 0.22, 0.4, 0.32, 0.19, 6, "radar"], // Armoured radar perimeter
   machine: [0x4d687c, 0x41bde3, 0.19, 0.6, 0, 0, 4, "forge"], // Steel radiator stacks
+  workstation: [0x27446f, 0x97d8ff, 0.34, 0.38, 0.51, 0, 4, "sail"], // Cobalt solar cruciform
 };
 
 const moons: Record<string, string> = {

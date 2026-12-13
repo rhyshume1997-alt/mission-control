@@ -20,3 +20,4 @@ Downloads are cumulative encoded response bodies under `/universe/orbit/`, inclu
 | Meta | Pelagic observatory | [Wide](meta-wide.webp) · [Close](meta-close.webp) | 1,157,706 / 665,788 | 39.97 / 11.96 | 60 / 60 |
 | Sys | Armoured radar perimeter | [Wide](sys-wide.webp) · [Close](sys-close.webp) | 1,157,706 / 665,788 | 40.19 / 12.00 | 60 / 60 |
 | Lenovo | Steel radiator stacks | [Wide](machine-wide.webp) · [Close](machine-close.webp) | 1,157,706 / 665,788 | 39.95 / 11.99 | 60 / 60 |
+| Workstation | Cobalt solar cruciform | [Wide](workstation-wide.webp) · [Close](workstation-close.webp) | 1,157,706 / 665,788 | 39.80 / 11.93 | 60 / 60 |
