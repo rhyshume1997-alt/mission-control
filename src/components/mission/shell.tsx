@@ -77,12 +77,14 @@ function NavLink({ item, active, collapsed, onClick }: { item: NavEntry; active:
   );
 }
 
-export function Shell({ children, bare = false }: { children: ReactNode; bare?: boolean }) {
+export function Shell({ children, bare = false, pageMode }: { children: ReactNode; bare?: boolean; pageMode?: { mode: "actual" | "demo"; change: (mode: "actual" | "demo") => void } }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname.replace(/\/+$/, "") || "/" });
   const theme = useMission((state) => state.theme);
   const setTheme = useMission((state) => state.setTheme);
-  const dataMode = useMission((state) => state.dataMode);
-  const setDataMode = useMission((state) => state.setDataMode);
+  const savedMode = useMission((state) => state.dataMode);
+  const setSavedMode = useMission((state) => state.setDataMode);
+  const dataMode = pageMode?.mode ?? savedMode;
+  const setDataMode = pageMode?.change ?? setSavedMode;
   const chrome = useMission((state) => state.chrome);
   const setChrome = useMission((state) => state.setChrome);
   const onboarded = useMission((state) => state.onboarded);

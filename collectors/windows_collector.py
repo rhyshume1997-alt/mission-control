@@ -22,6 +22,10 @@ from transport import Collection, Deadline, run_collector
 import readings as readings_model
 
 
+# An interactive scheduled task must not open a console for each sampling command.
+_NO_CONSOLE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _powershell(script: str) -> str | None:
     try:
         completed = subprocess.run(
@@ -30,6 +34,7 @@ def _powershell(script: str) -> str | None:
             capture_output=True,
             text=True,
             timeout=20,
+            creationflags=_NO_CONSOLE,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"failed: {error}"
@@ -59,6 +64,7 @@ def _nvidia() -> str | None:
             capture_output=True,
             text=True,
             timeout=15,
+            creationflags=_NO_CONSOLE,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         return f"failed: {error}"
@@ -263,7 +269,9 @@ def windows_read(argv, timeout, maximum=65536):
     import tempfile
     with tempfile.TemporaryFile() as output:
         try:
-            with subprocess.Popen(argv, stdout=output, stderr=subprocess.DEVNULL, shell=False) as child:
+            with subprocess.Popen(
+                argv, stdout=output, stderr=subprocess.DEVNULL, shell=False, creationflags=_NO_CONSOLE,
+            ) as child:
                 deadline = time.monotonic() + timeout
                 while child.poll() is None:
                     if time.monotonic() >= deadline:
