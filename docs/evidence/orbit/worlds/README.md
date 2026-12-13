@@ -1,0 +1,14 @@
+# Orbital atlas
+
+These are idle, synthetic examples from the development fixture. Planned locations have no backing record. Their architecture and terrain are static artwork. The selector uses only the current session’s visible nodes. Projects, service moons and businesses vary deterministically with the visible record identifier.
+
+## Measurements
+
+Run `node scripts/orbit/measure.cjs` with `ORBIT_ATLAS` set to an empty output directory and `PW_CHROMIUM_EXE` pointing to a local Chromium browser. The tour uses fullscreen, Enter, Home and keyboard orbits. Each rate counts canvas passes in a one-second interval after 300 ms of warm-up. A second pass covers three additional workspace designs. Values are desktop / tablet-sized viewport, both on the same RTX 5080 at device pixel ratio 1. Desktop is 1536 × 960 High and touch is 1024 × 768 Balanced. Physical tablet and concurrent Resolve and Qwen testing were **NOT RUN**.
+
+Downloads are cumulative encoded response bodies under `/universe/orbit/`, including the demonstration courier, excluding application code and review files. The shared materials and geometry recipes add no external asset requests. GPU figures are live WebGL buffer data and tracked texture storage including mipmaps and shadows, allowing four bytes per texel. They exclude driver overhead, shader programs and the default framebuffer. Only one set of station extensions is resident. The rows report the current allocation after visiting each design, not a sum of released resources.
+
+| Destination | Architecture | Screenshots | Cumulative bytes | GPU MiB | FPS |
+| --- | --- | --- | ---: | ---: | ---: |
+| Claude | Approved slice | [Wide](claude-wide.webp) · [Close](claude-close.webp) | 1,157,706 / 665,788 | 39.65 / 11.83 | 60 / 60 |
+| Ozo | Crown of command | [Wide](ozo-wide.webp) · [Close](ozo-close.webp) | 1,157,706 / 665,788 | 40.10 / 12.00 | 60 / 60 |

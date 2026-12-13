@@ -33,12 +33,20 @@ export function readingTime(facts: UniverseFacts) {
   return Math.min(facts.now, facts.office?.at ?? 0, facts.overview?.at ?? 0);
 }
 
-export function orbitalSlice(graph: UniverseGraph, ships: ShipView[], now: number, at = graph.at) {
+export function orbitalSlice(
+  graph: UniverseGraph,
+  ships: ShipView[],
+  now: number,
+  at = graph.at,
+  focus?: string | null,
+) {
   const stale =
     graph.provenance === "real" && (now < at || !Number.isFinite(at) || now - at >= lifetime);
   const trips = stale ? [] : recordedJourneys(graph, ships);
-  const trip = trips.find((v) => v.ship === "claude");
+  const world = graph.nodes.find((n) => n.id === focus);
+  const trip = trips.find((v) => v.ship === "claude" && (!world || world.id === v.home));
   const station =
+    world ??
     graph.nodes.find((n) => n.id === (trip?.home ?? "agent:claude")) ??
     graph.nodes.find((n) => n.id === "agent:ozo");
   const destination = trip && graph.nodes.find((n) => n.id === trip.at);
@@ -54,11 +62,13 @@ export function orbitalSlice(graph: UniverseGraph, ships: ShipView[], now: numbe
           ? "No verified journey data"
           : trip
             ? station?.label + " → " + destination?.label + " · position does not show progress"
-            : "Quiet orbit · no current Claude journey";
+            : "Quiet orbit · no verified journey here";
   return {
     trip,
     displayModel,
     stationId: station?.id,
+    style: station?.style,
+    expires: at + lifetime,
     label: station?.label,
     destination: destination?.id,
     note,

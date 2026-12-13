@@ -33,17 +33,29 @@ export default function Universe3DReal({
   const scene = useRef<ReturnType<typeof createOrbit> | null>(null);
   const pick = useRef(onSelect);
   pick.current = onSelect;
+  const [world, setWorld] = useState<string | null>(null);
+  const [full, setFull] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const changed = () => setFull(document.fullscreenElement === panel.current);
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  useEffect(() => {
+    if (selected) setWorld(selected);
+  }, [selected]);
   const [paused, pause] = useState(false);
-  const [revision, refresh] = useState(0);
+  const [checkedAt, refresh] = useState(0);
   const data = useMemo(
-    () => orbitalSlice(graph, ships, Date.now(), readAt),
-    [graph, ships, readAt, revision],
+    () => orbitalSlice(graph, ships, Math.max(checkedAt, Date.now()), readAt, selected ?? world),
+    [graph, ships, readAt, checkedAt, world, selected],
   );
   const station = graph.nodes.find((n) => n.id === data.stationId);
   useEffect(() => {
     if (graph.provenance !== "real") return;
     const timer = setTimeout(
-      () => refresh((x) => x + 1),
+      () => refresh(readAt + lifetime),
       Math.max(0, readAt + lifetime - Date.now()),
     );
     return () => clearTimeout(timer);
@@ -74,7 +86,12 @@ export default function Universe3DReal({
     else if (!selected) scene.current?.go(false);
   }, [selected, data.stationId, profile, reducedMotion]);
   return (
-    <section className="mc-orbit" data-testid="universe-3d-real" aria-label="Orbital view">
+    <section
+      ref={panel}
+      className="mc-orbit"
+      data-testid="universe-3d-real"
+      aria-label="Orbital view"
+    >
       <canvas
         ref={canvas}
         tabIndex={0}
@@ -112,6 +129,22 @@ export default function Universe3DReal({
             {paused ? "Resume" : "Pause"}
           </button>
         )}
+        {document.fullscreenEnabled && (
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                if (full) await document.exitFullscreen();
+                else await panel.current?.requestFullscreen();
+                setFailed(false);
+              } catch {
+                setFailed(true);
+              }
+            }}
+          >
+            {full ? "Exit fullscreen" : "Fullscreen"}
+          </button>
+        )}
       </div>
       <div className="orbit-zoom">
         <button type="button" aria-label="Zoom in" onClick={() => scene.current?.zoom(-1)}>
@@ -122,12 +155,34 @@ export default function Universe3DReal({
         </button>
       </div>
       <div className="orbit-caption">
+        {station && graph.nodes.length > 1 && (
+          <select
+            aria-label="World"
+            value={station.id}
+            onChange={(e) => {
+              setWorld(e.target.value);
+              onSelect(null);
+              scene.current?.go(false);
+            }}
+          >
+            {graph.nodes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.label}
+                {n.backing === "planned" ? " (planned)" : ""}
+              </option>
+            ))}
+          </select>
+        )}
+        {failed && <span role="alert">Fullscreen unavailable</span>}
         {selected && selected === station?.id && (
           <strong>
             {station.label} · {station.stateLabel}
           </strong>
         )}
-        <span role="status">{data.note}</span>
+        <span role="status">
+          {station?.backing === "planned" && "Planned · "}
+          {data.note}
+        </span>
         {data.trip && (
           <button type="button" onClick={() => onSelect(data.destination ?? null)}>
             Journey records

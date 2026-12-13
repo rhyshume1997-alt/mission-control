@@ -1,0 +1,49 @@
+// Mineral and sea colours, cloud opacity, liquid fraction, banding, ring tilt,
+// number of radial arms and the module at each tip. Claude keeps the original maps.
+type Module = "crown" | "vault" | "forge" | "spire" | "radar" | "dome" | "sail";
+type Design = readonly [number, number, number, number, number, number, number, Module];
+// prettier-ignore
+const designs: Record<string, Design> = {
+  ozo: [0x324267, 0xefb35a, 0.64, 0.45, 0.12, 0.29, 6, "crown"], // Crown of command
+};
+
+const moons: Record<string, string> = {
+  "service:electricity": "electricity",
+  "service:solar-battery": "battery",
+  "service:home-assistant": "habitat",
+  "service:sunshine": "sunshine",
+};
+export function designFor(id: string, style: string) {
+  const family =
+    id === "system:workstation"
+      ? "workstation"
+      : id.startsWith("service:worker:")
+        ? "worker"
+        : (moons[id] ?? (id.startsWith("service:") ? "service" : style));
+  // A stable local variation for each project, workspace or child service.
+  let seed = 0;
+  for (const c of id) seed = (Math.imul(seed, 31) + c.charCodeAt(0)) >>> 0;
+  const key =
+    family === "business"
+      ? ["maritime", "highland", "business"][(seed >>> 2) % 3]!
+      : family === "project" && seed % 2
+        ? "ice"
+        : family;
+  const design = designs[key] ?? designs[family];
+  if (!design) return null;
+  const [land, water, haze, ocean, belts, tilt, arms, module] = design;
+  const variant = ["worker", "service", "project", "business"].includes(family);
+  return {
+    land,
+    water,
+    haze,
+    ocean,
+    belts,
+    tilt,
+    module,
+    arms: arms + (variant ? seed % 3 : 0),
+    hue: variant ? (seed % 100) / 170 - 0.27 : 0,
+    angle: ((seed % 360) * Math.PI) / 180,
+  };
+}
+export type DesignSpec = NonNullable<ReturnType<typeof designFor>>;

@@ -15,7 +15,9 @@ varying vec3 n, p;
 varying vec2 tex;
 uniform vec3 sun;
 uniform sampler2D terrain, weather, relief;
-uniform float drift;
+uniform float drift, haze, ocean, belts;
+uniform vec3 minerals, shallows, air, ringNormal;
+
 vec2 skyUV(vec2 uv) { return uv+vec2(drift,0.); }
 uniform float activity;
 `;
@@ -28,6 +30,19 @@ void main(){
   float day=smoothstep(-.11,.22,mu);
   vec3 map=texture2D(terrain,tex).rgb;
   vec3 mask=texture2D(weather,tex).rgb;
+  // Wet basins, exposed ridges and latitude bands use the shared geological maps.
+  if(ocean>=0.){
+    float rockiness=texture2D(relief,tex).b;
+    float warp=.067*sin(n.x*5.+n.z*3.)+.018*sin(n.z*12.+7.*n.y);
+    float latitude=sin((n.y+warp)*49.+6.*rockiness+mask.r*4.);
+    float strata=.5+.5*sin((n.y+warp)*91.+latitude+rockiness*8.);
+    float height=dot(map,vec3(.24,.66,.1));
+    vec3 stone=minerals*(.16+.65*rockiness+height*1.4);
+    vec3 sea=shallows*(.12+.55*rockiness+.25*mask.r);
+    map=mix(stone,sea,mask.b*ocean);
+    map=mix(map,mix(minerals,shallows,strata)*(.3+.4*rockiness),belts);
+    mask.b*=ocean;
+  }
   // Local east/north frame for equirectangular relief. Avoid a singular pole.
   vec3 east=vec3(N.z,0.,-N.x);
   east*=inversesqrt(max(dot(east,east),.00001));
@@ -37,14 +52,20 @@ void main(){
   vec3 land=normalize(N+(east*slope.x+north*slope.y)*(.52+.39*rock.b)*(1.-mask.b));
   // Project towards the sun at cloud altitude, sampling the same moving layer.
   vec2 offset=vec2(dot(sun,east),2.*dot(sun,north))*.00136/max(.24,mu);
-  float shadow=texture2D(weather,skyUV(tex+offset)).r;
+  float shadow=texture2D(weather,skyUV(tex+offset)).r*haze;
+  float incidence=dot(sun,ringNormal);
+  if(abs(incidence)>.001){
+    float reach=-dot(p,ringNormal)/incidence;
+    float radius=length(p+sun*reach);
+    if(reach>0.)shadow=max(shadow,.55*smoothstep(114.,122.,radius)*(1.-smoothstep(144.,156.,radius)));
+  }
   float direct=max(dot(land,sun),0.)*smoothstep(-.065,.11,mu);
   vec3 diffuse=map*(.036+1.64*pow(direct,.69))*(1.-.67*shadow);
   float fresnel=pow(1.-clamp(dot(N,V),0.,1.),4.);
   float glint=max(dot(normalize(V+sun),N),0.);
   float spec=(.32*pow(glint,38.)+.61*pow(glint,214.))*mask.b*(1.-shadow);
   vec3 col=diffuse+vec3(.002,.005,.013)+vec3(.95,.82,.65)*spec*day;
-  col+=vec3(.05,.195,.43)*fresnel*(.055+day*1.17);
+  col+=air*.43*fresnel*(.055+day*1.17);
   // Cities remain fixed on the land while the clouds drift across them.
   float lights=pow(max(0.,mask.g-.022),1.18)*(1.-mask.b);
   col+=vec3(1.,.45,.115)*lights*activity*(1.-day)*(1.-.75*texture2D(weather,skyUV(tex)).r)*2.8;
@@ -60,7 +81,7 @@ void main(){
   vec3 col=mix(vec3(.012,.02,.045),vec3(.87,.86,.84),day);
   float edge=texture2D(weather,skyUV(tex)-vec2(.0007,.001)).r;
   col*=clamp(.96+.4*(depth-edge),.76,1.09);
-  gl_FragColor=vec4(col,depth*.94);
+  gl_FragColor=vec4(col,depth*.94*haze);
   #include <colorspace_fragment>
 }`;
 // Integrate an exponential density profile along the view ray through the outer shell.
@@ -84,7 +105,7 @@ void main(){
     vec3 point=cameraPosition+ray*(entry+(float(i)+.5)*stride);
     float h=max(length(point)-100.,0.);
     float light=smoothstep(-.19,.23,dot(normalize(point),sun));
-    sum+=stride*exp(-h*.63)*light*(vec3(.16,.48,1.)*phase+vec3(1.,.82,.64)*mie);
+    sum+=stride*exp(-h*.63)*light*(air*phase+vec3(1.,.82,.64)*mie);
   }
   gl_FragColor=vec4(1.-exp(-sum*.029),1.);
   #include <colorspace_fragment>
@@ -149,3 +170,16 @@ diffuseColor.rgb*=mix(.91,.79+.26*tone-.32*seam-.24*bolt,detail);
   diffuseColor.rgb+=vec3(.14,.18,.22)*lines*resolved;
 #endif
 `;
+
+// Fine gaps in a dusty annulus. Test the sun ray against the planet.
+export const dustRing = `
+varying vec3 p;
+uniform vec3 sun, tint;
+void main() {
+  float r=length(p);
+  float a=smoothstep(114.,121.,r)*(1.-smoothstep(148.,156.,r));
+  float lanes=.41+.12*cos(r*.52)+.065*sin(r*1.64)+.078*sin(6.*r)+.05*sin(22.*r);
+  float shadow=smoothstep(96.,103.,length(p-sun*min(0.,dot(p,sun))));
+  gl_FragColor=vec4(tint*(.06+.82*shadow),a*lanes*smoothstep(.6,1.3,abs(r-140.)));
+  #include <colorspace_fragment>
+}`;

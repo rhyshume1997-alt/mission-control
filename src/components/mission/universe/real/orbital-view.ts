@@ -18,7 +18,10 @@ import {
 } from "@/lib/mission/universe/real/profiles";
 import { planetShadowFactor } from "@/lib/mission/universe/real/slice";
 import { berth, cloudDrift, Flight, type OrbitData } from "./real-scene";
-import { sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
+import { styleFor } from "@/lib/mission/universe/art";
+import { designFor } from "./atlas";
+import { workshop } from "./architecture";
+import { dustRing, sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
 
 const base = "/universe/orbit/";
 // A session handover can remount the view during loading. Share only the two
@@ -209,6 +212,13 @@ export function createOrbit(
   const lamps: T.MeshStandardMaterial[] = [];
   const maps: T.Texture[] = [];
   const uniforms = {
+    minerals: { value: new T.Color() },
+    shallows: { value: new T.Color() },
+    air: { value: new T.Color() },
+    ringNormal: { value: new T.Vector3() },
+    haze: { value: 1 },
+    ocean: { value: -1 },
+    belts: { value: 0 },
     relief: { value: null as T.Texture | null },
     drift: { value: 0 },
     terrain: { value: null as T.Texture | null },
@@ -239,6 +249,51 @@ export function createOrbit(
   shell(100.85, clouds);
   shell(107, atmosphere, T.BackSide);
   scene.add(planet);
+  const kit = workshop(big);
+  let fitted: T.Mesh | undefined;
+  const ring = new T.Mesh(
+    new T.RingGeometry(114, 156, segments),
+    new T.ShaderMaterial({
+      uniforms: { sun: { value: sun }, tint: { value: new T.Color() } },
+      vertexShader,
+      fragmentShader: dustRing,
+      side: T.DoubleSide,
+      transparent: true,
+      depthWrite: false,
+    }),
+  );
+  ring.renderOrder = 105;
+  ring.visible = false;
+  scene.add(ring);
+  function fit(value: OrbitData) {
+    const spec = designFor(value.stationId ?? "", value.style ?? "");
+    const art = styleFor(value.style ?? "");
+    if (fitted) {
+      station.remove(fitted);
+      fitted.geometry.dispose();
+      fitted = undefined;
+    }
+    orbit.rotation.set(0, 0, 0);
+    planet.rotation.y = spec?.angle ?? 0.22;
+    uniforms.drift.value = 0;
+    uniforms.air.value.setRGB(0.16, 0.48, 1);
+    uniforms.haze.value = spec?.haze ?? 1;
+    uniforms.ocean.value = spec?.ocean ?? -1;
+    uniforms.belts.value = spec?.belts ?? 0;
+    if (ring.visible && !spec?.tilt) ring.geometry.dispose();
+    ring.visible = !!spec?.tilt;
+    uniforms.ringNormal.value.set(0, 0, 0);
+    if (!spec) return;
+    const accent = new T.Color(art.accent).offsetHSL(spec.hue, 0, 0);
+    uniforms.minerals.value.setHex(spec.land).offsetHSL(spec.hue, 0, 0);
+    uniforms.shallows.value.setHex(spec.water).offsetHSL(spec.hue, 0, 0);
+    uniforms.air.value.lerp(new T.Color(art.glow).offsetHSL(spec.hue, 0, 0), 0.74);
+    ring.rotation.set(1.21, 0, spec.tilt, "ZXY");
+    if (ring.visible) uniforms.ringNormal.value.set(0, 0, 1).applyQuaternion(ring.quaternion);
+    ring.material.uniforms.tint!.value.copy(accent);
+    fitted = kit.build(spec, accent);
+    station.add(fitted);
+  }
   renderer.debug.onShaderError = () => failure();
   const events = new AbortController();
   function failure() {
@@ -454,16 +509,20 @@ export function createOrbit(
       request();
       return;
     }
-    const delta = last && time - last < 200 ? time - last : 0;
+    const delta = last ? time - last : 0;
     const dt = Math.min(60, delta);
     last = time;
     next = Math.max(time - frameTime * 0.4, next) + frameTime;
-    if (delta > 0 && delta < 100) {
+    if (delta > 0 && (plan || data?.trip || delta < 100)) {
       const old = adapt.scale;
       adapt = adaptScale(adapt, delta, profile);
       if (old !== adapt.scale) resize();
     }
-    const moving = !!data?.trip && !still && !paused;
+    // Expiry also applies on the first frame after a suspended tab resumes.
+    const current = !!data?.trip && Date.now() < data.expires;
+    if (!current && data?.trip) flight.update(undefined, true);
+    uniforms.activity.value = current ? 1 : 0;
+    const moving = current && !still && !paused;
     const pose = flight.sample(moving ? dt / 1000 : 0);
     courier.visible = !!pose || !!data?.displayModel;
     if (data?.displayModel) {
@@ -482,7 +541,7 @@ export function createOrbit(
     uniforms.drift.value = cloudDrift(uniforms.drift.value, moving, dt);
     for (const lamp of lamps) {
       const port = lamp.name === "port-lamp";
-      lamp.emissiveIntensity = data?.trip && (port || pose?.docking) ? (port ? 1.65 : 2.6) : 0;
+      lamp.emissiveIntensity = current && (port || pose?.docking) ? (port ? 1.65 : 2.6) : 0;
     }
     drive(moving && !!pose?.thrusting, dt / 1000);
     if (moving) orbit.rotateOnAxis(axis, dt * 0.000065);
@@ -548,7 +607,6 @@ export function createOrbit(
     texture("relief"),
     texture("weather"),
     model("station", station),
-    model("courier", courier),
   ])
     .then(() => {
       if (life.disposed) return;
@@ -557,10 +615,16 @@ export function createOrbit(
       request();
     })
     .catch(failure);
+  let loadingCourier = false;
   return {
     go,
     zoom,
     update(value: OrbitData, pause: boolean) {
+      if (!data || data.stationId !== value.stationId) fit(value);
+      if (!loadingCourier && (value.displayModel || value.trip)) {
+        loadingCourier = true;
+        model("courier", courier).then(request).catch(failure);
+      }
       data = value;
       courier.scale.setScalar(value.displayModel ? 9 : 3.2);
       if (inspecting && !value.displayModel && !value.trip) go(false);
@@ -578,6 +642,7 @@ export function createOrbit(
       cancelAnimationFrame(raf);
       controls.dispose();
       key.shadow.dispose();
+      kit.dispose();
       release(scene);
       maps.forEach((t) => t.dispose());
       renderer.dispose();

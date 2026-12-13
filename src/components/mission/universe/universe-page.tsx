@@ -1,3 +1,4 @@
+import { getSessionGeneration } from "@/lib/mission/workspace/session-generation";
 import { readingTime } from "./real/real-scene";
 import { EDGE_LOOK } from "@/lib/mission/universe/edge-style.ts";
 import { dedupeSentences } from "@/lib/mission/universe/text.ts";
@@ -40,8 +41,18 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const [pref, setPref] = useState<RendererPreference>(initialRenderer ?? "auto");
   const [failed, setFailed] = useState<string | null>(null);
   const [profilePref, setProfilePref] = useState<ProfileId | "auto">(initialProfile ?? "auto");
-  const [realNote, setRealNote] = useState<string | null>(null);
   useEffect(() => { if (initialProfile) return; try { const v = window.localStorage.getItem(PROFILE_KEY); if (isProfileId(v)) setProfilePref(v); } catch { /* storage may be blocked */ } }, [initialProfile]);
+  const generation = getSessionGeneration();
+  useEffect(() => {
+    if (generation === firstSession.current) return;
+    firstSession.current = generation;
+    setSelected(null);
+    setFocus(null);
+    setExpanded(new Set());
+    setQuery("");
+    setCloseupId(null);
+  }, [generation]);
+  const firstSession = useRef(generation);
   const [selected, setSelected] = useState<string | null>(initialFocus ?? null);
   const [focus, setFocus] = useState<string | null>(initialFocus ?? null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -170,7 +181,6 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
       {!immersive && banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
       {!immersive && graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
       {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Drag to orbit, pinch or scroll to zoom. Select the station for its records.</p>}
-      {realNote && <p role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted" data-testid="real-note">{realNote}</p>}
       {!immersive && choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
 
       <div className={immersive ? "absolute inset-0" : `grid min-w-0 gap-3 ${tablet ? "flex-1 xl:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>

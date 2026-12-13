@@ -76,3 +76,23 @@
   color: white;
   margin-right: 6px;
 }
+
+.orbit-caption select {
+  color: #fff;
+  font: inherit;
+  font-weight: 650;
+  border: 1px solid #70879d;
+  background: #12263d;
+  max-width: min(42vw, 15rem);
+  padding: 8px 12px;
+  border-radius: 12px;
+}
+.orbit-actions button {
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.mc-orbit:fullscreen .orbit-actions {
+  top: 14px;
+}

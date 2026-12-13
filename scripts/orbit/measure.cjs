@@ -1,39 +1,49 @@
-const { chromium } = require(process.cwd() + "/node_modules/playwright");
-const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const dir = require("node:path").join(
-  fs.mkdtempSync(require("node:path").join(require("node:os").tmpdir(), "mc-orbit-")),
-  "capture",
-);
-const base = "http://127.0.0.1:5618";
-const server = spawn(
-  process.execPath,
-  ["node_modules/vite/bin/vite.js", "dev", "--host", "127.0.0.1", "--port", "5618", "--strictPort"],
-  {
-    stdio: "ignore",
-    env: {
-      ...process.env,
-      MC_DATA_DIR: fs.mkdtempSync(dir + "-tmp"),
-      MC_PREVIEW_SESSION: "1",
-      VITE_GROK_EXTENSIONS: "0",
-    },
-  },
-);
 (async () => {
+  const { chromium } = await import("playwright");
+  const { spawn } = await import("node:child_process");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const os = await import("node:os");
+  const assert = (await import("node:assert/strict")).default;
+  const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mc-orbit-")), "capture");
+  const base = "http://127.0.0.1:5628";
+  const server = spawn(
+    process.execPath,
+    [
+      "node_modules/vite/bin/vite.js",
+      "dev",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "5628",
+      "--strictPort",
+    ],
+    {
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        MC_DATA_DIR: fs.mkdtempSync(dir + "-tmp"),
+        MC_PREVIEW_SESSION: "1",
+        VITE_GROK_EXTENSIONS: "0",
+      },
+    },
+  );
   let b;
   try {
     for (let i = 0; i < 80; i++) {
       if (server.exitCode !== null) throw Error("Preview server did not start");
       try {
         if ((await fetch(base)).ok) break;
-      } catch {}
+      } catch {
+        /* The preview server is still starting. */
+      }
       await new Promise((r) => setTimeout(r, 500));
     }
     b = await chromium.launch({
       executablePath: process.env.PW_CHROMIUM_EXE,
       args: process.platform === "win32" ? ["--enable-gpu", "--use-angle=d3d11"] : ["--enable-gpu"],
     });
-    const assert = require("node:assert/strict");
+
     for (const [name, width, height] of [
       ["desktop", 1536, 960],
       ["tablet", 1024, 768],
@@ -99,6 +109,10 @@ const server = spawn(
       );
       const canvas = p.locator(".mc-orbit canvas[data-ready]");
       await canvas.waitFor({ timeout: 18000 });
+      await p
+        .getByRole("button", { name: "Claude station", exact: true })
+        .waitFor({ timeout: 30000 });
+      await canvas.waitFor();
       await p.waitForTimeout(2400);
       // Start the interaction audit after the isolated preview host has completed sign-in.
       console.log("Host setup before interaction", writes.splice(0));
@@ -110,6 +124,13 @@ const server = spawn(
       const before = await read();
       await p.waitForTimeout(350);
       assert.equal(await read(), before);
+      if (process.env.ORBIT_ATLAS && name !== "reduced") {
+        await (await import("./tour.mjs")).default(p, name, canvas, process.env.ORBIT_ATLAS);
+        assert.deepEqual(writes, []);
+        assert.deepEqual(errors, []);
+        await p.close();
+        continue;
+      }
       const rect = await canvas.boundingBox();
       if (name !== "reduced") {
         await p.mouse.move(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
@@ -199,7 +220,7 @@ const server = spawn(
       } else {
         await p.locator("#universe-renderer").selectOption("2d");
         await p.waitForTimeout(300);
-        const remaining = await p.evaluate(() => [gpu.bytes.size, gpu.textures.size]);
+        const remaining = await p.evaluate(() => [window.gpu.bytes.size, window.gpu.textures.size]);
         console.log("buffers and textures remaining", remaining);
         assert.deepEqual(remaining, [0, 0]);
       }
