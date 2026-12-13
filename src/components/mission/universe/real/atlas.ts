@@ -8,6 +8,7 @@ const designs: Record<string, Design> = {
   chatgpt: [0x46b986, 0x0a665e, 0.65, 1, 0, -0.38, 4, "vault"], // Emerald library
   codex: [0xb6c2bb, 0x568e82, 0.04, 0.16, 0, 0, 3, "forge"], // Titanium foundry
   gemini: [0x6972ed, 0xcc90ef, 0.55, 0.66, 0.53, 0.56, 2, "spire"], // Twin crystal spires
+  grok: [0x767984, 0x373846, 0.12, 0.22, 0, 0, 3, "radar"], // Graphite observatory
 };
 
 const moons: Record<string, string> = {
