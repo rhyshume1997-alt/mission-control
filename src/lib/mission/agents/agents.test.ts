@@ -358,8 +358,13 @@ it("the daily briefing covers every required area, orders by urgency, and never 
   assert.equal(sec("deadlines").current[1]!.overdue, false);
   assert.deepEqual(sec("infrastructure").current.map((i) => i.id), ["infra-1"]);
   assert.deepEqual(sec("infrastructure").stale.map((i) => i.id), ["infra-2"], "80 hours old is shown as stale, not current");
-  assert.match(b.headline, /1 decision\(s\) for you, 1 failed automation\(s\), 1 infrastructure problem\(s\), 2 opportunity\(ies\)/);
-  assert.ok(b.ownerAttention >= 4);
+  assert.match(b.headline, /^0 decision\(s\) for you, 0 failed automation\(s\), 0 infrastructure problem\(s\), 0 opportunity\(ies\)\.$/);
+  assert.equal(b.ownerAttention, 0);
+  const records = briefingFixture(NOW);
+  for (const items of Object.values(records)) for (const item of items!) item.origin = "evidence";
+  const recorded = composeBriefing(records, NOW);
+  assert.match(recorded.headline, /1 decision\(s\) for you, 1 failed automation\(s\), 1 infrastructure problem\(s\), 2 opportunity\(ies\)/);
+  assert.equal(recorded.ownerAttention, 6);
   assert.ok(b.sections.every((s) => s.current.every((i) => i.origin === "fixture" && /\(fixture\)/.test(i.source))));
   assert.equal(composeBriefing(briefingFixture(NOW), NOW + staleAfterMs + 4 * 3_600_000).sections.find((s) => s.id === "failedAutomations")!.current.length, 0);
 });

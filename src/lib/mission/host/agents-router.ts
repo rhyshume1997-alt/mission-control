@@ -14,7 +14,7 @@ import { createPrivateTransport } from "./ai-transport.ts";
 import { estimateTokens } from "../ai/ollama.ts";
 import { adapterFor, adapters } from "./agents-adapters.ts";
 import { RuntimeError } from "../ai/contracts.ts";
-import { ollamaSnapshot, type Transport } from "../ai/ollama.ts";
+import { ingestFreshReading, ollamaSnapshot, type Transport } from "../ai/ollama.ts";
 import { BudgetError, promptParts, runOllamaChat, runOllamaTask, tokenPlan } from "./agents-ollama.ts";
 import { createWorkforceStore } from "./agents-workforce-store.ts";
 import { agentWatch, activityDigest } from "../agents/recommendations.ts";
@@ -465,7 +465,9 @@ export function createAgents(db: DatabaseSync, options: AgentsOptions) {
     for (const id of wanted) {
       const runtime = ai.runtime(id);
       if (!runtime?.enabled) continue;
-      try { ai.ingest(await ollamaSnapshot(runtime.id, make(runtime.endpoint, 3000), clock(), "runtime")); } catch { /* an unreachable runtime leaves old evidence, which then fails the freshness check */ }
+      const at = clock();
+      // A rejected save records unreachable with no models. A normal "did not answer" reading is already that shape and is stored as itself.
+      await ingestFreshReading((snapshot) => { ai.ingest(snapshot); }, () => ollamaSnapshot(runtime.id, make(runtime.endpoint, 3000), at, "runtime"), runtime.id, at);
     }
   }
 
