@@ -15,23 +15,64 @@ const ring = new T.TorusGeometry(1, 0.095, 8, 64);
 const palette = new Map();
 const pi = Math.PI;
 let model = new T.Group();
+const beacon = 0x8ca9b5,
+  docking = 0xa58652;
+let detail = false;
 function part(shape, colour, x, y, z, w, h, d, rx = 0, ry = 0, rz = 0) {
   if (!palette.has(colour))
     palette.set(
       colour,
       new T.MeshStandardMaterial({
         color: colour,
-        metalness: 0.32,
-        roughness: 0.46,
+        metalness: colour === steel || colour === grey ? 0.68 : colour === glass ? 0.15 : 0.27,
+        roughness: colour === glass ? 0.09 : colour === blue ? 0.2 : colour === steel ? 0.31 : 0.49,
       }),
     );
   const mesh = new T.Mesh(shape, palette.get(colour));
   mesh.position.set(x, y, z);
   mesh.rotation.set(rx, ry, rz);
   mesh.scale.set(w, h, d);
+  if (colour === beacon) mesh.material.name = "port-lamp";
+  if (colour === docking) mesh.material.name = "approach-lamp";
+  if (colour === blue) mesh.material.name = "solar-cell";
+  if (detail) mesh.userData.fine = true;
   model.add(mesh);
 }
+// Bake a low-frequency ambient visibility estimate per part. Sample the
+// surrounding solid angle with 48 equal-area rays against nearby bounds.
+// The centre holes of toruses must stay open. Don't box those shapes in.
+function bakeOcclusion() {
+  model.updateMatrixWorld();
+  const bounds = model.children.map((mesh) => new T.Box3().setFromObject(mesh));
+  const directions = Array.from({ length: 48 }, (_, i) =>
+    new T.Vector3().setFromSphericalCoords(1, Math.acos(1 - (2 * i + 1) / 48), i * 2.399963),
+  );
+  const ray = new T.Ray(),
+    hit = new T.Vector3();
+  const solid = bounds.filter((_, i) => !(model.children[i].geometry instanceof T.TorusGeometry));
+  for (const [i, mesh] of model.children.entries()) {
+    const centre = bounds[i].getCenter(new T.Vector3());
+    const neighbours = solid.filter((b) => b !== bounds[i] && b.distanceToPoint(centre) < 0.55);
+    let blocked = 0;
+    for (const dir of directions) {
+      ray.set(centre, dir);
+      ray.intersectBox(bounds[i], hit);
+      ray.origin.copy(hit).addScaledVector(dir, 0.002);
+      let distance = 0.46;
+      for (const b of neighbours) {
+        if (b.containsPoint(ray.origin)) {
+          distance = 0;
+          break;
+        }
+        if (ray.intersectBox(b, hit)) distance = Math.min(distance, ray.origin.distanceTo(hit));
+      }
+      blocked += 1 - distance / 0.46;
+    }
+    mesh.userData.ao = Math.round(255 * (1 - (0.76 * blocked) / directions.length));
+  }
+}
 async function save(name) {
+  bakeOcclusion();
   const bin = await new GLTFExporter().parseAsync(model, { binary: true });
   if (bin.byteLength >= 500000) throw Error(name);
   await writeFile("public/universe/orbit/" + name + ".glb", new Uint8Array(bin));
@@ -42,7 +83,11 @@ const white = 0xbdbab2,
   grey = 0x727e8a,
   carbon = 0x1d2837,
   gold = 0xc05a26,
-  blue = 0x142236;
+  blue = 0x243f6a,
+  steel = 0x475160,
+  ivory = 0xe2dcc9,
+  rust = 0xa53922,
+  glass = 0x091523;
 part(tube, carbon, 0, 0, 0, 0.31, 10, 0.31, 0, 0, pi / 2);
 part(tube, white, 0, 0, 0, 1.02, 4.9, 1.02, pi / 2);
 for (const s of [-1, 1]) {
@@ -90,10 +135,7 @@ for (const s of [-1, 1]) {
   part(tube, white, 0, 0, 2.68 * s, 0.18, 0.12, 0.18, pi / 2);
 }
 // Pressure sections, docking collars, trusses and radiator fins.
-const steel = 0x475160,
-  ivory = 0xe2dcc9,
-  rust = 0xa53922,
-  glass = 0x091523;
+
 for (let i = 0; i < 64; i++) {
   const t = (i * pi) / 32;
   const spoke = (r, z, w, h, d, c) =>
@@ -144,6 +186,99 @@ for (const sign of [-1, 1]) {
     );
   }
 }
+// Radial docking lamps, split solar wings and gimballed radio dishes.
+for (const side of [-1, 1]) {
+  for (let j = 0; j < 16; j++) {
+    const angle = (j * pi) / 8;
+    part(
+      box,
+      beacon,
+      Math.cos(angle) * 1.64,
+      Math.sin(angle) * 1.64,
+      0.68 * side,
+      0.058,
+      0.088,
+      0.032,
+      0,
+      0,
+      angle,
+    );
+    part(
+      box,
+      beacon,
+      0.443 * Math.cos(angle),
+      0.443 * Math.sin(angle),
+      2.563 * side,
+      0.05,
+      0.08,
+      0.055,
+      0,
+      0,
+      angle,
+    );
+  }
+  part(tube, grey, side * 4.92, 1.1, 0, 0.048, 2.3, 0.048);
+  part(tube, ivory, side * 4.92, 2.28, 0, 0.18, 0.2, 0.18);
+  part(tube, beacon, side * 4.92, 2.43, 0, 0.086, 0.13, 0.086);
+  const dish = new T.LatheGeometry(
+    [
+      new T.Vector2(0.01, 0),
+      new T.Vector2(0.15, 0.022),
+      new T.Vector2(0.32, 0.115),
+      new T.Vector2(0.32, 0.135),
+      new T.Vector2(0.15, 0.052),
+      new T.Vector2(0.01, 0.032),
+    ],
+    24,
+  );
+  part(dish, ivory, side * 4.92, 2.37, 0, 1, 1, 1);
+  part(tube, steel, side * 4.92, 2.57, 0, 0.025, 0.32, 0.025);
+  for (const r of [-1, 1]) {
+    part(box, steel, 3.5 * side, 1.41 * r, 0, 0.04, 2.1, 0.175);
+    for (let i = 0; i < 4; i++) {
+      const y = r * (0.52 + i * 0.568);
+      part(box, grey, side * 2.33, y, 0, 0.29, 0.043, 0.042);
+      part(box, gold, side * 4.65, y, 0, 0.29, 0.043, 0.042);
+    }
+  }
+}
+detail = true;
+for (const s of [-1, 1]) {
+  for (let i = 0; i < 48; i++) {
+    const t = (i * pi) / 24;
+    part(
+      box,
+      i % 6 === 0 ? gold : ivory,
+      1.48 * Math.cos(t),
+      1.48 * Math.sin(t),
+      s * 0.63,
+      0.085,
+      0.136,
+      0.042,
+      0,
+      0,
+      t,
+    );
+    part(
+      box,
+      i % 4 ? grey : white,
+      0.492 * Math.cos(t),
+      0.492 * Math.sin(t),
+      s * 2.12,
+      0.09,
+      0.043,
+      0.28,
+      0,
+      0,
+      t,
+    );
+  }
+  for (let j = 0; j < 11; j++) {
+    part(box, ivory, 2.16 * s, 1.36 + j * 0.098, 0, 0.39, 0.018, 0.032);
+    part(box, grey, 4.79 * s, -0.55 - j * 0.157, 0, 0.063, 0.075, 0.155);
+  }
+}
+detail = false;
 await save("station");
 
 // Chamfered hull extrusions. Each face has its own normals at the chines.
@@ -336,4 +471,45 @@ for (const sign of [-1, 1]) {
 }
 section(carbon, 0, 0, -2.22, 1.4, 0.74, 0.22);
 for (let i = 0; i < 17; i++) part(box, grey, -0.57 + i * 0.072, 0, -2.344, 0.024, 0.43, 0.06);
+// Recessed forward alignment lamps, deck running lights and heat shielding.
+for (const side of [-1, 1]) {
+  part(tube, steel, side * 1.87, -0.09, 1.54, 0.32, 0.075, 0.32, pi / 2);
+  // The belly stays visible from the follow camera on final approach.
+  for (const z of [-1.31, -0.86, -0.16, 0.68]) {
+    part(box, carbon, side * 0.43, -0.563 + 0.035 * z, z, 0.17, 0.11, 0.21);
+    part(box, docking, side * 0.43, -0.626 + 0.035 * z, z, 0.09, 0.025, 0.13);
+  }
+  for (const z of [-1.77, -0.99, -0.21]) {
+    part(box, steel, side * 1.87, -0.572, z, 0.33, 0.04, 0.17);
+    part(box, docking, side * 1.87, -0.599, z, 0.215, 0.023, 0.075);
+  }
+  part(tube, docking, side * 1.87, -0.09, 1.585, 0.212, 0.034, 0.212, pi / 2);
+  for (let j = 0; j < 5; j++) {
+    part(box, glass, side * 0.84, 0.47, -1.58 + j * 0.245, 0.156, 0.107, 0.151);
+    part(box, docking, side * 0.84, 0.533, -1.58 + j * 0.245, 0.096, 0.034, 0.086);
+  }
+  part(box, docking, side * 2.067, 0.973, -1.965, 0.11, 0.036, 0.128);
+  detail = true;
+  for (let j = 0; j < 12; j++) {
+    part(box, j % 4 ? grey : gold, side * 0.345, 0.763, -1.66 + j * 0.098, 0.074, 0.077, 0.071);
+    part(box, ivory, side * 1.69, 0.389, -1.965 + j * 0.194, 0.041, 0.037, 0.133);
+  }
+  for (let i = 0; i < 18; i++) {
+    const a = (pi * i) / 9;
+    part(
+      box,
+      i % 3 ? steel : grey,
+      side * 1.87 + 0.399 * Math.cos(a),
+      -0.09 + 0.399 * Math.sin(a),
+      -2.25,
+      0.055,
+      0.036,
+      0.18,
+      0,
+      0,
+      a,
+    );
+  }
+  detail = false;
+}
 await save("courier");

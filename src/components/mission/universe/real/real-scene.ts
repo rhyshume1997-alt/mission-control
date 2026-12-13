@@ -121,7 +121,13 @@ export class Flight {
     return {
       // Leave clearance for the station trusses and the full length of the exhaust.
       ...poseAt(path, { ...this.motion, s: 0.34 * path.length + 0.54 * this.motion.s }),
+      docking: this.motion.phase === "docking",
       thrusting: dt > 0 && !this.still && this.motion.thrusting,
     };
   }
+}
+
+// Only a filtered journey can advance the cloud clock, even on camera frames.
+export function cloudDrift(previous: number, moving: boolean, dtMs: number) {
+  return moving ? (previous + dtMs * 0.00000048) % 1 : previous;
 }

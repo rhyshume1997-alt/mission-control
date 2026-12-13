@@ -17,7 +17,7 @@ import {
   type Profile,
 } from "@/lib/mission/universe/real/profiles";
 import { planetShadowFactor } from "@/lib/mission/universe/real/slice";
-import { berth, Flight, type OrbitData } from "./real-scene";
+import { berth, cloudDrift, Flight, type OrbitData } from "./real-scene";
 import { sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
 
 const base = "/universe/orbit/";
@@ -39,29 +39,50 @@ const origin = new T.Vector3();
 const sun = new T.Vector3(-0.85, 0.51, 0.45).normalize();
 
 // Batch the procedural parts by material. Release the loader meshes immediately.
-function batch(root: T.Group) {
+function batch(root: T.Group, detailed: boolean, lamps: T.MeshStandardMaterial[]) {
   root.updateMatrixWorld();
   const parts = new Map<T.Material, T.BufferGeometry[]>();
   root.traverse((o) => {
     if (!(o instanceof T.Mesh)) return;
+    if (!detailed && o.userData.fine) {
+      o.geometry.dispose();
+      return;
+    }
     const list = parts.get(o.material) ?? [];
-    list.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
+    const piece = o.geometry.clone().applyMatrix4(o.matrixWorld);
+    const ao = new Uint8Array(piece.getAttribute("position").count).fill(o.userData.ao ?? 255);
+    piece.setAttribute("occlusion", new T.BufferAttribute(ao, 1, true));
+    list.push(piece);
     parts.set(o.material, list);
     o.geometry.dispose();
   });
   const group = new T.Group();
   for (const [material, pieces] of parts) {
+    if (material instanceof T.MeshStandardMaterial && material.name.endsWith("-lamp")) {
+      material.emissive.set(material.name === "port-lamp" ? 0x8ae4ff : 0xffb05b);
+      material.emissiveIntensity = 0;
+      lamps.push(material);
+    }
     material.onBeforeCompile = (shader) => {
-      const varying = "varying vec3 localHull;\n";
+      if (material.name === "solar-cell") shader.defines = { ...shader.defines, SOLAR: 1 };
+      const varying = "varying float ambientVisibility; varying vec3 localHull;\n";
       shader.vertexShader =
+        "attribute float occlusion;\n" +
         varying +
         shader.vertexShader.replace(
           "#include <begin_vertex>",
-          "#include <begin_vertex>\nlocalHull=position;",
+          "#include <begin_vertex>\nlocalHull=position; ambientVisibility=occlusion;",
         );
       shader.fragmentShader =
-        varying + shader.fragmentShader.replace("#include <color_fragment>", plating);
+        varying +
+        shader.fragmentShader
+          .replace("#include <color_fragment>", plating)
+          .replace(
+            "#include <aomap_fragment>",
+            "#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= ambientVisibility;",
+          );
     };
+    material.customProgramCacheKey = () => (material.name === "solar-cell" ? "solar" : "hull");
     const mesh = new T.Mesh(mergeGeometries(pieces), material);
     mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
@@ -185,8 +206,11 @@ export function createOrbit(
   let plan: TransitionPlan | null = null,
     elapsed = 0;
   let adapt = { scale: 1, over: 0, under: 0 };
+  const lamps: T.MeshStandardMaterial[] = [];
   const maps: T.Texture[] = [];
   const uniforms = {
+    relief: { value: null as T.Texture | null },
+    drift: { value: 0 },
     terrain: { value: null as T.Texture | null },
     weather: { value: null as T.Texture | null },
     sun: { value: sun },
@@ -455,6 +479,11 @@ export function createOrbit(
         new T.Matrix4().makeBasis(up.clone().cross(forward), up, forward),
       );
     }
+    uniforms.drift.value = cloudDrift(uniforms.drift.value, moving, dt);
+    for (const lamp of lamps) {
+      const port = lamp.name === "port-lamp";
+      lamp.emissiveIntensity = data?.trip && (port || pose?.docking) ? (port ? 1.65 : 2.6) : 0;
+    }
     drive(moving && !!pose?.thrusting, dt / 1000);
     if (moving) orbit.rotateOnAxis(axis, dt * 0.000065);
     if (plan) {
@@ -499,9 +528,9 @@ export function createOrbit(
       release(asset.scene);
       return;
     }
-    group.add(batch(asset.scene));
+    group.add(batch(asset.scene, big, lamps));
   }
-  async function texture(name: "terrain" | "weather") {
+  async function texture(name: "terrain" | "weather" | "relief") {
     const map = await new T.TextureLoader().loadAsync(
       base + name + "-" + profile.textureSize + ".webp",
     );
@@ -516,6 +545,7 @@ export function createOrbit(
   }
   Promise.all([
     texture("terrain"),
+    texture("relief"),
     texture("weather"),
     model("station", station),
     model("courier", courier),

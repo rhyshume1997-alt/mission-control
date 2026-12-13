@@ -37,7 +37,18 @@ def mix(a,b,f):
     return a+(np.array(b)-a)*f[:,:,None]
 land = mix(np.array([37,73,55]),[191,148,100],dry)
 land = mix(land,[219,213,202],clip(mountains*2))
-land *= shade[:,:,None]
+# Fine scree and rock strata. Retain some broad baked relief at low resolution.
+# Use an independent stream so adding fine rock detail never moves the cloud systems.
+weather_rng, rng = rng, np.random.default_rng(176)
+grit = noise(u,v,386) * .044 + noise(u,v,174) * .049
+land *= ((.52+.48*shade)*(1+grit))[:,:,None]
+relief = height + clip(h*10)*(.05*grit + .016*noise(u,v,169))
+relief *= (1-ice)
+# Encode east/north tangent slopes in RG. Blue carries a mask for craggy ridges.
+dx = (np.roll(relief,1,axis=1)-np.roll(relief,-1,axis=1))*2.3
+dy = (np.roll(relief,-1,axis=0)-np.roll(relief,1,axis=0))*2.3
+normal = np.stack([clip(.5+dx),clip(.5+dy),clip(mountains*2)],axis=-1)*255
+rng = weather_rng
 sea = mix(np.array([6,32,65]),[16,168,176],reef)
 rgb = mix(mix(sea,land,clip(h*140)),[223,236,241],ice)
 # Domain-warped moisture bands and cyclonic vortices.
@@ -53,10 +64,10 @@ cloud = clip((fbm(p,q*2,10,7,.65)-.14)*.92)**1.45
 lights = clip((fbm(u,v,38,5)-.4)*3)*clip(h*65)*clip(1-h*.8)*(1-ice)
 lights *= clip((rng.random(x.shape)-.84)*9)
 weather = np.stack([cloud,lights,clip(.5-h*80)*(1-ice)],axis=-1)*255
-for name, data in [('terrain',rgb),('weather',weather)]:
+for name, data in [('terrain',rgb),('weather',weather),('relief',normal)]:
     image = Image.fromarray(np.clip(data,0,255).astype(np.uint8))
     for width in [2048,1024]:
         path = out / f'{name}-{width}.webp'
-        image.resize((width,width//2), Image.Resampling.LANCZOS).save(path,quality=91,method=6)
+        image.resize((width,width//2), Image.Resampling.LANCZOS).save(path,quality=86 if name=="relief" else 91,method=6)
         print(path,path.stat().st_size)
         assert path.stat().st_size < 500000
