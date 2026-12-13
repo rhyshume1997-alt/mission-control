@@ -1,3 +1,4 @@
+import { fixtureMode } from "./fixture-mode.ts";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,7 +69,16 @@ it("connecting needs an enabled, scoped integration and a correctly protected cr
     await f.enable("rdh", "github", GH_SCOPES);
     assert.equal((await f.json(await f.live("rdh", "github", "connect", GH_CONFIG))).error, "secret_missing");
     f.secret("rdh", "github", "ghp_exampletokenvalue1234567890", 0o644);
-    assert.equal((await f.json(await f.live("rdh", "github", "connect", GH_CONFIG))).error, "secret_permissions", "a world-readable credential file is refused");
+    // Exercise the POSIX refusal on every runner, including Windows.
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const restore = process.platform === "win32" ? fixtureMode(join(f.secrets, "rdh.github"), 0o644) : undefined;
+    try {
+      if (restore) Object.defineProperty(process, "platform", { value: "linux" });
+      assert.equal((await f.json(await f.live("rdh", "github", "connect", GH_CONFIG))).error, "secret_permissions", "a world-readable credential file is refused");
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      restore?.();
+    }
     f.secret("rdh", "github", "short");
     assert.equal((await f.live("rdh", "github", "connect", GH_CONFIG)).status, 200, "connecting only records the configuration");
     assert.equal((await f.json(await f.live("rdh", "github", "refresh"))).error, "not_approved", "approval is checked before the credential is even read");
