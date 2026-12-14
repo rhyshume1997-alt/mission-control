@@ -1,5 +1,7 @@
 # AdGuard Home (isolated test, one device)
 
+> **Current reviewed-list procedure (NOT RUN).** Use [Named clients](NAMED-CLIENTS.md) for one to five devices, including migration from the seven-day pilot. Single-device, seven-day instructions below describe the legacy pilot only. Both use the same firewall and boot gates.
+
 A DNS server on the Lenovo that blocks adverts and trackers, with **one** device of yours pointed at it over Tailscale
 as a trial. The household's DNS, the router and Tailscale's own DNS settings are not touched.
 

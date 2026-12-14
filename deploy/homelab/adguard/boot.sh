@@ -2,7 +2,7 @@
 # Run by homelab-adguard.service at boot (README.md, "Start at boot"), through /bin/bash. It starts the EXISTING AdGuard
 # container only once Docker answers, Tailscale has the address install.sh recorded (/etc/homelab-adguard/ts-ip) and the
 # SAME shared validator install.sh uses (validate.sh) passes: exact saved bindings, typed config, Docker direct-routing
-# protection, restart policy "no" and, for a Tailscale binding, the confirmed grant and fresh client-source evidence.
+# protection, restart policy "no" and, for a Tailscale binding, the confirmed grant and matching client-source evidence.
 # Anything else leaves the container STOPPED and DNS simply down. It creates, changes and removes nothing, never touches
 # Docker's own start-up settings, and has no waiver. Takes the same lock as install.sh.
 #   boot.sh          start (the unit's ExecStart)
@@ -47,8 +47,8 @@ tailnet_ip "$want" || fail "the recorded address '$want' is not a Tailscale addr
 volume="$(tr -d '[:space:]' < "$state_dir/data-volume")"
 valid_volume "$volume" || fail "the recorded data volume is not a valid name; not starting."
 [ -s "$state_dir/test-device" ] || fail "no recorded test device ($state_dir/test-device, written by --apply-seed): the one device is never guessed from the config; not starting."
-device="$(tr -d '[:space:]' < "$state_dir/test-device")"
-tailnet_ip "$device" || fail "the recorded test device '$device' is not a Tailscale address; not starting."
+device="$(cat "$state_dir/test-device")"
+cfgpy clients --device "$device" --ts "$want" </dev/null || fail "the recorded test device '$device' is not a Tailscale address; not starting."
 image="$(grep -oE 'adguard/adguardhome:[^ ]+@sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1 || true)"
 [ -n "$image" ] || fail "compose.yml names no pinned image; not starting."
 ts_ip="$want"
