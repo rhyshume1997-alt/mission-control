@@ -115,3 +115,10 @@ copies of the test running at once it failed 6 of 18 times in one batch (always 
 "Stopping t-demo1 (cancelled)", although the tool had been killed) and, in a heavier batch, failed with "timed out
 waiting for the stub to start". The cause is not verified (the log line missing while the process is already dead
 points to an ordering race that load exposes). The assertions are unchanged.
+
+## Physical companion acceptance (owner only, NOT RUN)
+
+- Begin with fresh settings and confirm the characters stay put until **Allow walking** is selected.
+- With walking enabled, cross between mixed-DPI displays. Check foot placement and that the pointer still selects the character.
+- Enter and leave fullscreen, then repeat with Resolve in front. Check the configured pause behaviour and resume without a jump.
+- Turn walking off, exit from the tray and confirm all character windows and the companion process have closed. Reopen only when intended and verify the saved choice.
