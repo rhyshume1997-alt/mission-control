@@ -202,6 +202,29 @@
         await p.waitForTimeout(350);
         assert.ok((await read()) - prev <= 3);
       }
+      const walking = p.getByRole("button", { name: "Allow walking" });
+      if (name === "reduced") assert.equal(await walking.count(), 0);
+      else {
+        assert.equal(await walking.getAttribute("aria-pressed"), "false");
+        await walking.click();
+      }
+      const entersAt = await read();
+      await p.getByRole("button", { name: "Enter station" }).click();
+      const room = p.getByTestId("habitat");
+      await room.waitFor({ timeout: 5000 });
+      for (const name of ["Control room", "Workshop", "Review desk"]) {
+        await room.getByRole("button", { name }).click();
+        assert.equal(await room.locator("[data-flying]").getAttribute("data-flying"), "false");
+        assert.equal(await room.getByRole("link").count(), 0);
+        assert.match(await room.innerText(), /Read-only preview/);
+      }
+      if (name === "reduced") assert.ok((await read()) - entersAt <= 3);
+      await p.keyboard.press("Escape");
+      await room.waitFor({ state: "detached", timeout: 5000 });
+      if (name !== "reduced") await p.getByRole("button", { name: "Stop walking" }).click();
+      await p.getByRole("button", { name: "Wide view" }).click();
+      await p.waitForTimeout(1800);
+      assert.deepEqual(writes, []);
       if (name === "desktop") {
         await station.click();
         await p.waitForTimeout(320);

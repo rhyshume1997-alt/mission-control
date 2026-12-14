@@ -28,6 +28,7 @@ namespace MissionControlCompanion.Core
         /// characters with real walk frames (Sys today) stroll.
         /// </summary>
         public bool StillsMayGlide = false;
+        public bool WalkingEnabled = false;
         public bool HideNotConnected = false;
         public int PollSeconds = 10;
         /// <summary>Process image names that never pause the companion for full screen (for ambiguous apps).</summary>
@@ -120,6 +121,7 @@ namespace MissionControlCompanion.Core
             Hotkey parsed;
             if (hk != null && Hotkey.TryParse(hk, out parsed)) c.InteractHotkey = Hotkey.Normalise(hk);
             c.StillsMayGlide = Json.Bool(root, "stillsMayGlide", c.StillsMayGlide);
+            c.WalkingEnabled = Json.Bool(root, "walkingEnabled", c.WalkingEnabled);
             c.HideNotConnected = Json.Bool(root, "hideNotConnected", c.HideNotConnected);
             c.PollSeconds = (int)Clamp(Json.Num(root, "pollSeconds", c.PollSeconds), 5, 300);
             var never = Json.Arr(Json.Get(root, "neverPauseApps"));
@@ -184,6 +186,7 @@ namespace MissionControlCompanion.Core
             b.Append("  \"sizePx\": ").Append(SizePx.ToString(CultureInfo.InvariantCulture)).Append(",\n");
             b.Append("  \"interactHotkey\": ").Append(Json.Quote(InteractHotkey)).Append(",\n");
             b.Append("  \"stillsMayGlide\": ").Append(StillsMayGlide ? "true" : "false").Append(",\n");
+            b.Append("  \"walkingEnabled\": ").Append(WalkingEnabled ? "true" : "false").Append(",\n");
             b.Append("  \"hideNotConnected\": ").Append(HideNotConnected ? "true" : "false").Append(",\n");
             b.Append("  \"pollSeconds\": ").Append(PollSeconds.ToString(CultureInfo.InvariantCulture)).Append(",\n");
             b.Append("  \"neverPauseApps\": [");

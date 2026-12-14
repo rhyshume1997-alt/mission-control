@@ -556,6 +556,22 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
 
   if (error && !chat) return <p role="alert" className="mx-auto mt-16 max-w-xl text-center text-muted">{error} <Link to="/" className="text-accent underline">Start a new chat</Link></p>;
   if (!chat) return <p className="mx-auto mt-16 max-w-xl text-center text-sm text-muted" role="status">Loading the conversation…</p>;
+  if (chat.source === "station") {
+    const model = chat.choice.kind === "model" ? chat.choice.model : "";
+    const target = /^llama/i.test(model) ? "meta" : "qwen";
+    return <section className="mx-auto max-w-3xl space-y-6 py-6">
+      <h1 className="text-lg font-medium">Local only · {model}</h1>
+      <ol aria-label="Messages" aria-live="polite" className="space-y-5">
+        {thread.map(message => <li key={message.id} className="rounded-xl border border-border p-4">
+          <strong>{message.role === "user" ? "You" : model}</strong>
+          <p className="mt-2 whitespace-pre-wrap break-words">{message.content || message.status}</p>
+        </li>)}
+      </ol>
+      {error && <p role="alert">{error}</p>}
+      {busy ? <button type="button" onClick={stop}>Stop reply</button>
+        : <a className="underline" href={"/?home=classic&ask=" + target}>Ask another question</a>}
+    </section>;
+  }
   const project = projects.find((p) => p.id === chat.projectId);
 
   return (

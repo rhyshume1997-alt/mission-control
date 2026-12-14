@@ -95,12 +95,12 @@ export function createWorkspaceStore(db: DatabaseSync, clock: () => number = Dat
       return rows.map(chatFrom);
     },
     chat: ownChat,
-    createChat(owner: string, input: { projectId?: string | null; choice?: Choice; localOnly?: boolean }): ChatRow {
+    createChat(owner: string, input: { projectId?: string | null; choice?: Choice; localOnly?: boolean }, source: "native" | "station" = "native"): ChatRow {
       if (input.projectId) ownProject(owner, input.projectId);
       const id = randomUUID();
       const t = now();
-      db.prepare("insert into ws_chats (id, owner, title, project_id, choice, local_only, created_at, updated_at) values (?, ?, 'New chat', ?, ?, ?, ?, ?)")
-        .run(id, owner, input.projectId ?? null, JSON.stringify(input.choice ?? { kind: "auto" }), input.localOnly ? 1 : 0, t, t);
+      db.prepare("insert into ws_chats (id, owner, title, project_id, choice, local_only, source, created_at, updated_at) values (?, ?, 'New chat', ?, ?, ?, ?, ?, ?)")
+        .run(id, owner, input.projectId ?? null, JSON.stringify(input.choice ?? { kind: "auto" }), input.localOnly ? 1 : 0, source, t, t);
       return ownChat(owner, id);
     },
     updateChat(owner: string, id: string, patch: Partial<{ title: string; pinned: boolean; archived: boolean; projectId: string | null; choice: Choice; memory: boolean; localOnly: boolean; headId: string }>): ChatRow {

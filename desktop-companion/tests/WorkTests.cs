@@ -83,6 +83,15 @@ namespace MissionControlCompanion.Tests
             var feed = LiveFrom(snap);
             var b = StateMapping.For("claude", feed, cfg, true, false);
             var m = PanelModel.For("claude", "Claude", "Builder", b, feed, null, "http://127.0.0.1:8099");
+            Eq(m.AskUrl, "http://127.0.0.1:8099/?home=classic&ask=claude", "station links and bounded live flight");
+            Eq(Uri.UnescapeDataString(m.WorldUrl), "http://127.0.0.1:8099/universe?renderer=real&focus=agent:claude", "station links and bounded live flight");
+            True(PanelModel.For("chatgpt", "", "", b, feed, null, "http://127.0.0.1:8099").AskUrl == null, "station links and bounded live flight");
+            int lift = StationMotion.FlightLift(feed, "claude", true, false, false, 900, 96, 7);
+            True(lift > 0 && lift <= 7, "station links and bounded live flight");
+            Eq(StationMotion.FlightLift(feed, "claude", CompanionConfig.Defaults().WalkingEnabled, false, false, 900, 96, 7), 0, "off by default");
+            Eq(StationMotion.FlightLift(feed, "claude", true, true, false, 900, 96, 7), 0, "paused");
+            Eq(StationMotion.FlightLift(feed, "claude", true, false, true, 900, 96, 7), 0, "reduced motion");
+            Eq(StationMotion.FlightLift(feed, "gemini", true, false, false, 900, 96, 7), 0, "station links and bounded live flight");
             string all = string.Join("|", m.Rows.Select(r => r.Label + "=" + r.Value));
             True(all.Contains("Project=exec-test"), "project");
             True(all.Contains("Task=Check stock helpers"), "task title");

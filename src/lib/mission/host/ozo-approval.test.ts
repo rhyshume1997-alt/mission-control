@@ -827,3 +827,25 @@ test("v9 a tool that is restricted when the card is tapped is refused then, and 
   assert.equal(fx.approvals.get(op("u1"), id)!.state, "open", "refused before the claim: the record is untouched");
   assert.equal((await issue(fx, REVIEW)).r.kind, "ask", "and a new draft of it cannot be submitted");
 });
+
+test("station Claude draft creates no job before approval and can start only once", async () => {
+  const f = await setup({ restricted: true });
+  try {
+    const { id: chatId } = await f.chat();
+    const request = { operation: "work", project: "Tolra", chatId, workKind: "code_change", executor: "claude",
+      description: "Fix the checkout total rounding in the cart code.", access: "read_only" };
+    const response = await f.call("workspace/relay/submit-work", "POST", request);
+    assert.equal(response.status, 201);
+    const { id: proposalId } = await f.json(response);
+    assert.equal((await f.all()).length, 0);
+    assert.ok(!(await f.claim()));
+    assert.equal((await f.approve({ proposalId, chatId: (await f.chat()).id })).status, 409);
+    assert.equal((await f.all()).length, 0);
+    assert.ok(!(await f.claim()));
+    assert.equal((await f.approve({ proposalId, chatId })).status, 201);
+    assert.equal((await f.json(await f.approve({ proposalId, chatId }))).duplicate, true);
+    assert.deepEqual((await f.all()).map(e => e.author), ["claude_code"]);
+    assert.ok(await f.claim());
+    assert.ok(!(await f.claim()));
+  } finally { f.close(); }
+});

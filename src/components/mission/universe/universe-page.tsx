@@ -189,7 +189,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         <div className={immersive ? "relative size-full overflow-hidden" : `relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[66dvh]" : "h-[58dvh] min-h-[360px]"}`}>
           {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "real" && profileChoice ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the realistic view…</p>}>
-              <Universe3DReal readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
+              <Universe3DReal key={generation} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
             </Suspense>
           ) : choice.mode === "3d" ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the 3D view…</p>}>

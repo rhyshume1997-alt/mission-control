@@ -733,6 +733,11 @@ namespace MissionControlCompanion
                 {
                     r.WinX = (int)Math.Round(r.W.X - r.WinW / 2.0);
                     r.WinY = r.FeetY - r.WinH;
+                    var monitor = World.ScreenAt(screens, (int)r.W.X, r.FeetY - 1);
+                    int lift = StationMotion.FlightLift(feed.State, r.Id, cfg.WalkingEnabled, pause.Paused || Floating || r.B.Still || panel != null, reducedMotion,
+                        now, r.SizePx, monitor == null ? 0 : r.WinY - monitor.Work.Y);
+                    r.WinY -= lift;
+                    if (lift > 0) wake = Math.Min(wake, 66);
                 }
                 if (!r.Painted || r.Win.NeedsFullRedraw || frame != r.Frame || r.DrawnBadge != r.B.Badge || r.Win.SurfaceWidth != r.WinW || r.Win.SurfaceHeight != r.WinH)
                     Paint(r, frame, set);

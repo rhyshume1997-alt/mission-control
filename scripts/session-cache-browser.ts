@@ -2,9 +2,9 @@
  * Session-tied cache, in Chromium, against a LOCAL fixture host only.
  *
  * The real Mission host runs in this process on a throwaway data folder with disposable test accounts; the real UI is served by
- * `vite dev`; the browser uses the REAL sign-in and sign-out through the Settings page. The only interception is timing: a chat-list
+ * `vite dev`; the browser uses the REAL sign-in and sign-out through the Settings page. For the cache checks, interception controls timing: a chat-list
  * or search request is answered by the real host at once (so its content is what that session saw) and the answer is HELD, then
- * released later. Nothing else is altered. No real Claude, no worker, no network beyond 127.0.0.1.
+ * released later. The station check separately stubs the local catalogue and a delayed Send acknowledgement. No real Claude, no worker, no network beyond 127.0.0.1.
  *
  * Journeys: (1) A signs in and A's chat-list and search answers are held; A signs out; B signs in (no A content); A signs back in;
  * the ORIGINAL held answers are released (neither they nor B's content appear; fresh answers fill the page). (2) The same with A's
@@ -152,6 +152,43 @@ try {
   }
   await signOut();
 
+  // A local fixture, never an inference call. Keep the document alive across sign-out.
+  const ticket = "10000000-4000-4000-8000-000000000001";
+  const station = base + "/?home=classic&ask=qwen";
+  let sends = 0;
+  let delivery: Route | undefined;
+  let catalogues = 0;
+  await context.route("**/api/v1/workspace/station-models", route => {
+    catalogues++;
+    return route.fulfill({ json: { requestId: ticket, models: [
+      { model: "qwen3:8b", character: "qwen", label: "Qwen", adapter: "ollama", local: true, price: null },
+    ] } });
+  });
+  await context.route("**/api/v1/workspace/station-question", route => { sends++; delivery = route; });
+  await signIn(A, pw("a"));
+  await page.goto(station, { waitUntil: "domcontentloaded" });
+  await page.getByLabel("Local model").selectOption("qwen3:8b");
+  await page.getByLabel("Your question").fill("ALPHA-private-prompt");
+  await page.getByRole("button", { name: /Send to qwen/ }).dblclick();
+  await settle();
+  if (!delivery || sends !== 1) throw new Error("Expected one pending station request");
+  check("one Send, with prompt and ticket confined to the POST body",
+    delivery.request().method() === "POST" && delivery.request().postDataJSON().content === "ALPHA-private-prompt" &&
+    delivery.request().postDataJSON().requestId === ticket && !delivery.request().url().includes("?") &&
+    !/ALPHA|10000000-4000/.test(await page.locator("a").evaluateAll(links => links.map(a => a.href).join(" "))) &&
+    !/ALPHA|10000000-4000/.test(page.url()));
+  const more = sidebar().getByTitle("Every other page");
+  if (await more.getAttribute("aria-expanded") !== "true") await more.click({ timeout: 5000 });
+  await sidebar().getByRole("link", { name: "Settings", exact: true }).click({ timeout: 5000 });
+  await signOut();
+  await signIn(B, pw("b"));
+  await sidebar().getByText("BRAVO-ONLY-title").waitFor();
+  await delivery.fulfill({ json: { chatId: aChat, replyId: "ALPHA-response" } });
+  await settle();
+  check("B never opens A's late acknowledgement or sees A's prompt or records",
+    !page.url().includes(aChat) && !/ALPHA/.test(await bodyText()) && await sidebar().getByText("BRAVO-ONLY-title").isVisible());
+  await signOut();
+
   for (const scenario of ["a different account in between", "A demoted from operator to viewer in between"] as const) {
     const demote = scenario !== "a different account in between";
     // 1. Sign in as A with the chat-list and search answers held.
@@ -206,7 +243,15 @@ try {
       await closeSearch();
     } else {
       check(`[${scenario}] a viewer sees no chats, no search and makes no workspace calls`, (await sidebar().getByRole("button", { name: /Search/ }).count()) === 0 && workspaceCalls.length === 0, JSON.stringify(workspaceCalls));
+    }
+    if (demote) {
+      const count = catalogues;
+      await page.goto(station, { waitUntil: "domcontentloaded" });
+      await settle();
+      check("a viewer opening a direct question link gets no composer or catalogue",
+        catalogues === count && !(await page.getByLabel("Your question").count()) && !/ALPHA/.test(await bodyText()));
       host.db.prepare("update users set role = 'operator' where email = ?").run(A);
+      await page.goto(base + "/settings", { waitUntil: "domcontentloaded" });
     }
     await signOut();
     await settle();
