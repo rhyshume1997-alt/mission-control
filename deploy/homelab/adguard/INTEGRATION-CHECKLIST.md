@@ -9,14 +9,16 @@ that does not match. Record each result in `docs/TESTING.md` with the date, comm
 Before: write down the test device's current DNS setting and the tailnet policy (copy it out of the admin console).
 
 ## 1. Loopback first
-1. `sudo deploy/homelab/adguard/install.sh`, with the tunnel up. Expected first: `First run: AdGuard has no settings yet ... Starting its ONE-OFF setup container`, then it waits; do step 5 now. After the wizard: `The wizard is finished`, then `Starting AdGuard Home (admin page on loopback; DNS on 127.0.0.1, loopback only)`, `Answering: HTTP 2xx/3xx`, `Private: Docker publishes 127.0.0.1:3000 and 127.0.0.1:53 ... only`, `Least privilege: ... every capability dropped and none added, no sysctls`, `Restart policy: no`, `Admin account: not created yet`.
-2. `sudo docker ps --format '{{.Names}} {{.Ports}}'`. Expected: `127.0.0.1:3000->3000/tcp` and `127.0.0.1:53->5353/tcp, 127.0.0.1:53->5353/udp`, nothing on `0.0.0.0`.
+Leave the existing application on host port 3000 running. From the desktop open `ssh -L 3010:127.0.0.1:3010 <lenovo>`. Use that shell for step 1. If 3010 is occupied or cannot be checked, stop. Never repurpose another application's mapping.
+
+1. `sudo HOMELAB_ADGUARD_WEB_PORT=3010 deploy/homelab/adguard/install.sh`, with the tunnel up. Expected first: `First run: AdGuard has no settings yet ... Starting its ONE-OFF setup container`, then it waits; do step 5 now. After the wizard: `The wizard is finished`, then `Starting AdGuard Home (admin page on loopback; DNS on 127.0.0.1, loopback only)`, `Answering: HTTP 2xx/3xx`, `Private: Docker publishes 127.0.0.1:3010 and 127.0.0.1:53 ... only`, `Least privilege: ... every capability dropped and none added, no sysctls`, `Restart policy: no`, `Admin account: exists`.
+2. `sudo docker ps --format '{{.Names}} {{.Ports}}'`. Expected: `127.0.0.1:3010->3000/tcp` and `127.0.0.1:53->5353/tcp, 127.0.0.1:53->5353/udp`, nothing on `0.0.0.0`.
 3. `sudo ss -lntu 'sport = :53'`. Expected: systemd-resolved's 127.0.0.53 and 127.0.0.54 and `127.0.0.1:53`; no other address.
 4. From another computer on the home network: `nslookup example.com <Lenovo's home address>`. Expected: no answer (connection refused or timeout).
 
 ## 2. Wizard through the tunnel
-5. `ssh -L 3000:127.0.0.1:3000 <lenovo>`, open `http://localhost:3000`. Make the admin account. Web port **3000**, DNS port **5353**.
-6. Reload `http://localhost:3000`. Expected: the login page (not the wizard, not a blank page).
+5. With the same tunnel, open `http://localhost:3010`. Make the admin account. Web port **3000**, DNS port **5353**.
+6. Check `sudo cat /etc/homelab-adguard/web-port` prints exactly `3010`. Reload `http://localhost:3010`. Expected: the login page (not the wizard, not a blank page).
 7. Run `sudo deploy/homelab/adguard/install.sh` again. Expected: `Admin account: exists.` and `NOT the reviewed DNS config: ... Run --apply-seed.`
 
 ## 3. Seed, restrictions
@@ -40,11 +42,13 @@ Before: write down the test device's current DNS setting and the tailnet policy 
 21. Install the unit (README, "Start at boot"). `systemctl status homelab-adguard.service`.
 22. **Reboot, only when you choose to** (`sudo reboot`). After login: `systemctl status homelab-adguard.service` (active, exited), `sudo docker ps` (running), `sudo ss -lntu 'sport = :53'` (only `<TS>`, 127.0.0.1 and the stubs), the lookup from the test device (if you pointed it back), `sudo deploy/homelab/adguard/install.sh --validate` (OK).
 
+   After boot, restore or rollback, verify the same record, the exact `127.0.0.1:3010:3000` mapping and the login page through the tunnel. Check the existing service on 3000 still has its original binding. If Serve is used, confirm its 4443 proxy targets `http://127.0.0.1:3010`. Any mismatch fails acceptance. Restore the original record from backup and revalidate before starting. Legacy installs without a record retain the 3000 default.
+
    Note for step 22: `boot.sh` runs the shared validator before it starts anything. A container published on `<TS>` is started only with your confirmed grant and unexpired `--check-clients` evidence for this very container; otherwise it stays stopped and says why. To test the refusal (optional): `sudo mv /etc/homelab-adguard/client-source.json /tmp/` then `sudo systemctl restart homelab-adguard.service`. Expected: the unit fails, `sudo docker ps` does not list AdGuard, and the journal (`journalctl -u homelab-adguard.service`) names the missing evidence. Put the file back afterwards.
 23. After the first week: the evidence expires after 7 days; `--validate` then says `NOT OK: no valid, unexpired client-source evidence`. Run steps 12 again to renew.
 
 ## If it will not start
-`install.sh` builds and uses `homelab-adguard:v1.0.1-nocap` (the pinned image with its binary's file capability removed; `image/Dockerfile`), because the stock binary fails with `operation not permitted` when every capability is dropped (seen for real on Docker Desktop 29.10.1, 10 December 2026). If the image build fails, or the copy does not start as user 10060 with every capability dropped, it stops before creating anything. Do not add capabilities or `privileged` to the long-running container. The first-run wizard runs in a separate one-off setup container (root, `DAC_OVERRIDE` only, port 3000 on 127.0.0.1 only); if it is left over (`sudo docker ps -a | grep adguard-setup-oneoff`), `install.sh` removes it on the next run, or: `sudo docker rm -f adguard-setup-oneoff`. On the Lenovo itself the one-off flow is NOT RUN.
+`install.sh` builds and uses `homelab-adguard:v1.0.1-nocap` (the pinned image with its binary's file capability removed; `image/Dockerfile`), because the stock binary fails with `operation not permitted` when every capability is dropped (seen for real on Docker Desktop 29.10.1, 10 December 2026). If the image build fails, or the copy does not start as user 10060 with every capability dropped, it stops before creating anything. Do not add capabilities or `privileged` to the long-running container. The first-run wizard runs in a separate one-off setup container (root, `DAC_OVERRIDE` only, host port 3010 to container port 3000 on 127.0.0.1 only); if a leftover wizard still occupies 3010, stop and verify its identity and ownership before clearing that wizard alone. Do not stop a service just because it occupies a port. On the Lenovo itself the one-off flow is NOT RUN.
 
 ## If the page cannot be reached after the wizard
 You set the wrong web port in the wizard. Stop, then edit `http.address` in the volume's `conf/AdGuardHome.yaml` to `0.0.0.0:3000` while stopped (`sudo docker run --rm -v adguard_adguard-data:/data alpine vi ...`), or restore the backup. `install.sh` refuses to start with a config whose ports are not 3000 and 5353 and tells you which are set.

@@ -13,7 +13,6 @@ here="$(cd "$(dirname "$0")" && pwd)"
 name=adguard-adguard-1
 network=adguard_adguard
 owner_label=mission-control-homelab-adguard
-web_port=3000
 dns_port=5353
 host_dns=53
 state_dir="${HOMELAB_ADGUARD_STATE_DIR:-/etc/homelab-adguard}"
@@ -24,7 +23,7 @@ fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 mode="${1:-}"
 case "$mode" in ""|--stop) ;; *) fail "unknown option: $mode" ;; esac
 [ "$#" -le 1 ] || fail "too many options"
-for tool in docker flock python3 ps grep awk; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
+for tool in docker flock python3 ps grep awk ss; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
 [ -d "$state_dir" ] || fail "no state folder ($state_dir): run install.sh first; not starting."
 exec 9>"$state_dir/lock"
 flock -w "${HOMELAB_ADGUARD_LOCK_WAIT:-120}" 9 || fail "install.sh (or another boot run) holds the lock; not starting."
@@ -40,6 +39,7 @@ if [ "$mode" = "--stop" ]; then
   exit 0
 fi
 
+load_web_port
 [ -s "$state_dir/ts-ip" ] || fail "no recorded Tailscale address ($state_dir/ts-ip): run install.sh first; not starting."
 want="$(tr -d '[:space:]' < "$state_dir/ts-ip")"
 tailnet_ip "$want" || fail "the recorded address '$want' is not a Tailscale address; not starting."

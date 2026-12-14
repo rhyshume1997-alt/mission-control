@@ -2,6 +2,12 @@
 
 No rollout is approved. Keep the original pilot checklist, isolation checks and recovery path. This extends only the client list and evidence. It does not change the Lenovo's resolver, Tailscale, DHCP or router. Never point the Lenovo at itself. Before any shared DNS decision check its resolver and Tailscale DNS preference locally. If it accepts tailnet DNS, Rhys must first arrange independent upstream DNS and opt the host out with `tailscale set --accept-dns=false`, verifying ordinary resolution with AdGuard stopped. Keep it independent during rollback too. Stop if this would break required private names.
 
+## Admin access before the pilot
+
+For a new Lenovo installation follow the [owner checklist](INTEGRATION-CHECKLIST.md) with `sudo HOMELAB_ADGUARD_WEB_PORT=3010 deploy/homelab/adguard/install.sh`. Leave the service on 3000 untouched. Use `ssh -L 3010:127.0.0.1:3010 <lenovo>` and `http://localhost:3010`. The wizard still requires **web port 3000, DNS 5353** inside the container. Confirm `127.0.0.1:3010:3000` and `/etc/homelab-adguard/web-port` before adding devices. Existing installations without a record use 3000.
+
+The following commands reuse that record, as do boot, recovery and seed rollback. Preserve it outside the data volume. Stop if the record, published binding or environment disagrees. Restore client DNS and the original host state before retrying. The client grant remains DNS-only.
+
 ## Migration and source review
 
 1. On each named device record its original DNS and prove how to restore it. Return existing clients to their independent DNS first. Save a protected config backup, the current grants and state. Match each Tailscale IPv4 address to its device and owner in the inventory. Use one to five unique addresses, in the same order throughout. No CIDRs, aliases, spaces, gateways, LAN addresses or server addresses. Start with one device and add one at a time after the pilot passes.

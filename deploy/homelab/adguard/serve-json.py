@@ -7,6 +7,7 @@
 #                              serve status --json (after) -> exit 0 only if it equals BEFORE plus exactly this one
 #                              HTTPS address and its port entry, and nothing else was added, changed or removed
 import json, os, sys
+from urllib.parse import urlsplit
 
 
 def _die(kind, value, tb):  # any surprise (an odd shape, a missing field) is "could not read", exit 2: never "nothing there"
@@ -44,6 +45,30 @@ def exact(entry, proxy):
     return entry == {"Handlers": {"/": {"Proxy": proxy}}}
 
 
+def matching_routes(d, targets, exclude=None):
+    # Paths and trailing slashes do not isolate a wizard. Match the local endpoint.
+    def local_port(url):
+        parsed = urlsplit(url)
+        if parsed.hostname in ("localhost", "127.0.0.1", "::1"):
+            return parsed.port
+        return None
+
+    ports = {local_port(target) for target in targets} - {None}
+    hits = []
+    for hp, entry in (d.get("Web") or {}).items():
+        if hp == exclude:
+            continue
+        for path, handler in (entry.get("Handlers") or {}).items():
+            proxy = handler.get("Proxy", "")
+            if local_port(proxy) in ports:
+                hits.append("%s%s -> %s" % (hp, path, proxy))
+    for entry in (d.get("TCP") or {}).values():
+        forward = entry.get("TCPForward", "")
+        if forward and local_port("http://" + forward) in ports:
+            hits.append("tcp forward -> " + forward)
+    return hits
+
+
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
 if cmd == "host":
     name = (load(sys.stdin).get("Self") or {}).get("DNSName", "").rstrip(".")
@@ -56,17 +81,7 @@ elif cmd == "funnel":
     sys.exit(0 if on else 1)
 elif cmd == "proxies":
     d = load(sys.stdin)
-    targets = set(sys.argv[2:])
-    hits = []
-    for hp, e in web(d).items():
-        for path, h in ((e or {}).get("Handlers") or {}).items():
-            p = (h or {}).get("Proxy", "")
-            if p.rstrip("/") in targets:
-                hits.append("%s%s -> %s" % (hp, path, p))
-    for t in (d.get("TCP") or {}).values():
-        f = (t or {}).get("TCPForward", "") if isinstance(t, dict) else ""
-        if f and "http://" + f in targets:
-            hits.append("tcp forward -> " + f)
+    hits = matching_routes(d, sys.argv[2:])
     print("\n".join(hits))
     sys.exit(0 if hits else 1)
 elif cmd == "slot":
@@ -74,7 +89,9 @@ elif cmd == "slot":
     d = load(sys.stdin)
     w, t = web(d), tcp(d)
     others = [k for k in w if k.endswith(":" + port) and k != hostport]
-    if hostport in w:
+    if matching_routes(d, [proxy], exclude=hostport):
+        print("taken")
+    elif hostport in w:
         print("ours" if exact(w[hostport], proxy) and not others and t.get(port) == {"HTTPS": True} else "taken")
     elif others or port in t:
         print("taken")
