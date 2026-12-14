@@ -45,7 +45,7 @@ test("adguard: official image pinned by version and digest, never a moving tag",
 
 test("adguard: admin page on loopback only in compose.yml; DNS only through compose.dns.yml, host 53 onto container 5353, one required bind address", () => {
   const ports = body.match(/ports:\n((?:      - .*\n)+)/)[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "").replace(/^"|"$/g, ""));
-  assert.deepEqual(ports, ["127.0.0.1:3000:3000/tcp"], "compose.yml publishes only the admin page, on loopback");
+  assert.deepEqual(ports, ["127.0.0.1:${HOMELAB_ADGUARD_WEB_PORT:-3000}:3000/tcp"], "compose.yml publishes only the admin page, on loopback");
   const dp = dnsBody.match(/ports:\n((?:      - .*\n)+)/)[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "").replace(/^"|"$/g, ""));
   assert.equal(dp.length, 2);
   assert.match(dp[0], /^\$\{HOMELAB_ADGUARD_DNS_BIND:\?[^}]+\}:53:5353\/tcp$/, "refuses to render without a bind address");
@@ -78,6 +78,12 @@ test("adguard: renders as Docker Compose sees it, and refuses to render DNS with
   assert.equal(r.status, 0, r.stderr);
   const svc = JSON.parse(r.stdout).services.adguard;
   assert.deepEqual(svc.ports.map((p) => `${p.host_ip}:${p.published}->${p.target}/${p.protocol}`).sort(), ["127.0.0.1:3000->3000/tcp", "127.0.0.1:53->5353/tcp", "127.0.0.1:53->5353/udp"]);
+  const custom = run({ HOMELAB_ADGUARD_DNS_BIND: TS, HOMELAB_ADGUARD_WEB_PORT: "3010" });
+  assert.equal(custom.status, 0, custom.stderr);
+  const configured = JSON.parse(custom.stdout).services.adguard;
+  assert.deepEqual(configured.ports.map(p => [p.host_ip, String(p.published), p.target, p.protocol]).sort(),
+    [["127.0.0.1", "3010", 3000, "tcp"], [TS, "53", 5353, "tcp"], [TS, "53", 5353, "udp"]].sort());
+  assert.deepEqual(configured.healthcheck, svc.healthcheck);
   assert.deepEqual(svc.cap_drop, ["ALL"]);
   assert.equal(svc.cap_add, undefined);
   assert.equal(svc.restart, "no");
@@ -93,6 +99,8 @@ test("fallback image and boot files: same pinned digest, no package installs; th
   assert.match(read(`${dir}/compose.nocap.yml`), /image: homelab-adguard:v1\.0\.1-nocap/);
   const unit = uncommented(read(`${dir}/homelab-adguard.service`));
   assert.match(unit, /After=network-online\.target docker\.service tailscaled\.service/);
+  assert.match(unit, /ExecStop=\/bin\/bash \S+\/boot\.sh --stop/);
+  assert.doesNotMatch(unit, /Environment(File)?=|HOMELAB_ADGUARD_WEB_PORT/, "unit delegates port selection to the shared gate");
   assert.match(unit, /Requires=docker\.service/);
   assert.match(unit, /ExecStart=\/bin\/bash \S+\/boot\.sh/);
   assert.doesNotMatch(unit, /Restart=|--restart|docker\.service\.d/, "no restart loop and no change to Docker's own start-up");
@@ -211,6 +219,12 @@ test("serve-json.py: slot, funnel, proxies and delta read Tailscale's JSON exact
   assert.equal(py(["funnel"], BEFORE).status, 1);
   assert.equal(py(["proxies", "http://127.0.0.1:3000", "http://localhost:3000"], AFTER).status, 0);
   assert.equal(py(["proxies", "http://127.0.0.1:3000"], BEFORE).status, 1);
+  const custom = "http://127.0.0.1:3010";
+  const other = JSON.stringify({ TCP: { 8443: { TCPForward: "127.0.0.1:3010" } } });
+  assert.equal(py(["proxies", custom], other).status, 0);
+  assert.equal(py(["proxies", P], other).status, 1);
+  assert.equal(py(["slot", `${HOST}:4443`, "4443", custom], other).out, "taken");
+  assert.equal(py(["slot", `${HOST}:4443`, "4443", custom], AFTER.replace(":3000", ":3010")).out, "ours");
   assert.equal(py(["host"], '{"Self":{"DNSName":"homelab.tail-test.ts.net."}}').out, HOST);
   const files = { before: BEFORE };
   assert.equal(py(["delta", "@before", `${HOST}:4443`, "4443", P], AFTER, files).status, 0, "before plus exactly ours");
@@ -379,6 +393,7 @@ mine() { if [ "$up" = 1 ]; then if [ -n "$SC_LISTEN53" ]; then [ "$SC_LISTEN53" 
 case "$*" in
   *-lunH*:53*) [ "$SC_SS_FAIL" != udp53 ] || exit 1; lines UNCONN "127.0.0.53%lo:53 127.0.0.54:53"; mine UNCONN; lines UNCONN "$SC_OCC53U";;
   *-ltnH*:53*) [ "$SC_SS_FAIL" != tcp53 ] || exit 1; lines LISTEN "127.0.0.53%lo:53 127.0.0.54:53"; mine LISTEN; lines LISTEN "$SC_OCC53T";;
+  *-ltnH*:3010) [ "$SC_SS_FAIL" != web ] || exit 1; [ "$up" = 0 ] || lines LISTEN "127.0.0.1:3010"; lines LISTEN "$SC_OCC3010";;
   *-ltnH*:3000*) [ "$SC_SS_FAIL" != web ] || exit 1; [ "$up" = 0 ] || lines LISTEN "$SC_LISTEN3000"; lines LISTEN "$SC_OCC3000";;
 esac`,
   docker: String.raw`cid=c-id-1; nid=n-id-1
@@ -393,12 +408,13 @@ case "$*" in
   "run -d "*) touch "$SC_DIR/wizard"; rm -f "$SC_DIR/wizard.removed"; [ "$SC_WIZARD_RUN_FAILS" != 1 ] || exit 1; if [ -n "$SC_WIZARD_CONFIG" ]; then mkdir -p "$SC_DIR/dataconf"; printf '%s' "$SC_WIZARD_CONFIG" > "$SC_DIR/dataconf/AdGuardHome.yaml"; fi;;
   "ps -a -q --no-trunc --filter name=^adguard-setup-oneoff"*) if [ -f "$SC_DIR/wizard" ] && [ ! -f "$SC_DIR/wizard.removed" ]; then echo w-id-1; fi;;
   "ps -a -q --no-trunc --filter id=w-id-1"*) if [ -f "$SC_DIR/wizard" ] && [ ! -f "$SC_DIR/wizard.removed" ]; then echo w-id-1; fi;;
+  "inspect adguard-setup-oneoff "*"NetworkSettings.Ports"*) echo "3000/tcp=127.0.0.1:$SC_WIZARD_PORT ";;
   "inspect w-id-1"*) echo "$SC_WIZARD_OWNER";;
   "stop w-id-1"*) touch "$SC_DIR/wizard.stopped";;
   "rm -f w-id-1"*) touch "$SC_DIR/wizard.removed";;
   "version --format"*) echo "$SC_ENGINE";;
   *" up --no-start"*) if [ "$SC_CREATE_FAILS" = 1 ]; then netexists || touch "$SC_DIR/netcreated"; exit 1; fi; touch "$SC_DIR/created" "$SC_DIR/netcreated";;
-  *" up -d"*) [ "$SC_UP_FAILS" != 1 ] || exit 1; touch "$SC_DIR/up"; echo "$HOMELAB_ADGUARD_DNS_BIND" > "$SC_DIR/bind"; echo "volume=$HOMELAB_ADGUARD_DATA_VOLUME uid=$HOMELAB_ADGUARD_UID bind=$HOMELAB_ADGUARD_DNS_BIND" >> "$SC_DIR/calls.log"; [ "$SC_SIGNAL" != 1 ] || kill -TERM "$PPID";;
+  *" up -d"*) [ "$SC_UP_FAILS" != 1 ] || exit 1; touch "$SC_DIR/up"; echo "$HOMELAB_ADGUARD_DNS_BIND" > "$SC_DIR/bind"; echo "volume=$HOMELAB_ADGUARD_DATA_VOLUME uid=$HOMELAB_ADGUARD_UID bind=$HOMELAB_ADGUARD_DNS_BIND web=$HOMELAB_ADGUARD_WEB_PORT" >> "$SC_DIR/calls.log"; [ "$SC_SIGNAL" != 1 ] || kill -TERM "$PPID";;
   *" down"*) echo "COMPOSE DOWN" >> "$SC_DIR/calls.log";;
   *" logs"*) echo "(logs)";;
   "stop "*) [ "$SC_STOP_FAILS" = 1 ] || rm -f "$SC_DIR/up"; touch "$SC_DIR/stopped";;
@@ -414,6 +430,7 @@ case "$*" in
   "image inspect adguard/adguardhome:"*) [ "$SC_IMAGE_MISSING" != 1 ];;
   "pull "*) [ "$SC_PULL_FAILS" != 1 ];;
   "run "*seed.awk*)
+     if [ -n "$SC_DRIFT" ]; then echo "$SC_DRIFT" > "$SC_DIR/state/web-port"; fi
      [ "$SC_PATCH_FAILS" != 1 ] || exit 1
      script=""; prev=""; frag=""; sa=""; la=""
      for a in "$@"; do
@@ -443,8 +460,8 @@ case "$*" in
   *nslookup*) [ "$SC_LOOKUP" != 0 ];;
   *'"/data"'*) if [ -f "$SC_DIR/up" ] && [ -n "$SC_UP_VOLUME" ]; then echo "$SC_UP_VOLUME"; elif [ -f "$SC_DIR/up" ] && [ -n "$HOMELAB_ADGUARD_DATA_VOLUME" ]; then echo "$HOMELAB_ADGUARD_DATA_VOLUME"; else echo "${D}{SC_IN_USE:-adguard_adguard-data}"; fi;;
   *RestartPolicy*) echo "$SC_POLICY";;
-  *PortBindings*) if [ -n "$SC_SAVED" ]; then echo "$SC_SAVED"; else echo "3000/tcp=127.0.0.1:3000 5353/tcp=$bind:53 5353/udp=$bind:53 "; fi;;
-  *NetworkSettings.Ports*) if [ -n "$SC_BINDINGS" ]; then echo "$SC_BINDINGS"; else echo "3000/tcp=127.0.0.1:3000 5353/tcp=$bind:53 5353/udp=$bind:53 "; fi;;
+  *PortBindings*) if [ -n "$SC_SAVED" ]; then echo "$SC_SAVED"; else echo "3000/tcp=127.0.0.1:$SC_DOCKER_WEB 5353/tcp=$bind:53 5353/udp=$bind:53 "; fi;;
+  *NetworkSettings.Ports*) if [ -n "$SC_BINDINGS" ]; then echo "$SC_BINDINGS"; else echo "3000/tcp=127.0.0.1:$SC_DOCKER_WEB 5353/tcp=$bind:53 5353/udp=$bind:53 "; fi;;
   *NetworkSettings.Networks*) echo "$SC_NETS";;
   *HostConfig.Privileged*) echo "$SC_POSTURE";;
   *Sysctls*) echo "$SC_SYSCTLS";;
@@ -468,7 +485,7 @@ esac`,
   getent: String.raw`case "$1" in passwd) [ -n "$SC_PASSWD" ] && echo "$SC_PASSWD" || exit 2;; group) [ -n "$SC_GROUP" ] && echo "$SC_GROUP" || exit 2;; esac`,
 };
 const COPIES = ["install.sh", "validate.sh", "config-check.py", "boot.sh", "compose.yml", "compose.nocap.yml", "compose.dns.yml", "seed-patch.awk", "seed-list.awk", "serve-json.py", "dns-seed.yaml"];
-const STATE_FILES = ["data-volume", "uid", "ts-ip", "test-device", "grant-confirmed", "client-source.json"];
+const STATE_FILES = ["web-port", "data-volume", "uid", "ts-ip", "test-device", "grant-confirmed", "client-source.json"];
 
 function stubDir(tmp) {
   for (const [cmd, b] of Object.entries(stubs)) {
@@ -490,6 +507,7 @@ function setup(s) {
     write(join(installDir, "dns-seed.yaml"), s.seed);
   }
   mkdirSync(state, { recursive: true });
+  if (s.webRecord !== undefined) write(`${state}/web-port`, s.webRecord + "\n");
   const evidence = s.evidence === true ? EVID() : s.evidence ? (typeof s.evidence === "string" ? s.evidence : EVID(s.evidence)) : undefined;
   for (const [f, v] of Object.entries({ "data-volume": s.recorded, uid: s.recordedUid, "test-device": s.recordedDevice, "ts-ip": s.recordedTs, "grant-confirmed": s.grant ? `${s.confirmed ?? DEVICE} ${TS} 2026-12-07T10:00:00Z` : undefined, "client-source.json": evidence })) if (v) write(`${state}/${f}`, `${v}\n`);
   if (s.config !== undefined) { mkdirSync(`${tmp}/dataconf`); write(`${tmp}/dataconf/AdGuardHome.yaml`, s.config === "ready" ? FIXTURE() : s.config === "seeded" ? FIXTURE(true, SEEDED()) : s.config === "open" ? FIXTURE(false) : s.config); }
@@ -517,6 +535,12 @@ function setup(s) {
     HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_TEST_DEVICE: s.device ?? "", HOMELAB_ADGUARD_NONCE: s.nonce ?? "", HOMELAB_ADGUARD_PROBE_WAIT: "0",
     HOMELAB_ADGUARD_BOOT_TRIES: "3", HOMELAB_ADGUARD_BOOT_PAUSE: "0", HOMELAB_ADGUARD_LOCK_WAIT: "1",
   };
+  if (s.webPort === undefined) delete env.HOMELAB_ADGUARD_WEB_PORT;
+  else env.HOMELAB_ADGUARD_WEB_PORT = s.webPort;
+  env.SC_DOCKER_WEB = s.dockerWeb ?? s.webRecord ?? s.webPort ?? "3000";
+  env.SC_WIZARD_PORT = s.wizardPort ?? env.SC_DOCKER_WEB;
+  env.SC_OCC3010 = s.occ3010 ?? "";
+  env.SC_DRIFT = s.portDrift ?? "";
   if (s.clients !== undefined) env.HOMELAB_ADGUARD_CLIENTS = s.clients;
   return { tmp, state, installDir, env };
 }
@@ -1307,5 +1331,108 @@ test("named clients require exact membership, distinct names and the original so
     const bad=boot(change);
     assert.notEqual(bad.status,0);
     nothingStarted(bad);
+  }
+});
+
+test("admin port: custom wizard and normal container leave the service on 3000 alone", bashOpts, () => {
+  const r = runInstall([], { webPort: "3010", occ3000: "127.0.0.1:3000", wizard: true,
+    wizardConfig: FIXTURE(), before: serveJson({ 9443: "http://127.0.0.1:3000" }) });
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.wizardRan && r.wizardRemoved && r.running);
+  assert.equal(r.state["web-port"], "3010");
+  assert.match(r.calls, / -p 127\.0\.0\.1:3010:3000 /);
+  assert.match(r.calls, /bind=127\.0\.0\.1 web=3010/);
+  assert.match(r.calls, /ss -ltnH sport = :3010/);
+  assert.match(r.calls, /curl .*http:\/\/127\.0\.0\.1:3010\//);
+  assert.doesNotMatch(r.calls, /ss .*:3000\n|curl .*:3000\/|docker (stop|rm -f) (?!w-id-1)/);
+  assert.match(r.out, /localhost:3010.*admin page on port 3000, DNS on port 5353/);
+  assert.match(r.out, /Private: Docker publishes 127\.0\.0\.1:3010 and 127\.0\.0\.1:53/);
+  noDown(r);
+});
+
+test("admin port: invalid input, occupied ports, failed probes and mismatched records fail closed", bashOpts, () => {
+  for (const webPort of ["", "0", "53", "1023", "5353", "65536", "03010", "3010/tcp", "3010\n3000", "1+3010"]) {
+    const r = runInstall([], { webPort });
+    assert.equal(r.status, 1, webPort);
+    assert.match(r.out, /invalid HOMELAB_ADGUARD_WEB_PORT/);
+    nothingStarted(r);
+    assert.equal(r.state["web-port"], null);
+  }
+  for (const options of [
+    { webPort: "3010", occ3010: "127.0.0.1:3010" }, { webPort: "3010", ssFail: "web" },
+    { occ3000: "127.0.0.1:3000" }, { webRecord: "" }, { webRecord: "3000\n3010" },
+    { ...READY, webRecord: "3010", webPort: "3000" }, { ...READY, webPort: "3010" },
+    { ...READY, webRecord: "3010", dockerWeb: "3000" },
+    { ...READY, webRecord: "3010", bindings: "3000/tcp=127.0.0.1:3000 " },
+  ]) {
+    const r = runInstall([], options);
+    assert.equal(r.status, 1, r.out);
+    nothingStarted(r);
+    assert.doesNotMatch(r.calls, /docker (stop|rm|run -d)|serve --bg/);
+  }
+  const bad = runInstall([], { webPort: "3010", wizard: true, wizardPort: "3000", wizardConfig: FIXTURE() });
+  assert.equal(bad.status, 1);
+  assert.ok(bad.wizardRemoved && !bad.running);
+  assert.match(bad.out, /unexpected setup container binding/);
+});
+
+test("admin port: persisted port survives validation, boot and volume recovery", bashOpts, () => {
+  const custom = { webRecord: "3010", occ3000: "127.0.0.1:3000" };
+  const legacy = runInstall([], READY);
+  assert.equal(legacy.status, 0, legacy.out);
+  assert.equal(legacy.state["web-port"], "3000");
+  const boot = runBoot([], { ...BOOT_ON, ...custom });
+  assert.equal(boot.status, 0, boot.out);
+  assert.ok(boot.restarted);
+  assert.match(boot.calls, /ss -ltnH sport = :3010/);
+  assert.equal(runInstall(["--validate"], { ...ON, ...custom }).status, 0);
+  for (const bad of [{ webPort: "3000" }, { dockerWeb: "3000" }, { webRecord: "5353" },
+    { webRecord: undefined, dockerWeb: "3010" }, { ssFail: "web" }, { occ3010: "127.0.0.1:3010" }]) {
+    const options = { ...BOOT, ...custom, ...bad };
+    for (const r of [runBoot([], options), runInstall(["--validate"], options)]) {
+      assert.equal(r.status, 1, r.out);
+      nothingStarted(r);
+    }
+  }
+  const volume = "adguard_adguard-restored";
+  const restored = runInstall([], { ...READY, ...custom, running: false, volumes: volume, useVolume: volume, upVolume: volume });
+  assert.equal(restored.status, 0, restored.out);
+  assert.match(restored.calls, /volume=adguard_adguard-restored .*web=3010/);
+});
+
+test("admin port: seed rollback rechecks the original port before any restart", bashOpts, () => {
+  const custom = { webRecord: "3010", occ3000: "127.0.0.1:3000" };
+  const seed = { ...READY, ...custom, device: DEVICE, postSeedSed: "s#tls://one.one.one.one#8.8.8.8#" };
+  const rollback = runInstall(["--apply-seed"], seed);
+  assert.equal(rollback.status, 1, rollback.out);
+  assert.ok(rollback.seedRestored && rollback.restarted && rollback.running, rollback.out);
+  const drift = runInstall(["--apply-seed"], { ...seed, portDrift: "3000" });
+  assert.ok(drift.seedRestored && !drift.restarted && !drift.running, drift.out);
+  assert.match(drift.out, /recorded web-port differs/);
+});
+
+test("admin port: failed source checks keep the selected mapping during loopback recovery", bashOpts, () => {
+  const custom = { webRecord: "3010", occ3000: "127.0.0.1:3000" };
+  const recovery = runInstall(["--check-clients"], { ...PRE, ...custom, grant: true, nonce: NONCE, querylog: "" });
+  assert.equal(recovery.status, 1, recovery.out);
+  assert.ok(recovery.running && recovery.bind === "127.0.0.1", recovery.out);
+  assert.match(recovery.calls, /bind=127\.0\.0\.1 web=3010/);
+});
+
+test("admin port: Serve uses the selected proxy, including the fresh wizard conflict check", bashOpts, () => {
+  const target = "http://127.0.0.1:3010";
+  const after = AFTER.replace(":3000", ":3010");
+  const wizard = runInstall([], { webPort: "3010", before: serveJson({ 8443: "http://localhost:3010/setup" }) });
+  assert.equal(wizard.status, 1);
+  assert.match(wizard.out, /already proxies to 127\.0\.0\.1:3010/);
+  nothingStarted(wizard);
+  const s = { ...ON, webRecord: "3010", after };
+  const ok = runInstall(["--serve"], s);
+  assert.equal(ok.status, 0, ok.out);
+  assert.ok(ok.calls.includes("tailscale serve --bg --https=4443 " + target));
+  for (const before of [AFTER, serveJson({ 8443: target })]) {
+    const conflict = runInstall(["--serve"], { ...s, before });
+    assert.equal(conflict.status, 1, conflict.out);
+    assert.doesNotMatch(conflict.calls, /serve --bg|serve reset|--https=4443 off/);
   }
 });

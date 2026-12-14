@@ -3,11 +3,76 @@
 # stops, creates, removes or edits anything. Every check FAILS CLOSED: a command that errors, a file that cannot be read or
 # parsed, or an answer that is not exactly the expected one is a failure, never "nothing wrong".
 #
-# The caller sets: here name network owner_label web_port dns_port host_dns state_dir ts_ip device volume image.
+# The caller sets: here name network owner_label dns_port host_dns state_dir ts_ip device volume image.
 # Messages go to stdout; each check function prints its reason and returns non-zero on failure.
 # Layers it enforces (README.md, "Design notes"): the owner's Tailscale grant (confirmed by --confirm-grant), AdGuard's own
 # allowed_clients (typed check of the real config), and Docker's direct-routing protection (below), plus a client-source
 # probe (--check-clients) before anything is published on the Tailscale address.
+
+# Read one decimal number as data, never as a shell or systemd environment file.
+# A missing record means 3000 for pre-existing installations, never a guessed custom port.
+recorded_web_port() {
+  python3 -I - "$state_dir/web-port" <<'PY'
+import os, re, stat, sys
+path = sys.argv[1]
+try:
+    mode = os.lstat(path).st_mode
+except FileNotFoundError:
+    sys.exit(0)
+if not stat.S_ISREG(mode):
+    sys.exit(1)
+with open(path, "rb") as f:
+    value = f.read(7)
+if not re.fullmatch(rb"[1-9][0-9]{3,4}\n?", value):
+    sys.exit(1)
+print(int(value))
+PY
+}
+
+load_web_port() {
+  local saved
+  saved="$(recorded_web_port)" || fail "invalid or unreadable web-port record in $state_dir"
+  web_port="${HOMELAB_ADGUARD_WEB_PORT-${saved:-3000}}"
+  [[ $web_port =~ ^[1-9][0-9]{3,4}$ ]] && (( web_port >= 1024 && web_port <= 65535 && web_port != 5353 )) \
+    || fail "invalid HOMELAB_ADGUARD_WEB_PORT (use 1024 to 65535 except 5353)"
+  [ -z "$saved" ] || [ "$saved" = "$web_port" ] || fail "HOMELAB_ADGUARD_WEB_PORT conflicts with the recorded web-port ($saved)"
+  export HOMELAB_ADGUARD_WEB_PORT="$web_port"
+}
+
+web_record_matches() {
+  local saved
+  saved="$(recorded_web_port)" && [ "${saved:-3000}" = "$web_port" ]
+}
+
+# Match exactly one mapping for the fixed container web port. DNS is checked separately.
+web_mapping() {
+  local entry count=0
+  for entry in $1; do
+    case "$entry" in
+      "3000/tcp=127.0.0.1:$web_port") count=$((count + 1)) ;;
+      3000/*|*":$web_port") return 1 ;;
+    esac
+  done
+  [ "$count" = 1 ]
+}
+
+# Only a running, owned container with matching saved AND actual mappings can
+# account for a listener. Docker may use NAT without a listening proxy.
+web_slot() {
+  local id="$1" listeners running="" bindings
+  if [ -n "$id" ]; then
+    bindings="$(saved_bindings "$id")" && web_mapping "$bindings" || return 1
+    running="$(docker ps -q --no-trunc --filter "id=$id")" || return 1
+    if [ -n "$running" ]; then
+      [ "$running" = "$id" ] || return 1
+      bindings="$(docker inspect "$id" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')" && web_mapping "$bindings" || return 1
+    fi
+  fi
+  listeners="$(ss -ltnH "sport = :$web_port")" || { echo "ss failed on port $web_port" >&2; return 1; }
+  [ -z "$listeners" ] || { [ -n "$running" ] && awk -v addr="127.0.0.1:$web_port" '
+    NR != 1 || $1 != "LISTEN" || $4 != addr { exit 1 }
+  ' <<<"$listeners"; }
+}
 
 valid_volume() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$ ]]; }
 # A tailnet address: IPv4 in 100.64.0.0/10.
@@ -96,12 +161,14 @@ v_start_gate() {
   id="$(cid_of)" || { echo "NOT OK: Docker did not answer (docker ps failed)"; return 1; }
   [ -n "$id" ] || { echo "NOT OK: there is no $name container (run install.sh first)"; return 1; }
   owned_ct "$id" || { echo "NOT OK: $name does not carry the compose project and homelab.owner labels; it is not this script's"; return 1; }
+  web_record_matches || { echo "NOT OK: recorded web-port differs or is unreadable"; bad=1; }
+  web_slot "$id" || { echo "NOT OK: admin port $web_port occupied, mismatched or unreadable"; bad=1; }
   pol="$(docker inspect "$id" --format '{{.HostConfig.RestartPolicy.Name}}' 2>/dev/null)" || pol="unreadable"
   [ "$pol" = "no" ] || { echo "NOT OK: restart policy is '$pol', expected no"; bad=1; }
   sb="$(saved_bindings "$id" 2>/dev/null)" || sb="unreadable"
   b="$(tr ' ' '\n' <<<"$sb" | grep -v '^$' | sort | tr '\n' ' ')"
-  if [ "$b" = "3000/tcp=127.0.0.1:3000 $dns_port/tcp=127.0.0.1:$host_dns $dns_port/udp=127.0.0.1:$host_dns " ]; then gate_mode=loopback
-  elif [ "$b" = "3000/tcp=127.0.0.1:3000 $dns_port/tcp=$ts_ip:$host_dns $dns_port/udp=$ts_ip:$host_dns " ]; then gate_mode=tailnet
+  if [ "$b" = "3000/tcp=127.0.0.1:$web_port $dns_port/tcp=127.0.0.1:$host_dns $dns_port/udp=127.0.0.1:$host_dns " ]; then gate_mode=loopback
+  elif [ "$b" = "3000/tcp=127.0.0.1:$web_port $dns_port/tcp=$ts_ip:$host_dns $dns_port/udp=$ts_ip:$host_dns " ]; then gate_mode=tailnet
   else echo "NOT OK: the saved port bindings ($sb) are not exactly loopback, nor exactly the current Tailscale address $ts_ip"; bad=1; fi
   cfg="$(config_text)"
   acct="$(account_of "$cfg")"
