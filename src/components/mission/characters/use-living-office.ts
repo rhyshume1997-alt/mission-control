@@ -70,9 +70,9 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
   // A new world on first use; with reduced motion, a fresh placement for every status change (nobody walks).
   useEffect(() => {
     // Simulated idle life (office-idle.ts) only with motion; with reduced motion nobody wanders and nothing transitions.
-    if (!walking || !world.current?.idleLife) world.current = createWorld(statuses, rng.current, { idleLife: walking });
+    if (!walking || !world.current?.idleLife) world.current = createWorld(statuses, rng.current, { idleLife: !reducedMotion && walking });
     paint();
-  }, [statuses, walking, paint]);
+  }, [statuses, reducedMotion, walking, paint]);
 
   useEffect(() => {
     placed.current.clear();
@@ -80,6 +80,7 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
   }, [geometry.room.w, geometry.room.h, geometry.size, geometry.project, paint]);
 
   useEffect(() => {
+    if (reducedMotion) return;
     if (!walking) return;
     let last = -1;
     return subscribe((now) => {
@@ -92,7 +93,7 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
       for (let i = 0; i < timeScale; i++) step(w, latest.current, dt, rng.current);
       paint();
     });
-  }, [walking, paint, timeScale]);
+  }, [reducedMotion, walking, paint, timeScale]);
 
   const register = useCallback((id: CharacterId, el: HTMLElement | null) => {
     if (el) { nodes.current.set(id, el); placed.current.delete(id); place(id); } else nodes.current.delete(id);
