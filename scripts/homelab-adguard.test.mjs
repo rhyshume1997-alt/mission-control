@@ -240,7 +240,7 @@ const cfgpy = (args, stdin = "") => {
 };
 const CHECK = (cfg, dev = DEVICE) => cfgpy(["check", "--device", dev, "--ts", TS], cfg);
 const NONCE = "0123456789ab";
-const qline = (ip, nonce = NONCE, host = `${nonce}.adguard-check.invalid`) => `${JSON.stringify({ IP: ip, T: "2026-12-07T10:00:00Z", QH: host })}\n`;
+const qline = (ip, nonce = NONCE, host = `${nonce}.adguard-check.test`, type = "A") => `${JSON.stringify({ IP: ip, QT: type, T: "2026-12-07T10:00:00Z", QH: host })}\n`;
 const nowS = () => Math.floor(Date.now() / 1000);
 const EVID = (o = {}) => JSON.stringify({ container: "c-id-1", volume: "adguard_adguard-data", device: DEVICE, ts: TS, nonce: NONCE, expires: nowS() + 86400, ...o });
 
@@ -338,17 +338,36 @@ test("config-check.py probe: only a COMPLETE record for this run's name counts, 
   assert.equal(probeOf(qline("172.18.0.1")).status, 1, "the bridge gateway alone");
   assert.equal(probeOf(qline(DEVICE) + qline("172.18.0.1")).status, 1, "any other source for the same name");
   assert.equal(probeOf(qline("100.101.7.7")).status, 1, "another tailnet device");
-  assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE.toUpperCase()}.Adguard-Check.Invalid.`)).status, 0, "case and a trailing dot do not matter");
+  assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE.toUpperCase()}.Adguard-Check.Test.`)).status, 0, "case and a trailing dot do not matter");
   assert.equal(probeOf("").status, 2, "an empty log");
   assert.equal(probeOf("__NO_LOG__\n").status, 2, "no log file");
   assert.equal(probeOf(qline(DEVICE, "aaaaaaaaaaaa")).status, 2, "another run's name (stale) is not this one");
   assert.equal(probeOf(qline(DEVICE, NONCE, "example.com")).status, 2, "other lookups are not it");
-  assert.equal(probeOf(qline(DEVICE, NONCE, `x${NONCE}.adguard-check.invalid`)).status, 2, "the nonce must start the name");
-  assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE}x.adguard-check.invalid`)).status, 2, "and be the whole first label");
+  assert.equal(probeOf(qline(DEVICE, NONCE, `x${NONCE}.adguard-check.test`)).status, 2, "the nonce must start the name");
+  assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE}x.adguard-check.test`)).status, 2, "and be the whole first label");
   const partial = qline(DEVICE).trimEnd().slice(0, -12);
   assert.equal(probeOf(partial).status, 2, "a half-written last line is not evidence");
   assert.equal(probeOf(`${partial}\n${qline("172.18.0.1", "bbbbbbbbbbbb")}`).status, 2);
-  assert.equal(probeOf(`{"IP":"${DEVICE}"}\n{"QH":"${NONCE}.adguard-check.invalid"}\n[1,2]\n"x"\n`).status, 2, "records missing a field or of another shape");
+  assert.equal(probeOf(`{"IP":"${DEVICE}"}\n{"QH":"${NONCE}.adguard-check.test"}\n[1,2]\n"x"\n`).status, 2, "records missing a field or of another shape");
+});
+
+test("phone probes require the exact fresh name, an address question and a single source", bashOpts, () => {
+  const probe = log => cfgpy(["probe", "--nonce", NONCE, "--device", DEVICE], log).status;
+  const host = NONCE.toUpperCase() + ".AdGuard-CHECK.TeSt.";
+  const unrelated = qline(DEVICE, NONCE, "ordinary.example").repeat(457);
+  assert.equal(probe(unrelated), 2);
+  for (const type of ["A", "a", "AAAA", "aAaA"]) {
+    assert.equal(probe(unrelated + qline(DEVICE, NONCE, host, type)), 0);
+    assert.equal(probe(qline("100.101.2.10", NONCE, host, type)), 1);
+  }
+  for (const type of ["HTTPS", "TXT", null, 1, "AAAA "])
+    assert.equal(probe(qline(DEVICE, NONCE, host, type)), 2);
+  assert.equal(probe(JSON.stringify({ IP: DEVICE, QH: host })), 2);
+  assert.equal(probe(qline(DEVICE, NONCE, host, "HTTPS") + qline(DEVICE)), 0);
+  assert.equal(probe(qline("172.18.0.1", NONCE, host, "HTTPS") + qline(DEVICE)), 1);
+  for (const wrong of [NONCE + ".adguard-check.invalid", host + "example.org", host + ".", "sub." + host,
+                       NONCE + ".adguard-check.example", "abcdef123456.adguard-check.test"])
+    assert.equal(probe(qline(DEVICE, NONCE, wrong)), 2, wrong);
 });
 
 test("config-check.py evidence: only unexpired evidence for exactly this container, volume, device and address", bashOpts, () => {
@@ -837,11 +856,16 @@ test("install --confirm-grant: records the owner's statement for this device and
 });
 
 test("install --check-clients: the device's own address for this run's random name publishes it and stores evidence; every other outcome puts DNS back on loopback and stores none", bashOpts, () => {
-  const CC = { ...PRE, grant: true, nonce: NONCE };
+  const CC = { ...PRE, grant: true, nonce: "ffffffffffff" }; // An environment override must never choose the challenge.
   const ok = runInstall(["--check-clients"], { ...CC, querylog: qline(DEVICE) + qline(DEVICE) });
   assert.equal(ok.status, 0, ok.out);
-  assert.match(ok.out, new RegExp(`look up this name:   nslookup ${NONCE}\\.adguard-check\\.invalid ${re(TS)}`));
-  assert.match(ok.out, /OK: the query for 0123456789ab\.adguard-check\.invalid came from 100\.101\.2\.9 itself, and from no other address/);
+  assert.match(ok.out, new RegExp(`look up this name:   nslookup ${NONCE}\\.adguard-check\\.test ${re(TS)}`));
+  assert.match(ok.out, /OK: the query for 0123456789ab\.adguard-check\.test came from 100\.101\.2\.9 itself, and from no other address/);
+  assert.match(ok.calls, /od -An -N6 -tx1 \/dev\/urandom/);
+  assert.ok(ok.out.includes("http://" + NONCE + ".adguard-check.test/"));
+  assert.match(ok.out, /Use Tailscale DNS off/);
+  assert.match(ok.out, /restore Automatic DNS/);
+  assert.doesNotMatch(ok.out, /adguard-check\.invalid|ffffffffffff/);
   assert.equal(ok.bind, TS, "published on the Tailscale address");
   assert.ok(ok.running);
   const ev = JSON.parse(ok.state["client-source.json"]);
@@ -854,6 +878,7 @@ test("install --check-clients: the device's own address for this run's random na
     ["the device and the gateway for the same name", qline(DEVICE) + qline("172.18.0.1"), 1, /NOT OK/],
     ["another tailnet device", qline("100.101.7.7"), 1, /NOT OK/],
     ["no such query yet", "", 1, /NOT YET: that query was not found/],
+    ["old suffix and routine traffic", qline(DEVICE, NONCE, NONCE + ".adguard-check.invalid") + qline(DEVICE, NONCE, "ordinary.example"), 1, /NOT YET/],
     ["an earlier run's name only (stale)", qline(DEVICE, "aaaaaaaaaaaa"), 1, /NOT YET/],
     ["a half-written record", qline(DEVICE).trimEnd().slice(0, -10), 1, /NOT YET/],
     ["no query log at all", undefined, 1, /NOT YET/],
@@ -1275,6 +1300,14 @@ test("the unit runs boot.sh through /bin/bash (start and stop), and the scripts 
 });
 
 // ---- The documents. ----
+test("docs: both phone guides cover direct lookup and recovery", () => {
+  for (const guide of [checklist, read(`${dir}/NAMED-CLIENTS.md`)]) {
+    for (const step of ["Use Tailscale DNS", "Automatic DNS", "iOS", "Android", "Safari", "Chrome", "http://<nonce>.adguard-check.test/"]) {
+      assert.ok(guide.includes(step), step);
+    }
+  }
+});
+
 test("docs: README records the design call and covers the wizard ports, loopback first, the grant, the probe, boot and what is unverified; the checklist and rollout are marked NOT RUN / not approved", () => {
   for (const t of [/web interface port 3000 and DNS server port 5353/, /Afterwards check the login page/, /## Design notes/, /## Client addresses/, /## Start at boot/, /## Tailnet access rules/, /never changes/i, /Put the test device back/, /### Restore/,
     /--confirm-grant/, /--check-clients/, /--validate/, /Known limits/, /has \*\*not\*\* been verified|NOT RUN/, /Never do that/, /correlated probe/, /config-check\.py/, /one validator|One validator/, /no waiver/i, /nothing is ever rolled back by port/, /unauthorised/i, /times? ?out|timeout/]) assert.match(readme, t);
@@ -1282,7 +1315,7 @@ test("docs: README records the design call and covers the wizard ports, loopback
   assert.doesNotMatch(readme + checklist + rollout + text + dnsText, /ingress\.nft\.in|NO_INGRESS_FILTER|client-source-bad|client-source-ok|nft (-f|delete|list)|## Ingress filter|--print-ingress`? to|--check-ingress`?\./, "the nft gate and its waiver are not described as in use");
   assert.match(checklist, /ALL NOT RUN/);
   assert.match(checklist, /other device/i);
-  for (const t of [/dig \+tcp/, /Malicious-domain blocking/, /original-DNS restore/, /Reboot, only when you choose/, /If it will not start/, /Expected/, /--confirm-grant/, /--check-clients/, /timeout/, /connection refused/i, /nslookup <nonce>\.adguard-check\.invalid/, /--validate/]) assert.match(checklist, t);
+  for (const t of [/dig \+tcp/, /Malicious-domain blocking/, /original-DNS restore/, /Reboot, only when you choose/, /If it will not start/, /Expected/, /--confirm-grant/, /--check-clients/, /timeout/, /connection refused/i, /nslookup <nonce>\.adguard-check\.test/, /--validate/]) assert.match(checklist, t);
   assert.match(rollout, /needs your separate approval/i);
   assert.match(rollout, /## Rollback/);
   assert.match(rollout, /rehears/i);
@@ -1309,15 +1342,20 @@ test("named clients require exact membership, distinct names and the original so
     assert.notEqual(r.status,0,invalid);
     nothingStarted(r);
   }
-  const second = qline(other,"abcdef123456");
+  const second = qline(other, "abcdef123456", "ABCDEF123456.Adguard-Check.Test.", "aaaa");
   const opts = { ...READY, config, clients, grant:true, confirmed:clients, querylog:qline(DEVICE)+second };
   const run = (changes) => runInstall(["--check-clients"], {...opts,...changes});
   const result = run({});
   assert.equal(result.status,0,result.out);
+  assert.ok(result.out.includes("http://" + NONCE + ".adguard-check.test/"));
+  assert.ok(result.out.includes("http://abcdef123456.adguard-check.test/"));
+  assert.match(result.out, /Use Tailscale DNS off/);
+  assert.match(result.out, /restore Automatic DNS/);
   const proof = JSON.parse(result.state["client-source.json"]);
   assert.deepEqual(proof.proofs, { [DEVICE]: NONCE, [other]: "abcdef123456" });
-  assert.equal(run({logAfterStop:true}).status,0);
-  for(const querylog of [qline(DEVICE),second,opts.querylog+qline("172.18.0.1"),qline(other)+qline(DEVICE,"abcdef123456"),qline(DEVICE,NONCE,NONCE+".wrong.invalid")+second]){
+  const flushed = run({logAfterStop:true});
+  assert.equal(flushed.status, 0, flushed.out);
+  for(const querylog of [qline(DEVICE),second,opts.querylog+qline("172.18.0.1"),qline(other)+qline(DEVICE,"abcdef123456"),qline(DEVICE,NONCE,NONCE+".wrong.test")+second,qline(DEVICE,NONCE,NONCE+".adguard-check.invalid")+second]){
     const bad=run({querylog});
     assert.notEqual(bad.status,0);
     assert.equal(bad.bind,"127.0.0.1",bad.out);

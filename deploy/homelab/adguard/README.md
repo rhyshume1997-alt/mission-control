@@ -215,9 +215,9 @@ Risk: a real AdGuard config may contain a construct the strict reader refuses; i
 checklist finds out on the Lenovo).
 
 **Client source** is a correlated probe, not a log scan. `--check-clients` makes a random name
-(`<12 hex>.adguard-check.invalid`), publishes DNS on the Tailscale address for the check only, asks you to look it up from the
+(`<12 hex>.adguard-check.test`), publishes DNS on the Tailscale address for the check only, asks you to look it up from the
 test device, and finds that exact query among complete records in AdGuard's query log (a partial line is ignored). It passes
-only if every record for that name came from the device's own address. It then writes evidence bound to the container id,
+only if an A or AAAA lookup was logged and every record for that name came from the device's own address. It then writes evidence bound to the container id,
 volume, device, Tailscale address and nonce, valid for 7 days. A failed or inconclusive check puts DNS back on loopback and
 removes the evidence. After the 7 days (or if the container is recreated, the volume or device changes) the evidence no longer
 matches: `boot.sh` leaves a Tailscale-bound container stopped, and `install.sh` puts DNS back on loopback, until you repeat
@@ -256,8 +256,13 @@ Then the allowlist refuses the device, or someone is tempted to allow the gatewa
 everything through. **Never do that.** The check is a correlated probe ("Design notes"):
 
 1. `sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --check-clients` (after `--confirm-grant`).
-2. It prints a name such as `<nonce>.adguard-check.invalid` and the command to run on the test device:
-   `nslookup <nonce>.adguard-check.invalid <TS>`. (The name does not exist; AdGuard logs the query either way.)
+2. It prints a name such as `<nonce>.adguard-check.test` and the command to run on the test device:
+   `nslookup <nonce>.adguard-check.test <TS>`. For Safari or Chrome follow the [phone check](NAMED-CLIENTS.md#phone-check).
+   Use the full printed `http://<nonce>.adguard-check.test/` on the assigned device only. Keep Use Tailscale DNS off during
+   the check and restore Automatic DNS immediately on failure. A browser error alone proves nothing.
+   [RFC 6761 §6.2](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.2) directs client resolvers to send
+   `.test` names to the configured DNS server. The old `.invalid` suffix can be answered locally and cannot satisfy
+   a new challenge. Existing stored evidence retains its original validation rules.
 3. It waits (up to 5 minutes; `HOMELAB_ADGUARD_PROBE_WAIT`), reading the query log (`work/data/querylog.json`, written to
    disk about once a minute). If the query is not there yet it stops AdGuard for a moment so the log reaches the disk, and
    reads once more.
@@ -391,7 +396,7 @@ folder changes the router or DHCP. A note on a Tailscale exit node, a separate t
 - The seed patch (`seed-patch.awk`) relies on AdGuard's config having a top-level `dns:` section with the keys `upstream_dns`,
   `bootstrap_dns`, `upstream_dns_file`, `fallback_dns`, `allowed_clients` and `port`, as in AdGuard's source. It is tested on
   a labelled fixture, not a file written by a real AdGuard. If the section is not a plain block it refuses and changes nothing.
-- The client-source probe assumes `work/data/querylog.json`, one JSON object per line with `"IP"` and `"QH"` fields, as in
+- The client-source probe assumes `work/data/querylog.json`, one JSON object per line with `"IP"`, `"QH"` and `"QT"` fields, as in
   AdGuard's source; not confirmed against a real one.
 - Your grant confirmation is your statement; the script cannot read the tailnet policy.
 - The firewall is not touched and there is no custom ingress filter by design ("Design notes"); the grant, `allowed_clients`

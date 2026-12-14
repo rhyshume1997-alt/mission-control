@@ -676,11 +676,18 @@ if [ "$account" = "ready" ]; then
   else say "WARNING: the self-test lookup did not answer (upstreams unreachable, or DNS not started). Check: sudo docker logs $name"; fi
 fi
 
-# ---- --check-clients: a correlated probe from the test device, through the temporary, single-device publication ----
+# ---- --check-clients: a separate, freshly generated name for each authorised source ----
+new_token() {
+  od -An -N6 -tx1 /dev/urandom | tr -d ' \n'
+}
+phone_lookup() {
+  say "Only on $1, enter the entire URL in Safari or Chrome (including http:// and the final slash):"
+  say "http://$2/"
+  say "A page error is expected. Only the matching A or AAAA query in AdGuard proves the source."
+}
 read_log() { helper_ro "$volume" 'f=/data/work/data/querylog.json; if [ -f "$f" ]; then tail -n 2000 "$f"; else echo __NO_LOG__; fi' 2>/dev/null || echo __UNREADABLE__; }
 write_evidence() { # bound to the container that is there now
-  local cid
-  cid="$(cid_of)"
+  [ "$(cid_of)" = "$cid" ] || { demote_to_loopback; fail "container changed during the check"; }
   (umask 077 && printf '{"container":"%s","volume":"%s","device":"%s","ts":"%s","nonce":"%s","expires":%s}\n' "$cid" "$volume" "$device" "$ts_ip" "$nonce" "$(( $(date +%s) + evidence_days * 86400 ))" > "$state_dir/client-source.json")
 }
 demote_to_loopback() {
@@ -698,16 +705,21 @@ demote_to_loopback() {
 }
 if [ "$mode" = "--check-clients" ]; then
   [ "$config_ok" = 1 ] || { demote_to_loopback; fail "config changed during publication"; }
+  rm -f "$state_dir/client-source.json"
+  cid="$(cid_of)"
+  [ -n "$cid" ] || fail "missing container"
+  limit="${HOMELAB_ADGUARD_PROBE_WAIT:-300}"
+  say "Phone check ($limit seconds): stay on Wi-Fi with Tailscale connected. Turn Use Tailscale DNS off and use only $ts_ip for Wi-Fi DNS."
+  say "If the check fails, times out or is interrupted, restore Automatic DNS immediately. Do not reuse a name."
   if [ "$batch" = 1 ]; then
-    rm -f "$state_dir/client-source.json"
-    cid="$(cid_of)"
-    [ -n "$cid" ] || fail "missing container"
     nonces=""
     for ip in "${clients[@]}"; do
-      token="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
-      [[ $token =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "invalid random name"; }
+      token="$(new_token)" && [[ $token =~ ^[0-9a-f]{12}$ && ,$nonces, != *",$token,"* ]] \
+        || { demote_to_loopback; fail "invalid or repeated random name"; }
       nonces="${nonces:+$nonces,}$token"
-      say "Only from $ip run: nslookup $token.adguard-check.invalid $ts_ip"
+      pname="$token.adguard-check.test"
+      say "Only from $ip run: nslookup $pname $ts_ip"
+      phone_lookup "$ip" "$pname"
     done
     scan_clients() {
       rc=0
@@ -716,7 +728,7 @@ if [ "$mode" = "--check-clients" ]; then
     waited=0; stopped=0
     while :; do
       scan_clients
-      [ "$rc" = 2 ] && [ "$waited" -lt "${HOMELAB_ADGUARD_PROBE_WAIT:-300}" ] || break
+      [ "$rc" = 2 ] && [ "$waited" -lt "$limit" ] || break
       sleep 5; waited=$((waited+5))
     done
     if [ "$rc" = 2 ]; then
@@ -733,12 +745,11 @@ if [ "$mode" = "--check-clients" ]; then
     say "Verified all sources for $device. Recheck after topology or membership changes."
     trap - EXIT; exit 0
   fi
-  nonce="${HOMELAB_ADGUARD_NONCE:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}"
-  [[ $nonce =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "could not make a random check name."; }
-  pname="$nonce.adguard-check.invalid"
-  limit="${HOMELAB_ADGUARD_PROBE_WAIT:-300}"
+  nonce="$(new_token)" && [[ $nonce =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "could not make a random check name."; }
+  pname="$nonce.adguard-check.test"
   say "DNS is published on $ts_ip FOR THIS CHECK ONLY. AdGuard answers only $device there, and your Tailscale grant lets only that device reach it."
   say "NOW, from the test device, look up this name:   nslookup $pname $ts_ip"
+  phone_lookup "$device" "$pname"
   say "Waiting up to ${limit}s for that exact query to appear in AdGuard's query log..."
   waited=0; rc=2; seen_from=""
   while :; do
@@ -763,7 +774,7 @@ if [ "$mode" = "--check-clients" ]; then
     0) say "OK: the query for $pname came from $device itself, and from no other address. Evidence stored for $evidence_days days, bound to this container, volume, device and address; DNS stays on $ts_ip."
        trap - EXIT; exit 0 ;;
     1) demote_to_loopback; fail "NOT OK: the query for $pname was logged from ${seen_from:-another address} instead of $device. Docker is probably rewriting the source address (README.md, \"Client addresses\"). Never allow the gateway or a subnet instead." ;;
-    *) demote_to_loopback; fail "NOT YET: that query was not found in AdGuard's query log, so nothing is proven. Look the name up from the test device and run --check-clients again." ;;
+    *) demote_to_loopback; fail "NOT YET: that query was not found in AdGuard's query log, so nothing is proven. Restore Automatic DNS on the phone. Run --check-clients again for a fresh name." ;;
   esac
 fi
 

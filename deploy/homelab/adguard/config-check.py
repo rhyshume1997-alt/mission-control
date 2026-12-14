@@ -229,7 +229,12 @@ def valid_list(value, ts):
 
 
 def sources(text, nonce):
+    # RFC 6761 section 6.2 asks stub resolvers to query their configured server.
+    # A browser may also ask for HTTPS. Only an address question proves the
+    # lookup, but any other source for the exact name still invalidates it.
+    expected = nonce + ".adguard-check.test"
     seen = set()
+    address_query = False
     for line in text.splitlines():
         try:
             row = json.loads(line)
@@ -237,9 +242,12 @@ def sources(text, nonce):
             continue
         if (isinstance(row, dict) and isinstance(row.get("IP"), str)
                 and isinstance(row.get("QH"), str)
-                and row["QH"].lower().removesuffix(".") == nonce + ".adguard-check.invalid"):
+                and row["QH"].isascii() and row["QH"].lower().removesuffix(".") == expected):
             seen.add(row["IP"])
-    return seen
+            kind = row.get("QT")
+            if isinstance(kind, str) and kind.upper() in ("A", "AAAA"):
+                address_query = True
+    return seen, address_query
 
 
 def valid_proofs(proofs, device):
@@ -279,23 +287,28 @@ def main():
         sys.exit(0 if valid_list(opt("--device"), opt("--ts")) else 1)
     elif cmd == "probe":
         nonce, device = opt("--nonce").lower(), opt("--device")
-        seen = sources(text, nonce)
-        if not seen:
+        if not re.fullmatch("[0-9a-f]{12}", nonce) or not tailnet(device):
+            sys.exit(1)
+        seen, address_query = sources(text, nonce)
+        if not seen or (seen == {device} and not address_query):
             sys.exit(2)
         print(" ".join(sorted(seen)))
         sys.exit(0 if seen == {device} else 1)
     elif cmd == "batch":
         device = opt("--device")
-        proofs = dict(zip(device.split(","), opt("--nonces").split(",")))
+        tokens = opt("--nonces").split(",")
+        if len(tokens) != len(device.split(",")):
+            sys.exit(1)
+        proofs = dict(zip(device.split(","), tokens))
         if not valid_list(device, opt("--ts")) or not valid_proofs(proofs, device):
             sys.exit(1)
         missing = False
         for ip, nonce in proofs.items():
-            seen = sources(text, nonce)
+            seen, address_query = sources(text, nonce)
             if seen and seen != {ip}:
                 print("wrong source for " + ip)
                 sys.exit(1)
-            missing |= not seen
+            missing |= not address_query
         if missing:
             sys.exit(2)
         print(json.dumps(dict(version=2, container=opt("--container"), volume=opt("--volume"),
