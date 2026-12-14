@@ -365,6 +365,7 @@ const name = "adguard-adguard-1";
 const D = "$";
 const NETS = "adguard_adguard|adguard_adguard ";
 const stubs = {
+  od: String.raw`if [ -f "$SC_DIR/first-token" ]; then echo abcdef123456; else touch "$SC_DIR/first-token"; echo 0123456789ab; fi`,
   id: String.raw`echo "$SC_UID"`,
   sleep: "true",
   flock: String.raw`[ "$SC_LOCK_BUSY" != 1 ]`,
@@ -490,7 +491,7 @@ function setup(s) {
   }
   mkdirSync(state, { recursive: true });
   const evidence = s.evidence === true ? EVID() : s.evidence ? (typeof s.evidence === "string" ? s.evidence : EVID(s.evidence)) : undefined;
-  for (const [f, v] of Object.entries({ "data-volume": s.recorded, uid: s.recordedUid, "test-device": s.recordedDevice, "ts-ip": s.recordedTs, "grant-confirmed": s.grant ? `${DEVICE} ${TS} 2026-12-07T10:00:00Z` : undefined, "client-source.json": evidence })) if (v) write(`${state}/${f}`, `${v}\n`);
+  for (const [f, v] of Object.entries({ "data-volume": s.recorded, uid: s.recordedUid, "test-device": s.recordedDevice, "ts-ip": s.recordedTs, "grant-confirmed": s.grant ? `${s.confirmed ?? DEVICE} ${TS} 2026-12-07T10:00:00Z` : undefined, "client-source.json": evidence })) if (v) write(`${state}/${f}`, `${v}\n`);
   if (s.config !== undefined) { mkdirSync(`${tmp}/dataconf`); write(`${tmp}/dataconf/AdGuardHome.yaml`, s.config === "ready" ? FIXTURE() : s.config === "seeded" ? FIXTURE(true, SEEDED()) : s.config === "open" ? FIXTURE(false) : s.config); }
   if (s.running) write(`${tmp}/up`, "");
   if (s.wizardLeftover) write(`${tmp}/wizard`, "");
@@ -516,6 +517,7 @@ function setup(s) {
     HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_TEST_DEVICE: s.device ?? "", HOMELAB_ADGUARD_NONCE: s.nonce ?? "", HOMELAB_ADGUARD_PROBE_WAIT: "0",
     HOMELAB_ADGUARD_BOOT_TRIES: "3", HOMELAB_ADGUARD_BOOT_PAUSE: "0", HOMELAB_ADGUARD_LOCK_WAIT: "1",
   };
+  if (s.clients !== undefined) env.HOMELAB_ADGUARD_CLIENTS = s.clients;
   return { tmp, state, installDir, env };
 }
 function collect(r, tmp, state) {
@@ -1267,5 +1269,43 @@ test("docs: every inline command that touches Docker, nft, systemd or the instal
     for (const m of t.matchAll(/`((?:sudo )?(?:docker |nft |systemctl (?!status)|deploy\/homelab\/adguard\/install\.sh)[^`]*)`/g)) {
       assert.match(m[1], /^sudo /, `${n}: '${m[1]}' lacks sudo`);
     }
+  }
+});
+
+test("named clients require exact membership, distinct names and the original source for each", bashOpts, () => {
+  const other = "100.101.2.10", clients = DEVICE + "," + other;
+  const config = FIXTURE(true, SEEDED({ allowed: [DEVICE, other, "127.0.0.1", "::1"] }));
+  assert.notEqual(CHECK(FIXTURE(true, SEEDED({ allowed: [clients] })),clients).status,0);
+  const seed = runInstall(["--apply-seed"], { ...READY, clients });
+  assert.equal(seed.status, 0, seed.out);
+  assert.equal(seed.config, config);
+  assert.equal(seed.state["test-device"], clients);
+  for (const invalid of ["", DEVICE+",", DEVICE+","+DEVICE, clients+","+TS, clients+",192.168.0.1", clients+"/32", clients+",100.100.100.100", clients+",100.70.1.1,100.70.1.2,100.70.1.3,100.70.1.4"]) {
+    const r = runInstall(["--confirm-grant"], { ...READY, clients: invalid });
+    assert.notEqual(r.status,0,invalid);
+    nothingStarted(r);
+  }
+  const second = qline(other,"abcdef123456");
+  const opts = { ...READY, config, clients, grant:true, confirmed:clients, querylog:qline(DEVICE)+second };
+  const run = (changes) => runInstall(["--check-clients"], {...opts,...changes});
+  const result = run({});
+  assert.equal(result.status,0,result.out);
+  const proof = JSON.parse(result.state["client-source.json"]);
+  assert.deepEqual(proof.proofs, { [DEVICE]: NONCE, [other]: "abcdef123456" });
+  assert.equal(run({logAfterStop:true}).status,0);
+  for(const querylog of [qline(DEVICE),second,opts.querylog+qline("172.18.0.1"),qline(other)+qline(DEVICE,"abcdef123456"),qline(DEVICE,NONCE,NONCE+".wrong.invalid")+second]){
+    const bad=run({querylog});
+    assert.notEqual(bad.status,0);
+    assert.equal(bad.bind,"127.0.0.1",bad.out);
+    assert.equal(bad.state["client-source.json"],null);
+  }
+  nothingStarted(run({confirmed:DEVICE}));
+  const boot = (change) => runBoot([], {...BOOT_ON,config,confirmed:clients,recordedDevice:clients,evidence:JSON.stringify({...proof,checked:nowS()-100*86400,...change})});
+  const restarted=boot({});
+  assert.equal(restarted.status,0,restarted.out);
+  for(const change of [{proofs:{[DEVICE]:NONCE}},{proofs:{[DEVICE]:NONCE,[other]:NONCE}},{device:DEVICE},{ts:other},{container:"other"},{volume:"other"},{checked:0}]){
+    const bad=boot(change);
+    assert.notEqual(bad.status,0);
+    nothingStarted(bad);
   }
 });

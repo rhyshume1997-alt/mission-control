@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs AdGuard Home on the Lenovo from compose.yml beside this script, as an isolated DNS test for ONE device over
+# For one to five named devices use HOMELAB_ADGUARD_CLIENTS (NAMED-CLIENTS.md).
+# Legacy pilot for ONE device over
 # Tailscale, then proves it is up, pinned and private. Run it yourself from the repository folder, connected with:
 #   ssh -L 3000:127.0.0.1:3000 <lenovo>
 #
@@ -149,14 +150,25 @@ recorded_ts=""
 if [ -f "$state_dir/ts-ip" ]; then recorded_ts="$(tr -d '[:space:]' < "$state_dir/ts-ip")"; fi
 [ -z "$recorded_ts" ] || [ "$recorded_ts" = "$ts_ip" ] || say "The Lenovo's Tailscale address is now $ts_ip (was $recorded_ts)."
 
-# The one test device: a tailnet address that is not the Lenovo itself.
+# A single legacy device or an explicit ordered list. Never merge inputs.
 recorded_device=""
-if [ -f "$state_dir/test-device" ]; then recorded_device="$(tr -d '[:space:]' < "$state_dir/test-device")"; fi
-device="${HOMELAB_ADGUARD_TEST_DEVICE:-$recorded_device}"
-if [ -n "$device" ]; then
-  tailnet_ip "$device" || fail "'$device' is not a Tailscale address (100.64.0.0 to 100.127.255.255); one device, by that address. Nothing was changed."
-  [ "$device" != "$ts_ip" ] || fail "'$device' is the Lenovo's own address; give the test device's. Nothing was changed."
+if [ -f "$state_dir/test-device" ]; then recorded_device="$(cat "$state_dir/test-device")"; fi
+batch=0
+if [ -n "${HOMELAB_ADGUARD_CLIENTS+x}" ]; then
+  [ -n "$HOMELAB_ADGUARD_CLIENTS" ] && [ -z "${HOMELAB_ADGUARD_TEST_DEVICE:-}" ] || fail "give one non-empty client list only"
+  device="$HOMELAB_ADGUARD_CLIENTS"
+  batch=1
+else
+  device="${HOMELAB_ADGUARD_TEST_DEVICE:-$recorded_device}"
+  if [[ $device == *,* ]]; then
+    [ -z "${HOMELAB_ADGUARD_TEST_DEVICE:-}" ] || fail "use HOMELAB_ADGUARD_CLIENTS for lists"
+    batch=1
+  fi
 fi
+if [ -n "$device" ]; then
+  cfgpy clients --device "$device" --ts "$ts_ip" </dev/null || fail "invalid Tailscale client list or Lenovo's own address. Nothing was changed."
+fi
+IFS=, read -ra clients <<< "$device"
 for m in --apply-seed --confirm-grant --check-clients; do
   [ "$mode" != "$m" ] || [ -n "$device" ] \
     || fail "say which ONE device may use AdGuard, by its Tailscale address: sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x.y.z> $0 $m. Nothing was changed."
@@ -166,7 +178,9 @@ if [ "$mode" = "--confirm-grant" ]; then
   (umask 077 && printf '%s %s %s\n' "$device" "$ts_ip" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/grant-confirmed")
   say "Recorded: you have confirmed that the Tailscale access rules let ONLY $device reach $ts_ip on port 53 (TCP and UDP), and that an"
   say "unauthorised device's attempt timed out rather than being refused (README.md, \"Design notes\"). Nothing else was changed."
-  say "This is your statement, not something this script can see. Next: sudo HOMELAB_ADGUARD_TEST_DEVICE=$device $0 --check-clients"
+  setting=HOMELAB_ADGUARD_TEST_DEVICE
+  if [ "$batch" = 1 ]; then setting=HOMELAB_ADGUARD_CLIENTS; fi
+  say "This is your statement, not something this script can see. Next: sudo $setting=$device $0 --check-clients"
   exit 0
 fi
 
@@ -499,7 +513,10 @@ if [ "$mode" = "--apply-seed" ]; then
   [ "$upstreams" -ge 1 ] || { rm -f "$frag.new"; fail "dns-seed.yaml names no encrypted upstream; nothing was changed."; }
   # An upstream file would be used in place of the list, and fallbacks could be plain: both are cleared. AdGuard answers
   # only the test device (and its own loopback, for the self-test below).
-  printf 'upstream_dns_file: ""\nfallback_dns:\nallowed_clients:\n  - %s\n  - 127.0.0.1\n  - ::1\n' "$device" >> "$frag.new"
+  {
+    printf 'upstream_dns_file: ""\nfallback_dns:\nallowed_clients:\n'
+    printf '  - %s\n' "${clients[@]}" 127.0.0.1 ::1
+  } >> "$frag.new"
   chmod 644 "$frag.new"
   mv -f "$frag.new" "$frag"
   seed_stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -626,7 +643,8 @@ if [ "$account" = "ready" ]; then
   if check_seeded "$cfg"; then
     config_ok=1
     say "Upstream DNS: the reviewed encrypted set only, no upstream file, no fallbacks, no per-client overrides (typed check)."
-    say "Who it answers: exactly one tailnet device ($device) and its own loopback."
+    if [ "$batch" = 1 ]; then say "Who it answers: only $device and loopback."
+    else say "Who it answers: exactly one tailnet device ($device) and its own loopback."; fi
   else
     say "NOT the reviewed DNS config: $seed_msg. Run --apply-seed."
   fi
@@ -654,6 +672,42 @@ demote_to_loopback() {
   fi
 }
 if [ "$mode" = "--check-clients" ]; then
+  [ "$config_ok" = 1 ] || { demote_to_loopback; fail "config changed during publication"; }
+  if [ "$batch" = 1 ]; then
+    rm -f "$state_dir/client-source.json"
+    cid="$(cid_of)"
+    [ -n "$cid" ] || fail "missing container"
+    nonces=""
+    for ip in "${clients[@]}"; do
+      token="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+      [[ $token =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "invalid random name"; }
+      nonces="${nonces:+$nonces,}$token"
+      say "Only from $ip run: nslookup $token.adguard-check.invalid $ts_ip"
+    done
+    scan_clients() {
+      rc=0
+      proof="$(read_log | cfgpy batch --nonces "$nonces" --device "$device" --container "$cid" --volume "$volume" --ts "$ts_ip")" || rc=$?
+    }
+    waited=0; stopped=0
+    while :; do
+      scan_clients
+      [ "$rc" = 2 ] && [ "$waited" -lt "${HOMELAB_ADGUARD_PROBE_WAIT:-300}" ] || break
+      sleep 5; waited=$((waited+5))
+    done
+    if [ "$rc" = 2 ]; then
+      emergency_stop || fail "could not stop for log flush"
+      stopped=1
+      scan_clients
+    fi
+    if [ "$rc" != 0 ] || [ "$(cid_of)" != "$cid" ]; then
+      demote_to_loopback; fail "missing or mismatched source evidence"
+    fi
+    (umask 077 && printf '%s\n' "$proof" > "$state_dir/client-source.json.new" && mv "$state_dir/client-source.json.new" "$state_dir/client-source.json")
+    v_start_gate >/dev/null || { demote_to_loopback; fail "validator refused client set"; }
+    if [ "$stopped" = 1 ]; then docker start "$cid" >/dev/null || { demote_to_loopback; fail "could not restart"; }; fi
+    say "Verified all sources for $device. Recheck after topology or membership changes."
+    trap - EXIT; exit 0
+  fi
   nonce="${HOMELAB_ADGUARD_NONCE:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}"
   [[ $nonce =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "could not make a random check name."; }
   pname="$nonce.adguard-check.invalid"
@@ -732,7 +786,9 @@ case "$account" in
   needed) say "Done, admin-only. Next: open http://localhost:$web_port through your SSH session, make the admin account (web port 3000 and DNS port 5353, both set explicitly in the wizard), check the login page loads, then run --apply-seed." ;;
   ready)
     if [ "$dns_mode" = on ]; then
+      if [ "$batch" = 1 ]; then say "Verified DNS on $ts_ip for $device only."; else
       say "Done. DNS is on $ts_ip for $device, with valid client-source evidence. Point ONE device ($device) at $ts_ip as its DNS server (README.md, \"Point one device at it\"). Nothing else uses it; the household's DNS is untouched."
+      fi
     else
       say "Done: DNS is on loopback only, not on the Tailscale address. To move it: $dns_why."
     fi ;;
