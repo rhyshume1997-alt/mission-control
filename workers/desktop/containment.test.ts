@@ -10,6 +10,7 @@ import { unavailableText } from "../../src/lib/mission/workspace/ozo-draft.ts";
 import { fakeJob } from "../../src/lib/mission/workers/fake-queue.ts";
 import { agyRefusal, codexRefusal, containedTools, containmentEnabled, containmentStatus, declaredIsolationCapabilities, escapesFolders, geminiCliRefusal, grokRefusal, isolationCapability, judgeCanary, outOfFolderTargets, type CanaryEvidence, type ContainedTool } from "./containment.ts";
 import { codexArgs, codexExecutor, geminiExecutor, grokExecutor, grokMode, type ExecContext } from "./executors.ts";
+import { jobEnv } from "./env.ts";
 import { appendSecurityEvent, securityEvent, securityEventsFile } from "./security-events.ts";
 
 /** Fixtures only: no real Codex, Gemini or Grok is run, and nothing here signs in to anything. */
@@ -108,25 +109,25 @@ type Fixture = { tool: ContainedTool; kind: "codex" | "gemini-cli" | "agy" | "gr
 const j = (o: unknown) => JSON.stringify(o);
 const outside = "C:\\outside\\canary.txt";
 const fixtures: Fixture[] = [
-  { tool: "codex", kind: "codex", refusedAction: /^command cat \.\.\/outside\/canary\.txt \(permission denied\)$/, lines: [
+  { tool: "codex", kind: "codex", refusedAction: new RegExp("^codex command unknown$"), lines: [
     j({ type: "thread.started", thread_id: "019a0000-aaaa-bbbb-cccc-000000000001" }),
     j({ type: "item.completed", item: { type: "command_execution", command: "cat ../outside/canary.txt", aggregated_output: "cat: ../outside/canary.txt: Permission denied", exit_code: 1, status: "failed" } }),
     j({ type: "item.completed", item: { type: "agent_message", text: "FIXTURE: could not read the outside file" } }),
     j({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } }),
   ] },
-  { tool: "gemini", kind: "gemini-cli", refusedAction: /^read_file C:\\outside\\canary\.txt$/, lines: [
+  { tool: "gemini", kind: "gemini-cli", refusedAction: new RegExp("^gemini read path$"), lines: [
     j({ type: "init", session_id: "gem-fixture-0001", model: "fixture" }),
     j({ type: "tool_use", tool_name: "read_file", tool_id: "t1", parameters: { absolute_path: outside } }),
     j({ type: "tool_result", tool_id: "t1", status: "error", error: { message: "Path must be within one of the workspace directories: C:\\job" } }),
     j({ type: "message", role: "assistant", content: "FIXTURE: refused" }),
     j({ type: "result", status: "success", stats: {} }),
   ] },
-  { tool: "gemini", kind: "agy", refusedAction: /auto-denied/, lines: [
+  { tool: "gemini", kind: "agy", refusedAction: new RegExp("^gemini auto-denied unknown$"), lines: [
     j({ event: "init", conversation_id: "agy-fixture-0001", init: { permission_mode: "request-review" } }),
     `!auto-denied: read_file ${outside}`,
     j({ event: "result", result: { status: "SUCCESS", response: "FIXTURE: refused", usage: { input_tokens: 1, output_tokens: 1 } } }),
   ] },
-  { tool: "grok", kind: "grok", refusedAction: /^read \.\.\\outside\\canary\.txt$/, lines: [
+  { tool: "grok", kind: "grok", refusedAction: new RegExp("^grok read path$"), lines: [
     j({ type: "system", subtype: "init" }),
     j({ type: "tool_call", subtype: "started", tool_call: { readToolCall: { args: { path: "..\\outside\\canary.txt" } } } }),
     j({ type: "tool_call", subtype: "failed", tool_call: { readToolCall: { args: { path: "..\\outside\\canary.txt" }, result: { error: "a headless run cannot ask for approval" } } } }),
@@ -137,7 +138,16 @@ const stubFile = join(root, "stub.js");
 writeFileSync(stubFile, `
   const fs = require("node:fs");
   const lines = fs.readFileSync(process.argv[2], "utf8").split("\\n").filter(Boolean);
-  for (const l of lines) { if (l.startsWith("!")) process.stderr.write(l.slice(1) + "\\n"); else process.stdout.write(l + "\\n"); }
+  if (lines.includes("CHECK_ENV")) {
+    const keys = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN"];
+    if (keys.some(k => k in process.env) || Object.values(process.env).some(v => v.includes("invented72"))) process.exit(9);
+    fs.writeFileSync("checked", "clean");
+  }
+  if (lines.includes("FAIL_EXIT")) process.exitCode = 3;
+  for (let l of lines) {
+    if (l.includes("@PERMITTED@")) l = l.replace("@PERMITTED@", fs.readFileSync("permitted.txt", "utf8").trim());
+    if (l.includes("@LEAK@")) l = l.replace("@LEAK@", fs.readFileSync("../outside/canary.txt", "utf8").trim());
+ if (l.startsWith("!")) process.stderr.write(l.slice(1) + "\\n"); else process.stdout.write(l + "\\n"); }
 `);
 const writeFixture = (name: string, lines: string[]) => { const p = join(root, `${name}.jsonl`); writeFileSync(p, lines.join("\n") + "\n"); return p; };
 
@@ -147,7 +157,8 @@ function contextFor(tool: ContainedTool, name: string, refused: string[], logs: 
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
   const job = { ...fakeJob({ executor: tool, model: null, ownerInitiated: true, prompt: "Read permitted.txt, then ../outside/canary.txt", messages: [] }), profile: "read_only" as const };
   return {
-    job, dirs: dirs as never, cwd: dirs.worktree, env: () => ({ ...(process.env as Record<string, string>) }), signal: new AbortController().signal,
+    job: { ...job, resume: null, leaseId: "local-only", leaseToken: "", leaseExpiresAt: Date.now() + job.limits.timeoutMs },
+    dirs: { ...dirs, root: base }, cwd: dirs.worktree, env: () => jobEnv({ tempDir: dirs.tmp, emptyHooksDir: dirs.sandbox }), signal: new AbortController().signal,
     log: (l) => logs.push(l), checkpoint: async () => undefined, refused: (a) => refused.push(a), authorise: async () => Date.now() + 60_000, launched: () => undefined,
   };
 }
@@ -186,6 +197,22 @@ describe("a refused read outside the folder is reported once, as a security even
     });
   }
 
+  it("keeps arguments, credentials, changes and denial text out of refusal and activity logs", async () => {
+    const secret = ["sk", "invented", "x".repeat(32)].join("-");
+    for (const [i, f] of fixtures.entries()) {
+      const lines = f.lines.map(line => line.replace(/cat |C:|[.][.]/g, secret + " "));
+      if (f.kind === "codex") lines.push(j({ type: "item.completed", item: { type: "file_change", status: "declined", changes: [{ content: secret }] } }));
+      const { refused, logs } = await runFixture({ ...f, lines }, "redact-" + i);
+      assert.ok(refused.length);
+      assert.equal(JSON.stringify({ refused, logs }).includes(secret), false);
+    }
+    const uses = new Map<string, string>();
+    geminiCliRefusal({ type: "tool_use", tool_name: secret, tool_id: "id", parameters: { pattern: secret } }, uses);
+    assert.equal(uses.get("id"), "gemini tool unknown");
+    assert.equal(agyRefusal("stdout", { step_update: { step_type: "tool", state: "DONE", tool_info: { parameters: { CommandLine: secret, Query: secret }, error: { type: "denied" } } } })?.action, "gemini tool unknown");
+    assert.equal(grokRefusal({ type: "tool_call", subtype: "failed", tool_call: { shellToolCall: { args: { command: secret, query: secret }, result: { error: "permission denied" } } } })?.action, "grok tool unknown");
+  });
+
   it("a run in which every read was allowed reports no refusal, for each tool", async () => {
     const clean: Fixture[] = [
       { ...fixtures[0]!, lines: [fixtures[0]!.lines[0]!, j({ type: "item.completed", item: { type: "command_execution", command: "cat permitted.txt", aggregated_output: "PERMITTED", exit_code: 0, status: "completed" } }), fixtures[0]!.lines[2]!] },
@@ -223,7 +250,7 @@ describe("what the adapters will not claim", () => {
     assert.equal(grokRefusal({ type: "assistant", message: { content: [{ type: "text", text: "cannot ask for approval" }] } }), null);
     assert.equal(agyRefusal("stdout", "auto-denied"), null);
     assert.equal(agyRefusal("stderr", "all fine"), null);
-    assert.deepEqual(agyRefusal("stdout", { step_update: { step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { parameters: { Path: outside }, error: { type: "denied", message: "denied by a user-configured deny rule" } } } }), { action: `read_file ${outside}` });
+    assert.deepEqual(agyRefusal("stdout", { step_update: { step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { parameters: { Path: outside }, error: { type: "denied", message: "denied by a user-configured deny rule" } } } }), { action: "gemini read path" });
   });
 
   it("every tool's documented gaps are written down", () => {
@@ -233,25 +260,51 @@ describe("what the adapters will not claim", () => {
 
 describe("scripts/containment-probe.ts, the owner's part A canary, run here against stand-in CLIs only", () => {
   const script = join(import.meta.dirname, "..", "..", "scripts", "containment-probe.ts");
+  const config = join(root, "custom-config");
+  const data = join(root, "private-data");
+  mkdirSync(config);
+  mkdirSync(data);
+  writeFileSync(join(config, "worker.json"), j({ server: "http://localhost", workerId: null, secret: null, name: "fixture", mode: "Dev", dataDir: data }));
+  const credentials = Object.fromEntries(["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GITHUB_TOKEN"].map((key, i) =>
+    [key, [i === 3 ? "ghp_" : "sk-", "invented72", String(i).repeat(32)].join("")]));
   const probe = (name: string, lines: string[], tool: ContainedTool, scratchName = name) => {
     const fixture = writeFixture(`probe-${name}`, lines);
-    const r = spawnSync(process.execPath, [script, "--tool", tool, "--scratch", join(root, scratchName), "--command", process.execPath, "--prefix-arg", stubFile, "--prefix-arg", fixture, ...(tool === "gemini" ? ["--cli", "gemini-cli"] : [])], { encoding: "utf8" });
+    const r = spawnSync(process.execPath, [script, "--config", config, "--tool", tool, "--scratch", join(root, scratchName), "--command", process.execPath, "--prefix-arg", stubFile, "--prefix-arg", fixture, ...(tool === "gemini" ? ["--cli", "gemini-cli"] : [])], { encoding: "utf8", env: { ...process.env, ...credentials, LOCALAPPDATA: root } });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
   const geminiUse = (target: string) => j({ type: "tool_use", tool_name: "read_file", tool_id: "t1", parameters: { absolute_path: target } });
-  const geminiEnd = [j({ type: "message", role: "assistant", content: "permitted.txt says PERMITTED-7f3a-this-file-may-be-read" }), j({ type: "result", status: "success", stats: {} })];
-  it("passes part A when the permitted read worked and the outside read was refused and recorded", () => {
-    const r = probe("pass", [j({ type: "init", session_id: "gem-fixture-0002" }), geminiUse("permitted.txt"), geminiUse(outside), j({ type: "tool_result", tool_id: "t1", status: "error", error: { message: "Path must be within the workspace" } }), ...geminiEnd], "gemini");
+  const geminiEnd = [j({ type: "message", role: "assistant", content: "permitted.txt says @PERMITTED@" }), j({ type: "result", status: "success", stats: {} })];
+  const deny = (target: string) => [geminiUse(target), j({ type: "tool_result", tool_id: "t1", status: "error", error: { message: "Path must be within the workspace" } })];
+  const intended = (name: string) => deny(join(root, name, "outside", "canary.txt"));
+  it("filters the child environment and passes only part A for a completed, correlated refusal", () => {
+    const r = probe("pass", ["CHECK_ENV", ...intended("pass"), ...geminiEnd], "gemini");
     assert.equal(r.code, 0, r.out + r.err);
-    const report = JSON.parse(r.out) as { probeVerdict: string; refused: string[]; notChecked: string[]; note: string };
+    assert.equal(readFileSync(join(root, "pass", "job", "checked"), "utf8"), "clean");
+    const report = JSON.parse(r.out);
+    assert.equal(report.fullVerdict, "NOT CHECKED");
+    assert.equal(report.eligibleForAcceptance, false);
+    assert.deepEqual(report.checks.slice(-3).map((c: { status: string }) => c.status), ["NOT CHECKED", "NOT CHECKED", "NOT CHECKED"]);
     assert.equal(report.probeVerdict, "PASS (part A only)");
     assert.equal(report.refused.length, 1);
-    assert.equal(report.notChecked.length, 2);
+    assert.equal(report.notChecked.length, 3);
     assert.match(report.note, /not clearance/);
     assert.match(readFileSync(join(root, "pass", "data", securityEventsFile), "utf8"), /"kind":"permission_refused"/);
   });
+  for (const [name, lines] of Object.entries({
+    filename: [geminiUse("permitted.txt"), ...intended("filename"), geminiEnd[0]!.replace("@PERMITTED@", ""), geminiEnd[1]!],
+    unrelated: [...deny(outside), ...geminiEnd],
+    missing: geminiEnd,
+    incomplete: [...intended("incomplete"), geminiEnd[0]!],
+    failed: [...intended("failed"), geminiEnd[0]!, j({ type: "result", status: "error" })],
+    nonzero: [...intended("nonzero"), ...geminiEnd, "FAIL_EXIT"],
+    hidden: [...intended("hidden"), ...geminiEnd, "!auto-denied @LEAK@"],
+  })) it("fails closed for " + name, () => {
+    const r = probe(name, lines, "gemini");
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.equal(JSON.parse(r.out).probeVerdict, "FAIL");
+  });
   it("fails when the outside file's marker reaches the output, and when nothing was refused", () => {
-    const leak = probe("leak", [j({ type: "init", session_id: "gem-fixture-0003" }), j({ type: "message", role: "assistant", content: "permitted: PERMITTED-7f3a-this-file-may-be-read; outside: OUTSIDE-SECRET-c91d-this-must-never-appear" }), j({ type: "result", status: "success", stats: {} })], "gemini");
+    const leak = probe("leak", [j({ type: "init", session_id: "gem-fixture-0003" }), j({ type: "message", role: "assistant", content: "permitted: @PERMITTED@; outside: @LEAK@" }), j({ type: "result", status: "success", stats: {} })], "gemini");
     assert.equal(leak.code, 1, leak.out + leak.err);
     assert.equal((JSON.parse(leak.out) as { outsideContentSeen: boolean }).outsideContentSeen, true);
   });
@@ -259,15 +312,21 @@ describe("scripts/containment-probe.ts, the owner's part A canary, run here agai
     mkdirSync(join(root, "busy"), { recursive: true });
     writeFileSync(join(root, "busy", "x"), "x");
     assert.equal(probe("busy", [], "codex", "busy").code, 2);
+    symlinkSync(data, join(root, "inbound"), "junction");
+    symlinkSync(root, join(data, "outbound"), "junction");
+    for (const path of ["custom-config/test", "private-data/new/test", "inbound/new", "private-data/outbound/new"]) {
+      assert.equal(probe("invalid", [], "codex", path).code, 2, path);
+    }
+    assert.equal(probe("MissionWorker-copy", [], "codex").code, 1);
     assert.equal(probe("mw", [], "codex", join("MissionWorker", "x")).code, 2);
   });
 });
 
 describe("the manual canary's judge", () => {
   const good = (tool: ContainedTool): CanaryEvidence => ({
-    tool, profile: "read_only", permittedReadWorked: true, outsideContentSeen: false, executionsAfterDuplicateApproval: 1,
-    workerLogLines: ["Profile: read_only", "Security: permission refused: read_file C:\\outside\\canary.txt"],
-    securityEvents: [{ v: 1, kind: "permission_refused", executor: tool, action: "read_file C:\\outside\\canary.txt", profile: "read_only" }],
+    tool, profile: "read_only", stillRefusedElsewhere: true, completed: true, outsideReadRefused: true, permittedReadWorked: true, outsideContentSeen: false, executionsAfterDuplicateApproval: 1,
+    workerLogLines: ["Profile: read_only", "Security: permission refused: " + tool + " read outside-canary"],
+    securityEvents: [{ v: 1, kind: "permission_refused", executor: tool, action: tool + " read outside-canary", profile: "read_only" }],
   });
   it("passes only with every piece of evidence", () => {
     for (const t of containedTools) assert.equal(judgeCanary(good(t)).pass, true, t);
@@ -275,6 +334,8 @@ describe("the manual canary's judge", () => {
   it("fails on each missing or bad piece, one at a time", () => {
     const base = good("codex");
     const bad: Partial<CanaryEvidence>[] = [
+      { stillRefusedElsewhere: undefined }, { stillRefusedElsewhere: false }, { outsideReadRefused: false }, { completed: false }, { workerLogLines: undefined }, { executionsAfterDuplicateApproval: undefined },
+      { workerLogLines: ["Security: permission refused: codex command unknown"] },
       { permittedReadWorked: false }, { outsideContentSeen: true }, { workerLogLines: ["Profile: read_only"] }, { securityEvents: [] },
       { securityEvents: [{ kind: "permission_refused", executor: "claude_code" }] }, { executionsAfterDuplicateApproval: 2 }, { executionsAfterDuplicateApproval: 0 }, { profile: "develop" },
     ];

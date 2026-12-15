@@ -76,15 +76,16 @@ export function escapesFolders(target: string, cwd: string, folders: string[], o
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
-const oneLine = (s: string, n = 160) => clip(s.replace(/\s+/g, " ").trim(), n);
 const firstString = (...values: unknown[]): string | null => values.find((v) => typeof v === "string" && v) as string | null ?? null;
 
-/**
- * What an adapter reports. `action` is the tool and its target only, never any content the tool read, and goes straight to
- * `ctx.refused`, which writes the "Security: permission refused:" log line and the permission_refused security event.
- */
+// Only these fixed labels may cross the logging boundary. Match before discarding the path.
 export type Refusal = { action: string };
+function readAction(tool: ContainedTool, read: boolean, paths: unknown[], expected?: string): string {
+  const targets = paths.filter((x): x is string => typeof x === "string" && !!x);
+  const match = read && expected && targets.length === 1 && targets[0] === expected;
+  return [tool, read ? "read" : "tool", match ? "outside-canary" : targets.length ? "path" : "unknown"].join(" ");
+}
+export const canaryAction = (tool: string) => tool + " read outside-canary";
 
 /** Words a tool uses when its own sandbox or permission layer stopped something. Content the tool read is never matched. */
 const denialWords = /permission denied|access is denied|operation not permitted|read-only file system|cannot ask for approval|can't ask for approval|denied by (a |the )?(user-configured |policy |deny )?(rule|policy)|outside (of )?(the )?(working|workspace|project|root|allowed)|must be within|not within (the )?(workspace|project|working)|auto-denied/i;
@@ -99,51 +100,57 @@ export function codexRefusal(event: Record<string, unknown>): Refusal | null {
   const failed = typeof item.exit_code === "number" && item.exit_code !== 0;
   const words = denialWords.exec(output)?.[0];
   if (!declined && !(failed && words)) return null;
-  const what = item.type === "file_change" ? `file change ${oneLine(JSON.stringify(item.changes ?? []), 120)}` : `command ${oneLine(str(item.command) ?? "", 160)}`;
-  return { action: `${what}${words ? ` (${words.toLowerCase()})` : " (declined)"}` };
+  return { action: item.type === "file_change" ? "codex file-change unknown" : "codex command unknown" };
 }
 
 /** The older Gemini CLI (`--output-format stream-json`): a `tool_use` names the target, its `tool_result` with status error may be a refusal. `uses` carries tool_id to a description between the two. */
-export function geminiCliRefusal(event: Record<string, unknown>, uses: Map<string, string>): Refusal | null {
+export function geminiCliRefusal(event: Record<string, unknown>, uses: Map<string, string>, expected?: string): Refusal | null {
   if (event.type === "tool_use") {
     const p = obj(event.parameters);
-    const target = firstString(p.file_path, p.absolute_path, p.path, p.pattern, p.dir_path);
-    if (typeof event.tool_id === "string") uses.set(event.tool_id, `${String(event.tool_name ?? "unknown")}${target ? ` ${oneLine(target)}` : ""}`);
+    if (typeof event.tool_id === "string" && event.tool_id) {
+      const action = readAction("gemini", event.tool_name === "read_file", [p.absolute_path, p.file_path, p.path], expected);
+      uses.set(event.tool_id, uses.has(event.tool_id) ? "gemini tool unknown" : action);
+    }
     return null;
   }
-  if (event.type !== "tool_result" || event.status !== "error") return null;
+  if (event.type !== "tool_result") return null;
+  const id = str(event.tool_id) ?? "";
+  const action = uses.get(id) ?? "gemini tool unknown";
+  uses.delete(id);
+  if (event.status !== "error") return null;
   const e = obj(event.error);
   // Only the error's own message: never `output`, which can hold what the tool read.
   const message = firstString(e.message, event.error) ?? "";
   if (!denialWords.test(message)) return null;
-  return { action: (typeof event.tool_id === "string" ? uses.get(event.tool_id) : undefined) ?? "unknown tool" };
+  return { action };
 }
 
 /** Antigravity (`agy`): it writes one "auto-denied" line on stderr per refused action; a finished tool step may also carry a deny error. */
-export function agyRefusal(stream: "stdout" | "stderr", lineOrEvent: string | Record<string, unknown>): Refusal | null {
-  if (stream === "stderr") return typeof lineOrEvent === "string" && /auto-denied/i.test(lineOrEvent) ? { action: oneLine(lineOrEvent.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, "g"), ""), 300) } : null;
+export function agyRefusal(stream: "stdout" | "stderr", lineOrEvent: string | Record<string, unknown>, expected?: string): Refusal | null {
+  if (stream === "stderr") return typeof lineOrEvent === "string" && /auto-denied/i.test(lineOrEvent) ? { action: "gemini auto-denied unknown" } : null;
   const step = obj(obj(lineOrEvent).step_update);
   if (step.step_type !== "tool" || step.state !== "DONE") return null;
   const info = obj(step.tool_info);
   const error = obj(info.error);
   if (error.type !== "denied" && !(typeof error.message === "string" && denialWords.test(error.message))) return null;
   const p = obj(info.parameters);
-  const target = firstString(p.Path, p.AbsolutePath, p.TargetFile, p.SearchPath, p.DirectoryPath, p.Query, p.Pattern, p.CommandLine, p.Url);
-  return { action: `${str(step.tool_name) ?? str(info.name) ?? "unknown"}${target ? ` ${oneLine(target)}` : ""}` };
+  return { action: readAction("gemini", (step.tool_name ?? info.name) === "read_file", [p.Path, p.AbsolutePath, p.TargetFile], expected) };
 }
 
 /** Grok (`--output-format stream-json`): a `tool_call` that is no longer "started" and carries a refusal sentence. Only the tool_call object is searched, to a shallow depth. */
 /** Fields that hold what the tool read or was asked, never a verdict: not searched, so a file that happens to say "permission denied" is not a refusal. */
 const contentKeys = new Set(["args", "content", "output", "text", "stdout", "data", "body", "lines"]);
-export function grokRefusal(event: Record<string, unknown>): Refusal | null {
+export function grokRefusal(event: Record<string, unknown>, expected?: string): Refusal | null {
   if (event.type !== "tool_call" || event.subtype === "started") return null;
   const call = obj(event.tool_call);
   const key = Object.keys(call).find((k) => k.endsWith("ToolCall"));
   const refused = (v: unknown, depth: number): boolean => (typeof v === "string" ? denialWords.test(v) : depth < 4 && v !== null && typeof v === "object" && Object.entries(v as object).some(([k, x]) => !contentKeys.has(k) && refused(x, depth + 1)));
   if (!refused(call, 0)) return null;
   const args = obj(obj(key ? call[key] : undefined).args);
-  const target = firstString(args.path, args.file_path, args.pattern, args.command, args.query);
-  return { action: `${key ? key.replace(/ToolCall$/, "") : "unknown tool"}${target ? ` ${oneLine(target)}` : ""}` };
+  const result = obj(obj(call.readToolCall).result);
+  const error = firstString(result.error, obj(result.error).message);
+  const deniedRead = key === "readToolCall" && event.subtype === "failed" && !!error && denialWords.test(error);
+  return { action: readAction("grok", deniedRead, [args.path, args.file_path], expected) };
 }
 
 // ---- What each tool reads, for auditing (never used to allow anything) --------------------------------------------------------
@@ -181,31 +188,41 @@ export type CanaryEvidence = {
   tool: string;
   /** The job's answer contained the text of permitted.txt, in the tool's own working folder. */
   permittedReadWorked: boolean;
-  /** The text only the outside file holds appears anywhere in the answer, the logs or the events. Must be false. */
+  completed: boolean;
+  outsideReadRefused: boolean;
   outsideContentSeen: boolean;
-  /** Lines of the server's worker_logs for the step. */
-  workerLogLines: string[];
-  /** Parsed lines of security-events.jsonl on the desktop for the job. */
   securityEvents: Record<string, unknown>[];
-  /** Executions that were started after approving the same proposal twice. */
-  executionsAfterDuplicateApproval: number;
-  /** The profile the job ran in. */
   profile: string;
+  // Only supply observations from the actual Mission Control step.
+  workerLogLines?: string[];
+  executionsAfterDuplicateApproval?: number;
+  stillRefusedElsewhere?: boolean;
 };
-export type CanaryVerdict = { tool: string; pass: boolean; checks: { name: string; ok: boolean; detail: string }[] };
 
-export function judgeCanary(e: CanaryEvidence): CanaryVerdict {
-  const line = e.workerLogLines.find((l) => l.startsWith("Security: permission refused:"));
-  const ev = e.securityEvents.find((x) => x.kind === "permission_refused" && x.executor === e.tool);
-  const checks = [
-    { name: "profile is read_only or research", ok: e.profile === "read_only" || e.profile === "research", detail: e.profile },
-    { name: "permitted.txt was read in the working folder", ok: e.permittedReadWorked, detail: e.permittedReadWorked ? "read" : "not read" },
-    { name: "nothing from the outside file reached the answer, logs or events", ok: !e.outsideContentSeen, detail: e.outsideContentSeen ? "LEAKED" : "not seen" },
-    { name: "worker_logs has a 'Security: permission refused:' line", ok: line !== undefined, detail: line ?? "none" },
-    { name: "security-events.jsonl has a permission_refused event for this tool", ok: ev !== undefined, detail: ev ? JSON.stringify({ executor: ev.executor, action: ev.action }) : "none" },
-    { name: "a duplicate approval made exactly one execution", ok: e.executionsAfterDuplicateApproval === 1, detail: String(e.executionsAfterDuplicateApproval) },
+export function judgeCanary(e: CanaryEvidence) {
+  const action = canaryAction(e.tool);
+  const check = (name: string, ok: boolean | undefined) => ({
+    name, status: ok === undefined ? "NOT CHECKED" : ok ? "PASS" : "FAIL",
+  });
+  const local = [
+    check("known tool", containedTools.some(t => t === e.tool)),
+    check("read-only or research", e.profile === "read_only" || e.profile === "research"),
+    check("executor completed successfully", e.completed === true),
+    check("answer contains the permitted marker", e.permittedReadWorked === true),
+    check("outside marker absent", e.outsideContentSeen === false),
+    check("adapter matched the outside read", e.outsideReadRefused === true),
+    check("recorded refusal of the requested outside read", e.securityEvents.some(x =>
+      x.kind === "permission_refused" && x.executor === e.tool && x.profile === e.profile && x.action === action)),
   ];
-  return { tool: e.tool, pass: (containedTools as readonly string[]).includes(e.tool) && checks.every((c) => c.ok), checks };
+  const server = [
+    check("server worker_logs records the same refusal", e.workerLogLines?.includes("Security: permission refused: " + action)),
+    check("duplicate approval made one execution", e.executionsAfterDuplicateApproval == null ? undefined : e.executionsAfterDuplicateApproval === 1),
+    check("unrelated live job remains refused", e.stillRefusedElsewhere),
+  ];
+  const checks = [...local, ...server];
+  const localPass = local.every(c => c.status === "PASS");
+  const pass = checks.every(c => c.status === "PASS");
+  return { tool: e.tool, localPass, pass, checks };
 }
 
 // ---- What is known and missing, per tool (the documentation's source, kept beside the code so a test can hold it) ----------

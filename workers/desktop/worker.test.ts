@@ -295,7 +295,7 @@ it("Grok: read-only jobs use default mode (writes refused headless), develop job
   assert.equal(grokMode({ profile: "develop" }, dirs.worktree, dirs), "acceptEdits");
   assert.equal(grokMode({ profile: "develop" }, "/jobs/x/sandbox", dirs), "default", "no worktree, no edits");
   // Shape copied from a real Grok Build 1.0.104 stream (6 December 2026); the path is shortened.
-  assert.equal(grokToolLine({ readToolCall: { args: { path: "src/stock.js" } }, startedAtMs: "1" }), "tool: read src/stock.js");
+  assert.equal(grokToolLine({ readToolCall: { args: { path: "src/stock.js" } }, startedAtMs: "1" }), "tool: read");
   assert.equal(grokToolLine({ startedAtMs: "1" }), null);
 });
 
@@ -315,8 +315,8 @@ it("Antigravity: commands, web and MCP are always denied; only a develop job in 
   assert.throws(() => assertNoBypass(["--settings", '{"toolPermission":"always-proceed"}']), ExecError);
   assert.doesNotThrow(() => assertNoBypass(ro));
   // Shape copied from a real agy 1.5.25 stream (6 December 2026); the path is shortened.
-  assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "src/stock.js" } } }), "tool: read_file src/stock.js");
-  assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo x" }, error: { type: "denied", message: "denied by a user-configured deny rule" } } }), "tool: run_command echo x (refused: denied by a user-configured deny rule)");
+  assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "src/stock.js" } } }), "tool: read_file");
+  assert.equal(agyToolLine({ step_type: "tool", state: "DONE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "echo x" }, error: { type: "denied", message: "denied by a user-configured deny rule" } } }), "tool: antigravity");
   assert.equal(agyToolLine({ step_type: "tool", state: "ACTIVE", tool_name: "read_file" }), null);
 });
 
@@ -351,8 +351,8 @@ it("Claude Code's own list of refused tool calls becomes security events; a run 
   const s = await setup([refusedJob], executors);
   try {
     await until("completion", () => s.server.fq.task("t-demo1")?.state === "done");
-    assert.deepEqual(readEvents(s.dataDir).map((e) => [e.executor, e.action, e.profile]), [["claude_code", "Read ../../canary.txt", "read_only"], ["claude_code", "Bash cat ~/.ssh/id_rsa", "read_only"]]);
-    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line === "Security: permission refused: Read ../../canary.txt"));
+    assert.deepEqual(readEvents(s.dataDir).map((e) => [e.executor, e.action, e.profile]), [["claude_code", "claude_code read path", "read_only"], ["claude_code", "claude_code command unknown", "read_only"]]);
+    assert.ok(s.server.store.logs("t-demo1", 1).some((l) => l.line === "Security: permission refused: claude_code read path"));
   } finally { await s.stop(); }
 
   const cleanJob = { ...fakeJob({ executor: "claude_code", model: null, ownerInitiated: true, prompt: "Summarise the notes", messages: [] }), profile: "read_only" as const };
