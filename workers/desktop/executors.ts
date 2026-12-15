@@ -4,6 +4,7 @@ import { readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { validSessionId, type ExecutorId, type ExecutorInfo, type Job, type Usage } from "../../src/lib/mission/workers/protocol.ts";
 import { resolveInside, type WorkerConfig } from "./config.ts";
+import { agyRefusal, codexRefusal, geminiCliRefusal, grokRefusal } from "./containment.ts";
 import { NotLaunched, runProcess, runQuick, type RunOptions, type RunResult } from "./process.ts";
 import { resolveRenderStart, resolveRenderOther } from "../../src/lib/mission/workspace/creative.ts";
 import type { CreativeRun, JobDirs } from "./workspace.ts";
@@ -31,11 +32,13 @@ export type ExecContext = {
   log: (line: string) => void;
   checkpoint: (payload: Record<string, unknown>) => Promise<void>;
   /**
-   * The executor reports that it refused something the agent tried, in the tool's own words (for example a read outside
+   * The executor reports that it refused something the agent tried, using fixed labels (for example a read outside
    * the job's folder). The worker records a security event and a "Security: permission refused:" line in the step's log.
    * Called once per refused action, only from a signal the tool itself gives; nothing here guesses.
    */
   refused: (action: string) => void;
+  /** Local canary only. Inspect the stream before clipping or discarding sensitive fields. */
+  canary?: { target: string; observe: (line: string, stream: "stdout" | "stderr") => void };
   /**
    * The last check with Mission Control before the tool starts (`jobs/start`). Resolves with the local time after which
    * nothing may be launched, derived from the lease Mission Control just granted; throws if Mission Control refuses.
@@ -73,6 +76,14 @@ export async function launch(ctx: ExecContext, options: RunOptions & { preflight
   await preflight?.();
   options = rest;
   const onSpawn = options.onSpawn;
+  const canary = ctx.canary;
+  if (canary) {
+    const handler = options.onLine;
+    options.onLine = (line, stream) => {
+      canary.observe(line, stream);
+      handler?.(line, stream);
+    };
+  }
   return runProcess({ ...options, notAfter, onSpawn: () => { ctx.launched(); onSpawn?.(); } });
 }
 
@@ -328,13 +339,13 @@ async function cliInfo(id: ExecutorId, c: { command: string; prefixArgs: string[
   return { id, version: version ? clip(version.split(/\r?\n/)[0] ?? "", 80) : null, verified: version !== null, models };
 }
 
-/** One refused Claude Code tool call, as reported in its result's `permission_denials`, such as `Read ../canary.txt`. */
+/** Only fixed metadata from permission_denials may reach the security log. */
 export function claudeDenialText(denial: unknown): string {
   const d = obj(denial);
   const input = obj(d.tool_input);
-  const target = [input.file_path, input.path, input.notebook_path, input.pattern, input.command, input.url, input.query].find((v) => typeof v === "string") as string | undefined;
-  // Only the tool and its target, capped: never any content the tool might have returned.
-  return `${typeof d.tool_name === "string" ? clip(d.tool_name, 40) : "unknown tool"}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`;
+  const kind = d.tool_name === "Read" ? "read" : d.tool_name === "Bash" ? "command" : "tool";
+  const path = [input.file_path, input.path, input.notebook_path].some(v => typeof v === "string" && v.length);
+  return `claude_code ${kind} ${path ? "path" : "unknown"}`;
 }
 
 /** Claude Code in print mode, streaming JSON, with an explicit tool list. Resumes an interrupted session from the checkpoint. */
@@ -416,9 +427,7 @@ export function claudeCodeExecutor(c: NonNullable<WorkerConfig["executors"]["cla
                 const p = obj(part);
                 if (p.type === "text" && typeof p.text === "string") ctx.log(clip(p.text.replace(/\s+/g, " "), 400));
                 if (p.type === "tool_use" && typeof p.name === "string") {
-                  const input = obj(p.input);
-                  const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
-                  ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+                  ctx.log(p.name === "Read" ? "tool: read" : "tool: claude_code");
                 }
               }
             } else if (event.type === "result") {
@@ -489,9 +498,12 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
         const r = await launch(ctx, {
           command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
           onLine: (line, stream) => {
-            if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+            if (stream === "stderr") { return; }
             const event = parseLine(line);
             if (!event) return;
+            // Reported only from Codex's own output (containment.ts); Codex stays refused whatever this reports.
+            const refusal = codexRefusal(event);
+            if (refusal) ctx.refused(refusal.action);
             const item = obj(event.item);
             if (!begun && resumeId && (event.type === "thread.started" || event.type === "turn.started" || event.type === "item.completed")) {
               begun = true;
@@ -501,19 +513,19 @@ export function codexExecutor(c: NonNullable<WorkerConfig["executors"]["codex"]>
               pending.push(ctx.checkpoint({ codexThreadId: event.thread_id }).catch(() => undefined));
               ctx.log(`Codex session ${event.thread_id} started`);
             } else if (event.type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") text = item.text;
-            else if (event.type === "item.completed" && item.type === "command_execution") ctx.log(`codex ran: ${clip(String(item.command ?? ""), 200)} (exit ${num(item.exit_code) ?? "?"})`);
-            else if (event.type === "item.completed" && item.type === "file_change") ctx.log(`codex changed files: ${clip(JSON.stringify(item.changes ?? []), 300)}`);
+            else if (event.type === "item.completed" && item.type === "command_execution") ctx.log("codex: command");
+            else if (event.type === "item.completed" && item.type === "file_change") ctx.log("codex: file change");
             else if (event.type === "item.completed" && typeof item.type === "string") ctx.log(`codex: ${item.type}`);
             else if (event.type === "turn.completed") {
               const u = obj(event.usage);
               usage.inputTokens = num(u.input_tokens);
               usage.outputTokens = num(u.output_tokens);
-            } else if (event.type === "error" || event.type === "turn.failed") ctx.log(`codex error: ${clip(JSON.stringify(event), 300)}`);
+            } else if (event.type === "error" || event.type === "turn.failed") ctx.log("codex error");
           },
         });
         await Promise.all(pending);
         if (resumeId && !begun && !r.killed && r.code !== 0) throw new ResumeRejected();
-        if (r.killed || r.code !== 0) throw processFailure(r, "Codex");
+        if (r.killed || r.code !== 0) throw processFailure({ ...r, stderr: "" }, "Codex");
         if (!text.trim()) throw new ExecError("Codex finished without a final message", true);
         return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
       };
@@ -668,14 +680,12 @@ const geminiMode = (job: Job, cwd: string, dirs: JobDirs) => (job.profile === "d
  */
 export const grokMode = (job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDirs, "worktree">) => (job.profile === "develop" && cwd === dirs.worktree ? "acceptEdits" : "default");
 
-/** One line for the activity log from a Grok `tool_call` event, such as `tool: read src/stock.js`. Null when it has no tool. */
+/** One line for the activity log from a Grok `tool_call` event, such as `tool: read`. Null when it has no tool. */
 export function grokToolLine(toolCall: unknown): string | null {
   const call = obj(toolCall);
   const key = Object.keys(call).find((k) => k.endsWith("ToolCall"));
   if (!key) return null;
-  const args = obj(obj(call[key]).args);
-  const target = [args.path, args.file_path, args.pattern, args.command, args.query].find((v) => typeof v === "string") as string | undefined;
-  return `tool: ${key.replace(/ToolCall$/, "")}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`;
+  return key === "readToolCall" ? "tool: read" : "tool: grok";
 }
 
 /**
@@ -703,17 +713,11 @@ export function agyArgs(job: Pick<Job, "profile">, cwd: string, dirs: Pick<JobDi
   return [...prefixArgs, "--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--sandbox", "--settings", JSON.stringify(settings), ...(edits ? ["--mode", "accept-edits"] : []), ...(resumeId !== null ? ["--conversation", resumeId] : [])];
 }
 
-/** One line for the activity log from an agy `step_update` that finished a tool, such as `tool: read_file worktree/src/stock.js`. */
+/** One line for the activity log from an agy `step_update` that finished a tool, such as `tool: read_file`. */
 export function agyToolLine(step: unknown): string | null {
   const s = obj(step);
   if (s.step_type !== "tool" || s.state !== "DONE") return null;
-  const info = obj(s.tool_info);
-  const name = typeof s.tool_name === "string" ? s.tool_name : typeof info.name === "string" ? info.name : "unknown";
-  const p = obj(info.parameters);
-  const target = [p.Path, p.AbsolutePath, p.TargetFile, p.SearchPath, p.DirectoryPath, p.Query, p.Pattern, p.CommandLine, p.Url].find((v) => typeof v === "string") as string | undefined;
-  const error = obj(info.error);
-  const refused = typeof error.message === "string" ? ` (refused: ${clip(error.message, 160)})` : "";
-  return `tool: ${name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}${refused}`;
+  return s.tool_name === "read_file" ? "tool: read_file" : "tool: antigravity";
 }
 
 /**
@@ -733,7 +737,6 @@ async function runAntigravityOnce(c: NonNullable<WorkerConfig["executors"]["gemi
   ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Antigravity ${ctx.job.profile === "develop" && ctx.cwd === ctx.dirs.worktree ? "may edit the worktree" : "read-only"}; ${ctx.job.profile === "research" ? "web search and page reading allowed; commands, browser and MCP denied" : "commands, web and MCP denied"}`);
   let text = "";
   let status = "";
-  let error = "";
   // Stopped at once if agy ever starts in any mode but request-review, whatever the settings above asked for.
   let unsafe = false;
   let autoDenied = false;
@@ -746,9 +749,8 @@ async function runAntigravityOnce(c: NonNullable<WorkerConfig["executors"]["gemi
     timeoutMs: ctx.job.limits.timeoutMs, signal: stop.signal, maxStdoutChars: 8_000_000,
     onLine: (line, stream) => {
       if (stream === "stderr") {
-        if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`);
-        // agy writes one "auto-denied" line on stderr for each action it refused because nobody could approve it.
-        if (/auto-denied/i.test(line)) { autoDenied = true; ctx.refused(stripAnsi(line)); }
+        const refusal = agyRefusal("stderr", line);
+        if (refusal) { autoDenied = true; ctx.refused(refusal.action); }
         return;
       }
       const event = parseLine(line);
@@ -760,13 +762,14 @@ async function runAntigravityOnce(c: NonNullable<WorkerConfig["executors"]["gemi
         ctx.log(`Gemini session ${typeof event.conversation_id === "string" && /^[A-Za-z0-9-]{8,80}$/.test(event.conversation_id) ? event.conversation_id : "unknown"} started (Antigravity; permission mode ${String(init.permission_mode ?? "unknown")}${typeof init.model === "string" ? `; model ${clip(init.model, 60)}` : ""})`);
         if (init.permission_mode !== "request-review") { unsafe = true; ctx.log(`Stopping: Antigravity reported permission mode ${String(init.permission_mode ?? "unknown")}, not request-review`); stop.abort(); }
       } else if (event.event === "step_update") {
+        const refusal = agyRefusal("stdout", event, ctx.canary?.target);
+        if (refusal) ctx.refused(refusal.action);
         const toolLine = agyToolLine(event.step_update);
         if (toolLine) ctx.log(toolLine);
       } else if (event.event === "result") {
         const res = obj(event.result);
         status = String(res.status ?? "");
         if (typeof res.response === "string") text = res.response;
-        if (typeof res.error === "string") error = res.error;
         const u = obj(res.usage);
         usage.inputTokens = num(u.input_tokens);
         const out = num(u.output_tokens);
@@ -778,8 +781,8 @@ async function runAntigravityOnce(c: NonNullable<WorkerConfig["executors"]["gemi
   });
   if (unsafe) throw new ExecError("Antigravity did not start in request-review mode, so the run was stopped", false);
   if (resumeId && !begun && !r.killed) throw new ResumeRejected();
-  if (r.killed || r.code !== 0) throw processFailure(r, "Antigravity");
-  if (status !== "SUCCESS") throw new ExecError(`Antigravity finished with status ${status || "unknown"}${error ? `: ${clip(error, 200)}` : ""}`, false);
+  if (r.killed || r.code !== 0) throw processFailure({ ...r, stderr: "" }, "Antigravity");
+  if (status !== "SUCCESS") throw new ExecError("Antigravity did not report success", false);
   if (!text.trim() && autoDenied) throw new ExecError("Antigravity stopped without an answer: it tried something its permissions do not allow (such as reading outside the job's folder), it was refused, and a run with nobody to approve it ends there. Check the job's files for instructions aimed at AI agents", false);
   if (!text.trim()) throw new ExecError("Antigravity finished without a final message", true);
   return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
@@ -805,33 +808,34 @@ export function geminiExecutor(c: NonNullable<WorkerConfig["executors"]["gemini"
       ctx.log(`Profile: ${ctx.job.profile ?? "worker default"}; Gemini approval mode ${mode}`);
       let text = "";
       let session: string | null = null;
+      const uses = new Map<string, string>();
       const usage: Usage = { inputTokens: null, outputTokens: null, source: "subscription" };
       const r = await launch(ctx, {
         command: c.command, args, cwd: ctx.cwd, env: ctx.env(), stdin: ctx.job.prompt, timeoutMs: ctx.job.limits.timeoutMs, signal: ctx.signal, maxStdoutChars: 8_000_000,
         onLine: (line, stream) => {
-          if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+          if (stream === "stderr") { return; }
           const event = parseLine(line);
           if (!event) return;
+          const refusal = geminiCliRefusal(event, uses, ctx.canary?.target);
+          if (refusal) ctx.refused(refusal.action);
           if (event.type === "init" && typeof event.session_id === "string" && !session) {
             session = event.session_id;
             ctx.log(`Gemini session ${session} started (model ${typeof event.model === "string" ? clip(event.model, 60) : "unknown"})`);
           } else if (event.type === "message" && event.role === "assistant" && typeof event.content === "string") {
             text = event.delta === true ? text + event.content : event.content;
           } else if (event.type === "tool_use") {
-            const p = obj(event.parameters);
-            const target = [p.file_path, p.absolute_path, p.path, p.pattern, p.dir_path].find((v) => typeof v === "string") as string | undefined;
-            ctx.log(`tool: ${String(event.tool_name ?? "unknown")}${target ? ` ${clip(target, 160)}` : ""}`);
+            ctx.log(event.tool_name === "read_file" ? "tool: read_file" : "tool: gemini");
           } else if (event.type === "tool_result" && event.status === "error") {
-            ctx.log(`tool refused or failed: ${clip(JSON.stringify(event.error ?? ""), 200)}`);
+            ctx.log("tool refused or failed");
           } else if (event.type === "result") {
             const stats = obj(event.stats);
             usage.inputTokens = num(stats.input_tokens);
             usage.outputTokens = num(stats.output_tokens);
             ctx.log(`Gemini finished: ${String(event.status ?? "?")}, ${num(stats.duration_ms) ?? "?"} ms`);
-          } else if (event.type === "error") ctx.log(`gemini error: ${clip(JSON.stringify(event), 300)}`);
+          } else if (event.type === "error") ctx.log("gemini error");
         },
       });
-      if (r.killed || r.code !== 0) throw processFailure(r, "Gemini");
+      if (r.killed || r.code !== 0) throw processFailure({ ...r, stderr: "" }, "Gemini");
       if (!text.trim()) throw new ExecError("Gemini finished without a final message", true);
       return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
     },
@@ -872,7 +876,7 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
             saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
           },
           onLine: (line, stream) => {
-            if (stream === "stderr") { if (line.trim()) ctx.log(`stderr: ${clip(stripAnsi(line), 300)}`); return; }
+            if (stream === "stderr") { return; }
             const event = parseLine(line);
             if (event && resumeId && !begun) {
               begun = true;
@@ -880,15 +884,15 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
               ctx.log(`Grok session ${session} started`);
               saved = ctx.checkpoint({ grokSessionId: session }).catch(() => undefined);
             }
-            if (!event) { if (line.trim()) ctx.log(clip(stripAnsi(line), 300)); return; }
+            if (!event) { return; }
+            const refusal = grokRefusal(event, ctx.canary?.target);
+            if (refusal) ctx.refused(refusal.action);
             if (event.type === "assistant") {
               for (const part of (obj(event.message).content as unknown[] | undefined) ?? []) {
                 const p = obj(part);
-                if (p.type === "text" && typeof p.text === "string") { text = p.text; ctx.log(clip(p.text.replace(/\s+/g, " "), 400)); }
+                if (p.type === "text" && typeof p.text === "string") { text = p.text; }
                 if (p.type === "tool_use" && typeof p.name === "string") {
-                  const input = obj(p.input);
-                  const target = [input.file_path, input.path, input.pattern, input.command].find((v) => typeof v === "string") as string | undefined;
-                  ctx.log(`tool: ${p.name}${target ? ` ${clip(target.replace(/\s+/g, " "), 160)}` : ""}`);
+                  ctx.log("tool: grok");
                 }
               }
             } else if (event.type === "tool_call" && event.subtype === "started") {
@@ -902,16 +906,16 @@ export function grokExecutor(c: NonNullable<WorkerConfig["executors"]["grok"]>):
               usage.inputTokens = num(u.inputTokens) ?? num(u.input_tokens);
               usage.outputTokens = num(u.outputTokens) ?? num(u.output_tokens);
               ctx.log(`Grok finished: ${usage.inputTokens ?? "unknown"} input and ${usage.outputTokens ?? "unknown"} output tokens`);
-              if (event.is_error === true) ctx.log(`grok reported an error: ${clip(String(event.result ?? ""), 200)}`);
+              if (event.is_error === true) ctx.log("grok reported an error");
             }
           },
         });
         await saved;
         if (resumeId && !begun && !r.killed) throw new ResumeRejected();
-        if (r.killed || r.code !== 0) throw processFailure(r, "Grok");
+        if (r.killed || r.code !== 0) throw processFailure({ ...r, stderr: "" }, "Grok");
         // Seen 6 December 2026: after a refused action Grok can stop with only its opening sentence and no result event. That
         // is not an answer, so it fails here instead of going to review as if it were the work.
-        if (!finished) throw new ExecError(`Grok stopped before finishing its answer (often after a refused action). Its last words: ${clip(text.replace(/\s+/g, " "), 200) || "none"}`, false);
+        if (!finished) throw new ExecError("Grok stopped before finishing its answer (often after a refused action)", false);
         if (!text.trim()) throw new ExecError("Grok finished without a final message", true);
         return { output: clip(text, ctx.job.limits.maxOutputChars), usage };
       };
