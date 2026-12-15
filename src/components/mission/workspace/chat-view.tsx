@@ -1,3 +1,4 @@
+import { VoiceControls, ReadAloud } from "../characters/voice-controls";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, BookMarked, ClipboardPaste, ExternalLink, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, Hand, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { briefFrom, handoffProviders } from "@/lib/mission/workspace/handoff";
@@ -186,6 +187,7 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
         className="block max-h-80 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-6 outline-none placeholder:text-subtle"
       />
       <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+        <VoiceControls setText={setText} disabled={busy} />
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void attach(e.target.files); e.target.value = ""; }} />
         <button type="button" title="Attach text files" aria-label="Attach text files" onClick={() => fileInput.current?.click()} className="inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"><Paperclip className="size-4" /></button>
         <span className="relative">
@@ -766,6 +768,7 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
           {m.routeReason && <span className="text-subtle">{m.routeReason}</span>}
         </p>
         {m.content ? <Markdown text={m.content} /> : writing ? <p className="text-sm text-muted" role="status">Thinking…</p> : null}
+        {m.status === "complete" && m.content && <ReadAloud character={m.character} text={m.content} />}
         {writing && m.content && <span className="ws-caret" aria-hidden="true" />}
         {m.status === "failed" && <p role="alert" className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">{m.error ?? "The reply failed."}</p>}
         {m.status === "interrupted" && <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{m.error ?? "This reply was interrupted."}</p>}

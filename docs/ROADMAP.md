@@ -135,8 +135,9 @@ research, content support. Client data stays isolated; nothing is sent externall
 
 ## 10. Character voices
 
-All **Planned**: local text-to-speech and speech-to-text, push to talk, subtitles. Local models only; nothing recorded
-without the owner pressing to talk.
+**Implemented in part. Physical validation and integration with the existing desktop deployment outstanding.**
+The [web prototype](VOICES.md) supports local speech and editable dictation. The companion hotkey remains outstanding.
+The [desktop integration proposal](VOICES-ARCHITECTURE.md) awaits review.
 
 ## 11. Reliability
 

@@ -8,9 +8,17 @@ export type SessionLike = { authenticated: boolean; email?: string; role?: strin
 let generation = 0;
 export const getSessionGeneration = (): number => generation;
 /** A sign-in or a sign-out happened (whatever the account), so every earlier session's data is stale. */
-export const bumpSessionGeneration = (): void => { generation++; };
+const listeners = new Set<() => void>();
+export function onSessionChange(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+export const bumpSessionGeneration = (): void => {
+  generation++;
+  listeners.forEach(listener => listener());
+};
 export const sessionKey = (s: SessionLike): string => `${s.authenticated ? 1 : 0}|${s.email ?? ""}|${s.role ?? ""}`;
 /** Call when the session object changes: moves the generation on if the account or role differs from before. */
 export function noteSessionChange(before: SessionLike, after: SessionLike): void {
-  if (sessionKey(before) !== sessionKey(after)) generation++;
+  if (sessionKey(before) !== sessionKey(after)) bumpSessionGeneration();
 }
