@@ -1,3 +1,4 @@
+import { fixtureRunning } from "./fixture-process.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -69,7 +70,7 @@ stubCode(claudeStub, `
     fs.writeFileSync(path.join(process.cwd(), "received-" + (resume ? "2" : "1") + ".json"), JSON.stringify({ args, stdin, env: process.env, cwd: process.cwd() }));
     console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "sess-abcdef123456" }));
     if (stdin.includes("crash once") && !resume) { setTimeout(() => process.exit(3), 300); return; }
-    if (stdin.includes("hang")) { const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); fs.writeFileSync(path.join(process.cwd(), "grandchild.pid"), String(c.pid)); setInterval(() => {}, 1000); return; }
+    if (stdin.includes("hang")) { const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(2), 120000)"], { stdio: "ignore" }); fs.writeFileSync(path.join(process.cwd(), "grandchild.pid"), String(c.pid)); setTimeout(() => process.exit(2), 120000); return; }
     console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Working on it" }, { type: "tool_use", name: "Edit" }] } }));
     fs.writeFileSync(path.join(out, "summary.md"), "# Done");
     console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "All done" + (resume ? " after resuming" : ""), session_id: "sess-abcdef123456", usage: { input_tokens: 120, output_tokens: 30 } }));
@@ -131,7 +132,7 @@ async function setup(jobs: QueueJob[], executors: WorkerConfig["executors"], opt
   return {
     server, worker, dataDir, said, skew, enrolled,
     jobDir: (taskId: string, project = "build-ai-here") => join(dataDir, "jobs", project, taskId),
-    stop: async () => { ac.abort(); await running; await server.close(); },
+    stop: async () => { ac.abort(); try { await running; } finally { await server.close(); } },
   };
 }
 
@@ -205,7 +206,7 @@ it("propagates an owner cancel: the whole process tree is killed and the task is
     await until("the job to stop", () => s.worker.running().length === 0);
     const pid = Number(readFileSync(pidFile, "utf8"));
     let alive = true;
-    for (let i = 0; i < 50 && alive; i++) { try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 100)); } catch { alive = false; } }
+    for (let i = 0; i < 50 && alive; i++) { alive = fixtureRunning(pid); if (alive) await new Promise((r) => setTimeout(r, 100)); }
     assert.equal(alive, false, "the grandchild must be killed with the CLI");
     assert.equal(s.server.fq.task("t-demo1")?.state, "cancelled");
     assert.ok(!s.server.fq.calls.some((c) => c.startsWith("complete")));
@@ -748,7 +749,7 @@ it("a cancel is seen within the heartbeat bound while logs have used up the work
     // FIXTURE load: the worker's general allowance (logs, results) is used up, as a very chatty tool would.
     while (s.server.store.allow(s.enrolled.workerId)) { /* use it up */ }
     const pid = Number(readFileSync(pidFile, "utf8"));
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const alive = () => fixtureRunning(pid);
     const t0 = Date.now();
     s.server.fq.cancel("t-demo1");
     // The heartbeat has its own allowance, so the cancel arrives at once and the whole tree is killed.
@@ -771,7 +772,7 @@ it("a cancel lands within a couple of seconds even when the worker has used up i
     // FIXTURE load: every ordinary allowance is used up, as a misbehaving or very busy worker would.
     for (const kind of ["general", "heartbeat", "start"] as const) while (s.server.store.allow(s.enrolled.workerId, kind)) { /* use it up */ }
     const pid = Number(readFileSync(pidFile, "utf8"));
-    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const alive = () => fixtureRunning(pid);
     const t0 = Date.now();
     s.server.fq.cancel("t-demo1");
     // Each refused heartbeat carries the cancel under its own allowance, so the tree is killed at once.
@@ -826,16 +827,17 @@ it("a tool not launched because its lease could have run out is handed back for 
   }
 });
 
-it("a stop kills what the tool started even after the tool itself has exited (RC3 review)", async () => {
+it("a stop kills what the tool started even after the tool itself has exited (RC3 review)", async (t) => {
   // FIXTURE tool: starts a child that keeps the output open, records its ID, and exits at once. On Windows the child is
   // detached only to leave Node's own job object (which would end it with its parent); a CLI not written in Node has none.
   const pidFile = join(root, "orphan.pid");
-  const script = `const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" }); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); process.exit(0);`;
+  const script = `const { spawn } = require("node:child_process"); const c = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(2), 120000)"], { stdio: ["ignore", "inherit", "inherit"], detached: process.platform === "win32" }); require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); process.exit(0);`;
   const ac = new AbortController();
   const run = runProcess({ command: process.execPath, args: ["-e", script], cwd: root, env: { ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, timeoutMs: 60_000, signal: ac.signal });
+  t.after(async () => { ac.abort(); await run; });
   await until("the child to start", () => existsSync(pidFile));
   const pid = Number(readFileSync(pidFile, "utf8"));
-  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const alive = () => fixtureRunning(pid);
   await new Promise((r) => setTimeout(r, 500)); // the tool itself has exited by now; its child holds the output open
   assert.equal(alive(), true);
   ac.abort("cancelled");
