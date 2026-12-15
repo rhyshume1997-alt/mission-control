@@ -80,7 +80,7 @@ public static class Focus {
 `;
 
 export async function desktopBusy() {
-  const rows = await listProcesses();
+  const rows = await listProcesses(true);
   if (
     !rows.length ||
     heavyAppIn(rows, (process.env.MC_OZO_HEAVY_APPS ?? "").split(",")) ||
@@ -125,9 +125,9 @@ export function wave(pcm: Buffer, sampleRate = 16000) {
 
 // The operator explicitly selects a backend. Missing Piper assets never trigger
 // another executable. Only fixed character IDs supply model filenames.
-export function windowsSpeech(dir: string, backend = "piper", execute = run): SpeechEngine {
+export function windowsSpeech(dir: string, backend = "piper", execute = run, characters: Partial<typeof voices> = voices): SpeechEngine {
   const piper = join(dir, "piper.exe");
-  const models = new Map(Object.entries(voices).map(([id, voice]) => [voice.id, join(dir, id + ".onnx")]));
+  const models = new Map(Object.entries(characters).map(([id, voice]) => [voice.id, join(dir, id + ".onnx")]));
   const piperFiles = [piper, ...Array.from(models.values()).flatMap(path => [path, path + ".json"])];
   const synthesiser = join(dir, "espeak-ng.exe");
   const recogniser = join(dir, "whisper-cli.exe");
@@ -140,7 +140,7 @@ export function windowsSpeech(dir: string, backend = "piper", execute = run): Sp
       "phonindex",
       "en_dict",
       "lang/gmw/en",
-      ...Object.values(voices).map((v) => "voices/!v/" + v.id.split("+")[1]),
+      ...Object.values(characters).map((v) => "voices/!v/" + v.id.split("+")[1]),
     ].map((f) => join(dir, "espeak-ng-data", f)),
   ];
   const files = [recogniser, model, ...(backend === "piper" ? piperFiles : espeakFiles)];
