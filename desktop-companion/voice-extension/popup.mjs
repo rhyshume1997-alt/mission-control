@@ -15,7 +15,8 @@ let port,
   closed = false;
 let selection,
   offset = 0;
-const pending = new Map(),
+const confirmations = new Map(),
+  pending = new Map(),
   chunks = [];
 function release(save = false) {
   clearTimeout(timeout);
@@ -33,6 +34,7 @@ function stop(message = "Voice stopped. Reopen to try again.") {
   release();
   player?.close();
   port?.disconnect();
+  confirmations.clear();
   pending.clear();
   chunks.length = 0;
   hold.hidden = true;
@@ -49,6 +51,7 @@ const guard = (fn) => async (event) => {
 function live() {
   ensure(
     !closed &&
+      (held == null || hold.hasPointerCapture(held)) &&
       document.hasFocus() &&
       document.visibilityState === "visible" &&
       (!claims || Date.now() < claims.expires),
@@ -72,7 +75,7 @@ async function inject(target, args) {
   return row;
 }
 let queue = Promise.resolve();
-function request(kind, input) {
+function request(kind, input, confirmed) {
   queue = queue
     .then(async () => {
       const tabId = await active();
@@ -84,10 +87,33 @@ function request(kind, input) {
       claims = claimsFor(proof, context, claims, Date.now());
       ensure(!pending.has(claims.id));
       pending.set(claims.id, kind);
+      if (confirmed) confirmations.set(claims.id, { confirmed, expires: claims.expires });
       port.postMessage({ proof, kind, ...(input ? { input } : {}) });
     })
     .catch(() => stop());
   return queue;
+}
+// The native host must verify the new ticket against the original binding.
+function confirmCurrent(confirmed) {
+  live();
+  return request("confirm", undefined, confirmed);
+}
+async function openMicrophone() {
+  ensure(held != null);
+  const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+  if (closed || held == null) {
+    mic.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  // Give stop() ownership before any further check can throw or await.
+  stream = mic;
+  live();
+  stream.getAudioTracks()[0].onended = () => stop();
+  await confirmCurrent(() => {
+    ensure(held != null && stream === mic);
+    record = capture(stream, () => stop());
+    status("Listening");
+  });
 }
 async function receive(reply) {
   live();
@@ -108,6 +134,17 @@ async function receive(reply) {
   ensure(reply.id && pending.has(reply.id) && pending.get(reply.id) === reply.kind);
   if (!reply.more) pending.delete(reply.id);
   if (reply.kind === "renew") return;
+  if (reply.kind === "confirm") {
+    const { confirmed, expires } = confirmations.get(reply.id);
+    confirmations.delete(reply.id);
+    if (reply.retry) return confirmCurrent(confirmed);
+    const tabId = await active();
+    // Reject a remounted composer even if the URL returned to the original chat.
+    await inject({ tabId, documentIds: [context.document] }, [origin, context, null, true]);
+    live();
+    ensure(Date.now() < expires);
+    return confirmed();
+  }
   if (reply.kind === "prepare") {
     if (context.action === "listen") {
       status("Ready. Hold until you finish speaking.");
@@ -118,19 +155,8 @@ async function receive(reply) {
       await request("run", selection);
     }
   } else if (reply.kind === "arm") {
-    await active();
-    ensure(held != null && hold.hasPointerCapture(held));
-    const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (closed || held == null) {
-      mic.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    stream = mic;
-    live();
-    ensure(hold.hasPointerCapture(held));
-    stream.getAudioTracks()[0].onended = () => stop();
-    record = capture(stream, () => stop());
-    status("Listening");
+    ensure(held != null);
+    return confirmCurrent(openMicrophone);
   } else if (reply.kind === "run") {
     if (context.action === "listen") {
       ensure(typeof reply.text === "string" && reply.text.trim() && reply.text.length <= 4000);
@@ -156,11 +182,12 @@ async function receive(reply) {
     } else {
       const sound = player.createBufferSource();
       sound.buffer = await player.decodeAudioData(await new Blob(chunks).arrayBuffer());
-      await active();
-      sound.connect(player.destination);
-      sound.onended = () => stop("Finished");
-      status("Reading");
-      sound.start();
+      return confirmCurrent(() => {
+        sound.connect(player.destination);
+        sound.onended = () => stop("Finished");
+        status("Reading");
+        sound.start();
+      });
     }
   }
 }

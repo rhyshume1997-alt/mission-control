@@ -15,7 +15,7 @@ export function ensure(value) {
 
 // Chrome serialises this function into the top frame's isolated world.
 // No page event or page message has a route to the microphone.
-export async function page(site, context, insert) {
+export async function page(site, context, insert, checkOnly = false) {
   function current() {
     const field = document.querySelector("textarea[data-voice-chat]");
     if (
@@ -58,6 +58,7 @@ export async function page(site, context, insert) {
       throw Error();
   }
   valid();
+  if (checkOnly) return true;
   if (insert) {
     if (Date.now() >= insert.expires) throw Error();
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;

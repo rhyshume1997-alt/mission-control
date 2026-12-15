@@ -41,7 +41,7 @@ export function verifier(key: KeyObject, db: DatabaseSync, challenge: string) {
 
 const command = z.strictObject({
   proof: envelope,
-  kind: z.enum(["prepare", "renew", "arm", "run", "finish"]),
+  kind: z.enum(["prepare", "renew", "arm", "run", "finish", "confirm"]),
   input: z.string().max(1280000).optional(),
 });
 
@@ -49,9 +49,11 @@ export function session(
   engine: SpeechEngine,
   consume: ReturnType<typeof verifier>,
   check: () => Promise<void>,
-  signal: AbortSignal,
+  disconnected: AbortSignal,
   send: (value: object) => void,
 ) {
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([disconnected, cancelled.signal]);
   let phase = "new";
   let expires = 0;
   let armed = 0;
@@ -59,14 +61,27 @@ export function session(
   function fresh() {
     requireTrue(!signal.aborted && Date.now() < expires);
   }
-  async function resources() {
-    // A request to start capture or inference always gets a new sample.
-    while (checking) await checking;
-    fresh();
-    checking = check();
-    try {
+  // Publish the decision before any waiter resumes. A failed sample permanently
+  // cancels this operation, including an engine which has not returned yet.
+  async function resources(newSample = true) {
+    if (!newSample && checking) {
       await checking;
       fresh();
+      return;
+    }
+    while (checking) await checking;
+    fresh();
+    checking = (async () => {
+      try {
+        await check();
+        fresh();
+      } catch (error) {
+        cancelled.abort();
+        throw error;
+      }
+    })();
+    try {
+      await checking;
     } finally {
       checking = undefined;
     }
@@ -84,7 +99,20 @@ export function session(
       };
       if (kind === "renew") {
         requireTrue(phase !== "new");
-        if (!checking) await resources();
+        await resources(false);
+        return ack();
+      }
+      // Verify a fresh signature after a slow desktop check or browser prompt.
+      // This cannot arm the microphone, run an engine or complete delivery.
+      if (kind === "confirm") {
+        requireTrue(phase === "armed" || phase === "finished");
+        if (checking) {
+          // A slow concurrent probe could outlive the browser session. Ask for
+          // another signed ticket afterwards instead of releasing the gesture.
+          await checking;
+          fresh();
+          return send({ kind, id: grant.id, retry: true });
+        }
         return ack();
       }
       if (kind === "prepare") {
@@ -104,6 +132,8 @@ export function session(
       }
       if (kind === "finish") {
         requireTrue(phase === "done");
+        phase = "finishing";
+        await resources();
         phase = "finished";
         return ack();
       }
@@ -125,6 +155,8 @@ export function session(
         const text = (await engine.listen(pcm, signal)).trim();
         fresh();
         requireTrue(text && text.length <= 4000);
+        await resources();
+        fresh();
         phase = "done";
         send({ kind, id: grant.id, text });
       } else {
@@ -132,6 +164,8 @@ export function session(
         const wav = await engine.speak(input, voices[grant.action], signal);
         fresh();
         requireTrue(wav.length > 44 && wav.length <= 16 * 1024 ** 2);
+        await resources();
+        fresh();
         phase = "done";
         for (let offset = 0; offset < wav.length; offset += 192000) {
           send({

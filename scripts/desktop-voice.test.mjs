@@ -133,7 +133,8 @@ test("PCM remains in memory, cancellation discards it and thirty seconds ends ca
   assert.equal(finish(true), "AAA=");
 });
 
-test("a cancelled hold stops a late microphone grant and sends no audio", async (t) => {
+let fixtureId = 0;
+async function popup(t, action = "listen") {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id))
@@ -141,7 +142,7 @@ test("a cancelled hold stops a late microphone grant and sends no audio", async 
         hidden: id === "hold",
         setPointerCapture() {},
         hasPointerCapture() {
-          return true;
+          return captured;
         },
       });
     return elements.get(id);
@@ -155,6 +156,34 @@ test("a cancelled hold stops a late microphone grant and sends no audio", async 
   let receive,
     ended = false,
     allow;
+  let state = "current",
+    captured = true,
+    recordings = 0,
+    plays = 0,
+    decode;
+  globalThis.AudioContext = class {
+    close() {}
+    createMediaStreamSource() {
+      recordings++;
+      return { connect: (p) => p, disconnect() {} };
+    }
+    createScriptProcessor() {
+      return { connect() {}, disconnect() {} };
+    }
+    createBufferSource() {
+      return {
+        connect() {},
+        start() {
+          plays++;
+        },
+      };
+    }
+    decodeAudioData() {
+      return new Promise((resolve) => {
+        decode = resolve;
+      });
+    }
+  };
   const sent = [];
   const port = {
     onMessage: {
@@ -164,7 +193,20 @@ test("a cancelled hold stops a late microphone grant and sends no audio", async 
     },
     onDisconnect: { addListener() {} },
     disconnect() {},
-    postMessage: (value) => sent.push(value),
+    postMessage(value) {
+      sent.push(value);
+      if (value.kind === "confirm") {
+        if (state === "slow probe") {
+          state = "sign out";
+          queueMicrotask(() =>
+            receive({ kind: "confirm", id: JSON.parse(atob(value.proof.payload)).id, retry: true }),
+          );
+          return;
+        }
+        const { id } = JSON.parse(atob(value.proof.payload));
+        queueMicrotask(() => receive({ kind: "confirm", id }));
+      }
+    },
   };
   const tab = { id: 1, url: origin + "/c/chat" };
   let id = 0;
@@ -177,15 +219,23 @@ test("a cancelled hold stops a late microphone grant and sends no audio", async 
     },
     scripting: {
       executeScript: async ({ args }) => {
+        if (state === "sign out" || state === "chat change") throw Error("No current chat");
         const ctx = args[1],
           issued = Date.now();
         const result = ctx
           ? {
               payload: btoa(
-                JSON.stringify({ ...ctx, id: ++id, origin, issued, expires: issued + 6000 }),
+                JSON.stringify({
+                  ...ctx,
+                  account: state === "slow probe" ? "current" : state,
+                  id: ++id,
+                  origin,
+                  issued,
+                  expires: issued + 6000,
+                }),
               ),
             }
-          : { chat: "chat", generation: 2 };
+          : { chat: "chat", generation: 2, selection: "Read this" };
         return [{ result, frameId: 0, documentId: "doc" }];
       },
     },
@@ -202,31 +252,129 @@ test("a cancelled hold stops a late microphone grant and sends no audio", async 
       },
     },
   });
-  await import("../desktop-companion/voice-extension/popup.mjs");
+  await import("../desktop-companion/voice-extension/popup.mjs?fixture=" + ++fixtureId);
   t.after(() => window.onblur());
-  await element("listen").onclick({ isTrusted: true });
+  await element(action).onclick({ isTrusted: true });
   await receive({ challenge: "once" });
   await receive({ kind: "prepare", id: 1 });
   assert.equal(allow, undefined);
-  const press = { type: "pointerdown", pointerId: 1, isTrusted: true, isPrimary: true, button: 0 };
-  await element("hold").onpointerdown(press);
-  assert.equal(allow, undefined);
-  const pending = receive({ id: 2, kind: "arm" });
-  await new Promise((resolve) => setImmediate(resolve));
-  window.onblur();
-  allow({
-    getTracks: () => [
-      {
-        stop() {
-          ended = true;
-        },
-      },
-    ],
+  if (action === "listen") {
+    await element("hold").onpointerdown({
+      type: "pointerdown",
+      pointerId: 1,
+      isTrusted: true,
+      isPrimary: true,
+      button: 0,
+    });
+    assert.equal(allow, undefined);
+  } else {
+    await receive({ kind: "run", id: 2, audio: "AAA=", offset: 0, more: false });
+  }
+  return {
+    sent,
+    change(value) {
+      state = value;
+    },
+    loseHold() {
+      captured = false;
+    },
+    arm: () => receive({ kind: "arm", id: 2 }),
+    finish: () => receive({ kind: "finish", id: 3 }),
+    permit() {
+      allow({
+        getTracks: () => [
+          {
+            stop() {
+              ended = true;
+            },
+          },
+        ],
+        getAudioTracks: () => [{}],
+      });
+    },
+    decoded() {
+      decode({});
+    },
+    results: () => ({ requested: !!allow, ended, recordings, plays }),
+  };
+}
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+for (const change of ["sign out", "account replacement", "chat change"]) {
+  test(change + " during arm prevents microphone access", async (t) => {
+    const f = await popup(t);
+    f.change(change);
+    void f.arm();
+    await settle();
+    assert.equal(f.results().requested, false);
   });
-  await pending;
-  assert.ok(ended);
+  test(change + " during microphone permission stops tracks before recording", async (t) => {
+    const f = await popup(t);
+    void f.arm();
+    await settle();
+    f.change(change);
+    f.permit();
+    await settle();
+    assert.deepEqual(f.results(), { requested: true, ended: true, recordings: 0, plays: 0 });
+    assert.ok(!f.sent.some((v) => v.kind === "run"));
+  });
+  for (const stage of ["finish", "decode"])
+    test(change + " during " + stage + " prevents playback", async (t) => {
+      const f = await popup(t, "ozo");
+      if (stage === "finish") f.change(change);
+      void f.finish();
+      await settle();
+      f.change(change);
+      f.decoded();
+      await settle();
+      assert.equal(f.results().plays, 0);
+    });
+}
+test("a cancelled hold stops a late microphone grant and sends no audio", async (t) => {
+  const f = await popup(t);
+  void f.arm();
+  await settle();
+  window.onblur();
+  f.permit();
+  await settle();
+  assert.ok(f.results().ended);
+  assert.ok(!f.sent.some((v) => v.kind === "run"));
+});
+test("loss of pointer capture while requesting permission discards the stream", async (t) => {
+  const f = await popup(t);
+  void f.arm();
+  await settle();
+  f.loseHold();
+  f.permit();
+  await settle();
+  assert.ok(f.results().ended);
+  assert.equal(f.results().recordings, 0);
+});
+test("current hold is confirmed before access and after permission", async (t) => {
+  const f = await popup(t);
+  void f.arm();
+  await settle();
+  f.permit();
+  await settle();
+  assert.equal(f.results().recordings, 1);
   assert.deepEqual(
-    sent.map((v) => v.kind),
-    ["prepare", "arm"],
+    f.sent.map((v) => v.kind),
+    ["prepare", "arm", "confirm", "confirm"],
   );
+});
+test("current playback is confirmed after decoding", async (t) => {
+  const f = await popup(t, "sys");
+  void f.finish();
+  await settle();
+  f.decoded();
+  await settle();
+  assert.equal(f.results().plays, 1);
+  assert.equal(f.sent.at(-1).kind, "confirm");
+});
+test("a confirmation delayed by another probe must obtain a new ticket before microphone access", async (t) => {
+  const f = await popup(t);
+  f.change("slow probe");
+  void f.arm();
+  await settle();
+  assert.equal(f.sent.at(-1).kind, "confirm");
+  assert.equal(f.results().requested, false);
 });

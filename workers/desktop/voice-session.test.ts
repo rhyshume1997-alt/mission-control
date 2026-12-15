@@ -132,12 +132,7 @@ test("capture and inference require separate samples, changed resources abort a 
   assert.equal(checks, 2);
   const pending = call("run", "AAA=");
   await new Promise((resolve) => setImmediate(resolve));
-  await assert.rejects(
-    call("renew").catch((error) => {
-      ac.abort();
-      throw error;
-    }),
-  );
+  await assert.rejects(call("renew"));
   await assert.rejects(pending);
   assert.ok(aborted);
   assert.equal(replies.length, 2);
@@ -231,4 +226,183 @@ test("worker claims and voice exclude each other, a game revokes the reservation
   await connection.sample();
   assert.ok(connection.closed);
   assert.ok(slot.begin());
+});
+
+function latch() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, wait };
+}
+
+for (const action of ["listen", "ozo"] as const) {
+  test(
+    action + ": delayed Gaming decision blocks results, overlapping renewals and finish",
+    async (t) => {
+      const { issue, consume } = fixture(t);
+      const started = latch(),
+        engine = latch(),
+        probe = latch(),
+        decision = latch();
+      const replies: string[] = [];
+      let blocked = false;
+      const operation = session(
+        {
+          installed: () => true,
+          async listen() {
+            started.open();
+            await engine.wait;
+            return "draft";
+          },
+          async speak() {
+            started.open();
+            await engine.wait;
+            return Buffer.alloc(80);
+          },
+        },
+        consume,
+        async () => {
+          if (blocked) {
+            probe.open();
+            await decision.wait;
+            throw Error("Gaming");
+          }
+        },
+        new AbortController().signal,
+        (x) => replies.push((x as { kind: string }).kind),
+      );
+      const call = (kind: string, input?: string) =>
+        operation.receive({ kind, proof: issue({ action }), input });
+      await call("prepare");
+      if (action === "listen") await call("arm");
+      const baseline = [...replies];
+      const run = call("run", action === "listen" ? "AAA=" : "fixture");
+      await started.wait;
+      blocked = true;
+      const first = call("renew");
+      await probe.wait;
+      const second = call("renew");
+      engine.open();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(replies, baseline);
+      decision.open();
+      for (const result of await Promise.allSettled([run, first, second]))
+        assert.equal(result.status, "rejected");
+      blocked = false;
+      await assert.rejects(call("finish"));
+      assert.deepEqual(replies, baseline);
+    },
+  );
+}
+
+test("worker disconnect during the final sample suppresses finish even after a successful run", async (t) => {
+  const { issue, consume } = fixture(t);
+  const ac = new AbortController(),
+    decision = latch();
+  let final = false,
+    checked = false;
+  const replies: string[] = [];
+  const operation = session(
+    { installed: () => true, listen: async () => "draft", speak: async () => Buffer.alloc(80) },
+    consume,
+    async () => {
+      if (final) {
+        checked = true;
+        await decision.wait;
+      }
+    },
+    ac.signal,
+    (x) => replies.push((x as { kind: string }).kind),
+  );
+  const call = (kind: string, input?: string) => operation.receive({ kind, proof: issue(), input });
+  await call("prepare");
+  await call("arm");
+  await call("run", "AAA=");
+  final = true;
+  const pending = call("finish");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(checked);
+  ac.abort();
+  decision.open();
+  await assert.rejects(pending);
+  assert.deepEqual(replies, ["prepare", "arm", "run"]);
+});
+
+test("confirmation verifies the original binding, consumes a fresh signature and grants no extra operation", async (t) => {
+  const { issue, consume, user } = fixture(t);
+  const replies: string[] = [];
+  const operation = session(
+    { installed: () => true, listen: async () => "draft", speak: async () => Buffer.alloc(80) },
+    consume,
+    async () => {},
+    new AbortController().signal,
+    (x) => replies.push((x as { kind: string }).kind),
+  );
+  const call = (kind: string, proof = issue()) => operation.receive({ kind, proof });
+  await call("prepare");
+  await assert.rejects(call("confirm"));
+  await call("arm");
+  const proof = issue();
+  await call("confirm", proof);
+  await assert.rejects(call("confirm", proof));
+  await assert.rejects(call("confirm", issue({ chat: "changed" })));
+  await assert.rejects(call("confirm", issue({}, { ...user, sessionId: "replaced" })));
+  await assert.rejects(call("confirm", { ...issue(), signature: proof.signature }));
+  await call("confirm");
+  await assert.rejects(call("finish"));
+  assert.deepEqual(replies, ["prepare", "arm", "confirm", "confirm"]);
+});
+
+test("a failed fresh sample after run refuses final delivery and cannot be retried", async (t) => {
+  const { issue, consume } = fixture(t);
+  let busy = false;
+  const replies: string[] = [];
+  const operation = session(
+    { installed: () => true, listen: async () => "draft", speak: async () => Buffer.alloc(80) },
+    consume,
+    async () => {
+      if (busy) throw Error("Gaming");
+    },
+    new AbortController().signal,
+    (x) => replies.push((x as { kind: string }).kind),
+  );
+  const call = (kind: string, input?: string) =>
+    operation.receive({ kind, proof: issue({ action: "sys" }), input });
+  await call("prepare");
+  await call("run", "fixture");
+  busy = true;
+  await assert.rejects(call("finish"), /Gaming/);
+  busy = false;
+  await assert.rejects(call("finish"));
+  await assert.rejects(call("confirm"));
+  assert.deepEqual(replies, ["prepare", "run"]);
+});
+
+test("a confirmation crossing a slow resource check asks for a fresh signed ticket", async (t) => {
+  const { issue, consume } = fixture(t);
+  const gate = latch();
+  let slow = false;
+  const replies: object[] = [];
+  const operation = session(
+    { installed: () => true, listen: async () => "draft", speak: async () => Buffer.alloc(80) },
+    consume,
+    async () => {
+      if (slow) await gate.wait;
+    },
+    new AbortController().signal,
+    (x) => replies.push(x),
+  );
+  const call = (kind: string) => operation.receive({ kind, proof: issue() });
+  await call("prepare");
+  await call("arm");
+  slow = true;
+  const renewal = call("renew"),
+    confirm = call("confirm");
+  assert.equal(replies.length, 2);
+  gate.open();
+  await Promise.all([renewal, confirm]);
+  assert.ok(replies.some((value) => "retry" in value && value.retry === true));
+  await call("confirm");
+  assert.ok(!("retry" in replies.at(-1)!));
 });
