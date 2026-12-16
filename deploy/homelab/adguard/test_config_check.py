@@ -56,6 +56,34 @@ class Devices(unittest.TestCase):
                        dict(volume="old"), dict(container="old"), dict(ts=PC), dict(version=2)]:
             self.assertFalse(valid(101, **change))
 
+    def test_dns_protocols_exclusion_and_desktop_ssh(self):
+        policy = json.loads((HERE / "tailnet-grants.example.hujson").read_text())
+        grant, = policy["grants"]
+        server, = grant["dst"]
+        clients = reader["parse_devices"]((HERE / "devices.list.example").read_text(), server)
+        allowed, denied = set(), set()
+        for case in policy["tests"]:
+            src, proto = case["src"], case["proto"]
+            self.assertIn(proto, ("tcp", "udp"))
+            if src == clients["rhysdesktop"]:
+                self.assertNotIn(server + ":22", case.get("deny", []))
+            if server + ":53" in case.get("accept", []):
+                allowed.add((src, proto))
+            if server + ":53" in case.get("deny", []):
+                denied.add((src, proto))
+        self.assertEqual(allowed, {(ip, p) for ip in clients.values() for p in ("tcp", "udp")})
+        excluded, = {ip for ip, _ in denied}
+        self.assertTrue(reader["tailnet"](excluded))
+        self.assertNotIn(excluded, [server, *clients.values()])
+        self.assertEqual(denied, {(excluded, "tcp"), (excluded, "udp")})
+
+    def test_partial_records_veto_a_valid_source(self):
+        nonce = "0123456789ab"
+        row = json.dumps(dict(IP=PHONE, QH=nonce + ".adguard-check.invalid")).encode()
+        for broken in [row, b'{"IP":', b'{}\n', b'{"IP":"x"}\n', b'\xff\n']:
+            with self.subTest(broken=broken), self.assertRaises((reader["Bad"], ValueError)):
+                reader["sources"]([row + b"\n", broken], nonce)
+
     def test_example_policy_matches_list(self):
         policy = json.loads((HERE / "tailnet-grants.example.hujson").read_text())
         grant, = policy["grants"]

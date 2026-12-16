@@ -68,7 +68,7 @@ host_dns=53   # the host's DNS port, mapped onto it by compose.dns.yml
 serve_port=4443 # Mission Control has Serve's default HTTPS port (443), Uptime Kuma 3443, Jellyfin 8920, n8n 5443
 evidence_days=7
 say() { printf '%s\n' "$*"; }
-fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 target=""
 if [ "${1:-}" = "--check-clients" ]; then
@@ -91,7 +91,7 @@ source "$here/validate.sh"
 
 ids="$(cid_of)" || fail "Docker did not answer (docker ps failed); nothing was changed."
 net_ids="$(nid_of)" || fail "Docker did not answer (docker network ls failed); nothing was changed."
-initial_ids="$ids"; initial_nets="$net_ids"
+verified_id="$ids"; initial_nets="$net_ids"
 existed=0
 [ -z "$ids" ] || existed=1
 # Only what this script made is ever touched: the container must carry the compose project and the owner label, the
@@ -106,17 +106,30 @@ data_volume() { docker inspect "$(cid_of)" --format '{{range .Mounts}}{{if eq .D
 in_use=""
 [ "$existed" -eq 0 ] || in_use="$(data_volume)"
 
-# Stop the container (by its verified id) and check it really stopped; say plainly if it did not.
-emergency_stop() {
-  local id still
-  id="$(cid_of 2>/dev/null || true)"
-  if [ -z "$id" ]; then say "AdGuard is stopped (checked): there is no container."; return 0; fi
-  if ! owned_ct "$id"; then say "WARNING: $name does not carry this script's labels; it was not touched."; return 1; fi
-  docker stop "$id" >/dev/null 2>&1 || true
-  still="$(docker ps -q --no-trunc --filter "id=$id" 2>/dev/null || echo unknown)"
-  if [ -z "$still" ]; then say "AdGuard is stopped (checked)."; return 0; fi
-  say "WARNING: AdGuard is STILL RUNNING and could not be stopped. Stop it now by hand: sudo docker stop $name"
+# Keep the last label-verified id even if Docker can no longer list containers.
+stop_warning() {
+  say "WARNING: cannot confirm the state of $name (${verified_id:-unknown id}). DNS may still be published. Check Docker, the container state and port $host_dns now."
   return 1
+}
+emergency_stop() {
+  local id="${1:-$verified_id}" state stop_ok=1
+  if [ -z "$id" ]; then
+    id="$(cid_of)" || { stop_warning; return 1; }
+    [ -n "$id" ] || { say "No $name container found."; return 0; }
+    owned_ct "$id" || { stop_warning; return 1; }
+  fi
+  docker stop "$id" >/dev/null 2>&1 || stop_ok=0
+  state="$(stop_state "$id" 2>/dev/null)" || { stop_warning; return 1; }
+  if [[ $state = running* ]]; then
+    say "WARNING: AdGuard is STILL RUNNING and could not be stopped. Stop it now by hand: sudo docker stop $name"
+    return 1
+  fi
+  if [ "${2:-}" = flush ]; then
+    [ "$stop_ok" = 1 ] && [ "$state" = "exited 0" ] ||
+      { say "WARNING: no clean exit for $id. Check Docker and the AdGuard query log."; return 1; }
+  elif [ "${2:-}" != quiet ]; then
+    say "AdGuard is stopped (checked)."
+  fi
 }
 
 # --stop needs nothing but the container.
@@ -330,15 +343,15 @@ set_compose() {
   export HOMELAB_ADGUARD_DNS_BIND="$dns_bind"
 }
 set_compose
-created_c=""; created_n=""; touched=""; take_down=0; stopped_for_seed=0; seed_swapped=0; seed_stamp=""; safe_state=0
+created_c=""; created_n=""; take_down=0; stopped_for_seed=0; seed_swapped=0; seed_stamp=""; safe_state=0
 # Record, by immutable id, the container and network this invocation made or replaced. Only resources that carry the
 # owner label are ever recorded. A container that did not exist when the run began and was made by it is "created"; one that
 # already existed and was started, replaced or restarted by it is only "touched" (stopped, never removed, after a failure).
 record_touched() {
   local id n
-  id="$(cid_of 2>/dev/null || true)"
+  id="$(cid_of)" || return 1
   if [ -n "$id" ] && owned_ct "$id"; then
-    case " $touched " in *" $id "*) ;; *) touched="$touched $id" ;; esac
+    verified_id="$id"
     if [ "$existed" -eq 0 ]; then created_c="$id"; fi
   fi
   n="$(nid_of 2>/dev/null || true)"
@@ -358,22 +371,30 @@ cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then
     if [ "$wizard_started" -eq 1 ]; then remove_wizard || true; fi
-    record_touched
+    if ! record_touched; then
+      # A failed lookup cannot establish absence, even if a later retry succeeds.
+      if [ -n "$verified_id" ] && { [ "$started" = 1 ] || [ "$take_down" = 1 ]; }; then
+        emergency_stop "$verified_id" quiet || true
+      fi
+      if [ "$seed_swapped" = 1 ]; then restore_seed; fi
+      stop_warning || true
+      exit "$status"
+    fi
     if [ -n "$created_c" ] && owned_ct "$created_c"; then
       docker rm -f "$created_c" >/dev/null 2>&1 || true
       if [ -z "$(docker ps -a -q --no-trunc --filter "id=$created_c" 2>/dev/null || echo unknown)" ]; then say "Removed the container this run created ($created_c)."
       else
-        docker stop "$created_c" >/dev/null 2>&1 || true
-        say "WARNING: could not remove the container this run created ($created_c); it was stopped if possible. See: sudo docker ps -a"
+        say "WARNING: could not remove the container this run created ($created_c)."
+        emergency_stop "$created_c" || true
       fi
     fi
     if [ -n "$created_n" ] && owned_net "$created_n"; then
       if docker network rm "$created_n" >/dev/null 2>&1; then say "Removed the network this run created ($created_n)."
       else say "The network this run created ($created_n) could not be removed; it is empty and harmless."; fi
     fi
-    if [ -n "$created_c" ] || [ -n "$created_n" ]; then say "The data volume is kept (it is never removed)."
+    if [ -n "$created_c" ]; then say "The data volume is kept (it is never removed)."
     elif [ "$safe_state" -eq 0 ] && { [ "$take_down" -eq 1 ] || [ "$started" -eq 1 ]; }; then
-      emergency_stop || true
+      emergency_stop "$verified_id" "${retry_mode:-normal}" || true
       say "The container and its network are kept, with the data volume."
     elif [ "$stopped_for_seed" -eq 1 ]; then
       [ "$seed_swapped" -eq 0 ] || restore_seed
@@ -656,7 +677,7 @@ case "$digests" in
 esac
 policy="$(docker inspect "$name" --format '{{.HostConfig.RestartPolicy.Name}}')"
 [ "$policy" = "no" ] || unsafe "restart policy is '$policy', expected no (Docker must not start it before Tailscale has its address)"
-say "Restart policy: no. At boot it is started by homelab-adguard.service once Tailscale has $ts_ip and the shared validator passes (README.md, \"Start at boot\"); without that unit it stays stopped after a reboot."
+say "Restart policy: no. At boot it is started by homelab-adguard.service once Tailscale has $ts_ip and the shared validator passes (README.md, \"Start at boot\"); without that unit it will not start after a reboot."
 [ "$(data_volume)" = "$volume" ] || fail "its data is not on volume $volume."
 docker exec "$name" test -w /data || fail "it cannot write to its data volume (/data)."
 say "Docker socket: not mounted. Host folders: none. User: $ids_in (no account on this machine). Data volume $volume: writable."
@@ -667,7 +688,7 @@ account="$(account_of "$cfg")"
 case "$account" in
   needed) say "Admin account: not created yet (AdGuard is showing its first-run wizard, on loopback only)." ;;
   ready) say "Admin account: exists." ;;
-  *) emergency_stop || true; fail "AdGuard's config is $account after it started; it was stopped. Restore a backup (README.md)." ;;
+  *) fail "AdGuard's config is $account after it started. Restore a backup (README.md)." ;;
 esac
 config_ok=0
 if [ "$account" = "ready" ]; then
@@ -683,7 +704,21 @@ if [ "$account" = "ready" ]; then
 fi
 
 # ---- --check-clients: a correlated probe from the test device, through the temporary publication ----
-read_log() { helper_ro "$volume" 'f=/data/work/data/querylog.json; if [ -f "$f" ]; then tail -n 2000 "$f"; else echo __NO_LOG__; fi' 2>/dev/null || echo __UNREADABLE__; }
+# Poll only to decide when to flush. The final scan streams the full log,
+# including any rotated file, and propagates read failures even after valid rows.
+scan_log() {
+  local reader='tail -n 2000 /data/work/data/querylog.json'
+  if [ "$1" = final ]; then
+    reader='set -e
+      cd /data/work/data
+      test -f querylog.json
+      for file in querylog.json*; do test -f "$file"; cat "$file"; done'
+  fi
+  helper_ro "$volume" "$reader" 2>/dev/null | cfgpy probe --nonce "$nonce" --device "$address"
+  local results=("${PIPESTATUS[@]}")
+  [ "${results[0]}" = 0 ] || return 3
+  return "${results[1]}"
+}
 write_evidence() {
   local now
   now="$(date +%s)"
@@ -701,13 +736,13 @@ demote_to_loopback() {
     safe_state=1
     say "DNS is back on loopback only (127.0.0.1:$host_dns). No evidence is stored for $target."
   else
-    say "WARNING: could not put DNS back on loopback; AdGuard will be stopped."
+    say "WARNING: could not put DNS back on loopback; check Docker and the DNS binding now."
   fi
 }
 if [ "$mode" = "--check-clients" ]; then
   [ "$config_ok" = 1 ] || { demote_to_loopback; fail "config changed during publication"; }
-  cid="$(cid_of)"
-  [ -n "$cid" ] || fail "missing container"
+  cid="$verified_id"
+  [ -n "$cid" ] && [ "$(cid_of)" = "$cid" ] || fail "cannot verify the probe container"
   rm -f "$proof"
   nonce="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
   [[ $nonce =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "could not make a random check name."; }
@@ -716,19 +751,18 @@ if [ "$mode" = "--check-clients" ]; then
   say "DNS is published on $ts_ip FOR THIS CHECK ONLY. AdGuard answers only $device there."
   say "NOW, from $target ($address), look up this name:   nslookup $pname $ts_ip"
   say "Waiting up to ${limit}s for that exact query to appear in AdGuard's query log..."
-  flushed=0; waited=0; rc=2; seen_from=""
+  waited=0
   while :; do
-    rc=0; seen_from="$(read_log | cfgpy probe --nonce "$nonce" --device "$address")" || rc=$?
-    [ "$rc" -eq 2 ] || break
-    [ "$waited" -lt "$limit" ] || break
+    early=0; preliminary="$(scan_log poll)" || early=$?
+    [ "$early" = 2 ] && [ "$waited" -lt "$limit" ] || break
     sleep 5; waited=$((waited + 5))
   done
-  if [ "$rc" -eq 2 ]; then
-    say "Not seen yet; stopping AdGuard for a moment so it writes its log to disk, then looking once more..."
-    emergency_stop || fail "could not stop for log flush"
-    flushed=1
-    rc=0; seen_from="$(read_log | cfgpy probe --nonce "$nonce" --device "$address")" || rc=$?
-  fi
+  say "Final check: stopping AdGuard for a moment so it writes its log to disk, then reading every record."
+  retry_mode=quiet
+  emergency_stop "$cid" flush || fail "could not confirm a clean log flush for $target"
+  rc=0; seen_from="$(scan_log final)" || rc=$?
+  # A conflicting source already seen before rotation must also veto publication.
+  if [ "$early" = 1 ]; then rc=1; seen_from="$preliminary"; fi
   case "$rc" in
     0)
       [ "$(cid_of)" = "$cid" ] || { demote_to_loopback; fail "container changed during check"; }
@@ -736,19 +770,17 @@ if [ "$mode" = "--check-clients" ]; then
       say "OK: the query for $pname came from $address itself, and from no other address. Evidence stored for $target for $evidence_days days."
       # Changing Compose bindings recreates the container and would invalidate earlier checks.
       if ! missing="$(evidence_ok "$cid")"; then
-        emergency_stop || fail "could not stop between checks"
         say "DNS stays stopped between checks. $missing"
       else
         v_start_gate && [ "$gate_mode" = tailnet ] && [ "$(cid_of)" = "$cid" ] ||
           { demote_to_loopback; fail "the shared validator refused publication"; }
-        if [ "$flushed" = 1 ]; then
-          docker start "$cid" >/dev/null || { demote_to_loopback; fail "could not restart"; }
-        fi
+        docker start "$cid" >/dev/null || { demote_to_loopback; fail "could not restart"; }
         say "All sources checked. DNS stays on $ts_ip."
       fi
       trap - EXIT; exit 0 ;;
     1) demote_to_loopback; fail "NOT OK: the query for $pname was logged from ${seen_from:-another address} instead of $target ($address). Docker is probably rewriting the source address (README.md, \"Client addresses\"). Never allow the gateway or a subnet instead." ;;
-    *) demote_to_loopback; fail "NOT YET: that query was not found in AdGuard's query log, so nothing is proven. Look the name up from the test device and run --check-clients again." ;;
+    2) demote_to_loopback; fail "NOT YET: that query was not found in AdGuard's query log, so nothing is proven. Look the name up from the test device and run --check-clients again." ;;
+    *) demote_to_loopback; fail "NOT OK: incomplete or unreadable query log for $target. No proof was accepted." ;;
   esac
 fi
 

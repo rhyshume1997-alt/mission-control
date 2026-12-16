@@ -242,7 +242,8 @@ const CHECK = (cfg, dev = DEVICE) => cfgpy(["check", "--device", dev, "--ts", TS
 const NONCE = "0123456789ab";
 const qline = (ip, nonce = NONCE, host = `${nonce}.adguard-check.invalid`) => `${JSON.stringify({ IP: ip, T: "2026-12-07T10:00:00Z", QH: host })}\n`;
 const nowS = () => Math.floor(Date.now() / 1000);
-const EVID = (o = {}, checked = nowS()) => JSON.stringify({ container: "c-id-1", volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked, expires: checked + 7 * 86400, ...o });
+const CID = "a".repeat(64);
+const EVID = (o = {}, checked = nowS()) => JSON.stringify({ container: CID, volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked, expires: checked + 7 * 86400, ...o });
 
 test("config-check.py: account and ports read the real keys; a duplicate key, flow style, an anchor or a tab is 'unknown', never a pass", bashOpts, () => {
   assert.equal(cfgpy(["account"], FIXTURE()).out, "ready");
@@ -340,15 +341,15 @@ test("config-check.py probe: only a COMPLETE record for this run's name counts, 
   assert.equal(probeOf(qline("100.101.7.7")).status, 1, "another tailnet device");
   assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE.toUpperCase()}.Adguard-Check.Invalid.`)).status, 0, "case and a trailing dot do not matter");
   assert.equal(probeOf("").status, 2, "an empty log");
-  assert.equal(probeOf("__NO_LOG__\n").status, 2, "no log file");
+  assert.equal(probeOf("__NO_LOG__\n").status, 3, "no log file");
   assert.equal(probeOf(qline(DEVICE, "aaaaaaaaaaaa")).status, 2, "another run's name (stale) is not this one");
   assert.equal(probeOf(qline(DEVICE, NONCE, "example.com")).status, 2, "other lookups are not it");
   assert.equal(probeOf(qline(DEVICE, NONCE, `x${NONCE}.adguard-check.invalid`)).status, 2, "the nonce must start the name");
   assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE}x.adguard-check.invalid`)).status, 2, "and be the whole first label");
   const partial = qline(DEVICE).trimEnd().slice(0, -12);
-  assert.equal(probeOf(partial).status, 2, "a half-written last line is not evidence");
-  assert.equal(probeOf(`${partial}\n${qline("172.18.0.1", "bbbbbbbbbbbb")}`).status, 2);
-  assert.equal(probeOf(`{"IP":"${DEVICE}"}\n{"QH":"${NONCE}.adguard-check.invalid"}\n[1,2]\n"x"\n`).status, 2, "records missing a field or of another shape");
+  assert.equal(probeOf(partial).status, 3, "a half-written last line is not evidence");
+  assert.equal(probeOf(`${partial}\n${qline("172.18.0.1", "bbbbbbbbbbbb")}`).status, 3);
+  assert.equal(probeOf(`{"IP":"${DEVICE}"}\n{"QH":"${NONCE}.adguard-check.invalid"}\n[1,2]\n"x"\n`).status, 3, "records missing a field or of another shape");
 });
 
 test("config-check.py evidence: only unexpired evidence for exactly this container, volume, device and address", bashOpts, () => {
@@ -357,7 +358,7 @@ test("config-check.py evidence: only unexpired evidence for exactly this contain
     try {
       const f = join(tmp, "client-source-phone.json").replaceAll("\\", "/");
       if (content !== null) write(f, content);
-      const a = { container: "c-id-1", volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, ...over };
+      const a = { container: CID, volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, ...over };
       return cfgpy(["evidence", "--file", f, ...Object.entries(a).flatMap(([k, v]) => [`--${k}`, v])]).status;
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   };
@@ -396,7 +397,7 @@ case "$*" in
   *-ltnH*:3010) [ "$SC_SS_FAIL" != web ] || exit 1; [ "$up" = 0 ] || lines LISTEN "127.0.0.1:3010"; lines LISTEN "$SC_OCC3010";;
   *-ltnH*:3000*) [ "$SC_SS_FAIL" != web ] || exit 1; [ "$up" = 0 ] || lines LISTEN "$SC_LISTEN3000"; lines LISTEN "$SC_OCC3000";;
 esac`,
-  docker: String.raw`cid=c-id-1; nid=n-id-1
+  docker: String.raw`cid=${CID}; nid=n-id-1
 exists() { [ -f "$SC_DIR/created" ] || [ -f "$SC_DIR/up" ] || { [ "$SC_EXISTED" = 1 ] && [ ! -f "$SC_DIR/removed" ]; }; }
 netexists() { [ -f "$SC_DIR/netcreated" ] || { [ "$SC_NETEXISTS" = 1 ] && [ ! -f "$SC_DIR/netremoved" ]; }; }
 bind=127.0.0.1; [ ! -f "$SC_DIR/bind" ] || bind="$(cat "$SC_DIR/bind")"
@@ -443,7 +444,13 @@ case "$*" in
      bash -c "$script" sh "${D}{@: -1}" || exit 1
      [ -z "$SC_POST_SEED_SED" ] || sed -i "$SC_POST_SEED_SED" "$SC_DIR/dataconf/AdGuardHome.yaml";;
   "run "*"cp -p"*before-seed*) cp "$SC_DIR/config.before-seed" "$SC_DIR/dataconf/AdGuardHome.yaml"; touch "$SC_DIR/seedrestored";;
-  "run "*querylog.json*) if [ "$SC_LOG_AFTER_STOP" = 1 ] && [ ! -f "$SC_DIR/stopped" ]; then echo __NO_LOG__; elif [ -f "$SC_DIR/querylog.json" ]; then cat "$SC_DIR/querylog.json"; else echo __NO_LOG__; fi;;
+  "run "*querylog.json*)
+    if [ -f "$SC_DIR/stopped" ]; then
+      if [ -f "$SC_DIR/buffer" ]; then cat "$SC_DIR/buffer" >> "$SC_DIR/querylog.json"; fi
+    elif [ "$SC_LOG_AFTER_STOP" = 1 ]; then exit 0; fi
+    reader="${D}{!#}"
+    bash -c "${D}{reader//\/data\/work\/data/$SC_DIR}" || exit 1
+    if [ -f "$SC_DIR/stopped" ] && [ "$SC_FINAL_READ_FAIL" = 1 ]; then exit 1; fi;;
   "run "*"--cap-add CHOWN"*) [ "$SC_CHOWN_FAILS" != 1 ] || exit 1; echo "${D}{SC_HANDED:-0}";;
   "run "*"test -s"*) [ "$SC_HAS_DATA" != 0 ];;
   "run "*__NO_CONFIG__*) [ "$SC_CONFIG_UNREADABLE" != 1 ] || exit 1; if [ -f "$SC_DIR/dataconf/AdGuardHome.yaml" ]; then cat "$SC_DIR/dataconf/AdGuardHome.yaml"; else echo __NO_CONFIG__; fi;;
@@ -451,7 +458,22 @@ case "$*" in
   "ps -a --filter network="*) if [ -n "$SC_MEMBERS" ]; then printf '%s\n' $SC_MEMBERS; else echo ${name}; fi;;
   "ps -a --filter volume="*) printf '%s\n' ${name} $SC_VOLUME_USERS;;
   "ps -a -q --no-trunc --filter id="*) if [ -f "$SC_DIR/removed" ] && [ "$SC_RM_FAILS" != 1 ]; then :; elif exists; then echo $cid; fi;;
-  "ps -a -q"*) [ "$SC_PS_FAIL" != 1 ] || exit 1; if exists; then echo $cid; fi;;
+  "ps -a -q"*)
+    [ "$SC_PS_FAIL" != 1 ] || exit 1
+    if [ "$SC_ID_LOOKUP" = cleanup ] && [ -f "$SC_DIR/created" ] && [ -f "$SC_DIR/up" ] && [ -f "$SC_DIR/bind" ]; then exit 1; fi
+    if [ -f "$SC_DIR/stopped" ]; then
+      case "$SC_ID_LOOKUP" in
+        fail) exit 1;;
+        malformed) echo unknown; exit 0;;
+        multiple) echo "$cid"; echo "$cid"; exit 0;;
+      esac
+    fi
+    if exists; then echo $cid; fi;;
+  "inspect "*"State.Status"*)
+    if [ "$SC_INSPECT" = fail ]; then exit 1
+    elif [ -n "$SC_INSPECT" ]; then echo "$SC_INSPECT"
+    elif [ -f "$SC_DIR/up" ]; then echo "running 0"
+    else echo "exited 0"; fi;;
   "ps -q"*) if [ -f "$SC_DIR/up" ]; then echo $cid; fi;;
   *"Config.Labels"*) echo "$SC_CLABELS";;
   *" id -u"*) echo "${D}{SC_CONTAINER_UID:-$HOMELAB_ADGUARD_UID}";;
@@ -515,6 +537,7 @@ function setup(s) {
   if (s.wizardLeftover) write(`${tmp}/wizard`, "");
   if (s.bound) write(`${tmp}/bind`, s.bound);
   if (s.querylog !== undefined) write(`${tmp}/querylog.json`, s.querylog);
+  if (s.buffer) write(`${tmp}/buffer`, s.buffer);
   if (s.daemonJson) write(`${tmp}/daemon.json`, s.daemonJson);
   if (s.altJson) write(`${tmp}/alt.json`, s.altJson);
   const env = {
@@ -523,6 +546,7 @@ function setup(s) {
     SC_POLICY: s.policy ?? "no", SC_EXTRA_MOUNT: s.socket ? "/var/run/docker.sock" : "", SC_DIGEST: s.digest ?? pinned, SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "302", SC_LOOKUP: s.lookup === false ? "0" : "1",
     SC_BEFORE: s.before ?? BEFORE, SC_AFTER: s.after ?? AFTER, SC_BINDINGS: s.bindings ?? "", SC_SAVED: s.saved ?? "", SC_POSTURE: s.posture ?? "privileged=false drop=ALL add= opts=no-new-privileges:true", SC_SYSCTLS: s.sysctls ?? "0",
     SC_MEMBERS: s.members ?? "", SC_NETS: s.nets ?? NETS, SC_MOUNT_SET: s.mountSet ?? "volume:/data ", SC_DEVICES: s.devices ?? "", SC_CLABELS: s.clabels ?? `adguard|${OWNER}`, SC_NLABEL: s.nlabel ?? OWNER, SC_NETOPTS: s.netopts ?? "",
+    SC_ID_LOOKUP: s.idLookup ?? "", SC_INSPECT: s.inspectState ?? "", SC_FINAL_READ_FAIL: s.finalReadFail ? "1" : "0",
     SC_PS_FAIL: s.psFail ? "1" : "0", SC_CREATE_FAILS: s.createFails ? "1" : "0", SC_UP_FAILS: s.upFails ? "1" : "0", SC_START_FAILS: s.startFails ? "1" : "0", SC_STOP_FAILS: s.stopFails ? "1" : "0", SC_RM_FAILS: s.rmFails ? "1" : "0",
     SC_PROJECT: s.project ?? "", SC_HAS_DATA: s.hasData === false ? "0" : "1", SC_VOLUME_USERS: s.volumeUsers ?? "", SC_VOLUMES: s.volumes ?? "", SC_IN_USE: s.inUse ?? "", SC_UP_VOLUME: s.upVolume ?? "", SC_ENGINE: s.engine ?? "29.1.3",
     SC_STATUS_FAIL: s.statusFail ?? "", SC_PUBLISH_FAILS: s.publishFails ? "1" : "0", SC_PASSWD: s.passwd ?? "", SC_GROUP: s.group ?? "", SC_CHOWN_FAILS: s.chownFails ? "1" : "0", SC_HANDED: s.handed ?? "",
@@ -846,7 +870,7 @@ test("install --check-clients: the device's own address for this run's random na
   assert.equal(ok.bind, TS, "published on the Tailscale address");
   assert.ok(ok.running);
   const ev = JSON.parse(ok.state["client-source-phone.json"]);
-  assert.deepEqual({ ...ev, checked: undefined, expires: undefined }, { container: "c-id-1", volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked: undefined, expires: undefined });
+  assert.deepEqual({ ...ev, checked: undefined, expires: undefined }, { container: CID, volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked: undefined, expires: undefined });
   assert.ok(ev.expires > nowS() + 6 * 86400 && ev.expires < nowS() + 8 * 86400, "valid for about 7 days");
   assert.equal(ok.state["devices.list"], `phone ${DEVICE}`);
   const failures = [
@@ -856,8 +880,8 @@ test("install --check-clients: the device's own address for this run's random na
     ["another tailnet device", qline("100.101.7.7"), 1, /NOT OK/],
     ["no such query yet", "", 1, /NOT YET: that query was not found/],
     ["an earlier run's name only (stale)", qline(DEVICE, "aaaaaaaaaaaa"), 1, /NOT YET/],
-    ["a half-written record", qline(DEVICE).trimEnd().slice(0, -10), 1, /NOT YET/],
-    ["no query log at all", undefined, 1, /NOT YET/],
+    ["a half-written record", qline(DEVICE).trimEnd().slice(0, -10), 1, /incomplete or unreadable/],
+    ["no query log at all", undefined, 1, /incomplete or unreadable/],
   ];
   for (const [label, querylog, status, why] of failures) {
     const r = runInstall(["--check-clients", "phone"], { ...CC, querylog });
@@ -1065,7 +1089,7 @@ test("install: one run at a time, and a container or network that is not its own
   assert.match(foreignN.out, /network named adguard_adguard exists that this script did not make/);
   assert.doesNotMatch(foreignN.calls, /network rm|up -d/);
   const stopsById = runInstall(["--stop"], READY);
-  assert.match(stopsById.calls, /docker stop c-id-1/, "stopped by id, not by name");
+  assert.match(stopsById.calls, /docker stop a{64}/, "stopped by id, not by name");
   assert.doesNotMatch(stopsById.calls, /docker stop adguard-adguard-1/);
 });
 
@@ -1074,10 +1098,10 @@ test("install: a failure removes only the container and network THIS run created
   const first = runInstall([], { bindings: wide });
   assert.notEqual(first.status, 0);
   assert.match(first.out, /Docker publishes it somewhere it must not/);
-  assert.match(first.calls, /docker rm -f c-id-1/);
+  assert.match(first.calls, /docker rm -f a{64}/);
   assert.match(first.calls, /docker network rm n-id-1/);
   assert.ok(first.removedContainer && first.netRemoved);
-  assert.match(first.out, /Removed the container this run created \(c-id-1\)/);
+  assert.match(first.out, /Removed the container this run created \(a{64}\)/);
   assert.match(first.out, /The data volume is kept/);
   noDown(first);
   const partial = runInstall([], { createFails: true });
@@ -1087,15 +1111,15 @@ test("install: a failure removes only the container and network THIS run created
   const older = runInstall([], { ...READY, bindings: wide });
   assert.notEqual(older.status, 0);
   assert.doesNotMatch(older.calls, /docker rm -f|docker network rm/, "it existed before: kept");
-  assert.match(older.calls, /docker stop c-id-1/, "stopped by id");
+  assert.match(older.calls, /docker stop a{64}/, "stopped by id");
   assert.match(older.out, /AdGuard is stopped \(checked\)/);
   assert.match(older.out, /The container and its network are kept, with the data volume/);
   noDown(older);
   const failedStart = runInstall([], { upFails: true });
   assert.notEqual(failedStart.status, 0);
-  assert.match(failedStart.calls, /docker rm -f c-id-1/, "a start that fails removes what it created");
+  assert.match(failedStart.calls, /docker rm -f a{64}/, "a start that fails removes what it created");
   const stuckRm = runInstall([], { bindings: wide, rmFails: true });
-  assert.match(stuckRm.out, /WARNING: could not remove the container this run created \(c-id-1\)/);
+  assert.match(stuckRm.out, /WARNING: could not remove the container this run created \(a{64}\)/);
   const foreignAfter = runInstall([], { bindings: wide, clabels: "other|" });
   assert.doesNotMatch(foreignAfter.calls, /docker rm -f/, "never a container that does not carry the owner label");
 });
@@ -1105,11 +1129,11 @@ test("install: an interrupt (SIGTERM) after a container was started stops it, ch
   assert.equal(r.status, 130, r.out);
   assert.ok(r.stopped && !r.running, "the run's start is undone: stopped by id");
   assert.match(r.out, /AdGuard is stopped \(checked\)/);
-  assert.match(r.calls, /docker stop c-id-1/);
+  assert.match(r.calls, /docker stop a{64}/);
   noDown(r);
   const fresh = runInstall([], { signal: true });
   assert.equal(fresh.status, 130, fresh.out);
-  assert.match(fresh.calls, /docker rm -f c-id-1/, "a fresh install interrupted is removed by id");
+  assert.match(fresh.calls, /docker rm -f a{64}/, "a fresh install interrupted is removed by id");
   assert.match(fresh.out, /The data volume is kept/);
 });
 
@@ -1192,7 +1216,7 @@ test("boot.sh: starts the existing container, by id, only once Docker answers, T
   assert.ok(ok.restarted && ok.running);
   assert.match(ok.out, /OK: adguard-adguard-1 may start as it is \(loopback bindings/);
   assert.match(ok.out, /started adguard-adguard-1 \(Tailscale address 100\.100\.1\.5 is up\)/);
-  assert.match(ok.calls, /docker start c-id-1/, "by id");
+  assert.match(ok.calls, /docker start a{64}/, "by id");
   assert.doesNotMatch(ok.calls, /docker (run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN|compose|rm|network (create|rm)|volume (create|rm)|stop)/, "it only starts");
   const running = runBoot([], { ...BOOT, running: true });
   assert.equal(running.status, 0);
@@ -1249,7 +1273,7 @@ test("boot.sh --stop and the unit's stop verify the ownership label and the cont
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.out, /stopped adguard-adguard-1 \(checked\)/);
   assert.ok(ok.stopped && !ok.running);
-  assert.match(ok.calls, /docker stop c-id-1/, "by id, not by name");
+  assert.match(ok.calls, /docker stop a{64}/, "by id, not by name");
   assert.doesNotMatch(ok.calls, /docker stop adguard-adguard-1/);
   const foreign = runBoot(["--stop"], { ...BOOT, running: true, clabels: "other|" });
   assert.equal(foreign.status, 1);
@@ -1371,6 +1395,68 @@ test("one named challenge at a time, stopped between successes, published only a
     assert.notEqual(bad.status, 0);
     assert.equal(bad.bind, "127.0.0.1", bad.out);
     assert.equal(bad.state["client-source-phone.json"], null);
+  }
+});
+
+test("failed Docker lookup between client checks cannot certify a stop", bashOpts, () => {
+  for (const lookup of ["fail", "malformed", "multiple"]) {
+    const r = runInstall(["--check-clients", "phone"], {
+      ...three, proofs: { tablet: tabletProof }, querylog: qline(DEVICE), idLookup: lookup,
+    });
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.calls, /docker stop a{64}/);
+    assert.match(r.out, /cannot confirm the state of adguard-adguard-1.*port 53/);
+    assert.doesNotMatch(r.out, /stopped|Evidence stored/i);
+    assert.equal(r.state["client-source-phone.json"], null);
+    assert.ok(!r.restarted);
+  }
+});
+
+test("failed Docker lookup during cleanup uses the verified id without claiming success", bashOpts, () => {
+  const r = runInstall(["--check-clients", "phone"], {
+    ...PRE, grant: true, signal: true, idLookup: "cleanup",
+  });
+  assert.equal(r.status, 130, r.out);
+  assert.match(r.calls, /docker stop a{64}/);
+  assert.match(r.out, /WARNING: cannot confirm.*port 53/);
+  assert.doesNotMatch(r.out, /stopped/i);
+  assert.ok(!r.running && !r.restarted);
+});
+
+test("unreadable Docker state or an unclean exit cannot prove a flush", bashOpts, () => {
+  for (const inspectState of ["fail", "unknown", "restarting 0", "exited 137"]) {
+    const r = runInstall(["--check-clients", "phone"], {
+      ...PRE, grant: true, querylog: qline(DEVICE), inspectState,
+    });
+    assert.notEqual(r.status, 0, r.out);
+    assert.doesNotMatch(r.out, /stopped|Evidence stored/i);
+    assert.equal(r.state["client-source-phone.json"], null);
+    assert.ok(!r.restarted);
+  }
+});
+
+test("a conflicting source buffered until the final flush vetoes evidence", bashOpts, () => {
+  const r = runInstall(["--check-clients", "phone"], {
+    ...ON, querylog: qline(DEVICE), buffer: qline(tablet),
+  });
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /NOT OK: .*100\.101\.2\.10/);
+  assert.match(r.calls, /tail -n 2000[\s\S]*docker stop a{64}[\s\S]*cat "\$file"/);
+  assert.equal(r.state["client-source-phone.json"], null);
+  assert.equal(r.bind, "127.0.0.1");
+  assert.ok(!r.restarted);
+});
+
+test("the full log must be readable and complete even after a matching row", bashOpts, () => {
+  for (const extra of [
+    { buffer: '{"IP":' }, { buffer: qline(DEVICE).trimEnd() }, { finalReadFail: true },
+    { querylog: qline(tablet) + qline(DEVICE, "abcdef123456").repeat(2001) + qline(DEVICE) },
+  ]) {
+    const r = runInstall(["--check-clients", "phone"], { ...ON, querylog: qline(DEVICE), ...extra });
+    assert.notEqual(r.status, 0, r.out);
+    assert.equal(r.state["client-source-phone.json"], null);
+    assert.equal(r.bind, "127.0.0.1");
+    assert.ok(!r.restarted);
   }
 });
 

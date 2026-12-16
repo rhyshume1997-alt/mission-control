@@ -19,7 +19,7 @@ state_dir="${HOMELAB_ADGUARD_STATE_DIR:-/etc/homelab-adguard}"
 tries="${HOMELAB_ADGUARD_BOOT_TRIES:-150}"   # x 2 seconds = 5 minutes
 pause="${HOMELAB_ADGUARD_BOOT_PAUSE:-2}"
 say() { printf '%s\n' "$*"; }
-fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 mode="${1:-}"
 case "$mode" in ""|--stop) ;; *) fail "unknown option: $mode" ;; esac
 [ "$#" -le 1 ] || fail "too many options"
@@ -34,7 +34,8 @@ if [ "$mode" = "--stop" ]; then
   [ -n "$id" ] || { say "no $name container; nothing to stop."; exit 0; }
   owned_ct "$id" || fail "$name does not carry this script's labels; it was not touched."
   docker stop "$id" >/dev/null 2>&1 || true
-  [ -z "$(docker ps -q --no-trunc --filter "id=$id" 2>/dev/null || echo unknown)" ] || fail "AdGuard is STILL RUNNING; stop it by hand: sudo docker stop $name"
+  state="$(stop_state "$id")" || fail "Cannot confirm the state of $name. Check Docker and port $host_dns now."
+  [[ $state != running* ]] || fail "AdGuard is STILL RUNNING. Check Docker and port $host_dns now."
   say "stopped $name (checked)."
   exit 0
 fi

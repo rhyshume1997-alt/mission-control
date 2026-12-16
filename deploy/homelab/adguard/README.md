@@ -181,7 +181,8 @@ Turn **Override** off and put existing clients back on their usual DNS before ch
    It checks the result and restores the old file if the check fails. Check DNS is on loopback only.
 2. **Apply the grant by hand.** In Tailscale Access controls, edit the [example](tailnet-grants.example.hujson)
    to match the list exactly. Keep just the Lenovo as destination and only TCP and UDP port 53.
-   Merge the grant and its tests into your policy. Remove any overlapping broad access. Run the
+   Keep the existing desktop SSH rule. Merge the DNS grant and its tests into your policy.
+   Remove any overlapping broad DNS access. Run the
    [access checks](#tailnet-access-rules-owner-applies) for every listed device and one excluded device.
 3. **Record the check.** Run `sudo deploy/homelab/adguard/install.sh --confirm-grant`.
    Changing a name, address, order or the Lenovo address means you must confirm again.
@@ -266,10 +267,22 @@ grant that lets only the listed devices reach the Lenovo on TCP and UDP 53 and n
 policy first; a grant only adds access, so if the policy still allows everything it changes nothing until you narrow it.
 Nothing applies it for you.
 
-**Prove it before DNS is published.** With nothing listening on the Tailscale address yet, a device the grant does NOT allow
-sees a **timeout** on port 53 (Tailscale drops it), while an allowed device sees **connection refused** (the Lenovo answers,
-nothing is there). From an unauthorised tailnet device, run `nslookup example.com <TS>` (or `nc -vz <TS> 53`): a timeout proves
-the grant blocks; "refused" means it does not. Fix the policy until it times out, then run `--confirm-grant`.
+Keep the existing rule that lets **rhysdesktop** reach the Lenovo over SSH on TCP 22.
+The example adds DNS access only. Leave the SSH rule separate. Set the example's
+`100.64.0.42` to the address of a real **excluded** device in both denial tests.
+Check the policy tests pass for TCP 53 and UDP 53 separately for every allowed and excluded device.
+
+**If all your personal devices are listed**, add a temporary or ephemeral node to the tailnet.
+Keep it out of both `devices.list` and the grant. Check it is online and has no other rule allowing DNS.
+Use its own Tailscale address for the two denial tests and run the live checks from it.
+Remove the temporary node afterwards. If you cannot get an excluded device, leave Override off
+and do not confirm the grant. Never skip this check.
+
+**Prove it before DNS is published.** While DNS is on loopback, run both `nc -vz <TS> 53` (TCP)
+and `dig +notcp +ignore +tries=1 +time=3 @<TS> example.com` (UDP) from each listed device and
+the unauthorised device. Expect **connection refused** from the listed devices and a **timeout**
+on both checks from the excluded one. If the results differ, stop and check the policy before
+running `--confirm-grant`.
 
 ## Client addresses: does AdGuard see the device's own address?
 
@@ -281,9 +294,11 @@ everything through. **Never do that.** The check is a correlated probe ("Design 
 1. `sudo deploy/homelab/adguard/install.sh --check-clients NAME` (after `--confirm-grant`).
 2. It prints a name such as `<nonce>.adguard-check.invalid` and the command to run on the test device:
    `nslookup <nonce>.adguard-check.invalid <TS>`. (The name does not exist; AdGuard logs the query either way.)
-3. It waits (up to 5 minutes; `HOMELAB_ADGUARD_PROBE_WAIT`), reading the query log (`work/data/querylog.json`, written to
-   disk about once a minute). If the query is not there yet it stops AdGuard for a moment so the log reaches the disk, and
-   reads once more.
+3. It waits up to five minutes for the lookup. Even if the right address appears straight away,
+   it stops AdGuard to write any remaining queries to disk. It checks for a clean exit and reads
+   the full query log, including rotated files. An incomplete or unreadable record fails the check.
+   If Docker cannot confirm the stop, DNS may still be available. Keep Override off, check the
+   container and port 53, and resolve the warning before you try again.
    - **OK** (exit 0): the query came from the device's own 100.x address and from no other. Evidence is stored.
    - **NOT OK** (exit 1): that query was logged from another address. DNS goes back on loopback and that proof is removed.
    - **NOT YET** (exit 1): the name was not found, so nothing is proven; DNS goes back on loopback. Try again.

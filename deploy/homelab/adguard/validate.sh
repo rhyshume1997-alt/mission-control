@@ -80,7 +80,30 @@ tailnet_ip() { [[ $1 =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.([0-9]{1,3
 cfgpy() { python3 -I "$here/config-check.py" "$@"; }
 
 # ---- Docker objects, by immutable id, with ownership verified ----
-cid_of() { docker ps -a -q --no-trunc --filter "name=^${name}\$"; }   # the container id, or nothing; fails if Docker fails
+# --no-trunc gives one full id or no rows. Reject malformed or ambiguous output.
+container_id() {
+  docker ps -a -q --no-trunc --filter "$1" | awk '
+    NR > 1 || length != 64 || /[^0-9a-f]/ { exit 1 }
+    { print }
+  '
+}
+cid_of() { container_id "name=^${name}\$"; }
+
+# Check both the name and the immutable id. Absence is safe for shutdown,
+# but cannot prove a clean log flush by the container we challenged.
+stop_state() {
+  local current remaining state
+  current="$(cid_of)" || return 1
+  if [ -z "$current" ]; then
+    remaining="$(container_id "id=$1")" && [ -z "$remaining" ] || return 1
+    echo absent
+    return 0
+  fi
+  [ "$current" = "$1" ] || return 1
+  state="$(docker inspect "$1" --format '{{.State.Status}} {{.State.ExitCode}}')" || return 1
+  [[ $state =~ ^(exited|running)\ [0-9]+$ ]] || return 1
+  echo "$state"
+}
 nid_of() { docker network ls -q --no-trunc --filter "name=^${network}\$"; }
 owned_ct() { [ "$(docker inspect "$1" --format '{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "homelab.owner"}}' 2>/dev/null)" = "adguard|$owner_label" ]; }
 owned_net() { [ "$(docker network inspect "$1" --format '{{index .Labels "homelab.owner"}}' 2>/dev/null)" = "$owner_label" ]; }

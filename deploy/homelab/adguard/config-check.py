@@ -9,7 +9,7 @@
 #                                allowed_clients = an explicit list of up to eight tailnet devices (D) plus
 #                                127.0.0.1 and ::1, no CIDRs. Otherwise prints "FAIL: <reasons>" and exits 1.
 #   probe --nonce N --device D   (stdin: AdGuard's query log) exit 0 if a COMPLETE record for the nonce's query came from D
-#                                and no other client; 1 if it came from another address; 2 if no such record is there
+#                                and no other client; 1 if it came from another address; 2 if absent; 3 for incomplete or unreadable records
 #   evidence --name NAME --file F --container C --volume V --device D --ts T
 #                                exit 0 if the stored client-source evidence is for exactly this container, volume, device
 #                                and Tailscale address and has not expired
@@ -223,16 +223,15 @@ def valid_list(value, ts):
             and all(tailnet(ip) and ip not in (ts, "100.100.100.100") for ip in items))
 
 
-def sources(text, nonce):
+def sources(lines, nonce):
     seen = set()
-    for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if (isinstance(row, dict) and isinstance(row.get("IP"), str)
-                and isinstance(row.get("QH"), str)
-                and row["QH"].lower().removesuffix(".") == nonce + ".adguard-check.invalid"):
+    for line in lines:
+        if not line.endswith(b"\n"):
+            raise Bad("partial record")
+        row = json.loads(line.decode("utf-8"))
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("IP", "QH")):
+            raise Bad("missing query or source")
+        if row["QH"].lower().removesuffix(".") == nonce + ".adguard-check.invalid":
             seen.add(row["IP"])
     return seen
 
@@ -264,6 +263,15 @@ def valid_evidence(record, name, address, container, volume, ts, now):
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "probe":
+        try:
+            seen = sources(sys.stdin.buffer, opt("--nonce").lower())
+        except (Bad, ValueError, OSError, RecursionError):
+            sys.exit(3)
+        if not seen:
+            sys.exit(2)
+        print(" ".join(sorted(seen)))
+        sys.exit(0 if seen == {opt("--device")} else 1)
     text = sys.stdin.read()
     if cmd in ("account", "ports", "check"):
         try:
@@ -295,13 +303,6 @@ def main():
         except Bad as error:
             sys.exit(f"devices.list - {error}")
         print(",".join(f"{name}={ip}" for name, ip in devices.items()))
-    elif cmd == "probe":
-        nonce, device = opt("--nonce").lower(), opt("--device")
-        seen = sources(text, nonce)
-        if not seen:
-            sys.exit(2)
-        print(" ".join(sorted(seen)))
-        sys.exit(0 if seen == {device} else 1)
     elif cmd == "evidence":
         try:
             with open(opt("--file"), encoding="utf-8") as source:
