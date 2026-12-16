@@ -426,7 +426,9 @@ Never run AdGuard DHCP. Leave address allocation with the Zyxel.
 
 **New trust model for review.** The LAN copy trusts one approved home network after a real device
 proves its source address. That proof does not expire every week. It records the Wi-Fi interface, its
-MAC and address, subnet, router address and router MAC. A confirmed identity change blocks publication and the LAN supervisor removes the old proof. Review any change
+current and hardware MACs, address, subnet, router address and router MAC. Version 2 also checks
+the container, image, volume generation, DNS and filtering settings, bindings and firewall file.
+After any restore or replacement, follow the [commissioning steps](LAN-REVIEW.md#restarts-and-restores). A confirmed identity change blocks publication and the LAN supervisor removes the old proof. Review any change
 and commission again. An ordinary restart with the same identity needs no new proof. The existing
 Tailscale grant and seven-day proofs still apply only to the original copy. The optional hourly reminder
 and the existing validation and boot checks warn in the final 48 hours. Neither the reminder nor LAN
@@ -467,7 +469,7 @@ server or continued proxy advertisement is a reason to stop.
 
 | Check | What must happen |
 | --- | --- |
-| 1. Two LAN devices | Both answer ordinary and blocked lookups over TCP and UDP. The log shows two different client IPs. |
+| 1. Two LAN devices | Both resolve ordinary names and block a known advertising domain over TCP and UDP. Confirm the matching filter rule in the LAN query log. The log shows two different client IPs. |
 | 2. Device without Tailscale | A fresh Wi-Fi client uses the Lenovo without an app or manual DNS setting. |
 | 3. Guest network | From each External Guest SSID, direct TCP and UDP queries to the Lenovo time out. Check guest internet still works. A label is no proof. |
 | 4. Lenovo reboot | Wi-Fi reconnects with the same reservation. LAN DNS recovers even with Tailscale unavailable. Check independent host DNS. |

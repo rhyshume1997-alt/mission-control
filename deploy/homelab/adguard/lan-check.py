@@ -78,6 +78,7 @@ def identity(address, links, routes, neighbours):
             and set(router["state"]) <= {"REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT"}
             and router["state"], "Router is unavailable")
     return dict(interface=LINK, address=address, subnet=str(LAN), mac=mac(link["address"]),
+                hardware_mac=mac(link.get("permaddr", link["address"])),
                 router=ROUTER, router_mac=mac(router["lladdr"]))
 
 
@@ -103,9 +104,45 @@ def networks(rows):
                     "Unexpected LAN bridge or another container shares it")
 
 
-def resolver(dns, conf, interfaces):
+def fallback(config, status, approved):
+    # cat-config shows the main file and the selected drop-ins in load order.
+    configured = []
+    section = None
+    for raw in config.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        require(not line.endswith("\\") and not line.startswith(".include"), "Ambiguous resolver configuration")
+        if line.startswith("["):
+            section = line
+        elif line.lower().startswith("fallbackdns"):
+            key, sep, value = line.partition("=")
+            require(section == "[Resolve]" and sep and key.strip() == "FallbackDNS", "Invalid FallbackDNS")
+            if not value.strip():
+                configured.clear()
+            else:
+                configured.extend(value.split())
+    require(configured and set(configured) <= approved, "Missing or unsafe configured FallbackDNS")
+    lines = status.splitlines()
+    require(lines and lines[0].strip() == "Global", "Missing global resolver status")
+    rows = [i for i, line in enumerate(lines) if "Fallback DNS Servers" in line]
+    require(len(rows) == 1, "Missing or ambiguous live fallback DNS")
+    i = rows[0]
+    label, sep, value = lines[i].partition(":")
+    require(sep and label.strip() == "Fallback DNS Servers" and
+            not any(line.lstrip().startswith("Link ") for line in lines[:i]), "Missing global fallback DNS")
+    live = value.split()
+    for line in lines[i+1:]:
+        if not line.strip() or line.lstrip().startswith("Link ") or re.match(r"\s*[A-Za-z ]+:\s", line):
+            break
+        live.extend(line.split())
+    require(live == configured, "Live fallback DNS differs from the reviewed configuration")
+
+
+def resolver(dns, conf, interfaces, config, status):
     # An allowlist also excludes the router's global IPv6 address and DNS relays.
     approved = {"9.9.9.9", "1.1.1.1"}
+    fallback(config, status, approved)
     seen = set()
     external = False
     for line in dns.splitlines():
@@ -162,12 +199,12 @@ def firewall(document, address):
             "Missing or changed LAN guard rules")
 
 
-def proof_ok(proof, network):
+def proof_ok(proof, network, service):
     return (isinstance(proof, dict)
-            and set(proof) == {"network", "volume", "version", "checked", "client", "name", "nonce"}
+            and set(proof) == {"network", "service", "version", "checked", "client", "name", "nonce"}
             and type(proof["version"]) is int
-            and proof.get("network") == network and proof.get("volume") == VOLUME
-            and proof.get("version") == 1 and type(proof.get("checked")) is int and proof["checked"] > 0
+            and proof.get("network") == network and proof.get("service") == service
+            and proof.get("version") == 2 and type(proof.get("checked")) is int and proof["checked"] > 0
             and re.fullmatch("[a-z][a-z0-9-]{0,31}", proof["name"])
             and re.fullmatch("[a-f0-9]{12}", proof["nonce"])
             and host(proof["client"]) != network["address"])

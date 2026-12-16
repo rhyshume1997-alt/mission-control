@@ -1,6 +1,7 @@
 """Household instance. Root-only local state, no Tailscale dependency or network changes."""
 import contextlib
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -79,7 +80,7 @@ def stop(cid, flush=False):
         require(row["State"]["ExitCode"] == 0, "Cannot confirm a clean query log flush")
 
 
-def network():
+def network(observe=False):
     import grp
     import pwd
     address = C.parse_conf(protected(ROOT / "lan.conf"))
@@ -92,11 +93,13 @@ def network():
     require(int(run("docker", "version", "--format", "{{.Server.Version}}").split(".")[0]) >= 28,
             "Docker Engine 28 or newer is required")
     links = info("ip", "-j", "address", "show")
-    C.resolver(run("resolvectl", "dns"), Path("/etc/resolv.conf").read_text(), {C.LINK})
+    C.resolver(run("resolvectl", "dns"), Path("/etc/resolv.conf").read_text(), {C.LINK},
+               run("systemd-analyze", "cat-config", "systemd/resolved.conf"),
+               run("resolvectl", "status", env={**os.environ, "LC_ALL": "C", "SYSTEMD_COLORS": "0"}))
     routes = info("ip", "-j", "-4", "route", "show", "table", "all")
     neigh = ("ip", "-j", "neigh", "show", "to", C.ROUTER, "dev", C.LINK)
     neighbours = info(*neigh)
-    if not neighbours or "lladdr" not in neighbours[0]:
+    if not observe and (not neighbours or "lladdr" not in neighbours[0]):
         # Ordinary upstream traffic can populate the neighbour cache after a reboot.
         run("resolvectl", "query", "--cache=no", "example.com")
         neighbours = info(*neigh)
@@ -176,23 +179,58 @@ def inspect_instance(row, address):
             and not h["Privileged"] and not h["Devices"] and not h["CapAdd"] and not h["Sysctls"]
             and h["CapDrop"] == ["ALL"] and "no-new-privileges:true" in h["SecurityOpt"],
             "Unexpected LAN image, user, command, restart policy or privileges")
+    return volume
 
 
 class NetworkChanged(ValueError):
     """A positively observed different network needs new owner approval."""
 
 
-def gate(probe=False):
-    identity = network()
+def volume_file(volume, name):
+    # Inspect the local volume without starting even a helper during validation.
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as stack:
+        root = os.open(volume["Mountpoint"], flags | os.O_DIRECTORY)
+        stack.callback(os.close, root)
+        conf = os.open("conf", flags | os.O_DIRECTORY, dir_fd=root)
+        stack.callback(os.close, conf)
+        fd = os.open(name, flags | os.O_NONBLOCK, dir_fd=conf)
+        stream = stack.enter_context(os.fdopen(fd, "rb"))
+        meta = os.fstat(fd)
+        require(stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1, "Unsafe LAN volume file")
+        return stream.read().decode(), meta
+
+
+def service_identity(row, volume):
+    policy = Y.check_lan(volume_file(volume, "AdGuardHome.yaml")[0])
+    policy["bindings"] = row["HostConfig"]["PortBindings"]
+    canonical = json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()
+    firewall = protected(ROOT / "lan-guard.nft")
+    require(firewall.strip(), "Missing LAN firewall policy")
+    return dict(container=row["Id"], image=row["Image"], base=LABEL, volume=C.VOLUME,
+                created=volume["CreatedAt"], policy=sha256(canonical).hexdigest(),
+                firewall=sha256(firewall.encode()).hexdigest())
+
+
+def generation(volume):
+    marker, meta = volume_file(volume, ".lan-generation")
+    require(re.fullmatch("[0-9a-f]{64}", marker), "Invalid LAN volume generation")
+    return dict(marker=marker, inode=meta.st_ino, changed=meta.st_ctime_ns)
+
+
+def gate(probe=False, observe=False):
+    identity = network(observe=True) if observe else network()
+    row = current()
+    volume = inspect_instance(row, identity["address"])
+    service = service_identity(row, volume)
     if not probe:
         proof = json.loads(protected(PROOF))
+        require(proof.get("version") == 2, "LAN needs version 2 commissioning")
         if proof.get("network") != identity:
             raise NetworkChanged("Network identity changed. Review and commission again")
-        require(C.proof_ok(proof, identity), "Invalid LAN commissioning proof")
-    row = current()
-    inspect_instance(row, identity["address"])
-    Y.check_lan(run(*helper(), "cat /data/conf/AdGuardHome.yaml"))
-    return identity, row
+        service["generation"] = generation(volume)
+        require(C.proof_ok(proof, identity, service), "LAN identity changed. Commission again")
+    return identity, row, service, volume
 
 
 def scan(nonce):
@@ -208,7 +246,7 @@ def scan(nonce):
                 proc.kill()
 
 
-def commission(identity, row, name, client):
+def commission(identity, row, service, name, client):
     require(re.fullmatch("[a-z][a-z0-9-]{0,31}", name) and C.host(client) != identity["address"],
             "Use a device name and its own LAN address")
     require(not row["State"]["Running"], "Use --stop-lan before commissioning")
@@ -228,43 +266,71 @@ def commission(identity, row, name, client):
             break
     stop(cid, flush=True)
     require(scan(nonce) == {client}, "Missing, mixed or masked source. Never allow the Docker gateway")
-    observed, same = gate(probe=True)
+    observed, same, final, volume = gate(probe=True)
     require(observed == identity and same["Id"] == cid, "LAN instance changed")
-    save(PROOF, dict(version=1, network=identity, volume=C.VOLUME, name=name, client=client,
+    require(service == final, "LAN policy changed during commissioning")
+    marker = secrets.token_hex(32)
+    run(*helper(True), "cd /data/conf; umask 077; set -C; cat > .lan-new; mv -fT .lan-new .lan-generation",
+        data=marker.encode())
+    service["generation"] = generation(volume)
+    require(service["generation"]["marker"] == marker, "Cannot verify LAN generation")
+    save(PROOF, dict(version=2, network=identity, service=service, name=name, client=client,
                      nonce=nonce, checked=int(time.time())))
 
 
+def validate():
+    row = current()
+    if not os.path.lexists(ROOT / "lan.conf") or PAUSE.exists():
+        require(not row or not row["State"]["Running"], "LAN disabled or paused but still running")
+        print("PAUSED" if os.path.lexists(ROOT / "lan.conf") else "OFF")
+        raise SystemExit(1)
+    pending = not os.path.lexists(PROOF) or json.loads(protected(PROOF)).get("version") == 1
+    _, row, _, _ = gate(probe=pending, observe=True)
+    state = row["State"]
+    if pending:
+        require(not state["Running"], "Uncommissioned LAN instance running")
+        print("NOT COMMISSIONED")
+        raise SystemExit(1)
+    require(state["Running"] and state["Status"] == "running", "LAN unexpectedly stopped")
+    health = state["Health"]["Status"]
+    if health == "starting":
+        print("NOT READY")
+        raise SystemExit(1)
+    require(health == "healthy", "LAN unhealthy or health unknown")
+    print("OK")
+
+
 def manage(mode, args):
+    if mode == "--validate-lan":
+        return validate()
     if mode == "--stop-lan":
         save(PAUSE, True)
     if mode == "--stop-lan" or not os.path.lexists(ROOT / "lan.conf") or (mode == "--health" and PAUSE.exists()):
-        if mode not in ("--validate-lan", "--health", "--stop-lan"):
+        if mode not in ("--health", "--stop-lan"):
             raise ValueError("LAN mode is off. Review lan.conf first")
         row = current()
         if row and row["State"]["Running"]:
-            require(mode != "--validate-lan", "LAN is off but DNS is still running")
             stop(row["Id"])
         print("LAN off or paused")
         return
     if mode == "--prepare-lan":
         prepare(network()["address"])
     probe = mode in ("--prepare-lan", "--check-clients-lan")
-    identity, row = gate(probe)
-    if mode == "--validate-lan":
-        print("LAN checks passed", "(paused)" if PAUSE.exists() else "")
-        return
+    identity, row, service, _ = gate(probe)
     if not row["State"]["Running"]:
         # Verify effective host resolution without using AdGuard or a cached reply.
         run("resolvectl", "query", "--cache=no", "example.com")
-        require(network() == identity, "Network changed during host DNS test")
+        checked, same, policy, _ = gate(probe)
+        require(checked == identity and same["Id"] == row["Id"] and policy == service
+                and not same["State"]["Running"], "LAN changed during host DNS test")
     if mode == "--prepare-lan":
         return
     if probe:
-        commission(identity, row, *args)
-        identity, row = gate()
+        commission(identity, row, service, *args)
+        identity, row, _, _ = gate()
     if not row["State"]["Running"]:
         run("docker", "start", row["Id"])
-    after, running = gate()
+    after, running, _, _ = gate()
     require(after == identity and running["Id"] == row["Id"] and running["State"]["Running"],
             "LAN changed during start")
     if running["State"]["Health"]["Status"] == "unhealthy":
@@ -309,8 +375,7 @@ def main(mode, *args):
     require(os.geteuid() == 0, "LAN checks need root")
     os.umask(0o077)
     if not os.path.lexists(ROOT) and mode == "--validate-lan":
-        print("LAN off")
-        return
+        return validate()
     if mode in ("--health", "--stop-lan"):
         # Even a removed or mis-permissioned state directory must withdraw LAN DNS.
         try:
@@ -359,9 +424,10 @@ if __name__ == "__main__":
 
     for sig in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(sig, interrupt)
+    prefix = "FAIL" if sys.argv[1:2] == ["--validate-lan"] else "LAN warning"
     try:
         main(*sys.argv[1:])
     except (ValueError, Y.Bad, OSError, subprocess.TimeoutExpired) as error:
-        sys.exit(f"LAN warning - {error}")
+        sys.exit(f"{prefix} - {error}")
     except Exception as error:
-        sys.exit("LAN warning - incomplete or unexpected data (" + type(error).__name__ + ")")
+        sys.exit(prefix + " - incomplete or unexpected data (" + type(error).__name__ + ")")

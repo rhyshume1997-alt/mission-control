@@ -15,6 +15,7 @@
 #                                and Tailscale address and has not expired
 import ipaddress
 import json
+from pathlib import Path
 import re
 import sys
 import time
@@ -229,6 +230,27 @@ def check_lan(text):
             or cfg["querylog"]["file_enabled"] != "true"
             or not any(u.get("name") and u.get("password") for u in cfg["users"])):
         raise Bad("LAN config must have an account, private web, no DHCP, disk query log and reviewed DNS")
+
+    filtering = cfg.get("filtering") or {}
+    if (filtering.get("protection_enabled") != "true" or filtering.get("filtering_enabled") != "true"
+            or filtering.get("protection_disabled_until") not in (None, "null")
+            or not any(item.get("enabled") == "true" and item.get("url") for item in cfg.get("filters", []))
+            or (cfg.get("clients") or {}).get("persistent")):
+        raise Bad("LAN needs active protection, filtering and a blocklist, without client overrides")
+    dns = cfg["dns"]
+    seed = parse(Path(__file__).with_name("dns-seed.yaml").read_text())
+    for key in ("upstream_dns", "bootstrap_dns"):
+        if dns.get(key) != seed[key]:
+            raise Bad("LAN " + key + " differs from the reviewed seed")
+    # Only policy goes into the proof. Filter titles and downloaded data can change on refresh.
+    policy = {k: cfg.get(k) for k in ("filtering", "user_rules")}
+    for key in ("filters", "whitelist_filters"):
+        policy[key] = [{k: item.get(k) for k in ("id", "url", "enabled")} for item in cfg.get(key, [])]
+    policy["dns"] = {k: dns.get(k) for k in ("port", "bind_hosts", "upstream_dns", "bootstrap_dns",
+                                              "upstream_mode", "disallowed_clients", "blocked_hosts")}
+    policy["dns"]["allowed_clients"] = sorted(dns["allowed_clients"])
+    policy["http"] = cfg["http"]["address"]
+    return policy
 
 
 def opt(name):

@@ -4,4 +4,4 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /opt/mission-control/deploy/homelab/adguard/boot.sh --warn-clients
+ExecStart=/bin/bash /opt/homelab-adguard/deploy/homelab/adguard/boot.sh --warn-clients

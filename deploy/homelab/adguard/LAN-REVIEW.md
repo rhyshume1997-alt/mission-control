@@ -52,6 +52,19 @@ network:
    a Tailscale resolver, the Lenovo itself and 127.0.0.1 fail closed. Keep host Tailscale DNS acceptance
    off. Restore the original service through its existing validator. LAN commissioning never stops it.
 
+### What the automated checks prove
+
+The guard reads `resolvectl dns`, the nameserver entries and the global fallback list in
+`resolvectl status`. It reads the main file and selected drop-ins in order with
+`systemd-analyze cat-config systemd/resolved.conf`. The configured fallback list must be explicit,
+non-empty and match the live list. Only 9.9.9.9 and 1.1.1.1 are approved. Missing information,
+unrecognised output or a possible loop blocks start. For separate owner review, an example
+under `[Resolve]` clears earlier entries with `FallbackDNS=` then sets
+`FallbackDNS=9.9.9.9 1.1.1.1` on the next line. Check later drop-ins too. No script edits these files.
+
+These checks establish the settings visible at the time. A successful host lookup before start
+does not prove that both services can be offline together. Step 5 above is still compulsory.
+
 ## Manual firewall design and rollback
 
 [Docker documents cross-interface forwarding](https://docs.docker.com/engine/network/port-publishing/).
@@ -68,7 +81,9 @@ approved source range or from the router proxy. It drops direct traffic to the p
 Do not allow guest traffic forwarded or translated to a trusted address. Check real guests separately.
 
 Only after owner review, from the console, save a private copy of the existing rules and persistence
-setup. Check syntax with `sudo nft --check --file /path/to/reviewed-copy`. Have the owner load the
+setup. Create the private directory in preparation step 1 first. Save the reviewed standalone policy as
+`/etc/homelab-adguard-lan/lan-guard.nft`, owned by root with mode 0600. Check syntax with
+`sudo nft --check --file /etc/homelab-adguard-lan/lan-guard.nft`. Have the owner load the
 reviewed standalone table via the host's existing firewall manager and arrange persistence before the
 LAN timer. Never flush or replace another table. Verify `sudo nft -j list table ip adguard_lan`
 after reload and reboot. The script compares the live chain and all eight ordered expressions.
@@ -85,7 +100,7 @@ Compare all other rules against the backup. Recheck SSH, Tailscale and the origi
 
 1. Verify Docker Engine 28 or later, Compose, the existing pinned image and its capability-free rebuild,
    a free UID and GID 10061, Python 3, awk, iproute2, nftables and systemd-resolved.
-   Keep the checkout root-controlled. The paths below assume `/opt/mission-control`.
+   Keep the checkout root-controlled. The paths below assume `/opt/homelab-adguard`.
    Use `sudo install -d -m 0700 /etc/homelab-adguard-lan`. Put only the three lines from
    [lan.conf.example](lan.conf.example) in `/etc/homelab-adguard-lan/lan.conf`, with the confirmed
    reservation. Use root ownership and mode 0600 for this file and the seed below. Absence means off.
@@ -94,7 +109,9 @@ Compare all other rules against the backup. Recheck SSH, Tailscale and the origi
    existing seeded configuration. Keep the login hash private. Review upstreams, filters, query logging
    and retention. Set http.address to 127.0.0.1:3000 **inside** the container, dns.port to 5353,
    dhcp.enabled to false and querylog.enabled and querylog.file_enabled to true. No LAN admin port
-   is mapped. The seed replaces allowed_clients with 192.168.1.0/24 and both loopbacks. It does not
+   is mapped. Use the exact upstream and bootstrap lists in `dns-seed.yaml`. Set both
+   `filtering.protection_enabled` and `filtering.filtering_enabled` to true, with no temporary
+   pause, at least one enabled blocklist and no persistent client overrides. The seed replaces allowed_clients with 192.168.1.0/24 and both loopbacks. It does not
    copy the original work folder, evidence or grant. Back up this independent volume separately.
 3. From the checkout run `sudo deploy/homelab/adguard/install.sh --prepare-lan`. This creates the
    **stopped** adguard-lan-dns instance, adguard-lan-private bridge and adguard-lan-data volume once.
@@ -108,9 +125,12 @@ Compare all other rules against the backup. Recheck SSH, Tailscale and the origi
    means stop and investigate. Never add a Docker gateway. One commissioning proof is required.
 5. Check `sudo deploy/homelab/adguard/install.sh --validate-lan` and
    `sudo deploy/homelab/adguard/install.sh --validate`. The latter reports both gates when configured.
+   Only `OK` returns success for LAN. `OFF`, `PAUSED` and `NOT COMMISSIONED` describe
+   inactive states. `NOT READY` means wait for the initial health check. Investigate `FAIL`
+   before continuing. Validation only observes. It never repairs or restarts either service.
    The original boot and restart decision remains independent. Check normal DNS, filtering and the
    exposure tests below. Never treat a successful validation as a live network test.
-6. Review paths and install the homelab-adguard-lan service and timer files into /etc/systemd/system
+6. Check all three units use `/opt/homelab-adguard/deploy/homelab/adguard/boot.sh`. Install the homelab-adguard-lan service and timer files into /etc/systemd/system
    as root. After a daemon reload enable and start **the timer**, not the oneshot service. It runs
    boot.sh --lan after boot and about once a minute without waiting for Tailscale. Check its journal
    for failures. It rechecks the network, proof, bindings and actual config, checks DNS and retries
@@ -123,12 +143,28 @@ Compare all other rules against the backup. Recheck SSH, Tailscale and the origi
    expiry warnings in its journal. Arrange for the owner to read those warnings. Neither timer sends
    messages, renews proofs or alters the host network.
 
+### Restarts and restores
+
+Version 2 commissioning has no expiry. It ties the network to the container ID, local image ID,
+pinned base digest, volume creation time and a fresh marker inside the volume. It records hashes
+of the reviewed firewall file and the security settings, including filter choices, resolvers,
+clients and bindings. Ordinary restarts, logs, statistics and routine list downloads need no action.
+Version 1 cannot authorise a start. After a replacement or policy change, keep clients on DNS
+Proxy, pause LAN DNS, review the new settings and repeat steps 4 and 5.
+
+Always pause before a restore. Exclude `conf/.lan-generation` and `commissioned.json` from restores.
+Retire the old proof before restoring any data and commission again. The guard checks the marker,
+its inode and change time. A complete snapshot rollback can reproduce all local evidence, so it
+cannot replace this recovery procedure.
+
 ## Real network checks
 
 **NOT RUN.** Offline tests simulate packet predicates and Docker. They cannot prove kernel behaviour.
 Before and after reboot, inspect actual and saved Docker mappings and `sudo ss -lntup`. The only new
 host bindings must be the reserved IPv4 address on TCP and UDP 53. No wildcard, admin or IPv6 mapping.
-Query a known permitted name and a known blocked name. Repeat explicit A and AAAA lookups with
+Query a permitted name. Pick an advertising domain in the current enabled list, for example
+`doubleclick.net` if listed. Confirm its blocking response and the matching filter rule in the LAN
+query log. A timeout, upstream failure or successful ordinary lookup cannot prove filtering. Repeat explicit A and AAAA lookups with
 `dig @192.168.1.210 example.com A` and `dig +tcp @192.168.1.210 example.com AAAA`, then swap protocols.
 
 From an authorised test client on each route, test UDP and TCP separately. Confirm packets actually

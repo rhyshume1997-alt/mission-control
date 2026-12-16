@@ -1593,6 +1593,25 @@ test("LAN boot dispatches before any Tailscale wait or shared lock (stand-in)", 
   assert.doesNotMatch(service, /tailscale|homelab-adguard\.service/);
 });
 
+test("LAN health and reminder units use the reviewed checkout", () => {
+  const boot = "ExecStart=/bin/bash /opt/homelab-adguard/deploy/homelab/adguard/boot.sh";
+  for (const [suffix, option] of [["-lan", " --lan"], ["-reminder", " --warn-clients"], ["", ""]]) {
+    const unit = read(dir + "/homelab-adguard" + suffix + ".service");
+    assert.deepEqual(unit.match(/^ExecStart=.*$/gm), [boot + option]);
+  }
+});
+
+test("Tailscale renewal and failed challenges stop only Tailscale (simulated Docker)", bashOpts, () => {
+  for (const source of [DEVICE, "172.18.0.1"]) {
+    const r = runInstall(["--check-clients", "phone"], { ...ON, querylog: qline(source) });
+    assert.equal(r.status, source === DEVICE ? 0 : 1, r.out);
+    const stops = r.calls.match(/^docker stop .*$/gm) ?? [];
+    assert.ok(stops.length > 0, r.calls);
+    for (const stop of stops) assert.equal(stop, "docker stop " + CID);
+    assert.doesNotMatch(r.calls, /adguard-lan|--stop-lan/);
+  }
+});
+
 test("LAN off keeps the three-device grant, expiry, binding and admin recovery", bashOpts, () => {
   const scenario = { ...three, recordedTs: TS, running: false, webRecord: "3010", proofs: { pc: pcProof, tablet: tabletProof } };
   const ok = runBoot([], scenario);
