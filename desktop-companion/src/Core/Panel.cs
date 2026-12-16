@@ -19,6 +19,7 @@ namespace MissionControlCompanion.Core
     /// </summary>
     public sealed class PanelModel
     {
+        public string WorldUrl, AskUrl, AskText;
         public string Title, Mode, Headline, Detail, Progress, ArtNote, LinkText, LinkUrl, Link2Text, Link2Url;
         public List<PanelRow> Rows = new List<PanelRow>();
         /// <summary>
@@ -53,6 +54,15 @@ namespace MissionControlCompanion.Core
             var address = McAddress.Parse(configuredUrl);
             if (address != null)
             {
+                if (live && Array.IndexOf(Cast.Ids, id) >= 0)
+                {
+                    p.WorldUrl = new UriBuilder(address.Endpoint("/universe")) { Query = "renderer=real&focus=agent%3A" + id }.Uri.AbsoluteUri;
+                    if (id == "claude" || id == "qwen" || id == "meta")
+                    {
+                        p.AskUrl = new UriBuilder(address.Endpoint("/")) { Query = "home=classic&ask=" + id }.Uri.AbsoluteUri;
+                        p.AskText = id == "claude" ? "Draft a question for Claude Code" : id == "meta" ? "Ask Llama locally" : "Ask Qwen locally";
+                    }
+                }
                 p.LinkUrl = Endpoint(address, b.LinkPath ?? "/assistant");
                 if (id == "ozo" && live && feed.Snapshot.ApprovalsPending > 0) { p.Link2Text = "Open approvals"; p.Link2Url = Endpoint(address, "/approvals"); }
             }

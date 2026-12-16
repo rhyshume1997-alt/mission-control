@@ -51,6 +51,18 @@ namespace MissionControlCompanion
                 flow.Controls.Add(chat);
             }
             flow.Controls.Add(Gap(scale));
+            if (m.WorldUrl != null)
+            {
+                var button = new LinkLabel { Text = "Enter station", AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
+                button.LinkClicked += delegate { OpenLink(m.WorldUrl); };
+                flow.Controls.Add(button);
+            }
+            if (m.AskUrl != null)
+            {
+                var button = new LinkLabel { Text = m.AskText, AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };
+                button.LinkClicked += delegate { OpenLink(m.AskUrl); };
+                flow.Controls.Add(button);
+            }
             if (m.LinkUrl != null)
             {
                 var a = new LinkLabel { Text = m.LinkText, AutoSize = true, Font = PixelFont(12.5, FontStyle.Bold, scale), LinkColor = Color.FromArgb(120, 180, 255), ActiveLinkColor = Color.White, BackColor = Back };

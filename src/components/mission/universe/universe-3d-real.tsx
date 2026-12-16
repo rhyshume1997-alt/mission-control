@@ -5,8 +5,11 @@ import type { Profile } from "@/lib/mission/universe/real/profiles";
 import { lifetime, orbitalSlice } from "./real/real-scene";
 import { createOrbit } from "./real/orbital-view";
 import "./real/observatory.css";
+import { Habitat } from "./real/habitat";
+import { activeCrew, crewMotion } from "@/lib/mission/universe/habitat";
 
 type Props = {
+  operator: boolean;
   readAt: number;
   graph: UniverseGraph;
   selected: string | null;
@@ -19,6 +22,7 @@ type Props = {
 };
 
 export default function Universe3DReal({
+  operator,
   readAt,
   graph,
   selected,
@@ -45,6 +49,8 @@ export default function Universe3DReal({
   useEffect(() => {
     if (selected) setWorld(selected);
   }, [selected]);
+  const [inside, enter] = useState<string>();
+  const [walking, allow] = useState(false);
   const [paused, pause] = useState(false);
   const [checkedAt, refresh] = useState(0);
   const data = useMemo(
@@ -52,6 +58,11 @@ export default function Universe3DReal({
     [graph, ships, readAt, checkedAt, world, selected],
   );
   const station = graph.nodes.find((n) => n.id === data.stationId);
+  const now = Math.max(Date.now(), checkedAt);
+  const verified = graph.provenance === "real" && !graph.simulated && !graph.fixture && now >= readAt && now < data.expires;
+  const active = verified && !!station?.character && activeCrew(graph).has(station.character);
+  const motion = crewMotion(active, walking, paused || !!behind, reducedMotion || !profile.frameCap);
+  const visiting = operator && !!station?.character && inside === station.id;
   useEffect(() => {
     if (graph.provenance !== "real") return;
     const timer = setTimeout(
@@ -79,8 +90,8 @@ export default function Universe3DReal({
     }
   }, [profile, reducedMotion, onFail]);
   useEffect(() => {
-    scene.current?.update(data, paused || !!behind);
-  }, [data, paused, behind, profile, reducedMotion]);
+    scene.current?.update(data, paused || !!behind || visiting || (!!data.trip && !motion));
+  }, [data, paused, behind, profile, reducedMotion, visiting, motion]);
   useEffect(() => {
     if (selected === data.stationId && selected) scene.current?.go(true);
     else if (!selected) scene.current?.go(false);
@@ -124,7 +135,18 @@ export default function Universe3DReal({
             {data.displayModel ? "Courier model" : "Follow courier"}
           </button>
         )}
-        {data.trip && !reducedMotion && !!profile.frameCap && (
+        {operator && station?.character && (
+          <button type="button" onClick={() => {
+            scene.current?.go(true);
+            enter(station.id);
+          }}>Enter station</button>
+        )}
+        {operator && !reducedMotion && !!profile.frameCap && (
+          <button type="button" aria-pressed={walking} onClick={() => allow(!walking)}>
+            {walking ? "Stop walking" : "Allow walking"}
+          </button>
+        )}
+        {(data.trip || active) && !reducedMotion && !!profile.frameCap && (
           <button type="button" onClick={() => pause(!paused)}>
             {paused ? "Resume" : "Pause"}
           </button>
@@ -189,6 +211,8 @@ export default function Universe3DReal({
           </button>
         )}
       </div>
+      {visiting && station && <Habitat key={station.id} world={station} active={active} animate={motion}
+        verified={verified} leave={() => { enter(undefined); canvas.current?.focus(); }} />}
     </section>
   );
 }

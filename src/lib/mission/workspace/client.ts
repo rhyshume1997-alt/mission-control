@@ -14,7 +14,7 @@ export type Message = {
   adapter: string | null; model: string | null; routeReason: string | null; error: string | null;
   inputTokens: number | null; outputTokens: number | null; costMicro: number; refs: Ref[]; createdAt: number; character: string; live: boolean;
 };
-export type Chat = { id: string; title: string; titleManual: boolean; projectId: string | null; pinned: boolean; archived: boolean; choice: Choice; memory: boolean; localOnly: boolean; headId: string | null; createdAt: number; updatedAt: number };
+export type Chat = { source?: string; id: string; title: string; titleManual: boolean; projectId: string | null; pinned: boolean; archived: boolean; choice: Choice; memory: boolean; localOnly: boolean; headId: string | null; createdAt: number; updatedAt: number };
 export type ChatSummary = { id: string; title: string; pinned: boolean; projectId: string | null; updatedAt: number; group: string; source: string };
 export type Project = { id: string; name: string; instructions: string; crossProject: boolean; createdAt: number; updatedAt: number };
 export type ModelOption = { adapter: string; model: string; label: string; local: boolean; price: { inputPerM: number; outputPerM: number } | null; character: string };

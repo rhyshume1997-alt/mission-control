@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { matchingModels } from "../workspace/character-models.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { writeAudit, type SessionUser } from "./auth.ts";
@@ -25,6 +27,7 @@ import { bestPassage, pickSources, chooseRoute, costMicro, dateGroup, estimateTo
 
 /** The operator's session ended while a request body was being read. */
 class SessionGone extends Error {}
+class StationTranscript extends Error {}
 
 type Context = {
   request: Request;
@@ -114,6 +117,22 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
   const live = new Map<string, LiveReply>();
   const settingsFor = (owner: string): Settings => store.settings(owner, defaultSettings(options.prices()));
   const adapterById = (id: string) => options.adapters.find((a) => a.id === id);
+
+  // One-use handles belong to the requesting session. Restart or eviction invalidates them.
+  const tickets = new Map<string, { owner: string; session: string; expires: number }>();
+  async function stationModels() {
+    const adapter = adapterById("ollama");
+    if (adapter?.method !== "local") return [];
+    const signal = AbortSignal.timeout(8000);
+    try {
+      if ((await adapter.status(signal)).state !== "connected") return [];
+      const catalogue = await adapter.models(signal);
+      const candidates = catalogue.filter(m => catalogue.filter(other => other.id === m.id).length === 1)
+        .map(m => ({ adapter: adapter.id, model: m.id, character: characterFor(adapter.id, m.id),
+          label: m.label, local: m.local, price: m.price }));
+      return [...matchingModels("qwen", candidates), ...matchingModels("meta", candidates)];
+    } catch { return []; }
+  }
 
   let optionsCache: { at: number; list: ModelOption[]; status: Record<string, { state: string; detail: string }> } | null = null;
   async function modelOptions(owner: string, fresh = false): Promise<{ list: ModelOption[]; status: Record<string, { state: string; detail: string }> }> {
@@ -215,6 +234,7 @@ export function createWorkspace(db: DatabaseSync, options: WorkspaceOptions) {
           const ex = hit.ex;
           if (!ex || !hit.chatId) continue;
           const other = store.chat(owner, hit.chatId);
+          if (other.source === "station") continue;
           if (!mayRetrieve({ projectId }, { projectId: other.projectId }, !!project?.crossProject)) continue;
           // A long reply (a delegated run, a report) contributes the passage that best matches this question, not just its start.
           const body = `${ex.question ? `Question: ${ex.question.slice(0, 600)}\n` : ""}Text: ${bestPassage(ex.text, text, 1800)}`.slice(0, budget);
@@ -260,7 +280,7 @@ ${esc(body)}
   }
 
   /** Write one reply in the background. It keeps going if the browser closes; the stream endpoint just watches it. */
-  async function generate(owner: string, chatId: string, reply: MessageRow, flags: { choice?: Choice; deep?: boolean; webSearch?: boolean; recall?: boolean; artefactIds?: string[] }) {
+  async function generate(owner: string, chatId: string, reply: MessageRow, flags: { station?: ModelOption; choice?: Choice; deep?: boolean; webSearch?: boolean; recall?: boolean; artefactIds?: string[] }) {
     const abort = new AbortController();
     const entry: LiveReply = { text: "", subscribers: new Set(), abort, owner };
     live.set(reply.id, entry);
@@ -281,13 +301,14 @@ ${esc(body)}
       const thread = threadTo(all, reply.parentId).filter((m) => m.status === "complete" && m.content.trim() && !deviceReplyIds.has(m.id) && !deviceRequestIds.has(m.id));
       const latest = thread[thread.length - 1];
       if (!latest || latest.role !== "user") throw new AdapterError("bad_request", "There is no question to answer.");
-      const { list } = await modelOptions(owner);
-      const chosen = chooseRoute(flags.choice ?? chat.choice, list, settings.models, { deep: flags.deep, sensitive: chat.localOnly });
+      const chosen = flags.station
+        ? { option: flags.station, reason: "Explicit local station selection" }
+        : chooseRoute(flags.choice ?? chat.choice, (await modelOptions(owner)).list, settings.models, { deep: flags.deep, sensitive: chat.localOnly });
       if (!chosen.option) throw new AdapterError("no_model", chosen.reason);
       const option = chosen.option;
       route = { adapter: option.adapter, model: option.model, option };
       const project = chat.projectId ? store.project(owner, chat.projectId) : null;
-      const context = gatherContext(owner, chatId, chat.projectId, latest.content, !!flags.recall, chat.memory, flags.artefactIds ?? [], option.local);
+      const context = gatherContext(owner, chatId, chat.projectId, latest.content, !!flags.recall, !flags.station && chat.memory, flags.artefactIds ?? [], option.local);
       refs = context.refs;
       const webSearch = !!flags.webSearch && option.adapter === "anthropic";
       const system = systemPrompt(option, project?.instructions ?? null, webSearch);
@@ -448,13 +469,50 @@ ${esc(body)}
       // be used for the write (the agents routes do the same).
       const body = async () => {
         const read = await ctx.read();
-        if (ctx.user()?.sessionId !== user.sessionId) throw new SessionGone();
+        const current = ctx.user();
+        if (!current || current.sessionId !== user.sessionId || current.id !== owner ||
+            current.role !== "operator" || current.preview || !ctx.allowed(current)) throw new SessionGone();
+        // An existing station transcript cannot become the target of a relay or mission.
+        if (typeof read?.chatId === "string" &&
+            db.prepare("select 1 from ws_chats where owner = ? and id = ? and source = 'station'").get(owner, read.chatId))
+          throw new StationTranscript();
         return read;
       };
       try {
+        if (area === "station-models" || area === "station-question") {
+          if (rid !== undefined || ctx.url.search || user.preview) return ctx.json({ error: "not_found" }, 404);
+          const current = () => {
+            const now = ctx.user();
+            return now?.id === owner && now.sessionId === user.sessionId && now.role === "operator" && !now.preview && ctx.allowed(now);
+          };
+          if (area === "station-models" && method === "GET") {
+            const models = await stationModels();
+            if (!current()) throw new SessionGone();
+            for (const [key, item] of tickets) if (item.expires <= clock()) tickets.delete(key);
+            if (tickets.size >= 256) tickets.delete(tickets.keys().next().value!);
+            const requestId = randomUUID();
+            tickets.set(requestId, { owner, session: user.sessionId, expires: clock() + 600_000 });
+            return ctx.json({ models, requestId });
+          }
+          if (area !== "station-question" || method !== "POST") return ctx.json({ error: "not_found" }, 404);
+          const input = z.strictObject({ requestId: z.string().uuid(), target: z.enum(["qwen", "meta"]),
+            model: z.string().min(1).max(160), content: z.string().trim().min(1).max(4000) }).parse(await body());
+          const ticket = tickets.get(input.requestId);
+          if (!ticket || ticket.owner !== owner || ticket.session !== user.sessionId || ticket.expires <= clock())
+            return ctx.json({ error: "invalid_request" }, 409);
+          const station = matchingModels(input.target, await stationModels()).find(m => m.model === input.model);
+          if (!current()) throw new SessionGone();
+          if (!station) return ctx.json({ error: "unavailable" }, 422);
+          // No await between consumption and dispatch, even when two model lookups overlap.
+          if (ticket.expires <= clock() || !tickets.delete(input.requestId)) return ctx.json({ error: "invalid_request" }, 409);
+          const chat = store.createChat(owner, { localOnly: true, choice: { kind: "model", adapter: "ollama", model: station.model } }, "station");
+          const { reply } = store.addExchange(owner, chat.id, { content: input.content, parentId: null });
+          void generate(owner, chat.id, reply, { station });
+          return ctx.json({ chatId: chat.id, replyId: reply.id }, 202);
+        }
         if (area === "state" && method === "GET") {
           const s = settingsFor(owner);
-          return ctx.json({ chats: summaryOf(owner), projects: store.projects(owner), settings: { ...s }, live: [...live.keys()] });
+          return ctx.json({ chats: summaryOf(owner), projects: store.projects(owner), settings: { ...s }, live: [...live].filter(([, entry]) => entry.owner === owner).map(([id]) => id) });
         }
         if (area === "models" && method === "GET") {
           const { list, status } = await modelOptions(owner, ctx.url.searchParams.get("fresh") === "1");
@@ -477,7 +535,13 @@ ${esc(body)}
             const messages = store.messages(owner, rid).map(present);
             return ctx.json({ chat, messages });
           }
-          if (rid && !action && method === "PATCH") return ctx.json({ chat: store.updateChat(owner, rid, patchSchema.parse(await body())) });
+          if (rid && !action && method === "PATCH") {
+            const patch = patchSchema.parse(await body());
+            if (store.chat(owner, rid).source === "station" &&
+                Object.keys(patch).some(key => !["title", "pinned", "archived"].includes(key)))
+              return ctx.json({ error: "station_read_only" }, 409);
+            return ctx.json({ chat: store.updateChat(owner, rid, patch) });
+          }
           if (rid && !action && method === "DELETE") {
             z.strictObject({ confirm: z.literal(true) }).parse(await body());
             for (const m of store.messages(owner, rid)) live.get(m.id)?.abort.abort();
@@ -503,6 +567,7 @@ ${esc(body)}
           if (rid && action === "messages" && method === "POST") {
             const input = sendSchema.parse(await body());
             const chat = store.chat(owner, rid);
+            if (chat.source === "station") return ctx.json({ error: "station_read_only" }, 409);
             const busy = store.messages(owner, rid).some((m) => live.has(m.id));
             if (busy) return ctx.json({ error: "busy", message: "A reply is still being written in this conversation." }, 409);
             let exchange;
@@ -861,6 +926,7 @@ ${esc(body)}
         }
         return ctx.json({ error: "not_found" }, 404);
       } catch (error) {
+        if (error instanceof StationTranscript) return ctx.json({ error: "station_read_only" }, 409);
         if (error instanceof SessionGone) return ctx.json({ error: "unauthorized" }, 401);
         if (error instanceof NotFound || error instanceof MissionNotFound || error instanceof ExecutionNotFound || error instanceof PlanNotFound) return ctx.json({ error: "not_found" }, 404);
         if (error instanceof ExecutionRefused) return ctx.json({ error: "refused", message: error.message }, 409);

@@ -207,6 +207,13 @@ export function buildUniverse(f: UniverseFacts): UniverseGraph {
       { title: "Tasks", items: mine.slice(0, 8).map((t) => ({ text: `${t.title} (${t.state.replaceAll("_", " ")})` })), empty: "No tasks recorded for it." },
       { title: "Waiting for your approval", items: approvals.map((a) => ({ text: mine.find((t) => t.id === a.taskId)?.title ?? a.taskId, tone: "note" as const })), empty: "No approvals pending." },
     ];
+    const capabilities = snapshot?.capabilities.filter(c => c.vendor === id) ?? [];
+    if (capabilities.length) lists.push({
+      empty: "No capabilities reported.", title: "Capabilities",
+      items: capabilities.map(c => ({
+        text: [c.capability.replaceAll("_", " "), c.status.replaceAll("_", " "), c.channel, ...c.detail].filter(Boolean).join(" · "),
+      })),
+    });
     if (id !== "ozo" && id !== "sys") lists.push({ title: "Ways it can work", items: [...new Set(caps.map((c) => c.channel))].map((c) => ({ text: c })), empty: "No ready channel is recorded." });
     const n = node({
       id: `agent:${id}`, label: AGENT_LABEL[id], kind: station ? "station" : "agent", style: id, character: id,

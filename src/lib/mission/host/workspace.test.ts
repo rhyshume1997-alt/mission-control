@@ -37,7 +37,7 @@ function fixtureAdapter(id: string, opts: { local: boolean; models: string[]; sl
   };
 }
 
-function setup(adapters: Adapter[], workers?: () => WorkerReport[]) {
+function setup(adapters: Adapter[], workers?: () => WorkerReport[], clock = Date.now) {
   const dir = mkdtempSync(join(tmpdir(), "mc-ws-"));
   dirs.push(dir);
   const db = new DatabaseSync(":memory:");
@@ -45,7 +45,7 @@ function setup(adapters: Adapter[], workers?: () => WorkerReport[]) {
   applyMigrations(db);
   db.prepare("insert into users (id, email, password_hash, role, created_at) values ('u1', 'owner@localhost', 'x', 'operator', 0)").run();
   db.prepare("insert into users (id, email, password_hash, role, created_at) values ('u2', 'other@localhost', 'x', 'operator', 0)").run();
-  const ws = createWorkspace(db, { adapters, secretsDir: join(dir, "secrets"), prices: () => ({ "cloud-1": { inputPerM: 2, outputPerM: 10 } }), workers });
+  const ws = createWorkspace(db, { adapters, clock, secretsDir: join(dir, "secrets"), prices: () => ({ "cloud-1": { inputPerM: 2, outputPerM: 10 } }), workers });
   const call = async (method: string, path: string, body?: object, who = "u1") => {
     const user: SessionUser = { id: who, email: `${who}@localhost`, role: "operator", sessionId: "s", expiresAt: Infinity, preview: false };
     const request = new Request(`http://127.0.0.1/api/v1/workspace/${path}`, { method });
@@ -273,4 +273,100 @@ it("command-line routes report only what an enrolled worker says, and never clai
   reports = [{ online: false, executors: [{ id: "claude_code", verified: true, models: [] }] }];
   assert.equal((await statusOf()).claude_code.status.state, "offline");
   for (const r of Object.values(routes)) assert.equal(r.inChat, false);
+});
+
+it("station routes refuse viewers, anonymous sessions and preview writes before reading a question", async () => {
+  const { ws, call } = setup([]);
+  const chat = (await (await call("POST", "chats", { localOnly: true })).json()).chat;
+  const endpoints = [
+    ["GET", "station-models"], ["POST", "station-question"],
+    ["GET", "models"], ["GET", "relay/clearance"], ["POST", "chats"],
+    ["POST", `chats/${chat.id}/messages`], ["POST", "relay/submit-work"], ["POST", "relay/ozo-approve"],
+  ] as const;
+  for (const [method, endpoint] of endpoints) {
+    const path = "/api/v1/workspace/" + endpoint;
+    const request = new Request("http://localhost" + path, { method });
+    for (const role of ["viewer", "anonymous", "preview", "disabled"] as const) {
+      if (role === "preview" && method === "GET") continue;
+      const user: SessionUser | null = role === "anonymous" ? null : {
+        id: "u1", email: "owner@localhost", sessionId: "s", expiresAt: Infinity,
+        role: role === "viewer" ? "viewer" : "operator", preview: role === "preview",
+      };
+      let reads = 0;
+      const response = await ws.handle({
+        request, path, url: new URL(request.url), user: () => user, allowed: () => role !== "disabled",
+        read: async () => { reads++; return {}; }, json: (data, status = 200) => new Response(JSON.stringify(data), { status }),
+      });
+      assert.equal(response.status, role === "anonymous" ? 401 : role === "preview" ? 403 : 404, role + " " + endpoint);
+      assert.equal(reads, 0);
+    }
+  }
+  assert.deepEqual((await (await call("GET", `chats/${chat.id}`)).json()).messages, []);
+  assert.deepEqual(ws.activity(), []);
+});
+
+it("station Send revalidates the catalogue, consumes one session ticket and never routes to cloud", async () => {
+  const ids = ["qwen3:8b", "llama3.2", "qwen3:cloud", "other/qwen3", "qwen3:paid", "qwen3:remote"];
+  const local = fixtureAdapter("ollama", { local: true, models: ids });
+  const cloud = fixtureAdapter("anthropic", { local: false, models: ["cloud-1"] });
+  const original = local.models;
+  local.models = async signal => (await original(signal)).map(m => ({
+    ...m, local: !m.id.endsWith("remote"), price: m.id.endsWith("paid") ? { inputPerM: 1, outputPerM: 2 } : null,
+  }));
+  let time = Date.now();
+  const { call, waitDone } = setup([local, cloud], undefined, () => time);
+  const catalogue = async () => (await call("GET", "station-models")).json();
+  const { models, requestId } = await catalogue();
+  assert.deepEqual(models.map((m: { model: string }) => m.model), ids.slice(0, 2));
+  const input = { requestId, target: "qwen", model: ids[0], content: "private question" };
+  const send = (extra = {}) => call("POST", "station-question", { ...input, ...extra });
+  assert.equal((await call("GET", "station-question")).status, 404);
+  assert.equal((await call("POST", "station-question?model=qwen", input)).status, 404);
+  assert.equal((await call("POST", "station-question", input, "u2")).status, 409);
+  for (const extra of [{ target: "claude" }, { localOnly: false }, { adapter: "anthropic" }, { content: " " }, { webSearch: true }])
+    assert.equal((await send(extra)).status, 400);
+  for (const model of [...ids.slice(1), "cloud-1", "qwen3:not-installed"])
+    assert.equal((await send({ model })).status, 422);
+  const saved = ids.shift()!;
+  assert.equal((await send()).status, 422);
+  ids.unshift(saved);
+  const pair = await Promise.all([send(), send()]);
+  assert.deepEqual(pair.map(r => r.status).sort(), [202, 409]);
+  assert.equal((await send()).status, 409);
+  const { replyId, chatId } = await pair.find(r => r.status === 202)!.json();
+  assert.equal((await call("GET", "chats/" + chatId, undefined, "u2")).status, 404);
+  assert.equal((await call("GET", "messages/" + replyId + "/stream", undefined, "u2")).status, 404);
+  assert.deepEqual((await (await call("GET", "state", undefined, "u2")).json()).live, []);
+  assert.equal((await waitDone(replyId)).status, "complete");
+  assert.equal((await (await call("GET", "chats/" + chatId)).json()).chat.localOnly, true);
+  const choice = { kind: "model", adapter: "anthropic", model: "cloud-1" };
+  assert.equal((await call("PATCH", "chats/" + chatId, { localOnly: false, choice })).status, 409);
+  assert.equal((await call("POST", "chats/" + chatId + "/messages", { content: "transfer", choice })).status, 409);
+  assert.equal((await call("POST", "chats", { source: "station" })).status, 400);
+  assert.equal((await call("POST", "missions", { chatId, objective: "Send this conversation to a different provider" })).status, 409);
+  const llama = await send({ requestId: (await catalogue()).requestId, target: "meta", model: "llama3.2" });
+  assert.equal((await waitDone((await llama.json()).replyId)).status, "complete");
+  const expired = (await catalogue()).requestId;
+  time += 600_000;
+  assert.equal((await send({ requestId: expired })).status, 409);
+  assert.deepEqual(local.seen.map(s => s.model), ["qwen3:8b", "llama3.2"]);
+  assert.deepEqual(cloud.seen, []);
+});
+
+it("a revoked session during local discovery cannot create a conversation", async () => {
+  const local = fixtureAdapter("ollama", { local: true, models: ["qwen3"] });
+  const { call, ws } = setup([local]);
+  const { requestId } = await (await call("GET", "station-models")).json();
+  let revoked = false;
+  const original = local.models;
+  local.models = async signal => { revoked = true; return original(signal); };
+  const path = "/api/v1/workspace/station-question";
+  const url = new URL("http://localhost" + path);
+  const result = await ws.handle({ path, url, request: new Request(url, { method: "POST" }),
+    user: () => revoked ? null : { id: "u1", email: "u1@localhost", role: "operator", sessionId: "s", expiresAt: Infinity, preview: false },
+    allowed: () => true, read: async () => ({ requestId, model: "qwen3", target: "qwen", content: "test" }),
+    json: (data, status = 200) => new Response(JSON.stringify(data), { status }) });
+  assert.equal(result.status, 401);
+  assert.equal(local.seen.length, 0);
+  assert.deepEqual((await (await call("GET", "chats")).json()).chats, []);
 });
