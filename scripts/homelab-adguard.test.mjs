@@ -242,7 +242,8 @@ const CHECK = (cfg, dev = DEVICE) => cfgpy(["check", "--device", dev, "--ts", TS
 const NONCE = "0123456789ab";
 const qline = (ip, nonce = NONCE, host = `${nonce}.adguard-check.invalid`) => `${JSON.stringify({ IP: ip, T: "2026-12-07T10:00:00Z", QH: host })}\n`;
 const nowS = () => Math.floor(Date.now() / 1000);
-const EVID = (o = {}) => JSON.stringify({ container: "c-id-1", volume: "adguard_adguard-data", device: DEVICE, ts: TS, nonce: NONCE, expires: nowS() + 86400, ...o });
+const CID = "a".repeat(64);
+const EVID = (o = {}, checked = nowS()) => JSON.stringify({ container: CID, volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked, expires: checked + 7 * 86400, ...o });
 
 test("config-check.py: account and ports read the real keys; a duplicate key, flow style, an anchor or a tab is 'unknown', never a pass", bashOpts, () => {
   assert.equal(cfgpy(["account"], FIXTURE()).out, "ready");
@@ -269,7 +270,7 @@ test("config-check.py check: the reviewed config passes (quoted keys, quoted and
   const ok = CHECK(FIXTURE(true, SEEDED()));
   assert.equal(ok.status, 0, ok.out);
   assert.equal(ok.out, `OK ${DEVICE}`);
-  assert.equal(CHECK(FIXTURE(true, SEEDED()), "").out, `OK ${DEVICE}`, "the device is read from the config when none is given");
+  assert.notEqual(CHECK(FIXTURE(true, SEEDED()), "").status, 0, "never infer the list from AdGuard");
   const S = SEEDED();
   for (const [label, dns] of [
     ["quoted keys", S.replace("  upstream_dns:\n", '  "upstream_dns":\n').replace("  allowed_clients:\n", "  'allowed_clients':\n")],
@@ -340,24 +341,24 @@ test("config-check.py probe: only a COMPLETE record for this run's name counts, 
   assert.equal(probeOf(qline("100.101.7.7")).status, 1, "another tailnet device");
   assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE.toUpperCase()}.Adguard-Check.Invalid.`)).status, 0, "case and a trailing dot do not matter");
   assert.equal(probeOf("").status, 2, "an empty log");
-  assert.equal(probeOf("__NO_LOG__\n").status, 2, "no log file");
+  assert.equal(probeOf("__NO_LOG__\n").status, 3, "no log file");
   assert.equal(probeOf(qline(DEVICE, "aaaaaaaaaaaa")).status, 2, "another run's name (stale) is not this one");
   assert.equal(probeOf(qline(DEVICE, NONCE, "example.com")).status, 2, "other lookups are not it");
   assert.equal(probeOf(qline(DEVICE, NONCE, `x${NONCE}.adguard-check.invalid`)).status, 2, "the nonce must start the name");
   assert.equal(probeOf(qline(DEVICE, NONCE, `${NONCE}x.adguard-check.invalid`)).status, 2, "and be the whole first label");
   const partial = qline(DEVICE).trimEnd().slice(0, -12);
-  assert.equal(probeOf(partial).status, 2, "a half-written last line is not evidence");
-  assert.equal(probeOf(`${partial}\n${qline("172.18.0.1", "bbbbbbbbbbbb")}`).status, 2);
-  assert.equal(probeOf(`{"IP":"${DEVICE}"}\n{"QH":"${NONCE}.adguard-check.invalid"}\n[1,2]\n"x"\n`).status, 2, "records missing a field or of another shape");
+  assert.equal(probeOf(partial).status, 3, "a half-written last line is not evidence");
+  assert.equal(probeOf(`${partial}\n${qline("172.18.0.1", "bbbbbbbbbbbb")}`).status, 3);
+  assert.equal(probeOf(`{"IP":"${DEVICE}"}\n{"QH":"${NONCE}.adguard-check.invalid"}\n[1,2]\n"x"\n`).status, 3, "records missing a field or of another shape");
 });
 
 test("config-check.py evidence: only unexpired evidence for exactly this container, volume, device and address", bashOpts, () => {
   const check = (content, over = {}) => {
     const tmp = mkdtempSync(join(tmpdir(), "adguard-ev-"));
     try {
-      const f = join(tmp, "client-source.json").replaceAll("\\", "/");
+      const f = join(tmp, "client-source-phone.json").replaceAll("\\", "/");
       if (content !== null) write(f, content);
-      const a = { container: "c-id-1", volume: "adguard_adguard-data", device: DEVICE, ts: TS, ...over };
+      const a = { container: CID, volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, ...over };
       return cfgpy(["evidence", "--file", f, ...Object.entries(a).flatMap(([k, v]) => [`--${k}`, v])]).status;
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   };
@@ -396,7 +397,7 @@ case "$*" in
   *-ltnH*:3010) [ "$SC_SS_FAIL" != web ] || exit 1; [ "$up" = 0 ] || lines LISTEN "127.0.0.1:3010"; lines LISTEN "$SC_OCC3010";;
   *-ltnH*:3000*) [ "$SC_SS_FAIL" != web ] || exit 1; [ "$up" = 0 ] || lines LISTEN "$SC_LISTEN3000"; lines LISTEN "$SC_OCC3000";;
 esac`,
-  docker: String.raw`cid=c-id-1; nid=n-id-1
+  docker: String.raw`cid=${CID}; nid=n-id-1
 exists() { [ -f "$SC_DIR/created" ] || [ -f "$SC_DIR/up" ] || { [ "$SC_EXISTED" = 1 ] && [ ! -f "$SC_DIR/removed" ]; }; }
 netexists() { [ -f "$SC_DIR/netcreated" ] || { [ "$SC_NETEXISTS" = 1 ] && [ ! -f "$SC_DIR/netremoved" ]; }; }
 bind=127.0.0.1; [ ! -f "$SC_DIR/bind" ] || bind="$(cat "$SC_DIR/bind")"
@@ -443,7 +444,13 @@ case "$*" in
      bash -c "$script" sh "${D}{@: -1}" || exit 1
      [ -z "$SC_POST_SEED_SED" ] || sed -i "$SC_POST_SEED_SED" "$SC_DIR/dataconf/AdGuardHome.yaml";;
   "run "*"cp -p"*before-seed*) cp "$SC_DIR/config.before-seed" "$SC_DIR/dataconf/AdGuardHome.yaml"; touch "$SC_DIR/seedrestored";;
-  "run "*querylog.json*) if [ "$SC_LOG_AFTER_STOP" = 1 ] && [ ! -f "$SC_DIR/stopped" ]; then echo __NO_LOG__; elif [ -f "$SC_DIR/querylog.json" ]; then cat "$SC_DIR/querylog.json"; else echo __NO_LOG__; fi;;
+  "run "*querylog.json*)
+    if [ -f "$SC_DIR/stopped" ]; then
+      if [ -f "$SC_DIR/buffer" ]; then cat "$SC_DIR/buffer" >> "$SC_DIR/querylog.json"; fi
+    elif [ "$SC_LOG_AFTER_STOP" = 1 ]; then exit 0; fi
+    reader="${D}{!#}"
+    bash -c "${D}{reader//\/data\/work\/data/$SC_DIR}" || exit 1
+    if [ -f "$SC_DIR/stopped" ] && [ "$SC_FINAL_READ_FAIL" = 1 ]; then exit 1; fi;;
   "run "*"--cap-add CHOWN"*) [ "$SC_CHOWN_FAILS" != 1 ] || exit 1; echo "${D}{SC_HANDED:-0}";;
   "run "*"test -s"*) [ "$SC_HAS_DATA" != 0 ];;
   "run "*__NO_CONFIG__*) [ "$SC_CONFIG_UNREADABLE" != 1 ] || exit 1; if [ -f "$SC_DIR/dataconf/AdGuardHome.yaml" ]; then cat "$SC_DIR/dataconf/AdGuardHome.yaml"; else echo __NO_CONFIG__; fi;;
@@ -451,7 +458,22 @@ case "$*" in
   "ps -a --filter network="*) if [ -n "$SC_MEMBERS" ]; then printf '%s\n' $SC_MEMBERS; else echo ${name}; fi;;
   "ps -a --filter volume="*) printf '%s\n' ${name} $SC_VOLUME_USERS;;
   "ps -a -q --no-trunc --filter id="*) if [ -f "$SC_DIR/removed" ] && [ "$SC_RM_FAILS" != 1 ]; then :; elif exists; then echo $cid; fi;;
-  "ps -a -q"*) [ "$SC_PS_FAIL" != 1 ] || exit 1; if exists; then echo $cid; fi;;
+  "ps -a -q"*)
+    [ "$SC_PS_FAIL" != 1 ] || exit 1
+    if [ "$SC_ID_LOOKUP" = cleanup ] && [ -f "$SC_DIR/created" ] && [ -f "$SC_DIR/up" ] && [ -f "$SC_DIR/bind" ]; then exit 1; fi
+    if [ -f "$SC_DIR/stopped" ]; then
+      case "$SC_ID_LOOKUP" in
+        fail) exit 1;;
+        malformed) echo unknown; exit 0;;
+        multiple) echo "$cid"; echo "$cid"; exit 0;;
+      esac
+    fi
+    if exists; then echo $cid; fi;;
+  "inspect "*"State.Status"*)
+    if [ "$SC_INSPECT" = fail ]; then exit 1
+    elif [ -n "$SC_INSPECT" ]; then echo "$SC_INSPECT"
+    elif [ -f "$SC_DIR/up" ]; then echo "running 0"
+    else echo "exited 0"; fi;;
   "ps -q"*) if [ -f "$SC_DIR/up" ]; then echo $cid; fi;;
   *"Config.Labels"*) echo "$SC_CLABELS";;
   *" id -u"*) echo "${D}{SC_CONTAINER_UID:-$HOMELAB_ADGUARD_UID}";;
@@ -485,7 +507,7 @@ esac`,
   getent: String.raw`case "$1" in passwd) [ -n "$SC_PASSWD" ] && echo "$SC_PASSWD" || exit 2;; group) [ -n "$SC_GROUP" ] && echo "$SC_GROUP" || exit 2;; esac`,
 };
 const COPIES = ["install.sh", "validate.sh", "config-check.py", "boot.sh", "compose.yml", "compose.nocap.yml", "compose.dns.yml", "seed-patch.awk", "seed-list.awk", "serve-json.py", "dns-seed.yaml"];
-const STATE_FILES = ["web-port", "data-volume", "uid", "ts-ip", "test-device", "grant-confirmed", "client-source.json"];
+const STATE_FILES = ["web-port", "data-volume", "uid", "ts-ip", "devices.list", "grant-confirmed", "client-source-phone.json"];
 
 function stubDir(tmp) {
   for (const [cmd, b] of Object.entries(stubs)) {
@@ -509,12 +531,13 @@ function setup(s) {
   mkdirSync(state, { recursive: true });
   if (s.webRecord !== undefined) write(`${state}/web-port`, s.webRecord + "\n");
   const evidence = s.evidence === true ? EVID() : s.evidence ? (typeof s.evidence === "string" ? s.evidence : EVID(s.evidence)) : undefined;
-  for (const [f, v] of Object.entries({ "data-volume": s.recorded, uid: s.recordedUid, "test-device": s.recordedDevice, "ts-ip": s.recordedTs, "grant-confirmed": s.grant ? `${s.confirmed ?? DEVICE} ${TS} 2026-12-07T10:00:00Z` : undefined, "client-source.json": evidence })) if (v) write(`${state}/${f}`, `${v}\n`);
+  for (const [f, v] of Object.entries({ "data-volume": s.recorded, uid: s.recordedUid, "devices.list": s.list ?? (s.device ? `phone ${s.device}` : undefined), "ts-ip": s.recordedTs, "grant-confirmed": s.grant ? `${s.confirmed ?? `phone=${DEVICE}`} ${TS} 2026-12-07T10:00:00Z` : undefined, "client-source-phone.json": evidence })) if (v) write(`${state}/${f}`, `${v}\n`);
   if (s.config !== undefined) { mkdirSync(`${tmp}/dataconf`); write(`${tmp}/dataconf/AdGuardHome.yaml`, s.config === "ready" ? FIXTURE() : s.config === "seeded" ? FIXTURE(true, SEEDED()) : s.config === "open" ? FIXTURE(false) : s.config); }
   if (s.running) write(`${tmp}/up`, "");
   if (s.wizardLeftover) write(`${tmp}/wizard`, "");
   if (s.bound) write(`${tmp}/bind`, s.bound);
   if (s.querylog !== undefined) write(`${tmp}/querylog.json`, s.querylog);
+  if (s.buffer) write(`${tmp}/buffer`, s.buffer);
   if (s.daemonJson) write(`${tmp}/daemon.json`, s.daemonJson);
   if (s.altJson) write(`${tmp}/alt.json`, s.altJson);
   const env = {
@@ -523,6 +546,7 @@ function setup(s) {
     SC_POLICY: s.policy ?? "no", SC_EXTRA_MOUNT: s.socket ? "/var/run/docker.sock" : "", SC_DIGEST: s.digest ?? pinned, SC_WRITABLE: s.writable === false ? "0" : "1", SC_HTTP: s.http ?? "302", SC_LOOKUP: s.lookup === false ? "0" : "1",
     SC_BEFORE: s.before ?? BEFORE, SC_AFTER: s.after ?? AFTER, SC_BINDINGS: s.bindings ?? "", SC_SAVED: s.saved ?? "", SC_POSTURE: s.posture ?? "privileged=false drop=ALL add= opts=no-new-privileges:true", SC_SYSCTLS: s.sysctls ?? "0",
     SC_MEMBERS: s.members ?? "", SC_NETS: s.nets ?? NETS, SC_MOUNT_SET: s.mountSet ?? "volume:/data ", SC_DEVICES: s.devices ?? "", SC_CLABELS: s.clabels ?? `adguard|${OWNER}`, SC_NLABEL: s.nlabel ?? OWNER, SC_NETOPTS: s.netopts ?? "",
+    SC_ID_LOOKUP: s.idLookup ?? "", SC_INSPECT: s.inspectState ?? "", SC_FINAL_READ_FAIL: s.finalReadFail ? "1" : "0",
     SC_PS_FAIL: s.psFail ? "1" : "0", SC_CREATE_FAILS: s.createFails ? "1" : "0", SC_UP_FAILS: s.upFails ? "1" : "0", SC_START_FAILS: s.startFails ? "1" : "0", SC_STOP_FAILS: s.stopFails ? "1" : "0", SC_RM_FAILS: s.rmFails ? "1" : "0",
     SC_PROJECT: s.project ?? "", SC_HAS_DATA: s.hasData === false ? "0" : "1", SC_VOLUME_USERS: s.volumeUsers ?? "", SC_VOLUMES: s.volumes ?? "", SC_IN_USE: s.inUse ?? "", SC_UP_VOLUME: s.upVolume ?? "", SC_ENGINE: s.engine ?? "29.1.3",
     SC_STATUS_FAIL: s.statusFail ?? "", SC_PUBLISH_FAILS: s.publishFails ? "1" : "0", SC_PASSWD: s.passwd ?? "", SC_GROUP: s.group ?? "", SC_CHOWN_FAILS: s.chownFails ? "1" : "0", SC_HANDED: s.handed ?? "",
@@ -532,7 +556,7 @@ function setup(s) {
     SC_SIGNAL: s.signal ? "1" : "0", SC_LOG_AFTER_STOP: s.logAfterStop ? "1" : "0", SC_POST_SEED_SED: s.postSeedSed ?? "",
     HOMELAB_ADGUARD_WIZARD: s.wizard ? "" : "skip", HOMELAB_ADGUARD_WIZARD_WAIT: String(s.wizardWait ?? 60), SC_WIZARD_CONFIG: s.wizardConfig ?? "", SC_WIZARD_OWNER: s.wizardOwner ?? OWNER, SC_WIZARD_RUN_FAILS: s.wizardRunFails ? "1" : "0", SC_WIZARD_LEFTOVER: s.wizardLeftover ? "1" : "0", SC_DERIVED: s.derived ? "1" : "0", SC_NEED_BUILD: s.needBuild ? "1" : "0", SC_BASE_LABEL: s.baseLabel ?? "",
     HOMELAB_ADGUARD_UID: s.uidOverride ?? "", HOMELAB_ADGUARD_STATE_DIR: state, HOMELAB_ADGUARD_SERVE_BACKUP_DIR: `${tmp}/backups`, HOMELAB_ADGUARD_DOCKER_DAEMON_JSON: `${tmp}/daemon.json`,
-    HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_TEST_DEVICE: s.device ?? "", HOMELAB_ADGUARD_NONCE: s.nonce ?? "", HOMELAB_ADGUARD_PROBE_WAIT: "0",
+    HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_PROBE_WAIT: String(s.probeWait ?? 0),
     HOMELAB_ADGUARD_BOOT_TRIES: "3", HOMELAB_ADGUARD_BOOT_PAUSE: "0", HOMELAB_ADGUARD_LOCK_WAIT: "1",
   };
   if (s.webPort === undefined) delete env.HOMELAB_ADGUARD_WEB_PORT;
@@ -541,7 +565,7 @@ function setup(s) {
   env.SC_WIZARD_PORT = s.wizardPort ?? env.SC_DOCKER_WEB;
   env.SC_OCC3010 = s.occ3010 ?? "";
   env.SC_DRIFT = s.portDrift ?? "";
-  if (s.clients !== undefined) env.HOMELAB_ADGUARD_CLIENTS = s.clients;
+  for (const [name, proof] of Object.entries(s.proofs ?? {})) write(`${state}/client-source-${name}.json`, proof);
   return { tmp, state, installDir, env };
 }
 function collect(r, tmp, state) {
@@ -569,7 +593,7 @@ const nothingStarted = (r, label = "") => assert.doesNotMatch(r.calls, /up -d|up
 const READY = { config: "ready", existed: true, running: true, recorded: "adguard_adguard-data", recordedUid: "10060", inUse: "adguard_adguard-data" };
 const PRE = { ...READY, config: "seeded", device: DEVICE }; // the reviewed config, DNS on loopback
 const ON = { ...PRE, bound: TS, grant: true, evidence: true }; // published on the Tailscale address, with the owner's grant and current evidence
-const BOOT = { ...PRE, running: false, recordedTs: TS, recordedDevice: DEVICE };
+const BOOT = { ...PRE, running: false, recordedTs: TS };
 const BOOT_ON = { ...BOOT, bound: TS, grant: true, evidence: true };
 
 test("install: refuses without root and refuses unknown, extra or removed options, touching nothing", bashOpts, () => {
@@ -682,6 +706,7 @@ test("install: a first install is loopback-only for the admin page AND DNS (53 o
 test("install and validator: no password, no firewall, DNS setting, systemd, Docker daemon or Tailscale setting is touched; no custom ingress filter or waiver is left; validate.sh only reads", () => {
   const validator = read(`${dir}/validate.sh`);
   const live = uncommented(script) + uncommented(validator) + uncommented(read(`${dir}/boot.sh`));
+  assert.doesNotMatch(live, /(?:^|[;&|()]|then)\s*sudo\b|firewall-cmd|\bsed\s/m);
   assert.doesNotMatch(live, /systemctl|resolvectl|resolv\.conf|iptables|\bnft\b|ufw|nmcli|netplan|dhcp|--accept-dns|--advertise-exit-node|tailscale (set|up|down|login|logout)|funnel (on|--)/i);
   assert.doesNotMatch(live, /ingress|INGRESS|waiver|client-source-bad|client-source-ok/, "the nft gate, its printer, its checker and its waiver are gone");
   assert.doesNotMatch(live, /bcrypt|htpasswd|password:|--password/i);
@@ -699,10 +724,10 @@ test("install: DNS stays on the Tailscale address only with the owner's grant AN
   assert.equal(on.status, 0, on.out);
   assert.equal(on.bind, TS);
   assert.match(on.out, new RegExp(`Private: Docker publishes 127\\.0\\.0\\.1:3000 and ${re(TS)}:53`));
-  assert.match(on.out, new RegExp(`Point ONE device \\(${re(DEVICE)}\\) at ${re(TS)}`));
+  assert.match(on.out, new RegExp(`DNS is on ${re(TS)}`));
   assert.match(on.out, /with valid client-source evidence/);
   assert.match(on.out, /Upstream DNS: the reviewed encrypted set only/);
-  assert.match(on.out, new RegExp(`Who it answers: exactly one tailnet device \\(${re(DEVICE)}\\) and its own loopback`));
+  assert.match(on.out, new RegExp(`Who it answers: only ${re(DEVICE)} and loopback`));
   const demoted = [
     ["no grant", { ...ON, grant: false }, /Tailscale grant is not confirmed/],
     ["no evidence", { ...ON, evidence: false }, /evidence is missing, expired or for another container/],
@@ -820,14 +845,14 @@ test("install --validate: the one validator, read-only; loopback and tailnet bin
 test("install --confirm-grant: records the owner's statement for this device and address, needs the device, changes nothing else", bashOpts, () => {
   const r = runInstall(["--confirm-grant"], { ...PRE });
   assert.equal(r.status, 0, r.out);
-  assert.match(r.state["grant-confirmed"], new RegExp(`^${re(DEVICE)} ${re(TS)} \\d{4}-\\d\\d-\\d\\dT`));
+  assert.match(r.state["grant-confirmed"], new RegExp(`^phone=${re(DEVICE)} ${re(TS)} \\d{4}-\\d\\d-\\d\\dT`));
   assert.match(r.out, /confirmed that the Tailscale access rules let ONLY 100\.101\.2\.9 reach 100\.100\.1\.5 on port 53/);
   assert.match(r.out, /timed out rather than being refused/);
   assert.match(r.out, /your statement, not something this script can see/);
   assert.doesNotMatch(r.calls, /up -d|up --no-start|docker (start|stop|rm)|serve --bg|compose -f/, "records and changes nothing else");
   const needs = runInstall(["--confirm-grant"], { ...READY });
   assert.notEqual(needs.status, 0);
-  assert.match(needs.out, /say which ONE device/);
+  assert.match(needs.out, /provide devices.list/);
   assert.equal(needs.state["grant-confirmed"], null);
   for (const device of [TS, "192.168.1.5", "100.128.0.1"]) {
     const bad = runInstall(["--confirm-grant"], { ...READY, device });
@@ -837,17 +862,17 @@ test("install --confirm-grant: records the owner's statement for this device and
 });
 
 test("install --check-clients: the device's own address for this run's random name publishes it and stores evidence; every other outcome puts DNS back on loopback and stores none", bashOpts, () => {
-  const CC = { ...PRE, grant: true, nonce: NONCE };
-  const ok = runInstall(["--check-clients"], { ...CC, querylog: qline(DEVICE) + qline(DEVICE) });
+  const CC = { ...PRE, grant: true };
+  const ok = runInstall(["--check-clients", "phone"], { ...CC, querylog: qline(DEVICE) + qline(DEVICE) });
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.out, new RegExp(`look up this name:   nslookup ${NONCE}\\.adguard-check\\.invalid ${re(TS)}`));
   assert.match(ok.out, /OK: the query for 0123456789ab\.adguard-check\.invalid came from 100\.101\.2\.9 itself, and from no other address/);
   assert.equal(ok.bind, TS, "published on the Tailscale address");
   assert.ok(ok.running);
-  const ev = JSON.parse(ok.state["client-source.json"]);
-  assert.deepEqual({ ...ev, expires: undefined }, { container: "c-id-1", volume: "adguard_adguard-data", device: DEVICE, ts: TS, nonce: NONCE, expires: undefined });
+  const ev = JSON.parse(ok.state["client-source-phone.json"]);
+  assert.deepEqual({ ...ev, checked: undefined, expires: undefined }, { container: CID, volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked: undefined, expires: undefined });
   assert.ok(ev.expires > nowS() + 6 * 86400 && ev.expires < nowS() + 8 * 86400, "valid for about 7 days");
-  assert.equal(ok.state["test-device"], DEVICE);
+  assert.equal(ok.state["devices.list"], `phone ${DEVICE}`);
   const failures = [
     ["a bridge address", qline(DEVICE, "aaaaaaaaaaaa") + qline("172.18.0.1"), 1, /NOT OK: .*172\.18\.0\.1/],
     ["the gateway alone", qline("172.18.0.1"), 1, /NOT OK: .*172\.18\.0\.1/],
@@ -855,43 +880,43 @@ test("install --check-clients: the device's own address for this run's random na
     ["another tailnet device", qline("100.101.7.7"), 1, /NOT OK/],
     ["no such query yet", "", 1, /NOT YET: that query was not found/],
     ["an earlier run's name only (stale)", qline(DEVICE, "aaaaaaaaaaaa"), 1, /NOT YET/],
-    ["a half-written record", qline(DEVICE).trimEnd().slice(0, -10), 1, /NOT YET/],
-    ["no query log at all", undefined, 1, /NOT YET/],
+    ["a half-written record", qline(DEVICE).trimEnd().slice(0, -10), 1, /incomplete or unreadable/],
+    ["no query log at all", undefined, 1, /incomplete or unreadable/],
   ];
   for (const [label, querylog, status, why] of failures) {
-    const r = runInstall(["--check-clients"], { ...CC, querylog });
+    const r = runInstall(["--check-clients", "phone"], { ...CC, querylog });
     assert.equal(r.status, status, `${label}: ${r.out}`);
     assert.match(r.out, why, label);
     assert.match(r.out, /DNS is back on loopback only \(127\.0\.0\.1:53\)\. No evidence is stored/, label);
     assert.equal(r.bind, "127.0.0.1", `${label}: DNS is back on loopback`);
-    assert.equal(r.state["client-source.json"], null, `${label}: no evidence`);
+    assert.equal(r.state["client-source-phone.json"], null, `${label}: no evidence`);
     assert.ok(r.running, `${label}: AdGuard is running, privately`);
   }
-  const stale = runInstall(["--check-clients"], { ...CC, evidence: true, querylog: qline("172.18.0.1") });
-  assert.equal(stale.state["client-source.json"], null, "a failed check also removes older evidence");
+  const stale = runInstall(["--check-clients", "phone"], { ...CC, evidence: true, querylog: qline("172.18.0.1") });
+  assert.equal(stale.state["client-source-phone.json"], null, "a failed check also removes older evidence");
 });
 
 test("install --check-clients: a query that reaches the disk only when AdGuard is stopped is found after the flush, evidence is stored and it starts again only through the validator", bashOpts, () => {
-  const r = runInstall(["--check-clients"], { ...PRE, grant: true, nonce: NONCE, querylog: qline(DEVICE), logAfterStop: true });
+  const r = runInstall(["--check-clients", "phone"], { ...PRE, grant: true, querylog: qline(DEVICE), logAfterStop: true });
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /stopping AdGuard for a moment so it writes its log to disk/);
   assert.ok(r.stopped && r.restarted && r.running);
   assert.equal(r.bind, TS);
-  assert.ok(r.state["client-source.json"]);
+  assert.ok(r.state["client-source-phone.json"]);
 });
 
 test("install --check-clients: refused before anything starts without the grant, the device, an account or the reviewed config", bashOpts, () => {
   for (const [label, s, why] of [
     ["no grant", { ...PRE }, /you have not confirmed the Tailscale grant/],
-    ["no device", { ...READY, grant: true }, /say which ONE device/],
+    ["no device", { ...READY, grant: true }, /provide devices.list/],
     ["the config is not the reviewed one", { ...READY, device: DEVICE, grant: true }, /not the reviewed one/],
     ["no admin account yet", { device: DEVICE, grant: true }, /make AdGuard's admin account first/],
   ]) {
-    const r = runInstall(["--check-clients"], { nonce: NONCE, querylog: qline(DEVICE), ...s });
+    const r = runInstall(["--check-clients", "phone"], { querylog: qline(DEVICE), ...s });
     assert.notEqual(r.status, 0, label);
     assert.match(r.out, why, label);
     nothingStarted(r, label);
-    assert.equal(r.state["client-source.json"], null, label);
+    assert.equal(r.state["client-source-phone.json"], null, label);
   }
 });
 
@@ -945,15 +970,15 @@ test("install: --apply-seed writes only the reviewed keys (read back before the 
   assert.equal(r.config, FIXTURE(true, SEEDED()), "the whole config is the original with only the dns keys replaced");
   assert.equal(r.configBefore, FIXTURE(), "the replaced settings are kept");
   assert.match(r.out, /DNS seed written and read back/);
-  assert.match(r.out, new RegExp(`Who it answers: exactly one tailnet device \\(${re(DEVICE)}\\) and its own loopback`));
+  assert.match(r.out, new RegExp(`Who it answers: only ${re(DEVICE)} and loopback`));
   assert.equal(r.bind, "127.0.0.1");
   assert.match(r.out, /DNS is NOT on the Tailscale address yet\. Why: DNS is not on the Tailscale address yet: --confirm-grant, then --check-clients/);
-  assert.equal(r.state["test-device"], DEVICE);
+  assert.equal(r.state["devices.list"], `phone ${DEVICE}`);
   assert.ok(r.stopped, "stopped while the file was changed");
   assert.ok(r.running, "and started again");
   const needs = runInstall(["--apply-seed"], { ...READY, seed: s.seed });
   assert.notEqual(needs.status, 0);
-  assert.match(needs.out, /say which ONE device/);
+  assert.match(needs.out, /provide devices.list/);
   const fresh = runInstall(["--apply-seed"], { device: DEVICE });
   assert.notEqual(fresh.status, 0);
   assert.match(fresh.out, /make the admin account first/);
@@ -1064,7 +1089,7 @@ test("install: one run at a time, and a container or network that is not its own
   assert.match(foreignN.out, /network named adguard_adguard exists that this script did not make/);
   assert.doesNotMatch(foreignN.calls, /network rm|up -d/);
   const stopsById = runInstall(["--stop"], READY);
-  assert.match(stopsById.calls, /docker stop c-id-1/, "stopped by id, not by name");
+  assert.match(stopsById.calls, /docker stop a{64}/, "stopped by id, not by name");
   assert.doesNotMatch(stopsById.calls, /docker stop adguard-adguard-1/);
 });
 
@@ -1073,10 +1098,10 @@ test("install: a failure removes only the container and network THIS run created
   const first = runInstall([], { bindings: wide });
   assert.notEqual(first.status, 0);
   assert.match(first.out, /Docker publishes it somewhere it must not/);
-  assert.match(first.calls, /docker rm -f c-id-1/);
+  assert.match(first.calls, /docker rm -f a{64}/);
   assert.match(first.calls, /docker network rm n-id-1/);
   assert.ok(first.removedContainer && first.netRemoved);
-  assert.match(first.out, /Removed the container this run created \(c-id-1\)/);
+  assert.match(first.out, /Removed the container this run created \(a{64}\)/);
   assert.match(first.out, /The data volume is kept/);
   noDown(first);
   const partial = runInstall([], { createFails: true });
@@ -1086,15 +1111,15 @@ test("install: a failure removes only the container and network THIS run created
   const older = runInstall([], { ...READY, bindings: wide });
   assert.notEqual(older.status, 0);
   assert.doesNotMatch(older.calls, /docker rm -f|docker network rm/, "it existed before: kept");
-  assert.match(older.calls, /docker stop c-id-1/, "stopped by id");
+  assert.match(older.calls, /docker stop a{64}/, "stopped by id");
   assert.match(older.out, /AdGuard is stopped \(checked\)/);
   assert.match(older.out, /The container and its network are kept, with the data volume/);
   noDown(older);
   const failedStart = runInstall([], { upFails: true });
   assert.notEqual(failedStart.status, 0);
-  assert.match(failedStart.calls, /docker rm -f c-id-1/, "a start that fails removes what it created");
+  assert.match(failedStart.calls, /docker rm -f a{64}/, "a start that fails removes what it created");
   const stuckRm = runInstall([], { bindings: wide, rmFails: true });
-  assert.match(stuckRm.out, /WARNING: could not remove the container this run created \(c-id-1\)/);
+  assert.match(stuckRm.out, /WARNING: could not remove the container this run created \(a{64}\)/);
   const foreignAfter = runInstall([], { bindings: wide, clabels: "other|" });
   assert.doesNotMatch(foreignAfter.calls, /docker rm -f/, "never a container that does not carry the owner label");
 });
@@ -1104,11 +1129,11 @@ test("install: an interrupt (SIGTERM) after a container was started stops it, ch
   assert.equal(r.status, 130, r.out);
   assert.ok(r.stopped && !r.running, "the run's start is undone: stopped by id");
   assert.match(r.out, /AdGuard is stopped \(checked\)/);
-  assert.match(r.calls, /docker stop c-id-1/);
+  assert.match(r.calls, /docker stop a{64}/);
   noDown(r);
   const fresh = runInstall([], { signal: true });
   assert.equal(fresh.status, 130, fresh.out);
-  assert.match(fresh.calls, /docker rm -f c-id-1/, "a fresh install interrupted is removed by id");
+  assert.match(fresh.calls, /docker rm -f a{64}/, "a fresh install interrupted is removed by id");
   assert.match(fresh.out, /The data volume is kept/);
 });
 
@@ -1191,7 +1216,7 @@ test("boot.sh: starts the existing container, by id, only once Docker answers, T
   assert.ok(ok.restarted && ok.running);
   assert.match(ok.out, /OK: adguard-adguard-1 may start as it is \(loopback bindings/);
   assert.match(ok.out, /started adguard-adguard-1 \(Tailscale address 100\.100\.1\.5 is up\)/);
-  assert.match(ok.calls, /docker start c-id-1/, "by id");
+  assert.match(ok.calls, /docker start a{64}/, "by id");
   assert.doesNotMatch(ok.calls, /docker (run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN|compose|rm|network (create|rm)|volume (create|rm)|stop)/, "it only starts");
   const running = runBoot([], { ...BOOT, running: true });
   assert.equal(running.status, 0);
@@ -1233,7 +1258,7 @@ test("boot.sh: a container published on the Tailscale address comes back only wi
     ["evidence of another device", { ...BOOT_ON, evidence: { device: "100.101.7.7" } }, /no valid, unexpired client-source evidence/],
     ["evidence of another volume", { ...BOOT_ON, evidence: { volume: "adguard_adguard-restored" } }, /no valid, unexpired client-source evidence/],
     ["a config that is not the reviewed one", { ...BOOT_ON, config: FIXTURE(true, SEEDED({ fb: ["8.8.4.4"] })) }, /not the reviewed one/],
-    ["no recorded device", { ...BOOT_ON, recordedDevice: undefined }, /no recorded test device/],
+    ["no recorded device", { ...BOOT_ON, device: undefined }, /missing or invalid devices.list/],
   ]) {
     const r = runBoot([], s);
     assert.equal(r.status, 1, `${label}: ${r.out}`);
@@ -1248,7 +1273,7 @@ test("boot.sh --stop and the unit's stop verify the ownership label and the cont
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.out, /stopped adguard-adguard-1 \(checked\)/);
   assert.ok(ok.stopped && !ok.running);
-  assert.match(ok.calls, /docker stop c-id-1/, "by id, not by name");
+  assert.match(ok.calls, /docker stop a{64}/, "by id, not by name");
   assert.doesNotMatch(ok.calls, /docker stop adguard-adguard-1/);
   const foreign = runBoot(["--stop"], { ...BOOT, running: true, clabels: "other|" });
   assert.equal(foreign.status, 1);
@@ -1296,41 +1321,151 @@ test("docs: every inline command that touches Docker, nft, systemd or the instal
   }
 });
 
-test("named clients require exact membership, distinct names and the original source for each", bashOpts, () => {
-  const other = "100.101.2.10", clients = DEVICE + "," + other;
-  const config = FIXTURE(true, SEEDED({ allowed: [DEVICE, other, "127.0.0.1", "::1"] }));
-  assert.notEqual(CHECK(FIXTURE(true, SEEDED({ allowed: [clients] })),clients).status,0);
-  const seed = runInstall(["--apply-seed"], { ...READY, clients });
-  assert.equal(seed.status, 0, seed.out);
-  assert.equal(seed.config, config);
-  assert.equal(seed.state["test-device"], clients);
-  for (const invalid of ["", DEVICE+",", DEVICE+","+DEVICE, clients+","+TS, clients+",192.168.0.1", clients+"/32", clients+",100.100.100.100", clients+",100.70.1.1,100.70.1.2,100.70.1.3,100.70.1.4"]) {
-    const r = runInstall(["--confirm-grant"], { ...READY, clients: invalid });
-    assert.notEqual(r.status,0,invalid);
-    nothingStarted(r);
-  }
-  const second = qline(other,"abcdef123456");
-  const opts = { ...READY, config, clients, grant:true, confirmed:clients, querylog:qline(DEVICE)+second };
-  const run = (changes) => runInstall(["--check-clients"], {...opts,...changes});
-  const result = run({});
-  assert.equal(result.status,0,result.out);
-  const proof = JSON.parse(result.state["client-source.json"]);
-  assert.deepEqual(proof.proofs, { [DEVICE]: NONCE, [other]: "abcdef123456" });
-  assert.equal(run({logAfterStop:true}).status,0);
-  for(const querylog of [qline(DEVICE),second,opts.querylog+qline("172.18.0.1"),qline(other)+qline(DEVICE,"abcdef123456"),qline(DEVICE,NONCE,NONCE+".wrong.invalid")+second]){
-    const bad=run({querylog});
-    assert.notEqual(bad.status,0);
-    assert.equal(bad.bind,"127.0.0.1",bad.out);
-    assert.equal(bad.state["client-source.json"],null);
-  }
-  nothingStarted(run({confirmed:DEVICE}));
-  const boot = (change) => runBoot([], {...BOOT_ON,config,confirmed:clients,recordedDevice:clients,evidence:JSON.stringify({...proof,checked:nowS()-100*86400,...change})});
-  const restarted=boot({});
-  assert.equal(restarted.status,0,restarted.out);
-  for(const change of [{proofs:{[DEVICE]:NONCE}},{proofs:{[DEVICE]:NONCE,[other]:NONCE}},{device:DEVICE},{ts:other},{container:"other"},{volume:"other"},{checked:0}]){
-    const bad=boot(change);
-    assert.notEqual(bad.status,0);
+test("named clients run the Python parser, membership and evidence tests", bashOpts, () => {
+  const result = spawnSync("python3", ["-I", join(repo, dir, "test_config_check.py")], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+});
+
+const tablet = "100.101.2.10", pc = "100.101.2.11";
+const three = {
+  ...ON, list: `phone ${DEVICE}\ntablet ${tablet}\npc ${pc}`,
+  confirmed: `phone=${DEVICE},tablet=${tablet},pc=${pc}`,
+  config: FIXTURE(true, SEEDED({ allowed: [DEVICE, tablet, pc, "127.0.0.1", "::1"] })),
+};
+const tabletProof = EVID({ name: "tablet", device: tablet, nonce: "abcdef123456" });
+const pcProof = EVID({ name: "pc", device: pc, nonce: "123456abcdef" });
+
+test("three devices seed exactly, grant includes names, a rename voids it", bashOpts, () => {
+  const seeded = runInstall(["--apply-seed"], { ...READY, list: three.list });
+  assert.equal(seeded.status, 0, seeded.out);
+  assert.equal(seeded.config, three.config);
+  assert.equal(seeded.configBefore, FIXTURE());
+  const grant = runInstall(["--confirm-grant"], three);
+  assert.match(grant.state["grant-confirmed"], new RegExp(`^${three.confirmed} ${TS} `));
+  const renamed = runInstall([], { ...three, list: three.list.replace("pc", "laptop") });
+  assert.equal(renamed.bind, "127.0.0.1", renamed.out);
+  assert.match(renamed.out, /grant is not confirmed/);
+  for (const args of [["--check-clients"], ["--check-clients", "../pc"]]) {
+    const bad = runInstall(args, three);
+    assert.notEqual(bad.status, 0);
     nothingStarted(bad);
+  }
+});
+
+test("missing, expired or reused evidence for one of three means loopback and no boot", bashOpts, () => {
+  const good = { ...three, proofs: { tablet: tabletProof, pc: pcProof }, recordedTs: TS, running: false };
+  const boot = runBoot([], good);
+  assert.equal(boot.status, 0, boot.out);
+  for (const change of [null, { checked: 100, expires: 604900 }, { nonce: NONCE }, { name: "phone" }]) {
+    const proofs = { tablet: tabletProof };
+    if (change) proofs.pc = JSON.stringify({ ...JSON.parse(pcProof), ...change });
+    const scenario = { ...good, proofs };
+    const denied = runBoot([], scenario);
+    assert.notEqual(denied.status, 0);
+    nothingStarted(denied);
+    const result = runInstall([], scenario);
+    assert.equal(result.bind, "127.0.0.1", result.out);
+    assert.match(result.out, /pc needs a fresh check/);
+  }
+});
+
+test("one named challenge at a time, stopped between successes, published only after all pass", bashOpts, () => {
+  const check = (changes) => runInstall(["--check-clients", "phone"], {
+    ...three, evidence: false, querylog: qline(DEVICE), ...changes,
+  });
+  const first = check({});
+  assert.equal(first.status, 0, first.out);
+  assert.ok(!first.running && first.stopped);
+  assert.match(first.out, /tablet needs a fresh check/);
+  assert.equal(JSON.parse(first.state["client-source-phone.json"]).name, "phone");
+  const second = runInstall(["--check-clients", "tablet"], {
+    ...three, evidence: false, querylog: qline(tablet),
+  });
+  assert.equal(second.status, 0, second.out);
+  assert.ok(second.stopped && !second.running);
+  assert.match(second.out, /from tablet/);
+  assert.equal(second.state["client-source-phone.json"], null);
+  const proofs = { tablet: tabletProof, pc: pcProof };
+  const last = check({ proofs, running: false, logAfterStop: true });
+  assert.equal(last.status, 0, last.out);
+  assert.ok(last.running && last.restarted);
+  assert.equal(last.bind, TS);
+  for (const querylog of [qline(tablet), qline(DEVICE) + qline("172.18.0.1"), qline(DEVICE, "abcdef123456")]) {
+    const bad = check({ proofs, querylog });
+    assert.notEqual(bad.status, 0);
+    assert.equal(bad.bind, "127.0.0.1", bad.out);
+    assert.equal(bad.state["client-source-phone.json"], null);
+  }
+});
+
+test("failed Docker lookup between client checks cannot certify a stop", bashOpts, () => {
+  for (const lookup of ["fail", "malformed", "multiple"]) {
+    const r = runInstall(["--check-clients", "phone"], {
+      ...three, proofs: { tablet: tabletProof }, querylog: qline(DEVICE), idLookup: lookup,
+    });
+    assert.notEqual(r.status, 0, r.out);
+    assert.match(r.calls, /docker stop a{64}/);
+    assert.match(r.out, /cannot confirm the state of adguard-adguard-1.*port 53/);
+    assert.doesNotMatch(r.out, /stopped|Evidence stored/i);
+    assert.equal(r.state["client-source-phone.json"], null);
+    assert.ok(!r.restarted);
+  }
+});
+
+test("failed Docker lookup during cleanup uses the verified id without claiming success", bashOpts, () => {
+  const r = runInstall(["--check-clients", "phone"], {
+    ...PRE, grant: true, signal: true, idLookup: "cleanup",
+  });
+  assert.equal(r.status, 130, r.out);
+  assert.match(r.calls, /docker stop a{64}/);
+  assert.match(r.out, /WARNING: cannot confirm.*port 53/);
+  assert.doesNotMatch(r.out, /stopped/i);
+  assert.ok(!r.running && !r.restarted);
+});
+
+test("unreadable Docker state or an unclean exit cannot prove a flush", bashOpts, () => {
+  for (const inspectState of ["fail", "unknown", "restarting 0", "exited 137"]) {
+    const r = runInstall(["--check-clients", "phone"], {
+      ...PRE, grant: true, querylog: qline(DEVICE), inspectState,
+    });
+    assert.notEqual(r.status, 0, r.out);
+    assert.doesNotMatch(r.out, /stopped|Evidence stored/i);
+    assert.equal(r.state["client-source-phone.json"], null);
+    assert.ok(!r.restarted);
+  }
+});
+
+test("a new log may appear during the wait but must be readable after the flush", bashOpts, () => {
+  const r = runInstall(["--check-clients", "phone"], {
+    ...PRE, grant: true, probeWait: 5, buffer: qline(DEVICE),
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.calls, /tail -n 2000[\s\S]*sleep 5[\s\S]*docker stop a{64}/);
+  assert.ok(r.stopped && r.restarted && r.running);
+});
+
+test("a conflicting source buffered until the final flush vetoes evidence", bashOpts, () => {
+  const r = runInstall(["--check-clients", "phone"], {
+    ...ON, querylog: qline(DEVICE), buffer: qline(tablet),
+  });
+  assert.notEqual(r.status, 0, r.out);
+  assert.match(r.out, /NOT OK: .*100\.101\.2\.10/);
+  assert.match(r.calls, /tail -n 2000[\s\S]*docker stop a{64}[\s\S]*cat "\$file"/);
+  assert.equal(r.state["client-source-phone.json"], null);
+  assert.equal(r.bind, "127.0.0.1");
+  assert.ok(!r.restarted);
+});
+
+test("the full log must be readable and complete even after a matching row", bashOpts, () => {
+  for (const extra of [
+    { buffer: '{"IP":' }, { buffer: qline(DEVICE).trimEnd() }, { finalReadFail: true },
+    { querylog: qline(tablet) + qline(DEVICE, "abcdef123456").repeat(2001) + qline(DEVICE) },
+  ]) {
+    const r = runInstall(["--check-clients", "phone"], { ...ON, querylog: qline(DEVICE), ...extra });
+    assert.notEqual(r.status, 0, r.out);
+    assert.equal(r.state["client-source-phone.json"], null);
+    assert.equal(r.bind, "127.0.0.1");
+    assert.ok(!r.restarted);
   }
 });
 
@@ -1413,7 +1548,7 @@ test("admin port: seed rollback rechecks the original port before any restart", 
 
 test("admin port: failed source checks keep the selected mapping during loopback recovery", bashOpts, () => {
   const custom = { webRecord: "3010", occ3000: "127.0.0.1:3000" };
-  const recovery = runInstall(["--check-clients"], { ...PRE, ...custom, grant: true, nonce: NONCE, querylog: "" });
+  const recovery = runInstall(["--check-clients", "phone"], { ...PRE, ...custom, grant: true, querylog: "" });
   assert.equal(recovery.status, 1, recovery.out);
   assert.ok(recovery.running && recovery.bind === "127.0.0.1", recovery.out);
   assert.match(recovery.calls, /bind=127\.0\.0\.1 web=3010/);

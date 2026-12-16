@@ -1,21 +1,19 @@
-// EXAMPLE for the owner to review and apply in the Tailscale admin console (Access controls). Nothing here is applied by
-// any script. Back up the current policy first (the admin console's "Edit file" view can be copied out), and read the
-// note below. Replace the two addresses (or use tags you own: a tag for the test device and one for the Lenovo).
-//
-// A grant only ADDS access. If your policy still has the default "allow everything" rule, this changes nothing, and the
-// test device could already reach every port on the Lenovo: narrow the policy first. This is the first of AdGuard's two
-// independent locks; the second is allowed_clients inside AdGuard (the one test device, set by --apply-seed).
 {
   "grants": [
     {
-      // the ONE test device -> the Lenovo, DNS only
-      "src": ["100.101.2.9"],
-      "dst": ["100.100.50.1"],
-      "ip":  ["tcp:53", "udp:53"]
+      "src": ["100.99.103.28", "100.86.199.8", "100.83.248.24"],
+      "dst": ["100.78.237.15"],
+      "ip": ["tcp:53", "udp:53"]
     }
   ],
   "tests": [
-    { "src": "100.101.2.9", "accept": ["100.100.50.1:53"] },
-    { "src": "100.101.2.9", "deny":   ["100.100.50.1:3000", "100.100.50.1:22"] }
+    {"src": "100.99.103.28", "proto": "tcp", "accept": ["100.78.237.15:53"], "deny": ["100.78.237.15:3000"]},
+    {"src": "100.99.103.28", "proto": "udp", "accept": ["100.78.237.15:53"]},
+    {"src": "100.86.199.8", "proto": "tcp", "accept": ["100.78.237.15:53"], "deny": ["100.78.237.15:3000", "100.78.237.15:22"]},
+    {"src": "100.86.199.8", "proto": "udp", "accept": ["100.78.237.15:53"]},
+    {"src": "100.83.248.24", "proto": "tcp", "accept": ["100.78.237.15:53"], "deny": ["100.78.237.15:3000", "100.78.237.15:22"]},
+    {"src": "100.83.248.24", "proto": "udp", "accept": ["100.78.237.15:53"]},
+    {"src": "100.64.0.42", "proto": "tcp", "deny": ["100.78.237.15:53"]},
+    {"src": "100.64.0.42", "proto": "udp", "deny": ["100.78.237.15:53"]}
   ]
 }

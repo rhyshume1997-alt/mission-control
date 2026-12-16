@@ -19,7 +19,7 @@ state_dir="${HOMELAB_ADGUARD_STATE_DIR:-/etc/homelab-adguard}"
 tries="${HOMELAB_ADGUARD_BOOT_TRIES:-150}"   # x 2 seconds = 5 minutes
 pause="${HOMELAB_ADGUARD_BOOT_PAUSE:-2}"
 say() { printf '%s\n' "$*"; }
-fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 mode="${1:-}"
 case "$mode" in ""|--stop) ;; *) fail "unknown option: $mode" ;; esac
 [ "$#" -le 1 ] || fail "too many options"
@@ -34,7 +34,8 @@ if [ "$mode" = "--stop" ]; then
   [ -n "$id" ] || { say "no $name container; nothing to stop."; exit 0; }
   owned_ct "$id" || fail "$name does not carry this script's labels; it was not touched."
   docker stop "$id" >/dev/null 2>&1 || true
-  [ -z "$(docker ps -q --no-trunc --filter "id=$id" 2>/dev/null || echo unknown)" ] || fail "AdGuard is STILL RUNNING; stop it by hand: sudo docker stop $name"
+  state="$(stop_state "$id")" || fail "Cannot confirm the state of $name. Check Docker and port $host_dns now."
+  [[ $state != running* ]] || fail "AdGuard is STILL RUNNING. Check Docker and port $host_dns now."
   say "stopped $name (checked)."
   exit 0
 fi
@@ -46,9 +47,7 @@ tailnet_ip "$want" || fail "the recorded address '$want' is not a Tailscale addr
 [ -s "$state_dir/data-volume" ] || fail "no recorded data volume ($state_dir/data-volume): run install.sh first; not starting."
 volume="$(tr -d '[:space:]' < "$state_dir/data-volume")"
 valid_volume "$volume" || fail "the recorded data volume is not a valid name; not starting."
-[ -s "$state_dir/test-device" ] || fail "no recorded test device ($state_dir/test-device, written by --apply-seed): the one device is never guessed from the config; not starting."
-device="$(cat "$state_dir/test-device")"
-cfgpy clients --device "$device" --ts "$want" </dev/null || fail "the recorded test device '$device' is not a Tailscale address; not starting."
+load_devices "$want" || fail "missing or invalid devices.list; not starting."
 image="$(grep -oE 'adguard/adguardhome:[^ ]+@sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1 || true)"
 [ -n "$image" ] || fail "compose.yml names no pinned image; not starting."
 ts_ip="$want"
