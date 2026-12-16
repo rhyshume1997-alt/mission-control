@@ -1,3 +1,4 @@
+import { pipeName, voiceSlot } from "./voice-slot.ts";
 import { execFileSync } from "node:child_process";
 import { restrictedExecutors } from "../../src/lib/mission/workers/delegation-clearance.ts";
 import { dirname } from "node:path";
@@ -125,6 +126,7 @@ export function createWorker(deps: WorkerDeps) {
   let stopped = false;
   let lastResources: Resources | null = null;
   let wake: (() => void) | null = null;
+  const voice = voiceSlot(() => stopped || running.size > 0, deps.probe);
   const hooksDir = emptyHooksDir(deps.dataDir);
 
   const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
@@ -360,20 +362,25 @@ export function createWorker(deps: WorkerDeps) {
     /** One claim attempt. Returns how long to wait before the next one. */
     async claimOnce(): Promise<number> {
       if (stopped || pauseClaims || running.size >= 2) return heartbeatMs;
-      const resources = await deps.probe();
-      lastResources = resources;
-      const pairs = admissiblePairs(resources);
-      if (!pairs.length) return heartbeatMs;
-      const askedAt = Date.now();
-      const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: [...advertised], policy: { claude: claudePolicyFingerprint(), claudeVersion: infos.find((i) => i.id === "claude_code")?.version ?? null } });
-      if (reply.job) { start(reply.job, askedAt); return 1000; }
-      return Math.max(1000, reply.retryAfterMs);
+      if (!voice.begin()) return heartbeatMs;
+      try {
+        const resources = await deps.probe();
+        lastResources = resources;
+        const pairs = admissiblePairs(resources);
+        if (!pairs.length) return heartbeatMs;
+        const askedAt = Date.now();
+        const reply = await deps.client.claim({ resources, admissible: pairs, capabilities: [...advertised], policy: { claude: claudePolicyFingerprint(), claudeVersion: infos.find((i) => i.id === "claude_code")?.version ?? null } });
+        if (reply.job) { start(reply.job, askedAt); return 1000; }
+        return Math.max(1000, reply.retryAfterMs);
+      } finally { voice.end(); }
     },
     /** Runs until the signal aborts or the credential is refused. Idle between claims; never a busy loop. */
     async run(signal: AbortSignal): Promise<void> {
       await refreshInfo();
       say(identity());
       await heartbeat();
+      const pipe = pipeName();
+      if (process.platform === "win32" && pipe) voice.listen(pipe);
       let beats = 0;
       const timer = setInterval(() => {
         void heartbeat();
@@ -395,6 +402,7 @@ export function createWorker(deps: WorkerDeps) {
           await sleep(wait, signal);
         }
       } finally {
+        voice.close();
         clearInterval(timer);
         for (const id of running.keys()) stopJob(id, signal.aborted ? "shutdown" : "lease_lost");
         await Promise.all([...running.values()].map((r) => r.done));

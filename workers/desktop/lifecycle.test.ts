@@ -1,3 +1,4 @@
+import { ownFixture, fixtureRunning } from "./fixture-process.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -43,6 +44,7 @@ describe("instance lock (Windows: named pipe)", { skip: !isWindows && "named pip
     const holder = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "-e", `
       import(${JSON.stringify(new URL("./instance-lock.ts", import.meta.url).href)}).then(async (m) => { await m.acquireInstanceLock(${JSON.stringify(dir)}); console.log("held"); setInterval(() => {}, 1000); });
     `], { stdio: ["ignore", "pipe", "inherit"] });
+    const cleanup = ownFixture(holder);
     try {
       await new Promise<void>((ok, bad) => { holder.stdout!.on("data", (c: Buffer) => c.toString().includes("held") && ok()); holder.once("exit", () => bad(new Error("holder exited"))); });
       await assert.rejects(acquireInstanceLock(dir), (error: unknown) => error instanceof AlreadyRunning && error.holderPid === holder.pid);
@@ -51,7 +53,7 @@ describe("instance lock (Windows: named pipe)", { skip: !isWindows && "named pip
       await exited;
       const lock = await acquireInstanceLock(dir);
       lock.release();
-    } finally { holder.kill("SIGKILL"); }
+    } finally { await cleanup(); }
   });
 
   it("waits for a worker that is still ending, then takes over (a restart racing the old one)", async () => {
@@ -149,13 +151,18 @@ describe("shutdown signals", () => {
     assert.ok(shutdownSignals.includes("SIGHUP") && shutdownSignals.includes("SIGBREAK"));
   });
 
-  it("a real process that is sent SIGTERM or Ctrl+C runs its handler and exits cleanly (POSIX); SIGHUP is not testable by signal on Windows", { skip: isWindows && "Windows cannot deliver these signals to a child" }, async () => {
+  it("a real process that is sent SIGTERM or Ctrl+C runs its handler and exits cleanly (POSIX); SIGHUP is not testable by signal on Windows", { skip: isWindows && "Windows cannot deliver these signals to a child" }, async (t) => {
     const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "-e", `
       import(${JSON.stringify(new URL("./shutdown.ts", import.meta.url).href)}).then((m) => { m.installShutdownHandlers((s) => { console.log("stopped " + s); process.exit(0); }); console.log("ready"); setInterval(() => {}, 1000); });
     `], { stdio: ["ignore", "pipe", "inherit"] });
+    t.after(ownFixture(child));
     let out = "";
     child.stdout!.on("data", (c: Buffer) => { out += c; });
-    await new Promise<void>((ok) => { const t = setInterval(() => { if (out.includes("ready")) { clearInterval(t); ok(); } }, 20); });
+    await new Promise<void>((ok, bad) => {
+      const timer = setTimeout(() => bad(new Error("No ready signal")), 10000);
+      child.stdout!.on("data", () => { if (out.includes("ready")) { clearTimeout(timer); ok(); } });
+      child.once("exit", () => { clearTimeout(timer); bad(new Error("Early fixture exit")); });
+    });
     child.kill("SIGHUP");
     const code = await new Promise<number | null>((r) => child.once("exit", r));
     assert.equal(code, 0);
@@ -173,4 +180,22 @@ describe("Windows scripts", { skip: !isWindows && "PowerShell parsing is checked
       assert.equal(r.status, 0, `${file}: ${r.stdout}${r.stderr}`);
     }
   });
+});
+
+
+it("closes a live fixture on assertion failure and tolerates normal exit", async () => {
+  for (const fail of [false, true]) {
+    const child = spawn(process.execPath, ["-e", fail ? "setInterval(() => {}, 1000)" : "process.exit(0)"]);
+    const cleanup = ownFixture(child);
+    const exercise = async () => {
+      try {
+        assert.ok(fixtureRunning(child.pid!));
+        if (fail) throw new Error("fixture failure");
+        await new Promise<void>(resolve => child.once("exit", () => resolve()));
+      } finally { await cleanup(); }
+    };
+    if (fail) await assert.rejects(exercise(), /fixture failure/);
+    else await exercise();
+    assert.equal(fixtureRunning(child.pid!), false);
+  }
 });

@@ -1,3 +1,7 @@
+import { authoriseVoice } from "./voice-authorise.ts";
+import { site as voiceSite } from "../voice-ticket.ts";
+import { desktopBusy, lowRam, voiceService, windowsSpeech } from "./voice.ts";
+import { missing, type VoiceRequest, type VoiceService } from "../characters/voices.ts";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -74,7 +78,7 @@ import { anthropicAdapter, anthropicPrices, loopbackOllama, ollamaAdapter } from
 const COOKIE = "mc_session";
 const REQUEST_HEADER = "x-mc-request";
 
-type Ctx = { db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; energy: ReturnType<typeof createEnergy>; timeline: ReturnType<typeof createTimeline>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
+type Ctx = { voice?: VoiceService; db: DatabaseSync; config: HostConfig; allowLogin: ReturnType<typeof createLoginLimiter>; backupRunning: boolean; platform: ReturnType<typeof createPlatform>; ozo: ReturnType<typeof createOzo>; network: ReturnType<typeof createNetwork>; ai: ReturnType<typeof createAi>; agents: ReturnType<typeof createAgents>; business: ReturnType<typeof createBusiness>; resilience: ReturnType<typeof createResilience>; release: ReturnType<typeof createRelease>; integrations: ReturnType<typeof createIntegrations>; energy: ReturnType<typeof createEnergy>; timeline: ReturnType<typeof createTimeline>; commissioning: ReturnType<typeof createCommissioning>; inference: InferenceLease; workers: ReturnType<typeof createWorkerRouter>; workerStore: ReturnType<typeof createWorkerStore>; workspace: ReturnType<typeof createWorkspace>; sysStore: ReturnType<typeof createSysStore>; sys: ReturnType<typeof createSysRouter>; updates: OzoUpdates; briefing: ReturnType<typeof createBriefingRouter>; viewerDevices: ReturnType<typeof createViewerDevices>; companion: ReturnType<typeof createCompanionCredentials> };
 
 export type MissionHost = Pick<Ctx, "db" | "config" | "inference"> & {
   handle: (request: Request) => Promise<Response>;
@@ -101,6 +105,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
   let workers: ReturnType<typeof createWorkerRouter>;
   let workerStore: ReturnType<typeof createWorkerStore> | undefined;
   let workerSweep: ReturnType<typeof setInterval> | null = null;
+  let voice: VoiceService | undefined;
   let workspace: ReturnType<typeof createWorkspace>;
   let sysStore: ReturnType<typeof createSysStore>;
   // The desktop's local model runtime, if any. Ask Sys uses it and nothing else.
@@ -212,6 +217,13 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     // While a creative job (Claude Code in the owner's video project) is running, the local model stays off, whatever else is seen.
     const baseHeavy = config.ozoHeavyApp ?? createHeavyDetector({ extra: (process.env.MC_OZO_HEAVY_APPS ?? "").split(",") });
     const heavyOrCreative = async () => (await baseHeavy()) ?? creativeActive();
+    if (reachable && process.platform === "win32" && process.env.MC_VOICE_DIR) {
+      voice = voiceService(windowsSpeech(process.env.MC_VOICE_DIR, process.env.MC_VOICE_TTS), {
+        mode: () => agents.controlMode(), lease: inference,
+        heavy: async () => !!(await desktopBusy() || await config.ozoHeavyApp?.() || creativeActive()),
+        pressure: () => lowRam() || !!pressureReason(hardwareView().memory, config.now?.() ?? Date.now()),
+      });
+    }
     const ozoLocal = reachable && localRuntime?.complete
       ? createOzoLocal({
           provider: () => localRuntime, mode: () => agents.controlMode(),
@@ -332,7 +344,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     throw error;
   }
   const homeClient = createHomeClient(config.home ?? null, { fetcher: config.homeFetcher, clock: config.now, fixtureStates: config.homeFixtureStates });
-  const ctx: Ctx = { db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, energy: createEnergy(config, { home: homeClient, clock: config.now }), timeline: createTimeline(db, config), integrations: createIntegrations(db, config, { home: homeClient, n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
+  const ctx: Ctx = { voice, db, config, allowLogin: createLoginLimiter(), backupRunning: false, platform, ozo, network, ai, agents, business, resilience, release, energy: createEnergy(config, { home: homeClient, clock: config.now }), timeline: createTimeline(db, config), integrations: createIntegrations(db, config, { home: homeClient, n8n: createN8nClient(config.n8n ?? null, { fetcher: config.n8nFetcher, clock: config.now }), workers: workerStore!, clock: config.now }), commissioning, inference, workers, workerStore: workerStore!, workspace: workspace!, sysStore: sysStore!, updates: updates!, briefing: createBriefingRouter(updates!), sys: createSysRouter(sysStore!, {
     ask: createAskSys({
       provider: () => localModels,
       lease: inference,
@@ -465,6 +477,29 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    if (path === "/api/v1/voice/authorise" && method === "POST") {
+      const user = deviceAdmin(ctx, request);
+      if (user instanceof Response) return user;
+      if (ctx.config.publicOrigin !== voiceSite || request.headers.get("origin") !== voiceSite ||
+          process.env.MC_DESKTOP_VOICE !== "1") return json({ error: "not_found" }, 404);
+      const body = await readJson(request, 1024);
+      const current = deviceAdmin(ctx, request);
+      if (current instanceof Response || current.sessionId !== user.sessionId || !ctx.platform.allowed("assistant", current))
+        return json({ error: "unauthorized" }, 403);
+      if (ctx.agents.stopped() || ctx.inference.busy()) return json({ error: "paused" }, 403);
+      const proof = authoriseVoice(body, current, ctx.agents.controlMode(), chat =>
+        !!ctx.db.prepare("select id from ws_chats where owner = ? and id = ? and archived = 0").get(current.id, chat));
+      return proof ? json(proof, 200, new Headers({"cache-control": "no-store"})) : json({ error: "unavailable" }, 403);
+    }
+    if (path === "/api/v1/voice" && method === "POST") {
+      const user = deviceAdmin(ctx, request);
+      if (user instanceof Response) return user;
+      if (!ctx.platform.allowed("assistant", user)) return json({ error: "not_found" }, 404);
+      const origin = new URL(ctx.config.publicOrigin ?? request.url);
+      if (!ctx.voice || !["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname)
+          || request.headers.get("origin") !== origin.origin) return json({ error: missing });
+      return json(await ctx.voice(await readJson(request, 1_300_000) as VoiceRequest, request.signal));
+    }
     if (path === "/api/v1/hardware-policy" && method === "GET") {
       const collector = collectorFromBearer(ctx, request);
       if (!collector) return json({error:"unauthorized"},401);

@@ -1,3 +1,4 @@
+import { officeWalking } from "@/lib/mission/characters/walking";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CharacterId, CharacterState } from "@/lib/mission/characters/manifest";
 import type { CharacterStatus } from "@/lib/mission/characters/office-state";
@@ -22,7 +23,8 @@ const same = (a: ActorVisual | undefined, b: ActorVisual) =>
  * the tab is hidden, so a hidden office costs nothing. With reduced motion there is no walking and no idle life:
  * characters are placed where their real status puts them, at once.
  */
-export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry, reducedMotion: boolean, timeScale = 1) {
+export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry, reducedMotion: boolean, timeScale = 1, walkingEnabled?: boolean) {
+  const walking = officeWalking(reducedMotion, walkingEnabled);
   const rng = useRef(seeded(20261206));
   const world = useRef<World | null>(null);
   const latest = useRef(statuses);
@@ -68,9 +70,9 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
   // A new world on first use; with reduced motion, a fresh placement for every status change (nobody walks).
   useEffect(() => {
     // Simulated idle life (office-idle.ts) only with motion; with reduced motion nobody wanders and nothing transitions.
-    if (!world.current || reducedMotion) world.current = createWorld(statuses, rng.current, { idleLife: !reducedMotion });
+    if (!walking || !world.current?.idleLife) world.current = createWorld(statuses, rng.current, { idleLife: !reducedMotion && walking });
     paint();
-  }, [statuses, reducedMotion, paint]);
+  }, [statuses, reducedMotion, walking, paint]);
 
   useEffect(() => {
     placed.current.clear();
@@ -79,6 +81,7 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
 
   useEffect(() => {
     if (reducedMotion) return;
+    if (!walking) return;
     let last = -1;
     return subscribe((now) => {
       const w = world.current;
@@ -90,7 +93,7 @@ export function useLivingOffice(statuses: CharacterStatus[], geometry: Geometry,
       for (let i = 0; i < timeScale; i++) step(w, latest.current, dt, rng.current);
       paint();
     });
-  }, [reducedMotion, paint, timeScale]);
+  }, [reducedMotion, walking, paint, timeScale]);
 
   const register = useCallback((id: CharacterId, el: HTMLElement | null) => {
     if (el) { nodes.current.set(id, el); placed.current.delete(id); place(id); } else nodes.current.delete(id);

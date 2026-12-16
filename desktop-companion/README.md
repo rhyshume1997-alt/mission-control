@@ -1,5 +1,7 @@
 # Mission Control desktop companion (Windows)
 
+**Walking is off by default.** Select **Allow walking** in the desktop tray menu or the Office header to opt in. The companion saves this choice. The Office choice lasts for the current visit. Reduced motion always takes precedence. Animation effects, window edges, roaming and gliding settings alone cannot enable walking.
+
 Mission Control's characters on the Windows desktop, outside the browser. **Ozo is always there and clickable**; the
 others (Claude, ChatGPT/Codex, Gemini, Grok, Qwen, Meta and Sys) appear **only while their real worker is active**. They stand and walk on the top edge of the
 taskbar and on the top edges of application windows, or float wherever you put them, and show what Mission Control says
@@ -122,7 +124,7 @@ The companion loads every character from a registry, from committed art only (co
 | Character | Art now | Movement |
 |---|---|---|
 | Claude, Ozo | Animation pack v0.2 (`docs/art/animation-handover-v0.2/pack/`, provisional) | Walk with `walk_SE`/`walk_SW`, `stand_SE`/`stand_SW` for 2.5 s on arrival, then `idle_front` |
-| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | v0.2 `idle_front` or the v0.1 idle | **Idle animation only: they play their idle loop in their spot but don't walk yet** (no walk clips in their art). The panel and tray label this "Not yet animated: stands in place", meaning no walking. No bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
+| ChatGPT, Gemini, Grok, Qwen, Meta, Sys | Rigged cut-out atlases, pack v0.3 (`public/characters/v0.3/<id>/atlas.json`, provisional) | Walk with `walk_SE`/`walk_SW`, `stand_SE`/`stand_SW`, idle loop. The motion is small (cut-out limbs on front-facing art); see `docs/ANIMATION-SYSTEM.md` and `docs/ANIMATION-ASSETS-NEEDED.md`. A character whose atlas is missing or invalid stands in its idle loop, labelled "Not yet animated", with no bounce, tilt or glide (unless `stillsMayGlide` is switched on) |
 
 When a rigged atlas arrives at `public/characters/v0.3/<id>/atlas.json` (the office's atlas format: `frames`,
 `animations`, `meta.image`, `meta.size`; optional `durationsMs`), `build.ps1` copies it and its image, and the companion
@@ -256,6 +258,22 @@ code 0 is stored, 10 address refused, 11 not a token, 12 could not be stored.
 Test-only switches: `--demo`, `--exit-after <s>`, `--hide-after <s>`, `--report <file>`, `--config <file>`,
 `--art <folder>`, `--data <folder>` (use a scratch folder instead of `%LOCALAPPDATA%\MissionControlCompanion`),
 `--place <id> <x> <y>` (drop a character at a screen point after start-up, as a drag would).
+
+`CompanionTests.exe <repo> [--only=<regex>] [--skip=<regex>] [--timeout=<ms>]`: every test runs on its own thread. If one
+takes longer than the timeout (90 s by default; the whole suite normally takes about 10 seconds) the run prints
+`FAIL <name> (HUNG ...)` and exits at once with code 2; it never carries on beside an abandoned thread.
+`COMPANION_TESTS_VERBOSE=1` prints each test's name before it starts.
+
+`test.ps1` also runs the suite under an external watchdog: if the whole run has not finished within 180 s (override with
+`COMPANION_TESTS_LIMIT_S`) it kills the process and exits 124. That catches a stall no in-process timer can: on 11
+December 2026 the suite sometimes stopped with every thread in the Windows wait state "Suspended" and no CPU use, at
+a different test each time. It was not caused by the feed loop (the same build ran all 103 tests in about 7 seconds when it
+was not suspended, and the loop's teardown tests pass on their own). The watchdog never resumes the process and no power
+or efficiency setting is changed; a run killed this way is a failed run, so run it again.
+On the owner's PC the stalls came in the first runs after `test.ps1` compiled a new `CompanionTests.exe` (seven of seven
+watchdog-killed runs on 11 December), while the same, unchanged binary then ran all 103 tests in 6 seconds, many times;
+the cause (something holding a freshly built unsigned executable) is not verified. `COMPANION_TESTS_NO_BUILD=1` reruns the
+existing binary through the watchdog without compiling.
 
 ## What has been checked
 

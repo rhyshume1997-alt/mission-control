@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Mission Control desktop voice",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA294ZE8buvrqFrTrruQ/0r8hT+9FGSeo6rKqGqkdM+7E/jZUseARkAeyCKiS+mpTW6SoiMn1EsKHRe9QgyLvF0E8sxAuE90A2V/rNtb/9Zo0kExaQ0Asog2G7HAesoQ1+X2661FXVuslMrccpy8+iPoXfJRpN2iz0gazTcbPshJo8WRYMdzD7TMqBvRqwtHgubAL2WrSe/fDA4u7PMv+UCMloD4kv34H4jQyZoXcMJ77wDCRHOV9CkHKrYnXgga3vggGV3E+G1C12SnXu50oUVjefNuUZGwfC4+ahlVX+3ohy8zfQ7WmbmMCEb2QMIFnQxs8Ezo4NpQBA0NS3X91UkQIDAQAB",
+  "permissions": [
+    "scripting",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://homelab.tail2152e0.ts.net/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}

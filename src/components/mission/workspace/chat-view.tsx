@@ -1,7 +1,9 @@
+import { VoiceControls, ReadAloud } from "../characters/voice-controls";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, BookMarked, ClipboardPaste, ExternalLink, FileText, Rocket, Brain, Check, ChevronLeft, ChevronRight, Copy, FolderOpen, Globe, Hand, History, Lock, Paperclip, Pencil, RefreshCw, Square, Users, X } from "lucide-react";
 import { briefFrom, handoffProviders } from "@/lib/mission/workspace/handoff";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { getSessionGeneration, onSessionChange } from "@/lib/mission/workspace/session-generation";
+import { useSyncExternalStore, Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { isPlainYes, parseForward, parseNamedTool } from "@/lib/mission/workspace/relay";
 import { ReplyRelay } from "./reply-relay";
 import { HandoffInfo, type HandoffView } from "./handoff-info";
@@ -61,7 +63,8 @@ export type DelegateOptions = { author: string; reviewer: string; repo: string |
 type ArtefactPick = { id: string; title: string; version: number };
 
 /** The message box. Enter sends, Shift+Enter adds a line. Text files can be attached; their text goes into the message. */
-export function Composer({ onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus, initialArtefact, delegate, handoff }: {
+export function Composer({ voiceChat, onSend, busy, onStop, models, initialChoice, projectPicker, placeholder, autoFocus, initialArtefact, delegate, handoff }: {
+  voiceChat?: string;
   onSend: (text: string, opts: SendOptions) => void; busy: boolean; onStop?: () => void; models: ModelsState; initialChoice: Choice;
   projectPicker?: React.ReactNode; placeholder?: string; autoFocus?: boolean; initialArtefact?: string;
   /** Present when the host can hand work to the desktop agents. */
@@ -183,9 +186,12 @@ export function Composer({ onSend, busy, onStop, models, initialChoice, projectP
         rows={1}
         placeholder={placeholder ?? "Ask anything, or describe the work you want done"}
         aria-label="Message"
+        data-voice-chat={voiceChat}
+        data-voice-generation={voiceChat ? getSessionGeneration() : undefined}
         className="block max-h-80 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-6 outline-none placeholder:text-subtle"
       />
       <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+        <VoiceControls setText={setText} disabled={busy} />
         <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void attach(e.target.files); e.target.value = ""; }} />
         <button type="button" title="Attach text files" aria-label="Attach text files" onClick={() => fileInput.current?.click()} className="inline-flex size-8 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"><Paperclip className="size-4" /></button>
         <span className="relative">
@@ -262,7 +268,8 @@ function NotForViewers() {
 /** A chat, for the owner only. Nothing is fetched until the session is known to be the owner's. */
 export function ChatView(props: { chatId: string; attach?: string }) {
   const session = usePlatformSession();
-  return canUseChat(session) ? <OwnerChatView {...props} /> : <NotForViewers />;
+  const generation = useSyncExternalStore(onSessionChange, getSessionGeneration, getSessionGeneration);
+  return canUseChat(session) ? <OwnerChatView key={generation} {...props} /> : <NotForViewers />;
 }
 
 function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) {
@@ -636,7 +643,7 @@ function OwnerChatView({ chatId, attach }: { chatId: string; attach?: string }) 
       {error && <p role="alert" className="mt-3 text-sm text-bad">{error}</p>}
       <div ref={bottom} className="h-4" />
       <div className="sticky bottom-20 mt-2 bg-bg/95 pt-2 pb-3 backdrop-blur-sm md:bottom-0">
-        <Composer models={models} busy={busy} onStop={stop} initialChoice={chat.choice}
+        <Composer key={chatId} voiceChat={chat.id === chatId ? chatId : undefined} models={models} busy={busy} onStop={stop} initialChoice={chat.choice}
           initialArtefact={attach}
           delegate={execs ? { targets: execs.targets, onDelegate: (text, o) => void handOver(text, o), onPropose: (text, repo) => void propose(text, repo) } : undefined}
           handoff={chat.localOnly ? undefined : { onHandoff: (text) => void handOff(text) }}
@@ -782,6 +789,7 @@ function MessageItem({ m, all, editing, onEdit, onCancelEdit, onSubmitEdit, onRe
           {m.routeReason && <span className="text-subtle">{m.routeReason}</span>}
         </p>
         {m.content ? <Markdown text={m.content} /> : writing ? <p className="text-sm text-muted" role="status">Thinking…</p> : null}
+        {m.status === "complete" && m.content && <ReadAloud character={m.character} text={m.content} />}
         {writing && m.content && <span className="ws-caret" aria-hidden="true" />}
         {m.status === "failed" && <p role="alert" className="mt-2 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">{m.error ?? "The reply failed."}</p>}
         {m.status === "interrupted" && <p className="mt-2 rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{m.error ?? "This reply was interrupted."}</p>}
