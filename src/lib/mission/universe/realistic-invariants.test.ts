@@ -323,3 +323,22 @@ function walk(dir: string): string[] {
   }
   return out;
 }
+
+describe("the View box is remembered per browser", () => {
+  it("accepts only exact known choices from storage", async () => {
+    const { storedRenderer, RENDERER_KEY } = await import("./fallback.ts");
+    assert.equal(RENDERER_KEY, "mc.universe.renderer");
+    for (const v of ["auto", "3d", "2d", "real"]) assert.equal(storedRenderer(v), v);
+    for (const v of [null, undefined, "", "Real", "REAL", "beta", "cinematic", 1, {}]) assert.equal(storedRenderer(v), null);
+  });
+
+  it("a remembered realistic choice is still the person's choice and still needs WebGL", async () => {
+    const { storedRenderer } = await import("./fallback.ts");
+    const pref = storedRenderer("real");
+    assert.ok(pref);
+    const asked = chooseRenderer(strong, pref);
+    assert.equal(asked.mode, "real");
+    assert.equal(asked.automatic, false);
+    assert.equal(chooseRenderer({ ...strong, webgl: false }, pref).mode, "2d");
+  });
+});

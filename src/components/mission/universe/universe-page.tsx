@@ -6,7 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
 import { STATE_HEX } from "@/lib/mission/universe/art";
-import { chooseRenderer, detectEnvironment, lowResource, type RendererPreference } from "@/lib/mission/universe/fallback";
+import { chooseRenderer, detectEnvironment, lowResource, RENDERER_KEY, storedRenderer, type RendererPreference } from "@/lib/mission/universe/fallback";
 import { chooseProfile, isProfileId, PROFILE_IDS, PROFILES, type ProfileId } from "@/lib/mission/universe/real/profiles";
 import { buildCloseup } from "@/lib/mission/universe/closeup";
 import { planBeacons, planShips } from "@/lib/mission/universe/ships";
@@ -41,6 +41,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const [pref, setPref] = useState<RendererPreference>(initialRenderer ?? "auto");
   const [failed, setFailed] = useState<string | null>(null);
   const [profilePref, setProfilePref] = useState<ProfileId | "auto">(initialProfile ?? "auto");
+  useEffect(() => { if (initialRenderer) return; try { const v = storedRenderer(window.localStorage.getItem(RENDERER_KEY)); if (v) setPref(v); } catch { /* storage may be blocked */ } }, [initialRenderer]);
   useEffect(() => { if (initialProfile) return; try { const v = window.localStorage.getItem(PROFILE_KEY); if (isProfileId(v)) setProfilePref(v); } catch { /* storage may be blocked */ } }, [initialProfile]);
   const generation = getSessionGeneration();
   useEffect(() => {
@@ -162,7 +163,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         </div>
         <div className="flex items-center gap-2 text-xs">
           <label htmlFor="universe-renderer" className="text-muted">View</label>
-          <select id="universe-renderer" value={pref} onChange={(e) => { setFailed(null); setPref(e.target.value as RendererPreference); }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg">
+          <select id="universe-renderer" value={pref} onChange={(e) => { setFailed(null); const v = storedRenderer(e.target.value) ?? "auto"; setPref(v); try { if (v === "auto") window.localStorage.removeItem(RENDERER_KEY); else window.localStorage.setItem(RENDERER_KEY, v); } catch { /* storage may be blocked */ } }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg">
             <option value="auto">Automatic</option><option value="3d">3D</option><option value="real">Realistic (beta)</option><option value="2d">Simple map</option>
           </select>
           {choice?.mode === "real" && profileChoice && (<>
