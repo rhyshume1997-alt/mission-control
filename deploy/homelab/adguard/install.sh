@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Installs AdGuard Home on the Lenovo from compose.yml beside this script, as an isolated DNS test for ONE device over
+# For one to five named devices use HOMELAB_ADGUARD_CLIENTS (NAMED-CLIENTS.md).
+# Legacy pilot for ONE device over
 # Tailscale, then proves it is up, pinned and private. Run it yourself from the repository folder, connected with:
-#   ssh -L 3000:127.0.0.1:3000 <lenovo>
+#   For a new Lenovo install pass HOMELAB_ADGUARD_WEB_PORT=3010 after sudo. Default host port elsewhere is 3000.
+#   ssh -L 3010:127.0.0.1:3010 <lenovo>
 #
-#   sudo deploy/homelab/adguard/install.sh
+#   sudo HOMELAB_ADGUARD_WEB_PORT=3010 deploy/homelab/adguard/install.sh
 #                      install (or re-check) and verify. Admin page AND DNS on LOOPBACK only. Then open
-#                      http://localhost:3000 on the desktop (through that SSH session) and make the admin account in
+#                      http://localhost:3010 on the desktop (through that SSH session) and make the admin account in
 #                      AdGuard's first-run wizard, setting its web port to 3000 and its DNS port to 5353 yourself
 #                      (an unprivileged port inside the container; Docker maps the host's 53 onto it). On a first run (no
 #                      AdGuardHome.yaml yet) this script itself starts a ONE-OFF setup container for that wizard, because
 #                      AdGuard refuses its very first launch unless it is root: root, every capability dropped but
-#                      DAC_OVERRIDE, port 3000 published on 127.0.0.1 ONLY, no DNS port published. It waits for you to finish the
+#                      DAC_OVERRIDE, selected host port published on 127.0.0.1 ONLY, no DNS port published. It waits for you to finish the
 #                      wizard, stops and removes that container, and only then starts the hardened one (user 10060, no
 #                      capabilities) from the saved settings. If AdGuardHome.yaml already exists the wizard is skipped.
 #   sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x address of the one test device> deploy/homelab/adguard/install.sh --apply-seed
@@ -41,7 +43,7 @@
 #
 # It sets no password and holds no secret. An existing config is checked BEFORE AdGuard starts: unreadable, or with no
 # admin user (an admin page with no login), it is refused. Only a genuinely fresh first run (no config) may start without
-# one, and only after Tailscale Serve's setup was parsed and explicitly shows nothing proxying to 127.0.0.1:3000.
+# one, and only after Tailscale Serve's setup was parsed and explicitly shows nothing proxying to the selected loopback port.
 #
 # What it touches is tracked by immutable id: only a container and network that carry the homelab.owner label are ever
 # stopped, and only what this very run created is removed after a failure; a container this run started or replaced is
@@ -63,7 +65,6 @@ name=adguard-adguard-1
 network=adguard_adguard
 owner_label=mission-control-homelab-adguard
 default_volume=adguard_adguard-data
-web_port=3000
 dns_port=5353 # AdGuard's DNS port INSIDE the container: unprivileged, so nothing needs a capability to bind it
 host_dns=53   # the host's DNS port, mapped onto it by compose.dns.yml
 serve_port=4443 # Mission Control has Serve's default HTTPS port (443), Uptime Kuma 3443, Jellyfin 8920, n8n 5443
@@ -124,6 +125,11 @@ if [ "$mode" = "--stop" ]; then
   exit 0
 fi
 
+load_web_port
+if { [ "$existed" -eq 1 ] || [ -e "$state_dir/data-volume" ]; } && ! web_record_matches; then
+  fail "existing installation has no matching web-port record (legacy default 3000)"
+fi
+
 # Loopback-only needs Docker Engine 28 or newer (older engines let the home network reach a port bound to 127.0.0.1).
 engine="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
 [[ $engine =~ ^([0-9]+)\. ]] || fail "could not tell Docker Engine's version ('$engine'); nothing was changed."
@@ -149,14 +155,25 @@ recorded_ts=""
 if [ -f "$state_dir/ts-ip" ]; then recorded_ts="$(tr -d '[:space:]' < "$state_dir/ts-ip")"; fi
 [ -z "$recorded_ts" ] || [ "$recorded_ts" = "$ts_ip" ] || say "The Lenovo's Tailscale address is now $ts_ip (was $recorded_ts)."
 
-# The one test device: a tailnet address that is not the Lenovo itself.
+# A single legacy device or an explicit ordered list. Never merge inputs.
 recorded_device=""
-if [ -f "$state_dir/test-device" ]; then recorded_device="$(tr -d '[:space:]' < "$state_dir/test-device")"; fi
-device="${HOMELAB_ADGUARD_TEST_DEVICE:-$recorded_device}"
-if [ -n "$device" ]; then
-  tailnet_ip "$device" || fail "'$device' is not a Tailscale address (100.64.0.0 to 100.127.255.255); one device, by that address. Nothing was changed."
-  [ "$device" != "$ts_ip" ] || fail "'$device' is the Lenovo's own address; give the test device's. Nothing was changed."
+if [ -f "$state_dir/test-device" ]; then recorded_device="$(cat "$state_dir/test-device")"; fi
+batch=0
+if [ -n "${HOMELAB_ADGUARD_CLIENTS+x}" ]; then
+  [ -n "$HOMELAB_ADGUARD_CLIENTS" ] && [ -z "${HOMELAB_ADGUARD_TEST_DEVICE:-}" ] || fail "give one non-empty client list only"
+  device="$HOMELAB_ADGUARD_CLIENTS"
+  batch=1
+else
+  device="${HOMELAB_ADGUARD_TEST_DEVICE:-$recorded_device}"
+  if [[ $device == *,* ]]; then
+    [ -z "${HOMELAB_ADGUARD_TEST_DEVICE:-}" ] || fail "use HOMELAB_ADGUARD_CLIENTS for lists"
+    batch=1
+  fi
 fi
+if [ -n "$device" ]; then
+  cfgpy clients --device "$device" --ts "$ts_ip" </dev/null || fail "invalid Tailscale client list or Lenovo's own address. Nothing was changed."
+fi
+IFS=, read -ra clients <<< "$device"
 for m in --apply-seed --confirm-grant --check-clients; do
   [ "$mode" != "$m" ] || [ -n "$device" ] \
     || fail "say which ONE device may use AdGuard, by its Tailscale address: sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x.y.z> $0 $m. Nothing was changed."
@@ -166,7 +183,9 @@ if [ "$mode" = "--confirm-grant" ]; then
   (umask 077 && printf '%s %s %s\n' "$device" "$ts_ip" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/grant-confirmed")
   say "Recorded: you have confirmed that the Tailscale access rules let ONLY $device reach $ts_ip on port 53 (TCP and UDP), and that an"
   say "unauthorised device's attempt timed out rather than being refused (README.md, \"Design notes\"). Nothing else was changed."
-  say "This is your statement, not something this script can see. Next: sudo HOMELAB_ADGUARD_TEST_DEVICE=$device $0 --check-clients"
+  setting=HOMELAB_ADGUARD_TEST_DEVICE
+  if [ "$batch" = 1 ]; then setting=HOMELAB_ADGUARD_CLIENTS; fi
+  say "This is your statement, not something this script can see. Next: sudo $setting=$device $0 --check-clients"
   exit 0
 fi
 
@@ -226,7 +245,7 @@ case "$account" in
   open) refuse_config "AdGuard's config has no admin user, so its admin page would have no login. Restore a backup or redo the wizard." ;;
   unknown) refuse_config "AdGuard's settings could not be read or understood safely, so the admin account cannot be confirmed." ;;
   ready)
-    config_ports_ok "$cfg" || refuse_config "AdGuard's own settings say '$port_note', not the admin page on port $web_port and DNS on port $dns_port that Docker publishes. Set them in the admin page (Settings, DNS settings and General settings)."
+    config_ports_ok "$cfg" || refuse_config "AdGuard's own settings say '$port_note', not the admin page on port 3000 and DNS on port $dns_port inside the container. Set them in the admin page (Settings, DNS settings and General settings)."
     ;;
   needed)
     case "$mode" in
@@ -235,7 +254,7 @@ case "$account" in
       --check-clients) fail "make AdGuard's admin account first, then --apply-seed; nothing to check. Nothing was changed." ;;
     esac
     # A fresh wizard has no login yet: it may start only if Serve's setup was PARSED and explicitly shows nothing proxying
-    # to 127.0.0.1:3000. An unreadable or unparsable answer is a refusal, never "nothing there".
+    # to the selected loopback port. An unreadable or unparsable answer is a refusal, never "nothing there".
     sj="$(tailscale serve status --json 2>/dev/null)" || refuse_config "Tailscale Serve's setup could not be read, so it cannot be confirmed that nothing proxies to 127.0.0.1:$web_port (the wizard has no login yet)."
     rc=0; hits="$(python3 -I "$here/serve-json.py" proxies "http://127.0.0.1:$web_port" "http://localhost:$web_port" <<<"$sj")" || rc=$?
     case "$rc" in
@@ -278,7 +297,7 @@ probe_failed() { if [ "$started" -eq 1 ]; then take_down=1; fi; fail "$1 (ss fai
 probe() {
   tcp53="$(ss -ltnH "sport = :$host_dns")" || probe_failed "could not inspect TCP listeners on port $host_dns"
   udp53="$(ss -lunH "sport = :$host_dns")" || probe_failed "could not inspect UDP listeners on port $host_dns"
-  tcp3000="$(ss -ltnH "sport = :$web_port")" || probe_failed "could not inspect listeners on port $web_port"
+  tcp_web="$(ss -ltnH "sport = :$web_port")" || probe_failed "could not inspect listeners on port $web_port"
 }
 addrs() { awk '{print $4}' <<<"$1"; }
 # Port 53 listeners that are not systemd-resolved's loopback stubs (127.0.0.53, 127.0.0.54), nor AdGuard's own binding
@@ -297,7 +316,11 @@ if [ "$existed" -eq 0 ]; then
   probe
   other="$(foreign53 any)"
   [ -z "$other" ] || fail "something already listens on port $host_dns beyond systemd-resolved's loopback stub ($(tr '\n' ' ' <<<"$other")); AdGuard was not installed and nothing was changed."
-  [ -z "$(addrs "$tcp3000" | grep -v '^$' || true)" ] || fail "something else already listens on port $web_port; nothing was changed."
+  [ -z "$tcp_web" ] || fail "something else already listens on port $web_port; nothing was changed."
+fi
+
+if [ "$existed" -eq 1 ]; then
+  web_slot "$ids" || fail "admin port $web_port occupied, mismatched or unreadable; nothing was changed."
 fi
 
 # ---- Compose, created resources, cleanup ----
@@ -356,7 +379,7 @@ cleanup() {
       [ "$seed_swapped" -eq 0 ] || restore_seed
       if gate_out="$(v_start_gate)"; then
         docker start "$(cid_of)" >/dev/null 2>&1 && say "Started AdGuard again with the settings it had before." \
-          || say "WARNING: AdGuard is stopped and could not be started. Start it by hand: sudo docker start $name"
+          || say "WARNING: AdGuard is stopped and could not be started. Recheck with install.sh --validate before retrying install.sh."
       else
         say "AdGuard was left STOPPED: the shared validator refused to start it as it is:"; say "$gate_out"
       fi
@@ -372,11 +395,12 @@ trap 'exit 130' INT HUP TERM
 exposed() { take_down=1; stopped_for_seed=0; fail "$1; taking AdGuard down so nothing stays exposed (its data volume is kept)."; }
 unsafe() { take_down=1; stopped_for_seed=0; fail "$1; taking AdGuard down so it does not keep running like that (its data volume is kept)."; }
 expected_bindings() {
-  echo "$web_port/tcp=127.0.0.1:$web_port"
+  echo "3000/tcp=127.0.0.1:$web_port"
   echo "$dns_port/tcp=$dns_bind:$host_dns"; echo "$dns_port/udp=$dns_bind:$host_dns"
 }
 check_bindings() {
   local want got b need
+  web_record_matches || unsafe "the recorded web-port changed"
   want="$(expected_bindings)"
   got="$(docker inspect "$name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')"
   [ -n "$got" ] || exposed "Docker reports no port binding for it"
@@ -418,18 +442,22 @@ remove_wizard() {
 # AdGuard refuses its very first launch unless it is root ("you must run it as administrator"), and no-new-privileges stops a
 # file capability helping, so the first-run wizard cannot run in the hardened container. This one-off container is the only
 # thing that runs as root: every capability dropped except DAC_OVERRIDE (it writes into a volume handed to another user), port
-# 3000 published on 127.0.0.1 ONLY (never 0.0.0.0), no DNS port published at all, its own network, bounded memory, CPU and processes.
+# 3000 published at the selected host port on 127.0.0.1 ONLY (never 0.0.0.0), no DNS port published at all, its own network, bounded memory, CPU and processes.
 # It lives only until you finish the wizard.
 run_wizard() {
   local waited=0 got=needed
   say "First run: AdGuard has no settings yet, so there is no admin account. Starting its ONE-OFF setup container (root, one capability, port $web_port on 127.0.0.1 only)..."
   remove_wizard || fail "could not clear an old setup container; nothing was started."
+  web_record_matches && web_slot "" || fail "wizard port $web_port occupied, mismatched or unreadable."
   wizard_started=1
   docker run -d --name "$wizard_name" --label "homelab.owner=$owner_label" --label homelab.wizard=1 --network "$network" \
     -p "127.0.0.1:$web_port:3000" --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true \
     --memory 512m --cpus 1 --pids-limit 256 -v "$volume":/data "$run_image" --no-check-update -c /data/conf/AdGuardHome.yaml -w /data/work >/dev/null \
     || fail "could not start the setup container; nothing was kept."
-  say "Now open http://localhost:$web_port on the desktop (through your SSH session) and finish AdGuard's wizard: admin page on port $web_port, DNS on port $dns_port (NOT 53), then an admin name and a password. I wait up to $((wizard_wait / 60)) minutes."
+  local published
+  published="$(docker inspect "$wizard_name" --format '{{range $p, $b := .NetworkSettings.Ports}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}')" \
+    && [ "${published% }" = "3000/tcp=127.0.0.1:$web_port" ] || fail "unexpected setup container binding; removing it."
+  say "Now open http://localhost:$web_port on the desktop (through your SSH session) and finish AdGuard's wizard: admin page on port 3000, DNS on port $dns_port (NOT 53), then an admin name and a password. I wait up to $((wizard_wait / 60)) minutes."
   while :; do
     cfg="$(config_text)"; got="$(account_of "$cfg")"
     [ "$got" = needed ] || break
@@ -437,7 +465,7 @@ run_wizard() {
     sleep 3; waited=$((waited + 3))
   done
   [ "$got" = ready ] || fail "the wizard left settings that could not be read safely ($got); the setup container was removed. Restore a backup or start over."
-  config_ports_ok "$cfg" || fail "the wizard saved ports '$port_note', not the admin page on $web_port and DNS on $dns_port that Docker publishes; the setup container was removed. Run this script again and set them in the wizard."
+  config_ports_ok "$cfg" || fail "the wizard saved ports '$port_note', not the admin page on 3000 and DNS on $dns_port inside the container; the setup container was removed. Run this script again and set them in the wizard."
   say "The wizard is finished: the admin account exists. Stopping and removing the setup container..."
   remove_wizard || fail "the setup container could not be removed; nothing else was started."
   wizard_started=0
@@ -455,6 +483,11 @@ hand_volume() {
 }
 ensure_run_image
 say "Creating AdGuard's network, volume and container from the pinned image (not started yet)..."
+# Persist before creating either container, including an interrupted wizard.
+if [ ! -e "$state_dir/web-port" ]; then
+  (umask 077 && set -C && printf '%s\n' "$web_port" > "$state_dir/web-port") || fail "could not record the admin port."
+fi
+web_record_matches || fail "recorded web-port changed; nothing started."
 "${compose[@]}" up --no-start
 record_touched
 m="$(direct_routing_msg)"
@@ -499,7 +532,10 @@ if [ "$mode" = "--apply-seed" ]; then
   [ "$upstreams" -ge 1 ] || { rm -f "$frag.new"; fail "dns-seed.yaml names no encrypted upstream; nothing was changed."; }
   # An upstream file would be used in place of the list, and fallbacks could be plain: both are cleared. AdGuard answers
   # only the test device (and its own loopback, for the self-test below).
-  printf 'upstream_dns_file: ""\nfallback_dns:\nallowed_clients:\n  - %s\n  - 127.0.0.1\n  - ::1\n' "$device" >> "$frag.new"
+  {
+    printf 'upstream_dns_file: ""\nfallback_dns:\nallowed_clients:\n'
+    printf '  - %s\n' "${clients[@]}" 127.0.0.1 ::1
+  } >> "$frag.new"
   chmod 644 "$frag.new"
   mv -f "$frag.new" "$frag"
   seed_stamp="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -531,6 +567,11 @@ mv "$c.new" "$c"'
   set_compose
 fi
 
+check_web_start() {
+  local id
+  web_record_matches && id="$(cid_of)" && [ -n "$id" ] && owned_ct "$id" && web_slot "$id"
+}
+check_web_start || fail "admin port $web_port occupied, mismatched or unreadable before start."
 say "Starting AdGuard Home (admin page on loopback; DNS on $dns_bind$([ "$dns_mode" = on ] || echo ", loopback only"))..."
 seed_swapped=0; stopped_for_seed=0
 started=1
@@ -558,7 +599,7 @@ other="$(foreign53)"
 [ -z "$other" ] || exposed "port $host_dns is listened on beyond what is allowed ($(tr '\n' ' ' <<<"$other"))"
 say "DNS: host port $host_dns (TCP and UDP) on $dns_bind only, onto AdGuard's port $dns_port; listening: $({ addrs "$tcp53"; addrs "$udp53"; } | grep -E "^($ts_re|127\.0\.0\.1):$host_dns\$" | sort -u | tr '\n' ' ' || true)(systemd-resolved's own loopback stub is untouched)"
 [ "$dns_mode" = on ] || say "DNS is NOT on the Tailscale address yet. Why: $dns_why."
-web_listening="$(addrs "$tcp3000" | grep -v '^$' || true)"
+web_listening="$(addrs "$tcp_web" | grep -v '^$' || true)"
 if [ -n "$web_listening" ]; then
   say "Admin page listens on: $(tr '\n' ' ' <<<"$web_listening")"
   if grep -vqE "^(127\.0\.0\.1|\[::1\]):$web_port\$" <<<"$web_listening"; then exposed "the admin page listened beyond loopback"; fi
@@ -626,7 +667,8 @@ if [ "$account" = "ready" ]; then
   if check_seeded "$cfg"; then
     config_ok=1
     say "Upstream DNS: the reviewed encrypted set only, no upstream file, no fallbacks, no per-client overrides (typed check)."
-    say "Who it answers: exactly one tailnet device ($device) and its own loopback."
+    if [ "$batch" = 1 ]; then say "Who it answers: only $device and loopback."
+    else say "Who it answers: exactly one tailnet device ($device) and its own loopback."; fi
   else
     say "NOT the reviewed DNS config: $seed_msg. Run --apply-seed."
   fi
@@ -645,8 +687,9 @@ demote_to_loopback() {
   rm -f "$state_dir/client-source.json"
   dns_mode=loopback; set_compose
   say "Putting DNS back on loopback..."
-  if "${compose[@]}" up -d >/dev/null && [ -n "$(cid_of)" ]; then
+  if check_web_start && "${compose[@]}" up -d >/dev/null && [ -n "$(cid_of)" ]; then
     record_touched
+    check_bindings
     safe_state=1
     say "DNS is back on loopback only (127.0.0.1:$host_dns). No evidence is stored."
   else
@@ -654,6 +697,42 @@ demote_to_loopback() {
   fi
 }
 if [ "$mode" = "--check-clients" ]; then
+  [ "$config_ok" = 1 ] || { demote_to_loopback; fail "config changed during publication"; }
+  if [ "$batch" = 1 ]; then
+    rm -f "$state_dir/client-source.json"
+    cid="$(cid_of)"
+    [ -n "$cid" ] || fail "missing container"
+    nonces=""
+    for ip in "${clients[@]}"; do
+      token="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+      [[ $token =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "invalid random name"; }
+      nonces="${nonces:+$nonces,}$token"
+      say "Only from $ip run: nslookup $token.adguard-check.invalid $ts_ip"
+    done
+    scan_clients() {
+      rc=0
+      proof="$(read_log | cfgpy batch --nonces "$nonces" --device "$device" --container "$cid" --volume "$volume" --ts "$ts_ip")" || rc=$?
+    }
+    waited=0; stopped=0
+    while :; do
+      scan_clients
+      [ "$rc" = 2 ] && [ "$waited" -lt "${HOMELAB_ADGUARD_PROBE_WAIT:-300}" ] || break
+      sleep 5; waited=$((waited+5))
+    done
+    if [ "$rc" = 2 ]; then
+      emergency_stop || fail "could not stop for log flush"
+      stopped=1
+      scan_clients
+    fi
+    if [ "$rc" != 0 ] || [ "$(cid_of)" != "$cid" ]; then
+      demote_to_loopback; fail "missing or mismatched source evidence"
+    fi
+    (umask 077 && printf '%s\n' "$proof" > "$state_dir/client-source.json.new" && mv "$state_dir/client-source.json.new" "$state_dir/client-source.json")
+    v_start_gate >/dev/null || { demote_to_loopback; fail "validator refused client set"; }
+    if [ "$stopped" = 1 ]; then docker start "$cid" >/dev/null || { demote_to_loopback; fail "could not restart"; }; fi
+    say "Verified all sources for $device. Recheck after topology or membership changes."
+    trap - EXIT; exit 0
+  fi
   nonce="${HOMELAB_ADGUARD_NONCE:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}"
   [[ $nonce =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "could not make a random check name."; }
   pname="$nonce.adguard-check.invalid"
@@ -732,7 +811,9 @@ case "$account" in
   needed) say "Done, admin-only. Next: open http://localhost:$web_port through your SSH session, make the admin account (web port 3000 and DNS port 5353, both set explicitly in the wizard), check the login page loads, then run --apply-seed." ;;
   ready)
     if [ "$dns_mode" = on ]; then
+      if [ "$batch" = 1 ]; then say "Verified DNS on $ts_ip for $device only."; else
       say "Done. DNS is on $ts_ip for $device, with valid client-source evidence. Point ONE device ($device) at $ts_ip as its DNS server (README.md, \"Point one device at it\"). Nothing else uses it; the household's DNS is untouched."
+      fi
     else
       say "Done: DNS is on loopback only, not on the Tailscale address. To move it: $dns_why."
     fi ;;

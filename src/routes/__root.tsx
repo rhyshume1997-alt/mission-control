@@ -5,7 +5,7 @@ import appCss from "../styles.css?url";
 
 const APP_NAME = "Mission Control";
 
-const themeBoot = `try{var r=localStorage.getItem("mc-prefs");var t="dark";if(r){var j=JSON.parse(r);t=(j.state&&j.state.theme)==="light"?"light":"dark";}document.documentElement.dataset.theme=t;}catch(e){}var n=false;try{n=matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches;}catch(e){}try{var s=localStorage.getItem("mc-sidebar-collapsed");if(s==="1"||s==="0")n=s==="1";}catch(e){}document.documentElement.dataset.sidebar=n?"narrow":"wide";`;
+const themeBoot = `try{var r=localStorage.getItem("mc-prefs");var t="dark";if(r){var j=JSON.parse(r);t=(j.state&&j.state.theme)==="light"?"light":"dark";}document.documentElement.dataset.theme=t;}catch(e){}var n=false;try{n=matchMedia("(max-width: 1023.98px) and (pointer: coarse)").matches;}catch(e){}try{var s=localStorage.getItem("mc-sidebar-collapsed");if(s==="1"||s==="0")n=s==="1";}catch(e){}document.documentElement.dataset.sidebar=n?"narrow":"wide";try{if(window.self!==window.top){if(/[?&]embed=1/.test(location.search))sessionStorage.setItem("mc-embed","1");if(sessionStorage.getItem("mc-embed")==="1"){var d=document.documentElement;d.dataset.embed="1";d.dataset.theme="dark";addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage({mcTablet:"close"},location.origin);if((e.key==="t"||e.key==="T")&&e.altKey)parent.postMessage({mcTablet:"toggle"},location.origin);});}}}catch(e){}`;
 
 export const Route = createRootRoute({
   head: () => ({

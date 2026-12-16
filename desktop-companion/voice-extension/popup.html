@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Desktop voice</title>
+<style>
+body {width:300px;font:15px system-ui;padding:12px;color:#183041}
+button {padding:10px;margin:4px 0;touch-action:none}
+#words {max-height:180px;overflow:auto;white-space:pre-wrap}
+</style>
+<h2>Desktop voice</h2>
+<p>Select words in your chat for playback, or prepare to dictate into an empty message.</p>
+<div id="actions">
+<button id="listen">Prepare microphone</button>
+<button id="ozo">Read as Ozo</button>
+<button id="sys">Read as Sys</button>
+</div>
+<button id="hold" hidden>Hold to talk</button>
+<button id="stop">Mute and cancel</button>
+<p id="status" role="status"></p>
+<p id="words"></p>
+<script type="module" src="popup.mjs"></script>

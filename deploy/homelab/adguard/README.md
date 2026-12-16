@@ -1,5 +1,7 @@
 # AdGuard Home (isolated test, one device)
 
+> **Current reviewed-list procedure (NOT RUN).** Use [Named clients](NAMED-CLIENTS.md) for one to five devices, including migration from the seven-day pilot. Single-device, seven-day instructions below describe the legacy pilot only. Both use the same firewall and boot gates.
+
 A DNS server on the Lenovo that blocks adverts and trackers, with **one** device of yours pointed at it over Tailscale
 as a trial. The household's DNS, the router and Tailscale's own DNS settings are not touched.
 
@@ -19,7 +21,7 @@ decision) and [EXIT-NODE.md](EXIT-NODE.md).
 | | |
 |---|---|
 | Image | `adguard/adguardhome:v1.0.1`, pinned by digest in `compose.yml` (the "latest" tag on Docker Hub on 7 December 2026; digest read from the Docker Hub registry the same day; upgrades are a reviewed change to that file) |
-| Admin page | `http://127.0.0.1:3000` on the Lenovo, loopback only; on the tailnet at `https://<lenovo>:4443` after `--serve` (Mission Control has 443, Uptime Kuma 3443, Jellyfin 8920, n8n 5443) |
+| Admin page | `http://127.0.0.1:3010` on the Lenovo, loopback only; on the tailnet at `https://<lenovo>:4443` after `--serve` (Mission Control has 443, Uptime Kuma 3443, Jellyfin 8920, n8n 5443) |
 | DNS | the host's port 53, TCP and UDP, onto AdGuard's **port 5353 inside the container** (unprivileged, so no capability is needed to bind it). It starts on **loopback only** (`127.0.0.1`) and moves to the Lenovo's Tailscale address (100.x) only after your Tailscale grant is confirmed and `--check-clients` has proved the device's own address is seen ("Design notes"). Never `0.0.0.0`, never the home-network address |
 | Network | its own Docker network, `adguard_adguard`; not host networking |
 | User | `10060:10060`, an id that is no account on the Lenovo; **every capability dropped, none added, no sysctl**; `no-new-privileges`; no Docker socket; not privileged |
@@ -50,7 +52,7 @@ Why a one-off setup container: AdGuard also refuses its very first launch unless
 administrator"), and `no-new-privileges` stops a file capability helping. So the first-run wizard cannot run in the
 hardened container. The first time (and only when `conf/AdGuardHome.yaml` does not exist) `install.sh` runs a **one-off
 setup container** just for the wizard: root, every capability dropped except `DAC_OVERRIDE` (to write into the data volume),
-port 3000 published on **127.0.0.1 only**, no DNS port published at all, its own network, bounded memory and processes. It is
+container port 3000 published through host port 3010 on **127.0.0.1 only**, no DNS port published at all, its own network, bounded memory and processes. It is
 removed the moment the wizard is done, and the hardened container (user 10060, no capabilities) is started from the settings
 the wizard saved.
 
@@ -68,7 +70,7 @@ capabilities `chown` needs.
 **Changes (on the Lenovo only):**
 
 - creates a Docker network, a Docker volume and one container, from the pinned image;
-- publishes the admin page on the Lenovo's own loopback (port 3000), and DNS on loopback (port 53) and, later, on the
+- publishes the admin page on the Lenovo's own loopback (3010 on this host), and DNS on loopback (port 53) and, later, on the
   Lenovo's Tailscale address (port 53);
 - writes small records in `/etc/homelab-adguard/` (the volume name, the user id, the Tailscale address, the test
   device's address, a lock file, the config fragment it wrote, your grant confirmation, and the short-lived client-address
@@ -92,22 +94,37 @@ socket (never mounted).
    is the only device AdGuard will answer.
 4. Read `dns-seed.yaml`, `compose.yml`, `validate.sh` and `tailnet-grants.example.hujson`.
 
+## Admin port and recovery
+
+These examples use **3010** on the Lenovo. Leave the application on host port 3000 alone. The default elsewhere remains **3000**. Choose `HOMELAB_ADGUARD_WEB_PORT` on the first installation only. Use decimal digits without leading zeros, 1024 to 65535 except 5353. A failed listener check or occupied port stops installation. Never free the port by stopping another service.
+
+| Where | Lenovo example |
+| --- | --- |
+| Desktop SSH tunnel and browser | `ssh -L 3010:127.0.0.1:3010 <lenovo>` and `http://localhost:3010` |
+| Wizard and normal Docker mapping | `127.0.0.1:3010:3000/tcp` |
+| Inside AdGuard, including the health check | Web 3000, DNS 5353 |
+| Optional Tailscale Serve | HTTPS 4443 to `http://127.0.0.1:3010` after setup |
+
+The installer records the choice in `/etc/homelab-adguard/web-port` before creating containers. Keep this file with the host state, separately from the Docker volume. Later commands, including restore and seed rollback, reuse it. The boot unit reads it through `boot.sh` under the same lock. Older installations with no record use 3000 and must match the saved Docker mapping. Substitute that port in both ends of the tunnel and the browser address for those installations.
+
+If validation fails, keep AdGuard stopped and restore client DNS. Compare the saved number, the original backup and the AdGuard container's published ports. Restore the original record from a verified backup if lost. Run `sudo deploy/homelab/adguard/install.sh --validate` before restarting an existing installation. Never delete the record to change the port, force a Docker start or change a different app. A conflicting environment setting is refused. Use the installer for all starts so Compose receives the validated value. Emergency stop remains available even if state is damaged.
+
 ## Install (owner, once)
 
 The full session with the expected output of every step is [INTEGRATION-CHECKLIST.md](INTEGRATION-CHECKLIST.md). In short:
 
-1. Connect with a tunnel: `ssh -L 3000:127.0.0.1:3000 <lenovo>`.
-2. `sudo deploy/homelab/adguard/install.sh`. In plain English, on a first run it does this, in order:
+1. Connect with a tunnel: `ssh -L 3010:127.0.0.1:3010 <lenovo>`.
+2. `sudo HOMELAB_ADGUARD_WEB_PORT=3010 deploy/homelab/adguard/install.sh`. In plain English, on a first run it does this, in order:
    1. builds the rebuilt copy of the image and checks it starts with no capabilities (nothing is downloaded);
    2. creates AdGuard's own network, volume and (not yet started) container, and hands the volume to user 10060;
    3. because there is no `conf/AdGuardHome.yaml` yet, starts the **one-off setup container** (above) with the wizard on
-      `127.0.0.1:3000` only, and **waits** (up to 30 minutes) while you do step 3 below;
+      `127.0.0.1:3010` only, and **waits** (up to 30 minutes) while you do step 3 below;
    4. when the admin account exists and the ports are right, stops and removes the setup container, hands the saved
       settings to user 10060, and starts the hardened container with the admin page and DNS on **loopback only**;
    5. verifies it (ports, user, capabilities, mounts, image). Nothing is published to the tailnet, and nothing uses it as DNS.
 
    Run it again later and it **skips the wizard** (the settings file exists), checks, and starts as before.
-3. While step 2.3 waits, on the desktop open `http://localhost:3000` through the tunnel and use the **first-run wizard** to
+3. While step 2.3 waits, on the desktop open `http://localhost:3010` through the tunnel and use the **first-run wizard** to
    make your admin account. **Set the ports explicitly: web interface port 3000 and DNS server port 5353** (the wizard's own
    default for the web page is 80, which Docker does not publish, and a page that cannot be reached after the wizard has no
    way back). Listen on all interfaces *inside* the container (the wizard's default): only the port Docker publishes is
@@ -141,16 +158,16 @@ What `install.sh` does and refuses, in order:
 
 1. refuses without `sudo`, on Docker older than 28, without a Tailscale address, if the user id is an account here, if
    another run holds the lock, if a container or network of the same name is not its own (no `homelab.owner` label), if
-   something other than systemd-resolved's stub already listens on port 53, or anything on 3000;
+   something other than systemd-resolved's stub already listens on port 53, or a different service on the selected admin port;
 2. **before anything starts**, reads AdGuard's config through a read-only helper and parses it with `config-check.py`: a
    config with **no admin user** (an admin page with no login), one it cannot read or fully understand, or one whose ports
    are not 3000 and 5353 is refused, and a container
    already running with it is stopped (and checked to have stopped). Only a genuinely fresh first run (no config) may
    start without an account, and only if Tailscale Serve's setup was read and parsed and explicitly shows nothing proxying to
-   `127.0.0.1:3000` (an unreadable answer is a refusal);
-3. starts the pinned image, pulling it only if missing, with each of TCP 53, UDP 53 and TCP 3000 probed on its own (a
+   `127.0.0.1:3010` (an unreadable answer is a refusal);
+3. starts the pinned image, pulling it only if missing, with each of TCP 53, UDP 53 and TCP 3010 probed on its own (a
    failed probe stops the run; it is never read as "nothing listening");
-4. checks Docker's published ports are exactly `127.0.0.1:3000` and `<bind>:53` (TCP and UDP, onto 5353) and takes
+4. checks Docker's published ports are exactly `127.0.0.1:3010` and `<bind>:53` (TCP and UDP, onto 5353) and takes
    AdGuard down if not (even an install that existed before);
 5. checks its own network (carrying the owner label) is shared with nothing, it is not privileged, nothing is added, no
    sysctls, `no-new-privileges` is on, no devices, the only mount is its data volume (so no Docker socket), it runs as
@@ -263,7 +280,7 @@ five minutes) until Docker answers and `tailscale ip -4` returns the address rec
 then runs the shared validator and starts the existing container by id only if it passes (otherwise it stays stopped and
 says why); it creates and changes nothing. It does not touch Docker's start-up. To install:
 
-1. Edit the `ExecStart=` path in `homelab-adguard.service` to where the repository is.
+1. Edit the `ExecStart=` and `ExecStop=` paths in `homelab-adguard.service` to where the repository is.
 2. `sudo cp deploy/homelab/adguard/homelab-adguard.service /etc/systemd/system/` then `sudo systemctl daemon-reload`.
 3. `sudo systemctl enable --now homelab-adguard.service` (starts now if it is not running).
 4. Check: `systemctl status homelab-adguard.service`, `sudo docker ps`.

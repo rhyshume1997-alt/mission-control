@@ -1,3 +1,4 @@
+import { ReadAloud } from "../characters/voice-controls";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
@@ -78,6 +79,7 @@ export function OfficeProfile({ manifest, status, snapshot, reducedMotion, onClo
         {status.id === "sys" && <SysMonitoring view={snapshot?.monitoring} />}
         {status.id === "sys" && <SysWindowsSecurity view={snapshot?.windowsSecurity} />}
 
+        <ReadAloud key={status.id} character={status.id} text={status.reason} />
         <CharacterActions manifest={manifest} status={status} />
 
         <section className="mt-4">

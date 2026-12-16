@@ -1,3 +1,4 @@
+import { fixtureRunning } from "./fixture-process.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -99,10 +100,10 @@ it("kills the whole process tree on abort, including grandchildren", async () =>
   writeFileSync(parent, `
     const { spawn } = require("node:child_process");
     const fs = require("node:fs");
-    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(2), 120000)"], { stdio: "ignore" });
     fs.writeFileSync(${JSON.stringify(join(dir, "grandchild.pid"))}, String(child.pid));
     console.log("ready");
-    setInterval(() => {}, 1000);
+    setTimeout(() => process.exit(2), 120000);
   `);
   const ac = new AbortController();
   const started = runProcess({ command: process.execPath, args: [parent], cwd: dir, env: jobEnv({ tempDir: dir, emptyHooksDir: dir }), timeoutMs: 30_000, signal: ac.signal, onLine: (l) => { if (l === "ready") ac.abort(); } });
@@ -111,14 +112,14 @@ it("kills the whole process tree on abort, including grandchildren", async () =>
   const pid = Number((await import("node:fs")).readFileSync(join(dir, "grandchild.pid"), "utf8"));
   let alive = true;
   for (let i = 0; i < 50 && alive; i++) {
-    try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; }
+    alive = fixtureRunning(pid); if (alive) await new Promise((res) => setTimeout(res, 100));
   }
   assert.equal(alive, false, "the grandchild process must be gone");
 });
 
 it("times out a child and caps its output", async () => {
   const env = jobEnv({ tempDir: root, emptyHooksDir: root });
-  const slow = await runProcess({ command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], cwd: root, env, timeoutMs: 300 });
+  const slow = await runProcess({ command: process.execPath, args: ["-e", "setTimeout(() => process.exit(2), 120000)"], cwd: root, env, timeoutMs: 300 });
   assert.equal(slow.killed, "timeout");
   const loud = await runProcess({ command: process.execPath, args: ["-e", "setInterval(() => process.stdout.write('x'.repeat(1000)), 5)"], cwd: root, env, timeoutMs: 10_000, maxStdoutChars: 5000 });
   assert.equal(loud.killed, "output_limit");

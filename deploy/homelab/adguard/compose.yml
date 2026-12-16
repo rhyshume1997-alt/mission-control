@@ -3,7 +3,7 @@
 #
 #   sudo deploy/homelab/adguard/install.sh
 #
-# This file publishes the admin page (and the first-run wizard) on 127.0.0.1:3000 and nothing else. DNS is published by
+# This file publishes the admin page (and the first-run wizard) on 127.0.0.1 (host port defaults to 3000) and nothing else. DNS is published by
 # compose.dns.yml, which install.sh always adds, and which starts on LOOPBACK (127.0.0.1:53) only. It moves to the
 # Lenovo's Tailscale address only when every one of these holds (validate.sh, the one validator): the admin account
 # exists, the config's allowlist names exactly one valid Tailscale device and its upstreams are the reviewed encrypted
@@ -15,7 +15,7 @@
 # Private by design:
 # - Its own Docker network (adguard_adguard), not host networking: it shares nothing with Mission Control, Kuma, Jellyfin
 #   or n8n. It may reach the internet, because it has to ask its upstream resolvers (encrypted: see dns-seed.yaml).
-# - Admin web page: 127.0.0.1:3000 only. Reach it through an SSH tunnel, or publish it to the tailnet with
+# - Admin web page: 127.0.0.1 only, on the selected host port. The container always uses 3000. Reach it through an SSH tunnel, or publish it to the tailnet with
 #   install.sh --serve (never Funnel, no router port forwarding).
 # - Not root: its own user and group, 10060:10060 by default, an id that is no account on the Lenovo (install.sh checks,
 #   and hands the data volume to it before AdGuard starts). EVERY capability dropped, none added, and no sysctl:
@@ -43,7 +43,7 @@ services:
     networks:
       - adguard
     ports:
-      - "127.0.0.1:3000:3000/tcp"
+      - "127.0.0.1:${HOMELAB_ADGUARD_WEB_PORT:-3000}:3000/tcp"
     volumes:
       - data:/data
     cap_drop:

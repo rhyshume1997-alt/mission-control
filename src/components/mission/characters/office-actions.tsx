@@ -1,3 +1,4 @@
+import { VoiceControls } from "../characters/voice-controls";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -119,6 +120,7 @@ export function CharacterActions({ manifest, status }: { manifest: CharacterMani
         </div>
       )}
 
+      <VoiceControls key={status.id} setText={tool || status.id === "ozo" || status.id === "meta" ? setText : undefined} disabled={!canAsk || busy} />
       {(tool || status.id === "ozo" || status.id === "meta") && (
         <div>
           <label htmlFor={`ask-${status.id}`} className="text-sm font-medium">Ask {name}</label>

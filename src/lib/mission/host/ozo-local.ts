@@ -155,11 +155,11 @@ export function heavyAppIn(rows: ProcessRow[], extra: string[] = []): string | n
 
 const psScript = "Get-CimInstance Win32_Process | Where-Object { $_.Name -notmatch '^(powershell|pwsh|conhost|cmd)' } | ForEach-Object { $_.Name + [char]9 + $_.CommandLine }";
 /** One process listing. Only called while the model is loaded or about to be used, never on a timer of its own. */
-export function listProcesses(): Promise<ProcessRow[]> {
+export function listProcesses(excludeOwnSpeech = false): Promise<ProcessRow[]> {
   return new Promise((resolve) => {
     const done = (out: string) => resolve(out.split(/\r?\n/).filter(Boolean).map((l) => { const [name = "", ...rest] = l.split("\t"); return { name: name.trim(), command: rest.join("\t") }; }));
     const cb = (err: Error | null, out: string) => done(err ? "" : out);
-    if (process.platform === "win32") execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", psScript], { timeout: 8_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, cb);
+    if (process.platform === "win32") execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", excludeOwnSpeech ? psScript.replace("Where-Object {", `Where-Object { !($_.ParentProcessId -eq ${process.pid} -and $_.Name -eq 'whisper-cli.exe') -and`) : psScript], { timeout: 8_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, cb);
     else execFile("ps", ["-A", "-o", "comm=,args="], { timeout: 8_000, maxBuffer: 4 * 1024 * 1024 }, (err, out) => done(err ? "" : out.split(/\r?\n/).map((l) => l.trim().replace(/\s+/, "\t")).join("\n")));
   });
 }

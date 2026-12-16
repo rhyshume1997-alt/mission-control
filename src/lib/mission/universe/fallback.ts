@@ -13,12 +13,14 @@ export type Environment = {
   /** The short side of the screen in CSS pixels, with a coarse pointer (a phone or small tablet). */
   smallTouch: boolean;
 };
-export type RendererChoice = { mode: "3d" | "2d"; reason: string; automatic: boolean };
-export type RendererPreference = "auto" | "3d" | "2d";
+export type RendererChoice = { mode: "3d" | "2d" | "real"; reason: string; automatic: boolean };
+/** "real" is the experimental realistic renderer (Realistic (beta)). It is only ever chosen by the person, never automatically. */
+export type RendererPreference = "auto" | "3d" | "2d" | "real";
 
 export function chooseRenderer(env: Environment, preference: RendererPreference = "auto"): RendererChoice {
   if (preference === "2d") return { mode: "2d", reason: "You chose the simple map.", automatic: false };
   if (!env.webgl) return { mode: "2d", reason: "This browser cannot draw 3D (WebGL is unavailable).", automatic: true };
+  if (preference === "real") return { mode: "real", reason: "You chose the realistic (beta) view.", automatic: false };
   if (preference === "3d") return { mode: "3d", reason: "You chose the 3D view.", automatic: false };
   if (env.reducedMotion) return { mode: "2d", reason: "Reduced motion is on, so the calm map is used.", automatic: true };
   if (env.saveData) return { mode: "2d", reason: "Data saving is on, so the light map is used.", automatic: true };
