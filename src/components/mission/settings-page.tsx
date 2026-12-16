@@ -1,3 +1,4 @@
+import { HOME_KEY } from "@/lib/mission/universe/home";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -8,6 +9,19 @@ import { PageIntro, Panel, SourceMark } from "@/components/mission/bits";
 import { useMission } from "@/lib/mission/store";
 import { CommissioningCentre } from "@/components/mission/commissioning-centre";
 import { downloadBackup, getSync, login, logout, restoreBackup, subscribeSync } from "@/lib/mission/sync-client";
+
+/** Off by default. When on, Mission Control opens on the full-screen realistic Universe with the dashboard in a floating tablet. */
+function UniverseHomeSetting() {
+  const [on, setOn] = useState(false);
+  useEffect(() => { try { setOn(window.localStorage.getItem(HOME_KEY) === "1"); } catch { /* storage may be blocked */ } }, []);
+  const flip = () => { const next = !on; setOn(next); try { if (next) window.localStorage.setItem(HOME_KEY, "1"); else window.localStorage.removeItem(HOME_KEY); } catch { /* not saved */ } };
+  return (
+    <div className="grid gap-2 text-sm">
+      <label className="flex items-center gap-3"><input type="checkbox" checked={on} onChange={flip} data-testid="universe-home-setting" className="size-5" /><span>Open Mission Control on the full-screen Universe</span></label>
+      <p className="text-xs text-muted">Experimental. Your dashboard pages float over the scene in a tablet panel. This browser only. Devices without 3D, or short of resources, keep the classic layout. The classic layout is always one click away, or use /?home=classic.</p>
+    </div>
+  );
+}
 
 export function SettingsPage() {
   const operatorName = useMission((state) => state.operatorName);
@@ -65,6 +79,7 @@ export function SettingsPage() {
               : "Signed out. The name above is a label until you sign in."}
           </p>
         </Panel>
+        <Panel title="Universe home (experimental)"><UniverseHomeSetting /></Panel>
         <Panel title="Session" extra={<SourceMark origin={sync.session.authenticated ? "record" : "none"} freshness={sync.session.authenticated ? "current" : "none"} />}>
           <p className="text-sm text-muted">{sync.detail}</p>
           {sync.session.expiresAt ? (
