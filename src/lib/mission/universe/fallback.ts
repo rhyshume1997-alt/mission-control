@@ -17,6 +17,13 @@ export type RendererChoice = { mode: "3d" | "2d" | "real"; reason: string; autom
 /** "real" is the experimental realistic renderer (Realistic (beta)). It is only ever chosen by the person, never automatically. */
 export type RendererPreference = "auto" | "3d" | "2d" | "real";
 
+/** The browser storage key for the View box. Only the person's own choice is ever stored. */
+export const RENDERER_KEY = "mc.universe.renderer";
+/** Reads a stored View choice. Anything that is not exactly a known choice counts as nothing stored. */
+export function storedRenderer(v: unknown): RendererPreference | null {
+  return v === "auto" || v === "3d" || v === "2d" || v === "real" ? v : null;
+}
+
 export function chooseRenderer(env: Environment, preference: RendererPreference = "auto"): RendererChoice {
   if (preference === "2d") return { mode: "2d", reason: "You chose the simple map.", automatic: false };
   if (!env.webgl) return { mode: "2d", reason: "This browser cannot draw 3D (WebGL is unavailable).", automatic: true };
