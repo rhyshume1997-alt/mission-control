@@ -6,11 +6,11 @@
 #   ports                        exit 0 if the admin page is on :3000 and DNS on port 5353 (prints what it found)
 #   check --device D --ts T      exit 0 and prints "OK <device>" if the typed settings are exactly the reviewed ones:
 #                                encrypted upstreams only, no upstream file, no fallbacks, no per-client upstream overrides,
-#                                allowed_clients = an explicit list of up to five tailnet devices (D, or the config's own when D is empty) plus
+#                                allowed_clients = an explicit list of up to eight tailnet devices (D) plus
 #                                127.0.0.1 and ::1, no CIDRs. Otherwise prints "FAIL: <reasons>" and exits 1.
 #   probe --nonce N --device D   (stdin: AdGuard's query log) exit 0 if a COMPLETE record for the nonce's query came from D
 #                                and no other client; 1 if it came from another address; 2 if no such record is there
-#   evidence --file F --container C --volume V --device D --ts T
+#   evidence --name NAME --file F --container C --volume V --device D --ts T
 #                                exit 0 if the stored client-source evidence is for exactly this container, volume, device
 #                                and Tailscale address and has not expired
 import ipaddress
@@ -192,14 +192,9 @@ def problems(cfg, device, ts):
         allowed = as_list(dns.get("allowed_clients"), "allowed_clients")
         if len(set(allowed)) != len(allowed):
             bad.append("allowed_clients repeats an entry")
-        extra = [a for a in allowed if a not in ("127.0.0.1", "::1")]
-        named = ",".join(extra)
-        if not all(tailnet(ip) for ip in extra) or not valid_list(named, ts) or (not device and len(extra) != 1):
-            bad.append("allowed_clients is not an explicit Tailscale client list")
-        elif device and named != device:
-            bad.append("allowed_clients names %s, not %s" % (named, device))
-        else:
-            device = named
+        expected = set(device.split(",")) | {"127.0.0.1", "::1"}
+        if not valid_list(device, ts) or set(allowed) != expected:
+            bad.append("allowed_clients must be exactly the listed addresses and both loopbacks")
         clients = cfg.get("clients")
         if clients is not None:
             if not isinstance(clients, dict):
@@ -224,7 +219,7 @@ def opt(name):
 
 def valid_list(value, ts):
     items = value.split(",")
-    return (1 <= len(items) <= 5 and len(set(items)) == len(items)
+    return (1 <= len(items) <= 8 and len(set(items)) == len(items)
             and all(tailnet(ip) and ip not in (ts, "100.100.100.100") for ip in items))
 
 
@@ -242,10 +237,29 @@ def sources(text, nonce):
     return seen
 
 
-def valid_proofs(proofs, device):
-    return (isinstance(proofs, dict) and list(proofs) == device.split(",")
-            and all(isinstance(v, str) and re.fullmatch("[0-9a-f]{12}", v) for v in proofs.values())
-            and len(set(proofs.values())) == len(proofs))
+def parse_devices(text, ts):
+    devices = {}
+    for number, line in enumerate(text.removesuffix("\n").split("\n"), 1):
+        match = re.fullmatch(r"([a-z][a-z0-9-]{0,31}) ([0-9.]+)", line)
+        if not match or match[1] in devices:
+            raise Bad(f"invalid or repeated device on line {number}")
+        devices[match[1]] = match[2]
+    if not valid_list(",".join(devices.values()), ts):
+        raise Bad("use one to eight distinct Tailscale client addresses")
+    return devices
+
+
+def valid_evidence(record, name, address, container, volume, ts, now):
+    if not isinstance(record, dict):
+        return False
+    checked = record.get("checked")
+    nonce = record.get("nonce")
+    return (type(checked) is int and checked <= now < checked + 7 * 86400
+            and type(record.get("expires")) is int
+            and isinstance(nonce, str) and re.fullmatch("[0-9a-f]{12}", nonce) is not None
+            and tailnet(address) and valid_list(address, ts)
+            and record == dict(name=name, device=address, container=container, volume=volume,
+                               ts=ts, nonce=nonce, checked=checked, expires=checked + 7 * 86400))
 
 
 def main():
@@ -276,7 +290,11 @@ def main():
                 sys.exit(1)
             print("OK " + dev)
     elif cmd == "clients":
-        sys.exit(0 if valid_list(opt("--device"), opt("--ts")) else 1)
+        try:
+            devices = parse_devices(text, opt("--ts"))
+        except Bad as error:
+            sys.exit(f"devices.list - {error}")
+        print(",".join(f"{name}={ip}" for name, ip in devices.items()))
     elif cmd == "probe":
         nonce, device = opt("--nonce").lower(), opt("--device")
         seen = sources(text, nonce)
@@ -284,41 +302,19 @@ def main():
             sys.exit(2)
         print(" ".join(sorted(seen)))
         sys.exit(0 if seen == {device} else 1)
-    elif cmd == "batch":
-        device = opt("--device")
-        proofs = dict(zip(device.split(","), opt("--nonces").split(",")))
-        if not valid_list(device, opt("--ts")) or not valid_proofs(proofs, device):
-            sys.exit(1)
-        missing = False
-        for ip, nonce in proofs.items():
-            seen = sources(text, nonce)
-            if seen and seen != {ip}:
-                print("wrong source for " + ip)
-                sys.exit(1)
-            missing |= not seen
-        if missing:
-            sys.exit(2)
-        print(json.dumps(dict(version=2, container=opt("--container"), volume=opt("--volume"),
-                              device=device, ts=opt("--ts"), proofs=proofs, checked=int(time.time()))))
     elif cmd == "evidence":
         try:
-            e = json.loads(open(opt("--file")).read())
-            device = opt("--device")
-            ok = (valid_list(device, opt("--ts")) and e.get("container") == opt("--container")
-                  and e.get("volume") == opt("--volume") and e.get("device") == device
-                  and e.get("ts") == opt("--ts"))
-            if e.get("version") == 2:
-                ok = (ok and set(e) == {"version", "container", "volume", "device", "ts", "proofs", "checked"}
-                      and valid_proofs(e["proofs"], device) and type(e["checked"]) is int
-                      and 0 < e["checked"] <= time.time())
-            else:
-                ok = (ok and "version" not in e and "," not in device and isinstance(e.get("nonce"), str)
-                      and e["nonce"] and int(e.get("expires", 0)) > time.time())
-        except Exception:
-            ok = False
-        sys.exit(0 if ok else 1)
+            with open(opt("--file"), encoding="utf-8") as source:
+                record = json.load(source)
+            if not valid_evidence(record, opt("--name"), opt("--device"), opt("--container"),
+                                  opt("--volume"), opt("--ts"), time.time()):
+                sys.exit(1)
+            print(record["nonce"])
+        except (OSError, ValueError, RecursionError):
+            sys.exit(1)
     else:
         sys.exit(2)
 
 
-main()
+if __name__ == "__main__":
+    main()

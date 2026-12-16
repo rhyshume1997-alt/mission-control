@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# For one to five named devices use HOMELAB_ADGUARD_CLIENTS (NAMED-CLIENTS.md).
-# Legacy pilot for ONE device over
-# Tailscale, then proves it is up, pinned and private. Run it yourself from the repository folder, connected with:
+# See README.md, Adding a device. Use the protected devices.list for all clients.
 #   For a new Lenovo install pass HOMELAB_ADGUARD_WEB_PORT=3010 after sudo. Default host port elsewhere is 3000.
 #   ssh -L 3010:127.0.0.1:3010 <lenovo>
 #
@@ -15,14 +13,14 @@
 #                      DAC_OVERRIDE, selected host port published on 127.0.0.1 ONLY, no DNS port published. It waits for you to finish the
 #                      wizard, stops and removes that container, and only then starts the hardened one (user 10060, no
 #                      capabilities) from the saved settings. If AdGuardHome.yaml already exists the wizard is skipped.
-#   sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x address of the one test device> deploy/homelab/adguard/install.sh --apply-seed
+#   sudo deploy/homelab/adguard/install.sh --apply-seed
 #                      after the wizard: writes dns-seed.yaml's encrypted upstream resolvers into AdGuard's config, clears
-#                      every other resolver setting, limits who AdGuard answers to that one device, reads the result back
+#                      every other resolver setting, limits who AdGuard answers to the listed devices, reads the result back
 #                      with the typed checker and puts the old file back if it is not exactly the reviewed one.
-#   sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --confirm-grant
+#   sudo deploy/homelab/adguard/install.sh --confirm-grant
 #                      records that YOU have applied the Tailscale grant (tailnet-grants.example.hujson) and checked that
 #                      an unauthorised device cannot reach port 53 (README.md, "Design notes"). Changes nothing else.
-#   sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x> deploy/homelab/adguard/install.sh --check-clients
+#   sudo deploy/homelab/adguard/install.sh --check-clients NAME
 #                      the only way DNS reaches the Tailscale address: after the config, direct-routing and grant checks it
 #                      publishes DNS there FOR THIS CHECK, asks you to look up a random name from the test device, finds
 #                      that exact query in AdGuard's query log and confirms it came from the device's own address. It then
@@ -72,11 +70,17 @@ evidence_days=7
 say() { printf '%s\n' "$*"; }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
+target=""
+if [ "${1:-}" = "--check-clients" ]; then
+  [ "$#" = 2 ] && [ -n "$2" ] || fail "use --check-clients NAME"
+  target="$2"
+  set -- "$1"
+fi
 [ "$#" -le 1 ] || fail "too many options (use --apply-seed, --confirm-grant, --check-clients, --validate, --serve or --stop)"
 mode="${1:-}"
 case "$mode" in ""|--apply-seed|--serve|--stop|--check-clients|--confirm-grant|--validate) ;; *) fail "unknown option: $mode (use --apply-seed, --confirm-grant, --check-clients, --validate, --serve or --stop)" ;; esac
 [ "$(id -u)" -eq 0 ] || fail "run it with sudo (Docker needs it on this machine)."
-for tool in docker ss curl getent grep sed awk flock python3 ps; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
+for tool in docker ss curl getent grep awk flock python3 ps; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not installed."
 
 state_dir="${HOMELAB_ADGUARD_STATE_DIR:-/etc/homelab-adguard}" # changed only by the tests; holds no secret
@@ -155,37 +159,29 @@ recorded_ts=""
 if [ -f "$state_dir/ts-ip" ]; then recorded_ts="$(tr -d '[:space:]' < "$state_dir/ts-ip")"; fi
 [ -z "$recorded_ts" ] || [ "$recorded_ts" = "$ts_ip" ] || say "The Lenovo's Tailscale address is now $ts_ip (was $recorded_ts)."
 
-# A single legacy device or an explicit ordered list. Never merge inputs.
-recorded_device=""
-if [ -f "$state_dir/test-device" ]; then recorded_device="$(cat "$state_dir/test-device")"; fi
-batch=0
-if [ -n "${HOMELAB_ADGUARD_CLIENTS+x}" ]; then
-  [ -n "$HOMELAB_ADGUARD_CLIENTS" ] && [ -z "${HOMELAB_ADGUARD_TEST_DEVICE:-}" ] || fail "give one non-empty client list only"
-  device="$HOMELAB_ADGUARD_CLIENTS"
-  batch=1
-else
-  device="${HOMELAB_ADGUARD_TEST_DEVICE:-$recorded_device}"
-  if [[ $device == *,* ]]; then
-    [ -z "${HOMELAB_ADGUARD_TEST_DEVICE:-}" ] || fail "use HOMELAB_ADGUARD_CLIENTS for lists"
-    batch=1
-  fi
+# The wizard can run privately before a list exists. Never infer trust from the volume.
+roster=""; device=""; clients=(); pairs=()
+if [ -e "$state_dir/devices.list" ]; then
+  load_devices "$ts_ip" || fail "invalid devices.list"
 fi
-if [ -n "$device" ]; then
-  cfgpy clients --device "$device" --ts "$ts_ip" </dev/null || fail "invalid Tailscale client list or Lenovo's own address. Nothing was changed."
+case "$mode" in
+  --apply-seed|--confirm-grant|--check-clients)
+    [ -n "$roster" ] || fail "provide devices.list first" ;;
+esac
+if [ "$mode" = "--check-clients" ]; then
+  address=""
+  for pair in "${pairs[@]}"; do
+    if [ "${pair%=*}" = "$target" ]; then address="${pair#*=}"; fi
+  done
+  [ -n "$address" ] || fail "unknown device in devices.list"
+  proof="$state_dir/client-source-$target.json"
 fi
-IFS=, read -ra clients <<< "$device"
-for m in --apply-seed --confirm-grant --check-clients; do
-  [ "$mode" != "$m" ] || [ -n "$device" ] \
-    || fail "say which ONE device may use AdGuard, by its Tailscale address: sudo HOMELAB_ADGUARD_TEST_DEVICE=<100.x.y.z> $0 $m. Nothing was changed."
-done
-
 if [ "$mode" = "--confirm-grant" ]; then
-  (umask 077 && printf '%s %s %s\n' "$device" "$ts_ip" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/grant-confirmed")
+  (umask 077 && printf '%s %s %s\n' "$roster" "$ts_ip" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$state_dir/grant-confirmed.new" &&
+    mv "$state_dir/grant-confirmed.new" "$state_dir/grant-confirmed")
   say "Recorded: you have confirmed that the Tailscale access rules let ONLY $device reach $ts_ip on port 53 (TCP and UDP), and that an"
-  say "unauthorised device's attempt timed out rather than being refused (README.md, \"Design notes\"). Nothing else was changed."
-  setting=HOMELAB_ADGUARD_TEST_DEVICE
-  if [ "$batch" = 1 ]; then setting=HOMELAB_ADGUARD_CLIENTS; fi
-  say "This is your statement, not something this script can see. Next: sudo $setting=$device $0 --check-clients"
+  say "unauthorised device's attempt timed out rather than being refused."
+  say "This is your statement, not something this script can see. Run --check-clients NAME for each device."
   exit 0
 fi
 
@@ -270,7 +266,7 @@ m="$(direct_routing_msg)"
 # ---- Where should DNS be published? Loopback, unless this container already has valid, current evidence. ----
 dns_mode=loopback; dns_why=""; dns_bind=127.0.0.1; probing=0
 decide_dns() {
-  local cur sb
+  local cur sb missing
   dns_mode=loopback; dns_why=""; probing=0
   if [ "$account" != "ready" ]; then dns_why="the admin account does not exist yet"; return 0; fi
   if ! check_seeded "$cfg"; then dns_why="the config is not the reviewed one: $seed_msg. Run --apply-seed"; return 0; fi
@@ -282,7 +278,7 @@ decide_dns() {
   sb=""; [ -z "$cur" ] || sb="$(saved_bindings "$cur" 2>/dev/null || true)"
   if [[ $sb == *"$dns_port/tcp=$ts_ip:"* ]]; then
     if ! grant_ok; then dns_why="the Tailscale grant is not confirmed for $device and $ts_ip (--confirm-grant); DNS is put back on loopback"
-    elif ! evidence_ok "$cur"; then dns_why="its client-source evidence is missing, expired or for another container, volume or device (--check-clients); DNS is put back on loopback"
+    elif ! missing="$(evidence_ok "$cur")"; then dns_why="$missing. Its client-source evidence is missing, expired or for another container, volume or device (--check-clients); DNS is put back on loopback"
     else dns_mode=on; fi
   else dns_why="DNS is not on the Tailscale address yet: --confirm-grant, then --check-clients (README.md, \"Design notes\")"; fi
 }
@@ -501,7 +497,7 @@ hand_volume
 
 if [ "$mode" = "--apply-seed" ]; then
   # The reviewed seed, checked line by line: only upstream_dns (https, tls or quic) and bootstrap_dns (plain addresses),
-  # each key once. The installer itself adds the overrides it clears and the one allowed device.
+  # each key once. The installer itself adds the overrides it clears and the allowed devices.
   frag_dir="$state_dir/seed"
   (umask 022 && mkdir -p "$frag_dir")
   frag="$frag_dir/dns.frag"
@@ -531,7 +527,7 @@ if [ "$mode" = "--apply-seed" ]; then
   done < "$here/dns-seed.yaml"
   [ "$upstreams" -ge 1 ] || { rm -f "$frag.new"; fail "dns-seed.yaml names no encrypted upstream; nothing was changed."; }
   # An upstream file would be used in place of the list, and fallbacks could be plain: both are cleared. AdGuard answers
-  # only the test device (and its own loopback, for the self-test below).
+  # only the listed devices (and its own loopback, for the self-test below).
   {
     printf 'upstream_dns_file: ""\nfallback_dns:\nallowed_clients:\n'
     printf '  - %s\n' "${clients[@]}" 127.0.0.1 ::1
@@ -609,7 +605,7 @@ fi
 owned_net "$network" || unsafe "its network $network does not carry the owner label"
 nets="$(docker inspect "$name" --format '{{.HostConfig.NetworkMode}}|{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}')"
 [ "$nets" = "$network|$network " ] || exposed "it is not on its own network $network alone ($nets)"
-members="$(docker ps -a --filter "network=$network" --format '{{.Names}}' | sort | tr '\n' ' ' | sed 's/ $//')"
+members="$(docker ps -a --filter "network=$network" --format '{{.Names}}' | sort | paste -sd ' ' -)"
 [ "$members" = "$name" ] || exposed "network $network is shared with other containers ($members); it must be AdGuard's alone"
 m="$(direct_routing_msg)"; [ -z "$m" ] || unsafe "$m"
 posture="$(docker inspect "$name" --format 'privileged={{.HostConfig.Privileged}} drop={{join .HostConfig.CapDrop ","}} add={{join .HostConfig.CapAdd ","}} opts={{join .HostConfig.SecurityOpt ","}}')"
@@ -653,7 +649,6 @@ say "Restart policy: no. At boot it is started by homelab-adguard.service once T
 docker exec "$name" test -w /data || fail "it cannot write to its data volume (/data)."
 say "Docker socket: not mounted. Host folders: none. User: $ids_in (no account on this machine). Data volume $volume: writable."
 (umask 077 && printf '%s\n' "$volume" > "$state_dir/data-volume" && printf '%s\n' "$run_uid" > "$state_dir/uid" && printf '%s\n' "$ts_ip" > "$state_dir/ts-ip")
-case "$mode" in --apply-seed|--check-clients) (umask 077 && printf '%s\n' "$device" > "$state_dir/test-device") ;; esac
 
 cfg="$(config_text)"
 account="$(account_of "$cfg")"
@@ -667,8 +662,7 @@ if [ "$account" = "ready" ]; then
   if check_seeded "$cfg"; then
     config_ok=1
     say "Upstream DNS: the reviewed encrypted set only, no upstream file, no fallbacks, no per-client overrides (typed check)."
-    if [ "$batch" = 1 ]; then say "Who it answers: only $device and loopback."
-    else say "Who it answers: exactly one tailnet device ($device) and its own loopback."; fi
+    say "Who it answers: only $device and loopback."
   else
     say "NOT the reviewed DNS config: $seed_msg. Run --apply-seed."
   fi
@@ -676,95 +670,78 @@ if [ "$account" = "ready" ]; then
   else say "WARNING: the self-test lookup did not answer (upstreams unreachable, or DNS not started). Check: sudo docker logs $name"; fi
 fi
 
-# ---- --check-clients: a correlated probe from the test device, through the temporary, single-device publication ----
+# ---- --check-clients: a correlated probe from the test device, through the temporary publication ----
 read_log() { helper_ro "$volume" 'f=/data/work/data/querylog.json; if [ -f "$f" ]; then tail -n 2000 "$f"; else echo __NO_LOG__; fi' 2>/dev/null || echo __UNREADABLE__; }
-write_evidence() { # bound to the container that is there now
-  local cid
-  cid="$(cid_of)"
-  (umask 077 && printf '{"container":"%s","volume":"%s","device":"%s","ts":"%s","nonce":"%s","expires":%s}\n' "$cid" "$volume" "$device" "$ts_ip" "$nonce" "$(( $(date +%s) + evidence_days * 86400 ))" > "$state_dir/client-source.json")
+write_evidence() {
+  local now
+  now="$(date +%s)"
+  (umask 077 && printf '{"container":"%s","volume":"%s","name":"%s","device":"%s","ts":"%s","nonce":"%s","checked":%s,"expires":%s}\n' \
+    "$cid" "$volume" "$target" "$address" "$ts_ip" "$nonce" "$now" "$((now + evidence_days * 86400))" > "$proof.new" &&
+    mv "$proof.new" "$proof")
 }
 demote_to_loopback() {
-  rm -f "$state_dir/client-source.json"
+  rm -f "$proof"
   dns_mode=loopback; set_compose
   say "Putting DNS back on loopback..."
   if check_web_start && "${compose[@]}" up -d >/dev/null && [ -n "$(cid_of)" ]; then
     record_touched
     check_bindings
     safe_state=1
-    say "DNS is back on loopback only (127.0.0.1:$host_dns). No evidence is stored."
+    say "DNS is back on loopback only (127.0.0.1:$host_dns). No evidence is stored for $target."
   else
     say "WARNING: could not put DNS back on loopback; AdGuard will be stopped."
   fi
 }
 if [ "$mode" = "--check-clients" ]; then
   [ "$config_ok" = 1 ] || { demote_to_loopback; fail "config changed during publication"; }
-  if [ "$batch" = 1 ]; then
-    rm -f "$state_dir/client-source.json"
-    cid="$(cid_of)"
-    [ -n "$cid" ] || fail "missing container"
-    nonces=""
-    for ip in "${clients[@]}"; do
-      token="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
-      [[ $token =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "invalid random name"; }
-      nonces="${nonces:+$nonces,}$token"
-      say "Only from $ip run: nslookup $token.adguard-check.invalid $ts_ip"
-    done
-    scan_clients() {
-      rc=0
-      proof="$(read_log | cfgpy batch --nonces "$nonces" --device "$device" --container "$cid" --volume "$volume" --ts "$ts_ip")" || rc=$?
-    }
-    waited=0; stopped=0
-    while :; do
-      scan_clients
-      [ "$rc" = 2 ] && [ "$waited" -lt "${HOMELAB_ADGUARD_PROBE_WAIT:-300}" ] || break
-      sleep 5; waited=$((waited+5))
-    done
-    if [ "$rc" = 2 ]; then
-      emergency_stop || fail "could not stop for log flush"
-      stopped=1
-      scan_clients
-    fi
-    if [ "$rc" != 0 ] || [ "$(cid_of)" != "$cid" ]; then
-      demote_to_loopback; fail "missing or mismatched source evidence"
-    fi
-    (umask 077 && printf '%s\n' "$proof" > "$state_dir/client-source.json.new" && mv "$state_dir/client-source.json.new" "$state_dir/client-source.json")
-    v_start_gate >/dev/null || { demote_to_loopback; fail "validator refused client set"; }
-    if [ "$stopped" = 1 ]; then docker start "$cid" >/dev/null || { demote_to_loopback; fail "could not restart"; }; fi
-    say "Verified all sources for $device. Recheck after topology or membership changes."
-    trap - EXIT; exit 0
-  fi
-  nonce="${HOMELAB_ADGUARD_NONCE:-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')}"
+  cid="$(cid_of)"
+  [ -n "$cid" ] || fail "missing container"
+  rm -f "$proof"
+  nonce="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
   [[ $nonce =~ ^[0-9a-f]{12}$ ]] || { demote_to_loopback; fail "could not make a random check name."; }
   pname="$nonce.adguard-check.invalid"
   limit="${HOMELAB_ADGUARD_PROBE_WAIT:-300}"
-  say "DNS is published on $ts_ip FOR THIS CHECK ONLY. AdGuard answers only $device there, and your Tailscale grant lets only that device reach it."
-  say "NOW, from the test device, look up this name:   nslookup $pname $ts_ip"
+  say "DNS is published on $ts_ip FOR THIS CHECK ONLY. AdGuard answers only $device there."
+  say "NOW, from $target ($address), look up this name:   nslookup $pname $ts_ip"
   say "Waiting up to ${limit}s for that exact query to appear in AdGuard's query log..."
-  waited=0; rc=2; seen_from=""
+  flushed=0; waited=0; rc=2; seen_from=""
   while :; do
-    rc=0; seen_from="$(read_log | cfgpy probe --nonce "$nonce" --device "$device")" || rc=$?
+    rc=0; seen_from="$(read_log | cfgpy probe --nonce "$nonce" --device "$address")" || rc=$?
     [ "$rc" -eq 2 ] || break
     [ "$waited" -lt "$limit" ] || break
     sleep 5; waited=$((waited + 5))
   done
   if [ "$rc" -eq 2 ]; then
     say "Not seen yet; stopping AdGuard for a moment so it writes its log to disk, then looking once more..."
-    emergency_stop || true
-    rc=0; seen_from="$(read_log | cfgpy probe --nonce "$nonce" --device "$device")" || rc=$?
-    if [ "$rc" -eq 0 ]; then
-      write_evidence
-      v_start_gate >/dev/null || { demote_to_loopback; fail "the shared validator refused to start it again after the check; DNS is back on loopback."; }
-      docker start "$(cid_of)" >/dev/null || { demote_to_loopback; fail "could not start it again after the check."; }
-    fi
-  elif [ "$rc" -eq 0 ]; then
-    write_evidence
+    emergency_stop || fail "could not stop for log flush"
+    flushed=1
+    rc=0; seen_from="$(read_log | cfgpy probe --nonce "$nonce" --device "$address")" || rc=$?
   fi
   case "$rc" in
-    0) say "OK: the query for $pname came from $device itself, and from no other address. Evidence stored for $evidence_days days, bound to this container, volume, device and address; DNS stays on $ts_ip."
-       trap - EXIT; exit 0 ;;
-    1) demote_to_loopback; fail "NOT OK: the query for $pname was logged from ${seen_from:-another address} instead of $device. Docker is probably rewriting the source address (README.md, \"Client addresses\"). Never allow the gateway or a subnet instead." ;;
+    0)
+      [ "$(cid_of)" = "$cid" ] || { demote_to_loopback; fail "container changed during check"; }
+      write_evidence
+      say "OK: the query for $pname came from $address itself, and from no other address. Evidence stored for $target for $evidence_days days."
+      # Changing Compose bindings recreates the container and would invalidate earlier checks.
+      if ! missing="$(evidence_ok "$cid")"; then
+        emergency_stop || fail "could not stop between checks"
+        say "DNS stays stopped between checks. $missing"
+      else
+        v_start_gate && [ "$gate_mode" = tailnet ] && [ "$(cid_of)" = "$cid" ] ||
+          { demote_to_loopback; fail "the shared validator refused publication"; }
+        if [ "$flushed" = 1 ]; then
+          docker start "$cid" >/dev/null || { demote_to_loopback; fail "could not restart"; }
+        fi
+        say "All sources checked. DNS stays on $ts_ip."
+      fi
+      trap - EXIT; exit 0 ;;
+    1) demote_to_loopback; fail "NOT OK: the query for $pname was logged from ${seen_from:-another address} instead of $target ($address). Docker is probably rewriting the source address (README.md, \"Client addresses\"). Never allow the gateway or a subnet instead." ;;
     *) demote_to_loopback; fail "NOT YET: that query was not found in AdGuard's query log, so nothing is proven. Look the name up from the test device and run --check-clients again." ;;
   esac
+fi
+
+if [ "$dns_mode" = on ]; then
+  v_start_gate && [ "$gate_mode" = tailnet ] || unsafe "tailnet validation failed after start"
 fi
 
 # Installed and verified: from here on a refusal leaves the working install in place.
@@ -811,9 +788,7 @@ case "$account" in
   needed) say "Done, admin-only. Next: open http://localhost:$web_port through your SSH session, make the admin account (web port 3000 and DNS port 5353, both set explicitly in the wizard), check the login page loads, then run --apply-seed." ;;
   ready)
     if [ "$dns_mode" = on ]; then
-      if [ "$batch" = 1 ]; then say "Verified DNS on $ts_ip for $device only."; else
-      say "Done. DNS is on $ts_ip for $device, with valid client-source evidence. Point ONE device ($device) at $ts_ip as its DNS server (README.md, \"Point one device at it\"). Nothing else uses it; the household's DNS is untouched."
-      fi
+      say "Done. DNS is on $ts_ip for $device, with valid client-source evidence."
     else
       say "Done: DNS is on loopback only, not on the Tailscale address. To move it: $dns_why."
     fi ;;

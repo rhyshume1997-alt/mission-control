@@ -102,12 +102,11 @@ account_of() { # <config text>: needed | ready | open | unknown
     *) cfgpy account <<<"$1" 2>/dev/null || echo unknown ;;
   esac
 }
-# The typed check of the reviewed config. Sets seed_msg (empty when it passes) and, when no device was given, the config's own.
+# The typed check of the reviewed config. Sets seed_msg (empty when it passes).
 check_seeded() {
   local res
   res="$(cfgpy check --device "${device:-}" --ts "$ts_ip" <<<"$1" 2>/dev/null)" || { seed_msg="${res#FAIL: }"; [ -n "$seed_msg" ] || seed_msg="the config could not be checked"; return 1; }
   seed_msg=""
-  [ -n "${device:-}" ] || device="${res#OK }"
   return 0
 }
 config_ports_ok() { port_note="$(cfgpy ports <<<"$1" 2>/dev/null || true)"; [ -n "$port_note" ] || port_note="nothing readable"; cfgpy ports <<<"$1" >/dev/null 2>&1; }
@@ -146,9 +145,32 @@ sys.exit(3 if str(d.get("allow-direct-routing")).lower()=="true" else 0)' "$cf" 
 }
 
 # ---- Owner's confirmation of the Tailscale grant, and the client-source evidence ----
-grant_ok() { [ -f "$state_dir/grant-confirmed" ] && awk -v d="${device:-}" -v t="$ts_ip" '$1==d && $2==t {f=1} END{exit !f}' "$state_dir/grant-confirmed"; }
-evidence_ok() { # <container id>
-  [ -f "$state_dir/client-source.json" ] && cfgpy evidence --file "$state_dir/client-source.json" --container "$1" --volume "$volume" --device "${device:-}" --ts "$ts_ip" </dev/null
+load_devices() {
+  local pair
+  roster="$(cfgpy clients --ts "$1" < "$state_dir/devices.list")" || return 1
+  IFS=, read -ra pairs <<< "$roster"
+  clients=()
+  for pair in "${pairs[@]}"; do clients+=("${pair#*=}"); done
+  device="$(IFS=,; echo "${clients[*]}")"
+}
+grant_ok() {
+  [ -n "$roster" ] && [ -f "$state_dir/grant-confirmed" ] &&
+    awk -v d="$roster" -v t="$ts_ip" 'NR==1 && NF==3 && $1==d && $2==t {f=1} END{exit !(f && NR==1)}' "$state_dir/grant-confirmed"
+}
+evidence_ok() {
+  local pair label nonce used=" " bad=0
+  [ -n "$roster" ] || return 1
+  for pair in "${pairs[@]}"; do
+    label="${pair%=*}"
+    if ! nonce="$(cfgpy evidence --file "$state_dir/client-source-$label.json" --container "$1" \
+        --volume "$volume" --name "$label" --device "${pair#*=}" --ts "$ts_ip" </dev/null)" ||
+        [[ $used == *" $nonce "* ]]; then
+      echo "$label needs a fresh check (--check-clients $label)"
+      bad=1
+    fi
+    used+="$nonce "
+  done
+  return "$bad"
 }
 # The host address of the DNS binding saved in the container (it persists while stopped).
 saved_bindings() { docker inspect "$1" --format '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{$p}}={{.HostIp}}:{{.HostPort}} {{end}}{{end}}'; }
