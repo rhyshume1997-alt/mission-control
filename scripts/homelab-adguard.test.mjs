@@ -556,7 +556,7 @@ function setup(s) {
     SC_SIGNAL: s.signal ? "1" : "0", SC_LOG_AFTER_STOP: s.logAfterStop ? "1" : "0", SC_POST_SEED_SED: s.postSeedSed ?? "",
     HOMELAB_ADGUARD_WIZARD: s.wizard ? "" : "skip", HOMELAB_ADGUARD_WIZARD_WAIT: String(s.wizardWait ?? 60), SC_WIZARD_CONFIG: s.wizardConfig ?? "", SC_WIZARD_OWNER: s.wizardOwner ?? OWNER, SC_WIZARD_RUN_FAILS: s.wizardRunFails ? "1" : "0", SC_WIZARD_LEFTOVER: s.wizardLeftover ? "1" : "0", SC_DERIVED: s.derived ? "1" : "0", SC_NEED_BUILD: s.needBuild ? "1" : "0", SC_BASE_LABEL: s.baseLabel ?? "",
     HOMELAB_ADGUARD_UID: s.uidOverride ?? "", HOMELAB_ADGUARD_STATE_DIR: state, HOMELAB_ADGUARD_SERVE_BACKUP_DIR: `${tmp}/backups`, HOMELAB_ADGUARD_DOCKER_DAEMON_JSON: `${tmp}/daemon.json`,
-    HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_PROBE_WAIT: "0",
+    HOMELAB_ADGUARD_DATA_VOLUME: s.useVolume ?? "", HOMELAB_ADGUARD_PROBE_WAIT: String(s.probeWait ?? 0),
     HOMELAB_ADGUARD_BOOT_TRIES: "3", HOMELAB_ADGUARD_BOOT_PAUSE: "0", HOMELAB_ADGUARD_LOCK_WAIT: "1",
   };
   if (s.webPort === undefined) delete env.HOMELAB_ADGUARD_WEB_PORT;
@@ -1433,6 +1433,15 @@ test("unreadable Docker state or an unclean exit cannot prove a flush", bashOpts
     assert.equal(r.state["client-source-phone.json"], null);
     assert.ok(!r.restarted);
   }
+});
+
+test("a new log may appear during the wait but must be readable after the flush", bashOpts, () => {
+  const r = runInstall(["--check-clients", "phone"], {
+    ...PRE, grant: true, probeWait: 5, buffer: qline(DEVICE),
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.calls, /tail -n 2000[\s\S]*sleep 5[\s\S]*docker stop a{64}/);
+  assert.ok(r.stopped && r.restarted && r.running);
 });
 
 test("a conflicting source buffered until the final flush vetoes evidence", bashOpts, () => {

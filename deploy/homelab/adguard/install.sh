@@ -350,7 +350,8 @@ created_c=""; created_n=""; take_down=0; stopped_for_seed=0; seed_swapped=0; see
 record_touched() {
   local id n
   id="$(cid_of)" || return 1
-  if [ -n "$id" ] && owned_ct "$id"; then
+  if [ -n "$id" ]; then
+    owned_ct "$id" || return 1
     verified_id="$id"
     if [ "$existed" -eq 0 ]; then created_c="$id"; fi
   fi
@@ -707,7 +708,8 @@ fi
 # Poll only to decide when to flush. The final scan streams the full log,
 # including any rotated file, and propagates read failures even after valid rows.
 scan_log() {
-  local reader='tail -n 2000 /data/work/data/querylog.json'
+  # Before the first disk write there may be no file yet. Only polling can wait for it.
+  local reader='f=/data/work/data/querylog.json; if [ -e "$f" ]; then tail -n 2000 "$f"; fi'
   if [ "$1" = final ]; then
     reader='set -e
       cd /data/work/data
@@ -762,7 +764,11 @@ if [ "$mode" = "--check-clients" ]; then
   emergency_stop "$cid" flush || fail "could not confirm a clean log flush for $target"
   rc=0; seen_from="$(scan_log final)" || rc=$?
   # A conflicting source already seen before rotation must also veto publication.
-  if [ "$early" = 1 ]; then rc=1; seen_from="$preliminary"; fi
+  case "$early" in
+    0|2) ;;
+    1) rc=1; seen_from="$preliminary" ;;
+    *) rc=3 ;;
+  esac
   case "$rc" in
     0)
       [ "$(cid_of)" = "$cid" ] || { demote_to_loopback; fail "container changed during check"; }
