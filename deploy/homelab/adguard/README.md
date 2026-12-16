@@ -80,7 +80,7 @@ capabilities `chown` needs.
 
 **Never changes:** the router, its DNS or DHCP settings; any other device's DNS; the tailnet's DNS settings in the
 Tailscale admin console (MagicDNS, global nameservers, "override local DNS"); the Lenovo's own DNS (`systemd-resolved`
-is left running and untouched); **the firewall** (no rule is added, changed or removed; there is no firewall step); **Docker's daemon settings**; **systemd units** (you install the one provided); Tailscale's policy
+is left running and untouched); **the firewall** (no script adds, changes or removes rules. The LAN project requires separate owner action); **Docker's daemon settings**; **systemd units** (you install the one provided); Tailscale's policy
 (you apply the example); Tailscale's own setup beyond adding the one Serve address (never Funnel, never a reset of Serve;
 existing addresses are checked to still be there); any container, network or volume it did not create; the Docker
 socket (never mounted).
@@ -210,7 +210,7 @@ Turn **Override** off and put existing clients back on their usual DNS before ch
 
 ## Design notes
 
-No custom firewall. An earlier draft shipped an nftables ingress table, `--print-ingress`, `--check-ingress` and a waiver
+The Tailscale instance has no custom firewall. An earlier draft shipped an nftables ingress table, `--print-ingress`, `--check-ingress` and a waiver
 variable. They were dropped: the check was a substring match, the rules could drop reply traffic, and a rule set written
 without a Lenovo to test on is a risk of its own. What stands instead:
 
@@ -426,7 +426,7 @@ Never run AdGuard DHCP. Leave address allocation with the Zyxel.
 
 **New trust model for review.** The LAN copy trusts one approved home network after a real device
 proves its source address. That proof does not expire every week. It records the Wi-Fi interface, its
-MAC and address, subnet, router address and router MAC. A mismatch blocks publication. Review any change
+MAC and address, subnet, router address and router MAC. A confirmed identity change blocks publication and the LAN supervisor removes the old proof. Review any change
 and commission again. An ordinary restart with the same identity needs no new proof. The existing
 Tailscale grant and seven-day proofs still apply only to the original copy. The optional hourly reminder
 and the existing validation and boot checks warn in the final 48 hours. Neither the reminder nor LAN
@@ -498,7 +498,7 @@ See [rollout stages](HOUSEHOLD-ROLLOUT.md).
 - The client-source probe assumes `work/data/querylog.json`, one JSON object per line with `"IP"` and `"QH"` fields, as in
   AdGuard's source; not confirmed against a real one.
 - Your grant confirmation is your statement; the script cannot read the tailnet policy.
-- The firewall is not touched and there is no custom ingress filter by design ("Design notes"); the grant, `allowed_clients`
+- The Tailscale project has no custom ingress filter by design ("Design notes"); the grant, `allowed_clients`
   and Docker's direct-routing protection are the controls.
 - DNS over HTTPS and TLS hide lookups from the home network and the ISP; the resolver (Quad9, Cloudflare) still sees
   them. The bootstrap addresses are plain DNS but are used only to find those two resolvers' own addresses.

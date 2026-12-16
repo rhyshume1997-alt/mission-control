@@ -4,8 +4,10 @@ import io
 import json
 from pathlib import Path
 import runpy
+import stat
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).parent
@@ -47,6 +49,42 @@ PORTS = {f"5353/{p}": [{"HostIp": ADDRESS, "HostPort": "53"}] for p in ("tcp", "
 
 
 class Policy(unittest.TestCase):
+    def test_root_only_file(self):
+        for mode, uid, links in [(0o644, 0, 1), (0o600, 1000, 1), (0o600, 0, 2), (0o600, 0, 1)]:
+            meta = SimpleNamespace(st_mode=stat.S_IFREG | mode, st_uid=uid, st_nlink=links)
+            path = SimpleNamespace(lstat=lambda: meta, read_bytes=lambda: CONF.encode())
+            if (mode, uid, links) == (0o600, 0, 1):
+                self.assertEqual(app["protected"](path), CONF)
+            else:
+                with self.assertRaises(ValueError):
+                    app["protected"](path)
+
+    def test_simulated_docker_saved_and_active_mapping(self):
+        cfg = dict(User=app["USER"], Entrypoint=["/binary"], Cmd=[
+            "--no-check-update", "-c", "/data/conf/AdGuardHome.yaml", "-w", "/data/work"])
+        host = dict(PortBindings=PORTS, NetworkMode=C.NET, RestartPolicy={"Name": "no"},
+                    Privileged=False, Devices=[], CapAdd=[], Sysctls={}, CapDrop=["ALL"],
+                    SecurityOpt=["no-new-privileges:true"])
+        row = dict(HostConfig=host, Config=cfg, Image="fixture", State=dict(Running=True),
+                   Mounts=[dict(Type="volume", Name=C.VOLUME, Destination="/data", RW=True)],
+                   NetworkSettings=dict(Ports=PORTS, Networks={C.NET: dict(IPAddress=C.PRIVATE, IPAMConfig=dict(IPv4Address=C.PRIVATE))}))
+        labels = {"homelab.owner": C.OWNER}
+        docker = {
+            "network": dict(Name=C.NET, Driver="bridge", EnableIPv6=False, Containers={}, Labels=labels,
+                            IPAM=dict(Config=[dict(Subnet=C.BRIDGE, Gateway="172.30.53.1")])),
+            "volume": dict(Labels=labels, Driver="local", Options={}),
+            "image": dict(Config=dict(Entrypoint=cfg["Entrypoint"], Labels={"homelab.base-digest": app["LABEL"]})),
+        }
+        check = app["inspect_instance"]
+        with patch.dict(check.__globals__, info=lambda *args: [docker[args[1]]]):
+            check(row, ADDRESS)
+            for bad in [dict(HostConfig=host | dict(PortBindings={})),
+                        dict(NetworkSettings=row["NetworkSettings"] | dict(Ports={})),
+                        dict(Mounts=[row["Mounts"][0] | dict(Name="adguard_adguard-data")]),
+                        dict(HostConfig=host | dict(Privileged=True))]:
+                with self.assertRaises(ValueError):
+                    check(row | bad, ADDRESS)
+
     def test_only_the_approved_wifi_and_one_host(self):
         self.assertEqual(C.parse_conf(CONF), ADDRESS)
         for bad in ["0.0.0.0", "*", "100.64.0.1", "127.0.0.1", "8.8.8.8", "172.17.0.1",
@@ -217,6 +255,41 @@ class SimulatedLifecycle(unittest.TestCase):
         app["manage"]("--health", ())
         self.assertFalse(self.row["State"]["Running"])
         self.assertFalse(any("tailscale" in arg for call in self.events for arg in call))
+
+    def test_changed_router_closes_lan_and_recovers_after_outage(self):
+        self.proof.write_text(json.dumps(PROOF))
+        supervise = app["supervise"]
+        supervise("--health", ())
+        self.assertTrue(self.row["State"]["Running"])
+        with patch.dict(supervise.__globals__, network=unittest.mock.Mock(side_effect=OSError("router down"))):
+            with self.assertRaises(OSError):
+                supervise("--health", ())
+        self.assertFalse(self.row["State"]["Running"])
+        self.assertTrue(self.proof.exists())
+        supervise("--health", ())
+        self.assertTrue(self.row["State"]["Running"])
+        self.identity = IDENTITY | {"router_mac": "12:11:22:33:44:55"}
+        with self.assertRaises(ValueError):
+            supervise("--health", ())
+        self.assertFalse(self.row["State"]["Running"])
+        self.assertFalse(self.proof.exists())
+        self.identity = IDENTITY
+        self.proof.write_text(json.dumps(PROOF))
+        supervise("--health", ())
+        self.assertTrue(self.row["State"]["Running"])
+        self.config.write_text(CONF.replace(C.LINK, "tailscale0"))
+        with self.assertRaises(ValueError):
+            supervise("--health", ())
+        self.assertFalse(self.row["State"]["Running"])
+
+    def test_interrupted_probe_uses_verified_id(self):
+        with patch.dict(app["supervise"].__globals__, network=unittest.mock.Mock(side_effect=[
+                IDENTITY, IDENTITY, OSError("link lost")])):
+            with self.assertRaises(OSError):
+                app["supervise"]("--check-clients-lan", ("phone", self.source))
+        self.assertIn(("docker", "stop", "lan-only"), self.events)
+        self.assertFalse(self.row["State"]["Running"])
+        self.assertFalse(self.proof.exists())
 
     def test_masked_client_never_commissions(self):
         self.source = "172.30.53.1"

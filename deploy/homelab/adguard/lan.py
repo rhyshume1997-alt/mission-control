@@ -1,4 +1,5 @@
 """Household instance. Root-only local state, no Tailscale dependency or network changes."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -69,6 +70,8 @@ def stop(cid, flush=False):
     run("docker", "stop", cid)
     row = current()
     if row is None and not flush:
+        require(not run("docker", "ps", "-aq", "--no-trunc", "--filter", "id=" + cid),
+                "LAN instance changed name. Check port 53")
         return
     require(row and row["Id"] == cid and row["State"]["Status"] == "exited"
             and not row["State"]["Running"], "Cannot confirm shutdown. Check LAN DNS port 53 now")
@@ -103,10 +106,9 @@ def network():
     rows = info("docker", "network", "inspect", *ids)
     require(sorted(ids) == sorted(n["Id"] for n in rows), "Incomplete Docker network inspection")
     C.networks(rows)
-    if any(n["Name"] == C.NET for n in rows):
-        require(sum(n["Name"] == C.NET for n in rows) == 1, "Ambiguous bridge")
+    require(sum(n["Name"] == C.NET for n in rows) <= 1, "Ambiguous bridge")
     run("bash", "-euo", "pipefail", "-c", 'source "$1"; lan_direct_check', "lan", str(HERE / "validate.sh"))
-    C.firewall(info("nft", "-j", "list", "table", "ip", C.TABLE), address)
+    C.firewall(info("nft", "-n", "-j", "list", "table", "ip", C.TABLE), address)
     for proto in ("-ltnH", "-lunH"):
         for line in run("ss", proto, "sport = :53").splitlines():
             local = line.split()[3].split("%")[0].removesuffix(":53")
@@ -154,6 +156,8 @@ def inspect_instance(row, address):
     C.bindings(h["PortBindings"], address)
     if row["State"]["Running"]:
         C.bindings(row["NetworkSettings"]["Ports"], address)
+        require(row["NetworkSettings"]["Networks"][C.NET]["IPAddress"] == C.PRIVATE,
+                "Unexpected live LAN container address")
     bridge, = info("docker", "network", "inspect", C.NET)
     C.networks([bridge])
     require(bridge["Name"] == C.NET, "Missing LAN bridge")
@@ -174,14 +178,20 @@ def inspect_instance(row, address):
             "Unexpected LAN image, user, command, restart policy or privileges")
 
 
+class NetworkChanged(ValueError):
+    """A positively observed different network needs new owner approval."""
+
+
 def gate(probe=False):
     identity = network()
+    if not probe:
+        proof = json.loads(protected(PROOF))
+        if proof.get("network") != identity:
+            raise NetworkChanged("Network identity changed. Review and commission again")
+        require(C.proof_ok(proof, identity), "Invalid LAN commissioning proof")
     row = current()
     inspect_instance(row, identity["address"])
     Y.check_lan(run(*helper(), "cat /data/conf/AdGuardHome.yaml"))
-    if not probe:
-        require(C.proof_ok(json.loads(protected(PROOF)), identity),
-                "The approved network has changed. Review and commission again")
     return identity, row
 
 
@@ -246,6 +256,7 @@ def manage(mode, args):
     if not row["State"]["Running"]:
         # Verify effective host resolution without using AdGuard or a cached reply.
         run("resolvectl", "query", "--cache=no", "example.com")
+        require(network() == identity, "Network changed during host DNS test")
     if mode == "--prepare-lan":
         return
     if probe:
@@ -256,13 +267,41 @@ def manage(mode, args):
     after, running = gate()
     require(after == identity and running["Id"] == row["Id"] and running["State"]["Running"],
             "LAN changed during start")
-    if mode in ("--start-lan", "--check-clients-lan"):
-        PAUSE.unlink(missing_ok=True)
     if running["State"]["Health"]["Status"] == "unhealthy":
         raise ValueError("LAN container unhealthy")
     if mode == "--health" and row["State"]["Running"]:
-        run("docker", "exec", row["Id"], "nslookup", "-port=5353", "example.com", "127.0.0.1")
+        # A temporary upstream outage must not turn a working cache into an outage too.
+        try:
+            run("docker", "exec", row["Id"], "nslookup", "-port=5353", "example.com", "127.0.0.1")
+        except (ValueError, subprocess.TimeoutExpired):
+            print("WARNING: LAN lookup failed. Check upstream DNS and the client test.", file=sys.stderr)
+    if mode in ("--start-lan", "--check-clients-lan"):
+        PAUSE.unlink(missing_ok=True)
     print("LAN DNS running on " + identity["address"])
+
+
+def supervise(mode, args):
+    # Preserve a verified immutable id across failed lookups and interrupted probes.
+    if mode in ("--validate-lan", "--prepare-lan"):
+        return manage(mode, args)
+    before = current()
+    if mode == "--check-clients-lan":
+        require(before and not before["State"]["Running"], "Prepare or pause LAN before commissioning")
+    try:
+        manage(mode, args)
+    except BaseException as failure:
+        try:
+            if before:
+                stop(before["Id"])
+            else:
+                row = current()
+                if row and row["State"]["Running"]:
+                    stop(row["Id"])
+        except Exception:
+            print("WARNING: LAN state unknown. Check Docker and port 53 now.", file=sys.stderr)
+        if isinstance(failure, NetworkChanged):
+            PROOF.unlink(missing_ok=True)
+        raise
 
 
 def main(mode, *args):
@@ -272,7 +311,7 @@ def main(mode, *args):
     if not os.path.lexists(ROOT) and mode == "--validate-lan":
         print("LAN off")
         return
-    if mode == "--health":
+    if mode in ("--health", "--stop-lan"):
         # Even a removed or mis-permissioned state directory must withdraw LAN DNS.
         try:
             st = ROOT.lstat()
@@ -300,7 +339,10 @@ def main(mode, *args):
     require(mode in ("--validate-lan", "--prepare-lan", "--health", "--start-lan", "--stop-lan",
                      "--check-clients-lan") and len(args) == (2 if mode == "--check-clients-lan" else 0),
             "Use --check-clients-lan NAME ADDRESS or one LAN option")
-    with (ROOT / "lock").open("a") as lock:
+    # Lock the private directory itself, including during read-only validation.
+    with contextlib.ExitStack() as stack:
+        lock = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, lock)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -308,17 +350,7 @@ def main(mode, *args):
                 print("LAN maintenance in progress. Retrying next minute.")
                 return
             raise ValueError("Another LAN operation is in progress")
-        try:
-            manage(mode, args)
-        except BaseException:
-            if mode != "--validate-lan":
-                try:
-                    row = current()
-                    if row and row["State"]["Running"]:
-                        stop(row["Id"])
-                except Exception:
-                    print("WARNING: LAN state unknown. Check Docker and port 53 now.", file=sys.stderr)
-            raise
+        supervise(mode, args)
 
 
 if __name__ == "__main__":

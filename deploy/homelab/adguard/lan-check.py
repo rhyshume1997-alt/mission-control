@@ -54,7 +54,11 @@ def identity(address, links, routes, neighbours):
                     and r.get("table", "main") == "main", "Unexpected default route")
             defaults += 1
             continue
-        if not ipaddress.IPv4Network(dst).overlaps(LAN):
+        target = ipaddress.IPv4Network(dst)
+        if target.overlaps(ipaddress.IPv4Network(BRIDGE)):
+            require(r.get("dev", "").startswith("br-") and target.subnet_of(ipaddress.IPv4Network(BRIDGE)),
+                    "A route conflicts with the private DNS bridge")
+        if not target.overlaps(LAN):
             continue
         require(r.get("dev") == LINK and "gateway" not in r and "nexthops" not in r,
                 "Another route overlaps the household network")
@@ -86,6 +90,8 @@ def networks(rows):
         for pool in pools:
             subnet = ipaddress.ip_network(pool["Subnet"])
             require(not subnet.overlaps(LAN), "Docker overlaps the LAN")
+            if row["Name"] != NET:
+                require(not subnet.overlaps(ipaddress.IPv4Network(BRIDGE)), "Docker bridge collision")
             for value in [pool.get("Gateway"), *(pool.get("AuxiliaryAddresses") or {}).values()]:
                 if value:
                     require(ipaddress.ip_address(value) not in LAN, "Docker uses a LAN address")
@@ -157,7 +163,10 @@ def firewall(document, address):
 
 
 def proof_ok(proof, network):
-    return (proof.get("network") == network and proof.get("volume") == VOLUME
+    return (isinstance(proof, dict)
+            and set(proof) == {"network", "volume", "version", "checked", "client", "name", "nonce"}
+            and type(proof["version"]) is int
+            and proof.get("network") == network and proof.get("volume") == VOLUME
             and proof.get("version") == 1 and type(proof.get("checked")) is int and proof["checked"] > 0
             and re.fullmatch("[a-z][a-z0-9-]{0,31}", proof["name"])
             and re.fullmatch("[a-f0-9]{12}", proof["nonce"])
