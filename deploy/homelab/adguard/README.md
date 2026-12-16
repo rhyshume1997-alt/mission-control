@@ -1,5 +1,8 @@
 # AdGuard Home for named Tailscale devices
 
+**Household DNS is off by default and on HOLD.** See [Household (LAN) mode](#household-lan-mode).
+The existing installation and its instructions below are for Tailscale unless marked LAN.
+
 Use [Adding a device](#adding-a-device) for one to eight devices. See [Named clients](NAMED-CLIENTS.md)
 for migration and recovery. The scripts leave DNS choices to the owner.
 
@@ -413,11 +416,75 @@ entry is left in place and reported. It does not try to repair Tailscale itself.
 3. Re-add the missing one the way it was first published (for Mission Control: `sudo tailscale serve --bg http://127.0.0.1:8080`).
 4. Check `tailscale serve status` matches the saved copy.
 
-## Using it for the whole household later
+## Household (LAN) mode
 
-A separate decision, needing your separate approval, in [HOUSEHOLD-ROLLOUT.md](HOUSEHOLD-ROLLOUT.md). Nothing in this
-folder changes the router or DHCP. A note on a Tailscale exit node, a separate thing from DNS, is in
-[EXIT-NODE.md](EXIT-NODE.md).
+**OFF by default. HOLD for owner review. All live checks are NOT RUN.** There are two independent
+copies of AdGuard. The original serves the three named devices on Tailscale. Its admin page stays at
+`127.0.0.1:3010` on the Lenovo. The second copy answers household DNS on one reserved IPv4 address
+only, on TCP and UDP 53. It has **no published admin page**. Neither copy trusts the other's clients.
+Never run AdGuard DHCP. Leave address allocation with the Zyxel.
+
+**New trust model for review.** The LAN copy trusts one approved home network after a real device
+proves its source address. That proof does not expire every week. It records the Wi-Fi interface, its
+MAC and address, subnet, router address and router MAC. A mismatch blocks publication. Review any change
+and commission again. An ordinary restart with the same identity needs no new proof. The existing
+Tailscale grant and seven-day proofs still apply only to the original copy. The optional hourly reminder
+and the existing validation and boot checks warn in the final 48 hours. Neither the reminder nor LAN
+recovery renews those proofs. The two projects have separate containers, volumes, settings, locks and
+boot paths. Restarting one cannot flush the other's query log. Changes to filters do not sync.
+
+### Before the router changes
+
+1. Agree a permanent **Wi-Fi** plan. Reserve `192.168.1.210` on the Zyxel for the stable MAC of
+   `wlp2s0`. Today's DHCP lease alone is not a reservation. Compare the reservation, live lease, MAC
+   and address after a renewal and restart. Record the router MAC too. Check signal, mains power,
+   lid and sleep behaviour, automatic reconnection and recovery after a power cut. Rehearse an outage,
+   choose who can restore DNS and agree how long an outage is acceptable. Ethernet is optional.
+   No script changes Wi-Fi, drivers, power settings or routes.
+2. Decide who may see lookups, how long logs, statistics and backups may be kept and when to delete them.
+   Agree the filters and test a private backup and restore for each volume.
+3. Follow the [separate host and commissioning review](LAN-REVIEW.md) from the local console.
+   Prove the Lenovo can resolve names with AdGuard off. Check the firewall and guest isolation before
+   trusting the new service. Changing the router before these checks could leave the whole house offline.
+4. Complete the tests below in a booked maintenance window, with the original settings to hand.
+   Keep Tailscale DNS and the host's independent upstreams unchanged.
+
+### Zyxel EX3301-T0 and the IPv6 gate
+
+Save screenshots of IPv4 DNS Proxy, DHCP leases, IPv6 SLAAC, RA and DHCPv6 DNS Proxy settings.
+Keep IPv6 connectivity. Check whether this firmware can stop **both** router advertisements (RA)
+and DHCPv6 offering an unfiltered DNS server, including the router at `fe80::1`. Verify this on
+renewed clients. Do not turn off IPv6, advertise the Lenovo's global IPv6 address or add a public fallback.
+If the Zyxel cannot do this, **HOLD**. IPv4 DNS must answer both A and AAAA queries and no unintended
+IPv6 DNS listener may exist. Check client Private DNS, browsers and Private Relay for bypasses too.
+
+Only after approval and the preflight checks, change the main LAN IPv4 DNS setting from **DNS Proxy**
+to **Static**. Enter just the confirmed Lenovo address. Leave the secondary blank. Keep the router's
+DHCP server on. Confirm a fresh lease actually gives clients the Lenovo address. A compulsory second
+server or continued proxy advertisement is a reason to stop.
+
+### Household test plan — all ten NOT RUN
+
+| Check | What must happen |
+| --- | --- |
+| 1. Two LAN devices | Both answer ordinary and blocked lookups over TCP and UDP. The log shows two different client IPs. |
+| 2. Device without Tailscale | A fresh Wi-Fi client uses the Lenovo without an app or manual DNS setting. |
+| 3. Guest network | From each External Guest SSID, direct TCP and UDP queries to the Lenovo time out. Check guest internet still works. A label is no proof. |
+| 4. Lenovo reboot | Wi-Fi reconnects with the same reservation. LAN DNS recovers even with Tailscale unavailable. Check independent host DNS. |
+| 5. Router restart | The same router MAC, reservation and guard return. Ordinary browsing and filtering recover automatically. |
+| 6. DHCP renewal | Renew a lease and reconnect a sleeping device. Only the reserved DNS server appears. |
+| 7. IPv6 bypass | Check RA and DHCPv6 on clients, A and AAAA over IPv4, IPv6 browsing and refusal at the global IPv6 address. |
+| 8. AdGuard stopped | During an agreed isolated test, verify the host still resolves, a test client has no silent fallback and LAN queries resume after a validated start. |
+| 9. Router rollback | Restore the saved settings, renew clients and verify names work without the Lenovo. |
+| 10. Interface and lifecycle isolation | Run the [real exposure checks](LAN-REVIEW.md#real-network-checks). Renew a Tailscale proof while a LAN client keeps resolving. |
+
+### Rollback
+
+Put **DNS Proxy** back and restore the saved IPv6 settings. Leave LAN AdGuard running for the full
+**one-day lease** or restart and renew every device, including sleeping clients. Confirm they have all
+moved off the Lenovo before using `sudo deploy/homelab/adguard/install.sh --stop-lan`.
+Then follow the separate guard and host rollback. Leave the Tailscale service alone.
+See [rollout stages](HOUSEHOLD-ROLLOUT.md).
 
 ## Known limits
 

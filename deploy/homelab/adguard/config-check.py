@@ -169,7 +169,7 @@ UPSTREAM = re.compile(r"^(https|tls|quic)://[A-Za-z0-9.\-]+(:[0-9]{1,5})?(/[^\s]
 BOOT = re.compile(r"^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]{1,5})?$")
 
 
-def problems(cfg, device, ts):
+def problems(cfg, device, ts, *, lan=False):
     bad = []
     dns = cfg.get("dns")
     if not isinstance(dns, dict):
@@ -192,8 +192,17 @@ def problems(cfg, device, ts):
         allowed = as_list(dns.get("allowed_clients"), "allowed_clients")
         if len(set(allowed)) != len(allowed):
             bad.append("allowed_clients repeats an entry")
-        expected = set(device.split(",")) | {"127.0.0.1", "::1"}
-        if not valid_list(device, ts) or set(allowed) != expected:
+        # The two instances never share callers. No caller-supplied LAN subnet.
+        expected = {"127.0.0.1", "::1"}
+        if lan:
+            expected.add("192.168.1.0/24")
+            if device or ts:
+                bad.append("no Tailscale settings in the LAN instance")
+        else:
+            expected.update(device.split(","))
+            if not valid_list(device, ts):
+                bad.append("invalid Tailscale list")
+        if set(allowed) != expected:
             bad.append("allowed_clients must be exactly the listed addresses and both loopbacks")
         clients = cfg.get("clients")
         if clients is not None:
@@ -210,6 +219,16 @@ def problems(cfg, device, ts):
     except Bad as e:
         bad.append(str(e))
     return bad, device
+
+
+def check_lan(text):
+    cfg = parse(text)
+    bad, _ = problems(cfg, "", "", lan=True)
+    if (bad or cfg["dns"].get("port") != "5353" or cfg["http"]["address"] != "127.0.0.1:3000"
+            or cfg["dhcp"]["enabled"] != "false" or cfg["querylog"]["enabled"] != "true"
+            or cfg["querylog"]["file_enabled"] != "true"
+            or not any(u.get("name") and u.get("password") for u in cfg["users"])):
+        raise Bad("LAN config must have an account, private web, no DHCP, disk query log and reviewed DNS")
 
 
 def opt(name):
@@ -310,6 +329,9 @@ def main():
             if not valid_evidence(record, opt("--name"), opt("--device"), opt("--container"),
                                   opt("--volume"), opt("--ts"), time.time()):
                 sys.exit(1)
+            if record["expires"] - time.time() <= 48 * 3600:
+                print("WARNING: renew " + record["name"] + " within 48 hours, before " +
+                      time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(record["expires"])), file=sys.stderr)
             print(record["nonce"])
         except (OSError, ValueError, RecursionError):
             sys.exit(1)

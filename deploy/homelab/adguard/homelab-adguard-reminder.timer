@@ -1,0 +1,9 @@
+[Unit]
+Description=Review Tailscale client proof expiry hourly
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=1h
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,230 @@
+"""Offline policy and lifecycle tests. No host, network or Docker operations."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).parent
+app = runpy.run_path(str(HERE / "lan.py"))
+C, Y = app["C"], app["Y"]
+ADDRESS = "192.168.1.210"
+CONF = (HERE / "lan.conf.example").read_text()
+MAC = "12:34:56:78:9a:bc"
+LINK = dict(ifname=C.LINK, operstate="UP", address=MAC, flags=["LOWER_UP"],
+            addr_info=[dict(family="inet", local=ADDRESS, prefixlen=24)])
+ROUTES = [dict(dst="default", gateway=C.ROUTER, dev=C.LINK),
+          dict(dst=str(C.LAN), dev=C.LINK, scope="link", prefsrc=ADDRESS)]
+ROUTER = dict(dst=C.ROUTER, dev=C.LINK, lladdr="aa:bb:cc:dd:ee:ff", state=["REACHABLE"])
+IDENTITY = C.identity(ADDRESS, [LINK], ROUTES, [ROUTER])
+PROOF = dict(network=IDENTITY, client="192.168.1.20", name="phone", nonce="abcdef123456",
+             version=1, checked=1, volume=C.VOLUME)
+DNS = "Global: 9.9.9.9\nLink 2 (wlp2s0): 1.1.1.1\nLink 4 (other):"
+STUB = "nameserver 127.0.0.53\n"
+CONFIG = """http:
+  address: 127.0.0.1:3000
+users:
+  - name: owner
+    password: fixture
+dhcp:
+  enabled: false
+querylog:
+  enabled: true
+  file_enabled: true
+dns:
+  port: 5353
+  upstream_dns:
+    - https://dns.quad9.net/dns-query
+  allowed_clients:
+    - ::1
+    - 192.168.1.0/24
+    - 127.0.0.1
+"""
+PORTS = {f"5353/{p}": [{"HostIp": ADDRESS, "HostPort": "53"}] for p in ("tcp", "udp")}
+
+
+class Policy(unittest.TestCase):
+    def test_only_the_approved_wifi_and_one_host(self):
+        self.assertEqual(C.parse_conf(CONF), ADDRESS)
+        for bad in ["0.0.0.0", "*", "100.64.0.1", "127.0.0.1", "8.8.8.8", "172.17.0.1",
+                    "192.168.1.0", C.ROUTER, "192.168.1.255", "192.168.1.9/24", "::1", "192.168.2.10"]:
+            with self.assertRaises(ValueError, msg=bad):
+                C.parse_conf(CONF.replace(ADDRESS, bad))
+        for bad in [CONF.replace(C.LINK, "tailscale0"), CONF.replace("/24", "/25"),
+                    CONF.replace("/24", "/16"), CONF + "subnet=192.168.1.0/24\n",
+                    CONF + "enabled=yes\n", CONF.replace(str(C.LAN), "100.64.0.0/10")]:
+            with self.assertRaises(ValueError):
+                C.parse_conf(bad)
+
+    def test_mac_router_binding_routes_and_ordinary_reboot(self):
+        self.assertTrue(C.proof_ok(PROOF, IDENTITY))  # commissioned at epoch + 1, still valid
+        for key in IDENTITY:
+            self.assertFalse(C.proof_ok(PROOF, IDENTITY | {key: "changed"}))
+        for route in [dict(dst="192.168.0.0/16", dev="docker0"), dict(dst="192.168.1.4", dev="tailscale0"),
+                      ROUTES[0], dict(dst=str(C.LAN), dev=C.LINK, gateway="192.168.1.5")]:
+            with self.assertRaises(ValueError):
+                C.identity(ADDRESS, [LINK], ROUTES + [route], [ROUTER])
+        for link in [LINK | dict(operstate="DOWN"), LINK | dict(ifname="eth0"), LINK | dict(addr_info=[])]:
+            with self.assertRaises(ValueError):
+                C.identity(ADDRESS, [link], ROUTES, [ROUTER])
+
+    def test_docker_overlap_and_gateway(self):
+        for pool in [dict(Subnet="192.168.0.0/16"), dict(Subnet="192.168.1.128/25"),
+                     dict(Subnet="172.17.0.0/16", Gateway=ADDRESS)]:
+            with self.assertRaises(ValueError):
+                C.networks([dict(IPAM=dict(Config=[pool]), Driver="bridge", Name="other")])
+
+    def test_exact_disjoint_sets_and_no_dhcp(self):
+        Y.check_lan(CONFIG)
+        self.assertTrue(Y.problems(Y.parse(CONFIG), "100.99.103.28", "100.78.237.15")[0])
+        for item in ["100.64.0.0/10", "100.99.103.28", "172.30.53.1", str(C.LAN), "192.168.1.2"]:
+            with self.assertRaises(Y.Bad):
+                Y.check_lan(CONFIG + "    - " + item + "\n")
+        for item in ["::1", "127.0.0.1", str(C.LAN)]:
+            with self.assertRaises(Y.Bad):
+                Y.check_lan(CONFIG.replace("    - " + item + "\n", ""))
+        with self.assertRaises(Y.Bad):
+            Y.check_lan(CONFIG.replace("enabled: false", "enabled: true"))
+
+    def test_resolver_global_other_link_router_and_stub(self):
+        C.resolver(DNS, STUB, {C.LINK})
+        for server in [ADDRESS, "127.0.0.1:53", "100.78.237.15", "fe80::1%wlp2s0", C.ROUTER, "2001:db8::1"]:
+            for report in [DNS + " " + server, DNS.replace("9.9.9.9", server), DNS.replace("1.1.1.1", server)]:
+                with self.assertRaises(ValueError):
+                    C.resolver(report, STUB, {C.LINK})
+        for text in ["", "Global: 9.9.9.9", DNS + "\n???"]:
+            with self.assertRaises(ValueError):
+                C.resolver(text, STUB, {C.LINK})
+        with self.assertRaises(ValueError):
+            C.resolver(DNS, STUB + "nameserver " + C.ROUTER, {C.LINK})
+
+    def test_simulated_ingress_and_ipv6_bindings(self):
+        base = dict(family="ip", table=C.TABLE)
+        table = [{"table": dict(family="ip", name=C.TABLE)},
+                 {"chain": dict(**base, name="guard", type="filter", hook="prerouting", prio=-150, policy="accept")}]
+        entries = [{"rule": dict(**base, chain="guard", expr=e)} for e in C.rules(ADDRESS)]
+        C.firewall(dict(nftables=table + entries), ADDRESS)
+        for i in range(len(entries)):
+            with self.assertRaises(ValueError):
+                C.firewall(dict(nftables=table + entries[:i] + entries[i+1:]), ADDRESS)
+        # Evaluate the simulated kernel predicates against packets, not just rule counts.
+        def drops(dev, dest, client, proto, port):
+            fields = {"daddr": dest, "saddr": client, "iifname": dev, "dport": port}
+
+            def matches(term):
+                test = term["match"]
+                left, = test["left"].values()
+                if left.get("protocol") in ("tcp", "udp") and left["protocol"] != proto:
+                    return False
+                value = fields[left.get("field", left.get("key"))]
+                expected = test["right"]
+                equal = value.startswith("192.168.1.") if isinstance(expected, dict) else value == expected
+                return equal == (test["op"] == "==")
+            return any(all(matches(t) for t in e[:-1]) and e[-1] == {"drop": None} for e in C.rules(ADDRESS))
+
+        for proto in ("tcp", "udp"):
+            self.assertFalse(drops(C.LINK, ADDRESS, PROOF["client"], proto, 53))
+            for interface in ["tailscale0", "docker0", "br-example"]:
+                self.assertTrue(drops(interface, ADDRESS, PROOF["client"], proto, 53))
+            for source in [C.ROUTER, "192.168.2.90", "100.64.1.10"]:
+                self.assertTrue(drops(C.LINK, ADDRESS, source, proto, 53))
+            self.assertTrue(drops(C.LINK, C.PRIVATE, PROOF["client"], proto, 5353))
+        C.bindings(PORTS, ADDRESS)
+        for other in ["::", "2001:db8::1234", "0.0.0.0", "192.168.1.2", "100.64.0.1"]:
+            with self.assertRaises(ValueError):
+                C.bindings(PORTS | {"5353/tcp": [{"HostIp": other, "HostPort": "53"}]}, ADDRESS)
+
+
+class SimulatedLifecycle(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.proof = self.root / "commissioned.json"
+        self.config = self.root / "lan.conf"
+        self.config.write_text(CONF)
+        self.row = dict(Id="lan-only", State=dict(Running=False, Health=dict(Status="starting")))
+        self.events = []
+        self.identity = IDENTITY
+        self.source = PROOF["client"]
+
+        def fake_run(*args):
+            self.events.append(args)
+            if args[:2] == ("docker", "start"):
+                self.assertEqual(args[2], "lan-only")
+                self.row["State"]["Running"] = True
+            if args[:2] == ("docker", "stop"):
+                self.row["State"].update(Running=False, ExitCode=0, Status="exited")
+            if args[:2] == ("docker", "run"):
+                return CONFIG if "AdGuardHome.yaml" in args[-1] else "abcdef123456"
+            return ""
+
+        def observed():
+            C.parse_conf(self.config.read_text())
+            return self.identity
+
+        self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+        self.stack.enter_context(patch.dict(app["manage"].__globals__, ROOT=self.root, PAUSE=self.root / "paused",
+            PROOF=self.proof, run=fake_run, current=lambda: self.row, network=observed,
+            protected=lambda p: p.read_text(), inspect_instance=lambda row, address: C.bindings(PORTS, address),
+            scan=lambda nonce: {self.source}, secrets=type("Random", (), {"token_hex": lambda _: "abcdef123456"}),
+            time=type("Clock", (), {"sleep": lambda _: None, "time": lambda: 123})))
+
+    def test_tailnet_and_lan_matrix(self):
+        # LAN has no expiry. An old valid proof survives. Legacy expiring records do not qualify.
+        for ts in ("valid", "expired", "missing"):
+            for lan in ("valid", "missing", "legacy-expired", "changed", "off"):
+                with self.subTest(ts=ts, lan=lan):
+                    self.config.write_text(CONF)
+                    self.proof.unlink(missing_ok=True)
+                    self.row["State"]["Running"] = False
+                    if lan == "valid":
+                        self.proof.write_text(json.dumps(PROOF))
+                    elif lan == "changed":
+                        self.proof.write_text(json.dumps(PROOF | dict(network={})))
+                    elif lan == "legacy-expired":
+                        self.proof.write_text('{"expires":1}')
+                    elif lan == "off":
+                        self.config.unlink()
+                    record = dict(name="phone", device="100.64.1.2", ts="100.64.1.3", container="ts-only",
+                                  volume="ts-data", nonce="123456789abc", checked=1, expires=604801)
+                    if lan in ("valid", "off"):
+                        app["manage"]("--health", ())
+                    else:
+                        with self.assertRaises((ValueError, FileNotFoundError)):
+                            app["manage"]("--health", ())
+                    self.assertEqual(self.row["State"]["Running"], lan == "valid")
+                    self.assertEqual(Y.valid_evidence(record if ts != "missing" else None,
+                        "phone", record["device"], "ts-only", "ts-data", record["ts"],
+                        604801 if ts == "expired" else 42), ts == "valid")
+
+    def test_commission_flush_then_independent_reboot_and_pause(self):
+        app["manage"]("--check-clients-lan", ("phone", self.source))
+        self.assertTrue(self.row["State"]["Running"])
+        self.assertTrue(C.proof_ok(json.loads(self.proof.read_text()), IDENTITY))
+        self.assertEqual([a[1] for a in self.events if a[1] in ("start", "stop")], ["start", "stop", "start"])
+        self.assertLess(next(i for i, a in enumerate(self.events) if a[0] == "resolvectl"),
+                        self.events.index(("docker", "start", "lan-only")))
+        self.row["State"]["Running"] = False
+        app["manage"]("--health", ())
+        self.assertTrue(self.row["State"]["Running"])
+        app["manage"]("--stop-lan", ())
+        app["manage"]("--health", ())
+        self.assertFalse(self.row["State"]["Running"])
+        self.assertFalse(any("tailscale" in arg for call in self.events for arg in call))
+
+    def test_masked_client_never_commissions(self):
+        self.source = "172.30.53.1"
+        with self.assertRaises(ValueError):
+            app["manage"]("--check-clients-lan", ("phone", PROOF["client"]))
+        self.assertFalse(self.proof.exists())
+        self.assertFalse(self.row["State"]["Running"])
+
+
+if __name__ == "__main__":
+    unittest.main()

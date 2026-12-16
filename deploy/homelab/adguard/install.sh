@@ -70,6 +70,15 @@ evidence_days=7
 say() { printf '%s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
+case "${1:-}" in
+  --prepare-lan|--check-clients-lan|--validate-lan|--stop-lan|--start-lan)
+    exec python3 -I "$here/lan.py" "$@" ;;
+esac
+lan_status=0
+if [ "${1:-}" = --validate ] && [ "$#" = 1 ] && [ -d /etc/homelab-adguard-lan ]; then
+  python3 -I "$here/lan.py" --validate-lan || lan_status=1
+fi
+
 target=""
 if [ "${1:-}" = "--check-clients" ]; then
   [ "$#" = 2 ] && [ -n "$2" ] || fail "use --check-clients NAME"
@@ -244,7 +253,7 @@ port_note=""
 seed_msg=""
 
 if [ "$mode" = "--validate" ]; then
-  V_VERBOSE=1 v_start_gate && exit 0
+  V_VERBOSE=1 v_start_gate && exit "$lan_status"
   exit 1
 fi
 
@@ -322,6 +331,13 @@ foreign53() {
   else
     allow="$allow|127\.0\.0\.1"
     if [ "$dns_mode" = on ]; then allow="$allow|$ts_re"; fi
+  fi
+  # Only recognise the sibling's exact, running Docker mapping. No LAN CIDR exemption.
+  local sibling
+  if [[ $tcp53$udp53 == *192.168.1.* ]] && [ -d /etc/homelab-adguard-lan ]; then
+    if sibling="$(python3 -I "$here/lan.py" --listener 2>/dev/null)" && [[ -n $sibling ]]; then
+      allow="$allow|${sibling//./\\.}"
+    fi
   fi
   { addrs "$tcp53"; addrs "$udp53"; } | grep -vE "^($allow):$host_dns\$" | grep -v '^$' || true
 }
