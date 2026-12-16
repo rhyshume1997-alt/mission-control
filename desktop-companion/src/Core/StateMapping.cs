@@ -46,7 +46,7 @@ namespace MissionControlCompanion.Core
             var b = new Behaviour();
             // Everyone's link goes to Ozo's page, where the conversation is; Sys's goes to the security page.
             b.LinkPath = id == "sys" ? "/security" : "/assistant";
-            bool canMove = !reducedMotion && (hasWalkFrames || cfg.StillsMayGlide);
+            bool canMove = WalkPolicy.CanWalk(cfg.WalkingEnabled, cfg.Mode == "floating", reducedMotion, hasWalkFrames, cfg.StillsMayGlide);
             if (!cfg.Visible(id)) { b.Shown = false; b.Headline = "Hidden in settings."; return b; }
 
             if (id == "ozo" && feed.Mode == FeedMode.Live && feed.Snapshot != null)

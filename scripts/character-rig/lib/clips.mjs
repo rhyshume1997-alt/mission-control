@@ -79,6 +79,52 @@ export function locomotionPose(rig, { view, s, run = false }, p, extra = {}) {
   return merge({ view, parts }, extra);
 }
 
+/**
+ * The walk cycle proper (v2): eight frames at phase p = i / 8 that read as contact (0), down (1), passing (2), up (3), then
+ * the other leg. Per leg: a swing about the hip of about twice the old amplitude; the swinging leg is lifted clear of the
+ * ground (a translate up plus a shortening, the knee tucking) so the foot visibly leaves the floor between toe-off and
+ * contact, while the stance leg stays planted; the leading leg is drawn in front of the body in the front views (behind it
+ * in the back views); the forward leg is a little longer (nearer the camera). Arms counter-swing the legs by at least 6
+ * degrees (rigs with their hands in pockets get the same minimum). The torso bobs 3 px twice a cycle (lowest after each
+ * contact, highest after passing), leans 3 degrees into the direction of travel with the head counter-rotating, and the
+ * torso and head are squeezed a few per cent horizontally and shifted towards the direction of travel (a yaw cue), so left
+ * and right differ in more than the leg order. Nothing is a mirror of the other direction. Pure motion over the rig's
+ * parts: every pixel still comes from the approved art.
+ */
+export function walkPose(rig, { view, s }, p) {
+  const m = motionOf(rig);
+  const swing = Math.max(2 * m.legSwing, 13);
+  const armSwing = m.armSwing > 0 ? Math.max(2 * m.armSwing, 6) : 0;
+  const bob = Math.max(m.bob, 3);
+  const frontView = view !== "back";
+  const leg = (q) => {
+    const a = Math.cos(TAU * q);
+    const air = Math.max(0, Math.sin(TAU * (q - 0.5)));
+    const ahead = a > 0.15;
+    return {
+      rot: -s * swing * a,
+      dy: -7 * air,
+      sy: 1 + (frontView ? 0.05 : -0.03) * a - 0.15 * air,
+      z: ahead === frontView ? 2.6 : 1,
+    };
+  };
+  const arm = (q) => {
+    const a = Math.cos(TAU * q);
+    return { rot: -s * armSwing * a, sy: 1 - 0.05 * Math.max(0, a) };
+  };
+  const down = bob * Math.cos(2 * TAU * (p - 0.125));
+  const parts = {
+    legL: leg(p), legR: leg(p + 0.5),
+    torso: { dy: down, rot: s * 3 + m.sway * Math.sin(TAU * p) * (frontView ? 1 : -1), dx: s * 1.5 + Math.sin(TAU * p) * 0.8, sx: 0.95 },
+    head: { rot: -s * 1.2 - 0.5 * m.sway * Math.sin(TAU * (p - 0.08)), dy: 0.5 * Math.cos(2 * TAU * (p - 0.25)), dx: s * 1.5, sx: 0.96 },
+  };
+  const [same, opposite] = armsByLeg(rig, view);
+  if (same) parts[same] = arm(p + 0.5);
+  if (opposite) parts[opposite] = arm(p);
+  for (const e of rig.front.parts.filter((x) => x.role === "cloth")) parts[e.name] = { rot: s * (3 + 5 * Math.sin(TAU * (p + 0.2))) };
+  return { view, parts };
+}
+
 /** Merges extra per-part channels (adding rotations and offsets, multiplying scales) into a pose. */
 function merge(pose, extra) {
   for (const [name, ch] of Object.entries(extra.parts ?? {})) {
@@ -173,8 +219,8 @@ export function clipsFor(rig) {
   const m = motionOf(rig);
   const backNote = rig.back?.mode === "derived" ? "back view derived from the front art (no approved back art)" : "back view rigged from approved back art";
   for (const [d, cfg] of Object.entries(DIRS)) {
-    const note = cfg.view === "back" ? backNote : "front art; west-facing clips mirror the motion, not the art";
-    out[`walk_${d}`] = { poses: range(8, (i) => locomotionPose(rig, cfg, i / 8)), durationMs: ms(8, 110), loop: true, kind: "rigged-animation", note };
+    const note = cfg.view === "back" ? backNote : "front art; west-facing walks have their own phase, lean and yaw cue; the art itself is the front still";
+    out[`walk_${d}`] = { poses: range(8, (i) => walkPose(rig, cfg, i / 8)), durationMs: ms(8, 110), loop: true, kind: "rigged-animation", note };
     out[`run_${d}`] = { poses: range(6, (i) => locomotionPose(rig, { ...cfg, run: true }, i / 6)), durationMs: ms(6, 75), loop: true, kind: "rigged-animation", note };
     out[`stand_${d}`] = { poses: [restPose(cfg.view)], durationMs: [1000], loop: false, kind: "rigged-animation", note: cfg.view === "back" ? backNote : "the approved still itself" };
   }

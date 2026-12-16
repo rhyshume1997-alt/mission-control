@@ -13,20 +13,48 @@ namespace MissionControlCompanion.Tests
     static partial class Program
     {
         static int passed, failed;
+        /// <summary>Longest a single test may take (override with --timeout=ms). The slowest real test takes a few seconds.</summary>
+        static int TestTimeoutMs = 90000;
         static string current;
         static string repoRoot;
 
         static int Main(string[] args)
         {
+            var tm = args.Skip(1).Where(a => a.StartsWith("--timeout=")).Select(a => a.Substring(10)).FirstOrDefault();
+            if (tm != null) TestTimeoutMs = int.Parse(tm);
             repoRoot = args.Length > 0 ? args[0] : Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", ".."));
             var tests = typeof(Program).GetMethods(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
                 .Where(m => m.Name.StartsWith("Test_")).OrderBy(m => m.MetadataToken).ToList();
+            // Optional filters for a slow or stuck machine: --only=<regex> or --skip=<regex> on test names (after the repo path).
+            string only = args.Skip(1).Where(a => a.StartsWith("--only=")).Select(a => a.Substring(7)).FirstOrDefault();
+            string skip = args.Skip(1).Where(a => a.StartsWith("--skip=")).Select(a => a.Substring(7)).FirstOrDefault();
+            if (only != null) tests = tests.Where(m => System.Text.RegularExpressions.Regex.IsMatch(m.Name.Substring(5), only)).ToList();
+            if (skip != null) tests = tests.Where(m => !System.Text.RegularExpressions.Regex.IsMatch(m.Name.Substring(5), skip)).ToList();
             foreach (var t in tests)
             {
                 current = t.Name.Substring(5);
+                if (Environment.GetEnvironmentVariable("COMPANION_TESTS_VERBOSE") == "1") Console.WriteLine("...  " + current);
                 int before = failed;
-                try { t.Invoke(null, null); }
-                catch (System.Reflection.TargetInvocationException e) { Fail("threw " + e.InnerException.GetType().Name + ": " + e.InnerException.Message); }
+                // Every test runs on its own thread with a bounded time, so a hang fails that test instead of blocking the suite.
+                Exception thrown = null;
+                var runner = new System.Threading.Thread(() =>
+                {
+                    try { t.Invoke(null, null); }
+                    catch (System.Reflection.TargetInvocationException e) { thrown = e.InnerException; }
+                    catch (Exception e) { thrown = e; }
+                });
+                runner.IsBackground = true;
+                runner.SetApartmentState(System.Threading.ApartmentState.STA);
+                runner.Start();
+                if (!runner.Join(TestTimeoutMs))
+                {
+                    // Never carry on beside an abandoned thread: it could still be using the ports and files later tests need.
+                    Fail("HUNG: did not finish within " + TestTimeoutMs + " ms");
+                    Console.WriteLine("FAIL " + current + " (HUNG, exiting at once with code 2)");
+                    Console.Out.Flush();
+                    Environment.Exit(2);
+                }
+                else if (thrown != null) Fail("threw " + thrown.GetType().Name + ": " + thrown.Message);
                 Console.WriteLine((failed == before ? "ok   " : "FAIL ") + current);
             }
             Console.WriteLine();
@@ -120,6 +148,7 @@ namespace MissionControlCompanion.Tests
         static void Test_Demo_IdlesOnlyAndSaysSo()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.WalkingEnabled = true;
             var feed = FeedState.Demo(null);
             foreach (var id in Cast.Ids)
             {
@@ -136,6 +165,7 @@ namespace MissionControlCompanion.Tests
         static void Test_GlideSettingLetsStillsMove()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.WalkingEnabled = true;
             cfg.StillsMayGlide = true;
             True(StateMapping.For("chatgpt", FeedState.Demo(null), cfg, false, false).MayStroll, "chatgpt may glide when allowed");
         }
@@ -174,6 +204,7 @@ namespace MissionControlCompanion.Tests
         static void Test_LiveStatesMap()
         {
             var cfg = CompanionConfig.Defaults();
+            cfg.WalkingEnabled = true;
             var feed = Live(0,
                 S("chatgpt", Presence.Available, "idle", "Ready."),
                 S("gemini", Presence.Live, "wait", "Waiting for your approval."),

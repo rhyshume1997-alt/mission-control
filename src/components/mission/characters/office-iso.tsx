@@ -56,6 +56,7 @@ type Props = {
   snapshot: OfficeSnapshot | null;
   onOpen: (id: CharacterId) => void;
   label: string;
+  walkingEnabled?: boolean;
   timeScale: number;
   /** Sys's sources' reading timestamps (real in the office, a labelled fixture in the lab). */
   readings: ReadingStamps | null;
@@ -420,7 +421,7 @@ const seatedPoses = new Set<IsoPose>(["seated", "seated-typing", "idle-doze"]);
 const SEATED_CROP = 0.7;
 const SEAT_HEIGHT = 0.4;
 
-export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label, timeScale, readings, incident, pendingApprovals, onFail }: Props) {
+export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label, timeScale, walkingEnabled, readings, incident, pendingApprovals, onFail }: Props) {
   const reducedMotion = useReducedMotion();
   const roomRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -429,7 +430,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
   const proj = useMemo(() => (room.w > 0 ? projection(room.w, room.h) : null), [room.w, room.h]);
   const actorSize = proj ? Math.round(proj.tile * 1.15) : 0;
   const project = useCallback((p: { x: number; y: number }) => (proj ? proj.toScreen(roomToFloor(p)) : { x: 0, y: 0 }), [proj]);
-  const { visuals, register, world, statuses: live } = useLivingOffice(statuses, { room, size: actorSize, project }, reducedMotion, timeScale);
+  const { visuals, register, world, statuses: live } = useLivingOffice(statuses, { room, size: actorSize, project }, reducedMotion, timeScale, walkingEnabled);
 
   // Live inputs read by the render loop without rebuilding the scene.
   const inputs = useRef({ pendingApprovals, inferenceBusy: !!snapshot?.inferenceBusy, onOpen, timeScale });
@@ -442,7 +443,7 @@ export default function IsoOffice({ manifest, statuses, snapshot, onOpen, label,
 
   // Sys and his screens: a new reading (its own timestamp changed) sends him to his desk to look for a few seconds.
   const check = useRef<ScreenCheck>(noScreenCheck);
-  const simNow = useCallback(() => (reducedMotion || !world.current ? performance.now() / 1000 : world.current.time), [reducedMotion, world]);
+  const simNow = useCallback(() => (!walkingEnabled || reducedMotion || !world.current ? performance.now() / 1000 : world.current.time), [walkingEnabled, reducedMotion, world]);
   useEffect(() => {
     const sys = live.current.find((s) => s.id === "sys");
     const eligible = sysCanCheck(sys);
