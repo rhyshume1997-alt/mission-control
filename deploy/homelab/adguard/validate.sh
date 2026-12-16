@@ -154,7 +154,9 @@ load_devices() {
   device="$(IFS=,; echo "${clients[*]}")"
 }
 grant_ok() {
-  [ -n "$roster" ] && [ -f "$state_dir/grant-confirmed" ] &&
+  local current_list
+  current_list="$(cfgpy clients --ts "$ts_ip" < "$state_dir/devices.list")" || return 1
+  [ -n "$roster" ] && [ "$current_list" = "$roster" ] && [ -f "$state_dir/grant-confirmed" ] &&
     awk -v d="$roster" -v t="$ts_ip" 'NR==1 && NF==3 && $1==d && $2==t {f=1} END{exit !(f && NR==1)}' "$state_dir/grant-confirmed"
 }
 evidence_ok() {

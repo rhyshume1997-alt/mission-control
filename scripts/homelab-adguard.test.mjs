@@ -242,7 +242,7 @@ const CHECK = (cfg, dev = DEVICE) => cfgpy(["check", "--device", dev, "--ts", TS
 const NONCE = "0123456789ab";
 const qline = (ip, nonce = NONCE, host = `${nonce}.adguard-check.invalid`) => `${JSON.stringify({ IP: ip, T: "2026-12-07T10:00:00Z", QH: host })}\n`;
 const nowS = () => Math.floor(Date.now() / 1000);
-const EVID = (o = {}) => JSON.stringify({ container: "c-id-1", volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked: nowS(), expires: nowS() + 7 * 86400, ...o });
+const EVID = (o = {}, checked = nowS()) => JSON.stringify({ container: "c-id-1", volume: "adguard_adguard-data", name: "phone", device: DEVICE, ts: TS, nonce: NONCE, checked, expires: checked + 7 * 86400, ...o });
 
 test("config-check.py: account and ports read the real keys; a duplicate key, flow style, an anchor or a tab is 'unknown', never a pass", bashOpts, () => {
   assert.equal(cfgpy(["account"], FIXTURE()).out, "ready");
@@ -838,7 +838,7 @@ test("install --confirm-grant: records the owner's statement for this device and
 });
 
 test("install --check-clients: the device's own address for this run's random name publishes it and stores evidence; every other outcome puts DNS back on loopback and stores none", bashOpts, () => {
-  const CC = { ...PRE, grant: true, nonce: NONCE };
+  const CC = { ...PRE, grant: true };
   const ok = runInstall(["--check-clients", "phone"], { ...CC, querylog: qline(DEVICE) + qline(DEVICE) });
   assert.equal(ok.status, 0, ok.out);
   assert.match(ok.out, new RegExp(`look up this name:   nslookup ${NONCE}\\.adguard-check\\.invalid ${re(TS)}`));
@@ -873,7 +873,7 @@ test("install --check-clients: the device's own address for this run's random na
 });
 
 test("install --check-clients: a query that reaches the disk only when AdGuard is stopped is found after the flush, evidence is stored and it starts again only through the validator", bashOpts, () => {
-  const r = runInstall(["--check-clients", "phone"], { ...PRE, grant: true, nonce: NONCE, querylog: qline(DEVICE), logAfterStop: true });
+  const r = runInstall(["--check-clients", "phone"], { ...PRE, grant: true, querylog: qline(DEVICE), logAfterStop: true });
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /stopping AdGuard for a moment so it writes its log to disk/);
   assert.ok(r.stopped && r.restarted && r.running);
@@ -888,7 +888,7 @@ test("install --check-clients: refused before anything starts without the grant,
     ["the config is not the reviewed one", { ...READY, device: DEVICE, grant: true }, /not the reviewed one/],
     ["no admin account yet", { device: DEVICE, grant: true }, /make AdGuard's admin account first/],
   ]) {
-    const r = runInstall(["--check-clients", "phone"], { nonce: NONCE, querylog: qline(DEVICE), ...s });
+    const r = runInstall(["--check-clients", "phone"], { querylog: qline(DEVICE), ...s });
     assert.notEqual(r.status, 0, label);
     assert.match(r.out, why, label);
     nothingStarted(r, label);
@@ -1332,7 +1332,7 @@ test("missing, expired or reused evidence for one of three means loopback and no
   const good = { ...three, proofs: { tablet: tabletProof, pc: pcProof }, recordedTs: TS, running: false };
   const boot = runBoot([], good);
   assert.equal(boot.status, 0, boot.out);
-  for (const change of [null, { checked: nowS() - 700000, expires: nowS() - 95200 }, { nonce: NONCE }, { name: "phone" }]) {
+  for (const change of [null, { checked: 100, expires: 604900 }, { nonce: NONCE }, { name: "phone" }]) {
     const proofs = { tablet: tabletProof };
     if (change) proofs.pc = JSON.stringify({ ...JSON.parse(pcProof), ...change });
     const scenario = { ...good, proofs };
@@ -1354,6 +1354,13 @@ test("one named challenge at a time, stopped between successes, published only a
   assert.ok(!first.running && first.stopped);
   assert.match(first.out, /tablet needs a fresh check/);
   assert.equal(JSON.parse(first.state["client-source-phone.json"]).name, "phone");
+  const second = runInstall(["--check-clients", "tablet"], {
+    ...three, evidence: false, querylog: qline(tablet),
+  });
+  assert.equal(second.status, 0, second.out);
+  assert.ok(second.stopped && !second.running);
+  assert.match(second.out, /from tablet/);
+  assert.equal(second.state["client-source-phone.json"], null);
   const proofs = { tablet: tabletProof, pc: pcProof };
   const last = check({ proofs, running: false, logAfterStop: true });
   assert.equal(last.status, 0, last.out);
@@ -1446,7 +1453,7 @@ test("admin port: seed rollback rechecks the original port before any restart", 
 
 test("admin port: failed source checks keep the selected mapping during loopback recovery", bashOpts, () => {
   const custom = { webRecord: "3010", occ3000: "127.0.0.1:3000" };
-  const recovery = runInstall(["--check-clients", "phone"], { ...PRE, ...custom, grant: true, nonce: NONCE, querylog: "" });
+  const recovery = runInstall(["--check-clients", "phone"], { ...PRE, ...custom, grant: true, querylog: "" });
   assert.equal(recovery.status, 1, recovery.out);
   assert.ok(recovery.running && recovery.bind === "127.0.0.1", recovery.out);
   assert.match(recovery.calls, /bind=127\.0\.0\.1 web=3010/);

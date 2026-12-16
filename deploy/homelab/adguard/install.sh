@@ -80,7 +80,7 @@ fi
 mode="${1:-}"
 case "$mode" in ""|--apply-seed|--serve|--stop|--check-clients|--confirm-grant|--validate) ;; *) fail "unknown option: $mode (use --apply-seed, --confirm-grant, --check-clients, --validate, --serve or --stop)" ;; esac
 [ "$(id -u)" -eq 0 ] || fail "run it with sudo (Docker needs it on this machine)."
-for tool in docker ss curl getent grep awk flock python3 ps; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
+for tool in docker ss curl getent grep awk paste od flock python3 ps; do command -v "$tool" >/dev/null || fail "$tool is not installed."; done
 docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is not installed."
 
 state_dir="${HOMELAB_ADGUARD_STATE_DIR:-/etc/homelab-adguard}" # changed only by the tests; holds no secret
@@ -273,6 +273,10 @@ decide_dns() {
   if [ "$mode" = "--check-clients" ]; then
     grant_ok || fail "you have not confirmed the Tailscale grant for $device and $ts_ip. Apply tailnet-grants.example.hujson, check an unauthorised device cannot reach port 53, then run --confirm-grant. Nothing was changed."
     dns_mode=on; probing=1; return 0
+  fi
+  if [ "$mode" = "--apply-seed" ]; then
+    dns_why="DNS is not on the Tailscale address yet: --confirm-grant, then --check-clients NAME"
+    return 0
   fi
   cur="$(cid_of)"
   sb=""; [ -z "$cur" ] || sb="$(saved_bindings "$cur" 2>/dev/null || true)"
@@ -568,6 +572,14 @@ check_web_start() {
   web_record_matches && id="$(cid_of)" && [ -n "$id" ] && owned_ct "$id" && web_slot "$id"
 }
 check_web_start || fail "admin port $web_port occupied, mismatched or unreadable before start."
+# Compose may have replaced the container during creation. Check again before publication.
+if [ "$dns_mode" = on ]; then
+  if [ "$probing" = 1 ]; then
+    grant_ok || unsafe "device list or grant changed before the check"
+  else
+    v_start_gate && [ "$gate_mode" = tailnet ] || unsafe "tailnet validation failed before start"
+  fi
+fi
 say "Starting AdGuard Home (admin page on loopback; DNS on $dns_bind$([ "$dns_mode" = on ] || echo ", loopback only"))..."
 seed_swapped=0; stopped_for_seed=0
 started=1
