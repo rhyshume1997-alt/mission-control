@@ -4,7 +4,10 @@ import type { ChildProcess } from "node:child_process";
 // A killed grandchild belongs to the host's init once its parent dies. In some
 // containers init never collects the exit status, so signal 0 still succeeds.
 // Only an explicit zombie state or a missing PID proves termination.
-export function fixtureRunning(pid: number): boolean {
+// The process can be reaped between the signal check and the procfs read. Linux
+// then fails the read with ESRCH (or ENOENT), so both fall through to a fresh
+// signal check instead of failing the test. `readStat` is only for tests.
+export function fixtureRunning(pid: number, readStat: (path: string) => string = (path) => readFileSync(path, "utf8")): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid fixture PID");
   try {
     process.kill(pid, 0);
@@ -14,10 +17,11 @@ export function fixtureRunning(pid: number): boolean {
   }
   if (process.platform !== "linux") return true;
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readStat(`/proc/${pid}/stat`);
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 4) !== "Z ";
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ESRCH") throw error;
     // A missing procfs mount must never turn a live child into a pass.
     try { process.kill(pid, 0); return true; }
     catch (again) {
