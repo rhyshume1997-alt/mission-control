@@ -1,3 +1,5 @@
+import { authoriseVoice } from "./voice-authorise.ts";
+import { site as voiceSite } from "../voice-ticket.ts";
 import { desktopBusy, lowRam, voiceService, windowsSpeech } from "./voice.ts";
 import { missing, type VoiceRequest, type VoiceService } from "../characters/voices.ts";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -475,6 +477,20 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    if (path === "/api/v1/voice/authorise" && method === "POST") {
+      const user = deviceAdmin(ctx, request);
+      if (user instanceof Response) return user;
+      if (ctx.config.publicOrigin !== voiceSite || request.headers.get("origin") !== voiceSite ||
+          process.env.MC_DESKTOP_VOICE !== "1") return json({ error: "not_found" }, 404);
+      const body = await readJson(request, 1024);
+      const current = deviceAdmin(ctx, request);
+      if (current instanceof Response || current.sessionId !== user.sessionId || !ctx.platform.allowed("assistant", current))
+        return json({ error: "unauthorized" }, 403);
+      if (ctx.agents.stopped() || ctx.inference.busy()) return json({ error: "paused" }, 403);
+      const proof = authoriseVoice(body, current, ctx.agents.controlMode(), chat =>
+        !!ctx.db.prepare("select id from ws_chats where owner = ? and id = ? and archived = 0").get(current.id, chat));
+      return proof ? json(proof, 200, new Headers({"cache-control": "no-store"})) : json({ error: "unavailable" }, 403);
+    }
     if (path === "/api/v1/voice" && method === "POST") {
       const user = deviceAdmin(ctx, request);
       if (user instanceof Response) return user;

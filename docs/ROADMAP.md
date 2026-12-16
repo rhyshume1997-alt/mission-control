@@ -163,7 +163,7 @@ monthly reports, prospect research and content support. Client data stays isolat
 
 **Implemented in part. Physical validation and integration with the existing desktop deployment outstanding.**
 The [web prototype](VOICES.md) supports local speech and editable dictation. The companion hotkey remains outstanding.
-The [desktop integration proposal](VOICES-ARCHITECTURE.md) awaits review.
+The [Chromium desktop bridge](VOICES-ARCHITECTURE.md) is disabled pending owner installation and physical checks.
 
 ## 11. Reliability
 

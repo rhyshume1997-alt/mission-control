@@ -1,6 +1,54 @@
 # Character voices
 
-**Implemented in part.** Only the isolated Windows loopback prototype can use these adapters. The Lenovo site has no desktop audio connection. See the [architecture proposal](VOICES-ARCHITECTURE.md) before any integration. No installation is part of this change.
+## Chromium on the Windows desktop
+
+**Owner instructions, NOT RUN.** The bridge starts off. These steps need separate approval from Rhys before any live change. The Lenovo keeps the existing session and conversation. The extension uses its own popup for speech. The older Local voice checkbox below belongs to the separate loopback prototype.
+
+### Prepare a reviewed build
+
+1. Use the same reviewed revision on both machines. On Windows put the repository at `C:\MissionVoice\app` with its locked dependencies installed using `npm ci`. Use an approved Node 22 release with built in TypeScript support (22.18 or later in that line). Restrict write access to the owner and administrators. Keep the trusted Chrome profile free of other unpacked extensions. An extension ID identifies a registration, it doesn't authenticate files modified by someone with local access.
+2. On the Lenovo create a dedicated Ed25519 key outside the checkout and web root. For example, in a private directory run `umask 077`, `openssl genpkey -algorithm ED25519 -out voice-private.pem` and `openssl pkey -in voice-private.pem -pubout -out voice-public.pem`. Give only the service account read access to the private key. Mount it read only in the app container. Set `MC_VOICE_SIGNING_KEY_FILE` to its path inside that container. Check `MC_PUBLIC_ORIGIN=https://homelab.tail2152e0.ts.net`. Leave the switch off.
+3. Copy only `voice-public.pem` to the desktop. Compare its SHA256 on both machines. Put it in a private, local, writable folder `C:\MissionVoice\assets`. The replay database lives there. Never put the Lenovo private key or a worker credential in the popup or launcher.
+4. Review the versions and licences below. Provide the listed whisper.cpp executable and English model in that folder. For Piper include the executable with its runtime files and two compatible voices named `ozo.onnx` and `sys.onnx`, each with its matching `.onnx.json`. For the explicit lightweight alternative use `MC_VOICE_TTS=espeak` and the complete eSpeak NG distribution instead. No automatic download or remote speech service exists.
+5. Generate a random local pipe name with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Use the same 64 characters for `MC_VOICE_PIPE` in the existing worker service environment and the launcher below. Keep this value private. Use one worker on the machine. Check the worker runs the reviewed build. Keep job execution gates closed.
+
+### Register only after approval
+
+Create `C:\MissionVoice\voice.cmd` with the following contents, substituting the local pipe name and verifying the absolute Node path. Keep the switches off until the comparison is authorised. Standard output belongs exclusively to Chrome.
+
+```bat
+@echo off
+setlocal
+set "MC_DESKTOP_VOICE=0"
+set "MC_VOICE_PIPE=REPLACE_WITH_LOCAL_VALUE"
+set "MC_VOICE_DIR=C:\MissionVoice\assets"
+set "MC_VOICE_TTS=piper"
+"C:\Program Files\nodejs\node.exe" "C:\MissionVoice\app\workers\desktop\voice-native.ts" "%~1"
+```
+
+In the owner's Chrome profile open `chrome://extensions`, turn on Developer mode and load only `desktop-companion\voice-extension` unpacked. Check the ID is `almalkglliokdfmplheieedeklgnndkl` and site access is limited to the approved site. Stop on any mismatch. The manifest contains a public identity key. Keep the reviewed files protected and remove developer access after the pilot.
+
+For Google Chrome, check the following per user registry key is unused. Stop if it already exists. Register the supplied manifest from Command Prompt only after checking its path and single allowed origin.
+
+```bat
+reg add "HKCU\Software\Google\Chrome\NativeMessagingHosts\net.missioncontrol.voice" /ve /t REG_SZ /d "C:\MissionVoice\app\workers\desktop\voice-host.json"
+```
+
+To start an approved comparison set `MC_DESKTOP_VOICE=1` in the launcher and the existing worker environment. Restart that worker. Set the same switch on the Lenovo service last and restart it in an approved window. This needs no second site or TCP listener. Confirm the clocks agree. A paused mode, global stop, stale readings, competing worker job or unavailable worker prevents use. Leave executor gates alone.
+
+### Ozo and Sys comparison, NOT RUN
+
+Sign in as the operator in Chrome on Windows. Open an existing chat in Normal mode. Select a short visible passage, open the extension and choose **Read as Ozo**. Check the subtitles and **Mute and cancel**. Reopen and repeat the same words with **Read as Sys** at the same volume. Record intelligibility, whether the voices are distinct, start delay, CPU and memory. Repeat with the explicit eSpeak setting only if desired.
+
+In an empty message open the extension and choose **Prepare microphone**. Hold **Hold to talk**. Grant microphone permission only to the reviewed extension. If the prompt closes the popup, reopen and press again. Speak after **Listening** appears. Release within 30 seconds. Edit the draft and check history stays unchanged until you press **Send** once. Use harmless text. Never use voice as an approval.
+
+Repeat while switching tabs, signing out, changing chat and opening Resolve. Check the device closes, playback stops and no late draft appears. Check contention alongside Qwen. Inspect network traffic and temporary folders for audio. Verify the worker resumes after cancellation. Treat unexpected behaviour as a reason to stop the trial.
+
+### Stop and remove
+
+Mute and close the popup. Remove the Lenovo switch and restart the service under the same change controls. Disable the launcher and worker switches and restart the worker. Remove the extension and only the registry key created above. Remove the dedicated key mount and retire the key pair. Keep the replay database while its key is trusted. Check plain text chat still works. No live step in this section has been run.
+
+## Separate loopback prototype
 
 ## Prototype configuration
 

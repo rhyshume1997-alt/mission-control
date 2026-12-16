@@ -1,0 +1,9 @@
+{
+  "name": "net.missioncontrol.voice",
+  "description": "Local Mission Control speech",
+  "path": "C:\\MissionVoice\\voice.cmd",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://almalkglliokdfmplheieedeklgnndkl/"
+  ]
+}
