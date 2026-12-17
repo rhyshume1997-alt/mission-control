@@ -1,0 +1,39 @@
+# EXAMPLE ONLY. Not installed and not enabled by anything in this repository. Read README.md in this folder first.
+# A read-only monitor for the Lenovo's Wi-Fi. It runs as its own unprivileged user and cannot change the network.
+# Only creating that user and copying this file need root, once. See README.md, "Install on the Lenovo".
+[Unit]
+Description=Wi-Fi soak monitor (read-only link, signal and disconnect log)
+After=network.target
+
+[Service]
+Type=simple
+User=wifisoak
+Group=wifisoak
+# Lets the user read the journal. This is the only extra group, and it is read-only.
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/python3 /opt/homelab-adguard/deploy/homelab/wifi-soak/lenovo-collector.py run --iface wlp2s0
+StateDirectory=wifi-soak
+StateDirectoryMode=0750
+UMask=0027
+# Restarting here only restarts this monitor if it crashes. It never restarts anything else.
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
+# No privileges, no writes outside its own log folder, no network of its own.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=96M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

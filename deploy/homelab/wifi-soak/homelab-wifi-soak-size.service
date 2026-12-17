@@ -1,0 +1,16 @@
+# EXAMPLE ONLY. Not installed and not enabled. Optional. Rotation already bounds the log size (see README.md), so this is not needed.
+# It is here only to show that nothing about the monitor needs a timer to keep the disk safe.
+# Delete this file if you do not want it; the monitor works without it.
+[Unit]
+Description=Report the size of the Wi-Fi soak logs (read only)
+
+[Service]
+Type=oneshot
+User=wifisoak
+Group=wifisoak
+ExecStart=/usr/bin/du -sh /var/lib/wifi-soak
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
