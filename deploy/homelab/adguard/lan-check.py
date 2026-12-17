@@ -74,7 +74,8 @@ def identity(address, links, routes, neighbours):
         connected += 1
     require(connected == defaults == 1, "Missing or duplicate LAN or default route")
     router, = neighbours
-    require(router["dst"] == ROUTER and router["dev"] == LINK
+    # `ip -j neigh show ... dev wlp2s0` omits "dev" because the query already filters on it.
+    require(router["dst"] == ROUTER and router.get("dev", LINK) == LINK
             and set(router["state"]) <= {"REACHABLE", "STALE", "DELAY", "PROBE", "PERMANENT"}
             and router["state"], "Router is unavailable")
     return dict(interface=LINK, address=address, subnet=str(LAN), mac=mac(link["address"]),

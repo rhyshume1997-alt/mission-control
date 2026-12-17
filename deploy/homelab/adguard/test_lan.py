@@ -181,6 +181,15 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 C.identity(ADDRESS, [link], ROUTES, [ROUTER])
 
+    def test_router_neighbour_as_ip_prints_it(self):
+        # Real `ip -j neigh show to 192.168.1.1 dev wlp2s0` output has no "dev" key.
+        real = {k: v for k, v in ROUTER.items() if k != "dev"}
+        self.assertEqual(C.identity(ADDRESS, [LINK], ROUTES, [real]), IDENTITY)
+        for bad in [ROUTER | dict(dev="eth0"), real | dict(state=["FAILED"]), real | dict(state=[]),
+                    real | dict(dst="192.168.1.5")]:
+            with self.assertRaises(ValueError):
+                C.identity(ADDRESS, [LINK], ROUTES, [bad])
+
     def test_docker_overlap_and_gateway(self):
         for pool in [dict(Subnet="192.168.0.0/16"), dict(Subnet="192.168.1.128/25"),
                      dict(Subnet="172.17.0.0/16", Gateway=ADDRESS)]:
