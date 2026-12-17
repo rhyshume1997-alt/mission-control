@@ -166,6 +166,13 @@ class Collector:
             nxt += seconds
             self.stop.wait(max(0.0, nxt - time.monotonic()))
 
+    @staticmethod
+    def drain(stream, into, limit=20):
+        # keep the first few lines journalctl says on stderr (permission problems, usually); read line by line so a quiet journalctl never blocks us
+        for line in stream:
+            if len(into) < limit:
+                into.append(line)
+
     def journal_state(self, state, **extra):
         self.write({"k": "journal", "state": state, **extra})
 
@@ -190,7 +197,7 @@ class Collector:
             rc, announced = None, False
             try:
                 self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
-                threading.Thread(target=lambda p=self.proc: err.append(p.stderr.read(4096)), daemon=True).start()
+                threading.Thread(target=self.drain, args=(self.proc.stderr, err), daemon=True).start()
                 self.stop.wait(2)
                 text = "".join(err)
                 if self.proc.poll() is None and not re.search(r"insufficient permissions|No journal files|Failed to", text, re.I):
