@@ -20,7 +20,7 @@
  * `process.env`, which is why the merge has to happen before Vite starts.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,6 +82,29 @@ export function exitStatusFromChild(code, signal) {
   return code ?? 1;
 }
 
+/**
+ * How to launch `command` on `platform`.
+ *
+ * POSIX runs the command as given, exactly as before. On Windows, npm installs a bin as a
+ * `.cmd` shim, which `spawn` cannot find without an extension and refuses to run without a
+ * shell (and a shell would mean escaping arguments). So a bare command naming an installed
+ * package is run through its own JavaScript entry (the package's `bin` field) with this
+ * Node binary: no shell, arguments passed through untouched. Anything else is run as given.
+ */
+export function resolveLaunch(command, args, root, platform = process.platform) {
+  const plain = { command, args };
+  if (platform !== "win32" || !/^[a-z0-9][a-z0-9._-]*$/i.test(command)) return plain;
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, "node_modules", command, "package.json"), "utf8"));
+    const rel = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[command];
+    if (typeof rel !== "string") return plain;
+    const entry = join(root, "node_modules", command, rel);
+    return existsSync(entry) ? { command: process.execPath, args: [entry, ...args] } : plain;
+  } catch {
+    return plain;
+  }
+}
+
 /** The workspace root (this file lives in `<root>/scripts/`). */
 export function projectRoot() {
   return dirname(dirname(fileURLToPath(import.meta.url)));
@@ -110,8 +133,10 @@ function main(argv) {
     console.error("usage: node scripts/with-app-env.mjs <command> [args…]");
     process.exit(2);
   }
-  const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
+  const root = projectRoot();
+  const env = mergeAppEnv(readAppEnv(root), process.env);
+  const launch = resolveLaunch(command, args, root);
+  const child = spawn(launch.command, launch.args, { stdio: "inherit", env });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));

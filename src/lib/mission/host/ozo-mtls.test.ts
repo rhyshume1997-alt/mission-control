@@ -6,7 +6,8 @@ import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, type TestContext } from "node:test";
+import { connect } from "node:tls";
 import { configuredOllama, privateOllama } from "./ozo-provider.ts";
 import { ozoProvider } from "./router.ts";
 import type { HostConfig } from "./config.ts";
@@ -34,7 +35,39 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
   let port: number;
   let fingerprint: string;
   let files: Record<string, string>;
+  let interception: string | undefined;
   const read = (name: string) => readFileSync(files[name]!);
+
+  // Some Windows security products (for example Norton Web/Mail Shield) intercept TLS even on
+  // loopback and re-sign the server certificate with their own root. The handshake tests then
+  // see a certificate that never came from this fixture, and they correctly refuse it. Verification
+  // is never relaxed: when the certificate the client receives is not the fixture's own, those
+  // tests are skipped with the reason printed, and under CI (CI is set) the suite fails instead.
+  function probeInterception(): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      const socket = connect({ host: "127.0.0.1", port, servername: host, rejectUnauthorized: false }, () => {
+        const received = socket.getPeerCertificate().fingerprint256;
+        socket.destroy();
+        resolve(
+          received === fingerprint
+            ? undefined
+            : "loopback TLS is being intercepted and re-signed by a local security product " +
+                "(the server certificate received is not the fixture's); exclude 127.0.0.1 or Node from its TLS/web scanning to run this test",
+        );
+      });
+      socket.on("error", () => {
+        resolve(undefined); // Not an interception signal: let the real tests report the failure.
+      });
+    });
+  }
+  const handshake = (body: () => Promise<void>) => async (t: TestContext) => {
+    if (interception) {
+      if (process.env.CI) assert.fail(interception);
+      t.skip(interception);
+      return;
+    }
+    await body();
+  };
 
   // Same certificate profile as deploy/ozo-relay/new-ozo-certs.ps1.
   function issue(name: string, subject: string, ca?: string, san?: string, usage?: "serverAuth" | "clientAuth") {
@@ -86,6 +119,7 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
     );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     port = (server.address() as AddressInfo).port;
+    interception = await probeInterception();
   });
 
   after(() => {
@@ -107,28 +141,28 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
   }
   const signal = () => AbortSignal.timeout(5000);
 
-  it("lists only approved models from a pinned server with a valid client certificate", async () => {
+  it("lists only approved models from a pinned server with a valid client certificate", handshake(async () => {
     assert.deepEqual(await provider().models(signal()), [approved]);
-  });
+  }));
 
-  it("offers no models when the installed Ollama release is not the pinned one", async () => {
+  it("offers no models when the installed Ollama release is not the pinned one", handshake(async () => {
     assert.deepEqual(await provider({ version: "0.40.19" }).models(signal()), []);
-  });
+  }));
 
-  it("refuses a server whose certificate does not match the pin", async () => {
+  it("refuses a server whose certificate does not match the pin", handshake(async () => {
     await assert.rejects(
       provider({ fingerprint: fingerprint.replace(/^[0-9A-F]{2}/, (x) => (x === "00" ? "01" : "00")) }).models(signal()),
       /provider_identity/,
     );
-  });
+  }));
 
-  it("refuses a server certificate issued for another name", async () => {
+  it("refuses a server certificate issued for another name", handshake(async () => {
     await assert.rejects(provider({ host: "other.home.internal" }).models(signal()), (error: NodeJS.ErrnoException) =>
       error.code === "ERR_TLS_CERT_ALTNAME_INVALID",
     );
-  });
+  }));
 
-  it("is refused by the server when the client certificate is from another authority", async () => {
+  it("is refused by the server when the client certificate is from another authority", handshake(async () => {
     await assert.rejects(
       provider({
         tls: { ca: read("ca.crt"), cert: read("rogue-client.crt"), key: read("rogue-client.key") },
@@ -137,7 +171,7 @@ describe("Ozo mTLS transport", { skip: hasOpenssl() ? false : "openssl is not in
       (error: NodeJS.ErrnoException) =>
         /^ERR_SSL_|^ECONNRESET$|^EPIPE$/.test(error.code ?? "") || /alert|socket hang up/i.test(error.message),
     );
-  });
+  }));
 
   it("fails closed when the endpoint is unavailable", async () => {
     const closed = createServer();

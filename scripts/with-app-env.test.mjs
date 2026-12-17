@@ -11,6 +11,7 @@ import {
   parseAppEnv,
   projectRoot,
   readAppEnv,
+  resolveLaunch,
 } from "./with-app-env.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -125,4 +126,27 @@ test("the CLI still runs when invoked through a symlinked path", async () => {
     PRINT_FLAG,
   ]);
   assert.equal(stdout, "false");
+});
+
+test("a bare command is launched as given on POSIX", () => {
+  const root = mkdtempSync(join(tmpdir(), "app-env-launch-"));
+  assert.deepEqual(resolveLaunch("vite", ["build"], root, "linux"), { command: "vite", args: ["build"] });
+});
+
+test("on Windows an installed package bin runs through node, without a shell", () => {
+  const root = mkdtempSync(join(tmpdir(), "app-env-launch-"));
+  const pkg = join(root, "node_modules", "fakebin");
+  mkdirSync(join(pkg, "bin"), { recursive: true });
+  writeFileSync(join(pkg, "bin", "cli.js"), "");
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ bin: { fakebin: "bin/cli.js" } }));
+  assert.deepEqual(resolveLaunch("fakebin", ["--x", "a b;c"], root, "win32"), {
+    command: process.execPath,
+    args: [join(pkg, "bin", "cli.js"), "--x", "a b;c"],
+  });
+  // Unknown packages, absolute paths and path-like names are left exactly as given.
+  assert.deepEqual(resolveLaunch("missing", ["1"], root, "win32"), { command: "missing", args: ["1"] });
+  assert.deepEqual(resolveLaunch(process.execPath, ["-e", "1"], root, "win32"), {
+    command: process.execPath,
+    args: ["-e", "1"],
+  });
 });
