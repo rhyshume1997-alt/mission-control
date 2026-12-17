@@ -190,6 +190,16 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 C.identity(ADDRESS, [LINK], ROUTES, [bad])
 
+    def test_lan_bridge_as_docker_29_prints_it(self):
+        base = dict(Name=C.NET, Driver="bridge", EnableIPv6=False, Containers={},
+                    Labels={"homelab.owner": C.OWNER})
+        pool = dict(Subnet=C.BRIDGE, IPRange="", Gateway="172.30.53.1")
+        C.networks([base | dict(IPAM=dict(Config=[pool]))])
+        for bad in [pool | dict(IPRange="172.30.53.0/30"), pool | dict(AuxiliaryAddresses={"x": "172.30.53.3"}),
+                    pool | dict(Gateway="172.30.53.6")]:
+            with self.assertRaises(ValueError):
+                C.networks([base | dict(IPAM=dict(Config=[bad]))])
+
     def test_docker_overlap_and_gateway(self):
         for pool in [dict(Subnet="192.168.0.0/16"), dict(Subnet="192.168.1.128/25"),
                      dict(Subnet="172.17.0.0/16", Gateway=ADDRESS)]:
