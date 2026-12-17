@@ -1,0 +1,12 @@
+# EXAMPLE ONLY. Not installed and not enabled. Pairs with homelab-wifi-soak-size.service. Once a day it writes the size of the
+# log folder to the journal, so the owner can see the bounded rotation working. It deletes nothing.
+[Unit]
+Description=Once a day, report the size of the Wi-Fi soak logs
+
+[Timer]
+OnCalendar=*-*-* 06:00:00
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
