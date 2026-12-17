@@ -100,7 +100,8 @@ def networks(rows):
         if row["Name"] == NET:
             require(row["Driver"] == "bridge" and not row["EnableIPv6"]
                     and row["Labels"]["homelab.owner"] == OWNER
-                    and pools == [{"Subnet": BRIDGE, "Gateway": "172.30.53.1"}]
+                    # Docker 29 adds an empty "IPRange"; any non-empty extra key still fails.
+                    and [{k: v for k, v in p.items() if v} for p in pools] == [{"Subnet": BRIDGE, "Gateway": "172.30.53.1"}]
                     and all(c["Name"] == NAME for c in (row["Containers"] or {}).values()),
                     "Unexpected LAN bridge or another container shares it")
 
