@@ -19,7 +19,8 @@ const read = (f) => readFileSync(join(dir, f), "utf8").replace(/\r\n/g, "\n");
 const PY = ["python3", "python"].find((c) => spawnSync(c, ["--version"]).status === 0);
 const pyOpts = { skip: PY ? false : "python3 is not available (NOT RUN)" };
 const tmp = () => mkdtempSync(join(tmpdir(), "wifi-soak-"));
-const py = (args, input) => spawnSync(PY, [join(dir, "lenovo-collector.py"), ...args], { input, encoding: "utf8" });
+const noPyc = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" }; // keep the checkout free of __pycache__
+const py = (args, input) => spawnSync(PY, [join(dir, "lenovo-collector.py"), ...args], { input, encoding: "utf8", env: noPyc });
 
 const T0 = Date.parse("2026-12-20T00:00:00Z"), S = 1000, H = 3600 * S, D = 24 * H;
 const iso = (t) => new Date(t).toISOString();
@@ -255,7 +256,7 @@ spec = importlib.util.spec_from_file_location("c", sys.argv[1]); c = importlib.u
 for i in range(400):
     c.append_jsonl(sys.argv[2], {"ts": "2026-12-20T00:00:00.000Z", "k": "link", "n": i}, 4000, 3)`;
     const f = join(root, "lenovo-link.jsonl");
-    const r = spawnSync(PY, ["-c", harness, join(dir, "lenovo-collector.py"), f], { encoding: "utf8" });
+    const r = spawnSync(PY, ["-c", harness, join(dir, "lenovo-collector.py"), f], { encoding: "utf8", env: noPyc });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(readdirSync(root).sort(), ["lenovo-link.jsonl", "lenovo-link.jsonl.1", "lenovo-link.jsonl.2", "lenovo-link.jsonl.3"]);
     for (const n of readdirSync(root)) assert.ok(statSync(join(root, n)).size <= 4000);
@@ -360,7 +361,7 @@ test("README: the sections the owner needs, the existing tasks left alone, and n
   assert.match(r, /Uninstall/);
   assert.match(r, /UNOBSERVED/);
   assert.doesNotMatch(r, /Register-ScheduledTask[^\n]*Mission Control (Worker|Collector)/);
-  for (const f of readdirSync(dir)) {
+  for (const f of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name)) {
     const t = read(f);
     assert.doesNotMatch(t, /BEGIN [A-Z ]*PRIVATE KEY|tskey-|password\s*[:=]|\bsk-[A-Za-z0-9]{10}|C:\\Users\\[a-z]/i, `${f} holds no secret or user path`);
   }
