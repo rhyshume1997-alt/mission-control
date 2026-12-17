@@ -15,6 +15,7 @@
 #                                and Tailscale address and has not expired
 import ipaddress
 import json
+from pathlib import Path
 import re
 import sys
 import time
@@ -169,7 +170,7 @@ UPSTREAM = re.compile(r"^(https|tls|quic)://[A-Za-z0-9.\-]+(:[0-9]{1,5})?(/[^\s]
 BOOT = re.compile(r"^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]{1,5})?$")
 
 
-def problems(cfg, device, ts):
+def problems(cfg, device, ts, *, lan=False):
     bad = []
     dns = cfg.get("dns")
     if not isinstance(dns, dict):
@@ -192,8 +193,17 @@ def problems(cfg, device, ts):
         allowed = as_list(dns.get("allowed_clients"), "allowed_clients")
         if len(set(allowed)) != len(allowed):
             bad.append("allowed_clients repeats an entry")
-        expected = set(device.split(",")) | {"127.0.0.1", "::1"}
-        if not valid_list(device, ts) or set(allowed) != expected:
+        # The two instances never share callers. No caller-supplied LAN subnet.
+        expected = {"127.0.0.1", "::1"}
+        if lan:
+            expected.add("192.168.1.0/24")
+            if device or ts:
+                bad.append("no Tailscale settings in the LAN instance")
+        else:
+            expected.update(device.split(","))
+            if not valid_list(device, ts):
+                bad.append("invalid Tailscale list")
+        if set(allowed) != expected:
             bad.append("allowed_clients must be exactly the listed addresses and both loopbacks")
         clients = cfg.get("clients")
         if clients is not None:
@@ -210,6 +220,37 @@ def problems(cfg, device, ts):
     except Bad as e:
         bad.append(str(e))
     return bad, device
+
+
+def check_lan(text):
+    cfg = parse(text)
+    bad, _ = problems(cfg, "", "", lan=True)
+    if (bad or cfg["dns"].get("port") != "5353" or cfg["http"]["address"] != "127.0.0.1:3000"
+            or cfg["dhcp"]["enabled"] != "false" or cfg["querylog"]["enabled"] != "true"
+            or cfg["querylog"]["file_enabled"] != "true"
+            or not any(u.get("name") and u.get("password") for u in cfg["users"])):
+        raise Bad("LAN config must have an account, private web, no DHCP, disk query log and reviewed DNS")
+
+    filtering = cfg.get("filtering") or {}
+    if (filtering.get("protection_enabled") != "true" or filtering.get("filtering_enabled") != "true"
+            or filtering.get("protection_disabled_until") not in (None, "null")
+            or not any(item.get("enabled") == "true" and item.get("url") for item in cfg.get("filters", []))
+            or (cfg.get("clients") or {}).get("persistent")):
+        raise Bad("LAN needs active protection, filtering and a blocklist, without client overrides")
+    dns = cfg["dns"]
+    seed = parse(Path(__file__).with_name("dns-seed.yaml").read_text())
+    for key in ("upstream_dns", "bootstrap_dns"):
+        if dns.get(key) != seed[key]:
+            raise Bad("LAN " + key + " differs from the reviewed seed")
+    # Only policy goes into the proof. Filter titles and downloaded data can change on refresh.
+    policy = {k: cfg.get(k) for k in ("filtering", "user_rules")}
+    for key in ("filters", "whitelist_filters"):
+        policy[key] = [{k: item.get(k) for k in ("id", "url", "enabled")} for item in cfg.get(key, [])]
+    policy["dns"] = {k: dns.get(k) for k in ("port", "bind_hosts", "upstream_dns", "bootstrap_dns",
+                                              "upstream_mode", "disallowed_clients", "blocked_hosts")}
+    policy["dns"]["allowed_clients"] = sorted(dns["allowed_clients"])
+    policy["http"] = cfg["http"]["address"]
+    return policy
 
 
 def opt(name):
@@ -310,6 +351,9 @@ def main():
             if not valid_evidence(record, opt("--name"), opt("--device"), opt("--container"),
                                   opt("--volume"), opt("--ts"), time.time()):
                 sys.exit(1)
+            if record["expires"] - time.time() <= 48 * 3600:
+                print("WARNING: renew " + record["name"] + " within 48 hours, before " +
+                      time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(record["expires"])), file=sys.stderr)
             print(record["nonce"])
         except (OSError, ValueError, RecursionError):
             sys.exit(1)

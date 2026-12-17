@@ -1571,3 +1571,76 @@ test("admin port: Serve uses the selected proxy, including the fresh wizard conf
     assert.doesNotMatch(conflict.calls, /serve --bg|serve reset|--https=4443 off/);
   }
 });
+
+test("household policy and independent lifecycle (simulated Docker and network)", bashOpts, () => {
+  const r = spawnSync("python3", ["-I", join(repo, dir, "test_lan.py"), "-v"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /test_tailnet_and_lan_matrix/);
+});
+
+test("LAN boot dispatches before any Tailscale wait or shared lock (stand-in)", bashOpts, () => {
+  const { tmp, env } = setup({ tsip: "", lockBusy: true });
+  try {
+    copyFileSync(join(repo, dir, "boot.sh"), join(tmp, "boot.sh"));
+    write(join(tmp, "lan.py"), "import sys\nprint(sys.argv[1:])\n");
+    const r = spawnSync("bash", [join(tmp, "boot.sh"), "--lan"], { env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.trim(), "['--health']");
+    assert.ok(!existsSync(join(tmp, "calls.log")));
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  const service = read(`${dir}/homelab-adguard-lan.service`);
+  assert.match(service, /boot\.sh --lan/);
+  assert.doesNotMatch(service, /tailscale|homelab-adguard\.service/);
+});
+
+test("LAN health and reminder units use the reviewed checkout", () => {
+  const boot = "ExecStart=/bin/bash /opt/homelab-adguard/deploy/homelab/adguard/boot.sh";
+  for (const [suffix, option] of [["-lan", " --lan"], ["-reminder", " --warn-clients"], ["", ""]]) {
+    const unit = read(dir + "/homelab-adguard" + suffix + ".service");
+    assert.deepEqual(unit.match(/^ExecStart=.*$/gm), [boot + option]);
+  }
+});
+
+test("Tailscale renewal and failed challenges stop only Tailscale (simulated Docker)", bashOpts, () => {
+  for (const source of [DEVICE, "172.18.0.1"]) {
+    const r = runInstall(["--check-clients", "phone"], { ...ON, querylog: qline(source) });
+    assert.equal(r.status, source === DEVICE ? 0 : 1, r.out);
+    const stops = r.calls.match(/^docker stop .*$/gm) ?? [];
+    assert.ok(stops.length > 0, r.calls);
+    for (const stop of stops) assert.equal(stop, "docker stop " + CID);
+    assert.doesNotMatch(r.calls, /adguard-lan|--stop-lan/);
+  }
+});
+
+test("LAN off keeps the three-device grant, expiry, binding and admin recovery", bashOpts, () => {
+  const scenario = { ...three, recordedTs: TS, running: false, webRecord: "3010", proofs: { pc: pcProof, tablet: tabletProof } };
+  const ok = runBoot([], scenario);
+  assert.equal(ok.status, 0, ok.out);
+  assert.equal(ok.bind, TS);
+  assert.ok(ok.restarted);
+  assert.equal(ok.state["web-port"], "3010");
+  assert.doesNotMatch(ok.calls, /adguard-lan|resolvectl/);
+  for (const change of [{ confirmed: "phone=" + DEVICE }, { evidence: false },
+    { evidence: EVID({}, nowS() - 604801) }, { dockerWeb: "3000" }]) {
+    const r = runBoot([], { ...scenario, ...change });
+    assert.notEqual(r.status, 0);
+    nothingStarted(r);
+  }
+  const soon = runBoot(["--warn-clients"], { ...BOOT_ON, evidence: EVID({}, nowS() - 5 * 86400 - 10) });
+  assert.equal(soon.status, 0, soon.out);
+  assert.match(soon.out, /renew phone within 48 hours/);
+  nothingStarted(soon);
+});
+
+test("LAN Compose publishes only IPv4 DNS, with its own volume and no admin mapping", { skip: !hasCompose }, () => {
+  const r = spawnSync("docker", ["compose", "-f", `${dir}/compose.lan.yml`, "-f", `${dir}/compose.dns.yml`,
+    "config", "--format", "json"], { cwd: repo, env: { ...process.env, HOMELAB_ADGUARD_DNS_BIND: "192.168.1.210" }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const config = JSON.parse(r.stdout);
+  const svc = config.services.adguard;
+  assert.equal(config.name, "adguard-lan");
+  assert.equal(config.volumes.data.name, "adguard-lan-data");
+  assert.equal(svc.restart, "no");
+  assert.deepEqual(svc.ports.map(p => [p.host_ip, String(p.published), p.target, p.protocol]).sort(),
+    [["192.168.1.210", "53", 5353, "tcp"], ["192.168.1.210", "53", 5353, "udp"]]);
+});

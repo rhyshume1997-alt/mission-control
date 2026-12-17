@@ -10,6 +10,8 @@
 # Exit 0: started, already running, or stopped. Exit 1: gave up or refused.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The household timer never waits for tailscaled or takes the tailnet lock.
+if [ "$#" = 1 ] && [ "$1" = --lan ]; then exec python3 -I "$here/lan.py" --health; fi
 name=adguard-adguard-1
 network=adguard_adguard
 owner_label=mission-control-homelab-adguard
@@ -20,6 +22,16 @@ tries="${HOMELAB_ADGUARD_BOOT_TRIES:-150}"   # x 2 seconds = 5 minutes
 pause="${HOMELAB_ADGUARD_BOOT_PAUSE:-2}"
 say() { printf '%s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+if [ "$#" = 1 ] && [ "$1" = --warn-clients ]; then
+  # Read-only reminder. Never start or stop either instance.
+  source "$here/validate.sh"
+  ts_ip="$(cat "$state_dir/ts-ip")"
+  volume="$(cat "$state_dir/data-volume")"
+  load_devices "$ts_ip" || fail "cannot read the named devices"
+  cid="$(cid_of)"
+  evidence_ok "$cid" || fail "renew the named client checks"
+  exit 0
+fi
 mode="${1:-}"
 case "$mode" in ""|--stop) ;; *) fail "unknown option: $mode" ;; esac
 [ "$#" -le 1 ] || fail "too many options"

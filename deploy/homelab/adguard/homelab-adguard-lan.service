@@ -1,0 +1,10 @@
+[Unit]
+Description=Check household Wi-Fi DNS and recover the commissioned LAN instance
+After=docker.service network-online.target nftables.service
+Wants=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/homelab-adguard/deploy/homelab/adguard/boot.sh --lan
+TimeoutStartSec=150
+UMask=0077

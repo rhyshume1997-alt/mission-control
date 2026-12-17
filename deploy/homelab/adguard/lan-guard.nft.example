@@ -1,0 +1,14 @@
+# Review only. New, dedicated table. Do not flush the ruleset.
+table ip adguard_lan {
+    chain guard {
+        type filter hook prerouting priority -150; policy accept;
+        ip daddr 192.168.1.210 iifname != "wlp2s0" tcp dport 53 drop
+        ip daddr 192.168.1.210 ip saddr != 192.168.1.0/24 tcp dport 53 drop
+        ip daddr 192.168.1.210 ip saddr 192.168.1.1 tcp dport 53 drop
+        ip daddr 172.30.53.2 tcp dport 5353 drop
+        ip daddr 192.168.1.210 iifname != "wlp2s0" udp dport 53 drop
+        ip daddr 192.168.1.210 ip saddr != 192.168.1.0/24 udp dport 53 drop
+        ip daddr 192.168.1.210 ip saddr 192.168.1.1 udp dport 53 drop
+        ip daddr 172.30.53.2 udp dport 5353 drop
+    }
+}

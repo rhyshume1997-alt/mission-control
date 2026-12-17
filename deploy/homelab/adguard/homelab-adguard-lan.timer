@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the independent household DNS instance after boot and every minute
+
+[Timer]
+OnBootSec=20s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

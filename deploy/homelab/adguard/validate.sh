@@ -231,3 +231,11 @@ v_start_gate() {
   [ -z "${V_VERBOSE:-}" ] || echo "OK: $name may start as it is ($gate_mode bindings, config, direct routing, restart policy$([ "$gate_mode" = tailnet ] && echo ", grant, client-source evidence"))."
   return 0
 }
+
+# Called only by the independent LAN gate. Reuse the daemon checks on its own bridge.
+lan_direct_check() {
+  local network=adguard-lan-private msg
+  unset HOMELAB_ADGUARD_DOCKER_DAEMON_JSON
+  msg="$(direct_routing_msg)" || return 1
+  [ -z "$msg" ] || { echo "$msg" >&2; return 1; }
+}

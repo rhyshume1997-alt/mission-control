@@ -1,0 +1,46 @@
+# Only --prepare-lan combines this with compose.dns.yml. No admin port.
+name: adguard-lan
+services:
+  adguard:
+    image: homelab-adguard:v1.0.1-nocap
+    pull_policy: never
+    container_name: adguard-lan-dns
+    labels:
+      homelab.owner: mission-control-adguard-lan
+    user: "10061:10061"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    command: ["--no-check-update", "-c", "/data/conf/AdGuardHome.yaml", "-w", "/data/work"]
+    volumes: ["data:/data"]
+    networks:
+      private:
+        ipv4_address: 172.30.53.2
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+networks:
+  private:
+    name: adguard-lan-private
+    labels:
+      homelab.owner: mission-control-adguard-lan
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 172.30.53.0/29
+          gateway: 172.30.53.1
+volumes:
+  data:
+    name: adguard-lan-data
+    labels:
+      homelab.owner: mission-control-adguard-lan
