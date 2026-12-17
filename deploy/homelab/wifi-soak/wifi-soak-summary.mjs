@@ -2,14 +2,15 @@
 // Wi-Fi soak: daily summary and 7-day acceptance. Read-only: it reads the two sets of logs and the maintenance file and prints.
 // Exit code: 0 PASS, 1 FAIL (an observed failure), 2 NOT PROVEN (not enough days, or too little of the time was actually observed).
 //
-//   node wifi-soak-summary.mjs --pc-dir <folder> --lenovo-dir <folder> --maintenance <file> --start 2026-12-20T00:00:00Z [--json] [--now ISO]
+//   node wifi-soak-summary.mjs --pc-dir <folder> [--pc-dir <another observer's folder>] --lenovo-dir <folder> --maintenance <file> --start 2026-12-20T00:00:00Z [--json] [--now ISO]
 //   node wifi-soak-summary.mjs maintenance --file <file> --for 30 --note "router restart"      (starts now, 30 minutes)
 //   node wifi-soak-summary.mjs maintenance --file <file> --start ISO --end ISO --note "..."
-// --start defaults to the first sample found. Tuning: --days 7 --min-coverage 0.95 --outage-limit 60
+// --start defaults to the first sample found. Tuning: --days 7 --min-coverage 0.95 --outage-limit 60 --min-observed-hours 16
+// --devices pc,tablet  counts only those observers toward coverage (a failure seen by ANY observer always counts).
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
-import { formatSummary, parseMaintenance, readJsonl, summarise } from "./soak-lib.mjs";
+import { formatSummary, minOf, parseMaintenance, readJsonl, summarise } from "./soak-lib.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf(`--${n}`); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
@@ -27,15 +28,17 @@ if (argv[0] === "maintenance") {
   process.exit(0);
 }
 
-const pcDir = opt("pc-dir", defaultDir), lenovoDir = opt("lenovo-dir", defaultDir);
-const pc = readJsonl(join(pcDir, "pc-dns.jsonl")), lenovo = readJsonl(join(lenovoDir, "lenovo-link.jsonl"));
-const mfile = opt("maintenance", join(pcDir, "maintenance.txt"));
+const optAll = (n) => argv.flatMap((a, i) => (a === `--${n}` && argv[i + 1] !== undefined ? [argv[i + 1]] : []));
+const pcDirs = optAll("pc-dir").length ? optAll("pc-dir") : [defaultDir], lenovoDir = opt("lenovo-dir", defaultDir);
+const pcReads = pcDirs.map((d) => readJsonl(join(d, "pc-dns.jsonl")));
+const pc = { rows: pcReads.flatMap((r) => r.rows), bad: pcReads.reduce((n, r) => n + r.bad, 0) };
+const lenovo = readJsonl(join(lenovoDir, "lenovo-link.jsonl"));
+const mfile = opt("maintenance", join(pcDirs[0], "maintenance.txt"));
 let maintenance = [];
 try { maintenance = existsSync(mfile) ? parseMaintenance(readFileSync(mfile, "utf8")) : []; } catch (e) { console.error(e.message); process.exit(64); }
-const all = [...pc.rows, ...lenovo.rows];
-if (!all.length) { console.error(`No samples found in ${pcDir} or ${lenovoDir}. Nothing has been observed.`); process.exit(2); }
-const start = opt("start") ? iso(opt("start"), "--start") : Math.min(...all.map((r) => r.t));
-const options = { days: Number(opt("days", 7)), minCoverage: Number(opt("min-coverage", 0.95)), outageLimitS: Number(opt("outage-limit", 60)) };
+if (!pc.rows.length && !lenovo.rows.length) { console.error(`No samples found in ${pcDirs.join(", ")} or ${lenovoDir}. Nothing has been observed.`); process.exit(2); }
+const start = opt("start") ? iso(opt("start"), "--start") : minOf([...pc.rows, ...lenovo.rows].map((r) => r.t));
+const options = { days: Number(opt("days", 7)), minCoverage: Number(opt("min-coverage", 0.95)), outageLimitS: Number(opt("outage-limit", 60)), minObservedS: Number(opt("min-observed-hours", 16)) * 3600, devices: opt("devices") ? opt("devices").split(",") : null };
 const s = summarise({ pc: pc.rows, lenovo: lenovo.rows, maintenance, start, now: opt("now") ? iso(opt("now"), "--now") : Date.now(), options });
 console.log(argv.includes("--json") ? JSON.stringify(s, null, 2) : formatSummary(s));
 if (pc.bad + lenovo.bad) console.error(`Note: ${pc.bad + lenovo.bad} unreadable log line(s) were skipped.`);

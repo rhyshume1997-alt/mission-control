@@ -166,7 +166,13 @@ class Collector:
             nxt += seconds
             self.stop.wait(max(0.0, nxt - time.monotonic()))
 
+    def journal_state(self, state, **extra):
+        self.write({"k": "journal", "state": state, **extra})
+
     def follow_journal(self):
+        """Follow the journal and say, in the log, whether that is actually working. A 'started' record is written only after
+        journalctl has stayed up for two seconds without a permission or access error; 'failed' and 'stopped' close it.
+        The summary counts journal time as observed only between 'started' and the next 'stopped' or 'failed'."""
         backoff = 5
         while not self.stop.is_set():
             cmd = ["journalctl", "-f", "-o", "json", "--no-pager"]
@@ -179,29 +185,43 @@ class Collector:
             except OSError:
                 pass
             cmd += ["--after-cursor=" + cursor] if cursor else ["--since=now"]
-            started = time.monotonic()
+            err = []
+            started_at = time.monotonic()
+            rc, announced = None, False
             try:
-                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
-                for line in self.proc.stdout:
-                    ev = parse_journal_line(line, self.a.iface)
-                    if ev:
-                        self.write(ev)
-                    try:
-                        c = json.loads(line).get("__CURSOR")
-                        if c:
-                            tmp = self.cursor_file + ".tmp"
-                            with open(tmp, "w") as f:
-                                f.write(c)
-                            os.replace(tmp, self.cursor_file)
-                    except ValueError:
-                        pass
+                self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+                threading.Thread(target=lambda p=self.proc: err.append(p.stderr.read(4096)), daemon=True).start()
+                self.stop.wait(2)
+                text = "".join(err)
+                if self.proc.poll() is None and not re.search(r"insufficient permissions|No journal files|Failed to", text, re.I):
+                    self.journal_state("started")
+                    announced = True
+                    for line in self.proc.stdout:
+                        ev = parse_journal_line(line, self.a.iface)
+                        if ev:
+                            self.write(ev)
+                        try:
+                            c = json.loads(line).get("__CURSOR")
+                            if c:
+                                tmp = self.cursor_file + ".tmp"
+                                with open(tmp, "w") as f:
+                                    f.write(c)
+                                os.replace(tmp, self.cursor_file)
+                        except ValueError:
+                            pass
+                else:
+                    self.proc.terminate()
                 rc = self.proc.wait()
             except OSError as e:
-                rc = "cannot start journalctl: %s" % type(e).__name__
+                text = "cannot start journalctl: %s" % type(e).__name__
+                rc = None
             if self.stop.is_set():
+                if announced:
+                    self.journal_state("stopped")
                 return
-            self.write({"k": "collector_error", "where": "journal", "error": "journalctl exited", "rc": rc})
-            if time.monotonic() - started < 5 and cursor:
+            reason = "no journal access" if re.search(r"insufficient permissions|No journal files", "".join(err), re.I) else ("journalctl missing" if rc is None else "journalctl exited")
+            self.journal_state("failed", error=reason, rc=rc)
+            if time.monotonic() - started_at < 5 and cursor:
                 try:
                     os.remove(self.cursor_file)  # a cursor the journal no longer has; carry on from now
                 except OSError:

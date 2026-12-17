@@ -13,10 +13,11 @@ The tests use simulated logs, a fake DNS server on the local machine and a fake 
 | Wi-Fi carrier and operating state (`/sys/class/net/wlp2s0`) | Lenovo | every 10 s | `lenovo-link.jsonl` |
 | Signal level, noise and missed-beacon count (`/proc/net/wireless`) | Lenovo | every 5 min | `lenovo-link.jsonl` |
 | Disconnect and reconnect events, with reason codes (wpa_supplicant, systemd-networkd, from the journal) | Lenovo | continuous | `lenovo-link.jsonl` |
+| Whether the journal follower is actually working ("started", "failed", "stopped" records) | Lenovo | on every change | `lenovo-link.jsonl` |
 | DNS answers from the Lenovo's Tailscale address `100.78.237.15`, over UDP and TCP | **the Windows desktop** | every 15 s | `pc-dns.jsonl` |
 | Planned maintenance windows | wherever you run the summary | when you record them | `maintenance.txt` |
 
-DNS is measured from another device on purpose. The Lenovo asking itself proves nothing about whether the household can reach it.
+DNS is measured from another device on purpose (the desktop, and preferably also a tablet; see "Second observer"). The Lenovo asking itself proves nothing about whether the household can reach it.
 
 `iw` is not installed on the Lenovo and is not needed. Association is read from the carrier file and the supplicant's own journal messages.
 
@@ -111,9 +112,40 @@ node deploy\homelab\wifi-soak\wifi-soak-summary.mjs maintenance --start 2026-12-
 
 Either appends one line to `maintenance.txt` (`START END note`). You can also edit that file by hand. Only list work that was truly planned: a window recorded afterwards to excuse a failure defeats the purpose.
 
+## What counts as evidence
+
+A day only counts towards the seven when the monitoring genuinely saw it. Unobserved time is never success, and nothing in the summary can turn missing data into a pass.
+
+- **A DNS probe succeeds only if** the reply came from the address and port that was asked, repeats the same question (name, A, IN) and the same ID, is not truncated, has the NOERROR code and holds a well-formed A record. NXDOMAIN, SERVFAIL, REFUSED, an empty reply or a CNAME with no address are recorded as "responsive but unsuccessful" and count as a failure. The probe name must be one that always resolves, so it is not a test of filtering.
+- **UDP and TCP are each judged on their own.** Each must be observed for at least 95% of every day. A week of UDP only, or of TCP only, or a probe started with `--no-tcp`, is NOT PROVEN.
+- **Carrier readings** count only when the file says 0 or 1. An unreadable or empty reading is unobserved. A carrier that is down from the first reading, or after a long gap, is reported as an association loss even though no "up" reading came before it.
+- **Journal capture** counts only between a "started" record and the next "stopped" or "failed" one. The collector writes "started" only after `journalctl` has stayed running for two seconds with no permission error, and writes "failed" with a reason if `journalctl` is missing, cannot read the journal or exits. A week with no journal evidence is NOT PROVEN, because disconnect reasons could not have been seen.
+- **Maintenance cannot create a pass.** A day with no time left to observe has no coverage, and each day needs at least 16 hours of real observation outside maintenance (`--min-observed-hours`). If maintenance eats into a day beyond that, extend the soak: record more days until seven consecutive days are properly covered.
+- **The reporting window is exact.** Only the seven days from `--start` count. A DNS interruption or loss that crosses either edge is clipped to the part inside the window; one wholly outside it is listed under "After the window" and does not change the result.
+
+## Second observer: the Galaxy Tab A9
+
+The Galaxy Tab A9 (Android, already an authorised Tailscale DNS client at 100.83.248.24) is preferred as the main overnight DNS observer, because it does not sleep like the desktop. The desktop stays as extra evidence. This needs **no Tailscale grant change**: the tablet already reaches the Lenovo as a client.
+
+It runs the same probe under Termux (Node's `process.platform` is `android` there, which the log records):
+
+```
+pkg install nodejs git
+termux-wake-lock
+node ~/mission-control/deploy/homelab/wifi-soak/pc-dns-probe.mjs --device tablet --log-dir ~/wifi-soak
+```
+
+Give the tablet its own device name (`--device tablet`); two observers must never share one. In Android settings, turn off battery optimisation for Termux and keep Termux Wake Lock held. These steps were written from the documentation and have **not** been tried on the tablet.
+
+Rules for using it:
+
+1. **The tablet does not count until it passes a screen-off overnight trial.** Run it for a full 24 hours including a night with the screen off, copy `pc-dns.jsonl*` off it, and run `node wifi-soak-summary.mjs --pc-dir <tablet folder> --lenovo-dir <any folder with lenovo logs> --days 1 --start <trial start>`. Both UDP and TCP must show at least 95% coverage for the day with no Doze gaps in the list. If Android suspended it, the soak cannot lean on it.
+2. Pass each observer's folder with its own `--pc-dir`. Per-device coverage, the sampling intervals actually achieved (median and longest) and each device's gaps are reported separately. Gaps on a tablet are labelled as Android sleep, an app stopped or no network, because the log cannot tell which.
+3. Observers are never merged to hide a failure: UDP and TCP are judged on their own for each device, and a failure on any one device fails the week. Only coverage is pooled across the counted devices, so the tablet can cover a night the desktop slept through. `--devices pc,tablet` chooses which devices count towards coverage; before the trial passes, leave the tablet out of it (its failures are still reported and still count).
+
 ## Reading the summary
 
-Copy the Lenovo's `lenovo-link.jsonl*` files to the PC (for example with `scp`), then:
+Copy the Lenovo's `lenovo-link.jsonl*` files to the PC (for example with `scp`), then (add one more `--pc-dir` for each other observer, and `--devices` as described above):
 
 ```
 node deploy\homelab\wifi-soak\wifi-soak-summary.mjs --pc-dir "%LOCALAPPDATA%\wifi-soak" --lenovo-dir C:\path\to\copied-logs --start 2026-12-20T00:00:00Z
@@ -123,18 +155,18 @@ Use `--start` for the moment the soak began (the default is the first sample fou
 
 The first line says the result:
 
-- **PASS**: seven full consecutive days; at least 95% of each day observed by both monitors; no unexplained association loss; no unplanned DNS interruption over 60 seconds.
+- **PASS**: seven full consecutive days; UDP DNS, TCP DNS, the carrier readings and the journal capture each observed for at least 95% of every day (and at least 16 hours outside maintenance); no unexplained association loss; no unplanned DNS interruption over 60 seconds.
 - **FAIL**: something observed broke the rules. It is listed under "Observed failures" and can appear before day seven.
-- **NOT PROVEN**: no failure was seen, but the evidence is incomplete (fewer than seven full days, or too much unobserved time). This is not a pass. Find out why from the "UNOBSERVED stretches" list.
+- **NOT PROVEN**: no failure was seen, but the evidence is incomplete (fewer than seven full days, or a day whose evidence was too thin). This is not a pass; extend the soak. The reason names each thin day and why, and the "UNOBSERVED stretches" list shows where.
 
 Exit codes: 0 PASS, 1 FAIL, 2 NOT PROVEN.
 
-The table has one row per day: the share of DNS probes answered (UDP/TCP), how much of the day each monitor was watching ("DNS seen", "Link seen"), association losses and how many were unexplained, the longest unplanned DNS interruption, the signal range in dBm, and the highest missed-beacon counter that day.
+The table has one row per day: the share of DNS probes answered (UDP/TCP), how much of the day each part of the monitoring was watching (UDP seen, TCP seen, Carrier, Journal), association losses and how many were unexplained, the longest unplanned DNS interruption, the signal range in dBm, and the highest missed-beacon counter that day.
 
 How the rules are applied:
 
 - **DNS interruption length** runs from the first failed probe to the first good probe after it, for each protocol on its own. The real outage can differ by up to one probe interval (15 s) either way. 60 s exactly passes; more than 60 s fails. A run of failures that the monitoring lost sight of is shown as "not seen to recover".
-- An answer counts as good if it is a reply to that query with NOERROR or NXDOMAIN. SERVFAIL and REFUSED count as failures.
+- A probe counts as good only under the rules in "What counts as evidence". NXDOMAIN, SERVFAIL and REFUSED are failures.
 - **Association loss** is a wpa_supplicant `CTRL-EVENT-DISCONNECTED`, a networkd "Lost carrier", or the carrier file reading 0. Events within 30 s are one episode. It is unexplained unless it started inside a recorded maintenance window. The reason code is printed in words (for example 4, disassociated due to inactivity; 3, deauthenticated). "Started by this host" means the supplicant reported it was locally generated.
 - A Lenovo restart the collector saw that was not in a maintenance window is listed as UNPLANNED.
 

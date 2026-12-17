@@ -6,12 +6,12 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { DEFAULTS, appendJsonl, findOutages, observedIntervals, parseMaintenance, readJsonl, summarise } from "../deploy/homelab/wifi-soak/soak-lib.mjs";
+import { DEFAULTS, appendJsonl, buildQuery, findOutages, formatSummary, judgeReply, observedIntervals, parseMaintenance, probeUdp, readJsonl, summarise } from "../deploy/homelab/wifi-soak/soak-lib.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dir = join(repo, "deploy/homelab/wifi-soak");
@@ -31,8 +31,9 @@ function dnsRows(from, to, { fail = [], holes = [], step = 15 * S, protos = ["ud
   for (let t = from; t < to; t += step) if (!within(t, holes)) for (const proto of protos) rows.push({ k: "dns", proto, ok: !within(t, fail), t });
   return rows;
 }
-function linkRows(from, to, { holes = [], down = [] } = {}) {
-  const rows = [];
+function linkRows(from, to, { holes = [], down = [], journal = true, carrier } = {}) {
+  const rows = journal ? [{ k: "journal", state: "started", t: from }] : []; // the collector writes this once journalctl is really following
+  if (carrier !== undefined) { for (let t = from; t < to; t += 10 * S) rows.push({ k: "link", carrier, operstate: carrier === 1 ? "up" : "unknown", t }); return rows; }
   for (let t = from; t < to; t += 10 * S) if (!within(t, holes)) rows.push({ k: "link", carrier: within(t, down) ? 0 : 1, operstate: "up", t });
   return rows;
 }
@@ -96,8 +97,8 @@ test("at the real 15 s cadence: four failed rounds then a good one is 60 s (pass
   assert.equal(four.verdict, "PASS");
   const five = run({ pc: mk(5), lenovo: linkRows(T0, T0 + 7 * D) });
   assert.equal(five.verdict, "FAIL");
-  assert.match(five.violations.join("\n"), /\(udp\) interruption of 75 s/);
-  assert.match(five.violations.join("\n"), /\(tcp\) interruption of 75 s/);
+  assert.match(five.violations.join("\n"), /\(udp, pc\) interruption of 75 s/);
+  assert.match(five.violations.join("\n"), /\(tcp, pc\) interruption of 75 s/);
 });
 
 test("UDP failing while TCP answers still counts: each protocol is judged alone", () => {
@@ -268,7 +269,11 @@ for i in range(400):
 
 // A small DNS server on 127.0.0.1 that answers with a chosen rcode over UDP and TCP.
 async function fakeDns(rcode) {
-  const reply = (q) => { const r = Buffer.from(q); r[2] = 0x81; r[3] = 0x80 | rcode; return r; };
+  const reply = (q) => { // echo the query as a reply, plus one A record when the answer is NOERROR
+    const r = Buffer.from(q); r[2] = 0x81; r[3] = 0x80 | rcode;
+    if (rcode !== 0) return r;
+    r[7] = 1; return Buffer.concat([r, Buffer.from([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 216, 34])]);
+  };
   const udp = createSocket("udp4");
   udp.on("message", (m, i) => udp.send(reply(m), i.port, i.address));
   await new Promise((ok) => udp.bind(0, "127.0.0.1", ok));
@@ -282,14 +287,14 @@ const probeOnce = (args) => new Promise((resolve) => {
   let out = ""; p.stdout.on("data", (d) => (out += d)); p.on("close", (code) => resolve({ code, out }));
 });
 
-test("PC probe against a fake DNS server: UDP and TCP answers are logged ok; SERVFAIL and no server are logged as failures", async () => {
+test("PC probe against a fake DNS server: UDP and TCP answers are logged ok; NXDOMAIN, REFUSED and no server are logged as failures", async () => {
   const root = tmp(); const good = await fakeDns(0), nx = await fakeDns(3), bad = await fakeDns(2);
   try {
     const run1 = async (port, sub) => { const r = await probeOnce(["--target", "127.0.0.1", "--port", String(port), "--log-dir", join(root, sub)]); assert.equal(r.code, 0); return readJsonl(join(root, sub, "pc-dns.jsonl")).rows.filter((x) => x.k === "dns"); };
     const g = await run1(good.port, "good");
     assert.deepEqual(g.map((x) => [x.proto, x.ok, x.rcode]).sort(), [["tcp", true, 0], ["udp", true, 0]]);
-    assert.ok((await run1(nx.port, "nx")).every((x) => x.ok && x.rcode === 3), "NXDOMAIN is an answer");
-    assert.ok((await run1(bad.port, "bad")).every((x) => !x.ok && x.err === "rcode 2"), "REFUSED is a failure");
+    assert.ok((await run1(nx.port, "nx")).every((x) => !x.ok && x.responsive && x.rcode === 3 && x.err === "nxdomain"), "NXDOMAIN for a name that must resolve is responsive but a failure");
+    assert.ok((await run1(bad.port, "bad")).every((x) => !x.ok && x.responsive && x.err === "rcode 2"), "SERVFAIL is a failure");
     const closed = createServer(); await new Promise((ok) => closed.listen(0, "127.0.0.1", ok)); const dead = closed.address().port; closed.close();
     assert.ok((await run1(dead, "dead")).every((x) => !x.ok), "nothing listening is a failure, not silence");
     const noTcp = await probeOnce(["--target", "127.0.0.1", "--port", String(good.port), "--no-tcp", "--log-dir", join(root, "notcp")]);
@@ -371,4 +376,246 @@ test("the CI job that runs the homelab script tests includes this file", () => {
   const wf = readFileSync(join(repo, ".github/workflows/validate.yml"), "utf8");
   assert.match(wf, /scripts\/homelab-wifi-soak\.test\.mjs/);
   assert.ok(existsSync(join(repo, "scripts/homelab-wifi-soak.test.mjs")));
+});
+
+// ======================= review round 2: evidence must be real, complete and inside the window =======================
+const week = (o = {}) => ({ ...cleanWeek(), ...o });
+const reply = (name, { id = 0x1234, rcode = 0, answers = [[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2, 3, 4]], flags = 0x8180 } = {}) => {
+  const { packet } = buildQuery(name, id); const r = Buffer.from(packet);
+  r.writeUInt16BE(flags | rcode, 2); r.writeUInt16BE(answers.length, 6);
+  return Buffer.concat([r, ...answers.map((a) => Buffer.from(a))]);
+};
+
+test("a week of UDP only is NOT PROVEN, and so is a week of TCP only; --no-tcp can never qualify", () => {
+  const udp = run(week({ pc: dnsRows(T0, T0 + 7 * D, { protos: ["udp"] }) }));
+  assert.equal(udp.verdict, "NOT PROVEN");
+  assert.match(udp.reason, /TCP DNS coverage 0%/);
+  assert.ok(udp.days.every((d) => d.protoCoverage.udp > 0.999 && d.protoCoverage.tcp === 0 && !d.qualifies));
+  const tcp = run(week({ pc: dnsRows(T0, T0 + 7 * D, { protos: ["tcp"] }) }));
+  assert.equal(tcp.verdict, "NOT PROVEN");
+  assert.match(tcp.reason, /UDP DNS coverage 0%/);
+  assert.match(read("pc-dns-probe.mjs"), /A run with --no-tcp can never qualify/);
+});
+
+test("coverage is judged per protocol: one protocol with a gap cannot be topped up by the other", () => {
+  const hole = [T0 + 2 * D, T0 + 2 * D + 6 * H];
+  const pc = dnsRows(T0, T0 + 7 * D).filter((r) => !(r.proto === "tcp" && within(r.t, [hole])));
+  const r = run(week({ pc }));
+  assert.equal(r.verdict, "NOT PROVEN");
+  assert.ok(r.days[2].protoCoverage.udp > 0.999 && Math.abs(r.days[2].protoCoverage.tcp - 0.75) < 0.01);
+});
+
+test("a week of unreadable carrier (null) is NOT PROVEN: unknown is unobserved", () => {
+  const lenovo = [{ k: "journal", state: "started", t: T0 }];
+  for (let t = T0; t < T0 + 7 * D; t += 10 * S) lenovo.push({ k: "link", carrier: null, operstate: null, t });
+  const r = run(week({ lenovo }));
+  assert.equal(r.verdict, "NOT PROVEN");
+  assert.match(r.reason, /Lenovo carrier coverage 0%/);
+  assert.equal(r.counts.linkUnreadable, 60480);
+  assert.match(formatSummary(r), /unreadable \(counted as unobserved\)/);
+});
+
+test("carrier down for the whole week, with no earlier 'up' reading, FAILS", () => {
+  const r = run(week({ lenovo: linkRows(T0, T0 + 7 * D, { carrier: 0 }) }));
+  assert.equal(r.verdict, "FAIL");
+  assert.equal(r.episodes.length, 1, "one continuous loss, not 60,000");
+  assert.equal(r.episodes[0].durationS, null);
+  assert.match(r.violations[0], /unexplained association loss at 2026-12-20T00:00:00/);
+  // down after a long gap, with nothing before it, is also reported
+  const late = run(week({ lenovo: linkRows(T0, T0 + 3 * D).concat(linkRows(T0 + 3 * D + 2 * H, T0 + 3 * D + 3 * H, { carrier: 0 })) }));
+  assert.equal(late.verdict, "FAIL");
+});
+
+test("journal collection unavailable throughout is NOT PROVEN, even with perfect carrier and DNS", () => {
+  const lenovo = linkRows(T0, T0 + 7 * D, { journal: false });
+  for (let t = T0; t < T0 + 7 * D; t += 5 * 60 * S) lenovo.push({ k: "journal", state: "failed", error: "no journal access", rc: 1, t });
+  const r = run(week({ lenovo }));
+  assert.equal(r.verdict, "NOT PROVEN");
+  assert.match(r.reason, /journal coverage 0%/);
+  assert.equal(r.counts.journalFailures, 2016);
+  // a collector that never wrote any journal record (--no-journal, or an old version) is the same
+  assert.equal(run(week({ lenovo: linkRows(T0, T0 + 7 * D, { journal: false }) })).verdict, "NOT PROVEN");
+  // and a journal that stops mid-week leaves that part unobserved
+  const stop = linkRows(T0, T0 + 7 * D).concat([{ k: "journal", state: "failed", error: "journalctl exited", t: T0 + 3 * D }, { k: "journal", state: "started", t: T0 + 3 * D + 12 * H }]);
+  const r2 = run(week({ lenovo: stop }));
+  assert.equal(r2.verdict, "NOT PROVEN");
+  assert.ok(Math.abs(r2.days[3].journalCoverage - 0.5) < 0.01);
+});
+
+test("a whole period under maintenance is NOT PROVEN, and so is a day fully excluded (no 100% from a zero denominator)", () => {
+  const all = run({ ...week(), maintenance: [[T0 - D, T0 + 8 * D]] });
+  assert.equal(all.verdict, "NOT PROVEN");
+  assert.ok(all.days.every((d) => d.dnsCoverage === 0 && d.linkCoverage === 0 && !d.qualifies));
+  const oneDay = run({ ...week(), maintenance: [[T0 + 2 * D, T0 + 3 * D]] });
+  assert.equal(oneDay.verdict, "NOT PROVEN");
+  assert.equal(oneDay.days[2].qualifies, false);
+  assert.equal(oneDay.days[1].qualifies, true);
+  // a long but not total maintenance day leaves too little real observation time
+  const eighteen = run({ ...week(), maintenance: [[T0 + 2 * D, T0 + 2 * D + 18 * H]] });
+  assert.equal(eighteen.verdict, "NOT PROVEN");
+  assert.match(eighteen.reason, /observed only 6\.0 h/);
+  // an ordinary three-hour window still passes
+  assert.equal(run({ ...week(), maintenance: [[T0 + 2 * D, T0 + 2 * D + 3 * H]] }).verdict, "PASS");
+});
+
+test("DNS replies: an empty header, a wrong question, a wrong id, a truncated or malformed reply are all rejected", () => {
+  const id = 0x1234, name = "example.com";
+  assert.equal(judgeReply(reply(name), id, name).ok, true);
+  const empty = Buffer.from([0x12, 0x34, 0x81, 0x80, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual([judgeReply(empty, id, name).ok, judgeReply(empty, id, name).err], [false, "bad question count"]);
+  assert.equal(judgeReply(reply("other.example"), id, name).err, "question mismatch");
+  const wrongType = reply(name); wrongType.writeUInt16BE(28, wrongType.length - 16 - 4); // AAAA question
+  assert.equal(judgeReply(wrongType, id, name).err, "question mismatch");
+  assert.equal(judgeReply(reply(name), id + 1, name).err, "id mismatch");
+  assert.equal(judgeReply(reply(name, { flags: 0x8380 }), id, name).err, "truncated");
+  assert.equal(judgeReply(reply(name, { flags: 0x0100 }), id, name).err, "not a reply");
+  assert.equal(judgeReply(reply(name).subarray(0, 20), id, name).ok, false);
+  assert.equal(judgeReply(reply(name, { answers: [[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 1, 2]] }), id, name).err, "malformed answer");
+  assert.equal(judgeReply(reply(name, { answers: [] }), id, name).err, "no A answer");
+  assert.equal(judgeReply(reply(name, { answers: [[0xc0, 0x0c, 0, 5, 0, 1, 0, 0, 0, 60, 0, 2, 0xc0, 0x0c]] }), id, name).err, "no A answer", "a CNAME alone is not an address");
+  assert.equal(judgeReply(Buffer.from([1, 2, 3]), id, name).err, "short reply");
+  assert.equal(judgeReply(reply(name).subarray(0, 12), id, name).ok, false);
+});
+
+test("DNS replies: NXDOMAIN, SERVFAIL and REFUSED for the known name are responsive but unsuccessful", () => {
+  for (const [rcode, err] of [[3, "nxdomain"], [2, "rcode 2"], [5, "rcode 5"]]) {
+    const r = judgeReply(reply("example.com", { rcode, answers: [] }), 0x1234, "example.com");
+    assert.deepEqual([r.ok, r.responsive, r.rcode, r.err], [false, true, rcode, err]);
+  }
+  // and the summary counts them as failures: 61 s of NXDOMAIN fails the week
+  const bad = dnsRows(T0, T0 + 7 * D).map((r) => (r.t >= T0 + H && r.t < T0 + H + 61 * S ? { ...r, ok: false, responsive: true, err: "nxdomain" } : r));
+  assert.equal(run(week({ pc: bad })).verdict, "FAIL");
+});
+
+test("a reply from the wrong source address or port is ignored, never counted as success", async () => {
+  const server = createSocket("udp4"), other = createSocket("udp4");
+  await new Promise((ok) => server.bind(0, "127.0.0.1", ok)); await new Promise((ok) => other.bind(0, "127.0.0.1", ok));
+  server.on("message", (m, from) => other.send(reply("example.com", { id: m.readUInt16BE(0) }), from.port, from.address)); // a valid reply, from the wrong port
+  try {
+    const r = await probeUdp({ host: "127.0.0.1", port: server.address().port, name: "example.com", timeoutMs: 400 });
+    assert.deepEqual([r.ok, r.err], [false, "wrong source"]);
+  } finally { server.close(); other.close(); }
+});
+
+test("seven days at production cadence (60,480 carrier + 40,320 UDP + 40,320 TCP records) run through the real command without crashing", () => {
+  const root = tmp();
+  try {
+    const lines = (rows) => rows.map((r) => JSON.stringify({ ts: iso(r.t), ...Object.fromEntries(Object.entries(r).filter(([k]) => k !== "t")) })).join("\n") + "\n";
+    const pcRows = [{ k: "probe_start", device: "pc", platform: "win32", interval_s: 15, t: T0 }, ...dnsRows(T0, T0 + 7 * D).map((r) => ({ ...r, device: "pc", responsive: true }))];
+    const lRows = linkRows(T0, T0 + 7 * D);
+    assert.equal(dnsRows(T0, T0 + 7 * D, { protos: ["udp"] }).length, 40320);
+    assert.equal(lRows.length, 60481);
+    writeFileSync(join(root, "pc-dns.jsonl"), lines(pcRows)); writeFileSync(join(root, "lenovo-link.jsonl"), lines(lRows));
+    const r = spawnSync(process.execPath, [join(dir, "wifi-soak-summary.mjs"), "--pc-dir", root, "--lenovo-dir", root, "--now", iso(T0 + 7 * D)], { encoding: "utf8", maxBuffer: 1 << 26 }); // no --start: the default start scans every record
+    assert.equal(r.status, 0, r.stdout.slice(0, 500) + r.stderr.slice(0, 800));
+    assert.match(r.stdout, /RESULT: PASS/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("an outage entirely outside the selected window does not affect acceptance; it is reported as after the window", () => {
+  const end = T0 + 10 * D;
+  const pc = dnsRows(T0, end, { fail: [[T0 + 8 * D, T0 + 8 * D + 75 * S]] });
+  const lenovo = linkRows(T0, end, { down: [[T0 + 9 * D, T0 + 9 * D + 30 * S]] });
+  const r = run({ pc, lenovo, now: end });
+  assert.equal(r.verdict, "PASS", JSON.stringify(r.violations));
+  assert.equal(r.windowEnd, iso(T0 + 7 * D));
+  assert.deepEqual(r.after, { outages: 2, episodes: 1 });
+  assert.equal(r.outages.length, 0);
+  assert.match(formatSummary(r), /After the window \(not counted here\): 2 DNS interruption\(s\), 1 association loss/);
+  // and one before the start is ignored too
+  const before = run({ pc: dnsRows(T0 - D, T0 + 7 * D, { fail: [[T0 - H, T0 - H + 90 * S]] }), lenovo: linkRows(T0 - D, T0 + 7 * D), now: T0 + 7 * D });
+  assert.equal(before.verdict, "PASS");
+  assert.equal(before.outages.length, 0);
+});
+
+test("an outage that crosses a window boundary is clipped to the part inside the window", () => {
+  const first = T0 - 100 * S, lastBad = T0 + 20 * S; // 130 s long in all, 30 s of it inside
+  const atStart = run({ pc: dnsRows(T0 - D, T0 + 7 * D, { fail: [[first, lastBad]] }), lenovo: linkRows(T0 - D, T0 + 7 * D), now: T0 + 8 * D });
+  assert.equal(atStart.verdict, "PASS", JSON.stringify(atStart.violations));
+  assert.ok(atStart.outages.every((x) => x.clipped && x.durationS <= 35 && x.fullDurationS > 100), JSON.stringify(atStart.outages));
+  // 75 s inside the window, the rest after it: still a failure, measured at 75 s
+  const W = T0 + 7 * D;
+  const atEnd = run({ pc: dnsRows(T0, W + D, { fail: [[W - 75 * S, W + 50 * S]] }), lenovo: linkRows(T0, W + D), now: W + D });
+  assert.equal(atEnd.verdict, "FAIL");
+  assert.match(atEnd.violations[0], /interruption of 75 s/);
+  assert.ok(atEnd.outages[0].fullDurationS >= 120 && atEnd.outages[0].clipped);
+  // 45 s inside, rest after: passes
+  assert.equal(run({ pc: dnsRows(T0, W + D, { fail: [[W - 45 * S, W + 50 * S]] }), lenovo: linkRows(T0, W + D), now: W + D }).verdict, "PASS");
+  // a loss already in progress when the window opened counts, from the window start
+  const down = linkRows(T0 - D, T0 + 7 * D).filter((r) => r.k !== "link" || r.t < T0 - 600 * S || r.t >= T0 + 40 * S).concat(linkRows(T0 - 600 * S, T0 + 40 * S, { carrier: 0, journal: false }));
+  const crossing = run({ pc: dnsRows(T0 - D, T0 + 7 * D), lenovo: down, now: T0 + 7 * D });
+  assert.equal(crossing.verdict, "FAIL");
+  assert.match(crossing.violations[0], /already down when the window opened/);
+});
+
+test("two observers: each judged alone, a failure on either counts, the PC asleep overnight is covered by the tablet, and gaps and intervals are reported per device", () => {
+  const night = [T0 + 3 * D + 1 * H, T0 + 3 * D + 7 * H]; // the desktop sleeps for six hours
+  const pc = dnsRows(T0, T0 + 7 * D, { holes: [night] }).map((r) => ({ ...r, device: "pc" }));
+  const tablet = dnsRows(T0, T0 + 7 * D).map((r) => ({ ...r, device: "tablet" }));
+  const meta = [{ k: "probe_start", device: "pc", platform: "win32", interval_s: 15, t: T0 }, { k: "probe_start", device: "tablet", platform: "android", interval_s: 15, t: T0 }];
+  const both = run({ pc: [...meta, ...pc, ...tablet], lenovo: linkRows(T0, T0 + 7 * D) });
+  assert.equal(both.verdict, "PASS", JSON.stringify(both.violations));
+  assert.ok(Math.abs(both.days[3].deviceCoverage.pc.udp - 0.75) < 0.01 && both.days[3].deviceCoverage.tablet.udp > 0.999);
+  assert.equal(both.days[3].deviceGaps.pc.length, 1);
+  assert.equal(both.days[3].deviceGaps.tablet.length, 0);
+  assert.equal(both.sampling.pc.udp.medianIntervalS, 15);
+  assert.ok(both.sampling.pc.udp.longestIntervalS >= 21000 && both.sampling.pc.udp.gapsOverLimit === 1);
+  const txt = formatSummary(both);
+  assert.match(txt, /tablet \(android\)/);
+  assert.match(txt, /pc probe[^\n]*\n|pc probe/);
+  // the tablet alone misses nothing, but its Doze gap is labelled when it has one
+  const doze = [T0 + D, T0 + D + 2 * H];
+  const sleepy = run({ pc: [...meta, ...tablet.filter((r) => !within(r.t, [doze]))], lenovo: linkRows(T0, T0 + 7 * D) });
+  assert.match(formatSummary(sleepy), /tablet probe \(Android: sleep\/Doze/);
+  // a failure on the tablet alone fails the week, even though the desktop saw nothing wrong
+  const bad = tablet.map((r) => (r.proto === "udp" && r.t >= T0 + 2 * H && r.t < T0 + 2 * H + 75 * S ? { ...r, ok: false } : r));
+  const fail = run({ pc: [...meta, ...pc, ...bad], lenovo: linkRows(T0, T0 + 7 * D) });
+  assert.equal(fail.verdict, "FAIL");
+  assert.match(fail.violations[0], /\(udp, tablet\) interruption of 75 s/);
+  // a device left out of --devices does not give coverage, but its failures still count
+  const only = run({ pc: [...meta, ...pc, ...bad], lenovo: linkRows(T0, T0 + 7 * D), options: { devices: ["pc"] } });
+  assert.equal(only.verdict, "FAIL");
+  const pcOnly = run({ pc: [...meta, ...pc, ...tablet], lenovo: linkRows(T0, T0 + 7 * D), options: { devices: ["pc"] } });
+  assert.equal(pcOnly.verdict, "NOT PROVEN", "the tablet is not counted, and the desktop slept");
+  assert.match(formatSummary(pcOnly), /tablet \(android\)  NOT COUNTED toward coverage/);
+});
+
+test("the collector records journal health: a missing journalctl is a logged failure; (POSIX) a working one is 'started' then 'stopped'; a permission error is 'failed'", pyOpts, () => {
+  const root = tmp();
+  try {
+    const harness = `import importlib.util, sys, os, threading, time, argparse
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); c = importlib.util.module_from_spec(spec); spec.loader.exec_module(c)
+a = argparse.Namespace(iface="wlp2s0", log_dir=sys.argv[2], max_bytes=10**6, keep=2, sys_root="/x", proc_root="/x", link_interval=10, signal_interval=300, no_journal=False)
+if sys.argv[3] != "inherit": os.environ["PATH"] = sys.argv[3]
+col = c.Collector(a)
+t = threading.Thread(target=col.follow_journal); t.start()
+time.sleep(float(sys.argv[4]))
+col.stop.set()
+if col.proc and col.proc.poll() is None: col.proc.terminate()
+t.join(20)`;
+    const go = (name, path, secs) => { const logs = join(root, name); const r = spawnSync(PY, ["-c", harness, join(dir, "lenovo-collector.py"), logs, path, String(secs)], { encoding: "utf8", env: noPyc }); assert.equal(r.status, 0, r.stderr); return readJsonl(join(logs, "lenovo-link.jsonl")).rows.filter((x) => x.k === "journal"); };
+    const missing = go("missing", join(root, "nowhere"), 1);
+    assert.equal(missing[0].state, "failed");
+    assert.equal(missing[0].error, "journalctl missing");
+    if (process.platform !== "win32") {
+      const bin = join(root, "bin"); mkdirSync(bin);
+      writeFileSync(join(bin, "journalctl"), "#!/bin/sh\nexec sleep 30\n"); chmodSync(join(bin, "journalctl"), 0o755);
+      const path = `${bin}:/usr/bin:/bin`;
+      assert.deepEqual(go("ok", path, 3).map((x) => x.state), ["started", "stopped"]);
+      writeFileSync(join(bin, "journalctl"), "#!/bin/sh\necho 'Hint: insufficient permissions, no journal files were opened' >&2\nexec sleep 30\n");
+      const denied = go("denied", path, 3);
+      assert.equal(denied[0].state, "failed");
+      assert.equal(denied[0].error, "no journal access");
+      assert.ok(!denied.some((x) => x.state === "started"));
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("README: the tablet observer, the screen-off trial and the evidence rules are written down", () => {
+  const r = read("README.md");
+  for (const h of ["## Second observer: the Galaxy Tab A9", "## What counts as evidence"]) assert.ok(r.includes(h), h);
+  assert.match(r, /screen-off overnight trial/i);
+  assert.match(r, /no Tailscale grant|Tailscale grant/);
+  assert.match(r, /UDP and TCP are each judged on their own/);
+  assert.match(r, /extend the soak/i);
 });
