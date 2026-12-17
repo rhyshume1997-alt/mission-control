@@ -156,6 +156,12 @@ class Policy(unittest.TestCase):
                         dict(HostConfig=host | dict(Privileged=True))]:
                 with self.assertRaises(ValueError):
                     check(row | bad, ADDRESS)
+            # Docker 29 omits empty Sysctls; a set one is still refused.
+            docker29 = {k: v for k, v in host.items() if k != "Sysctls"}
+            check(row | dict(HostConfig=docker29), ADDRESS)
+            for bad in [docker29 | dict(Sysctls={"net.ipv4.ip_forward": "1"}), docker29 | dict(CapAdd=["NET_ADMIN"])]:
+                with self.assertRaises(ValueError):
+                    check(row | dict(HostConfig=bad), ADDRESS)
 
     def test_only_the_approved_wifi_and_one_host(self):
         self.assertEqual(C.parse_conf(CONF), ADDRESS)

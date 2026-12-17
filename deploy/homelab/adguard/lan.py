@@ -176,7 +176,8 @@ def inspect_instance(row, address):
     require(image["Config"]["Labels"]["homelab.base-digest"] == LABEL and cfg["User"] == USER
             and cfg["Cmd"] == ["--no-check-update", "-c", "/data/conf/AdGuardHome.yaml", "-w", "/data/work"]
             and cfg["Entrypoint"] == image["Config"]["Entrypoint"] and h["RestartPolicy"]["Name"] == "no"
-            and not h["Privileged"] and not h["Devices"] and not h["CapAdd"] and not h["Sysctls"]
+            # Docker 29 leaves empty Sysctls (and may leave other empty lists) out of the inspect output.
+            and not h["Privileged"] and not h.get("Devices") and not h.get("CapAdd") and not h.get("Sysctls")
             and h["CapDrop"] == ["ALL"] and "no-new-privileges:true" in h["SecurityOpt"],
             "Unexpected LAN image, user, command, restart policy or privileges")
     return volume
