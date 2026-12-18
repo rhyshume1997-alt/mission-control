@@ -7,14 +7,14 @@
    "tag": "1440x900",
    "check": "alive: frames keep drawing with no input",
    "ok": true,
-   "frames": 74
+   "frames": 73
   },
   {
    "tag": "1440x900",
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.031516252776095294
+   "changed": 0.030958509993943065
   },
   {
    "tag": "1440x900",
@@ -47,14 +47,14 @@
    "tag": "1280x800",
    "check": "alive: frames keep drawing with no input",
    "ok": true,
-   "frames": 72
+   "frames": 73
   },
   {
    "tag": "1280x800",
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.035876084048841524
+   "changed": 0.03507787893169953
   },
   {
    "tag": "1280x800",
@@ -74,7 +74,7 @@
    "tag": "1280x800",
    "check": "hidden: drawing resumes when visible",
    "ok": true,
-   "frames": 45,
+   "frames": 46,
    "hidden": false
   },
   {
@@ -94,7 +94,7 @@
    "check": "still: canvas unchanged 2.5 s apart",
    "ok": true,
    "differ": false,
-   "changed": 0
+   "changed": 0.000014382074182738635
   },
   {
    "tag": "1280x800-reduced",
