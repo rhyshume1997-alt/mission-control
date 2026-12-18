@@ -92,9 +92,9 @@ export function createOzoAskStore(db: DatabaseSync, options: OzoAskOptions = {})
     }
     if (next.role === "final") {
       const draft = done("answer")[0]!;
-      const check = done("check")[0];
-      if (!check) return finish(askId, "done", String(draft.answer), `The check didn't come back (${failedNote("check") || "no reply"}), so this is ${askLabel[draft.tool as AskTool]}'s first draft.`);
-      return queueStage(askId, stage, () => finalBrief({ ...input, draft: String(draft.answer), check: String(check.answer), checker: check.tool as AskTool }));
+      const checks = done("check");
+      if (!checks.length) return finish(askId, "done", String(draft.answer), `The check didn't come back (${failedNote("check") || "no reply"}), so this is ${askLabel[draft.tool as AskTool]}'s first draft.`);
+      return queueStage(askId, stage, () => finalBrief({ ...input, draft: String(draft.answer), checks: checks.map((c) => ({ tool: c.tool as AskTool, text: String(c.answer) })) }));
     }
     if (next.role === "summary") {
       const answers = done("answer");
