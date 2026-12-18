@@ -8,8 +8,10 @@ import { Panel } from "@/components/mission/bits";
  * the answers and one combined result come back here. No approval card, because nothing can change. A request that would
  * change code is pointed at the approve-once path instead.
  */
-type Item = { id: string; stage: number; label: string; role: "answer" | "check" | "final" | "summary"; state: string; answer: string | null; error: string | null; sent: string | null };
-type Ask = { id: string; question: string; kind: "writing" | "website" | "research"; url: string | null; state: string; summary: string | null; note: string | null; pageNote: string | null; createdAt: number; items: Item[] };
+export type AskItem = { id: string; stage: number; tool: string; label: string; role: "answer" | "check" | "final" | "summary"; state: string; answer: string | null; error: string | null; sent: string | null };
+export type AskRecord = { id: string; question: string; kind: "writing" | "website" | "research"; url: string | null; state: string; summary: string | null; note: string | null; pageNote: string | null; createdAt: number; finishedAt?: number | null; items: AskItem[] };
+type Item = AskItem;
+type Ask = AskRecord;
 
 async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/v1/ozo-ask${path}`, {
@@ -36,7 +38,11 @@ function itemStatus(i: Item): string {
   return "stopped";
 }
 
-export function OzoAsk() {
+/**
+ * The one Ask client: the owner's questions and their answers, read from /api/v1/ozo-ask, polled only while one is being
+ * answered. Shared by the Ozo page and the Universe, so both use exactly the same routes and checks.
+ */
+export function useAsks(enabled = true) {
   const [asks, setAsks] = useState<Ask[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -46,12 +52,15 @@ export function OzoAsk() {
   async function refresh() {
     try { setAsks((await call<{ asks: Ask[] }>("GET", "")).asks); } catch { /* shown on the next send */ }
   }
-  useEffect(() => { void refresh(); return () => { if (timer.current) clearTimeout(timer.current); }; }, []);
+  useEffect(() => {
+    if (enabled) void refresh();
+    return () => { if (timer.current) clearTimeout(timer.current); };
+  }, [enabled]);
   // Polls only while something is still being answered.
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
-    if (asks.some(live)) timer.current = setTimeout(() => void refresh(), 3000);
-  }, [asks]);
+    if (enabled && asks.some(live)) timer.current = setTimeout(() => void refresh(), 3000);
+  }, [asks, enabled]);
 
   async function send() {
     const question = text.trim();
@@ -65,13 +74,19 @@ export function OzoAsk() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Ozo couldn't send that."); }
     finally { setSending(false); }
   }
+  const stop = (id: string) => void call("POST", `/${id}/stop`, {}).then(refresh).catch(() => undefined);
+  return { asks, text, setText, sending, message, send, stop, refresh };
+}
+export type AskState = ReturnType<typeof useAsks>;
 
+/** The question box: a text field and Ask. */
+export function AskForm({ ask, compact = false }: { ask: AskState; compact?: boolean }) {
+  const { text, setText, sending, message, send } = ask;
   return (
-    <Panel title="Ask the AIs">
       <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void send(); }}>
         <label className="block text-sm">
           What do you need?
-          <Textarea value={text} maxLength={2000} placeholder="e.g. write me a carousel on protein myths · look at rdhcoaching.com and tell me what to fix · what's the best way to…" onChange={(event) => setText(event.target.value)}
+          <Textarea value={text} maxLength={2000} placeholder={compact ? "e.g. write me a carousel on protein myths" : "e.g. write me a carousel on protein myths · look at rdhcoaching.com and tell me what to fix · what's the best way to…"} onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } }} />
         </label>
         <div className="flex flex-wrap items-center gap-2">
@@ -80,8 +95,12 @@ export function OzoAsk() {
         </div>
         {message && <p role="status" className="text-sm">{message}</p>}
       </form>
-      <div className="mt-4 space-y-4">
-        {asks.map((a) => (
+  );
+}
+
+/** One question with Ozo's combined result and each AI's reply underneath. */
+export function AskAnswer({ a, onStop }: { a: Ask; onStop: (id: string) => void }) {
+  return (
           <article key={a.id} className="space-y-2 rounded-lg border border-border p-3">
             <p className="whitespace-pre-wrap break-words text-sm font-medium">{a.question}</p>
             <p className="text-xs text-muted">{kindWord[a.kind]}{a.pageNote ? ` · ${a.pageNote}` : ""}</p>
@@ -112,9 +131,18 @@ export function OzoAsk() {
                 </div>
               </details>
             )}
-            {live(a) && <Button variant="secondary" onClick={() => void call("POST", `/${a.id}/stop`, {}).then(refresh).catch(() => undefined)}>Stop</Button>}
+            {live(a) && <Button variant="secondary" onClick={() => onStop(a.id)}>Stop</Button>}
           </article>
-        ))}
+  );
+}
+
+export function OzoAsk() {
+  const ask = useAsks();
+  return (
+    <Panel title="Ask the AIs">
+      <AskForm ask={ask} />
+      <div className="mt-4 space-y-4">
+        {ask.asks.map((a) => <AskAnswer key={a.id} a={a} onStop={ask.stop} />)}
       </div>
     </Panel>
   );

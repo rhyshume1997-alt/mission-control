@@ -256,3 +256,22 @@ Measured (Edge headless, dev build, fixture set of 24 worlds and 7 moons, `scrip
 
 The whole-universe shot is well inside the 50k-triangle target. The close-up keeps its existing detailed globe and adds the
 neighbouring planets (about 30k triangles on High). Screenshots: `docs/evidence/universe-whole/`.
+
+## Ask the AIs from the Universe (2026-12-18)
+
+Select Ozo's planet, or Claude, Codex, Gemini or Grok, and the details panel shows an **Ask** button (operator only; no other world has it). It opens the same Ask box as the Ozo page: the Universe imports `useAsks`, `AskForm` and `AskAnswer` from `src/components/mission/ozo-ask.tsx`, so it talks to the existing `/api/v1/ozo-ask` routes with the same session and CSRF checks. There is no new route, permission or fetch.
+
+While an Ask runs, the Universe shows it from the Ask records only (`askTraffic` in `src/lib/mission/universe/ask.ts`):
+
+| Ask item | What you see |
+|---|---|
+| `claimed` (the AI picked it up) | a gold ship flies from Ozo to that AI and waits there; its name says "answering" |
+| `done` | that ship flies home (for 20 seconds after the Ask finishes, then it is gone) |
+| `queued` or `waiting` | no ship; the name says "waiting" |
+| `failed` (for example Grok out of credits) | no ship ever; the name says "unavailable", with the reason in the panel |
+
+Codex flies to its moon, or to ChatGPT's planet when that moon isn't drawn. A viewer sees no Ask. Reduced motion puts ships straight at their stop. The 2D map shows the same: a dashed route and a ship to an AI that is answering, a ship by Ozo once it has answered, and a grey cross on one that is unavailable.
+
+The finished answer appears in the panel with each AI's reply underneath and "Open on the Ozo page".
+
+Checks: `src/lib/mission/universe/ask.test.ts` (the button rule, reuse of the one Ask client, ships only for claimed items of a running Ask) and `scripts/orbit/ask.mjs` (browser, 1440×900 and 1280×800, Realistic and 2D, with scripted Ask records so no AI is asked). Screenshots: `docs/evidence/universe-ask/`.

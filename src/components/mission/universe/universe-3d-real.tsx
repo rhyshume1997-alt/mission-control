@@ -9,6 +9,7 @@ import { Habitat } from "./real/habitat";
 import { activeCrew, crewMotion } from "@/lib/mission/universe/habitat";
 import { isSolidEdge } from "@/lib/mission/universe/model";
 import { shotFor, systemMap } from "@/lib/mission/universe/real/system";
+import type { AskTraffic } from "@/lib/mission/universe/ask";
 
 type Props = {
   operator: boolean;
@@ -18,10 +19,14 @@ type Props = {
   profile: Profile;
   reducedMotion: boolean;
   ships: ShipView[];
+  /** Ozo Ask in progress, from the Ask records only. */
+  askTraffic?: readonly AskTraffic[];
   behind?: null | "side" | "full";
   onSelect: (id: string | null) => void;
   onFail: (why: string) => void;
 };
+
+const none: readonly AskTraffic[] = [];
 
 export default function Universe3DReal({
   operator,
@@ -29,6 +34,7 @@ export default function Universe3DReal({
   graph,
   selected,
   ships,
+  askTraffic = none,
   reducedMotion,
   profile,
   behind,
@@ -98,6 +104,9 @@ export default function Universe3DReal({
     scene.current?.worlds(universe, selected);
   }, [universe, selected, profile, reducedMotion]);
   useEffect(() => {
+    scene.current?.ask(askTraffic);
+  }, [askTraffic, universe, profile, reducedMotion]);
+  useEffect(() => {
     scene.current?.update(data, paused || !!behind || visiting || (!!data.trip && !motion));
   }, [data, paused, behind, profile, reducedMotion, visiting, motion]);
   useEffect(() => {
@@ -109,6 +118,7 @@ export default function Universe3DReal({
       ref={panel}
       className="mc-orbit"
       data-testid="universe-3d-real"
+      data-ask={askTraffic.map((t) => t.world + "=" + t.status).join(" ")}
       aria-label="Orbital view"
     >
       <canvas

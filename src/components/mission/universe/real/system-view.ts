@@ -2,6 +2,7 @@ import * as T from "three";
 import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
 import { styleFor } from "@/lib/mission/universe/art";
 import type { Frame, SystemMap, SystemWorld } from "@/lib/mission/universe/real/system";
+import { OZO_WORLD, type AskTraffic } from "@/lib/mission/universe/ask";
 import { designFor } from "./atlas";
 
 // Far level of detail: every world in one instanced draw, lit like the close-up globe from the same shared maps,
@@ -91,6 +92,14 @@ export function createSystem(opts: {
   const where = new Map<string, { mesh: T.InstancedMesh; index: number; matrix: T.Matrix4 }>();
   const labels = new Map<string, HTMLButtonElement>();
   const widths = new Map<string, number>();
+  // Ask ships: out from Ozo to an AI that is answering, held there, and home when its answer is recorded.
+  const shipGeometry = new T.ConeGeometry(1, 2.8, 12).rotateX(Math.PI / 2);
+  const shipMaterial = new T.MeshBasicMaterial({ color: 0xffd479 });
+  const trailMaterial = new T.LineDashedMaterial({ color: 0xffd479, dashSize: 18, gapSize: 12, transparent: true, opacity: 0.85, depthWrite: false });
+  type Ship = { mesh: T.Mesh; trail: T.Line; phase: "out" | "hold" | "back"; t: number };
+  const ships = new Map<string, Ship>();
+  const suffix = new Map<string, string>();
+  const labelText = (w: SystemWorld) => w.label + (w.planned ? " (planned)" : "") + (suffix.get(w.id) ?? "");
 
   function clear() {
     for (const mesh of [solid, wire]) if (mesh) { group.remove(mesh); mesh.dispose(); }
@@ -183,7 +192,7 @@ export function createSystem(opts: {
       el.dataset.state = w.state;
       el.dataset.planned = w.planned ? "1" : "0";
       el.dataset.kind = w.kind;
-      el.textContent = w.label + (w.planned ? " (planned)" : "");
+      el.textContent = labelText(w);
       el.setAttribute("aria-label", `${w.label}: ${w.stateLabel}${w.planned ? ", planned, not set up" : ""}. Fly to it.`);
       el.style.visibility = "hidden";
       el.addEventListener("click", (e) => {
@@ -282,8 +291,81 @@ export function createSystem(opts: {
     }
   }
 
+  function ends(world: string) {
+    const ozo = map?.worlds.find((w) => w.id === OZO_WORLD), to = map?.worlds.find((w) => w.id === world);
+    if (!ozo || !to) return null;
+    const a = new T.Vector3(ozo.pos.x, ozo.pos.y, ozo.pos.z), b = new T.Vector3(to.pos.x, to.pos.y, to.pos.z);
+    const dir = b.clone().sub(a).normalize();
+    return { from: a.addScaledVector(dir, ozo.radius * 1.12), to: b.addScaledVector(dir, -to.radius * 1.3), dir };
+  }
+  function dropShip(world: string) {
+    const ship = ships.get(world);
+    if (!ship) return;
+    group.remove(ship.mesh, ship.trail);
+    ship.trail.geometry.dispose();
+    ships.delete(world);
+    count();
+  }
+  // Which ships are out, for the browser checks: world=phase.
+  const count = () => { layer.dataset.ships = [...ships].map(([w, s]) => `${w}=${s.phase}`).join(" "); };
+  /** What the Ask records say now. A ship is launched only for an AI seen answering; one never seen leaving never returns. */
+  function setTraffic(list: readonly AskTraffic[]) {
+    const now = new Map(list.map((t) => [t.world, t]));
+    for (const world of [...ships.keys()]) if (!now.has(world)) dropShip(world);
+    for (const t of list) {
+      const ship = ships.get(t.world);
+      if (t.status === "answering" && (!ship || ship.phase === "back")) {
+        if (ship) dropShip(t.world);
+        const mesh = new T.Mesh(shipGeometry, shipMaterial);
+        mesh.scale.setScalar(26);
+        mesh.userData.askShip = t.world;
+        const trail = new T.Line(new T.BufferGeometry(), trailMaterial);
+        trail.frustumCulled = false;
+        group.add(mesh, trail);
+        ships.set(t.world, { mesh, trail, phase: "out", t: 0 });
+      } else if (t.status === "answered" && ship && ship.phase !== "back") {
+        ship.t = ship.phase === "out" ? 1 - ship.t : 0;
+        ship.phase = "back";
+      } else if (t.status !== "answered" && t.status !== "answering" && ship) dropShip(t.world);
+    }
+    count();
+    for (const id of new Set([...suffix.keys(), ...list.map((t) => t.world)])) {
+      const t = now.get(id);
+      const next = !t ? "" : t.status === "answering" ? " · answering" : t.status === "unavailable" ? " · unavailable" : t.status === "waiting" ? " · waiting" : "";
+      if ((suffix.get(id) ?? "") === next) continue;
+      if (next) suffix.set(id, next); else suffix.delete(id);
+      const w = map?.worlds.find((x) => x.id === id), el = labels.get(id);
+      if (w && el) { el.textContent = labelText(w); el.dataset.ask = t?.status ?? ""; widths.delete(id); }
+    }
+  }
+  /** Move the ships. Returns whether any is still travelling, so the caller keeps drawing. */
+  function stepShips(dt: number, still: boolean) {
+    let moving = false;
+    for (const [world, ship] of ships) {
+      const e = ends(world);
+      if (!e) { dropShip(world); continue; }
+      if (ship.phase !== "hold") ship.t = still ? 1 : Math.min(1, ship.t + dt / 2600);
+      const k = ship.t < 0.5 ? 2 * ship.t * ship.t : 1 - (-2 * ship.t + 2) ** 2 / 2;
+      const [a, b] = ship.phase === "back" ? [e.to, e.from] : [e.from, e.to];
+      ship.mesh.position.copy(a).lerp(b, ship.phase === "hold" ? 1 : k);
+      ship.mesh.lookAt(ship.mesh.position.clone().add(ship.phase === "back" ? e.dir.clone().negate() : e.dir));
+      ship.trail.visible = ship.phase !== "back";
+      if (ship.trail.visible) {
+        ship.trail.geometry.setFromPoints([e.from, ship.mesh.position.clone()]);
+        ship.trail.computeLineDistances();
+      }
+      if (ship.t >= 1 && ship.phase === "out") { ship.phase = "hold"; count(); }
+      else if (ship.t >= 1 && ship.phase === "back") dropShip(world);
+      else if (ship.phase !== "hold") moving = true;
+    }
+    return moving;
+  }
+
   return {
     group,
+    setTraffic,
+    stepShips,
+    shipCount: () => ships.size,
     build,
     setFrame,
     swap,
@@ -293,6 +375,10 @@ export function createSystem(opts: {
       return map;
     },
     dispose() {
+      for (const world of [...ships.keys()]) dropShip(world);
+      shipGeometry.dispose();
+      shipMaterial.dispose();
+      trailMaterial.dispose();
       clear();
       sphere.dispose();
       outline.dispose();

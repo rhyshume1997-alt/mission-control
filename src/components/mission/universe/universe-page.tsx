@@ -19,6 +19,8 @@ import { planTravel } from "@/lib/mission/universe/travel";
 import type { SceneStats } from "./universe-scene";
 import { Universe2D } from "./universe-2d";
 import { useUniverseFacts } from "./use-universe-data";
+import { AskAnswer, AskForm, useAsks, type AskState } from "@/components/mission/ozo-ask";
+import { askTraffic, canAsk, RETURN_MS, type AskTraffic } from "@/lib/mission/universe/ask";
 
 const Universe3D = lazy(() => import("./universe-3d"));
 /** The experimental realistic renderer is its own chunk: it is only fetched when the person chooses Realistic (beta). */
@@ -58,6 +60,10 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const [focus, setFocus] = useState<string | null>(initialFocus ?? null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState("");
+  // Ozo Ask, through the same client and routes as the Ozo page. Only the operator can ask.
+  const operator = facts?.viewer.role === "operator";
+  const ask = useAsks(operator);
+  const [asking, setAsking] = useState(false);
   const [stats, setStats] = useState<SceneStats | null>(null);
   const readStats = useRef<(() => SceneStats) | null>(null);
 
@@ -68,6 +74,15 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const reduced = env?.reducedMotion ?? false;
   const profileChoice = env ? chooseProfile(env, { tablet, lightweight: false }, profilePref === "auto" ? null : profilePref) : null;
   const node = graph?.nodes.find((n) => n.id === selected) ?? null;
+  // A finished Ask keeps its ships for RETURN_MS so they can be seen coming home; one tick afterwards clears them.
+  const [askNow, setAskNow] = useState(() => Date.now());
+  useEffect(() => { setAskNow(Date.now()); }, [ask.asks]);
+  const askLines = useMemo(() => (graph && operator ? askTraffic(ask.asks, graph, askNow) : []), [graph, operator, ask.asks, askNow]);
+  useEffect(() => {
+    if (!askLines.length || ask.asks.some((a) => a.state === "running" || a.state === "preparing")) return;
+    const t = setTimeout(() => setAskNow(Date.now()), RETURN_MS + 500);
+    return () => clearTimeout(t);
+  }, [askLines, ask.asks]);
   const hits = graph ? searchUniverse(graph, query) : [];
   const ships = useMemo(() => (graph && facts ? planShips(graph, facts, plans) : []), [graph, facts, plans]);
   const beacons = useMemo(() => (graph && facts ? planBeacons(graph, facts) : []), [graph, facts]);
@@ -190,14 +205,14 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         <div className={immersive ? "relative size-full overflow-hidden" : `relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[66dvh]" : "h-[58dvh] min-h-[360px]"}`}>
           {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "real" && profileChoice ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the realistic view…</p>}>
-              <Universe3DReal key={generation} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
+              <Universe3DReal key={generation} askTraffic={askLines} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
             </Suspense>
           ) : choice.mode === "3d" ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the 3D view…</p>}>
               <Universe3D graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} closeup={closeupId} lowResource={low} selected={selected} expanded={expanded} focus={focus} reducedMotion={reduced} onSelect={choose} onFail={setFailed}
                 onStats={(read) => { readStats.current = read; }} />
             </Suspense>
-          ) : <Universe2D graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} selected={selected} expanded={expanded} focus={focus} onSelect={choose} />}
+          ) : <Universe2D askTraffic={askLines} graph={graph} placements={placements} plans={plans} ships={ships} beacons={beacons} selected={selected} expanded={expanded} focus={focus} onSelect={choose} />}
           {graph?.fixture && <div className="pointer-events-none absolute left-3 top-3 rounded-full border border-warn bg-black/70 px-3 py-1 text-xs font-semibold text-warn">FIXTURE DATA</div>}
           {showStats && stats && choice?.mode === "3d" && <pre data-testid="universe-stats" className="absolute bottom-2 left-2 rounded-lg bg-black/70 p-2 text-[10px] text-white">{`cpu ${stats.cpuMsAvg.toFixed(2)} ms (p95 ${stats.cpuMsP95.toFixed(2)})\nfps ${stats.fps.toFixed(0)}  calls ${stats.drawCalls}  tris ${stats.triangles}\ndpr ${stats.pixelRatio}`}</pre>}
         </div>
@@ -206,7 +221,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         </div>
         {!immersive && <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
           {closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
-          : node && graph ? <Detail node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
+          : node && graph ? <Detail ask={operator && canAsk(node.id) ? { state: ask, open: asking, toggle: () => setAsking(!asking), traffic: askLines } : null} node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
               <p className="text-fg font-medium">Pick a world.</p>
               <p>Select a world on the map, choose one below or search to see its records.</p>
@@ -256,7 +271,20 @@ function Legend({ kinds: present }: { kinds: string[] }) {
   );
 }
 
-function Detail({ node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
+/** The Ask box for Ozo's and the AIs' worlds: the same form and answers as the Ozo page, plus who is answering now. */
+function AskPanel({ ask, traffic }: { ask: AskState; traffic: readonly AskTraffic[] }) {
+  const latest = ask.asks[0];
+  return (
+    <section aria-label="Ask the AIs" data-testid="universe-ask" className="grid gap-3 rounded-2xl border border-border bg-surface-2 p-3">
+      <AskForm ask={ask} compact />
+      {traffic.length > 0 && <ul aria-label="Who is answering" className="grid gap-0.5 text-xs" data-testid="ask-traffic">{traffic.map((t) => <li key={t.world} data-status={t.status}>{t.why}</li>)}</ul>}
+      {latest && <AskAnswer a={latest} onStop={ask.stop} />}
+      <Link to="/assistant" className="text-xs underline underline-offset-2">Open on the Ozo page</Link>
+    </section>
+  );
+}
+
+function Detail({ ask, node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { ask: { state: AskState; open: boolean; toggle: () => void; traffic: readonly AskTraffic[] } | null; enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
   const plan = plans.find((p) => p.character === node.character);
   const moons = graph.nodes.filter((n) => n.parent === node.id);
   const edges = graph.edges.filter((e) => e.from === node.id || e.to === node.id);
@@ -304,9 +332,11 @@ function Detail({ node, graph, plans, expanded, toggle, onPick, enterRef, onEnte
         </section>
       )}
       <div className="flex flex-wrap gap-2">
+        {ask && <button type="button" aria-expanded={ask.open} data-testid="universe-ask-button" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={ask.toggle}>Ask</button>}
         {canEnter && node.backing !== "planned" && <button type="button" ref={enterRef} data-testid="enter-world" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={() => onEnter(node.id)}>Enter {node.label}</button>}
         {node.links.map((l) => <Link key={l.to + l.label} to={l.to} className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-surface-2">{l.label}</Link>)}
       </div>
+      {ask?.open && <AskPanel ask={ask.state} traffic={ask.traffic} />}
     </div>
   );
 }
