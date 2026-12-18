@@ -76,7 +76,7 @@ export function OzoAsk() {
         </label>
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" disabled={sending || !text.trim()}>{sending ? "Sending…" : "Ask"}</Button>
-          <span className="text-xs text-muted">Claude and Codex answer with no access to your files or PC, so there's nothing to approve.</span>
+          <span className="text-xs text-muted">Claude, Codex, Gemini and Grok answer with no access to your files or PC, so there's nothing to approve.</span>
         </div>
         {message && <p role="status" className="text-sm">{message}</p>}
       </form>

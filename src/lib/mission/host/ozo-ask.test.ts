@@ -17,6 +17,8 @@ function fresh(fetchPage?: OzoAskOptions["fetchPage"]) {
   applyMigrations(db);
   const time = { now: 1_000_000 };
   const store = createOzoAskStore(db, { clock: () => time.now, ...(fetchPage ? { fetchPage } : {}) });
+  // A desktop that can run Claude and Codex has polled (most tests plan for those two).
+  store.claim("wk-aaaaaa", ["claude_code", "codex"]);
   return { db, store, time };
 }
 const count = (db: DatabaseSync, table: string) => Number(db.prepare(`select count(*) as n from ${table}`).get()?.n ?? 0);
@@ -106,6 +108,21 @@ describe("Ozo Ask store", () => {
     assert.equal(v.state, "failed");
     assert.match(v.note ?? "", /No AI answered/);
     assert.match(v.items[0]!.error ?? "", /is the PC on/);
+  });
+
+  it("plans for all four AIs when the desktop can run them: each answers, Claude combines", () => {
+    const { store } = fresh();
+    store.claim("wk-aaaaaa", ["claude_code", "codex", "gemini", "grok"]);
+    const created = store.create(OWNER, "what is zone 2 training?");
+    assert.ok(created.ok);
+    assert.deepEqual(created.ask.items.map((i) => `${i.tool}:${i.role}`), ["claude_code:answer", "codex:answer", "gemini:answer", "grok:answer", "claude_code:summary"]);
+    for (let n = 0; n < 4; n++) { const it = store.claim("wk-aaaaaa", ["claude_code", "codex", "gemini", "grok"])!; store.answer("wk-aaaaaa", { itemId: it.itemId, ok: n !== 3, text: `A${n}`, error: "it took too long to answer" }); }
+    const s = store.claim("wk-aaaaaa", ["claude_code", "codex", "gemini", "grok"])!;
+    assert.ok(s.prompt.includes("A0") && s.prompt.includes("A2") && !s.prompt.includes("A3"), "only the answers that came back are combined");
+    store.answer("wk-aaaaaa", { itemId: s.itemId, ok: true, text: "All combined" });
+    const v = store.get(OWNER, created.ask.id)!;
+    assert.equal(v.summary, "All combined");
+    assert.match(v.note ?? "", /Grok didn't answer/);
   });
 
   it("plans only for the AIs the desktop says it can run", () => {

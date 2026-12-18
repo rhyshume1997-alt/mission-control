@@ -8,15 +8,17 @@
  * would change files or systems is not an Ask: `classifyAsk` sends it back to the approve-once work path.
  */
 
-/** The AIs Ask can use. Grok and Gemini follow in a later step, each only after its own no-tools probe has passed. */
-export const askTools = ["claude_code", "codex"] as const;
+/** The AIs Ask can use, each only after its own no-tools probe has passed (docs/OZO-ASK.md). */
+export const askTools = ["claude_code", "codex", "gemini", "grok"] as const;
 export type AskTool = (typeof askTools)[number];
-export const askLabel: Record<AskTool, string> = { claude_code: "Claude", codex: "Codex" };
+export const askLabel: Record<AskTool, string> = { claude_code: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" };
 
 /** The basis for each tool's no-tools launch, kept with the code that enforces it. */
 export const askClearance: Record<AskTool, string> = {
   claude_code: "workers/desktop/ask.ts claudeAskArgs: -p with --tools \"\" (no built-in tool exists), --strict-mcp-config (no MCP server), --setting-sources \"\" (no user settings, hooks or plugins), --disable-slash-commands, --restricted, one turn. The worker refuses the answer unless Claude Code's own init event lists no tools and no MCP servers, and no tool call appears.",
   codex: "workers/desktop/ask.ts codexAskArgs: exec --ignore-user-config --ignore-rules --ephemeral, shell_tool, unified_exec, code mode, apps, plugins, browser, computer use, image tools, sub-agents and hooks disabled, web search disabled, no MCP servers, read-only sandbox. The worker refuses the answer if any tool item appears in Codex's event stream.",
+  gemini: "workers/desktop/ask.ts agyAskArgs: Antigravity's agy in print mode as a custom agent with an empty tool list (written into each new job folder; agy refuses to start without it), a named Gemini model, deny rules for every permission kind (files, commands, URLs, MCP, unsandboxed), its sandbox on. The worker stops the run if the start-up line doesn't show that agent, and refuses the answer if any tool step other than manage_task appears.",
+  grok: "workers/desktop/ask.ts grokAskArgs: Grok Build headless with one tool allowed and then removed together with the MCP meta-tools (leaving none), the owner's Claude and Cursor MCP servers, skills, hooks, rules and agents not imported, no managed MCP gateway, no web search, memory or sub-agents, plan mode, one turn, started in an empty folder. The worker stops the run at once if Grok's start-up line lists any tool or MCP server, and refuses the answer if a tool call appears.",
 };
 
 export const askLimits = { question: 2000, pageText: 12_000, answer: 12_000, summary: 12_000, perHour: 30, running: 3, queuedMs: 10 * 60_000, claimedMs: 5 * 60_000 };
@@ -64,9 +66,9 @@ export type AskRole = "answer" | "check" | "final" | "summary";
 export type AskStep = { stage: number; tool: AskTool; role: AskRole };
 
 /**
- * Who does what. Writing: Claude writes, Codex checks, Claude gives the finished version. Research and website: Claude and
- * Codex answer side by side, then Claude writes one combined summary. Only tools the owner has available are used: with
- * one AI there is no check and no summary, just its answer.
+ * Who does what. Writing: Claude writes, every other AI checks it side by side, Claude gives the finished version. Research
+ * and website: every AI answers side by side, then Claude writes one combined summary. Only tools the desktop can run are
+ * used: with one AI there is no check and no summary, just its answer. Without Claude the first available AI leads.
  */
 export function askSteps(kind: AskKind, available: readonly AskTool[]): AskStep[] {
   const tools = askTools.filter((t) => available.includes(t));
@@ -74,7 +76,7 @@ export function askSteps(kind: AskKind, available: readonly AskTool[]): AskStep[
   const lead: AskTool = tools.includes("claude_code") ? "claude_code" : tools[0]!;
   const others = tools.filter((t) => t !== lead);
   if (!others.length) return [{ stage: 0, tool: lead, role: "answer" }];
-  if (kind === "writing") return [{ stage: 0, tool: lead, role: "answer" }, { stage: 1, tool: others[0]!, role: "check" }, { stage: 2, tool: lead, role: "final" }];
+  if (kind === "writing") return [{ stage: 0, tool: lead, role: "answer" }, ...others.map((tool) => ({ stage: 1, tool, role: "check" as const })), { stage: 2, tool: lead, role: "final" }];
   return [...tools.map((tool) => ({ stage: 0, tool, role: "answer" as const })), { stage: 1, tool: lead, role: "summary" }];
 }
 
@@ -105,9 +107,11 @@ export function checkBrief(i: AskBriefInput & { draft: string; from: AskTool }):
   return [askPreamble, "", "THE OWNER'S REQUEST:", clip(i.question.trim(), askLimits.question), "", `Check the draft below, written by ${askLabel[i.from]}. Say briefly what is right, what is wrong or weak, and what is missing. Do not rewrite it all.`, untrusted(`DRAFT FROM ${askLabel[i.from]}`, i.draft, askLimits.answer)].join(NL);
 }
 
-/** The writer's last pass: its own draft and the checker's notes, both as data. */
-export function finalBrief(i: AskBriefInput & { draft: string; check: string; checker: AskTool }): string {
-  return [askPreamble, "", "THE OWNER'S REQUEST:", clip(i.question.trim(), askLimits.question), "", `Give the finished version. Use the check from ${askLabel[i.checker]} where it is right, ignore it where it is not, and reply with the finished piece only.`, untrusted("YOUR EARLIER DRAFT", i.draft, askLimits.answer), "", untrusted(`CHECK FROM ${askLabel[i.checker]}`, i.check, askLimits.answer)].join(NL);
+/** The writer's last pass: its own draft and every checker's notes, all as data. */
+export function finalBrief(i: AskBriefInput & { draft: string; checks: { tool: AskTool; text: string }[] }): string {
+  const names = i.checks.map((c) => askLabel[c.tool]).join(" and ");
+  return [askPreamble, "", "THE OWNER'S REQUEST:", clip(i.question.trim(), askLimits.question), "", `Give the finished version. Use the checks from ${names} where they are right, ignore them where they are not, and reply with the finished piece only.`, untrusted("YOUR EARLIER DRAFT", i.draft, askLimits.answer),
+    ...i.checks.flatMap((c) => ["", untrusted(`CHECK FROM ${askLabel[c.tool]}`, c.text, askLimits.answer)])].join(NL);
 }
 
 /** The combined summary: every answer as data, and one short summary asked for. */

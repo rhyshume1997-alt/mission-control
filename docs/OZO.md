@@ -2,7 +2,7 @@
 
 Ozo v1 is a go-between, not a boss. You direct it the way you would direct a colleague. It carries your words to Claude Code, Codex, Gemini or Grok, shows you what comes back, and carries your next message. It never starts anything on its own and never approves anything.
 
-**For questions, writing and website reviews, use "Ask the AIs" at the top of the Ozo page instead:** one message, Claude and Codex answer with no tools at all, and one combined result comes back with no approval card. See `docs/OZO-ASK.md`. Everything below is for work that can read or change files, which keeps its approval.
+**For questions, writing and website reviews, use "Ask the AIs" at the top of the Ozo page instead:** one message, Claude, Codex, Gemini and Grok answer with no tools at all, and one combined result comes back with no approval card. See `docs/OZO-ASK.md`. Everything below is for work that can read or change files, which keeps its approval.
 
 There is no new way to run a tool. Every hand-over becomes an ordinary delegated execution on the desktop worker, with the same gates, budgets, repository limits, schedule gate, global stop and cancel as any other.
 
