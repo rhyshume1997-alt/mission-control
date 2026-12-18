@@ -107,6 +107,9 @@ export default function Universe3DReal({
     scene.current?.ask(askTraffic);
   }, [askTraffic, universe, profile, reducedMotion]);
   useEffect(() => {
+    scene.current?.ships(ships);
+  }, [ships, profile, reducedMotion]);
+  useEffect(() => {
     scene.current?.update(data, paused || !!behind || visiting || (!!data.trip && !motion));
   }, [data, paused, behind, profile, reducedMotion, visiting, motion]);
   useEffect(() => {
@@ -220,6 +223,11 @@ export default function Universe3DReal({
           </select>
         )}
         {failed && <span role="alert">Fullscreen unavailable</span>}
+        {!reducedMotion && !!profile.frameCap && (
+          <span className="orbit-ambient" data-testid="ambient-note">
+            Ambient: drifting ships and shuttles are idle, not work
+          </span>
+        )}
         {selected && selected === station?.id && (
           <strong>
             {station.label} · {station.stateLabel}

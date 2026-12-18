@@ -24,7 +24,19 @@ import { workshop } from "./architecture";
 import { dustRing, sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
 import { createSystem } from "./system-view";
 import type { AskTraffic } from "@/lib/mission/universe/ask";
+import { createTraffic } from "./ambient-traffic";
 import {
+  AmbientClock,
+  ambientAllowed,
+  ambientInterval,
+  DRIFT_SHARE,
+  spinAngle,
+  worldPositions,
+} from "@/lib/mission/universe/ambient";
+import type { ShipView } from "@/lib/mission/universe/ships";
+import type { Vec3 } from "@/lib/mission/universe/layout";
+import {
+  CLEARANCE,
   FOV,
   frameFor,
   reframe,
@@ -160,6 +172,13 @@ export function createOrbit(
   controls.zoomSpeed = 0.85;
   controls.rotateSpeed = 0.55;
   const still = reduced || !profile.frameCap;
+  // Ambient life (turning, drifting worlds, idle ships, shuttles, sky drift). Decoration only, never work; off when still.
+  const ambient = ambientAllowed({ reducedMotion: reduced, frameCap: profile.frameCap }) && !still;
+  const clock = new AmbientClock();
+  let lastInput = 0;
+  let live = new Map<string, Vec3>();
+  let spinBase = 0.22;
+  let shipList: ShipView[] = [];
   const frameTime = 1000 / (profile.frameCap || 60);
   const big = profile.textureSize === 2048;
   const segments = big ? 128 : profile.id === "balanced" ? 88 : 56;
@@ -294,6 +313,8 @@ export function createOrbit(
     },
   });
   scene.add(system.group);
+  const traffic = createTraffic({ big });
+  system.group.add(traffic.group);
   // Null until the worlds and the station are both known. Until then the detailed globe is the only world.
   let frame: Frame | null = null;
   let near = true;
@@ -306,7 +327,8 @@ export function createOrbit(
       fitted = undefined;
     }
     orbit.rotation.set(0, 0, 0);
-    planet.rotation.y = spec?.angle ?? 0.22;
+    spinBase = spec?.angle ?? 0.22;
+    planet.rotation.y = spinBase + (value.stationId ? spinAngle(value.stationId, clock.t) : 0);
     uniforms.drift.value = 0;
     uniforms.air.value.setRGB(0.16, 0.48, 1);
     uniforms.haze.value = spec?.haze ?? 1;
@@ -387,7 +409,7 @@ export function createOrbit(
    */
   function settle(id: string | null | undefined, rebuilt = false) {
     if (!system.map) return;
-    const next = frameFor(system.map, id);
+    const next = livingFrame(id);
     const old = frame;
     if (old && !rebuilt && next.id === old.id) return;
     if (old) {
@@ -401,6 +423,44 @@ export function createOrbit(
     system.swap(near ? frame.id : null);
     controls.maxDistance = Math.max(700, whole().distance * 1.6);
     if (!old && !last && !plan && !following) place(whole());
+  }
+  /** The frame for a world where it is now: ambient drift moves worlds a little from their resting places. */
+  function livingFrame(id: string | null | undefined): Frame {
+    const f = frameFor(system.map!, id);
+    const at = f.id ? live.get(f.id) : undefined;
+    return at ? { ...f, offset: at } : f;
+  }
+  /**
+   * One step of ambient life. Far away the camera moves with the frame, so the universe stays put on screen while each world
+   * drifts; close up the camera stays with the globe at the origin and the rest drifts past.
+   */
+  function living(dtMs: number) {
+    const t = clock.step(dtMs, { allowed: ambient, hidden: document.hidden });
+    const map = system.map;
+    if (map) {
+      live = worldPositions(map.worlds, t, CLEARANCE * DRIFT_SHARE);
+      system.animate(live, t);
+      if (frame?.id) {
+        const at = live.get(frame.id);
+        if (at && (at.x !== frame.offset.x || at.y !== frame.offset.y || at.z !== frame.offset.z)) {
+          const moved = { ...frame, offset: at };
+          if (!near && !plan) {
+            camera.position.copy(reframe(frame, moved, camera.position));
+            controls.target.copy(reframe(frame, moved, controls.target));
+          }
+          frame = moved;
+          system.setFrame(frame);
+        }
+        planet.rotation.y = spinBase + spinAngle(frame.id ?? "", t);
+      }
+      traffic.frame(t, live, camera, !ambient);
+    }
+    if (ambient) {
+      // A slow turn of the sky (about one turn an hour) and of the station about its own axis.
+      stars.rotation.y = (t / 3600) * Math.PI * 2;
+      galaxy.rotation.y = (t / 5400) * Math.PI * 2;
+      station.rotation.y = -0.54 + (t / 200) * Math.PI * 2;
+    }
   }
   /** A world chosen from the scene. Flying there waits for the page to move the origin, unless it is already here. */
   function choose(id: string) {
@@ -572,7 +632,12 @@ export function createOrbit(
   );
   canvas.addEventListener("keydown", keydown, { signal: events.signal });
   controls.addEventListener("start", interrupt);
-  controls.addEventListener("change", request);
+  controls.addEventListener("change", () => {
+    // Interaction draws at the profile's own rate, not the slower ambient rate.
+    lastInput = performance.now();
+    next = 0;
+    request();
+  });
 
   function draw(time: number) {
     raf = 0;
@@ -585,7 +650,9 @@ export function createOrbit(
     const dt = Math.min(60, delta);
     last = time;
     next = Math.max(time - frameTime * 0.4, next) + frameTime;
-    if (delta > 0 && (plan || data?.trip || delta < 100)) {
+    // Ambient-only frames are throttled on purpose, so they say nothing about whether the device keeps up.
+    const throttled = ambient && !plan && !data?.trip && time - lastInput > 1000;
+    if (delta > 0 && !throttled && (plan || data?.trip || delta < 100)) {
       const old = adapt.scale;
       adapt = adaptScale(adapt, delta, profile);
       if (old !== adapt.scale) resize();
@@ -617,6 +684,7 @@ export function createOrbit(
       );
     }
     uniforms.drift.value = cloudDrift(uniforms.drift.value, moving, dt);
+    living(delta);
     for (const lamp of lamps) {
       const port = lamp.name === "port-lamp";
       lamp.emissiveIntensity = current && (port || pose?.docking) ? (port ? 1.65 : 2.6) : 0;
@@ -666,6 +734,11 @@ export function createOrbit(
     }
     system.labelFrame(camera, canvas.clientWidth, canvas.clientHeight, !near && !!frame, selectedId);
     if (moving || plan || sailing) request();
+    else if (ambient) {
+      // Ambient life only: a slow, throttled loop (24 fps, 10 after a quiet spell). Stops with the tab or the view.
+      next = Math.max(next, time + ambientInterval(profile.frameCap, performance.now() - lastInput));
+      request();
+    }
   }
   /** Near: the detailed globe, station and courier. Far: the same world as one of the instanced planets. */
   function detail(value: boolean) {
@@ -733,9 +806,16 @@ export function createOrbit(
       if (signature !== built) {
         built = signature;
         system.build(map);
+        traffic.build(map, shipList);
         // A new reading can move worlds a little. Keep the same world at the origin.
         if (data) settle(frame?.id ?? data.stationId, true);
       }
+      request();
+    },
+    /** Ships for the ambient layer. Only docked, available ships idle; a ship on a real journey is not drawn there. */
+    ships(list: ShipView[]) {
+      shipList = list;
+      if (system.map) traffic.build(system.map, list);
       request();
     },
     update(value: OrbitData, pause: boolean) {
@@ -765,6 +845,7 @@ export function createOrbit(
       controls.dispose();
       key.shadow.dispose();
       kit.dispose();
+      traffic.dispose();
       system.dispose();
       release(scene);
       maps.forEach((t) => t.dispose());

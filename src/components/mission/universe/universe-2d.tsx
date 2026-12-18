@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { hash01, mayIdle, shuttleRoutes } from "@/lib/mission/universe/ambient";
 import { SHIP_STYLES, STATE_HEX, hex, styleFor } from "@/lib/mission/universe/art";
 import { extent, moonPosition, type Placement } from "@/lib/mission/universe/layout";
 import type { UniverseEdge, UniverseGraph } from "@/lib/mission/universe/model";
@@ -8,13 +9,16 @@ import { homePoint, visitPoint } from "@/lib/mission/universe/travel";
 
 import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
 import { OZO_WORLD, type AskTraffic } from "@/lib/mission/universe/ask";
+import "./universe-2d.css";
 const hexOf = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 const portrait = (id: string) => (id === "sys" ? "/characters/v0.1/sys/sys-still.png" : `/characters/v0.1/characters/${id}.png`);
 
 /**
- * The light 2D orbit map: plain SVG from the same layout as the 3D scene (the ground plane seen from above). It has no
- * animation, no WebGL and no per-frame work, so it suits weak devices, reduced motion and small screens. Everything the
- * 3D view shows is here too: states, solid and dashed links, expandable moons, and characters at home or away.
+ * The light 2D orbit map: plain SVG from the same layout as the 3D scene (the ground plane seen from above). No WebGL, no
+ * JS frame loop and no per-frame re-render, so it suits weak devices, reduced motion and small screens. Its ambient life is
+ * gentle and CSS/SVG only: docked idle ships slowly circle a small loop by their dock, and tiny pale shuttles drift along
+ * the links and back. It is decoration, never work, and reduced motion turns it off completely (ships still, no shuttles).
+ * Everything the 3D view shows is here too: states, solid and dashed links, expandable moons, and characters at home or away.
  */
 export function Universe2D({ graph, placements, plans, ships = [], beacons = [], askTraffic = [], selected, expanded, focus, onSelect }: {
   graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; ships?: ShipView[]; beacons?: Beacon[]; askTraffic?: readonly AskTraffic[]; selected: string | null; expanded: Set<string>; focus: string | null; onSelect: (id: string | null) => void;
@@ -32,6 +36,16 @@ export function Universe2D({ graph, placements, plans, ships = [], beacons = [],
     setView(p ? { cx: p.pos.x, cy: p.pos.z, span: Math.max(26, p.radius * 9) } : null);
   }
   const v = view ?? base;
+  // SSR-safe: no shuttles until the browser says motion is welcome. SMIL ignores the CSS media query, so this gates them.
+  const [moving, setMoving] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!mq) return;
+    const sync = () => setMoving(!mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   const posOf = (id: string): { x: number; y: number } | null => {
     const n = graph.nodes.find((x) => x.id === id);
     const pl = placements.get(id);
@@ -82,6 +96,17 @@ export function Universe2D({ graph, placements, plans, ships = [], beacons = [],
             </line>
           );
         })}
+        {moving ? shuttleRoutes(graph.edges).map((r) => {
+          if (!visible(r.from) || !visible(r.to)) return null;
+          const a = posOf(r.from), b = posOf(r.to);
+          if (!a || !b) return null;
+          const h = hash01(`${r.from}|${r.to}`), dur = 40 + 50 * h;
+          return (
+            <circle key={`shuttle:${r.from}|${r.to}`} r={v.span / 520} fill="#b8bfcc" opacity={0.7} pointerEvents="none" aria-hidden="true" data-shuttle="">
+              <animateMotion path={`M${a.x},${a.y} L${b.x},${b.y}`} dur={`${dur.toFixed(1)}s`} begin={`-${(h * dur).toFixed(1)}s`} repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1;0" keyTimes="0;0.1;0.5;0.6;1" />
+            </circle>
+          );
+        }) : null}
         {graph.nodes.map((n) => {
           if (!visible(n.id)) return null;
           const p = posOf(n.id), pl = placements.get(n.id);
@@ -136,10 +161,15 @@ export function Universe2D({ graph, placements, plans, ships = [], beacons = [],
           const at = dest ? visitPoint(homePoint(home), dest) : { x: hp.x - home.radius * 1.45, y: 0, z: hp.y + home.radius * 1.05 };
           const style = SHIP_STYLES[sh.ship]!;
           const k = Math.max(0.9, home.radius * 0.36) * style.scale;
+          const idle = mayIdle(sh);
+          const h = hash01(sh.ship + ":loop");
+          const loop = idle ? ({ "--u2d-dur": `${(40 + 30 * h).toFixed(1)}s`, "--u2d-delay": `-${(70 * h).toFixed(1)}s`, "--u2d-r": `${(k * 0.9).toFixed(2)}px` } as CSSProperties) : undefined;
           return (
             <g key={`ship:${sh.ship}`} transform={`translate(${at.x + (dest ? 1.4 : 0)} ${at.z})`} opacity={sh.available ? 1 : 0.4} data-ship={sh.ship} data-status={sh.status} pointerEvents="none">
-              <polygon points={`0,${-k} ${k * 0.75},${k * 0.8} 0,${k * 0.35} ${-k * 0.75},${k * 0.8}`} fill={hex(style.hull)} stroke={hex(style.accent)} strokeWidth={k * 0.16} />
-              <title>{`${sh.label}: ${sh.status === "in_transit" ? "in transit" : "docked"}`}</title>
+              <g className={idle ? "u2d-idle" : undefined} style={loop} data-idle={idle ? "" : undefined}>
+                <polygon points={`0,${-k} ${k * 0.75},${k * 0.8} 0,${k * 0.35} ${-k * 0.75},${k * 0.8}`} fill={hex(style.hull)} stroke={hex(style.accent)} strokeWidth={k * 0.16} />
+              </g>
+              <title>{`${sh.label}: ${sh.status === "in_transit" ? "in transit" : "docked"}${idle ? " · idle" : ""}`}</title>
             </g>
           );
         })}

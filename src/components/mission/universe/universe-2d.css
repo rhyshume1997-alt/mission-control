@@ -1,0 +1,11 @@
+/* Ambient life on the 2D orbit map. Decoration only; reduced motion keeps everything still. */
+@media (prefers-reduced-motion: no-preference) {
+  .u2d-idle {
+    animation: u2d-idle-loop var(--u2d-dur, 55s) linear var(--u2d-delay, 0s) infinite;
+  }
+}
+/* A small loop that starts and ends at the dock spot (the origin of the ship's group). */
+@keyframes u2d-idle-loop {
+  from { transform: rotate(0deg) translateX(var(--u2d-r, 1px)) rotate(0deg) translateX(calc(-1 * var(--u2d-r, 1px))); }
+  to { transform: rotate(360deg) translateX(var(--u2d-r, 1px)) rotate(-360deg) translateX(calc(-1 * var(--u2d-r, 1px))); }
+}

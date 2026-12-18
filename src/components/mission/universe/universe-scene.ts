@@ -21,6 +21,7 @@ import { homePoint, stepWalker, visitPoint, type TravelPlan, type Walker } from 
 import { SHIP_STYLES } from "@/lib/mission/universe/art";
 import { shipLevel, type Beacon, type ShipView } from "@/lib/mission/universe/ships";
 import { facilitiesFor } from "@/lib/mission/universe/closeup";
+import { idleShip, mayIdle, shuttlePose, shuttleRoutes, shuttlesFor, type AmbientBody, type ShuttleRoute } from "@/lib/mission/universe/ambient";
 
 export type SceneStats = { cpuMsAvg: number; cpuMsP95: number; frames: number; drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; fps: number };
 export type SceneOptions = { reducedMotion: boolean; /** Ships are drawn as flat icons and their models are never fetched. */ lowResource?: boolean; onSelect: (id: string | null) => void; onHover?: (id: string | null) => void; onContextLost?: () => void };
@@ -28,7 +29,7 @@ export type SceneOptions = { reducedMotion: boolean; /** Ships are drawn as flat
 type ModelParts = { levels: [THREE.Object3D[], THREE.Object3D[], THREE.Object3D[]]; level: 0 | 1 | 2 };
 type Body = { node: UniverseNode; place: Placement; group: THREE.Group; spin: THREE.Object3D | null; pip: THREE.Mesh | null; radius: number; planned: boolean; label: HTMLElement; procedural: THREE.Object3D | null; parts: ModelParts | null; own: { dispose(): void }[] };
 /** A ship: its models (detailed and light), a flat icon for far away or low-resource mode, and where it is resting. */
-type ShipSprite = { id: string; root: THREE.Group; levels: [THREE.Object3D[], THREE.Object3D[]]; icon: THREE.Sprite; view: ShipView; pos: Vec3; walker: Walker; size: number; loaded: boolean; level: 0 | 1 | 2 };
+type ShipSprite = { id: string; root: THREE.Group; levels: [THREE.Object3D[], THREE.Object3D[]]; icon: THREE.Sprite; view: ShipView; pos: Vec3; walker: Walker; size: number; loaded: boolean; level: 0 | 1 | 2; /** Following the ambient idle schedule (never a recorded journey). */ idling?: boolean };
 type CharacterSprite = { id: string; sprite: THREE.Sprite; walker: Walker; plan: TravelPlan | null; home: Vec3; ready: boolean };
 
 /** Worlds are drawn this much larger than their layout radius, so they read as places rather than dots at system zoom. */
@@ -40,6 +41,8 @@ const STATION_SCALE: Record<string, number> = { "agent:ozo": 4.2, "agent:sys": 2
 /** Only the nearest few worlds draw their detailed model, and only when the camera is within this many radii. */
 const MAX_NEAR = 4, NEAR_RADII = 16, FAR_RADII = 22;
 const AMBIENT_FPS = 30, IDLE_FPS = 8, IDLE_AFTER_MS = 90_000;
+/** Most shuttles at once: shuttleRoutes caps at 14 routes, the first 4 carry two. */
+const MAX_SHUTTLES = 18;
 const v3 = (v: Vec3) => new THREE.Vector3(v.x, v.y, v.z);
 const pos3 = (o: THREE.Object3D): Vec3 => ({ x: o.position.x, y: o.position.y, z: o.position.z });
 
@@ -127,6 +130,12 @@ export class UniverseScene {
   /** The world being visited in a close-up, or null at system view. */
   private closeup: string | null = null;
   private stage: { group: THREE.Group; owner: Body; own: { dispose(): void }[]; labels: { el: HTMLElement; pos: THREE.Vector3 }[] } | null = null;
+  /** Stars and nebulae, turned very slowly while ambient motion runs. */
+  private sky = new THREE.Group();
+  /** Every idle shuttle in one instanced draw. Decoration only: never tied to a task or record. */
+  private shuttles!: THREE.InstancedMesh;
+  private shuttleList: (ShuttleRoute & { n: number })[] = [];
+  private dummy = new THREE.Object3D();
 
   constructor(private canvas: HTMLCanvasElement, private host: HTMLElement, private opts: SceneOptions) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power", alpha: false });
@@ -208,7 +217,8 @@ export class UniverseScene {
     g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     g.setAttribute("color", new THREE.BufferAttribute(col, 3));
     const m = new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false });
-    this.scene.add(new THREE.Points(g, m));
+    this.scene.add(this.sky);
+    this.sky.add(new THREE.Points(g, m));
     this.disposables.push(g, m);
     const nebula = (colour: number, x: number, y: number, z: number, s: number, o: number) => {
       const hexs = `#${colour.toString(16).padStart(6, "0")}`;
@@ -217,12 +227,21 @@ export class UniverseScene {
       const sp = new THREE.Sprite(mat);
       sp.position.set(x, y, z);
       sp.scale.set(s, s, 1);
-      this.scene.add(sp);
+      this.sky.add(sp);
       this.disposables.push(tex, mat);
     };
     nebula(BACKDROP.nebulaA, -500, 120, -700, 1100, 0.55);
     nebula(BACKDROP.nebulaB, 600, -80, -600, 900, 0.5);
     nebula(0x7a2a5a, 100, 260, 700, 800, 0.25);
+    // Shuttles: a flat six-sided dart, nose along +Z (12 triangles each), all in one instanced draw.
+    const hull = new THREE.ConeGeometry(0.4, 1.4, 6).rotateX(Math.PI / 2).scale(1, 0.45, 1);
+    const hullMat = new THREE.MeshLambertMaterial({ color: 0xc9ced6 });
+    this.shuttles = new THREE.InstancedMesh(hull, hullMat, MAX_SHUTTLES);
+    this.shuttles.frustumCulled = false;
+    this.shuttles.count = 0;
+    this.shuttles.visible = false;
+    this.scene.add(this.shuttles);
+    this.disposables.push(hull, hullMat, this.shuttles);
   }
 
   private buildLights() {
@@ -583,6 +602,7 @@ export class UniverseScene {
     }
     this.syncVisibility();
     this.rebuildEdges();
+    this.shuttleList = shuttlesFor(shuttleRoutes(graph.edges)).slice(0, MAX_SHUTTLES);
     if (!this.frameDone) { this.frameDone = true; this.frameAll(true); }
     this.wake();
   }
@@ -716,24 +736,40 @@ export class UniverseScene {
 
   /** Ships are posed by what the records say: docked at home, or beside the destination while a journey is recorded. */
   private advanceShips(dt: number, t: number, ambient: boolean) {
+    const amb = (b: Body): AmbientBody => ({ id: b.node.id, pos: pos3(b.group), radius: b.radius });
+    const near: AmbientBody[] = [];
+    if (ambient) for (const b of this.bodies.values()) if (b.group.visible && !b.planned) near.push(amb(b));
     for (const s of this.ships.values()) {
       const home = this.bodies.get(s.view.home);
       const at = this.bodies.get(s.view.at);
       if (!home) continue;
+      // Ambient idling: only a ship its records leave docked, available and journey-free, once any recorded return is over.
+      s.idling = ambient && mayIdle(s.view) && (!!s.idling || s.walker.phase === "home");
+      if (s.idling) {
+        const pose = idleShip(s.id, t, amb(home), near.filter((b) => b.id !== home.node.id));
+        // Chases the idle pose (it moves far slower than this), so leaving the dock pad is a short glide, not a jump.
+        s.walker = stepWalker(s.walker, pose.pos, null, dt, 20);
+        const p = s.walker.pos;
+        s.root.position.set(p.x, p.y, p.z);
+        s.icon.position.copy(s.root.position);
+        s.root.lookAt(p.x + pose.heading.x, p.y + pose.heading.y, p.z + pose.heading.z);
+      }
       const dock = this.dockPoint(home);
       let goal = dock;
       if (s.view.status === "in_transit" && at && at.group.visible) {
         const v = visitPoint(pos3(home.group), { ...at.place, pos: pos3(at.group) });
         goal = { x: v.x + 1.8, y: v.y + 0.9, z: v.z + 0.6 };
       }
-      // Reduced motion: no tween. The ship simply is where the record says.
-      s.walker = this.opts.reducedMotion ? { pos: { ...goal }, phase: s.view.status === "in_transit" ? "there" : "home" } : stepWalker(s.walker, dock, s.view.status === "in_transit" ? goal : null, dt, 20);
-      const bob = ambient && s.walker.phase !== "outbound" ? Math.sin(t * 1.3 + dock.x) * 0.08 : 0;
-      s.root.position.set(s.walker.pos.x, s.walker.pos.y + bob, s.walker.pos.z);
-      s.icon.position.copy(s.root.position);
-      // Nose toward where it is heading; docked ships face outward from their world.
-      const target = s.walker.phase === "outbound" ? goal : s.walker.phase === "returning" ? dock : { x: s.walker.pos.x + (s.walker.pos.x - home.group.position.x), y: s.walker.pos.y, z: s.walker.pos.z + (s.walker.pos.z - home.group.position.z) };
-      if (!(Math.abs(target.x - s.walker.pos.x) < 1e-3 && Math.abs(target.z - s.walker.pos.z) < 1e-3)) s.root.lookAt(target.x, s.walker.pos.y, target.z);
+      if (!s.idling) {
+        // Reduced motion: no tween. The ship simply is where the record says.
+        s.walker = this.opts.reducedMotion ? { pos: { ...goal }, phase: s.view.status === "in_transit" ? "there" : "home" } : stepWalker(s.walker, dock, s.view.status === "in_transit" ? goal : null, dt, 20);
+        const bob = ambient && s.walker.phase !== "outbound" ? Math.sin(t * 1.3 + dock.x) * 0.08 : 0;
+        s.root.position.set(s.walker.pos.x, s.walker.pos.y + bob, s.walker.pos.z);
+        s.icon.position.copy(s.root.position);
+        // Nose toward where it is heading; docked ships face outward from their world.
+        const target = s.walker.phase === "outbound" ? goal : s.walker.phase === "returning" ? dock : { x: s.walker.pos.x + (s.walker.pos.x - home.group.position.x), y: s.walker.pos.y, z: s.walker.pos.z + (s.walker.pos.z - home.group.position.z) };
+        if (!(Math.abs(target.x - s.walker.pos.x) < 1e-3 && Math.abs(target.z - s.walker.pos.z) < 1e-3)) s.root.lookAt(target.x, s.walker.pos.y, target.z);
+      }
       const visible = home.group.visible && (!this.closeup || this.closeup === s.view.at);
       const d = this.camera.position.distanceTo(s.root.position);
       const level = !visible ? 2 : shipLevel(d, s.size, { lowResource: this.opts.lowResource || !s.loaded });
@@ -754,6 +790,27 @@ export class UniverseScene {
       b.mesh.position.set(body.group.position.x + body.radius * 0.9, body.group.position.y + body.radius * 1.7 + 1, body.group.position.z);
       b.mesh.scale.setScalar(!b.demo && ambient ? 1 + 0.3 * Math.sin(t * 4) : 1);
     }
+  }
+
+  /** Idle shuttles wander the drawn links. Hidden under reduced motion, in a close-up, or when either end world is hidden. */
+  private advanceShuttles(t: number, ambient: boolean) {
+    let n = 0;
+    const d = this.dummy;
+    if (ambient && !this.closeup) for (const r of this.shuttleList) {
+      const a = this.bodies.get(r.from), b = this.bodies.get(r.to);
+      if (!a || !b || !a.group.visible || !b.group.visible || a.planned || b.planned) continue;
+      const p = shuttlePose(r, { id: r.from, pos: pos3(a.group), radius: a.radius }, { id: r.to, pos: pos3(b.group), radius: b.radius }, t);
+      if (!p.visible) continue;
+      d.position.set(p.pos.x, p.pos.y, p.pos.z);
+      d.lookAt(p.pos.x + p.heading.x, p.pos.y + p.heading.y, p.pos.z + p.heading.z);
+      // About an eighth of the smaller world, but never smaller than a few pixels from where the camera is.
+      d.scale.setScalar(Math.max(0.12 * Math.min(a.radius, b.radius), this.camera.position.distanceTo(d.position) * 0.008));
+      d.updateMatrix();
+      this.shuttles.setMatrixAt(n++, d.matrix);
+    }
+    this.shuttles.count = n;
+    this.shuttles.visible = n > 0;
+    this.shuttles.instanceMatrix.needsUpdate = true;
   }
 
   // ---- planet close-up ----
@@ -1010,6 +1067,9 @@ export class UniverseScene {
       bead.mesh.position.lerpVectors(a.group.position, b.group.position, ambient ? (t * 0.35) % 1 : 0.5);
     }
     this.advanceShips(dt, t, ambient);
+    this.advanceShuttles(t, ambient);
+    // The sky turns about once an hour while ambient; under reduced motion clockT never moves, so it holds still.
+    this.sky.rotation.y = (t / 3600) * Math.PI * 2;
     const sel = this.selected ? this.bodies.get(this.selected) : null;
     this.reticle.visible = !!sel && sel.group.visible && !this.closeup;
     if (sel) {
