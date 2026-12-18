@@ -23,6 +23,7 @@ import { designFor } from "./atlas";
 import { workshop } from "./architecture";
 import { dustRing, sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
 import { createSystem } from "./system-view";
+import type { AskTraffic } from "@/lib/mission/universe/ask";
 import {
   FOV,
   frameFor,
@@ -639,6 +640,7 @@ export function createOrbit(
     if (camera.position.length() < 109) camera.position.setLength(109);
     camera.lookAt(controls.target);
     detail(camera.position.length() < 1400);
+    const sailing = system.stepShips(dt, still);
     // Keep depth precise both at the globe's surface and across the whole universe.
     const reach = camera.position.distanceTo(controls.target);
     const span = (system.map?.extent ?? 0) * (frame?.scale ?? 1);
@@ -663,7 +665,7 @@ export function createOrbit(
       return;
     }
     system.labelFrame(camera, canvas.clientWidth, canvas.clientHeight, !near && !!frame, selectedId);
-    if (moving || plan) request();
+    if (moving || plan || sailing) request();
   }
   /** Near: the detailed globe, station and courier. Far: the same world as one of the instanced planets. */
   function detail(value: boolean) {
@@ -718,6 +720,11 @@ export function createOrbit(
   return {
     go,
     zoom,
+    /** Ask ships, from the Ask records only (see askTraffic). */
+    ask(traffic: readonly AskTraffic[]) {
+      system.setTraffic(traffic);
+      request();
+    },
     /** Every world and link to draw. The origin follows `update`. */
     worlds(map: SystemMap, selected: string | null) {
       selectedId = selected;

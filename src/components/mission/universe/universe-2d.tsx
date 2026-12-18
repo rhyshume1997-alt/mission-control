@@ -7,6 +7,7 @@ import type { Beacon, ShipView } from "@/lib/mission/universe/ships";
 import { homePoint, visitPoint } from "@/lib/mission/universe/travel";
 
 import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
+import { OZO_WORLD, type AskTraffic } from "@/lib/mission/universe/ask";
 const hexOf = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 const portrait = (id: string) => (id === "sys" ? "/characters/v0.1/sys/sys-still.png" : `/characters/v0.1/characters/${id}.png`);
 
@@ -15,8 +16,8 @@ const portrait = (id: string) => (id === "sys" ? "/characters/v0.1/sys/sys-still
  * animation, no WebGL and no per-frame work, so it suits weak devices, reduced motion and small screens. Everything the
  * 3D view shows is here too: states, solid and dashed links, expandable moons, and characters at home or away.
  */
-export function Universe2D({ graph, placements, plans, ships = [], beacons = [], selected, expanded, focus, onSelect }: {
-  graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; ships?: ShipView[]; beacons?: Beacon[]; selected: string | null; expanded: Set<string>; focus: string | null; onSelect: (id: string | null) => void;
+export function Universe2D({ graph, placements, plans, ships = [], beacons = [], askTraffic = [], selected, expanded, focus, onSelect }: {
+  graph: UniverseGraph; placements: Map<string, Placement>; plans: TravelPlan[]; ships?: ShipView[]; beacons?: Beacon[]; askTraffic?: readonly AskTraffic[]; selected: string | null; expanded: Set<string>; focus: string | null; onSelect: (id: string | null) => void;
 }) {
   const size = useMemo(() => extent(placements) + 14, [placements]);
   const [view, setView] = useState<{ cx: number; cy: number; span: number } | null>(null);
@@ -139,6 +140,25 @@ export function Universe2D({ graph, placements, plans, ships = [], beacons = [],
             <g key={`ship:${sh.ship}`} transform={`translate(${at.x + (dest ? 1.4 : 0)} ${at.z})`} opacity={sh.available ? 1 : 0.4} data-ship={sh.ship} data-status={sh.status} pointerEvents="none">
               <polygon points={`0,${-k} ${k * 0.75},${k * 0.8} 0,${k * 0.35} ${-k * 0.75},${k * 0.8}`} fill={hex(style.hull)} stroke={hex(style.accent)} strokeWidth={k * 0.16} />
               <title>{`${sh.label}: ${sh.status === "in_transit" ? "in transit" : "docked"}`}</title>
+            </g>
+          );
+        })}
+        {askTraffic.map((t) => {
+          // Ozo Ask, from the Ask records only: a dashed route and a ship at an AI that is answering, a ship back at Ozo
+          // once it has answered, and a grey cross on an AI that is unavailable. A question still waiting sends nothing.
+          // A folded-away moon (Codex) is aimed at its planet until it is expanded.
+          const target = visible(t.world) ? t.world : graph.nodes.find((n) => n.id === t.world)?.parent ?? null;
+          const from = posOf(OZO_WORLD), to = target ? posOf(target) : null, pl = target ? placements.get(target) : null;
+          if (!from || !to || !pl || !target || !visible(target)) return null;
+          const k = Math.max(0.9, pl.radius * 0.4);
+          const at = t.status === "answered" ? { x: from.x + (to.x - from.x) * 0.12, y: from.y + (to.y - from.y) * 0.12 } : { x: to.x + (from.x - to.x) * 0.18, y: to.y + (from.y - to.y) * 0.18 };
+          const angle = (Math.atan2(t.status === "answered" ? from.y - to.y : to.y - from.y, t.status === "answered" ? from.x - to.x : to.x - from.x) * 180) / Math.PI + 90;
+          return (
+            <g key={`ask:${t.world}`} data-ask-world={t.world} data-ask-status={t.status} pointerEvents="none">
+              <title>{t.why}</title>
+              {t.status === "answering" ? <line x1={from.x} y1={from.y} x2={at.x} y2={at.y} stroke="#ffd479" strokeWidth={k * 0.14} strokeDasharray={`${k * 0.6} ${k * 0.4}`} opacity={0.85} /> : null}
+              {t.status === "answering" || t.status === "answered" ? <polygon transform={`translate(${at.x} ${at.y}) rotate(${angle})`} points={`0,${-k} ${k * 0.7},${k * 0.8} 0,${k * 0.35} ${-k * 0.7},${k * 0.8}`} fill="#ffd479" stroke="#05070f" strokeWidth={k * 0.12} /> : null}
+              {t.status === "unavailable" ? <path transform={`translate(${to.x - pl.radius * 0.9} ${to.y - pl.radius * 0.9})`} d={`M${-k * 0.5},${-k * 0.5}L${k * 0.5},${k * 0.5}M${k * 0.5},${-k * 0.5}L${-k * 0.5},${k * 0.5}`} stroke="#9aa3b2" strokeWidth={k * 0.22} /> : null}
             </g>
           );
         })}
