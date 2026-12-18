@@ -7,6 +7,8 @@ import { createOrbit } from "./real/orbital-view";
 import "./real/observatory.css";
 import { Habitat } from "./real/habitat";
 import { activeCrew, crewMotion } from "@/lib/mission/universe/habitat";
+import { isSolidEdge } from "@/lib/mission/universe/model";
+import { shotFor, systemMap } from "@/lib/mission/universe/real/system";
 
 type Props = {
   operator: boolean;
@@ -58,6 +60,9 @@ export default function Universe3DReal({
     [graph, ships, readAt, checkedAt, world, selected],
   );
   const station = graph.nodes.find((n) => n.id === data.stationId);
+  // Every world and link, drawn around the detailed globe. The default shot shows all of them.
+  const universe = useMemo(() => systemMap(graph), [graph]);
+  const shot = shotFor(universe, selected);
   const now = Math.max(Date.now(), checkedAt);
   const verified = graph.provenance === "real" && !graph.simulated && !graph.fixture && now >= readAt && now < data.expires;
   const active = verified && !!station?.character && activeCrew(graph).has(station.character);
@@ -90,6 +95,9 @@ export default function Universe3DReal({
     }
   }, [profile, reducedMotion, onFail]);
   useEffect(() => {
+    scene.current?.worlds(universe, selected);
+  }, [universe, selected, profile, reducedMotion]);
+  useEffect(() => {
     scene.current?.update(data, paused || !!behind || visiting || (!!data.trip && !motion));
   }, [data, paused, behind, profile, reducedMotion, visiting, motion]);
   useEffect(() => {
@@ -106,7 +114,7 @@ export default function Universe3DReal({
       <canvas
         ref={canvas}
         tabIndex={0}
-        aria-label="Orbit with arrow keys, zoom with plus and minus, Enter for the station, Home for the wide view"
+        aria-label="Orbit with arrow keys, zoom with plus and minus, Enter to fly to the station, Home or Escape for the whole universe"
       />
       <div className="orbit-actions">
         <button
@@ -177,16 +185,22 @@ export default function Universe3DReal({
         </button>
       </div>
       <div className="orbit-caption">
-        {station && graph.nodes.length > 1 && (
+        {graph.nodes.length > 1 && (
           <select
             aria-label="World"
-            value={station.id}
+            value={shot.kind === "world" ? shot.id : ""}
             onChange={(e) => {
-              setWorld(e.target.value);
-              onSelect(null);
-              scene.current?.go(false);
+              const id = e.target.value;
+              if (id) {
+                setWorld(id);
+                onSelect(id);
+              } else {
+                onSelect(null);
+                scene.current?.go(false);
+              }
             }}
           >
+            <option value="">Whole universe</option>
             {graph.nodes.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.label}
@@ -202,8 +216,9 @@ export default function Universe3DReal({
           </strong>
         )}
         <span role="status">
-          {station?.backing === "planned" && "Planned · "}
-          {data.note}
+          {shot.kind === "whole"
+            ? `Whole universe · ${universe.worlds.filter((w) => !w.parent).length} worlds · ${universe.links.filter((l) => isSolidEdge(l.kind)).length} real links · select a planet to fly in`
+            : <>{station?.backing === "planned" && "Planned · "}{data.note}</>}
         </span>
         {data.trip && (
           <button type="button" onClick={() => onSelect(data.destination ?? null)}>

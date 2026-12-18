@@ -96,3 +96,33 @@
 .mc-orbit:fullscreen .orbit-actions {
   top: 14px;
 }
+
+/* Names of every world in the whole-universe shot. They are buttons: select one to fly to that world. */
+.orbit-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.mc-orbit .orbit-labels .universe-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  white-space: nowrap;
+  will-change: transform;
+  min-height: 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  color: #e8ecf6;
+  background: rgb(5 7 15 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.18);
+}
+.mc-orbit .orbit-labels .universe-label[data-planned="1"] { color: #98a3b6; border-style: dashed; }
+.mc-orbit .orbit-labels .universe-label[data-state="degraded"] { border-color: #ff5d5d; }
+.mc-orbit .orbit-labels .universe-label[data-state="operational"] { border-color: #46d08a; }
+.mc-orbit .orbit-labels .universe-label[data-state="connected"] { border-color: #4fa8ff; }
+.mc-orbit .orbit-labels .universe-label[data-state="unverified"] { border-color: #e0a93a; }
+.mc-orbit .orbit-labels .universe-label[data-active="1"],
+.mc-orbit .orbit-labels .universe-label:hover { background: #d5f0ff; color: #092037; }

@@ -1,0 +1,304 @@
+import * as T from "three";
+import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
+import { styleFor } from "@/lib/mission/universe/art";
+import type { Frame, SystemMap, SystemWorld } from "@/lib/mission/universe/real/system";
+import { designFor } from "./atlas";
+
+// Far level of detail: every world in one instanced draw, lit like the close-up globe from the same shared maps,
+// so the swap to the detailed globe is hard to see. Planned worlds are a faint wire outline, as in the 3D view.
+const vertex = `
+attribute vec3 land, water, air;
+attribute vec4 look;
+varying vec3 n, p, vLand, vWater, vAir;
+varying vec4 vLook;
+varying vec2 tex;
+void main(){
+  tex=uv;
+  mat4 m=modelMatrix*instanceMatrix;
+  n=normalize(mat3(m)*normal);
+  vec4 world=m*vec4(position,1.);
+  p=world.xyz;
+  vLand=land; vWater=water; vAir=air; vLook=look;
+  gl_Position=projectionMatrix*viewMatrix*world;
+}`;
+const fragment = `
+varying vec3 n, p, vLand, vWater, vAir;
+varying vec4 vLook;
+varying vec2 tex;
+uniform vec3 sun;
+uniform sampler2D terrain, weather, relief;
+void main(){
+  vec3 N=normalize(n), V=normalize(cameraPosition-p);
+  float mu=dot(N,sun);
+  vec3 map=texture2D(terrain,tex).rgb;
+  vec3 mask=texture2D(weather,tex).rgb;
+  float ocean=vLook.y;
+  if(ocean>=0.){
+    float rock=texture2D(relief,tex).b;
+    float height=dot(map,vec3(.24,.66,.1));
+    vec3 stone=vLand*(.16+.65*rock+height*1.4);
+    vec3 sea=vWater*(.12+.55*rock+.25*mask.r);
+    map=mix(stone,sea,mask.b*ocean);
+    float strata=.5+.5*sin(N.y*91.+rock*8.);
+    map=mix(map,mix(vLand,vWater,strata)*(.3+.4*rock),vLook.z);
+  }
+  float cloud=mask.r*vLook.x;
+  float direct=max(mu,0.)*smoothstep(-.065,.11,mu);
+  vec3 col=map*(.036+1.64*pow(direct,.69))*(1.-.5*cloud);
+  col=mix(col,vec3(.87,.86,.84)*smoothstep(-.14,.58,mu),clamp(cloud*.85,0.,.9));
+  float fresnel=pow(1.-clamp(dot(N,V),0.,1.),3.);
+  col+=vAir*.55*fresnel*(.06+1.2*smoothstep(-.2,.4,mu));
+  gl_FragColor=vec4(col*vLook.w,1.);
+  #include <colorspace_fragment>
+}`;
+
+const DASH = {
+  solid: { dash: 1e6, gap: 0 },
+  dashed: { dash: 34, gap: 22 },
+  interrupted: { dash: 90, gap: 30 },
+  dotted: { dash: 5, gap: 20 },
+} as const;
+
+type Shared = { terrain: T.IUniform; weather: T.IUniform; relief: T.IUniform; sun: T.IUniform };
+
+export type SystemLayer = ReturnType<typeof createSystem>;
+
+/**
+ * The whole universe around the detailed globe: instanced far planets, links and names. `group` carries the frame
+ * transform, so a change of frame moves everything here in one assignment.
+ */
+export function createSystem(opts: {
+  segments: number;
+  shared: Shared;
+  host: HTMLElement;
+  select: (id: string) => void;
+  keys: (e: KeyboardEvent) => void;
+}) {
+  const group = new T.Group();
+  const sphere = new T.SphereGeometry(1, opts.segments, opts.segments / 2);
+  const outline = new T.SphereGeometry(1, 18, 9);
+  const material = new T.ShaderMaterial({ vertexShader: vertex, fragmentShader: fragment, uniforms: { ...opts.shared } });
+  const wireMaterial = new T.MeshBasicMaterial({ color: 0x6b7686, wireframe: true, transparent: true, opacity: 0.4, depthWrite: false });
+  const layer = document.createElement("div");
+  layer.className = "orbit-labels";
+  layer.addEventListener("keydown", opts.keys);
+  opts.host.appendChild(layer);
+  let solid: T.InstancedMesh | null = null;
+  let wire: T.InstancedMesh | null = null;
+  let lines: T.LineSegments[] = [];
+  let map: SystemMap | null = null;
+  let hidden: string | null = null;
+  const where = new Map<string, { mesh: T.InstancedMesh; index: number; matrix: T.Matrix4 }>();
+  const labels = new Map<string, HTMLButtonElement>();
+  const widths = new Map<string, number>();
+
+  function clear() {
+    for (const mesh of [solid, wire]) if (mesh) { group.remove(mesh); mesh.dispose(); }
+    solid?.geometry.dispose();
+    for (const l of lines) { group.remove(l); l.geometry.dispose(); (l.material as T.Material).dispose(); }
+    solid = wire = null;
+    lines = [];
+    where.clear();
+    for (const el of labels.values()) el.remove();
+    labels.clear();
+    widths.clear();
+  }
+
+  function build(value: SystemMap) {
+    clear();
+    map = value;
+    hidden = null;
+    const real = value.worlds.filter((w) => !w.planned);
+    const planned = value.worlds.filter((w) => w.planned);
+    if (real.length) {
+      solid = new T.InstancedMesh(sphere.clone(), material, real.length);
+      const land = new Float32Array(real.length * 3), water = new Float32Array(real.length * 3), air = new Float32Array(real.length * 3);
+      const look = new Float32Array(real.length * 4);
+      const c = new T.Color();
+      real.forEach((w, i) => {
+        const spec = designFor(w.id, w.style);
+        const art = styleFor(w.style);
+        // A world without a design is a generic rocky globe on the shared maps, like the close-up's fallback.
+        c.setHex(spec?.land ?? 0x8a8f99).offsetHSL(spec?.hue ?? 0, 0, 0).toArray(land, i * 3);
+        c.setHex(spec?.water ?? 0x3d5a80).offsetHSL(spec?.hue ?? 0, 0, 0).toArray(water, i * 3);
+        c.setRGB(0.16, 0.48, 1).lerp(new T.Color(art.glow).offsetHSL(spec?.hue ?? 0, 0, 0), spec ? 0.74 : 0.3).toArray(air, i * 3);
+        look.set([spec?.haze ?? 0.4, spec?.ocean ?? 0.5, spec?.belts ?? 0, 1], i * 4);
+        place(solid!, i, w, spec?.angle ?? 0.22);
+      });
+      const g = solid.geometry;
+      g.setAttribute("land", new T.InstancedBufferAttribute(land, 3));
+      g.setAttribute("water", new T.InstancedBufferAttribute(water, 3));
+      g.setAttribute("air", new T.InstancedBufferAttribute(air, 3));
+      g.setAttribute("look", new T.InstancedBufferAttribute(look, 4));
+      solid.frustumCulled = false;
+      group.add(solid);
+    }
+    if (planned.length) {
+      wire = new T.InstancedMesh(outline, wireMaterial, planned.length);
+      planned.forEach((w, i) => place(wire!, i, w, 0));
+      wire.frustumCulled = false;
+      group.add(wire);
+    }
+    // Links run surface to surface, grouped by how their kind is drawn: one draw per line style.
+    const byDash = new Map<keyof typeof DASH, { pos: number[]; col: number[]; opacity: number }>();
+    const at = new Map(value.worlds.map((w) => [w.id, w]));
+    for (const link of value.links) {
+      const a = at.get(link.from)!, b = at.get(link.to)!;
+      const look = EDGE_LOOK[link.kind];
+      const d = new T.Vector3(b.pos.x - a.pos.x, b.pos.y - a.pos.y, b.pos.z - a.pos.z);
+      const span = d.length();
+      if (span <= a.radius + b.radius + 1) continue;
+      d.normalize();
+      const start = new T.Vector3(a.pos.x, a.pos.y, a.pos.z).addScaledVector(d, a.radius * 1.08);
+      const end = new T.Vector3(b.pos.x, b.pos.y, b.pos.z).addScaledVector(d, -b.radius * 1.08);
+      const entry = byDash.get(look.dash) ?? { pos: [], col: [], opacity: 0 };
+      entry.pos.push(...start.toArray(), ...end.toArray());
+      const c = new T.Color(look.colour);
+      entry.col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      entry.opacity = Math.max(entry.opacity, look.opacity);
+      byDash.set(look.dash, entry);
+    }
+    for (const [dash, entry] of byDash) {
+      const geometry = new T.BufferGeometry();
+      geometry.setAttribute("position", new T.Float32BufferAttribute(entry.pos, 3));
+      geometry.setAttribute("color", new T.Float32BufferAttribute(entry.col, 3));
+      const line = new T.LineSegments(
+        geometry,
+        new T.LineDashedMaterial({
+          vertexColors: true, transparent: true, opacity: entry.opacity, depthWrite: false,
+          dashSize: DASH[dash].dash, gapSize: DASH[dash].gap,
+        }),
+      );
+      line.computeLineDistances();
+      line.frustumCulled = false;
+      line.userData.dash = dash;
+      group.add(line);
+      lines.push(line);
+    }
+    for (const w of value.worlds) {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "universe-label";
+      el.dataset.world = w.id;
+      el.dataset.state = w.state;
+      el.dataset.planned = w.planned ? "1" : "0";
+      el.dataset.kind = w.kind;
+      el.textContent = w.label + (w.planned ? " (planned)" : "");
+      el.setAttribute("aria-label", `${w.label}: ${w.stateLabel}${w.planned ? ", planned, not set up" : ""}. Fly to it.`);
+      el.style.visibility = "hidden";
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        opts.select(w.id);
+      });
+      layer.appendChild(el);
+      labels.set(w.id, el);
+    }
+  }
+
+  function place(mesh: T.InstancedMesh, index: number, w: SystemWorld, angle: number) {
+    const matrix = new T.Matrix4().compose(
+      new T.Vector3(w.pos.x, w.pos.y, w.pos.z),
+      new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), angle),
+      new T.Vector3(w.radius, w.radius, w.radius),
+    );
+    mesh.setMatrixAt(index, matrix);
+    where.set(w.id, { mesh, index, matrix });
+  }
+
+  /** Hide the far planet of the world the detailed globe now stands in for, or show them all. */
+  function swap(id: string | null) {
+    if (id === hidden) return;
+    for (const key of [hidden, id]) {
+      const spot = key ? where.get(key) : undefined;
+      if (!spot) continue;
+      spot.mesh.setMatrixAt(spot.index, key === id ? new T.Matrix4().makeScale(0, 0, 0) : spot.matrix);
+      spot.mesh.instanceMatrix.needsUpdate = true;
+    }
+    hidden = id;
+  }
+
+  function setFrame(f: Frame) {
+    group.scale.setScalar(f.scale);
+    group.position.set(-f.offset.x * f.scale, -f.offset.y * f.scale, -f.offset.z * f.scale);
+    group.updateMatrixWorld(true);
+  }
+
+  /** Which world a pointer ray hits first, if any. */
+  function pick(ray: T.Raycaster): { id: string; distance: number } | null {
+    if (!map) return null;
+    const ids = new Map<T.Object3D, string[]>();
+    if (solid) ids.set(solid, map.worlds.filter((w) => !w.planned).map((w) => w.id));
+    if (wire) ids.set(wire, map.worlds.filter((w) => w.planned).map((w) => w.id));
+    const hit = ray.intersectObjects([...ids.keys()], false).find((h) => h.instanceId !== undefined && ids.get(h.object)?.[h.instanceId] !== hidden);
+    return hit ? { id: ids.get(hit.object)![hit.instanceId!]!, distance: hit.distance } : null;
+  }
+
+  /**
+   * Place the names. Agents and the selection always show; anything else that would overlap a name already placed waits
+   * until there is room. Hidden names are also out of the tab order.
+   */
+  function labelFrame(camera: T.PerspectiveCamera, width: number, height: number, show: boolean, selected: string | null) {
+    layer.style.display = show ? "" : "none";
+    if (!show || !map) return;
+    const v = new T.Vector3();
+    const tan = Math.tan((camera.fov * Math.PI) / 360);
+    type Spot = { w: SystemWorld; el: HTMLButtonElement; x: number; y: number; lift: number; prio: number; dist: number };
+    const spots: Spot[] = [];
+    for (const w of map.worlds) {
+      const el = labels.get(w.id)!;
+      v.set(w.pos.x, w.pos.y, w.pos.z).applyMatrix4(group.matrixWorld);
+      const dist = camera.position.distanceTo(v);
+      v.project(camera);
+      if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) {
+        el.style.visibility = "hidden";
+        continue;
+      }
+      const r = (w.radius * group.scale.x) / Math.max(1, dist) / tan * (height / 2);
+      const prio = w.id === selected ? 1000 : w.kind === "agent" || w.kind === "station" ? 800 : w.kind === "system" ? 500 : w.kind === "business" ? 450 : w.kind === "moon" ? 180 : 250;
+      spots.push({ w, el, x: (v.x * 0.5 + 0.5) * width, y: (-v.y * 0.5 + 0.5) * height, lift: Math.min(60, r + 4), prio: prio - (w.planned ? 60 : 0), dist });
+    }
+    spots.sort((a, b) => b.prio - a.prio || a.dist - b.dist);
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    for (const s of spots) {
+      let w = widths.get(s.w.id);
+      if (!w) {
+        w = s.el.offsetWidth;
+        if (w) widths.set(s.w.id, w);
+        else w = s.el.textContent!.length * 6.6 + 18;
+      }
+      // Above the planet first, then below it. A name that fits in neither waits for room (zoom in, or the World box).
+      const above = { x0: s.x - w / 2 - 2, x1: s.x + w / 2 + 2, y0: s.y - s.lift - 22, y1: s.y - s.lift + 2 };
+      const below = { ...above, y0: s.y + s.lift - 2, y1: s.y + s.lift + 22 };
+      const clear = (box: typeof above) => !placed.some((q) => box.x0 < q.x1 && box.x1 > q.x0 && box.y0 < q.y1 && box.y1 > q.y0);
+      const box = clear(above) || s.prio >= 800 ? above : clear(below) ? below : null;
+      if (!box) {
+        s.el.style.visibility = "hidden";
+        continue;
+      }
+      placed.push(box);
+      s.el.style.visibility = "visible";
+      s.el.dataset.active = s.w.id === selected ? "1" : "0";
+      s.el.style.transform = `translate(${s.x.toFixed(1)}px,${box.y1.toFixed(1)}px) translate(-50%,-100%) translate(0,-2px)`;
+    }
+  }
+
+  return {
+    group,
+    build,
+    setFrame,
+    swap,
+    pick,
+    labelFrame,
+    get map() {
+      return map;
+    },
+    dispose() {
+      clear();
+      sphere.dispose();
+      outline.dispose();
+      material.dispose();
+      wireMaterial.dispose();
+      layer.remove();
+    },
+  };
+}
