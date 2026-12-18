@@ -219,3 +219,40 @@ empty close-up), so access does not depend on the graph it is handed.
 (`access.ts`). For any role but the operator it reduces even a full operator graph to Ozo alone with no rows, lists, links, connections,
 statuses or project registry, so no panel can fall back to private data. Tested for viewer and none, for every node kind. This is a
 model-level test; there is no browser test of a viewer session over an operator graph because the page never receives one.
+
+## Realistic (beta): the whole universe (2026-12-18)
+
+The realistic view used to show one planet at a time. It now opens on the whole universe: every world in the graph as a
+planet with its name, and every link between them, in one shot. Select a planet, its name or a world in the **World** box
+and the camera flies in to that world's close-up (globe, station, courier, **Enter station**, all as before). **Back**,
+**Wide view**, Home or Escape fly back out.
+
+- **Layout.** `src/lib/mission/universe/real/system.ts` (pure, tested in `system.test.ts`) spreads out `layoutUniverse`, the
+  layout the 3D view and the simple map share, so each world is a full planet, and pushes apart any two that would touch.
+  `wholeShot` fits every world and the room for its name into the frustum for the canvas's aspect ratio.
+- **Floating origin.** The detailed globe stays at the origin with radius 100, so the close-up, station, courier, shadow and
+  atmosphere code is unchanged. Selecting a world moves the origin to it (`frameFor`, `reframe`); the camera moves with the
+  frame, so nothing jumps, then the existing fly-to runs.
+- **Level of detail.** Far away, every world is one instance of a single instanced sphere, shaded from the same terrain,
+  weather and relief maps and the same per-world colours (`atlas.ts`) as the close-up. Within 1,400 units of the camera the
+  detailed globe, clouds, atmosphere, ring and station replace that world's instance. Far-planet detail follows Quality
+  (32, 24 or 20 segments).
+- **Honesty.** A world's name, state colour and planned flag come from its node; links take their kind and style from the
+  edge (`EDGE_LOOK`), so nothing is drawn more real than its record. Planned worlds are a faint wire outline, as in the 3D
+  view. A viewer sees Ozo alone. Worlds without a design use a generic rocky globe on the shared maps.
+- **Names.** Buttons over the canvas, so they can be tabbed to and read. Agents and the selection always show; any other name
+  that would overlap one already placed tries below its planet, then waits for room (zoom in, or use the World box).
+- **Motion.** Reduced motion and the Static profile snap instead of flying. WebGL failure falls back to the simple map as
+  before.
+
+Measured (Edge headless, dev build, fixture set of 24 worlds and 7 moons, `scripts/orbit/whole.mjs`):
+
+| Shot | Quality | Draw calls | Triangles |
+| --- | --- | --- | --- |
+| Whole universe, 1440x900 and 1280x800 | High | 6 | 27,760 |
+| Whole universe, 1280x800 | Static (reduced motion) | 6 | 11,560 |
+| Close-up on Gemini | High | 20 | 100,144 |
+| Close-up on Gemini | Static (reduced motion) | 20 | 41,288 |
+
+The whole-universe shot is well inside the 50k-triangle target. The close-up keeps its existing detailed globe and adds the
+neighbouring planets (about 30k triangles on High). Screenshots: `docs/evidence/universe-whole/`.

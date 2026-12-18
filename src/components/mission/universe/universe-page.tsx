@@ -181,7 +181,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
 
       {!immersive && banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
       {!immersive && graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
-      {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Drag to orbit, pinch or scroll to zoom. Select the station for its records.</p>}
+      {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Opens on the whole universe. Select a planet or its name to fly in; Back, Home or Escape flies out again. Drag to orbit, pinch or scroll to zoom.</p>}
       {!immersive && choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
 
       <div className={immersive ? "absolute inset-0" : `grid min-w-0 gap-3 ${tablet ? "flex-1 xl:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>

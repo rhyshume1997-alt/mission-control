@@ -22,6 +22,16 @@ import { styleFor } from "@/lib/mission/universe/art";
 import { designFor } from "./atlas";
 import { workshop } from "./architecture";
 import { dustRing, sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
+import { createSystem } from "./system-view";
+import {
+  FOV,
+  frameFor,
+  reframe,
+  toScene,
+  wholeShot,
+  type Frame,
+  type SystemMap,
+} from "@/lib/mission/universe/real/system";
 
 const base = "/universe/orbit/";
 // A session handover can remount the view during loading. Share only the two
@@ -141,7 +151,7 @@ export function createOrbit(
   });
   renderer.setClearColor(0x030813);
   const scene = new T.Scene();
-  const camera = new T.PerspectiveCamera(42, 1, 0.3, 5000);
+  const camera = new T.PerspectiveCamera(FOV, 1, 0.3, 5000);
   const controls = new OrbitControls(camera, canvas);
   controls.enablePan = false;
   controls.touches.TWO = T.TOUCH.DOLLY_ROTATE;
@@ -167,6 +177,8 @@ export function createOrbit(
     }),
   );
   galaxy.renderOrder = -2;
+  stars.renderOrder = -1;
+  stars.material.depthWrite = false;
   scene.add(galaxy);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
@@ -264,7 +276,26 @@ export function createOrbit(
   );
   ring.renderOrder = 105;
   ring.visible = false;
+  let ringWanted = false;
   scene.add(ring);
+  // Every other world, its links and its name, around the detailed globe at the origin.
+  const system = createSystem({
+    segments: big ? 32 : profile.id === "balanced" ? 24 : 20,
+    shared: { terrain: uniforms.terrain, weather: uniforms.weather, relief: uniforms.relief, sun: uniforms.sun },
+    host: canvas.parentElement ?? canvas,
+    select: (id) => choose(id),
+    keys: (e) => {
+      if (e.key === "Escape" || e.key === "Home") {
+        e.preventDefault();
+        select(null);
+        go(false);
+      }
+    },
+  });
+  scene.add(system.group);
+  // Null until the worlds and the station are both known. Until then the detailed globe is the only world.
+  let frame: Frame | null = null;
+  let near = true;
   function fit(value: OrbitData) {
     const spec = designFor(value.stationId ?? "", value.style ?? "");
     const art = styleFor(value.style ?? "");
@@ -280,8 +311,8 @@ export function createOrbit(
     uniforms.haze.value = spec?.haze ?? 1;
     uniforms.ocean.value = spec?.ocean ?? -1;
     uniforms.belts.value = spec?.belts ?? 0;
-    if (ring.visible && !spec?.tilt) ring.geometry.dispose();
-    ring.visible = !!spec?.tilt;
+    ringWanted = !!spec?.tilt;
+    ring.visible = ringWanted && near;
     uniforms.ringNormal.value.set(0, 0, 0);
     if (!spec) return;
     const accent = new T.Color(art.accent).offsetHSL(spec.hue, 0, 0);
@@ -313,7 +344,7 @@ export function createOrbit(
       h,
       effectivePixelRatio(window.devicePixelRatio, profile, adapt.scale),
     );
-    if (!following && !last && !ready) place(wide());
+    if (!following && !plan && !last && !ready) place(frame ? whole() : wide());
     request();
   }
   function request() {
@@ -343,6 +374,38 @@ export function createOrbit(
       distance: Math.max(358, 395 / camera.aspect),
     };
   }
+  /** The whole universe in the current frame: every world in view. */
+  function whole() {
+    if (!system.map || !frame) return wide();
+    const shot = wholeShot(system.map, camera.aspect);
+    return { ...shot, target: toScene(frame, shot.target), distance: shot.distance * frame.scale };
+  }
+  /**
+   * Put a world at the origin, where the detailed globe is. The camera moves with the frame, so nothing on screen jumps.
+   * The first frame needs no move: until then the camera has only ever looked at the detailed globe.
+   */
+  function settle(id: string | null | undefined, rebuilt = false) {
+    if (!system.map) return;
+    const next = frameFor(system.map, id);
+    const old = frame;
+    if (old && !rebuilt && next.id === old.id) return;
+    if (old) {
+      camera.position.copy(reframe(old, next, camera.position));
+      controls.target.copy(reframe(old, next, controls.target));
+      if (!rebuilt) plan = null;
+      controls.update();
+    }
+    frame = next;
+    system.setFrame(frame);
+    system.swap(near ? frame.id : null);
+    controls.maxDistance = Math.max(700, whole().distance * 1.6);
+    if (!old && !last && !plan && !following) place(whole());
+  }
+  /** A world chosen from the scene. Flying there waits for the page to move the origin, unless it is already here. */
+  function choose(id: string) {
+    select(id);
+    if (id === data?.stationId) go(true);
+  }
   function place(pose: ReturnType<typeof wide>) {
     controls.target.copy(pose.target);
     camera.position.copy(poseToPosition(pose));
@@ -369,7 +432,7 @@ export function createOrbit(
             elevation: 0.24,
             distance: Math.max(112, 110 / camera.aspect),
           }
-        : wide();
+        : whole();
     const from = positionToPose(camera.position, controls.target);
     if (
       camera.position.distanceTo(new T.Vector3().copy(poseToPosition(dest))) < 0.01 &&
@@ -416,7 +479,9 @@ export function createOrbit(
   }
   function keydown(e: KeyboardEvent) {
     if (e.key === "Escape") {
-      interrupt();
+      e.preventDefault();
+      select(null);
+      go(false);
       return;
     }
     if (
@@ -481,13 +546,19 @@ export function createOrbit(
         ),
         camera,
       );
-      const hits = ray.intersectObjects(
-        courier.visible ? [ground, station, courier] : [ground, station],
-      );
+      // Hidden objects still intersect, so test the detailed globe only while it is drawn.
+      const hits = near
+        ? ray.intersectObjects(courier.visible ? [ground, station, courier] : [ground, station])
+        : [];
+      const far = system.pick(ray);
+      if (far && (!hits[0] || far.distance < hits[0].distance)) {
+        choose(far.id);
+        return;
+      }
       const obj = hits[0]?.object;
       if (obj === ground) {
         if (data.destination) select(data.destination);
-        go(false);
+        else if (data.stationId) choose(data.stationId);
       } else if (obj?.parent?.parent === courier) {
         if (data.displayModel) go(true, true);
         else if (data.destination) select(data.destination);
@@ -567,6 +638,17 @@ export function createOrbit(
     }
     if (camera.position.length() < 109) camera.position.setLength(109);
     camera.lookAt(controls.target);
+    detail(camera.position.length() < 1400);
+    // Keep depth precise both at the globe's surface and across the whole universe.
+    const reach = camera.position.distanceTo(controls.target);
+    const span = (system.map?.extent ?? 0) * (frame?.scale ?? 1);
+    const far = Math.max(5000, reach + span * 2.5);
+    const nearPlane = T.MathUtils.clamp(camera.position.length() * 0.0015, 0.3, 40);
+    if (Math.abs(far - camera.far) > camera.far * 0.02 || Math.abs(nearPlane - camera.near) > camera.near * 0.05) {
+      camera.far = far;
+      camera.near = nearPlane;
+      camera.updateProjectionMatrix();
+    }
     stars.position.copy(camera.position);
     galaxy.position.copy(camera.position);
     const focus = data?.displayModel && (!following || inspecting) ? courier : station;
@@ -580,7 +662,16 @@ export function createOrbit(
       failure();
       return;
     }
+    system.labelFrame(camera, canvas.clientWidth, canvas.clientHeight, !near && !!frame, selectedId);
     if (moving || plan) request();
+  }
+  /** Near: the detailed globe, station and courier. Far: the same world as one of the instanced planets. */
+  function detail(value: boolean) {
+    if (value === near) return;
+    near = value;
+    planet.visible = orbit.visible = near;
+    ring.visible = ringWanted && near;
+    system.swap(near ? (frame?.id ?? null) : null);
   }
   resize();
   place(wide());
@@ -622,11 +713,30 @@ export function createOrbit(
     })
     .catch(failure);
   let loadingCourier = false;
+  let selectedId: string | null = null;
+  let built = "";
   return {
     go,
     zoom,
+    /** Every world and link to draw. The origin follows `update`. */
+    worlds(map: SystemMap, selected: string | null) {
+      selectedId = selected;
+      // Readings refresh every few seconds. Rebuild only when a world, state or link changed, so a focused name keeps focus.
+      const signature = JSON.stringify(map);
+      if (signature !== built) {
+        built = signature;
+        system.build(map);
+        // A new reading can move worlds a little. Keep the same world at the origin.
+        if (data) settle(frame?.id ?? data.stationId, true);
+      }
+      request();
+    },
     update(value: OrbitData, pause: boolean) {
-      if (!data || data.stationId !== value.stationId) fit(value);
+      if (!data || data.stationId !== value.stationId) {
+        data = value;
+        settle(value.stationId);
+        fit(value);
+      }
       if (!loadingCourier && (value.displayModel || value.trip)) {
         loadingCourier = true;
         model("courier", courier).then(request).catch(failure);
@@ -648,6 +758,7 @@ export function createOrbit(
       controls.dispose();
       key.shadow.dispose();
       kit.dispose();
+      system.dispose();
       release(scene);
       maps.forEach((t) => t.dispose());
       renderer.dispose();
