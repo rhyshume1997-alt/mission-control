@@ -1,0 +1,114 @@
+{
+ "base": "http://127.0.0.1:5647",
+ "ok": true,
+ "failures": [],
+ "checks": [
+  {
+   "tag": "1440x900",
+   "check": "alive: frames keep drawing with no input",
+   "ok": true,
+   "frames": 74
+  },
+  {
+   "tag": "1440x900",
+   "check": "alive: canvas changes 2.5 s apart with no input",
+   "ok": true,
+   "differ": true,
+   "changed": 0.031516252776095294
+  },
+  {
+   "tag": "1440x900",
+   "check": "budget: draw calls <= 12, triangles <= 50000",
+   "ok": true,
+   "status": "Whole universe · 24 worlds · 0 real links · select a planet to fly in",
+   "calls": 8,
+   "tris": 28768
+  },
+  {
+   "tag": "1440x900",
+   "check": "hidden: no frames while the tab is hidden",
+   "ok": true,
+   "frames": 0
+  },
+  {
+   "tag": "1440x900",
+   "check": "hidden: drawing resumes when visible",
+   "ok": true,
+   "frames": 45,
+   "hidden": false
+  },
+  {
+   "tag": "1440x900",
+   "check": "no page or console errors",
+   "ok": true,
+   "errors": []
+  },
+  {
+   "tag": "1280x800",
+   "check": "alive: frames keep drawing with no input",
+   "ok": true,
+   "frames": 72
+  },
+  {
+   "tag": "1280x800",
+   "check": "alive: canvas changes 2.5 s apart with no input",
+   "ok": true,
+   "differ": true,
+   "changed": 0.035876084048841524
+  },
+  {
+   "tag": "1280x800",
+   "check": "budget: draw calls <= 12, triangles <= 50000",
+   "ok": true,
+   "status": "Whole universe · 24 worlds · 0 real links · select a planet to fly in",
+   "calls": 8,
+   "tris": 28768
+  },
+  {
+   "tag": "1280x800",
+   "check": "hidden: no frames while the tab is hidden",
+   "ok": true,
+   "frames": 0
+  },
+  {
+   "tag": "1280x800",
+   "check": "hidden: drawing resumes when visible",
+   "ok": true,
+   "frames": 45,
+   "hidden": false
+  },
+  {
+   "tag": "1280x800",
+   "check": "no page or console errors",
+   "ok": true,
+   "errors": []
+  },
+  {
+   "tag": "1280x800-reduced",
+   "check": "still: frames flat over 3 s",
+   "ok": true,
+   "frames": 0
+  },
+  {
+   "tag": "1280x800-reduced",
+   "check": "still: canvas unchanged 2.5 s apart",
+   "ok": true,
+   "differ": false,
+   "changed": 0
+  },
+  {
+   "tag": "1280x800-reduced",
+   "check": "budget: draw calls <= 12, triangles <= 50000",
+   "ok": true,
+   "status": "Whole universe · 24 worlds · 0 real links · select a planet to fly in",
+   "calls": 0,
+   "tris": 0
+  },
+  {
+   "tag": "1280x800-reduced",
+   "check": "no page or console errors",
+   "ok": true,
+   "errors": []
+  }
+ ]
+}

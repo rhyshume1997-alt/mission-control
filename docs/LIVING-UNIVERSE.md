@@ -19,3 +19,5 @@ Claude Code opens an editable Ozo draft. Check the selected project, tool and wo
 **Allow walking** is off by default for each orbital view. Character hover requires verified running work. Courier movement also requires a recorded journey. Pause, reduced motion, static quality or an expired reading stops movement. A station preview never supplies movement evidence.
 
 The companion reads the same default-off `walkingEnabled` preference as the separate walking change. A live running job, matching status and available clearance above the ledge are required for hover. Floating mode, pause, a panel, still art or reduced motion suppresses it. Physical acceptance remains with Rhys.
+
+Ambient life (turning, drifting worlds, idle ships, shuttles, a slowly turning sky) is decoration and never work. It stops under reduced motion, the Static quality and a hidden tab. See `docs/UNIVERSE.md`, Ambient life.
