@@ -7,6 +7,7 @@ import { rc3Migration } from "./rc3-migration.ts";
 import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { ozoApprovalsMigration } from "./ozo-approvals-migration.ts";
 import { timelineMigration } from "./timeline-migration.ts";
+import { ozoAskMigration } from "./ozo-ask-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
 import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { ozoResumeMigration } from "./ozo-resume-migration.ts";
@@ -578,6 +579,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   ozoApprovalsMigration,
   // Time machine indexes (0048): read-only range queries over existing records. No new storage.
   timelineMigration,
+  // Ozo Ask (0049): tool-less questions to several AIs and their answers.
+  ozoAskMigration,
 ];
 
 export function databasePath(config: HostConfig): string {

@@ -1,4 +1,5 @@
 import { HardwareIntelligence } from "@/components/mission/hardware-intelligence";
+import { OzoAsk } from "@/components/mission/ozo-ask";
 import { LocalAiIntelligence } from "@/components/mission/local-ai-intelligence";
 import { OzoAgentRecommendations } from "@/components/mission/ozo-agent-recommendations";
 import { OzoSysNotices } from "@/components/mission/ozo-sys-notices";
@@ -132,6 +133,7 @@ export function OzoPage() {
   return (
     <div className="max-w-4xl space-y-4">
       <h1 className="text-2xl font-medium">{name}</h1>
+      {session.role === "operator" && <OzoAsk />}
       <Panel title="Assistant">
         <div className="flex items-center gap-4">
           <OzoCharacter
