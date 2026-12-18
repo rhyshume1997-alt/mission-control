@@ -3,6 +3,7 @@ import {
   claimResponse, enrolResponse, heartbeatResponse, startResponse, writeResponse,
   type checkpointRequest, type claimRequest, type completeRequest, type failRequest, type heartbeatRequest, type logAppend, type startRequest,
 } from "../../src/lib/mission/workers/protocol.ts";
+import { askAnswerResponse, askClaimResponse, type askAnswerRequest, type askClaimRequest } from "../../src/lib/mission/workers/ask-protocol.ts";
 import { checkServerUrl } from "./config.ts";
 
 /** A refusal from Mission Control. `leaseLost` means this job may no longer publish anything. */
@@ -56,5 +57,8 @@ export function createClient(server: string, credentials: { workerId: string; se
     checkpoint: (body: z.infer<typeof checkpointRequest>) => call("jobs/checkpoint", body, writeResponse),
     complete: (body: z.infer<typeof completeRequest>) => call("jobs/complete", body, writeResponse),
     fail: (body: z.infer<typeof failRequest>) => call("jobs/fail", body, writeResponse),
+    /** Ozo Ask: the next tool-less question for one of these AIs, or null. */
+    askClaim: (body: z.infer<typeof askClaimRequest>) => call("ask/claim", body, askClaimResponse),
+    askAnswer: (body: z.infer<typeof askAnswerRequest>) => call("ask/answer", body, askAnswerResponse),
   };
 }

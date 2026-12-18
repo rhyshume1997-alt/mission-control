@@ -15,6 +15,7 @@ import type { Probe } from "./resources.ts";
 import { NotLaunched } from "./process.ts";
 import { WorkspaceError, creativeFilesNote, creativeRun, jobDirs, prepareWorktree, stableSessionDir } from "./workspace.ts";
 import { creativeWorkNote } from "../../src/lib/mission/workspace/creative.ts";
+import type { AskRunner } from "./ask.ts";
 
 type StopReason = "cancelled" | "lease_lost" | "shutdown";
 type RunningJob = { job: Job; ac: AbortController; localDeadline: number; done: Promise<void> };
@@ -30,6 +31,9 @@ export type WorkerDeps = {
   say?: (line: string) => void;
   /** The environment jobs are filtered from. Defaults to the worker's own. */
   baseEnv?: NodeJS.ProcessEnv;
+  /** Ozo Ask: tool-less questions, polled on their own timer, apart from jobs. */
+  ask?: AskRunner;
+  askPollMs?: number;
 };
 
 const LEASE_MARGIN_MS = 5_000;
@@ -384,8 +388,15 @@ export function createWorker(deps: WorkerDeps) {
       let beats = 0;
       const timer = setInterval(() => {
         void heartbeat();
-        if (++beats % 40 === 0) void refreshInfo();
+        if (++beats % 40 === 0) { void refreshInfo(); void deps.ask?.refresh().catch(() => undefined); }
       }, heartbeatMs);
+      // Ozo Ask runs one question at a time on its own timer; it never holds a lease or a job slot, and stops with the worker.
+      let askTimer: ReturnType<typeof setInterval> | null = null;
+      if (deps.ask) {
+        const ask = deps.ask;
+        say(`Ozo Ask: ${(await ask.refresh().catch(() => [])).join(", ") || "no AI available"} (no tools)`);
+        askTimer = setInterval(() => { if (!stopped && !signal.aborted) void ask.once(); }, deps.askPollMs ?? 5_000);
+      }
       let failures = 0;
       try {
         while (!signal.aborted && !stopped) {
@@ -404,6 +415,7 @@ export function createWorker(deps: WorkerDeps) {
       } finally {
         voice.close();
         clearInterval(timer);
+        if (askTimer) clearInterval(askTimer);
         for (const id of running.keys()) stopJob(id, signal.aborted ? "shutdown" : "lease_lost");
         await Promise.all([...running.values()].map((r) => r.done));
       }

@@ -10,6 +10,7 @@ import { createProbe } from "./resources.ts";
 import { AlreadyRunning, acquireInstanceLock, type InstanceLock } from "./instance-lock.ts";
 import { installShutdownHandlers } from "./shutdown.ts";
 import { createWorker } from "./worker.ts";
+import { createAskRunner } from "./ask.ts";
 
 /**
  * Mission Control desktop worker.
@@ -64,7 +65,7 @@ async function main() {
   const env = jobEnv({ tempDir: dataDir, emptyHooksDir: emptyHooksDir(dataDir) });
   const probe = createProbe(() => config.mode, env, dataDir);
   const client = createClient(config.server, { workerId: config.workerId, secret: config.secret });
-  const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, say });
+  const worker = createWorker({ config, dataDir, client, executors: buildExecutors(config), probe, say, ask: createAskRunner({ config, dataDir, client, say }) });
   if (command === "status") {
     await worker.refreshInfo();
     const r = await probe();

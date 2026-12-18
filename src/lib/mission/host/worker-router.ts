@@ -4,6 +4,8 @@ import { WorkerError, type WorkerStore } from "./worker-store.ts";
 import {
   checkpointRequest, claimRequest, completeRequest, enrolRequest, failRequest, heartbeatRequest, logAppend, startRequest, workerIdSchema, workerLimits,
 } from "../workers/protocol.ts";
+import { askAnswerRequest, askClaimRequest } from "../workers/ask-protocol.ts";
+import type { OzoAskStore } from "./ozo-ask-store.ts";
 
 /**
  * HTTP routes under /api/v1/workers/. Two audiences:
@@ -20,7 +22,7 @@ export type WorkerRouteContext = {
 
 export const workerPathPrefix = "/api/v1/workers/";
 /** Paths that authenticate with a worker credential instead of a session. The main router exempts exactly these from CSRF. */
-export const workerAuthPaths = ["enrol", "heartbeat", "claim", "jobs/start", "jobs/log", "jobs/checkpoint", "jobs/complete", "jobs/fail"].map((p) => `${workerPathPrefix}${p}`);
+export const workerAuthPaths = ["enrol", "heartbeat", "claim", "jobs/start", "jobs/log", "jobs/checkpoint", "jobs/complete", "jobs/fail", "ask/claim", "ask/answer"].map((p) => `${workerPathPrefix}${p}`);
 
 /** Reads at most `limit` bytes; anything larger is refused without buffering the rest. */
 export async function readBounded(request: Request, limit: number): Promise<unknown> {
@@ -47,7 +49,8 @@ export async function readBounded(request: Request, limit: number): Promise<unkn
   }
 }
 
-export function createWorkerRouter(store: WorkerStore, hooks: { refused?: () => void } = {}) {
+/** `ask`: Ozo Ask's queue (tool-less questions). A host without it answers the Ask routes with nothing to do. */
+export function createWorkerRouter(store: WorkerStore, hooks: { refused?: () => void; ask?: () => OzoAskStore | null } = {}) {
   async function body<T extends z.ZodType>(request: Request, schema: T): Promise<z.infer<T>> {
     const parsed = schema.safeParse(await readBounded(request, workerLimits.bodyBytes));
     if (!parsed.success) throw new WorkerError(400, "invalid_body");
@@ -81,6 +84,9 @@ export function createWorkerRouter(store: WorkerStore, hooks: { refused?: () => 
     if (route === "jobs/checkpoint") return json(store.checkpoint(worker, await body(request, checkpointRequest)));
     if (route === "jobs/complete") return json(store.complete(worker, await body(request, completeRequest)));
     if (route === "jobs/fail") return json(store.fail(worker, await body(request, failRequest)));
+    // Ozo Ask: a revoked worker never gets here (authenticate above), and a stopped host hands out nothing (the store checks the global stop).
+    if (route === "ask/claim") { const input = await body(request, askClaimRequest); return json({ item: hooks.ask?.()?.claim(worker.id, input.tools) ?? null }); }
+    if (route === "ask/answer") { const input = await body(request, askAnswerRequest); return json({ ok: hooks.ask?.()?.answer(worker.id, input) ?? false }); }
     return json({ error: "not_found" }, 404);
   }
 
