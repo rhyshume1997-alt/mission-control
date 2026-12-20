@@ -72,6 +72,10 @@
   font-size: 13px;
   color: #d7e9ff;
 }
+.orbit-caption .orbit-ambient {
+  color: #9fb4ca;
+  font-size: 12px;
+}
 .orbit-caption strong {
   color: white;
   margin-right: 6px;

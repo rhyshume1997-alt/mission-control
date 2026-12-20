@@ -4,6 +4,8 @@ import { styleFor } from "@/lib/mission/universe/art";
 import type { Frame, SystemMap, SystemWorld } from "@/lib/mission/universe/real/system";
 import { OZO_WORLD, type AskTraffic } from "@/lib/mission/universe/ask";
 import { designFor } from "./atlas";
+import { spinAngle } from "@/lib/mission/universe/ambient";
+import type { Vec3 } from "@/lib/mission/universe/layout";
 
 // Far level of detail: every world in one instanced draw, lit like the close-up globe from the same shared maps,
 // so the swap to the detailed globe is hard to see. Planned worlds are a faint wire outline, as in the 3D view.
@@ -89,7 +91,9 @@ export function createSystem(opts: {
   let lines: T.LineSegments[] = [];
   let map: SystemMap | null = null;
   let hidden: string | null = null;
-  const where = new Map<string, { mesh: T.InstancedMesh; index: number; matrix: T.Matrix4 }>();
+  const where = new Map<string, { mesh: T.InstancedMesh; index: number; matrix: T.Matrix4; angle: number; radius: number }>();
+  // Where each world is now. Ambient motion moves them a little; at rest this is the layout.
+  let current = new Map<string, Vec3>();
   const labels = new Map<string, HTMLButtonElement>();
   const widths = new Map<string, number>();
   // Ask ships: out from Ozo to an AI that is answering, held there, and home when its answer is recorded.
@@ -108,6 +112,7 @@ export function createSystem(opts: {
     solid = wire = null;
     lines = [];
     where.clear();
+    current = new Map();
     for (const el of labels.values()) el.remove();
     labels.clear();
     widths.clear();
@@ -149,7 +154,7 @@ export function createSystem(opts: {
       group.add(wire);
     }
     // Links run surface to surface, grouped by how their kind is drawn: one draw per line style.
-    const byDash = new Map<keyof typeof DASH, { pos: number[]; col: number[]; opacity: number }>();
+    const byDash = new Map<keyof typeof DASH, { pos: number[]; col: number[]; opacity: number; segs: [SystemWorld, SystemWorld][] }>();
     const at = new Map(value.worlds.map((w) => [w.id, w]));
     for (const link of value.links) {
       const a = at.get(link.from)!, b = at.get(link.to)!;
@@ -160,8 +165,9 @@ export function createSystem(opts: {
       d.normalize();
       const start = new T.Vector3(a.pos.x, a.pos.y, a.pos.z).addScaledVector(d, a.radius * 1.08);
       const end = new T.Vector3(b.pos.x, b.pos.y, b.pos.z).addScaledVector(d, -b.radius * 1.08);
-      const entry = byDash.get(look.dash) ?? { pos: [], col: [], opacity: 0 };
+      const entry = byDash.get(look.dash) ?? { pos: [], col: [], opacity: 0, segs: [] };
       entry.pos.push(...start.toArray(), ...end.toArray());
+      entry.segs.push([a, b]);
       const c = new T.Color(look.colour);
       entry.col.push(c.r, c.g, c.b, c.r, c.g, c.b);
       entry.opacity = Math.max(entry.opacity, look.opacity);
@@ -181,6 +187,7 @@ export function createSystem(opts: {
       line.computeLineDistances();
       line.frustumCulled = false;
       line.userData.dash = dash;
+      line.userData.segs = entry.segs;
       group.add(line);
       lines.push(line);
     }
@@ -211,7 +218,43 @@ export function createSystem(opts: {
       new T.Vector3(w.radius, w.radius, w.radius),
     );
     mesh.setMatrixAt(index, matrix);
-    where.set(w.id, { mesh, index, matrix });
+    where.set(w.id, { mesh, index, matrix, angle, radius: w.radius });
+    current.set(w.id, w.pos);
+  }
+
+  /**
+   * Ambient motion: each world at its current place (`positions`) and turned by its own slow spin at time `t`; the links
+   * follow their ends. Decoration only: no state, link kind or name changes.
+   */
+  const q = new T.Quaternion(), up = new T.Vector3(0, 1, 0), s3 = new T.Vector3(), p3 = new T.Vector3();
+  function animate(positions: Map<string, Vec3>, t: number) {
+    if (!map) return;
+    const touched = new Set<T.InstancedMesh>();
+    for (const w of map.worlds) {
+      const spot = where.get(w.id);
+      const pos = positions.get(w.id) ?? w.pos;
+      current.set(w.id, pos);
+      if (!spot) continue;
+      q.setFromAxisAngle(up, spot.angle + (w.planned ? 0 : spinAngle(w.id, t)));
+      spot.matrix.compose(p3.set(pos.x, pos.y, pos.z), q, s3.setScalar(spot.radius));
+      if (w.id !== hidden) spot.mesh.setMatrixAt(spot.index, spot.matrix);
+      touched.add(spot.mesh);
+    }
+    for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
+    for (const line of lines) {
+      const segs = line.userData.segs as [SystemWorld, SystemWorld][];
+      const attr = line.geometry.getAttribute("position") as T.BufferAttribute;
+      segs.forEach(([a, b], i) => {
+        const pa = current.get(a.id) ?? a.pos, pb = current.get(b.id) ?? b.pos;
+        const d = new T.Vector3(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z).normalize();
+        const start = new T.Vector3(pa.x, pa.y, pa.z).addScaledVector(d, a.radius * 1.08);
+        const end = new T.Vector3(pb.x, pb.y, pb.z).addScaledVector(d, -b.radius * 1.08);
+        attr.setXYZ(i * 2, start.x, start.y, start.z);
+        attr.setXYZ(i * 2 + 1, end.x, end.y, end.z);
+      });
+      attr.needsUpdate = true;
+      line.computeLineDistances();
+    }
   }
 
   /** Hide the far planet of the world the detailed globe now stands in for, or show them all. */
@@ -255,7 +298,8 @@ export function createSystem(opts: {
     const spots: Spot[] = [];
     for (const w of map.worlds) {
       const el = labels.get(w.id)!;
-      v.set(w.pos.x, w.pos.y, w.pos.z).applyMatrix4(group.matrixWorld);
+      const at = current.get(w.id) ?? w.pos;
+      v.set(at.x, at.y, at.z).applyMatrix4(group.matrixWorld);
       const dist = camera.position.distanceTo(v);
       v.project(camera);
       if (v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05) {
@@ -294,7 +338,9 @@ export function createSystem(opts: {
   function ends(world: string) {
     const ozo = map?.worlds.find((w) => w.id === OZO_WORLD), to = map?.worlds.find((w) => w.id === world);
     if (!ozo || !to) return null;
-    const a = new T.Vector3(ozo.pos.x, ozo.pos.y, ozo.pos.z), b = new T.Vector3(to.pos.x, to.pos.y, to.pos.z);
+    // Where the two worlds are now: ambient drift moves them a little from their resting places.
+    const pa = current.get(ozo.id) ?? ozo.pos, pb = current.get(to.id) ?? to.pos;
+    const a = new T.Vector3(pa.x, pa.y, pa.z), b = new T.Vector3(pb.x, pb.y, pb.z);
     const dir = b.clone().sub(a).normalize();
     return { from: a.addScaledVector(dir, ozo.radius * 1.12), to: b.addScaledVector(dir, -to.radius * 1.3), dir };
   }
@@ -371,6 +417,7 @@ export function createSystem(opts: {
     swap,
     pick,
     labelFrame,
+    animate,
     get map() {
       return map;
     },

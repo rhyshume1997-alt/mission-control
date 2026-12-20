@@ -275,3 +275,30 @@ Codex flies to its moon, or to ChatGPT's planet when that moon isn't drawn. A vi
 The finished answer appears in the panel with each AI's reply underneath and "Open on the Ozo page".
 
 Checks: `src/lib/mission/universe/ask.test.ts` (the button rule, reuse of the one Ask client, ships only for claimed items of a running Ask) and `scripts/orbit/ask.mjs` (browser, 1440×900 and 1280×800, Realistic and 2D, with scripted Ask records so no AI is asked). Screenshots: `docs/evidence/universe-ask/`.
+## Ambient life (2026-12-18)
+
+Every view now moves gently on its own, all day, like a living universe. The rules are pure and tested in
+`src/lib/mission/universe/ambient.ts` (`ambient.test.ts`).
+
+- **Worlds.** Each planet turns on its axis (one turn in 4 to 7 minutes) and drifts round a small, slow orbit about its resting
+  place (10 to 15 minutes, a fifth of the clearance between worlds, so worlds never touch). Moons swing to and fro along their
+  orbit; a moon's swing shrinks, down to none, where a neighbour is close. Ozo stays at the centre. Links follow their ends.
+- **Ships.** Each AI's ship idles round its home world: docked, undocking, a patrol, now and then a drift to one of its three
+  nearest worlds and back, then docking. Only a ship its records leave docked, available and with no record idles (`mayIdle`).
+  A ship on a real journey keeps its record-driven visuals; an unavailable ship stays docked and dimmed.
+- **Shuttles.** Small pale shuttles travel along drawn links (never planned ones), pause, and come back. No trail, no glow.
+- **Sky.** Stars and nebula turn about once an hour; in the realistic close-up the station turns slowly.
+- **Honesty.** Ambient poses always carry `working: false` and an idle label; the module reads no task, lease, review or
+  approval. The realistic view says "Ambient: drifting ships and shuttles are idle, not work". Real work keeps its distinct
+  courier, trail, glow and "working" label, driven only by records.
+- **Still means still.** Reduced motion or the Static quality: the clock never moves, worlds sit at rest, ships dock, no shuttles.
+  The 2D map's CSS and SVG animation is switched off by `prefers-reduced-motion`.
+- **Cost.** Realistic view: ambient-only frames run at 24 fps, 10 after 90 s without input, never above the Quality cap, and are
+  left out of adaptive resolution. Nothing draws while the tab is hidden or the view is off screen, and the clock resumes
+  where it stopped. Ships are one instanced draw (64 triangles each), shuttles another (24 each); the stylised 3D view adds one
+  instanced shuttle draw (12 triangles each). The 2D map has no JavaScript frame loop.
+
+Measured (Edge headless, dev build, fixture set, `scripts/orbit/alive.mjs`): whole universe at 1440x900 and 1280x800, 8 draw
+calls and 28,768 triangles (was 6 and 27,760); about 24 frames a second with no input; no frames while hidden, resuming when
+shown; reduced motion drew no frames and the canvas did not change. Screenshots: `docs/evidence/universe-alive/`
+(`*-later.png` is the same view about 4 seconds on). The existing `scripts/orbit/whole.mjs` check still passes.
