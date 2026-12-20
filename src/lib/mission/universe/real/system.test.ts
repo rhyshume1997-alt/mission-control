@@ -127,7 +127,7 @@ test("the realistic view opens on the whole universe and every way out returns t
   assert.match(view, /if \(e\.key === "Home"\) \{\s*select\(null\);\s*go\(false\);/);
   assert.match(view, /if \(e\.key === "Escape" \|\| e\.key === "Home"\) \{\s*e\.preventDefault\(\);\s*select\(null\);\s*go\(false\);/);
   // Wide view and a page-level Back (no selection) both fly out.
-  assert.match(page, /onClick=\{\(\) => scene\.current\?\.go\(false\)\}\s*>\s*Wide view/);
+  assert.match(page, /onClick=\{\(\) => scene\.current\?\.go\(false\)\}\s*>[\s\S]{0,400}?<span className="orbit-action-label">Wide view<\/span>/);
   assert.match(page, /if \(!selected\) scene\.current\?\.go\(false\);/);
   // Everything mode: a selection never flies. Only an explicit flight does, once the origin has moved to it.
   assert.match(page, /if \(pending\.current && world && world === data\.stationId\) \{\s*pending\.current = false;\s*scene\.current\?\.go\(true\);/);

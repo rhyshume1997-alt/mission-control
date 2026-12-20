@@ -158,13 +158,19 @@ export default function Universe3DReal({
       <div className="orbit-actions">
         <button
           type="button"
+          title="Wide view"
           onClick={() => scene.current?.go(false)}
         >
-          Wide view
+          <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.5" />
+            <ellipse cx="8" cy="8" rx="5.5" ry="2.2" />
+          </svg>
+          <span className="orbit-action-label">Wide view</span>
         </button>
         {station && (
           <button
             type="button"
+            title={`${station.label} station`}
             aria-pressed={!whole && world === station.id}
             onClick={() => {
               onSelect(station.id);
@@ -172,33 +178,70 @@ export default function Universe3DReal({
               else fly(station.id);
             }}
           >
-            {station.label} station
+            <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="8" cy="8" r="2.5" />
+              <path d="M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14" />
+            </svg>
+            <span className="orbit-action-label">{station.label} station</span>
           </button>
         )}
         {(data.displayModel || data.trip) && (
-          <button type="button" onClick={() => scene.current?.go(true, true)}>
-            {data.displayModel ? "Courier model" : "Follow courier"}
+          <button
+            type="button"
+            title={data.displayModel ? "Courier model" : "Follow courier"}
+            onClick={() => scene.current?.go(true, true)}
+          >
+            <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M2.5 8.5 13.5 3.5 9.5 13.5 8 9.5 2.5 8.5Z" strokeLinejoin="round" />
+            </svg>
+            <span className="orbit-action-label">{data.displayModel ? "Courier model" : "Follow courier"}</span>
           </button>
         )}
         {operator && station?.character && (
-          <button type="button" onClick={() => {
-            scene.current?.go(true);
-            enter(station.id);
-          }}>Enter station</button>
+          <button
+            type="button"
+            title="Enter station"
+            onClick={() => {
+              scene.current?.go(true);
+              enter(station.id);
+            }}
+          >
+            <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M6.5 3H13v10H6.5M3 8h6.5M7 5.5 9.5 8 7 10.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="orbit-action-label">Enter station</span>
+          </button>
         )}
         {operator && !reducedMotion && !!profile.frameCap && (
-          <button type="button" aria-pressed={walking} onClick={() => allow(!walking)}>
-            {walking ? "Stop walking" : "Allow walking"}
+          <button
+            type="button"
+            title={walking ? "Stop walking" : "Allow walking"}
+            aria-pressed={walking}
+            onClick={() => allow(!walking)}
+          >
+            <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="8.5" cy="3.2" r="1.3" />
+              <path d="M8.5 5.5 7 9.5l-2 4M8.5 6.5l2.5 2.5M7.5 9.5l2.5 4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="orbit-action-label">{walking ? "Stop walking" : "Allow walking"}</span>
           </button>
         )}
         {(data.trip || active) && !reducedMotion && !!profile.frameCap && (
-          <button type="button" onClick={() => pause(!paused)}>
-            {paused ? "Resume" : "Pause"}
+          <button
+            type="button"
+            title={paused ? "Resume" : "Pause"}
+            onClick={() => pause(!paused)}
+          >
+            <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              {paused ? <path d="M5.5 3.5 12.5 8l-7 4.5v-9Z" strokeLinejoin="round" /> : <path d="M5.5 3.5v9M10.5 3.5v9" strokeLinecap="round" />}
+            </svg>
+            <span className="orbit-action-label">{paused ? "Resume" : "Pause"}</span>
           </button>
         )}
         {document.fullscreenEnabled && (
           <button
             type="button"
+            title={full ? "Exit fullscreen" : "Fullscreen"}
             onClick={async () => {
               try {
                 if (full) await document.exitFullscreen();
@@ -209,7 +252,12 @@ export default function Universe3DReal({
               }
             }}
           >
-            {full ? "Exit fullscreen" : "Fullscreen"}
+            <svg className="orbit-action-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              {full
+                ? <path d="M6 2.5V6H2.5M10 2.5V6h3.5M6 13.5V10H2.5M10 13.5V10h3.5" strokeLinecap="round" strokeLinejoin="round" />
+                : <path d="M2.5 6V2.5H6M13.5 6V2.5H10M2.5 10v3.5H6M13.5 10v3.5H10" strokeLinecap="round" strokeLinejoin="round" />}
+            </svg>
+            <span className="orbit-action-label">{full ? "Exit fullscreen" : "Fullscreen"}</span>
           </button>
         )}
       </div>

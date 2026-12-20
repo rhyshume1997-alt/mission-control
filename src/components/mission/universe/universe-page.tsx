@@ -204,7 +204,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
       {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Everything at once: every world shows its live card. Tap one for its details here; "Fly in" goes close, and Wide view, Home or Escape comes back out. Drag to orbit, pinch or scroll to zoom.</p>}
       {!immersive && choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
 
-      <div className={immersive ? "absolute inset-0" : `grid min-w-0 gap-3 ${tablet ? "flex-1 xl:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>
+      <div className={immersive ? "absolute inset-0" : `grid min-w-0 gap-3 ${tablet ? "flex-1 xl:grid-cols-[1fr_420px]" : "xl:grid-cols-[1fr_360px]"}`}>
         <div className={immersive ? "size-full" : "grid min-w-0 content-start gap-2"}>
         {view === "traffic" && traffic ? <TrafficPanel board={traffic} now={facts?.now ?? Date.now()} onPick={pickHit} /> : (
         <div className={immersive ? "relative size-full overflow-hidden" : `relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[66dvh]" : "h-[58dvh] min-h-[360px]"}`}>

@@ -131,7 +131,7 @@ export function createSystem(opts: {
     sizes.delete(w.id);
   }
   const sizes = new Map<string, { w: number; h: number }>();
-  let reserve: { w: number; boxes: { x0: number; x1: number; y0: number; y1: number }[] } = { w: 0, boxes: [] };
+  let reserve: { w: number; h: number; boxes: { x0: number; x1: number; y0: number; y1: number }[] } = { w: 0, h: 0, boxes: [] };
   let frames = 0;
   const leaders = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   leaders.setAttribute("class", "orbit-leaders");
@@ -325,11 +325,16 @@ export function createSystem(opts: {
     layer.style.display = show ? "" : "none";
     if (!show || !map) return;
     if (leaders.parentNode !== layer) layer.prepend(leaders);
+    const compactVal = width < 750 ? "1" : "0";
+    if (layer.dataset.compact !== compactVal) {
+      layer.dataset.compact = compactVal;
+      sizes.clear();
+    }
     // The view's own buttons and caption, measured now and then (they wrap on narrow screens): cards keep clear of them.
-    if (frames++ % 30 === 0 || reserve.w !== width) {
+    if (frames++ % 30 === 0 || reserve.w !== width || reserve.h !== height) {
       const box = layer.getBoundingClientRect();
       const els = layer.parentElement?.querySelectorAll(".orbit-actions > *, .orbit-caption, .orbit-zoom > *") ?? [];
-      reserve = { w: width, boxes: [...els].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
+      reserve = { w: width, h: height, boxes: [...els].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
         .map((r) => ({ x0: r.left - box.left - 3, x1: r.right - box.left + 3, y0: r.top - box.top - 3, y1: r.bottom - box.top + 3 })) };
     }
     const v = new T.Vector3();
@@ -356,9 +361,18 @@ export function createSystem(opts: {
     type Box = { x0: number; x1: number; y0: number; y1: number };
     const placed: Box[] = [];
     const area = (b: Box, q: Box) => Math.max(0, Math.min(b.x1, q.x1) - Math.max(b.x0, q.x0)) * Math.max(0, Math.min(b.y1, q.y1) - Math.max(b.y0, q.y0));
-    // Covering a button costs more than touching another card.
-    const overlap = (b: Box) => placed.reduce((sum, q) => sum + area(b, q), 0) + reserve.boxes.reduce((sum, q) => sum + area(b, q) * 3, 0);
+    // Never cover a view button or caption when any free space exists.
+    const overlap = (b: Box) => {
+      let cost = 0;
+      for (const q of reserve.boxes) {
+        const a = area(b, q);
+        if (a > 0) cost += 1e6 + a * 100;
+      }
+      for (const q of placed) cost += area(b, q);
+      return cost;
+    };
     const nearest = spots.length ? Math.min(...spots.map((x) => x.dist)) : 1;
+    const narrow = width < 520 ? 0.88 : 1;
     const lines: string[] = [];
     for (const s of spots) {
       let size = sizes.get(s.w.id);
@@ -369,7 +383,9 @@ export function createSystem(opts: {
       }
       // Agents and the selection at full size; far worlds smaller; moons and services smaller still.
       const small = s.w.kind === "moon" || s.w.kind === "service" ? 0.84 : 1;
-      const k = s.prio >= 800 || s.w.id === selected ? 1 : Math.max(0.7, Math.min(small, (nearest / s.dist) ** 0.5 * small));
+      const k = s.prio >= 800 || s.w.id === selected
+        ? narrow
+        : Math.max(0.65, Math.min(small * narrow, (nearest / s.dist) ** 0.5 * small * narrow));
       const bw = size.w * k + 4, bh = size.h * k + 2;
       const at = (dx: number, dy: number): Box => {
         const cx = Math.min(width - bw / 2 - 2, Math.max(bw / 2 + 2, s.x + dx));
@@ -378,9 +394,9 @@ export function createSystem(opts: {
       };
       const lift = s.lift + bh / 2;
       const tries: [number, number][] = [[0, -lift], [0, lift], [s.lift + bw / 2, 0], [-s.lift - bw / 2, 0]];
-      for (let ring = 1; ring <= 7; ring++) {
+      for (let ring = 1; ring <= 10; ring++) {
         const r = lift + ring * 20;
-        for (let a = 0; a < 12; a++) { const t = (a / 12) * Math.PI * 2 - Math.PI / 2; tries.push([Math.cos(t) * (r + bw * 0.35), Math.sin(t) * r]); }
+        for (let a = 0; a < 16; a++) { const t = (a / 16) * Math.PI * 2 - Math.PI / 2; tries.push([Math.cos(t) * (r + bw * 0.35), Math.sin(t) * r]); }
       }
       let best: Box | null = null, bestCost = Infinity;
       for (const [dx, dy] of tries) {
@@ -388,6 +404,24 @@ export function createSystem(opts: {
         const cost = overlap(b);
         if (cost === 0) { best = b; bestCost = 0; break; }
         if (cost < bestCost) { best = b; bestCost = cost; }
+      }
+      if (bestCost > 0) {
+        // Fallback: scan across the map ordered by distance from the planet so cards still avoid buttons and piles.
+        const grid: { dx: number; dy: number; d: number }[] = [];
+        for (let gy = 0; gy < 8; gy++) {
+          const y = ((gy + 0.5) / 8) * height;
+          for (let gx = 0; gx < 8; gx++) {
+            const x = ((gx + 0.5) / 8) * width;
+            grid.push({ dx: x - s.x, dy: y - s.y, d: Math.hypot(x - s.x, y - s.y) });
+          }
+        }
+        grid.sort((a, b) => a.d - b.d);
+        for (const g of grid) {
+          const b = at(g.dx, g.dy);
+          const cost = overlap(b);
+          if (cost === 0) { best = b; bestCost = 0; break; }
+          if (cost < bestCost) { best = b; bestCost = cost; }
+        }
       }
       const box = best!;
       placed.push(box);

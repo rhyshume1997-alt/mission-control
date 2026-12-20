@@ -37,6 +37,40 @@ const items = (states) => [
 // Phase 0: no Asks yet. Phase 1 (after the POST): Claude and Codex claimed, Gemini queued, Grok failed for credits.
 const phases = [null, { state: "running", summary: null, items: items(["claimed", "claimed", "queued", "failed"]) }];
 
+// Helpers to measure card-to-card overlap and card-to-action-button overlap.
+function overlapArea(a, b) {
+  const ox = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const oy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  return ox * oy;
+}
+function worstCardOverlap(visible) {
+  let worst = { ratio: 0, pair: null };
+  for (let i = 0; i < visible.length; i++) {
+    for (let j = i + 1; j < visible.length; j++) {
+      const a = visible[i].rect, c = visible[j].rect;
+      const ratio = overlapArea(a, c) / Math.min(a.w * a.h, c.w * c.h);
+      if (ratio > worst.ratio) worst = { ratio, pair: [visible[i].world, visible[j].world] };
+    }
+  }
+  return { ratio: Number(worst.ratio.toFixed(3)), pair: worst.pair };
+}
+async function measureButtons(stage) {
+  return stage.locator(".orbit-actions > *").evaluateAll((els) => els.map((e) => {
+    const r = e.getBoundingClientRect();
+    return { text: (e.getAttribute("title") || e.textContent || "").trim(), rect: { x: r.x, y: r.y, w: r.width, h: r.height } };
+  }).filter((b) => b.rect.w > 0 && b.rect.h > 0));
+}
+function buttonHits(visible, buttons) {
+  const hits = [];
+  for (const c of visible) {
+    for (const btn of buttons) {
+      const a = overlapArea(c.rect, btn.rect);
+      if (a > 0) hits.push({ world: c.world, button: btn.text, area: Math.round(a) });
+    }
+  }
+  return hits;
+}
+
 const report = [];
 try {
   for (const [width, height, reduced] of [
@@ -110,19 +144,12 @@ try {
     Object.assign(entry, { worlds, labels: cards.length, visibleLabels: visible.length,
       doing: Object.fromEntries(cards.filter((c) => c.doing).map((c) => [c.world, c.doing])) });
 
-    // 2. Readable: no two visible names cover more than a quarter of the smaller one.
-    let worst = { ratio: 0, pair: null };
-    for (let i = 0; i < visible.length; i++) {
-      for (let j = i + 1; j < visible.length; j++) {
-        const a = visible[i].rect, c = visible[j].rect;
-        const ox = Math.max(0, Math.min(a.x + a.w, c.x + c.w) - Math.max(a.x, c.x));
-        const oy = Math.max(0, Math.min(a.y + a.h, c.y + c.h) - Math.max(a.y, c.y));
-        const ratio = (ox * oy) / Math.min(a.w * a.h, c.w * c.h);
-        if (ratio > worst.ratio) worst = { ratio, pair: [visible[i].world, visible[j].world] };
-      }
-    }
-    entry.worstOverlap = { ratio: Number(worst.ratio.toFixed(3)), pair: worst.pair };
-    assert.ok(worst.ratio <= 0.25, `labels overlap: ${JSON.stringify(entry.worstOverlap)}`);
+    // 2. Readable: no two visible names cover a quarter or more of the smaller one, and no card covers an action button.
+    entry.worstOverlap = worstCardOverlap(visible);
+    assert.ok(entry.worstOverlap.ratio < 0.25, `labels overlap: ${JSON.stringify(entry.worstOverlap)}`);
+    const actionButtons = await measureButtons(stage);
+    entry.buttonHits = buttonHits(visible, actionButtons);
+    assert.deepEqual(entry.buttonHits, [], `cards cover action buttons: ${JSON.stringify(entry.buttonHits)}`);
     await p.screenshot({ path: path.join(dir, `${tag}-everything.png`) });
 
     // 3. Tapping a world shows its details and does not fly.
@@ -205,20 +232,52 @@ try {
     report.push(entry);
     await p.close();
   }
-  // A smaller screen (1024x768): the panel is short, and Show all must still open in view, not past the bottom edge.
-  {
-    const p = await b.newPage({ viewport: { width: 1024, height: 768 } });
+  // Smaller screens (1024x768 and tablet 768x1024): cards stay readable (under 25% overlap, never covering action buttons),
+  // and at 1024x768 Show all still opens in view, not past the bottom edge.
+  for (const [width, height, checkShowAll] of [
+    [1024, 768, true],
+    [768, 1024, false],
+  ]) {
+    const tag = `${width}x${height}`;
+    const p = await b.newPage({ viewport: { width, height } });
+    const errors = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    p.on("console", (m) => { if (m.type() === "error" && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
     await p.route(/\/api\/v1\/ozo-ask/, (route) => route.fulfill({ json: { asks: [] } }));
     await p.goto(base + "/universe?renderer=real&fixture=1");
     await p.locator(".mc-orbit canvas[data-ready]").waitFor({ timeout: 30000 });
-    await p.getByTestId("show-all").click();
-    const first = p.getByTestId("all-worlds").locator("[data-world]").first();
-    await first.waitFor({ timeout: 5000 });
-    await p.waitForTimeout(500);
-    const box = await first.boundingBox();
-    assert.ok(box && box.y >= 0 && box.y + box.height <= 768, `1024x768 Show all opens on screen: ${JSON.stringify(box)}`);
-    await p.screenshot({ path: path.join(dir, "1024x768-show-all.png") });
-    report.push({ tag: "1024x768", showAllFirst: box });
+    await p.waitForTimeout(1500);
+    const stage = p.locator(".mc-orbit");
+    const visible = await stage.locator(".orbit-labels .universe-label[data-world]").evaluateAll((els) => els.map((e) => {
+      const cs = getComputedStyle(e);
+      const r = e.getBoundingClientRect();
+      return {
+        world: e.dataset.world,
+        visible: cs.visibility === "visible" && cs.display !== "none" && r.width > 0 && r.height > 0,
+        rect: { x: r.x, y: r.y, w: r.width, h: r.height },
+      };
+    }).filter((c) => c.visible));
+    for (const id of ["agent:ozo", "agent:claude", "agent:gemini", "agent:grok"]) {
+      assert.ok(visible.some((c) => c.world === id), `${tag}: ${id} label visible`);
+    }
+    const worstOverlap = worstCardOverlap(visible);
+    assert.ok(worstOverlap.ratio < 0.25, `${tag} labels overlap: ${JSON.stringify(worstOverlap)}`);
+    const hits = buttonHits(visible, await measureButtons(stage));
+    assert.deepEqual(hits, [], `${tag} cards cover action buttons: ${JSON.stringify(hits)}`);
+    await p.screenshot({ path: path.join(dir, `${tag}-everything.png`) });
+    const entry = { tag, visibleLabels: visible.length, worstOverlap, buttonHits: hits };
+    if (checkShowAll) {
+      await p.getByTestId("show-all").click();
+      const first = p.getByTestId("all-worlds").locator("[data-world]").first();
+      await first.waitFor({ timeout: 5000 });
+      await p.waitForTimeout(500);
+      const box = await first.boundingBox();
+      assert.ok(box && box.y >= 0 && box.y + box.height <= height, `${tag} Show all opens on screen: ${JSON.stringify(box)}`);
+      await p.screenshot({ path: path.join(dir, `${tag}-show-all.png`) });
+      entry.showAllFirst = box;
+    }
+    assert.deepEqual(errors, []);
+    report.push(entry);
     await p.close();
   }
   console.log(JSON.stringify(report, null, 1));
