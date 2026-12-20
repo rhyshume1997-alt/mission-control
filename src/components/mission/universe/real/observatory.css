@@ -2,6 +2,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
+  container-type: inline-size;
   background: #030813;
   color: #f1f7ff;
   font:
@@ -97,6 +98,65 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.orbit-action-icon {
+  display: none;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+@container (max-width: 740px) {
+  .orbit-actions {
+    top: 10px;
+    right: 10px;
+    flex-wrap: nowrap;
+    gap: 4px;
+    max-width: calc(100% - 20px);
+  }
+  .orbit-actions button {
+    position: relative;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .orbit-action-icon {
+    display: block;
+  }
+  .orbit-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+@container (max-width: 640px) {
+  .orbit-caption {
+    left: 10px;
+    bottom: 10px;
+    padding: 6px 10px;
+    font-size: 11px;
+    gap: 4px;
+    max-width: calc(100% - 62px);
+  }
+  .orbit-caption select {
+    padding: 4px 8px;
+  }
+  .orbit-zoom {
+    right: 10px;
+    bottom: 10px;
+    gap: 4px;
+  }
+  .orbit-zoom button {
+    width: 34px;
+    min-height: 34px;
+    font-size: 18px;
+  }
+}
 .mc-orbit:fullscreen .orbit-actions {
   top: 14px;
 }
@@ -161,3 +221,25 @@
 .mc-orbit .orbit-labels .universe-label:hover .card-doing { color: #29405a; }
 .mc-orbit .orbit-leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .mc-orbit .orbit-leaders path { stroke: rgb(220 230 245 / 0.45); stroke-width: 1; fill: none; }
+
+/* Compact cards on narrower maps: non-agent worlds show only their name and status dot, and hide .card-doing except on AIs. */
+.mc-orbit .orbit-labels[data-compact="1"] .universe-label {
+  padding: 2px 6px;
+  column-gap: 4px;
+  font-size: 10.5px;
+}
+.mc-orbit .orbit-labels[data-compact="1"] .universe-label:not([data-kind="agent"]):not([data-kind="station"]) .card-word {
+  font-size: 0;
+  line-height: 1;
+}
+.mc-orbit .orbit-labels[data-compact="1"] .universe-label:not([data-kind="agent"]):not([data-kind="station"]) .card-word::before {
+  margin-right: 0;
+  font-size: 8px;
+  vertical-align: middle;
+}
+.mc-orbit .orbit-labels[data-compact="1"] .universe-label:not([data-kind="agent"]):not([data-kind="station"]):not([data-world="moon:codex"]) .card-doing {
+  display: none;
+}
+.mc-orbit .orbit-labels[data-compact="1"] .card-doing {
+  max-width: 150px;
+}
