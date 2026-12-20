@@ -255,6 +255,124 @@ export function idleShip(id: string, t: number, home: AmbientBody, others: Ambie
   return { pos: now.pos, heading: now.phase === "docked" ? outward : heading, phase: now.phase, label: IDLE_WORDS[now.phase], near: now.near, working: false };
 }
 
+// ---- roaming (Sims-style idle life) ----
+
+export type RoamPhase = "resting" | "setting off" | "travelling" | "visiting" | "heading home" | "pottering";
+export type RoamPose = {
+  pos: Vec3;
+  heading: Vec3;
+  phase: RoamPhase;
+  /** The world it is at or heading for. */
+  near: string;
+  /** What the card says, always starting "Idle". */
+  label: string;
+  /** Always false. Roaming is idle life, never work. */
+  working: false;
+};
+
+/** Seconds in one errand: a short trip, then time at the destination. */
+export const ERRAND = 30;
+/** Seconds of each errand spent travelling. */
+export const TRAVEL = 9;
+/** How many of the nearest worlds an AI wanders between. */
+export const ROAM_REACH = 5;
+
+/** The worlds an AI may wander to: its nearest few, however far, planned worlds excluded by the caller. */
+export function roamPlaces(home: AmbientBody, others: AmbientBody[]): AmbientBody[] {
+  return others
+    .filter((o) => o.id !== home.id)
+    .sort((a, b) => len(sub(a.pos, home.pos)) - len(sub(b.pos, home.pos)))
+    .slice(0, ROAM_REACH);
+}
+
+/**
+ * Where errand `k` goes: home about one time in four, otherwise the next stop on the AI's own tour of its nearby worlds (a
+ * fixed shuffle per AI), so it never visits the same world twice in a row. Before errand 0 it is home. Constant time, so it
+ * costs the same after hours as after seconds.
+ */
+export function errandTarget(id: string, k: number, home: AmbientBody, places: AmbientBody[]): AmbientBody {
+  const n = places.length;
+  if (k < 0 || !n) return home;
+  if (hash01(`${id}:errand:${k}`) < 0.25) return home;
+  const order = places.map((p, i) => ({ p, key: hash01(`${id}:tour:${p.id}`) + i * 1e-9 })).sort((a, b) => a.key - b.key);
+  return order[(k + Math.floor(hash01(id + ":tour") * n)) % n]!.p;
+}
+
+/** A point circling a world at radius `r`, `s` seconds into a visit, one lap every 14 to 20 seconds. */
+function circling(id: string, w: AmbientBody, s: number): Vec3 {
+  const lap = 14 + 6 * hash01(id + ":lap");
+  const dir = hash01(id + ":dir") < 0.5 ? 1 : -1;
+  const a = hash01(`${id}:${w.id}:a`) * TAU + dir * (s / lap) * TAU;
+  const r = w.radius * 1.7;
+  return add(w.pos, { x: Math.cos(a) * r, y: w.radius * (0.2 + 0.15 * Math.sin(s * 0.7)), z: Math.sin(a) * r });
+}
+
+function roamPosition(id: string, t: number, home: AmbientBody, places: AmbientBody[]): { pos: Vec3; phase: RoamPhase; near: AmbientBody } {
+  const dock = dockPoint(home, id);
+  // Stagger, so the AIs do not all set off together, but every one is under way within a few seconds of opening the view.
+  // Starting part-way into an errand's travel means it leaves home almost at once.
+  const local = t - 0.5 - 3 * hash01(id + ":roam");
+  if (local <= 0) return { pos: dock, phase: "resting", near: home };
+  const k = Math.floor(local / ERRAND);
+  const u = local - k * ERRAND;
+  const from = errandTarget(id, k - 1, home, places);
+  const to = errandTarget(id, k, home, places);
+  // Where it was when the last errand ended: docked at home, or circling the world it visited.
+  const start = from.id === home.id ? dock : circling(id, from, ERRAND - TRAVEL);
+  const arrive = to.id === home.id ? dock : circling(id, to, 0);
+  if (to.id === home.id && from.id === home.id) {
+    // A spell at home: a slow potter round it, then back to rest.
+    if (u < TRAVEL) return { pos: dock, phase: "resting", near: home };
+    const s = u - TRAVEL;
+    const span = ERRAND - TRAVEL;
+    const out = Math.sin((s / span) * Math.PI);
+    return { pos: lerp(dock, circling(id, home, s), out), phase: out > 0.3 ? "pottering" : "resting", near: home };
+  }
+  if (u < TRAVEL) {
+    const k2 = smooth(u / TRAVEL);
+    // A gentle arc above the straight line, so a trip reads as a journey.
+    const mid = Math.sin(k2 * Math.PI) * Math.min(len(sub(arrive, start)) * 0.12, Math.max(home.radius, to.radius) * 2);
+    const pos = add(lerp(start, arrive, k2), { x: 0, y: mid, z: 0 });
+    const phase: RoamPhase = u < 1.2 && from.id === home.id ? "setting off" : to.id === home.id ? "heading home" : "travelling";
+    return { pos, phase, near: to };
+  }
+  if (to.id === home.id) return { pos: dock, phase: "resting", near: home };
+  return { pos: circling(id, to, u - TRAVEL), phase: "visiting", near: to };
+}
+
+/** The words a roaming AI's card may carry. Every one starts with "Idle", so none can read as work. */
+export function roamLabel(phase: RoamPhase, place: string): string {
+  switch (phase) {
+    case "resting": return "Idle · resting at home";
+    case "pottering": return "Idle · pottering round home";
+    case "setting off": return `Idle · setting off for ${place}`;
+    case "travelling": return `Idle · on the way to ${place}`;
+    case "heading home": return "Idle · heading home";
+    case "visiting": return `Idle · visiting ${place}`;
+  }
+}
+
+/**
+ * An AI roaming, Sims-style, at time `t`: short trips to its nearest worlds, a while circling each, now and then home to
+ * rest. Deterministic in `t`, quick enough to notice within seconds, and never work.
+ */
+export function roamShip(id: string, t: number, home: AmbientBody, others: AmbientBody[], name: (id: string) => string = (x) => x): RoamPose {
+  const places = roamPlaces(home, others);
+  const now = roamPosition(id, t, home, places);
+  const ahead = roamPosition(id, t + 0.25, home, places);
+  const outward = unit(sub(now.pos, home.pos));
+  const heading = now.phase === "resting" ? outward : unit(sub(ahead.pos, now.pos), outward);
+  return { pos: now.pos, heading, phase: now.phase, near: now.near.id, label: roamLabel(now.phase, name(now.near.id)), working: false };
+}
+
+/**
+ * Which ships may roam: any ship its records leave docked with no journey, running or not. Roaming is idle life, and the
+ * card's status word still says whether the AI is connected. A ship on a real journey keeps its record-driven visuals.
+ */
+export function mayRoam(v: { status: "docked" | "in_transit"; recordId: string | null }): boolean {
+  return v.status === "docked" && v.recordId === null;
+}
+
 /** Which ships may idle: docked by their records, available, and not a demonstration journey. */
 export function mayIdle(v: { status: "docked" | "in_transit"; available: boolean; recordId: string | null }): boolean {
   return v.status === "docked" && v.available && v.recordId === null;

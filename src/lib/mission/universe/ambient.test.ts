@@ -8,6 +8,13 @@ import {
   ambientAllowed,
   ambientInterval,
   dockPoint,
+  ERRAND,
+  errandTarget,
+  mayRoam,
+  ROAM_REACH,
+  roamLabel,
+  roamPlaces,
+  roamShip,
   DRIFT_SHARE,
   IDLE_CYCLE,
   IDLE_WORDS,
@@ -251,4 +258,91 @@ describe("ambient: shuttle routes", () => {
       assert.ok(solid.has(key) && (!planned.has(key) || solid.has(key)), key);
     }
   });
+});
+
+// ---- roaming (Sims-style idle life) ----
+
+const roamWorlds = [
+  { id: "agent:claude", pos: { x: 0, y: 0, z: 0 }, radius: 10 },
+  { id: "svc:jellyfin", pos: { x: 120, y: 0, z: 0 }, radius: 8 },
+  { id: "svc:home", pos: { x: -150, y: 0, z: 40 }, radius: 8 },
+  { id: "biz:rdh", pos: { x: 0, y: 0, z: 400 }, radius: 12 },
+  { id: "agent:ozo", pos: { x: 60, y: 0, z: -90 }, radius: 14 },
+];
+const roamHome = roamWorlds[0]!;
+const roamOthers = roamWorlds.slice(1);
+const names: Record<string, string> = { "agent:claude": "Claude", "svc:jellyfin": "Jellyfin", "svc:home": "Home Assistant", "biz:rdh": "RDH Coaching", "agent:ozo": "Ozo" };
+const nameOf = (id: string) => names[id] ?? id;
+
+it("roaming is idle life: every label starts with Idle and no pose is ever working", () => {
+  for (let t = 0; t < 1800; t += 0.7) {
+    const p = roamShip("claude", t, roamHome, roamOthers, nameOf);
+    assert.equal(p.working, false);
+    assert.match(p.label, /^Idle · /);
+    assert.doesNotMatch(p.label, /work|task|busy|running/i);
+  }
+});
+
+it("roaming visibly moves within seconds and visits other worlds", () => {
+  const seen = new Set<string>();
+  const phases = new Set<string>();
+  let travelled = 0;
+  let prev = roamShip("claude", 0, roamHome, roamOthers, nameOf).pos;
+  for (let t = 0.25; t < 600; t += 0.25) {
+    const p = roamShip("claude", t, roamHome, roamOthers, nameOf);
+    travelled += Math.hypot(p.pos.x - prev.x, p.pos.y - prev.y, p.pos.z - prev.z);
+    prev = p.pos;
+    phases.add(p.phase);
+    if (p.phase === "visiting") seen.add(p.near);
+  }
+  assert.ok(seen.size >= 3, `visited ${[...seen]}`);
+  for (const ph of ["resting", "travelling", "visiting"]) assert.ok(phases.has(ph), `phase ${ph}`);
+  // In the first minute it has clearly gone somewhere: far more than a slow drift.
+  let firstMinute = 0;
+  prev = roamShip("claude", 0, roamHome, roamOthers).pos;
+  for (let t = 0.25; t <= 60; t += 0.25) {
+    const p = roamShip("claude", t, roamHome, roamOthers).pos;
+    firstMinute += Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
+    prev = p;
+  }
+  assert.ok(firstMinute > 100, `moved ${firstMinute.toFixed(0)} units in the first minute`);
+  assert.ok(travelled > 0);
+});
+
+it("roaming never jumps: positions are continuous across errands and hours", () => {
+  for (const base of [0, 3600, 7 * 3600]) {
+    let prev = roamShip("gemini", base, roamHome, roamOthers).pos;
+    for (let t = base + 0.05; t < base + 4 * ERRAND; t += 0.05) {
+      const p = roamShip("gemini", t, roamHome, roamOthers).pos;
+      const step = Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z);
+      assert.ok(step < 12, `jump of ${step.toFixed(1)} at t=${t.toFixed(2)}`);
+      prev = p;
+    }
+  }
+});
+
+it("roaming is deterministic, starts at rest, and never visits the same world twice in a row", () => {
+  assert.deepEqual(roamShip("grok", 123.4, roamHome, roamOthers), roamShip("grok", 123.4, roamHome, roamOthers));
+  const start = roamShip("grok", 0, roamHome, roamOthers);
+  assert.equal(start.phase, "resting");
+  assert.deepEqual(start.pos, dockPoint(roamHome, "grok"));
+  const places = roamPlaces(roamHome, roamOthers);
+  assert.equal(places.length, Math.min(ROAM_REACH, roamOthers.length));
+  for (let k = 1; k < 500; k++) {
+    const a = errandTarget("grok", k - 1, roamHome, places), b = errandTarget("grok", k, roamHome, places);
+    if (a.id !== roamHome.id) assert.notEqual(a.id, b.id, `errand ${k}`);
+  }
+});
+
+it("roaming labels name the place", () => {
+  assert.equal(roamLabel("visiting", "Jellyfin"), "Idle · visiting Jellyfin");
+  assert.equal(roamLabel("travelling", "Ozo"), "Idle · on the way to Ozo");
+  assert.equal(roamLabel("resting", "x"), "Idle · resting at home");
+  assert.equal(roamLabel("heading home", "x"), "Idle · heading home");
+});
+
+it("any docked ship with no journey roams, running or not; a real journey never does", () => {
+  assert.equal(mayRoam({ status: "docked", recordId: null }), true);
+  assert.equal(mayRoam({ status: "in_transit", recordId: "task-1" }), false);
+  assert.equal(mayRoam({ status: "docked", recordId: "task-1" }), false);
 });

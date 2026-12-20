@@ -456,7 +456,7 @@ export function createOrbit(
         }
         planet.rotation.y = spinBase + spinAngle(frame.id ?? "", t);
       }
-      traffic.frame(t, live, camera, !ambient);
+      system.setIdle(traffic.frame(t, live, camera, !ambient, canvas.clientHeight));
     }
     if (ambient) {
       // A slow turn of the sky (about one turn an hour) and of the station about its own axis.
@@ -822,7 +822,7 @@ export function createOrbit(
       }
       request();
     },
-    /** Ships for the ambient layer. Only docked, available ships idle; a ship on a real journey is not drawn there. */
+    /** Ships for the ambient layer. Docked ships with no journey roam, running or not; a ship on a real journey is not drawn there. */
     ships(list: ShipView[]) {
       shipList = list;
       if (system.map) traffic.build(system.map, list);

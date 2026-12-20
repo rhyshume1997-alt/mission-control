@@ -303,6 +303,30 @@ calls and 28,768 triangles (was 6 and 27,760); about 24 frames a second with no 
 shown; reduced motion drew no frames and the canvas did not change. Screenshots: `docs/evidence/universe-alive/`
 (`*-later.png` is the same view about 4 seconds on). The existing `scripts/orbit/whole.mjs` check still passes.
 
+## Roaming, Sims-style (2026-12-20)
+
+The ambient life above was too slow to notice: worlds took 10 to 15 minutes to drift round, and only an AI its records
+called available ever left its dock, so on a quiet day nothing seemed to move. In the Realistic view every AI now roams:
+
+- **Who roams.** Every AI whose records leave its ship docked with no journey (`mayRoam`), running or not. An AI that is not
+  running roams too, a little dimmer, and its card still says "Not connected". A ship on a real journey keeps its
+  record-driven visuals and never roams.
+- **How.** `roamShip` in `src/lib/mission/universe/ambient.ts`: 30-second errands. Each errand is a 9-second trip (a gentle
+  arc) to the next stop on the AI's own shuffled tour of its five nearest worlds, then circling that world; about one errand
+  in four goes home to rest or potter. Every AI is under way within a few seconds of opening the view. Deterministic in time,
+  constant cost per frame, and no jumps across errands or hours (tested).
+- **Visible.** Ships are at least 16 CSS pixels long, measured against the view's real height, and lit from every side.
+- **Cards.** Where the records say an AI is plain "Idle", its card shows what it is up to: "Idle · visiting Jellyfin",
+  "Idle · on the way to Ozo", "Idle · resting at home", "Idle · pottering round home", "Idle · heading home". Every line
+  starts with "Idle", no roaming card is ever "working", and real records ("Working on…", "Answering an Ask", "Waiting for
+  approval") always win over the idle line.
+- **Still means still.** Reduced motion and the Static quality: ships stay docked and cards say plain "Idle".
+
+Checks: `ambient.test.ts` (roaming: idle-only labels, never working, moves within the first minute, visits several worlds,
+no jumps across errands and hours, deterministic, no repeat visits) and `scripts/orbit/sims.mjs` (1440×900, 1280×800 and
+reduced motion: AIs' cards show changing "Idle · …" lines, the picture changes, nothing roaming is working; reduced motion
+shows neither). Screenshots: `docs/evidence/universe-sims/` (`-a`, then `-b` once the activity has changed, 12 to 40 seconds later).
+
 ## Everything at once (2026-12-20)
 
 The Realistic view now opens in **Everything** mode, and stays there:

@@ -1,17 +1,19 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { SHIP_STYLES } from "@/lib/mission/universe/art";
-import { dockPoint, idleShip, mayIdle, shuttlePose, shuttleRoutes, shuttlesFor, type AmbientBody, type ShuttleRoute } from "@/lib/mission/universe/ambient";
+import { dockPoint, mayRoam, roamShip, shuttlePose, shuttleRoutes, shuttlesFor, type AmbientBody, type ShuttleRoute } from "@/lib/mission/universe/ambient";
 import type { Vec3 } from "@/lib/mission/universe/layout";
 import type { SystemMap } from "@/lib/mission/universe/real/system";
 import type { ShipView } from "@/lib/mission/universe/ships";
 
-// Ambient traffic: each AI's ship idling round its home world and small shuttles wandering along the links. Decoration
-// only: no trails, no glow, no labels, nothing that could read as work. Two instanced draws in all.
+// Ambient traffic: each AI's ship roaming, Sims-style, between its nearest worlds, and small shuttles wandering along the
+// links. Idle life only: no trails, no glow, nothing that could read as work, and the only words are "Idle · …" activity
+// lines for the AIs' cards. Two instanced draws in all.
 
-/** Smallest on-screen size, in pixels, measured against a reference viewport height (the camera alone gives no pixels). */
-const SHIP_MIN_PX = 3.5;
+/** Smallest on-screen size, in CSS pixels of the view itself, so a roaming AI is easy to spot even in a small panel. */
+const SHIP_MIN_PX = 16;
 const SHUTTLE_MIN_PX = 2;
+/** Used until the view reports its height. */
 const REFERENCE_HEIGHT = 900;
 const HIDDEN = new T.Matrix4().makeScale(0, 0, 0);
 const UP = new T.Vector3(0, 1, 0);
@@ -48,6 +50,8 @@ export function createTraffic(opts: { big: boolean }) {
   const shipGeo = shipGeometry(opts.big);
   const shuttleGeo = shuttleGeometry();
   const material = new T.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  // The roaming AIs are the characters here: lit from every side so they read against the dark, never the gold of an Ask.
+  const shipMaterial = new T.MeshLambertMaterial({ color: 0xffffff, flatShading: true, emissive: 0x3a4250 });
   let ships: T.InstancedMesh | null = null;
   let shuttles: T.InstancedMesh | null = null;
   let map: SystemMap | null = null;
@@ -80,12 +84,13 @@ export function createTraffic(opts: { big: boolean }) {
     routes = shuttlesFor(shuttleRoutes(value.links).filter((r) => real.has(r.from) && real.has(r.to)));
     const c = new T.Color();
     if (fleet.length) {
-      ships = new T.InstancedMesh(shipGeo, material, fleet.length);
+      ships = new T.InstancedMesh(shipGeo, shipMaterial, fleet.length);
       fleet.forEach((v, i) => {
         const s = SHIP_STYLES[v.ship];
         // Muted hull colours, lit like the planets: never the bright, unlit gold of an Ask ship and its trail.
-        c.setHex(s?.hull ?? 0x8a93a3).lerp(new T.Color(0x8a93a3), 0.25).multiplyScalar(0.8);
-        if (!v.available) c.multiplyScalar(0.35);
+        c.setHex(s?.hull ?? 0x8a93a3).lerp(new T.Color(0xdfe6f0), 0.2);
+        // Not running: still roams (idle life), but dimmer, and its card still says it is not connected.
+        if (!v.available) c.multiplyScalar(0.75);
         ships!.setColorAt(i, c);
         ships!.setMatrixAt(i, HIDDEN);
       });
@@ -102,9 +107,9 @@ export function createTraffic(opts: { big: boolean }) {
   }
 
   /** World-units-per-pixel factor for this camera at unit distance. */
-  function pixel(camera: T.Camera) {
+  function pixel(camera: T.Camera, height: number) {
     const fov = camera instanceof T.PerspectiveCamera ? camera.fov : 42;
-    return (2 * Math.tan((fov * Math.PI) / 360)) / REFERENCE_HEIGHT;
+    return (2 * Math.tan((fov * Math.PI) / 360)) / (height > 0 ? height : REFERENCE_HEIGHT);
   }
 
   /** Write one pose: position in system units, nose along `heading`, size at least `minPx` on screen. */
@@ -121,12 +126,20 @@ export function createTraffic(opts: { big: boolean }) {
     mesh.setMatrixAt(i, m);
   }
 
-  function frame(t: number, positions: Map<string, Vec3>, camera: T.Camera, still: boolean) {
-    if (!map) return;
+  /** Each roaming AI's idle activity this frame, by its home world: "Idle · visiting Jellyfin" and the like. */
+  const activity = new Map<string, string>();
+
+  function frame(t: number, positions: Map<string, Vec3>, camera: T.Camera, still: boolean, height = REFERENCE_HEIGHT): ReadonlyMap<string, string> {
+    activity.clear();
+    if (!map) return activity;
+    const names = new Map(map.worlds.map((w) => [w.id, w.label]));
+    const name = (id: string) => names.get(id) ?? id;
     group.updateWorldMatrix(true, false);
     eye.setFromMatrixPosition(camera.matrixWorld);
     const groupScale = Math.max(1e-9, group.matrixWorld.getMaxScaleOnAxis());
-    const perPx = pixel(camera);
+    const perPx = pixel(camera, height);
+    // Shuttles keep their old reference size: only the AIs' ships are characters.
+    const shuttlePerPx = pixel(camera, REFERENCE_HEIGHT);
     const bodies = new Map<string, AmbientBody>();
     for (const w of map.worlds) if (!w.planned) bodies.set(w.id, body(w, positions.get(w.id) ?? w.pos));
     const all = [...bodies.values()];
@@ -137,13 +150,14 @@ export function createTraffic(opts: { big: boolean }) {
         // A real journey keeps its own visuals elsewhere: the ambient layer leaves it out entirely.
         if (v.status === "in_transit") return ships!.setMatrixAt(i, HIDDEN);
         const base = home.radius * 0.16 * (SHIP_STYLES[v.ship]?.scale ?? 1);
-        if (still || !mayIdle(v)) {
+        if (still || !mayRoam(v)) {
           const dock = dockPoint(home, v.ship);
           const out = { x: dock.x - home.pos.x, y: dock.y - home.pos.y, z: dock.z - home.pos.z };
           return pose(ships!, i, dock, out, base, SHIP_MIN_PX, perPx, groupScale);
         }
-        const idle = idleShip(v.ship, t, home, all);
-        pose(ships!, i, idle.pos, idle.heading, base, SHIP_MIN_PX, perPx, groupScale);
+        const roam = roamShip(v.ship, t, home, all, name);
+        activity.set(v.home, roam.label);
+        pose(ships!, i, roam.pos, roam.heading, base, SHIP_MIN_PX, perPx, groupScale);
       });
       ships.instanceMatrix.needsUpdate = true;
     }
@@ -153,10 +167,11 @@ export function createTraffic(opts: { big: boolean }) {
         const a = bodies.get(r.from), b = bodies.get(r.to);
         const s = !still && a && b ? shuttlePose(r, a, b, t) : null;
         if (!s || !s.visible) return shuttles!.setMatrixAt(i, HIDDEN);
-        pose(shuttles!, i, s.pos, s.heading, Math.min(a!.radius, b!.radius) * 0.06, SHUTTLE_MIN_PX, perPx, groupScale);
+        pose(shuttles!, i, s.pos, s.heading, Math.min(a!.radius, b!.radius) * 0.06, SHUTTLE_MIN_PX, shuttlePerPx, groupScale);
       });
       shuttles.instanceMatrix.needsUpdate = true;
     }
+    return activity;
   }
 
   return {
@@ -169,6 +184,7 @@ export function createTraffic(opts: { big: boolean }) {
       shipGeo.dispose();
       shuttleGeo.dispose();
       material.dispose();
+      shipMaterial.dispose();
       map = null;
       signature = "";
     },

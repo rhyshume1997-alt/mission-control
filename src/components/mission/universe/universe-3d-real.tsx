@@ -297,7 +297,7 @@ export default function Universe3DReal({
         {failed && <span role="alert">Fullscreen unavailable</span>}
         {!reducedMotion && !!profile.frameCap && (
           <span className="orbit-ambient" data-testid="ambient-note">
-            Ambient: drifting ships and shuttles are idle, not work
+            Ambient: AIs roaming between worlds and shuttles are idle, not work
           </span>
         )}
         {!whole && station && (
