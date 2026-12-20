@@ -24,6 +24,7 @@ import { workshop } from "./architecture";
 import { dustRing, sky, plating, atmosphere, clouds, surface, vertexShader } from "./shaders";
 import { createSystem } from "./system-view";
 import type { AskTraffic } from "@/lib/mission/universe/ask";
+import type { WorldCard } from "@/lib/mission/universe/cards";
 import { createTraffic } from "./ambient-traffic";
 import {
   AmbientClock,
@@ -156,6 +157,8 @@ export function createOrbit(
   reduced: boolean,
   select: (id: string | null) => void,
   fail: (why: string) => void,
+  /** Told whether the camera is heading for the whole-universe shot (true) or a close-up (false). */
+  shot: (whole: boolean) => void = () => undefined,
 ) {
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -465,7 +468,8 @@ export function createOrbit(
   /** A world chosen from the scene. Flying there waits for the page to move the origin, unless it is already here. */
   function choose(id: string) {
     select(id);
-    if (id === data?.stationId) go(true);
+    // Everything mode: a tap shows details only. Flying in is the explicit "Fly in", or a second tap once close.
+    if (id === data?.stationId && near) go(true);
   }
   function place(pose: ReturnType<typeof wide>) {
     controls.target.copy(pose.target);
@@ -474,6 +478,7 @@ export function createOrbit(
     controls.update();
   }
   function go(close: boolean, model = false) {
+    shot(!close && !model);
     const fromModel = inspecting;
     inspecting = model && !!(data?.displayModel || data?.trip);
     following = close;
@@ -793,6 +798,11 @@ export function createOrbit(
   return {
     go,
     zoom,
+    /** The live card on every world (see worldCards). */
+    cards(next: Map<string, WorldCard>) {
+      system.setCards(next);
+      request();
+    },
     /** Ask ships, from the Ask records only (see askTraffic). */
     ask(traffic: readonly AskTraffic[]) {
       system.setTraffic(traffic);

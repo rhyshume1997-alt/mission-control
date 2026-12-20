@@ -17,15 +17,15 @@ type Item = { tool: string; label: string; state: string; error?: string | null 
 const item = (tool: string, state: string, error: string | null = null): Item => ({ tool, label: { claude_code: "Claude", codex: "Codex", gemini: "Gemini", grok: "Grok" }[tool] ?? tool, state, error });
 const ask = (state: string, items: Item[], finishedAt: number | null = null) => ({ id: "oa-1", state, finishedAt, items });
 
-test("the Ask button shows on Ozo's world and the four AIs' worlds only", () => {
+test("Ask lives on Ozo's and the four AIs' worlds only, and the box is always in the operator's panel", () => {
   const yes = graph.nodes.filter((n) => canAsk(n.id)).map((n) => n.id).sort();
   assert.deepEqual(yes, ["agent:claude", "agent:gemini", "agent:grok", "agent:ozo", "moon:codex"]);
   for (const id of ["agent:chatgpt", "agent:sys", "agent:qwen", "agent:meta", "system:lenovo", "business:rdh", "project:p1", "service:worker:w1"]) assert.equal(canAsk(id), false, id);
   assert.equal(canAsk(null), false);
   assert.equal(canAsk(""), false);
-  // The page only offers it to the operator, for a world canAsk accepts.
+  // Everything mode: the Ask box is always in the panel for the operator (and asks every AI at once), not per planet.
   const page = read("src/components/mission/universe/universe-page.tsx");
-  assert.match(page, /ask=\{operator && canAsk\(node\.id\) \?/);
+  assert.match(page, /\{operator && <AskPanel ask=\{ask\} traffic=\{askLines\} \/>\}/);
   assert.match(page, /useAsks\(operator\)/);
 });
 

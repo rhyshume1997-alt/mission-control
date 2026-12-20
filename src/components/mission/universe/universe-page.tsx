@@ -20,7 +20,8 @@ import type { SceneStats } from "./universe-scene";
 import { Universe2D } from "./universe-2d";
 import { useUniverseFacts } from "./use-universe-data";
 import { AskAnswer, AskForm, useAsks, type AskState } from "@/components/mission/ozo-ask";
-import { askTraffic, canAsk, RETURN_MS, type AskTraffic } from "@/lib/mission/universe/ask";
+import { askTraffic, RETURN_MS, type AskTraffic } from "@/lib/mission/universe/ask";
+import { worldCards, type WorldCard } from "@/lib/mission/universe/cards";
 
 const Universe3D = lazy(() => import("./universe-3d"));
 /** The experimental realistic renderer is its own chunk: it is only fetched when the person chooses Realistic (beta). */
@@ -63,7 +64,10 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   // Ozo Ask, through the same client and routes as the Ozo page. Only the operator can ask.
   const operator = facts?.viewer.role === "operator";
   const ask = useAsks(operator);
-  const [asking, setAsking] = useState(false);
+  // Everything mode: every world at once. A tap shows details without moving the camera; flying in is explicit.
+  const [showAll, setShowAll] = useState(false);
+  const [flight, setFlight] = useState<{ id: string; n: number } | null>(null);
+  const fly = (id: string) => setFlight((old) => ({ id, n: (old?.n ?? 0) + 1 }));
   const [stats, setStats] = useState<SceneStats | null>(null);
   const readStats = useRef<(() => SceneStats) | null>(null);
 
@@ -78,6 +82,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const [askNow, setAskNow] = useState(() => Date.now());
   useEffect(() => { setAskNow(Date.now()); }, [ask.asks]);
   const askLines = useMemo(() => (graph && operator ? askTraffic(ask.asks, graph, askNow) : []), [graph, operator, ask.asks, askNow]);
+  const cards = useMemo(() => (graph ? worldCards(graph, plans, askLines, facts?.office?.tasks ?? []) : new Map<string, WorldCard>()), [graph, plans, askLines, facts]);
   useEffect(() => {
     if (!askLines.length || ask.asks.some((a) => a.state === "running" || a.state === "preparing")) return;
     const t = setTimeout(() => setAskNow(Date.now()), RETURN_MS + 500);
@@ -196,7 +201,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
 
       {!immersive && banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
       {!immersive && graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
-      {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Opens on the whole universe. Select a planet or its name to fly in; Back, Home or Escape flies out again. Drag to orbit, pinch or scroll to zoom.</p>}
+      {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Everything at once: every world shows its live card. Tap one for its details here; "Fly in" goes close, and Wide view, Home or Escape comes back out. Drag to orbit, pinch or scroll to zoom.</p>}
       {!immersive && choice?.mode === "2d" && choice.reason && <p className="text-xs text-muted" data-testid="renderer-reason">Simple map: {choice.reason}{failed ? ` ${failed}` : ""}</p>}
 
       <div className={immersive ? "absolute inset-0" : `grid min-w-0 gap-3 ${tablet ? "flex-1 xl:grid-cols-[1fr_420px]" : "lg:grid-cols-[1fr_360px]"}`}>
@@ -205,7 +210,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         <div className={immersive ? "relative size-full overflow-hidden" : `relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[66dvh]" : "h-[58dvh] min-h-[360px]"}`}>
           {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "real" && profileChoice ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the realistic view…</p>}>
-              <Universe3DReal key={generation} askTraffic={askLines} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
+              <Universe3DReal key={generation} cards={cards} flight={flight} onFly={fly} askTraffic={askLines} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
             </Suspense>
           ) : choice.mode === "3d" ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the 3D view…</p>}>
@@ -219,12 +224,18 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         )}
           {!immersive && <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />}
         </div>
-        {!immersive && <aside aria-label="Details" className="min-w-0 rounded-3xl border border-border bg-surface p-4 shadow-card">
-          {closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
-          : node && graph ? <Detail ask={operator && canAsk(node.id) ? { state: ask, open: asking, toggle: () => setAsking(!asking), traffic: askLines } : null} node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
+        {!immersive && <aside aria-label="Details" className="grid min-w-0 content-start gap-3 rounded-3xl border border-border bg-surface p-4 shadow-card">
+          {operator && <AskPanel ask={ask} traffic={askLines} />}
+          {graph && <div className="flex flex-wrap items-center gap-2">
+            <button type="button" data-testid="show-all" aria-pressed={showAll} className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={() => setShowAll(!showAll)}>{showAll ? "Show one world" : "Show all"}</button>
+            {node && !showAll && <button type="button" className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-surface-2" onClick={() => choose(null)}>Clear selection</button>}
+          </div>}
+          {showAll && graph ? <AllWorlds graph={graph} cards={cards} selected={selected} onPick={(id) => { choose(id); setShowAll(false); }} />
+          : closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
+          : node && graph ? <Detail card={cards.get(node.id) ?? null} fly={choice?.mode === "real" ? () => fly(node.id) : null} node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
               <p className="text-fg font-medium">Pick a world.</p>
-              <p>Select a world on the map, choose one below or search to see its records.</p>
+              <p>Every world is on the map with its live card. Tap one, choose one below or search to see its records here; "Fly in" takes you close.</p>
               {graph && <Worlds graph={graph} onPick={choose} />}
               <p>{graph ? `${graph.nodes.filter((n) => !n.parent).length} worlds. ${graph.edges.filter((e) => isSolidEdge(e.kind)).length} real links; ${graph.edges.filter((e) => !isSolidEdge(e.kind)).length} others (not verified, interrupted, planned or demonstration).` : ""}</p>
             </div>
@@ -271,7 +282,7 @@ function Legend({ kinds: present }: { kinds: string[] }) {
   );
 }
 
-/** The Ask box for Ozo's and the AIs' worlds: the same form and answers as the Ozo page, plus who is answering now. */
+/** The Ask box, always in the panel for the operator: the same form and answers as the Ozo page, plus who is answering now. It asks every AI at once. */
 function AskPanel({ ask, traffic }: { ask: AskState; traffic: readonly AskTraffic[] }) {
   const latest = ask.asks[0];
   return (
@@ -284,7 +295,29 @@ function AskPanel({ ask, traffic }: { ask: AskState; traffic: readonly AskTraffi
   );
 }
 
-function Detail({ ask, node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { ask: { state: AskState; open: boolean; toggle: () => void; traffic: readonly AskTraffic[] } | null; enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
+/** Every world's details together, in one scrollable list. */
+function AllWorlds({ graph, cards, selected, onPick }: { graph: NonNullable<ReturnType<typeof buildUniverse>>; cards: Map<string, WorldCard>; selected: string | null; onPick: (id: string) => void }) {
+  return (
+    <section aria-label="All worlds" data-testid="all-worlds" className="grid max-h-[62dvh] gap-2 overflow-y-auto pr-1">
+      {graph.nodes.map((n) => {
+        const c = cards.get(n.id);
+        return (
+          <article key={n.id} data-world={n.id} data-tone={c?.tone} aria-current={n.id === selected || undefined} className="grid gap-1 rounded-2xl border border-border p-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <button type="button" className="text-left text-sm font-semibold hover:underline" onClick={() => onPick(n.id)}>{n.label}</button>
+              <span className="flex items-center gap-1.5"><span aria-hidden className="size-2 rounded-full" style={{ background: STATE_HEX[n.state] }} />{c?.word ?? n.stateLabel}</span>
+            </div>
+            {c?.doing && <p className={c.working ? "font-medium text-fg" : "text-muted"}>{c.demo ? `Demo: ${c.doing}` : c.doing}</p>}
+            {(n.stateReason || n.summary) && <p className="text-muted">{n.stateReason || n.summary}</p>}
+            {n.rows.length > 0 && <dl className="grid grid-cols-2 gap-x-3">{n.rows.slice(0, 4).map((r) => <div key={r.label} className="contents"><dt className="text-muted">{r.label}</dt><dd className="break-words">{r.value}</dd></div>)}</dl>}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+function Detail({ card, fly, node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { card: WorldCard | null; fly: (() => void) | null; enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
   const plan = plans.find((p) => p.character === node.character);
   const moons = graph.nodes.filter((n) => n.parent === node.id);
   const edges = graph.edges.filter((e) => e.from === node.id || e.to === node.id);
@@ -296,6 +329,7 @@ function Detail({ ask, node, graph, plans, expanded, toggle, onPick, enterRef, o
     <div className="grid gap-3 text-sm" data-testid="universe-detail">
       <div>
         <h2 className="text-base font-semibold">{node.label}</h2>
+        {card?.doing && <p className={`mt-0.5 text-xs ${card.working ? "font-medium text-fg" : "text-muted"}`} data-testid="detail-doing">{card.demo ? `Demo: ${card.doing}` : card.doing}</p>}
         <p className="mt-1 flex items-center gap-1.5 text-xs"><span aria-hidden className="size-2.5 rounded-full" style={{ background: STATE_HEX[node.state] }} /><span className="font-medium">{node.stateLabel}</span>{node.backing === "planned" ? <span className="text-muted">· planned, no backend record</span> : <span className="text-muted">· {node.source === "none" ? "no source" : node.source === "unknown" ? "unknown provenance, not verified" : `${node.source} data`}</span>}</p>
       </div>
       {plan && (
@@ -332,11 +366,10 @@ function Detail({ ask, node, graph, plans, expanded, toggle, onPick, enterRef, o
         </section>
       )}
       <div className="flex flex-wrap gap-2">
-        {ask && <button type="button" aria-expanded={ask.open} data-testid="universe-ask-button" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={ask.toggle}>Ask</button>}
+        {fly && <button type="button" data-testid="fly-in" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={fly}>Fly in</button>}
         {canEnter && node.backing !== "planned" && <button type="button" ref={enterRef} data-testid="enter-world" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={() => onEnter(node.id)}>Enter {node.label}</button>}
         {node.links.map((l) => <Link key={l.to + l.label} to={l.to} className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-surface-2">{l.label}</Link>)}
       </div>
-      {ask?.open && <AskPanel ask={ask.state} traffic={ask.traffic} />}
     </div>
   );
 }
