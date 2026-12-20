@@ -167,6 +167,8 @@ try {
         return { inner, page: document.documentElement.scrollHeight > window.innerHeight + 1, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
       });
       assert.ok(scroll.inner || scroll.page, `Show all scrolls: ${JSON.stringify(scroll)}`);
+      const first = await list.locator("[data-world]").first().boundingBox();
+      assert.ok(first && first.y >= 0 && first.y + first.height <= height, `Show all opens on screen: ${JSON.stringify(first)}`);
       Object.assign(entry, { showAll: listed, showAllScroll: scroll });
       await p.screenshot({ path: path.join(dir, `${tag}-show-all.png`) });
     }
@@ -201,6 +203,22 @@ try {
 
     assert.deepEqual(errors, []);
     report.push(entry);
+    await p.close();
+  }
+  // A smaller screen (1024x768): the panel is short, and Show all must still open in view, not past the bottom edge.
+  {
+    const p = await b.newPage({ viewport: { width: 1024, height: 768 } });
+    await p.route(/\/api\/v1\/ozo-ask/, (route) => route.fulfill({ json: { asks: [] } }));
+    await p.goto(base + "/universe?renderer=real&fixture=1");
+    await p.locator(".mc-orbit canvas[data-ready]").waitFor({ timeout: 30000 });
+    await p.getByTestId("show-all").click();
+    const first = p.getByTestId("all-worlds").locator("[data-world]").first();
+    await first.waitFor({ timeout: 5000 });
+    await p.waitForTimeout(500);
+    const box = await first.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 768, `1024x768 Show all opens on screen: ${JSON.stringify(box)}`);
+    await p.screenshot({ path: path.join(dir, "1024x768-show-all.png") });
+    report.push({ tag: "1024x768", showAllFirst: box });
     await p.close();
   }
   console.log(JSON.stringify(report, null, 1));

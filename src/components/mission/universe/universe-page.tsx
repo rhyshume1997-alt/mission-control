@@ -225,12 +225,13 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
           {!immersive && <Legend kinds={graph ? [...new Set(graph.edges.map((e) => e.kind))] : []} />}
         </div>
         {!immersive && <aside aria-label="Details" className="grid min-w-0 content-start gap-3 rounded-3xl border border-border bg-surface p-4 shadow-card">
-          {operator && <AskPanel ask={ask} traffic={askLines} />}
           {graph && <div className="flex flex-wrap items-center gap-2">
             <button type="button" data-testid="show-all" aria-pressed={showAll} className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={() => setShowAll(!showAll)}>{showAll ? "Show one world" : "Show all"}</button>
             {node && !showAll && <button type="button" className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-surface-2" onClick={() => choose(null)}>Clear selection</button>}
           </div>}
-          {showAll && graph ? <AllWorlds graph={graph} cards={cards} selected={selected} onPick={(id) => { choose(id); setShowAll(false); }} />
+          {showAll && graph && <AllWorlds graph={graph} cards={cards} selected={selected} onPick={(id) => { choose(id); setShowAll(false); }} />}
+          {operator && <AskPanel ask={ask} traffic={askLines} />}
+          {showAll && graph ? null
           : closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
           : node && graph ? <Detail card={cards.get(node.id) ?? null} fly={choice?.mode === "real" ? () => fly(node.id) : null} node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
@@ -297,8 +298,11 @@ function AskPanel({ ask, traffic }: { ask: AskState; traffic: readonly AskTraffi
 
 /** Every world's details together, in one scrollable list. */
 function AllWorlds({ graph, cards, selected, onPick }: { graph: NonNullable<ReturnType<typeof buildUniverse>>; cards: Map<string, WorldCard>; selected: string | null; onPick: (id: string) => void }) {
+  // On smaller screens the panel sits below the map, so the list can open past the bottom edge: bring it into view once.
+  const list = useRef<HTMLElement | null>(null);
+  useEffect(() => { list.current?.scrollIntoView({ block: "nearest" }); }, []);
   return (
-    <section aria-label="All worlds" data-testid="all-worlds" className="grid max-h-[62dvh] gap-2 overflow-y-auto pr-1">
+    <section ref={list} aria-label="All worlds" data-testid="all-worlds" className="grid max-h-[62dvh] gap-2 overflow-y-auto pr-1">
       {graph.nodes.map((n) => {
         const c = cards.get(n.id);
         return (
