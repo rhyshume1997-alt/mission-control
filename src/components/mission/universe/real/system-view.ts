@@ -3,6 +3,7 @@ import { EDGE_LOOK } from "@/lib/mission/universe/edge-style";
 import { styleFor } from "@/lib/mission/universe/art";
 import type { Frame, SystemMap, SystemWorld } from "@/lib/mission/universe/real/system";
 import { OZO_WORLD, type AskTraffic } from "@/lib/mission/universe/ask";
+import type { WorldCard } from "@/lib/mission/universe/cards";
 import { designFor } from "./atlas";
 import { spinAngle } from "@/lib/mission/universe/ambient";
 import type { Vec3 } from "@/lib/mission/universe/layout";
@@ -103,7 +104,38 @@ export function createSystem(opts: {
   type Ship = { mesh: T.Mesh; trail: T.Line; phase: "out" | "hold" | "back"; t: number };
   const ships = new Map<string, Ship>();
   const suffix = new Map<string, string>();
-  const labelText = (w: SystemWorld) => w.label + (w.planned ? " (planned)" : "") + (suffix.get(w.id) ?? "");
+  // Everything mode: every world carries a live card (name, state word and, for AIs, what the records say it is doing).
+  let cards = new Map<string, WorldCard>();
+  const fallbackWord: Record<string, string> = { operational: "Operational", connected: "Connected", unverified: "Unverified", degraded: "Degraded", not_configured: "Not connected" };
+  function fill(w: SystemWorld, el: HTMLButtonElement) {
+    const c = cards.get(w.id);
+    const word = c?.word ?? (w.planned ? "Planned" : fallbackWord[w.state] ?? w.stateLabel);
+    const doing = c?.doing ? (c.demo ? `Demo: ${c.doing}` : c.doing) : null;
+    const name = document.createElement("span");
+    name.className = "card-name";
+    name.textContent = w.label;
+    const state = document.createElement("span");
+    state.className = "card-word";
+    state.textContent = word;
+    el.replaceChildren(name, state);
+    if (doing) {
+      const d = document.createElement("span");
+      d.className = "card-doing";
+      d.textContent = doing;
+      el.appendChild(d);
+    }
+    el.dataset.tone = c?.tone ?? (w.planned ? "planned" : w.state === "not_configured" ? "not_connected" : w.state);
+    el.dataset.working = c?.working ? "1" : "0";
+    el.dataset.demo = c?.demo ? "1" : "0";
+    el.setAttribute("aria-label", `${w.label}: ${word}${doing ? `. ${doing}` : ""}. Show its details.`);
+    sizes.delete(w.id);
+  }
+  const sizes = new Map<string, { w: number; h: number }>();
+  let reserve: { w: number; boxes: { x0: number; x1: number; y0: number; y1: number }[] } = { w: 0, boxes: [] };
+  let frames = 0;
+  const leaders = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  leaders.setAttribute("class", "orbit-leaders");
+  leaders.setAttribute("aria-hidden", "true");
 
   function clear() {
     for (const mesh of [solid, wire]) if (mesh) { group.remove(mesh); mesh.dispose(); }
@@ -116,6 +148,7 @@ export function createSystem(opts: {
     for (const el of labels.values()) el.remove();
     labels.clear();
     widths.clear();
+    sizes.clear();
   }
 
   function build(value: SystemMap) {
@@ -199,8 +232,7 @@ export function createSystem(opts: {
       el.dataset.state = w.state;
       el.dataset.planned = w.planned ? "1" : "0";
       el.dataset.kind = w.kind;
-      el.textContent = labelText(w);
-      el.setAttribute("aria-label", `${w.label}: ${w.stateLabel}${w.planned ? ", planned, not set up" : ""}. Fly to it.`);
+      fill(w, el);
       el.style.visibility = "hidden";
       el.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -292,6 +324,14 @@ export function createSystem(opts: {
   function labelFrame(camera: T.PerspectiveCamera, width: number, height: number, show: boolean, selected: string | null) {
     layer.style.display = show ? "" : "none";
     if (!show || !map) return;
+    if (leaders.parentNode !== layer) layer.prepend(leaders);
+    // The view's own buttons and caption, measured now and then (they wrap on narrow screens): cards keep clear of them.
+    if (frames++ % 30 === 0 || reserve.w !== width) {
+      const box = layer.getBoundingClientRect();
+      const els = layer.parentElement?.querySelectorAll(".orbit-actions > *, .orbit-caption, .orbit-zoom > *") ?? [];
+      reserve = { w: width, boxes: [...els].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
+        .map((r) => ({ x0: r.left - box.left - 3, x1: r.right - box.left + 3, y0: r.top - box.top - 3, y1: r.bottom - box.top + 3 })) };
+    }
     const v = new T.Vector3();
     const tan = Math.tan((camera.fov * Math.PI) / 360);
     type Spot = { w: SystemWorld; el: HTMLButtonElement; x: number; y: number; lift: number; prio: number; dist: number };
@@ -311,28 +351,66 @@ export function createSystem(opts: {
       spots.push({ w, el, x: (v.x * 0.5 + 0.5) * width, y: (-v.y * 0.5 + 0.5) * height, lift: Math.min(60, r + 4), prio: prio - (w.planned ? 60 : 0), dist });
     }
     spots.sort((a, b) => b.prio - a.prio || a.dist - b.dist);
-    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    // Every card shows. Each tries spots around its planet (above, below, the sides, then further out); one that has to
+    // move away from its planet gets a leader line back to it. Far worlds' cards are drawn smaller.
+    type Box = { x0: number; x1: number; y0: number; y1: number };
+    const placed: Box[] = [];
+    const area = (b: Box, q: Box) => Math.max(0, Math.min(b.x1, q.x1) - Math.max(b.x0, q.x0)) * Math.max(0, Math.min(b.y1, q.y1) - Math.max(b.y0, q.y0));
+    // Covering a button costs more than touching another card.
+    const overlap = (b: Box) => placed.reduce((sum, q) => sum + area(b, q), 0) + reserve.boxes.reduce((sum, q) => sum + area(b, q) * 3, 0);
+    const nearest = spots.length ? Math.min(...spots.map((x) => x.dist)) : 1;
+    const lines: string[] = [];
     for (const s of spots) {
-      let w = widths.get(s.w.id);
-      if (!w) {
-        w = s.el.offsetWidth;
-        if (w) widths.set(s.w.id, w);
-        else w = s.el.textContent!.length * 6.6 + 18;
+      let size = sizes.get(s.w.id);
+      if (!size) {
+        size = { w: s.el.offsetWidth, h: s.el.offsetHeight };
+        if (size.w) sizes.set(s.w.id, size);
+        else size = { w: (s.el.textContent?.length ?? 10) * 6.2 + 18, h: s.el.querySelector(".card-doing") ? 34 : 20 };
       }
-      // Above the planet first, then below it. A name that fits in neither waits for room (zoom in, or the World box).
-      const above = { x0: s.x - w / 2 - 2, x1: s.x + w / 2 + 2, y0: s.y - s.lift - 22, y1: s.y - s.lift + 2 };
-      const below = { ...above, y0: s.y + s.lift - 2, y1: s.y + s.lift + 22 };
-      const clear = (box: typeof above) => !placed.some((q) => box.x0 < q.x1 && box.x1 > q.x0 && box.y0 < q.y1 && box.y1 > q.y0);
-      const box = clear(above) || s.prio >= 800 ? above : clear(below) ? below : null;
-      if (!box) {
-        s.el.style.visibility = "hidden";
-        continue;
+      // Agents and the selection at full size; far worlds smaller; moons and services smaller still.
+      const small = s.w.kind === "moon" || s.w.kind === "service" ? 0.84 : 1;
+      const k = s.prio >= 800 || s.w.id === selected ? 1 : Math.max(0.7, Math.min(small, (nearest / s.dist) ** 0.5 * small));
+      const bw = size.w * k + 4, bh = size.h * k + 2;
+      const at = (dx: number, dy: number): Box => {
+        const cx = Math.min(width - bw / 2 - 2, Math.max(bw / 2 + 2, s.x + dx));
+        const cy = Math.min(height - bh / 2 - 2, Math.max(bh / 2 + 2, s.y + dy));
+        return { x0: cx - bw / 2, x1: cx + bw / 2, y0: cy - bh / 2, y1: cy + bh / 2 };
+      };
+      const lift = s.lift + bh / 2;
+      const tries: [number, number][] = [[0, -lift], [0, lift], [s.lift + bw / 2, 0], [-s.lift - bw / 2, 0]];
+      for (let ring = 1; ring <= 7; ring++) {
+        const r = lift + ring * 20;
+        for (let a = 0; a < 12; a++) { const t = (a / 12) * Math.PI * 2 - Math.PI / 2; tries.push([Math.cos(t) * (r + bw * 0.35), Math.sin(t) * r]); }
       }
+      let best: Box | null = null, bestCost = Infinity;
+      for (const [dx, dy] of tries) {
+        const b = at(dx, dy);
+        const cost = overlap(b);
+        if (cost === 0) { best = b; bestCost = 0; break; }
+        if (cost < bestCost) { best = b; bestCost = cost; }
+      }
+      const box = best!;
       placed.push(box);
       s.el.style.visibility = "visible";
       s.el.dataset.active = s.w.id === selected ? "1" : "0";
-      s.el.style.transform = `translate(${s.x.toFixed(1)}px,${box.y1.toFixed(1)}px) translate(-50%,-100%) translate(0,-2px)`;
+      s.el.dataset.far = k < 0.95 ? "1" : "0";
+      s.el.style.transform = `translate(${((box.x0 + box.x1) / 2).toFixed(1)}px,${((box.y0 + box.y1) / 2).toFixed(1)}px) translate(-50%,-50%) scale(${k.toFixed(2)})`;
+      // A leader line when the card sits clear of its planet's usual spot.
+      const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
+      if (Math.hypot(cx - s.x, cy - s.y) > lift + 14) {
+        const ex = Math.max(box.x0, Math.min(box.x1, s.x)), ey = Math.max(box.y0, Math.min(box.y1, s.y));
+        lines.push(`M${s.x.toFixed(1)} ${s.y.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}`);
+      }
     }
+    leaders.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    leaders.innerHTML = lines.length ? `<path d="${lines.join("")}"/>` : "";
+    layer.dataset.leaders = String(lines.length);
+  }
+
+  /** The live cards, from `worldCards`: only real records change what an AI's card says it is doing. */
+  function setCards(next: Map<string, WorldCard>) {
+    cards = next;
+    for (const w of map?.worlds ?? []) { const el = labels.get(w.id); if (el) fill(w, el); }
   }
 
   function ends(world: string) {
@@ -381,7 +459,7 @@ export function createSystem(opts: {
       if ((suffix.get(id) ?? "") === next) continue;
       if (next) suffix.set(id, next); else suffix.delete(id);
       const w = map?.worlds.find((x) => x.id === id), el = labels.get(id);
-      if (w && el) { el.textContent = labelText(w); el.dataset.ask = t?.status ?? ""; widths.delete(id); }
+      if (w && el) { el.dataset.ask = t?.status ?? ""; widths.delete(id); }
     }
   }
   /** Move the ships. Returns whether any is still travelling, so the caller keeps drawing. */
@@ -410,6 +488,7 @@ export function createSystem(opts: {
   return {
     group,
     setTraffic,
+    setCards,
     stepShips,
     shipCount: () => ships.size,
     build,

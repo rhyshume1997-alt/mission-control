@@ -130,3 +130,34 @@
 .mc-orbit .orbit-labels .universe-label[data-state="unverified"] { border-color: #e0a93a; }
 .mc-orbit .orbit-labels .universe-label[data-active="1"],
 .mc-orbit .orbit-labels .universe-label:hover { background: #d5f0ff; color: #092037; }
+
+/* Everything mode: each name is a compact live card. Name and state word on one line; for AIs, what the records say
+   they are doing underneath. Only a real record makes a card "working" (bright edge and glow); idle stays quiet. */
+.mc-orbit .orbit-labels .universe-label {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 6px;
+  align-items: baseline;
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.25;
+  transform-origin: center;
+}
+.mc-orbit .orbit-labels .card-word { font-weight: 500; font-size: 10px; color: #b9c2d3; }
+.mc-orbit .orbit-labels .card-word::before { content: "●"; margin-right: 3px; font-size: 8px; vertical-align: 1px; color: #7c8798; }
+.mc-orbit .orbit-labels [data-tone="operational"] .card-word::before { color: #46d08a; }
+.mc-orbit .orbit-labels [data-tone="connected"] .card-word::before { color: #4fa8ff; }
+.mc-orbit .orbit-labels [data-tone="unverified"] .card-word::before { color: #e0a93a; }
+.mc-orbit .orbit-labels [data-tone="degraded"] .card-word::before { color: #ff5d5d; }
+.mc-orbit .orbit-labels [data-tone="planned"] .card-word::before { content: "○"; }
+.mc-orbit .orbit-labels .card-doing { grid-column: 1 / -1; font-weight: 500; font-size: 10px; color: #9aa6b8; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.mc-orbit .orbit-labels .universe-label[data-working="1"] { border-color: #ffd479; box-shadow: 0 0 10px rgb(255 212 121 / 0.55); }
+.mc-orbit .orbit-labels .universe-label[data-working="1"] .card-doing { color: #ffd479; }
+.mc-orbit .orbit-labels .universe-label[data-far="1"] { opacity: 0.88; }
+.mc-orbit .orbit-labels .universe-label[data-active="1"] .card-word,
+.mc-orbit .orbit-labels .universe-label[data-active="1"] .card-doing,
+.mc-orbit .orbit-labels .universe-label:hover .card-word,
+.mc-orbit .orbit-labels .universe-label:hover .card-doing { color: #29405a; }
+.mc-orbit .orbit-leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mc-orbit .orbit-leaders path { stroke: rgb(220 230 245 / 0.45); stroke-width: 1; fill: none; }

@@ -302,3 +302,17 @@ Measured (Edge headless, dev build, fixture set, `scripts/orbit/alive.mjs`): who
 calls and 28,768 triangles (was 6 and 27,760); about 24 frames a second with no input; no frames while hidden, resuming when
 shown; reduced motion drew no frames and the canvas did not change. Screenshots: `docs/evidence/universe-alive/`
 (`*-later.png` is the same view about 4 seconds on). The existing `scripts/orbit/whole.mjs` check still passes.
+
+## Everything at once (2026-12-20)
+
+The Realistic view now opens in **Everything** mode, and stays there:
+
+- **Every world shows all at once**, each with a compact live card: its name, a state dot and word (Operational, Connected, Unverified, Degraded, Not connected, Planned) and, for the AIs and Ozo, what the records say it is doing now ("Idle", "Answering an Ask", "Working on <task>", "Waiting for approval", "Unavailable for Ask"). The text comes from `worldCards` (`src/lib/mission/universe/cards.ts`), from the same records as before: the integration state, the travel plans, the approval badges and the Ask records. Anything from demonstration, fixture or simulated data says "Demo:", and only a real record makes a card "working" (gold edge and glow). Idle and ambient motion never do.
+- **Readable:** each card tries spots around its planet, then rings further out, and keeps clear of the view's buttons and caption. A card that has to move away gets a leader line back to its planet, and far worlds, moons and services get smaller cards. The browser check holds every pair of cards under 25% overlap: the worst was 0% at 1440×900 and 17% at 1280×800.
+- **A tap shows details without moving the camera.** The panel shows that world, and **Fly in** (or the World box, or the station button) is the only thing that flies. Wide view, Home, Escape, Back and Clear selection come back out.
+- **Show all** lists every world's details (moons included) in one scrollable list.
+- **The Ask box is always in the panel** for the operator. It asks every AI at once, as before, through the same `/api/v1/ozo-ask` routes. Choosing which AIs would need the API to accept a list of tools, which it doesn't today, so that is not done.
+
+The cards are page elements, not WebGL, so the draw-call and triangle budgets are unchanged (whole view 28,768 triangles at High).
+
+Checks: `src/lib/mission/universe/cards.test.ts`, `scripts/orbit/everything.mjs` (1440×900, 1280×800 and reduced motion), plus the updated `whole.mjs` and `ask.mjs`. Screenshots: `docs/evidence/universe-everything/`.

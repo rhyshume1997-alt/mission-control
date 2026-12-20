@@ -62,19 +62,18 @@ try {
     const world = stage.getByRole("combobox", { name: "World" });
     const button = p.getByTestId("universe-ask-button");
 
-    // 1. The button: on Ozo and the AIs, not on ChatGPT, Sys or a system.
-    for (const [id, want] of [["agent:chatgpt", false], ["system:energy", false], ["agent:sys", false], ["agent:grok", true], ["agent:claude", true], ["agent:gemini", true], ["moon:codex", true], ["agent:ozo", true]]) {
+    // 1. Everything mode: the Ask box is always in the panel, whatever is selected (and nothing is, at first).
+    const panel = p.getByTestId("universe-ask");
+    await panel.waitFor();
+    for (const id of ["agent:chatgpt", "system:energy", "agent:ozo"]) {
       await world.selectOption(id);
       await p.waitForTimeout(400);
-      assert.equal(await button.count(), want ? 1 : 0, `Ask button on ${id}`);
+      assert.equal(await panel.count(), 1, `Ask box with ${id} selected`);
     }
-    // Ozo is selected now; wait for the fly-in to settle.
+    assert.equal(await button.count(), 0, "no per-planet Ask button");
     await p.waitForTimeout(2600);
 
     // 2. The same Ask box, posting to the existing API.
-    await button.click();
-    const panel = p.getByTestId("universe-ask");
-    await panel.waitFor();
     await panel.getByRole("textbox").fill(QUESTION);
     await panel.getByRole("button", { name: "Ask", exact: true }).click();
     await p.waitForTimeout(500);
@@ -91,8 +90,8 @@ try {
     const shipsNow = async () => Object.fromEntries(((await labels.getAttribute("data-ships")) ?? "").split(" ").filter(Boolean).map((x) => x.split("=")));
     assert.equal(await real.getAttribute("data-ask"), "agent:claude=answering moon:codex=answering agent:gemini=waiting agent:grok=unavailable");
     assert.deepEqual(Object.keys(await shipsNow()).sort(), ["agent:claude", "moon:codex"]);
-    assert.match(await labels.locator('[data-world="agent:grok"]').innerText(), /Grok · unavailable/);
-    assert.match(await labels.locator('[data-world="agent:claude"]').innerText(), /Claude · answering/);
+    assert.match(await labels.locator('[data-world="agent:grok"] .card-doing').innerText(), /Unavailable for Ask/);
+    assert.match(await labels.locator('[data-world="agent:claude"] .card-doing').innerText(), /Answering an Ask/);
     await p.screenshot({ path: path.join(dir, `${tag}-ships-out.png`) });
     report.push({ tag, step: "out", ships: await shipsNow() });
 
@@ -112,7 +111,6 @@ try {
     await p.waitForTimeout(3600);
     await world.selectOption("agent:ozo");
     await p.waitForTimeout(2800);
-    if (!(await panel.count())) await button.click();
     await panel.getByText("Ozo's result").waitFor();
     assert.match(await panel.innerText(), /Combined: creatine is safe/);
     await panel.getByText("Each AI's reply").click();

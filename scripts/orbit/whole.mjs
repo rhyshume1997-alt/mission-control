@@ -73,8 +73,11 @@ try {
     for (const id of ["agent:ozo", "agent:claude", "agent:chatgpt", "agent:gemini", "agent:grok"]) assert.ok(shown.includes(id), id);
     await p.screenshot({ path: path.join(dir, `${tag}-whole.png`) });
 
-    // 2. Select a planet: fly in.
+    // 2. Everything mode: tapping a planet's card shows its details and stays on the whole universe; "Fly in" flies.
     await stage.locator('.orbit-labels [data-world="agent:gemini"]').click();
+    await p.waitForTimeout(reduced ? 300 : 900);
+    assert.match(await status.innerText(), /^Whole universe/, "a tap does not fly");
+    await p.getByTestId("fly-in").click();
     await p.waitForTimeout(reduced ? 500 : 2900);
     assert.doesNotMatch(await status.innerText(), /^Whole universe/);
     assert.equal(await stage.getByRole("combobox", { name: "World" }).inputValue(), "agent:gemini");
@@ -97,6 +100,7 @@ try {
     };
     const flyIn = async (id) => {
       await stage.locator(`.orbit-labels [data-world="${id}"]`).click();
+      await p.getByTestId("fly-in").click();
       await p.waitForTimeout(reduced ? 500 : 2900);
       assert.doesNotMatch(await status.innerText(), /^Whole universe/, id);
     };
@@ -117,7 +121,8 @@ try {
     await p.mouse.click(ozo.x + ozo.width / 2, ozo.y + ozo.height + 14);
     await p.waitForTimeout(reduced ? 500 : 2900);
     report.push({ tag, shot: "planet click", status: await status.innerText(), inside: ozo.y > box.y });
-    assert.equal(await stage.getByRole("combobox", { name: "World" }).inputValue(), "agent:ozo", "clicking the planet flies in");
+    // Everything mode: a click on a planet selects it (details in the panel) and the camera stays put.
+    assert.match(await status.innerText(), /^Whole universe/, "clicking the planet does not fly");
     assert.deepEqual(errors, []);
     await p.close();
   }
