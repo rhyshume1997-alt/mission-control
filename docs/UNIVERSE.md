@@ -327,6 +327,23 @@ no jumps across errands and hours, deterministic, no repeat visits) and `scripts
 reduced motion: AIs' cards show changing "Idle · …" lines, the picture changes, nothing roaming is working; reduced motion
 shows neither). Screenshots: `docs/evidence/universe-sims/` (`-a`, then `-b` once the activity has changed, 12 to 40 seconds later).
 
+## Animated characters (2026-12-20)
+
+The roaming AIs are now little characters instead of arrow-shaped ships: a rounded pod in the AI's own colour with a head and a
+dark visor, two arms and a pale-blue thruster. Their animation comes from `characterPose` in
+`src/lib/mission/universe/character.ts` (pure, tested in `character.test.ts`):
+
+- **Travelling, setting off, heading home:** leaning into the trip, arms swept back, thruster lit and flickering, banking into turns.
+- **Visiting:** a gentle bob, and a wave with one arm every few seconds.
+- **Pottering:** an easy float with loose arms and a small flame.
+- **Resting:** a slow bob, arms down, thruster off.
+- **Honesty:** a pose is never working, and the thruster is pale blue, never the gold of real work or an Ask.
+- **Still means still:** reduced motion and the Static quality give the resting pose, the same every frame.
+
+Drawing (`src/components/mission/universe/real/ambient-traffic.ts`): three instanced draws for all the characters (pod with head,
+arms, flames) plus the shuttles. The whole-universe shot measured 11 draw calls and 37,552 triangles (budget 12 and 50,000;
+`alive.mjs`). Characters are at least 22 CSS pixels tall. Close-ups with the cards hidden: `docs/evidence/universe-characters/`.
+
 ## Everything at once (2026-12-20)
 
 The Realistic view now opens in **Everything** mode, and stays there:
