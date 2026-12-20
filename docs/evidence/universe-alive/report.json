@@ -1,5 +1,5 @@
 {
- "base": "http://127.0.0.1:5647",
+ "base": "http://127.0.0.1:5631",
  "ok": true,
  "failures": [],
  "checks": [
@@ -7,20 +7,20 @@
    "tag": "1440x900",
    "check": "alive: frames keep drawing with no input",
    "ok": true,
-   "frames": 73
+   "frames": 74
   },
   {
    "tag": "1440x900",
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.030958509993943065
+   "changed": 0.053089036947304664
   },
   {
    "tag": "1440x900",
    "check": "budget: draw calls <= 12, triangles <= 50000",
    "ok": true,
-   "status": "Whole universe · 24 worlds · 0 real links · select a planet to fly in",
+   "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
    "calls": 8,
    "tris": 28768
   },
@@ -47,20 +47,20 @@
    "tag": "1280x800",
    "check": "alive: frames keep drawing with no input",
    "ok": true,
-   "frames": 73
+   "frames": 72
   },
   {
    "tag": "1280x800",
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.03507787893169953
+   "changed": 0.059703585451093756
   },
   {
    "tag": "1280x800",
    "check": "budget: draw calls <= 12, triangles <= 50000",
    "ok": true,
-   "status": "Whole universe · 24 worlds · 0 real links · select a planet to fly in",
+   "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
    "calls": 8,
    "tris": 28768
   },
@@ -94,13 +94,13 @@
    "check": "still: canvas unchanged 2.5 s apart",
    "ok": true,
    "differ": false,
-   "changed": 0.000014382074182738635
+   "changed": 0
   },
   {
    "tag": "1280x800-reduced",
    "check": "budget: draw calls <= 12, triangles <= 50000",
    "ok": true,
-   "status": "Whole universe · 24 worlds · 0 real links · select a planet to fly in",
+   "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
    "calls": 0,
    "tris": 0
   },

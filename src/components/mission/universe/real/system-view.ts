@@ -106,11 +106,18 @@ export function createSystem(opts: {
   const suffix = new Map<string, string>();
   // Everything mode: every world carries a live card (name, state word and, for AIs, what the records say it is doing).
   let cards = new Map<string, WorldCard>();
+  /** Idle activity from the roaming layer, by world: shown only where the records say the AI is plain "Idle". */
+  let idle: ReadonlyMap<string, string> = new Map();
+  const idleLine = (id: string) => {
+    const c = cards.get(id);
+    return c && !c.working && c.doing === "Idle" ? idle.get(id) ?? null : null;
+  };
   const fallbackWord: Record<string, string> = { operational: "Operational", connected: "Connected", unverified: "Unverified", degraded: "Degraded", not_configured: "Not connected" };
   function fill(w: SystemWorld, el: HTMLButtonElement) {
     const c = cards.get(w.id);
     const word = c?.word ?? (w.planned ? "Planned" : fallbackWord[w.state] ?? w.stateLabel);
-    const doing = c?.doing ? (c.demo ? `Demo: ${c.doing}` : c.doing) : null;
+    const line = idleLine(w.id) ?? c?.doing;
+    const doing = line ? (c?.demo ? `Demo: ${line}` : line) : null;
     const name = document.createElement("span");
     name.className = "card-name";
     name.textContent = w.label;
@@ -447,6 +454,18 @@ export function createSystem(opts: {
     for (const w of map?.worlds ?? []) { const el = labels.get(w.id); if (el) fill(w, el); }
   }
 
+  /** The roaming layer's activity lines. Only cards whose line changed are redrawn. */
+  function setIdle(next: ReadonlyMap<string, string>) {
+    const before = new Map([...idle.keys()].map((id) => [id, idleLine(id)]));
+    idle = new Map(next);
+    for (const id of new Set([...before.keys(), ...next.keys()])) {
+      if (before.get(id) === idleLine(id)) continue;
+      const w = map?.worlds.find((x) => x.id === id);
+      const el = labels.get(id);
+      if (w && el) fill(w, el);
+    }
+  }
+
   function ends(world: string) {
     const ozo = map?.worlds.find((w) => w.id === OZO_WORLD), to = map?.worlds.find((w) => w.id === world);
     if (!ozo || !to) return null;
@@ -523,6 +542,7 @@ export function createSystem(opts: {
     group,
     setTraffic,
     setCards,
+    setIdle,
     stepShips,
     shipCount: () => ships.size,
     build,
