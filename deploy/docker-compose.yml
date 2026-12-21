@@ -13,7 +13,7 @@ services:
     environment:
       MC_PUBLIC_ORIGIN: ${MC_PUBLIC_ORIGIN:?Set the private HTTPS origin}
       MC_OPERATOR_EMAIL: ${MC_OPERATOR_EMAIL:-operator@localhost}
-      MC_SESSION_HOURS: ${MC_SESSION_HOURS:-12}
+      MC_SESSION_HOURS: ${MC_SESSION_HOURS:-168}
       # Live switches. Every one is passed explicitly and defaults to off (0). Set them only in the environment file you pass to
       # install-host.sh (MC_ENV_FILE), one commissioning stage at a time. Setting a switch commissions nothing by itself.
       MC_HARDWARE_LIVE: ${MC_HARDWARE_LIVE:-0}

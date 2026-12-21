@@ -15,6 +15,7 @@ import {
   ensureOperator,
   ensurePreviewUser,
   openSession,
+  renewSession,
   sessionFromToken,
   writeAudit,
   type SessionUser,
@@ -365,7 +366,7 @@ export function createMissionHost(config: HostConfig = loadConfig(), ozoOptions:
     },
     config,
     inference,
-    handle: (request) => dispatch(ctx, request),
+    handle: (request) => renewing(ctx, request),
     creativeDrain: () => ctx.workspace.creativeDrain(),
     creativeActive: () => ctx.workspace.creativeActive(),
     close: () => { if (workerSweep) clearInterval(workerSweep); if (sysTimer) clearInterval(sysTimer); if (updatesTimer) clearInterval(updatesTimer); if (healthTimer) clearInterval(healthTimer); ozoLocalHandle?.close(); ctx.workspace.close(); ctx.agents.stop(); ctx.ozo.close(); ctx.platform.close(); ctx.db.close(); },
@@ -463,6 +464,24 @@ async function readJson(request: Request, max = 32_000): Promise<Record<string, 
 }
 
 class PayloadError extends Error {}
+
+/**
+ * Every request, then a sliding sign-in: when a signed-in browser makes a request after half its session has gone, the
+ * session and its cookie are renewed for a full lifetime, so someone using Mission Control stays signed in. Sign-in and
+ * sign-out set their own cookie and are left alone.
+ */
+async function renewing(ctx: Ctx, request: Request): Promise<Response> {
+  const response = await dispatch(ctx, request);
+  const token = readCookie(request.headers.get("cookie"), COOKIE);
+  if (!token || response.headers.has("set-cookie")) return response;
+  const user = userFromRequest(ctx, request);
+  if (!user) return response;
+  // The same clock as sessionFromToken, which decides expiry.
+  if (renewSession(ctx.db, user.sessionId, user.expiresAt, ctx.config.sessionMs, Date.now()) === null) return response;
+  const headers = new Headers(response.headers);
+  headers.append("set-cookie", sessionCookie(token, Math.floor(ctx.config.sessionMs / 1000), secureRequest(request, ctx.config)));
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
 
 function userFromRequest(ctx: Ctx, request: Request): SessionUser | null {
   const user = sessionFromToken(ctx.db, readCookie(request.headers.get("cookie"), COOKIE));

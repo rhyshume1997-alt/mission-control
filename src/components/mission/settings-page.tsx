@@ -240,7 +240,7 @@ export function SettingsPage() {
           <p className="mt-3 text-sm text-muted">
             This preference cannot wake a machine, run a workflow, or call an API. There is no command channel.
           </p>
-          <p className="mt-2 text-xs text-muted">Session length defaults to 12 hours and is enforced by the server.</p>
+          <p className="mt-2 text-xs text-muted">Sign-ins last up to 7 days on the homelab and renew themselves while you use Mission Control. The server enforces this.</p>
         </Panel>
         <Panel title="Reset" className="lg:col-span-2">
           <p className="text-sm text-muted">
