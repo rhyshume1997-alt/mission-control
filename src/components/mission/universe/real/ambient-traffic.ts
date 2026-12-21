@@ -1,21 +1,27 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { SHIP_STYLES } from "@/lib/mission/universe/art";
-import { characterPose, crewClip, crewFrame, RESTING_POSE, type CharacterPose } from "@/lib/mission/universe/character";
+import { aboard, characterPose, crewClip, crewFrame, RESTING_POSE, type CharacterPose } from "@/lib/mission/universe/character";
 import { dockPoint, mayRoam, roamShip, shuttlePose, shuttleRoutes, shuttlesFor, type AmbientBody, type ShuttleRoute } from "@/lib/mission/universe/ambient";
 import type { Vec3 } from "@/lib/mission/universe/layout";
 import type { SystemMap } from "@/lib/mission/universe/real/system";
 import type { ShipView } from "@/lib/mission/universe/ships";
 import { loadCrewSheet, type CrewSheet, type SheetClip } from "./crew-sheet";
+import { fleetMaterial, loadFleet, type Fleet } from "./ship-fleet";
 
-// Ambient traffic: each AI as its own animated character, the same art as the office and the desktop companion, roaming
-// Sims-style between its nearest worlds (walking as it flies, celebrating when it visits, idling at home), and small
-// shuttles wandering along the links. Idle life only: no trails, no gold, no working clip, and the only words are
+// Ambient traffic: each AI as its own animated character, the same art as the office and the desktop companion, riding its
+// own ship (the classic view's models) Sims-style between its nearest worlds: standing on deck as it flies, celebrating
+// aboard when it visits, idling on deck at home, and hopping off to potter round home while the ship waits at its dock.
+// Small shuttles wander along the links. Idle life only: no trails, no gold, no working clip, and the only words are
 // "Idle · …" activity lines for the AIs' cards. All the characters are one instanced draw (a camera-facing card each,
-// reading its frame from one shared sheet); an AI with no animation art, or any before the art loads, is a plain pod.
+// reading its frame from one shared sheet) and all the ships one more; an AI with neither art loaded is a plain pod.
 
 /** Smallest on-screen height of a character, in CSS pixels of the view, so a roaming AI is easy to spot. */
 const CREW_MIN_PX = 48;
+/** A ship's length against its character's height. */
+const SHIP_LENGTH = 1.5;
+/** How far above its feet a character's card is centred, in character heights (the frames leave a little room below). */
+const FEET = 0.42;
 /** The plain pod's smallest size (a fallback only). */
 const SHIP_MIN_PX = 22;
 const SHUTTLE_MIN_PX = 2;
@@ -102,6 +108,15 @@ export function createTraffic(opts: { big: boolean }) {
   /** Per fleet index: its slot in the character draw, or in the pod draw (-1 where it is in the other). */
   let crewSlot: number[] = [], podSlot: number[] = [];
   let last: [SystemMap, ShipView[]] | null = null;
+  let fleetArt: Fleet | null = null;
+  let ships: T.Mesh | null = null;
+  let shipMat: T.ShaderMaterial | null = null;
+  // The ships load once too; when they arrive the fleet is rebuilt with each AI aboard its own.
+  void loadFleet(Object.keys(SHIP_STYLES), opts.big ? 0 : 1).then((f) => {
+    if (disposed) { f?.geometry.dispose(); return; }
+    fleetArt = f;
+    if (f && last) { signature = ""; build(...last); }
+  });
   // The art loads once; when it arrives the fleet is rebuilt with characters in place of pods.
   void loadCrewSheet(Object.keys(SHIP_STYLES)).then((s) => {
     if (disposed) { s?.texture.dispose(); return; }
@@ -124,8 +139,12 @@ export function createTraffic(opts: { big: boolean }) {
     for (const mesh of [pods, crew, shuttles]) if (mesh) { group.remove(mesh); mesh.dispose(); }
     crew?.geometry.dispose();
     crewMat?.dispose();
+    if (ships) group.remove(ships);
+    shipMat?.dispose();
     pods = crew = shuttles = null;
     crewMat = null;
+    ships = null;
+    shipMat = null;
   }
 
   function build(value: SystemMap, views: ShipView[]) {
@@ -147,7 +166,16 @@ export function createTraffic(opts: { big: boolean }) {
     // Characters for the AIs with art, plain pods for any without (and for everyone until the art has loaded).
     let nCrew = 0, nPod = 0;
     crewSlot = fleet.map((v) => (sheet?.clips.get(v.ship)?.walk ? nCrew++ : -1));
-    podSlot = fleet.map((_, i) => (crewSlot[i]! < 0 ? nPod++ : -1));
+    // A pod only for an AI with neither a character nor a ship (Codex has a ship but no character: it flies its ship empty).
+    podSlot = fleet.map((v, i) => (crewSlot[i]! < 0 && !fleetArt?.index.has(v.ship) ? nPod++ : -1));
+    if (fleetArt && fleet.some((v) => fleetArt!.index.has(v.ship))) {
+      shipMat = fleetMaterial(fleetArt.count);
+      const shades = shipMat.uniforms.shades!.value as number[];
+      for (const v of fleet) { const k = fleetArt.index.get(v.ship); if (k !== undefined) shades[k] = v.available ? 1 : 0.7; }
+      ships = new T.Mesh(fleetArt.geometry, shipMat);
+      ships.frustumCulled = false;
+      group.add(ships);
+    }
     if (nCrew && sheet) {
       const plane = new T.PlaneGeometry(1, 1);
       plane.setAttribute("cell", new T.InstancedBufferAttribute(new Float32Array(nCrew * 4), 4));
@@ -219,13 +247,28 @@ export function createTraffic(opts: { big: boolean }) {
    * Place one character card: centred on `pos` (bobbing), at least CREW_MIN_PX tall on screen, showing frame `frame` of
    * `clip`, mirrored when `mirror`.
    */
-  function card(k: number, pos: Vec3, bob: number, clip: SheetClip, frame: number, mirror: boolean, baseSize: number, perPx: number, groupScale: number) {
+  /** A character's height at `pos`: `baseSize`, or CREW_MIN_PX on screen when that is bigger. */
+  function crewSize(pos: Vec3, baseSize: number, perPx: number, groupScale: number) {
     p.set(pos.x, pos.y, pos.z).applyMatrix4(group.matrixWorld);
-    const size = Math.max(baseSize, (p.distanceTo(eye) * perPx * CREW_MIN_PX) / groupScale);
-    m.makeScale(size, size, size).setPosition(pos.x, pos.y + bob * size, pos.z);
+    return Math.max(baseSize, (p.distanceTo(eye) * perPx * CREW_MIN_PX) / groupScale);
+  }
+
+  function card(k: number, pos: Vec3, lift: number, clip: SheetClip, frame: number, mirror: boolean, size: number) {
+    m.makeScale(size, size, size).setPosition(pos.x, pos.y + lift, pos.z);
     crew!.setMatrixAt(k, m);
     const [u, v, w, h] = clip.cells[frame] ?? clip.cells[0]!;
     (crew!.geometry.getAttribute("cell") as T.InstancedBufferAttribute).setXYZW(k, mirror ? u + w : u, v, mirror ? -w : w, h);
+  }
+
+  /** Place ship `slot`: `length` long at `pos`, level, nose along `heading` flattened, banking by `bank`. */
+  function ship(slot: number, pos: Vec3, heading: Vec3, length: number, bank: number) {
+    bz.set(heading.x, 0, heading.z);
+    if (bz.lengthSq() < 1e-9) bz.set(0, 0, 1);
+    bz.normalize();
+    bx.crossVectors(UP, bz).normalize();
+    base.makeBasis(bx, UP, bz).setPosition(pos.x, pos.y, pos.z);
+    base.multiply(rot.makeRotationZ(bank)).multiply(local.makeScale(length, length, length));
+    (shipMat!.uniforms.ships!.value as T.Matrix4[])[slot]!.copy(base);
   }
 
   /** True when moving from `pos` along `heading` goes right across the screen. */
@@ -253,12 +296,15 @@ export function createTraffic(opts: { big: boolean }) {
     for (const w of map.worlds) if (!w.planned) bodies.set(w.id, body(w, positions.get(w.id) ?? w.pos));
     const all = [...bodies.values()];
 
-    if (pods || crew) {
+    const shipMats = shipMat ? (shipMat.uniforms.ships!.value as T.Matrix4[]) : [];
+    for (const sm of shipMats) sm.copy(HIDDEN);
+    if (pods || crew || ships) {
       fleet.forEach((v, i) => {
         const home = bodies.get(v.home)!;
         const ck = crewSlot[i]!, pk = podSlot[i]!;
         const clips = ck >= 0 ? sheet?.clips.get(v.ship) : undefined;
-        // A real journey keeps its own visuals elsewhere: the ambient layer leaves it out entirely.
+        const slot = ships ? fleetArt?.index.get(v.ship) : undefined;
+        // A real journey keeps its own visuals elsewhere: the ambient layer leaves it out entirely (its ship stays hidden).
         if (v.status === "in_transit") {
           if (ck >= 0) crew!.setMatrixAt(ck, HIDDEN);
           if (pk >= 0) pods!.setMatrixAt(pk, HIDDEN);
@@ -270,17 +316,34 @@ export function createTraffic(opts: { big: boolean }) {
         if (roam) activity.set(v.home, roam.label);
         const dock = dockPoint(home, v.ship);
         const pos = roam?.pos ?? dock;
-        const heading = roam?.heading ?? { x: dock.x - home.pos.x, y: 0, z: dock.z - home.pos.z };
+        const outward = { x: dock.x - home.pos.x, y: 0, z: dock.z - home.pos.z };
+        const heading = roam?.heading ?? outward;
+        const phase = roam?.phase ?? null;
+        const size = crewSize(pos, home.radius * 0.6 * scale, perPx, groupScale);
+        const bob = roam ? characterPose(v.ship, roam.phase, t).bob * size : 0;
+        // Aboard: the ship is where the AI is. Pottering round home on foot, the ship waits at its dock facing out.
+        const onShip = slot !== undefined && aboard(phase);
+        if (slot !== undefined) {
+          const shipAt = onShip ? pos : dock;
+          const shipSize = onShip ? size : crewSize(dock, home.radius * 0.6 * scale, perPx, groupScale);
+          const bank = roam && onShip ? characterPose(v.ship, roam.phase, t).bank * 0.5 : 0;
+          ship(slot, { x: shipAt.x, y: shipAt.y + (onShip ? bob : 0), z: shipAt.z }, onShip ? heading : outward, shipSize * SHIP_LENGTH, bank);
+        }
         if (clips && ck >= 0) {
-          // The character's own clip for what it is doing: walking (facing the way it goes on screen), celebrating on a
-          // visit, idling at home. Still (reduced motion, Static) shows the first resting frame and does not bob.
-          const kind = crewClip(roam?.phase ?? null);
+          // The character's own clip for what it is doing: standing on deck facing the way it flies, walking when it
+          // potters, celebrating on a visit, idling at home. Still (reduced motion, Static) shows the first resting frame.
+          // With no ship loaded it walks through the air as before.
+          let kind = crewClip(phase);
+          if (kind === "ride" && !onShip) kind = "walk";
           const right = rightward(pos, heading, camera);
-          const clip = kind === "walk" ? (right ? clips.walk : clips.walkLeft ?? clips.walk) : clips[kind] ?? clips.rest ?? clips.walk!;
-          const mirror = kind === "walk" && !right && !clips.walkLeft;
+          const left = kind === "walk" ? clips.walkLeft : kind === "ride" ? clips.rideLeft : undefined;
+          const forward = kind === "walk" || kind === "ride";
+          const clip = forward ? (right ? clips[kind] : left ?? clips[kind]) ?? clips.walk : clips[kind] ?? clips.rest ?? clips.walk;
+          const mirror = forward && !right && !left;
           const frame = crewFrame(t, clip!.cells.length, clip!.fps, !roaming);
-          const bob = roam ? characterPose(v.ship, roam.phase, t).bob : 0;
-          return card(ck, pos, bob, clip!, frame, mirror, home.radius * 0.6 * scale, perPx, groupScale);
+          // On deck, the character's feet sit on the ship; on foot, it is centred where it is.
+          const lift = bob + (onShip ? fleetArt!.deck.get(v.ship)! * size * SHIP_LENGTH + size * FEET : 0);
+          return card(ck, pos, lift, clip!, frame, mirror, size);
         }
         if (pk < 0) return;
         if (!roam) return pod(pk, dock, heading, RESTING_POSE, home.radius * 0.22 * scale, perPx, groupScale);
@@ -320,6 +383,8 @@ export function createTraffic(opts: { big: boolean }) {
       clear();
       disposed = true;
       podGeo.dispose();
+      fleetArt?.geometry.dispose();
+      fleetArt = null;
       sheet?.texture.dispose();
       sheet = null;
       last = null;

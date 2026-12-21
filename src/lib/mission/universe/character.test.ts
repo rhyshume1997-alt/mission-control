@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { characterPose, CREW_CLIP_NAMES, crewClip, crewFrame, RESTING_POSE } from "./character.ts";
+import { aboard, characterPose, CREW_CLIP_NAMES, crewClip, crewFrame, RESTING_POSE } from "./character.ts";
 import type { RoamPhase } from "./ambient.ts";
 
 const PHASES: RoamPhase[] = ["resting", "setting off", "travelling", "visiting", "heading home", "pottering"];
@@ -57,12 +57,19 @@ describe("AI characters", () => {
 
 describe("the AIs' own art in the Universe", () => {
   it("walks while travelling or pottering, celebrates on a visit, rests at home, and never works", () => {
-    for (const p of ["travelling", "heading home", "setting off", "pottering"] as const) assert.equal(crewClip(p), "walk");
+    for (const p of ["travelling", "heading home", "setting off"] as const) assert.equal(crewClip(p), "ride");
+    assert.equal(crewClip("pottering"), "walk");
     assert.equal(crewClip("visiting"), "visit");
     assert.equal(crewClip("resting"), "rest");
     assert.equal(crewClip(null), "rest");
     const all = Object.values(CREW_CLIP_NAMES).flat();
     assert.ok(all.every((n) => !/^(type|sit|seated|standup)_/.test(n)), "no working clip is ever used");
+  });
+
+  it("ride their ship between worlds and stay aboard when parked, stepping off only to potter round home", () => {
+    for (const p of ["travelling", "heading home", "setting off", "visiting", "resting"] as const) assert.equal(aboard(p), true);
+    assert.equal(aboard(null), true);
+    assert.equal(aboard("pottering"), false);
   });
 
   it("loops frames at the clip's rate and holds the first frame when still", () => {

@@ -7,14 +7,14 @@
    "tag": "1440x900",
    "check": "alive: frames keep drawing with no input",
    "ok": true,
-   "frames": 73
+   "frames": 74
   },
   {
    "tag": "1440x900",
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.17309963658388855
+   "changed": 0.18408792650918634
   },
   {
    "tag": "1440x900",
@@ -22,7 +22,7 @@
    "ok": true,
    "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
    "calls": 9,
-   "tris": 29000
+   "tris": 33608
   },
   {
    "tag": "1440x900",
@@ -54,7 +54,7 @@
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.06824294199709482
+   "changed": 0.08694682947174641
   },
   {
    "tag": "1280x800",
@@ -62,7 +62,7 @@
    "ok": true,
    "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
    "calls": 9,
-   "tris": 29000
+   "tris": 33608
   },
   {
    "tag": "1280x800",
@@ -74,7 +74,7 @@
    "tag": "1280x800",
    "check": "hidden: drawing resumes when visible",
    "ok": true,
-   "frames": 45,
+   "frames": 46,
    "hidden": false
   },
   {

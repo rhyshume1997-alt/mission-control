@@ -79,15 +79,17 @@ export function characterPose(id: string, phase: RoamPhase, t: number, turn = 0,
 
 /**
  * Which of an AI's own animation clips (the office and desktop companion art, packs v0.2 and v0.3) plays for what it is
- * doing: walking while it travels or potters, its celebrate (or idle) clip while it visits, and its idle or standing frame
- * at home. Never a working clip (typing, sitting at a desk): roaming is idle life.
+ * doing: standing on its ship while it flies between worlds, walking while it potters round home, its celebrate (or idle)
+ * clip while it visits, and its idle or standing frame at home. Never a working clip (typing, sitting at a desk): roaming is
+ * idle life.
  */
-export type CrewClip = "walk" | "visit" | "rest";
+export type CrewClip = "walk" | "ride" | "visit" | "rest";
 export function crewClip(phase: RoamPhase | null): CrewClip {
   switch (phase) {
     case "travelling":
     case "heading home":
     case "setting off":
+      return "ride";
     case "pottering":
       return "walk";
     case "visiting":
@@ -97,6 +99,11 @@ export function crewClip(phase: RoamPhase | null): CrewClip {
   }
 }
 
+/** True while the AI is aboard its ship: flying, visiting (parked) and resting at home. Pottering, it is off on foot. */
+export function aboard(phase: RoamPhase | null): boolean {
+  return phase !== "pottering";
+}
+
 /** The frame of an `n`-frame looping clip at `fps`, `t` seconds in; the first frame when still. */
 export function crewFrame(t: number, n: number, fps: number, still = false): number {
   if (still || n <= 1 || !(fps > 0) || !Number.isFinite(t)) return 0;
@@ -104,9 +111,12 @@ export function crewFrame(t: number, n: number, fps: number, still = false): num
 }
 
 /** The clip names each kind prefers, first match wins; a character with none of them draws nothing for that kind. */
-export const CREW_CLIP_NAMES: Record<CrewClip | "walkLeft", readonly string[]> = {
+export type CrewSheetKind = CrewClip | "walkLeft" | "rideLeft";
+export const CREW_CLIP_NAMES: Record<CrewSheetKind, readonly string[]> = {
   walk: ["walk_SE"],
   walkLeft: ["walk_SW"],
+  ride: ["stand_SE", "idle_front"],
+  rideLeft: ["stand_SW"],
   visit: ["celebrate", "idle_front", "stand_SE"],
   rest: ["idle_front", "stand_SE"],
 };
