@@ -24,3 +24,8 @@ export async function loadOfficePacks(): Promise<LoadedPacks> {
   ]);
   return { v02, v03, office: combinePacks(v02, v03) };
 }
+
+/** A pack atlas's JSON (a static art file, read only), or null when it cannot be read. */
+export async function loadAtlasJson<T>(url: string): Promise<T | null> {
+  return read(url, (raw) => raw as T);
+}

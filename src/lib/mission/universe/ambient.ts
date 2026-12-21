@@ -270,10 +270,10 @@ export type RoamPose = {
   working: false;
 };
 
-/** Seconds in one errand: a short trip, then time at the destination. */
-export const ERRAND = 30;
-/** Seconds of each errand spent travelling. */
-export const TRAVEL = 9;
+/** Seconds in one errand: a trip, then a short stop at the destination. */
+export const ERRAND = 20;
+/** Seconds of each errand spent travelling: most of it, so the AIs are usually seen on the move. */
+export const TRAVEL = 13;
 /** How many of the nearest worlds an AI wanders between. */
 export const ROAM_REACH = 5;
 
@@ -303,7 +303,8 @@ function circling(id: string, w: AmbientBody, s: number): Vec3 {
   const lap = 14 + 6 * hash01(id + ":lap");
   const dir = hash01(id + ":dir") < 0.5 ? 1 : -1;
   const a = hash01(`${id}:${w.id}:a`) * TAU + dir * (s / lap) * TAU;
-  const r = w.radius * 1.7;
+  // Out past the world's own card, so a visitor is seen beside it rather than hidden behind the label.
+  const r = w.radius * 2.4;
   return add(w.pos, { x: Math.cos(a) * r, y: w.radius * (0.2 + 0.15 * Math.sin(s * 0.7)), z: Math.sin(a) * r });
 }
 
@@ -331,7 +332,7 @@ function roamPosition(id: string, t: number, home: AmbientBody, places: AmbientB
   if (u < TRAVEL) {
     const k2 = smooth(u / TRAVEL);
     // A gentle arc above the straight line, so a trip reads as a journey.
-    const mid = Math.sin(k2 * Math.PI) * Math.min(len(sub(arrive, start)) * 0.12, Math.max(home.radius, to.radius) * 2);
+    const mid = Math.sin(k2 * Math.PI) * Math.min(len(sub(arrive, start)) * 0.22, Math.max(home.radius, to.radius) * 4);
     const pos = add(lerp(start, arrive, k2), { x: 0, y: mid, z: 0 });
     const phase: RoamPhase = u < 1.2 && from.id === home.id ? "setting off" : to.id === home.id ? "heading home" : "travelling";
     return { pos, phase, near: to };

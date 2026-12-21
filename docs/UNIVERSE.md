@@ -327,6 +327,21 @@ no jumps across errands and hours, deterministic, no repeat visits) and `scripts
 reduced motion: AIs' cards show changing "Idle · …" lines, the picture changes, nothing roaming is working; reduced motion
 shows neither). Screenshots: `docs/evidence/universe-sims/` (`-a`, then `-b` once the activity has changed, 12 to 40 seconds later).
 
+## The AIs' own characters (2026-12-21)
+
+The roaming AIs are now drawn with their own art, the same animation packs as the office and the desktop companion (v0.2
+for Ozo and Claude, v0.3 for ChatGPT, Gemini, Grok, Qwen, Meta and Sys), in place of the pod people below:
+
+- **Clips:** `walk_SE`/`walk_SW` while travelling or pottering (facing the way they move on screen), `celebrate` (or the
+  idle) while visiting, `idle_front` or `stand_SE` at home. Never a working clip (typing, sitting). Rules: `crewClip`,
+  `crewFrame` and `CREW_CLIP_NAMES` in `character.ts`, tested.
+- **One draw:** `real/crew-sheet.ts` copies just those frames into one shared texture at load; every character is a
+  camera-facing card in a single instanced draw. An AI with no animation art (Codex) keeps a plain pod.
+- **Easier to see:** at least 48 CSS pixels tall; errands are 20 s with 13 s of flying (was 30 s and 9 s), visits circle
+  further out (2.4 world radii) so a visitor sits beside a card, and trips arc higher.
+- **Still means still:** reduced motion and Static show the first resting frame at home, with no bob.
+- **Cost:** whole view 9 draw calls and 29,000 triangles (budget 12 and 50,000). Close-up: `docs/evidence/universe-characters/real-art.png`.
+
 ## Animated characters (2026-12-20)
 
 The roaming AIs are now little characters instead of arrow-shaped ships: a rounded pod in the AI's own colour with a head and a
