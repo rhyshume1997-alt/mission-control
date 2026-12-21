@@ -76,3 +76,37 @@ export function characterPose(id: string, phase: RoamPhase, t: number, turn = 0,
       return { bob: bob * 0.6, lean: 0, bank: 0, headYaw: 0.7 * Math.sin(t * 0.35 + p) ** 3, armLeft: 0.25, armRight: 0.25, flame: 0, working: false };
   }
 }
+
+/**
+ * Which of an AI's own animation clips (the office and desktop companion art, packs v0.2 and v0.3) plays for what it is
+ * doing: walking while it travels or potters, its celebrate (or idle) clip while it visits, and its idle or standing frame
+ * at home. Never a working clip (typing, sitting at a desk): roaming is idle life.
+ */
+export type CrewClip = "walk" | "visit" | "rest";
+export function crewClip(phase: RoamPhase | null): CrewClip {
+  switch (phase) {
+    case "travelling":
+    case "heading home":
+    case "setting off":
+    case "pottering":
+      return "walk";
+    case "visiting":
+      return "visit";
+    default:
+      return "rest";
+  }
+}
+
+/** The frame of an `n`-frame looping clip at `fps`, `t` seconds in; the first frame when still. */
+export function crewFrame(t: number, n: number, fps: number, still = false): number {
+  if (still || n <= 1 || !(fps > 0) || !Number.isFinite(t)) return 0;
+  return ((Math.floor(t * fps) % n) + n) % n;
+}
+
+/** The clip names each kind prefers, first match wins; a character with none of them draws nothing for that kind. */
+export const CREW_CLIP_NAMES: Record<CrewClip | "walkLeft", readonly string[]> = {
+  walk: ["walk_SE"],
+  walkLeft: ["walk_SW"],
+  visit: ["celebrate", "idle_front", "stand_SE"],
+  rest: ["idle_front", "stand_SE"],
+};

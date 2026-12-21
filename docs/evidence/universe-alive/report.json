@@ -14,15 +14,15 @@
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.05727841712093681
+   "changed": 0.17309963658388855
   },
   {
    "tag": "1440x900",
    "check": "budget: draw calls <= 12, triangles <= 50000",
    "ok": true,
    "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
-   "calls": 11,
-   "tris": 37552
+   "calls": 9,
+   "tris": 29000
   },
   {
    "tag": "1440x900",
@@ -54,15 +54,15 @@
    "check": "alive: canvas changes 2.5 s apart with no input",
    "ok": true,
    "differ": true,
-   "changed": 0.06535574060491003
+   "changed": 0.06824294199709482
   },
   {
    "tag": "1280x800",
    "check": "budget: draw calls <= 12, triangles <= 50000",
    "ok": true,
    "status": "Whole universe · 24 worlds · 0 real links · tap a planet for its details",
-   "calls": 11,
-   "tris": 37552
+   "calls": 9,
+   "tris": 29000
   },
   {
    "tag": "1280x800",
@@ -74,7 +74,7 @@
    "tag": "1280x800",
    "check": "hidden: drawing resumes when visible",
    "ok": true,
-   "frames": 46,
+   "frames": 45,
    "hidden": false
   },
   {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { characterPose, RESTING_POSE } from "./character.ts";
+import { characterPose, CREW_CLIP_NAMES, crewClip, crewFrame, RESTING_POSE } from "./character.ts";
 import type { RoamPhase } from "./ambient.ts";
 
 const PHASES: RoamPhase[] = ["resting", "setting off", "travelling", "visiting", "heading home", "pottering"];
@@ -52,5 +52,25 @@ describe("AI characters", () => {
     for (const ph of PHASES) for (const t of [0, 3.3, 1000]) assert.deepEqual(characterPose("meta", ph, t, 2, true), RESTING_POSE);
     assert.equal(RESTING_POSE.flame, 0);
     assert.equal(RESTING_POSE.bob, 0);
+  });
+});
+
+describe("the AIs' own art in the Universe", () => {
+  it("walks while travelling or pottering, celebrates on a visit, rests at home, and never works", () => {
+    for (const p of ["travelling", "heading home", "setting off", "pottering"] as const) assert.equal(crewClip(p), "walk");
+    assert.equal(crewClip("visiting"), "visit");
+    assert.equal(crewClip("resting"), "rest");
+    assert.equal(crewClip(null), "rest");
+    const all = Object.values(CREW_CLIP_NAMES).flat();
+    assert.ok(all.every((n) => !/^(type|sit|seated|standup)_/.test(n)), "no working clip is ever used");
+  });
+
+  it("loops frames at the clip's rate and holds the first frame when still", () => {
+    assert.equal(crewFrame(0, 8, 10), 0);
+    assert.equal(crewFrame(0.35, 8, 10), 3);
+    assert.equal(crewFrame(1.05, 8, 10), 2);
+    assert.equal(crewFrame(5, 8, 10, true), 0);
+    assert.equal(crewFrame(5, 1, 10), 0);
+    assert.equal(crewFrame(Number.NaN, 8, 10), 0);
   });
 });
