@@ -29,7 +29,7 @@ test("home assistant: one loopback port, its own network, one volume, and /tmp i
   assert.match(body, /ports:\n      - "127\.0\.0\.1:8123:8123"\n/);
   assert.match(body, /^networks:\n  home-assistant:\n    name: home-assistant_home-assistant\n    enable_ipv6: false\n/m);
   assert.match(body, /^volumes:\n  config:\n    name: home-assistant_config\n/m);
-  // The short "tmpfs:" form is not listed under Mounts by a real Docker, so the installer's check would refuse it.
+  // The short "tmpfs:" form is not listed under Mounts by a real Docker, only in HostConfig.Tmpfs.
   assert.doesNotMatch(body, /^    tmpfs:/m);
   assert.match(body, /- type: tmpfs\n\s+target: \/tmp\n\s+tmpfs:\n\s+size: 67108864\n/);
   assert.equal([...body.matchAll(/homelab\.installer: home-assistant/g)].length, 2);
@@ -184,7 +184,7 @@ const breaks = [
   [patch({ HostConfig: { ReadonlyRootfs: false } }), /read-only root/],
   [patch({ Config: { User: "" } }), /configured to run as/],
   [patch({ HostConfig: { Devices: [{ PathOnHost: "/dev/ttyUSB0" }] } }), /devices/],
-  [patch({ Mounts: [{ Type: "volume", Destination: "/config", Source: "", RW: true }] }), /mounts are/],
+  [patch({ Mounts: [{ Type: "volume", Destination: "/config", Source: "", RW: true }, { Type: "volume", Destination: "/extra", Source: "", RW: true }] }), /mounts are/],
   [patch({ HostConfig: { Memory: 0 } }), /limit is missing/],
 ];
 registerCommon({ h, svc: "home-assistant", serve: 8123, hostPort: 8123, containers: ["home-assistant"], networkNames: [NET], volumes: [VOL], breaks });

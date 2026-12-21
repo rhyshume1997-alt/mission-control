@@ -32,7 +32,7 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - config:/config
-      # Written out in full because only this form is listed among the mounts that install.sh checks. 01777, 64 MB.
+      # Written out in full: this is the form Docker lists among the mounts. 01777, 64 MB.
       - type: tmpfs
         target: /tmp
         tmpfs:
