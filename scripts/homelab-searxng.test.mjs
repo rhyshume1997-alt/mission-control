@@ -42,6 +42,7 @@ test("searxng: non-root, least privilege, read-only root, bounded resources and 
   assert.equal([...body.matchAll(/homelab\.installer: searxng/g)].length, 2, "the container and the network carry the label");
   assert.match(body, /tmpfs:\n      - \/tmp:size=\d+m/);
   assert.match(body, /\/var\/cache\/searxng:size=\d+m,uid=10062,gid=10062/);
+  assert.match(body, /- \/etc\/searxng:size=1m,uid=10062,gid=10062,mode=0700\n/, "covers the image's own volume, so none is created");
 });
 
 test("searxng: the secret key is not in the compose file or any environment line; settings keep the limiter and public features off", () => {
@@ -62,7 +63,7 @@ test("searxng: the secret key is not in the compose file or any environment line
 const NET = "searxng_searxng";
 const containers = {
   searxng: goodContainer({ name: "searxng", image: IMG, repo: "searxng/searxng", digest: IMG.split("@")[1], user: "10062:10062", networks: [NET], ports: { "8080/tcp": "127.0.0.1:8888" },
-    mounts: ["bind|/etc/searxng/settings.yml|__STATE__/settings.yml", "tmpfs|/tmp", "tmpfs|/var/cache/searxng"], env: ["TZ=Europe/London"] }),
+    mounts: ["bind|/etc/searxng/settings.yml|__STATE__/settings.yml", "tmpfs|/tmp", "tmpfs|/etc/searxng", "tmpfs|/var/cache/searxng"], env: ["TZ=Europe/London"] }),
 };
 const h = makeHarness({
   script: join(repo, dir, "install.sh"), label: "searxng", containers, networks: [{ name: NET, internal: false }], hostPort: 8888,
@@ -139,8 +140,11 @@ const breaks = [
   [{ searxng: { Config: { User: "0" } } }, /configured to run as/],
   [{ searxng: { Config: { Env: ["PATH=/x", "SEARXNG_SECRET=whatever"] } } }, /SEARXNG_SECRET is set in its environment/],
   [{ searxng: { Mounts: [{ Type: "bind", Destination: "/var/run/docker.sock", Source: "/var/run/docker.sock", RW: false }] } }, /mounts are/],
-  [{ searxng: { Mounts: [{ Type: "bind", Destination: "/etc/searxng/settings.yml", Source: "/etc/shadow", RW: false }, { Type: "tmpfs", Destination: "/tmp" }, { Type: "tmpfs", Destination: "/var/cache/searxng" }] } }, /outside/],
-  [{ searxng: { Mounts: [{ Type: "bind", Destination: "/etc/searxng/settings.yml", Source: "__STATE__/settings.yml", RW: true }, { Type: "tmpfs", Destination: "/tmp" }, { Type: "tmpfs", Destination: "/var/cache/searxng" }] } }, /mounted writable/],
+  [{ searxng: { Mounts: [{ Type: "bind", Destination: "/etc/searxng/settings.yml", Source: "/etc/shadow", RW: false }] } }, /outside/],
+  [{ searxng: { Mounts: [{ Type: "bind", Destination: "/etc/searxng/settings.yml", Source: "__STATE__/settings.yml", RW: true }] } }, /mounted writable/],
+  // The image declares /etc/searxng as a volume: left uncovered, Docker adds a nameless one there.
+  [{ searxng: { Mounts: [{ Type: "bind", Destination: "/etc/searxng/settings.yml", Source: "__STATE__/settings.yml", RW: false }, { Type: "volume", Destination: "/etc/searxng", Source: "/v/nameless", RW: true }] } }, /mounts are \[.*volume:\/etc\/searxng/],
+  [{ searxng: { HostConfig: { Tmpfs: { "/extra": "size=1m" } } } }, /mounts are \[.*tmpfs:\/extra/],
   [{ searxng: { HostConfig: { Memory: 0 } } }, /limit is missing/],
   [{ searxng: { HostConfig: { RestartPolicy: { Name: "no" } } } }, /restart policy/],
 ];

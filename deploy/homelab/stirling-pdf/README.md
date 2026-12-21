@@ -4,7 +4,7 @@ Private PDF tools on the Lenovo (merge, split, rotate, compress, convert images,
 documents never go to a website's server. Reached only from your own devices through the tailnet.
 
 **Status: prepared and tested here with stand-in commands, not yet installed.** It has also been run once for real on a Windows test PC's Docker Desktop, not on the Lenovo (see "Known limits"). Installing needs `sudo` on the Lenovo, so
-only the owner can do it. Nothing in this folder has run on the Lenovo, and install scripts have not run against a real Docker or a real Stirling PDF yet.
+only the owner can do it. Nothing in this folder has run on the Lenovo, and the install script has run for real only on a Windows test PC ("Known limits").
 
 ## What it is
 
@@ -137,7 +137,7 @@ Largest file: a PDF bigger than about 150 MB may fail because the upload folder 
 | What | How | Result |
 |---|---|---|
 | Starts | `sudo docker ps` healthy; `sudo docker logs stirling-pdf` shows no abort in the start script | NOT MEASURED |
-| Java user | `install.sh` prints it; also `sudo docker top stirling-pdf -eo uid,args` | NOT MEASURED |
+| Java user | `install.sh` prints it; also `sudo docker top stirling-pdf -eo pid,uid,args` | NOT MEASURED |
 | **No telemetry** | `sudo docker logs stirling-pdf` shows no analytics or update-check calls; for proof, while using the tools list the container's outgoing connections with `sudo nsenter -t $(sudo docker inspect -f '{{.State.Pid}}' stirling-pdf) -n ss -tn`: only your own browser's connection should appear, nothing to the project's servers | NOT MEASURED |
 | Not on the LAN | from another LAN device, `http://<lenovo LAN address>:8081` must fail | NOT MEASURED |
 | Tailnet only | from a tailnet device `https://<lenovo>:9443` works; with Tailscale off it must fail | NOT MEASURED |
@@ -148,7 +148,7 @@ Largest file: a PDF bigger than about 150 MB may fail because the upload folder 
 
 ## Known limits
 
-- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`. The pinned image (`stirlingtools/stirling-pdf:3.5.0-ultra-lite@sha256:352d0e8cbaca82ac59989875456935a33a554882f15466b5d6f93142ff9b0043`) went healthy with every capability dropped except the five listed in `compose.yml` (CHOWN, FOWNER, DAC_READ_SEARCH, SETUID, SETGID), `no-new-privileges`, restart `unless-stopped` and the port on 127.0.0.1 only; the page answered 200, `/api/v1/info/status` said `UP`, a generated two-page PDF was rotated through `/api/v1/general/rotate-pdf` (HTTP 200, a PDF back), and it was healthy again after restarting the container. The root filesystem is not read-only (the file says why). The outbound-telemetry measurement was **not** made. Everything was removed afterwards. **Not run:** `install.sh`, Tailscale Serve.
+- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`. The pinned image (`stirlingtools/stirling-pdf:3.5.0-ultra-lite@sha256:352d0e8cbaca82ac59989875456935a33a554882f15466b5d6f93142ff9b0043`) went healthy with every capability dropped except the five listed in `compose.yml` (CHOWN, FOWNER, DAC_READ_SEARCH, SETUID, SETGID), `no-new-privileges`, restart `unless-stopped` and the port on 127.0.0.1 only; the page answered 200, `/api/v1/info/status` said `UP`, a generated two-page PDF was rotated through `/api/v1/general/rotate-pdf` (HTTP 200, a PDF back), and it was healthy again after restarting the container. The root filesystem is not read-only (the file says why). The outbound-telemetry measurement was **not** made. Everything was removed afterwards. **Not run then:** `install.sh`, Tailscale Serve. **21 December 2026:** `install.sh` itself ran to the end on that PC, as root in a throwaway Linux container (`ss` was a small stand-in and the state folder was not `/etc`). That first real run showed two faults, now fixed: its mounts check did not see memory-backed folders, and `docker top` needs a `pid` column. Everything was removed afterwards; `--serve` and the Lenovo itself are still not run.
 - **Telemetry names are unverified.** `SYSTEM_ENABLEANALYTICS`, `METRICS_ENABLED`, `DISABLE_ADDITIONAL_FEATURES` and
   `SECURITY_ENABLELOGIN` are the names in Stirling's documentation; whether 3.5.0-ultra-lite honours each was not seen. The
   container is not cut off from the internet (a Docker network that can publish a port cannot be made internal), so the

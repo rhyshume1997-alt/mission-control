@@ -9,7 +9,8 @@ The JSON is read from a file; nothing from it is printed except one problem line
 
 Prints "EXPOSED: ..." or "UNSAFE: ..." and exits 1 on the first problem; exits 0 and prints nothing when all is well.
 --ports: comma list of "<container port>/tcp=127.0.0.1:<host port>", or "none".
---mounts: comma list of "<type>:<destination>", compared as a set.
+--mounts: comma list of "<type>:<destination>", compared as a set. Memory-backed folders count whichever way compose.yml
+declares them: Docker lists the long form ("type: tmpfs") under Mounts, the short "tmpfs:" key only in HostConfig.Tmpfs.
 """
 import json
 import sys
@@ -82,6 +83,7 @@ def container():
     # Mounts: the exact set, nothing from the host outside the service's own folder, never the Docker socket.
     mounts = c.get("Mounts") or []
     have = sorted("%s:%s" % (m.get("Type"), m.get("Destination")) for m in mounts)
+    have = sorted(have + ["tmpfs:%s" % d for d in (hc.get("Tmpfs") or {})])
     if have != sorted(arg("--mounts").split(",") if arg("--mounts") else []):
         problem("UNSAFE", "mounts are [%s], expected [%s]" % (" ".join(have), arg("--mounts", "").replace(",", " ")))
     prefix = arg("--bind-prefix", "/nonexistent/")

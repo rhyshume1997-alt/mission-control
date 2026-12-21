@@ -25,6 +25,7 @@ export const TS_BEFORE = {
 };
 
 // What `docker inspect` says about a container that follows every rule. A test patches one field to break one rule.
+// Like the real Docker, folders from compose's short "tmpfs:" key are NOT under Mounts, only in HostConfig.Tmpfs.
 export function goodContainer({ name, image, repo: imageRepo, digest, user = "", ports = {}, mounts = [], readonly = true, networks, capAdd = [], env = [] }) {
   return {
     name, networks, imageRepo, imageDigest: digest,
@@ -33,8 +34,9 @@ export function goodContainer({ name, image, repo: imageRepo, digest, user = "",
       Privileged: false, CapDrop: ["ALL"], CapAdd: capAdd.length ? capAdd : null, SecurityOpt: ["no-new-privileges:true"], Devices: null,
       PidMode: "", IpcMode: "private", ReadonlyRootfs: readonly, Memory: 536870912, NanoCpus: 1000000000, PidsLimit: 256,
       LogConfig: { Type: "json-file", Config: { "max-size": "10m", "max-file": "3" } }, RestartPolicy: { Name: "unless-stopped" }, NetworkMode: networks[0],
+      Tmpfs: Object.fromEntries(mounts.filter((m) => m.startsWith("tmpfs|")).map((m) => [m.split("|")[1], "size=1m"])),
     },
-    Mounts: mounts.map((m) => { const [Type, Destination, Source] = m.split("|"); return { Type, Destination, Source: Source ?? "", RW: Type !== "bind" }; }),
+    Mounts: mounts.filter((m) => !m.startsWith("tmpfs|")).map((m) => { const [Type, Destination, Source] = m.split("|"); return { Type, Destination, Source: Source ?? "", RW: Type !== "bind" }; }),
     NetworkSettings: { Ports: Object.fromEntries(Object.entries(ports).map(([k, v]) => [k, [{ HostIp: v.split(":")[0], HostPort: v.split(":")[1] }]])) },
   };
 }
