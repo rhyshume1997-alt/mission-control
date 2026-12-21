@@ -39,6 +39,8 @@ services:
         target: /etc/searxng/settings.yml
     tmpfs:
       - /tmp:size=32m,mode=1777
+      # The image declares this folder as a volume; without this line Docker would add a nameless, writable one on disk.
+      - /etc/searxng:size=1m,uid=10062,gid=10062,mode=0700
       - /var/cache/searxng:size=64m,uid=10062,gid=10062,mode=0700
     read_only: true
     healthcheck:

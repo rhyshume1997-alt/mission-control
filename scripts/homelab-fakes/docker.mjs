@@ -152,6 +152,8 @@ if (cmd === "run") {
   if (v) { const name = v.split(":")[0]; state.volumes[name] ??= { name, labels: {} }; }
   done(0);
 }
+// The real Docker matches processes by PID, so it refuses a column list without one.
+if (cmd === "top" && args.includes("-eo") && !args[args.indexOf("-eo") + 1].split(",").includes("pid")) { process.stderr.write("Error response from daemon: Couldn't find PID field in ps output\n"); done(1); }
 if (cmd === "top") { out(env.SC_TOP ?? ""); done(env.SC_TOP_FAILS === "1" ? 1 : 0); }
 if (cmd === "exec") {
   const tool = args.find((a) => ["pg_dump", "pg_restore", "psql", "createdb", "dropdb"].includes(a));

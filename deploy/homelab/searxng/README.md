@@ -4,7 +4,7 @@ A private metasearch engine for one user: it asks several search engines on your
 the engines seeing your device. Reached only from your own devices through the tailnet.
 
 **Status: prepared and tested here with stand-in commands, not yet installed.** It has also been run once for real on a Windows test PC's Docker Desktop, not on the Lenovo (see "Known limits"). Installing needs `sudo` on the Lenovo, so
-only the owner can do it. Nothing in this folder has run on the Lenovo, and install scripts have not run against a real Docker or a real SearXNG yet.
+only the owner can do it. Nothing in this folder has run on the Lenovo, and the install script has run for real only on a Windows test PC ("Known limits").
 
 ## What it is
 
@@ -124,7 +124,7 @@ Estimates, **not measurements** (about 5.5 GB free when this was written). The l
 | Memory | about 150-300 MB; a burst while several engines answer | 512 MB (`mem_limit`) |
 | CPU | near zero idle; short bursts per search | 1 CPU |
 | Processes | tens of threads | 256 |
-| Storage | none (memory-backed temporary folders of 32 MB and 64 MB) | |
+| Storage | none (memory-backed temporary folders of 32 MB, 64 MB and 1 MB) | |
 | Logs | at most 30 MB (3 x 10 MB) | |
 
 ## Measurements to take after install
@@ -141,7 +141,7 @@ Estimates, **not measurements** (about 5.5 GB free when this was written). The l
 
 ## Known limits
 
-- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`, with a settings file filled in from the template with a generated secret key. The pinned image (`searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581`) went healthy with a read-only root filesystem, as 10062:10062, every capability dropped, `no-new-privileges`, restart `unless-stopped` and the port on 127.0.0.1 only; the page and `/healthz` answered 200, the JSON format was refused (403) as intended, and it came back healthy after restarting the container. That answers "the read-only root filesystem is unverified" below for this version. **Could not be tested:** real search results. That PC's antivirus re-signs TLS, so the engines failed (`curl (60) SSL`, timeouts) and the page listed no results. **Seen:** at start-up SearXNG also tried to fetch tracker-stripping rules from `rules1.clearurls.xyz`, `rules2.clearurls.xyz` and `cdn.jsdelivr.net`; that is an outbound call the settings do not switch off. Everything was removed afterwards. **Not run:** `install.sh`, Tailscale Serve.
+- **Run for real once, on 10 December 2026, on a Windows test PC (Docker Desktop 29.10.1), not on the Lenovo.** From `compose.yml`, with a settings file filled in from the template with a generated secret key. The pinned image (`searxng/searxng:2026.12.6-410179429@sha256:649ac027b32c7175cd21f7dfb52d2aac208a4366d8fdb5df9861320b8c377581`) went healthy with a read-only root filesystem, as 10062:10062, every capability dropped, `no-new-privileges`, restart `unless-stopped` and the port on 127.0.0.1 only; the page and `/healthz` answered 200, the JSON format was refused (403) as intended, and it came back healthy after restarting the container. That answers "the read-only root filesystem is unverified" below for this version. **Could not be tested:** real search results. That PC's antivirus re-signs TLS, so the engines failed (`curl (60) SSL`, timeouts) and the page listed no results. **Seen:** at start-up SearXNG also tried to fetch tracker-stripping rules from `rules1.clearurls.xyz`, `rules2.clearurls.xyz` and `cdn.jsdelivr.net`; that is an outbound call the settings do not switch off. Everything was removed afterwards. **Not run then:** `install.sh`, Tailscale Serve. **21 December 2026:** `install.sh` itself ran to the end on that PC, as root in a throwaway Linux container (`ss` was a small stand-in and the state folder was not `/etc`). That first real run showed two faults, now fixed: its mounts check did not see memory-backed folders, and the image's own volume at `/etc/searxng` was left uncovered. Everything was removed afterwards; `--serve` and the Lenovo itself are still not run.
 - **The read-only root filesystem is unverified.** It is set with memory-backed temporary folders; whether SearXNG
   2026.12.6 runs without writing elsewhere was read from the image's start script, not seen. If the first start fails with a read-only
   error, `install.sh` removes what it created and prints the logs. The fallback is a reviewed change removing `read_only: true`.
