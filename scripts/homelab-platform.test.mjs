@@ -669,3 +669,23 @@ test("NETWORK.md and INSTALL-ORDER.md: the reviewed corrections are written down
   assert.deepEqual([...pos].sort((a, b) => a - b), pos, "in the required order");
   assert.match(o, /iOS relay off/); assert.match(o, /No real documents or photos\s+go in until an isolated recovery test has passed/);
 });
+
+test("inspect-check.py: memory-backed folders are found where the real Docker lists them, in either compose form, and extras are refused", { skip: spawnSync("python3", ["-c", "pass"]).status === 0 ? false : "python3 is needed" }, () => {
+  // The two shapes were read from Docker Engine 29.10.1: compose's short "tmpfs:" key appears only in HostConfig.Tmpfs,
+  // the long "type: tmpfs" form only in Mounts.
+  const file = join(mkdtempSync(join(tmpdir(), "inspect-check-")), "c.json");
+  const check = (Tmpfs, Mounts, mounts) => {
+    writeFileSync(file, JSON.stringify([{
+      State: { Running: true }, Config: { Labels: { "homelab.installer": "x" }, User: "" }, NetworkSettings: { Ports: {}, Networks: { n: {} } }, Mounts,
+      HostConfig: { Tmpfs, CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges:true"], ReadonlyRootfs: true, Memory: 1, NanoCpus: 1, PidsLimit: 1, LogConfig: { Config: { "max-size": "10m" } }, RestartPolicy: { Name: "unless-stopped" } },
+    }]));
+    const r = spawnSync("python3", [join(repo, "deploy/homelab/lib/inspect-check.py"), "container", file, "--label", "x", "--user", "root", "--ports", "none", "--mounts", mounts, "--readonly", "yes", "--networks", "n", "--restart", "unless-stopped"], { encoding: "utf8" });
+    return [r.status, r.stdout.trim()];
+  };
+  const long = [{ Type: "tmpfs", Source: "", Destination: "/tmp", RW: true }];
+  assert.deepEqual(check({ "/tmp": "size=1m" }, [], "tmpfs:/tmp"), [0, ""], "short form");
+  assert.deepEqual(check(undefined, long, "tmpfs:/tmp"), [0, ""], "long form");
+  assert.deepEqual(check({ "/cache": "" }, long, "tmpfs:/tmp,tmpfs:/cache"), [0, ""], "both at once");
+  assert.deepEqual(check(null, [], "tmpfs:/tmp"), [1, "UNSAFE: mounts are [], expected [tmpfs:/tmp]"], "missing");
+  assert.deepEqual(check({ "/tmp": "", "/extra": "" }, [], "tmpfs:/tmp"), [1, "UNSAFE: mounts are [tmpfs:/extra tmpfs:/tmp], expected [tmpfs:/tmp]"], "unexpected");
+});

@@ -24,7 +24,7 @@ EXTRA_FLAGS=""
 RUN_UID=10062
 IMAGES=("$(grep -oE 'searxng/searxng:[^ ]+@sha256:[0-9a-f]{64}' "$here/compose.yml" | head -1)")
 CONTAINERS=(
-  "searxng|10062:10062|8080/tcp=127.0.0.1:8888|bind:/etc/searxng/settings.yml,tmpfs:/tmp,tmpfs:/var/cache/searxng|yes|searxng_searxng||SEARXNG_SECRET,SEARXNG_SETTINGS_PATH_SECRET"
+  "searxng|10062:10062|8080/tcp=127.0.0.1:8888|bind:/etc/searxng/settings.yml,tmpfs:/tmp,tmpfs:/etc/searxng,tmpfs:/var/cache/searxng|yes|searxng_searxng||SEARXNG_SECRET,SEARXNG_SETTINGS_PATH_SECRET"
 )
 NETWORKS=("searxng_searxng|no|searxng")
 [ -n "${IMAGES[0]}" ] || { echo "STOPPED: compose.yml names no pinned image; nothing was changed." >&2; exit 1; }

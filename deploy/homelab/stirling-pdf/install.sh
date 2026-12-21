@@ -38,9 +38,10 @@ svc_after_health() {
   # Stirling's start script begins as root and then runs Java as PUID. Prove the Java process is the unprivileged id.
   local id table
   id="$(docker ps -q --filter "$(label_filter)")" || fail "Docker did not answer."
-  table="$(docker top "$id" -eo uid,args)" || unsafe_stop "could not list the processes inside it (docker top failed)"
+  # Docker needs the pid column to answer at all; the checks below read uid (2nd) and the command (3rd).
+  table="$(docker top "$id" -eo pid,uid,args)" || unsafe_stop "could not list the processes inside it (docker top failed)"
   grep -q 'java' <<<"$table" || unsafe_stop "no Java process found inside it"
-  if awk '$2 ~ /java/ && $1 != "'"$RUN_UID"'" {bad=1} END{exit !bad}' <<<"$table"; then
+  if awk '$3 ~ /java/ && $2 != "'"$RUN_UID"'" {bad=1} END{exit !bad}' <<<"$table"; then
     unsafe_stop "its Java process does not run as the unprivileged id $RUN_UID"
   fi
   say "Stirling's Java process runs as the unprivileged id $RUN_UID (no account on this machine); the start script's root part has ended."

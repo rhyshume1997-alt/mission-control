@@ -64,7 +64,7 @@ const h = makeHarness({
   script: join(repo, dir, "install.sh"), label: "stirling-pdf", containers, networks: [{ name: NET, internal: false }], volumes: ["stirling-pdf_configs"], hostPort: 8081,
   health: { code: "200", body: '{"status":"UP"}' },
 });
-const GOOD_TOP = "UID ARGS\n0 tini -- /scripts/init-without-ocr.sh\n0 bash /scripts/init-without-ocr.sh\n10063 java -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/stirling-pdf -jar /app.jar";
+const GOOD_TOP = "PID UID COMMAND\n101 0 tini -- /scripts/init-without-ocr.sh\n102 0 bash /scripts/init-without-ocr.sh\n103 10063 java -Dfile.encoding=UTF-8 -Djava.io.tmpdir=/tmp/stirling-pdf -jar /app.jar";
 const baseOpts = { top: GOOD_TOP };
 const bashOpts = { skip: hasBash && hasPython ? false : "bash and python3 are needed" };
 const run = (args, s = {}) => h.run(args, { ...baseOpts, ...s });
@@ -86,9 +86,9 @@ test("stirling install: a first install starts, passes every check, proves Java 
 
 test("stirling install: a Java process running as root, no Java at all, an unreadable process list, or an account on id 10063 is not left running", bashOpts, () => {
   for (const [s, re] of [
-    [{ top: "UID ARGS\n0 java -jar /app.jar" }, /does not run as the unprivileged id 10063/],
-    [{ top: "UID ARGS\n10063 java -jar /app.jar\n0 java -jar /x.jar" }, /does not run as the unprivileged id 10063/],
-    [{ top: "UID ARGS\n0 bash /scripts/init-without-ocr.sh" }, /no Java process found/],
+    [{ top: "PID UID COMMAND\n103 0 java -jar /app.jar" }, /does not run as the unprivileged id 10063/],
+    [{ top: "PID UID COMMAND\n103 10063 java -jar /app.jar\n104 0 java -jar /x.jar" }, /does not run as the unprivileged id 10063/],
+    [{ top: "PID UID COMMAND\n102 0 bash /scripts/init-without-ocr.sh" }, /no Java process found/],
     [{ topFails: true }, /could not list the processes/],
   ]) {
     const fresh = run([], { ...s, foreign: true });
@@ -117,7 +117,7 @@ const breaks = [
   [{ "stirling-pdf": { HostConfig: { SecurityOpt: [] } } }, /no-new-privileges/],
   [{ "stirling-pdf": { HostConfig: { Devices: [{ PathOnHost: "/dev/sda" }] } } }, /devices/],
   [{ "stirling-pdf": { Mounts: [{ Type: "bind", Destination: "/var/run/docker.sock", Source: "/var/run/docker.sock", RW: false }] } }, /mounts are/],
-  [{ "stirling-pdf": { Mounts: [...MOUNTS.map((m) => ({ Type: m.split("|")[0], Destination: m.split("|")[1], Source: "", RW: true })), { Type: "bind", Destination: "/etc/passwd", Source: "/etc/passwd", RW: false }] } }, /mounts are/],
+  [{ "stirling-pdf": { Mounts: [...MOUNTS.filter((m) => !m.startsWith("tmpfs|")).map((m) => ({ Type: m.split("|")[0], Destination: m.split("|")[1], Source: "", RW: true })), { Type: "bind", Destination: "/etc/passwd", Source: "/etc/passwd", RW: false }] } }, /mounts are/],
   [{ "stirling-pdf": { HostConfig: { PidMode: "host" } } }, /host's process/],
   [{ "stirling-pdf": { HostConfig: { Memory: 0 } } }, /limit is missing/],
   [{ "stirling-pdf": { HostConfig: { LogConfig: { Type: "json-file", Config: { "max-size": "" } } } } }, /log size/],
