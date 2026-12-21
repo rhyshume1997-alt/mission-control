@@ -94,6 +94,38 @@ describe("sqlite host", { concurrency: 1 }, () => {
     assert.equal(body.revision, 0);
   });
 
+  it("keeps a sign-in alive while it is used, and leaves a fresh one alone", async () => {
+    const good = await api(host, "/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email: "operator@localhost", password: "correct-horse" }),
+    });
+    const cookie = cookieFrom(good);
+    // Fresh: more than half its life left, so no renewal and no new cookie.
+    const fresh = await api(host, "/api/v1/state", { cookie });
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.get("set-cookie"), null);
+    // Ten minutes left of an hour: the next request renews it for a full hour, with the same token in a fresh cookie.
+    const db = new DatabaseSync(join(dir, "mission.sqlite"));
+    try {
+      const latest = "(select id from sessions order by created_at desc, rowid desc limit 1)";
+      db.prepare(`update sessions set expires_at = ? where id = ${latest}`).run(Date.now() + 10 * 60 * 1000);
+      const used = await api(host, "/api/v1/state", { cookie });
+      assert.equal(used.status, 200);
+      const set = used.headers.get("set-cookie") ?? "";
+      assert.equal(set.split(";")[0], cookie);
+      assert.match(set, /Max-Age=3600/);
+      const row = db.prepare(`select expires_at from sessions where id = ${latest}`).get() as { expires_at: number };
+      assert.ok(row.expires_at > Date.now() + 59 * 60 * 1000);
+      // An expired session is never revived.
+      db.prepare(`update sessions set expires_at = ? where id = ${latest}`).run(Date.now() - 1000);
+      const gone = await api(host, "/api/v1/state", { cookie });
+      assert.equal(gone.status, 401);
+      assert.equal(gone.headers.get("set-cookie"), null);
+    } finally {
+      db.close();
+    }
+  });
+
   it("persists state across a reopened database", async () => {
     const session = await api(host, "/api/v1/auth/login", {
       method: "POST",

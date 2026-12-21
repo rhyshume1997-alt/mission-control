@@ -7,7 +7,9 @@ write readings and heartbeats for its enrolled device. Revocation blocks future
 writes. Rotate a leaked token by revoking it and enrolling a replacement.
 There is no command channel.
 
-Sessions expire after 12 hours by default. The cookie is HttpOnly, SameSite=Lax,
+Sessions last 12 hours by default in code (`MC_SESSION_HOURS`, 1 to 168); the homelab compose file sets 7 days. A session in
+use slides: once half its lifetime has gone, any request renews it (and its cookie) for a full lifetime, so a browser in use
+stays signed in, and one left unused for a full lifetime is signed out. The cookie is HttpOnly, SameSite=Lax,
 and Secure in the configured HTTPS deployment. Session and collector tokens
 are random and only their SHA-256 hashes are stored. Passwords are scrypt
 hashes. Cookie mutations require a custom request header and reject a foreign

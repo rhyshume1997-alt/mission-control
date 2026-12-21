@@ -150,6 +150,8 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const crumbs: UniverseNode[] = [];
   for (let n: UniverseNode | undefined | null = node; n; n = n.parent ? graph?.nodes.find((x) => x.id === n!.parent) : null) crumbs.unshift(n);
 
+  // Signed out (or not the operator): the Universe is cut down to Ozo, so say so loudly with one button, never quietly.
+  const signIn = facts && !graph?.fixture && !operator;
   const banner = graph?.fixture
     ? { text: "FIXTURE DATA. This is a demonstration set. Nothing here is real.", tone: "border-warn text-warn" }
     : graph?.provenance === "simulated"
@@ -161,6 +163,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   return (
     <div className={immersive ? "fixed inset-0 bg-black text-white" : tablet ? "flex min-h-dvh flex-col gap-3 p-3" : "flex min-w-0 flex-col gap-3"} data-testid="universe-page" data-mode={immersive ? "home" : tablet ? "tablet" : "page"}>
       {immersive && banner && <p role="note" data-testid="home-banner" className="pointer-events-none absolute left-1/2 top-3 z-20 max-w-[90vw] -translate-x-1/2 rounded-full border border-warn bg-black/80 px-4 py-1 text-center text-xs font-semibold text-warn">{banner.text}</p>}
+      {immersive && signIn && <Link to="/settings" data-testid="universe-sign-in" className="absolute left-1/2 top-12 z-20 -translate-x-1/2 rounded-full bg-accent px-5 py-2 text-sm font-semibold text-accent-fg shadow-lg">Sign in to see the whole universe</Link>}
       {!immersive && <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h1 className="text-lg font-semibold">Universe <span className="rounded-full border border-border px-2 py-0.5 align-middle text-xs font-normal text-muted">Experimental</span></h1>
@@ -199,6 +202,10 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         </div>
       </header>}
 
+      {!immersive && signIn && <div data-testid="universe-sign-in" className="flex flex-wrap items-center gap-3 rounded-2xl border border-accent bg-surface px-4 py-3">
+        <p className="min-w-0 flex-1 text-sm font-semibold text-fg">You're signed out, so only Ozo is showing. Sign in to see every world.</p>
+        <Link to="/settings" className="inline-flex h-11 items-center rounded-xl bg-accent px-4 text-sm font-semibold text-accent-fg">Sign in</Link>
+      </div>}
       {!immersive && banner && <p role="note" className={`rounded-2xl border px-4 py-2 text-sm ${banner.tone}`}>{banner.text}</p>}
       {!immersive && graph?.notices.map((m) => <p key={m} role="note" className="rounded-2xl border border-border bg-surface-2 px-4 py-2 text-sm text-muted">{m}</p>)}
       {!immersive && choice?.mode === "real" && profileChoice && <p className="text-xs text-muted" id="universe-quality-why" data-testid="profile-reason">Realistic (beta), {profileChoice.profile.label} quality: {profileChoice.reason} Everything at once: every world shows its live card. Tap one for its details here; "Fly in" goes close, and Wide view, Home or Escape comes back out. Drag to orbit, pinch or scroll to zoom.</p>}

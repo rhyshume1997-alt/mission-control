@@ -115,6 +115,17 @@ export function sessionFromToken(db: DatabaseSync, token: string | null, now = D
   };
 }
 
+/**
+ * Keep a session alive while it is used: once half its lifetime has gone, push its expiry out to a full lifetime from now.
+ * A session left unused for a whole lifetime still expires. Returns the new expiry, or null when no renewal was due.
+ */
+export function renewSession(db: DatabaseSync, sessionId: string, expiresAt: number, sessionMs: number, now = Date.now()): number | null {
+  if (expiresAt <= now || expiresAt - now > sessionMs / 2) return null;
+  const next = now + sessionMs;
+  db.prepare("update sessions set expires_at = ? where id = ? and expires_at > ?").run(next, sessionId, now);
+  return next;
+}
+
 export function destroySession(db: DatabaseSync, sessionId: string): void {
   db.prepare("delete from sessions where id = ?").run(sessionId);
 }
