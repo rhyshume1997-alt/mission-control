@@ -1,10 +1,10 @@
 import * as T from "three";
-import { CREW_CLIP_NAMES, type CrewClip } from "@/lib/mission/universe/character";
+import { CREW_CLIP_NAMES, type CrewSheetKind } from "@/lib/mission/universe/character";
 import { loadAtlasJson, loadOfficePacks } from "@/components/mission/characters/office-pack-loader";
 
 // The AIs' own art for the Universe: the same animation packs the office and the desktop companion draw (v0.2 for Ozo and
 // Claude, v0.3 for the rest), packed into one small texture at load so every character in the view is a single draw. Only
-// the clips roaming uses are copied: walking right and left, the visit clip and the resting one. A character the packs do
+// the clips roaming uses are copied: walking and riding (standing) facing right and left, the visit clip and the resting one. A character the packs do
 // not animate is simply left out, and the view keeps its plain marker for it.
 
 /** Pixels per frame in the shared sheet (the packs' frames are 256), plus a margin so neighbours never bleed in. */
@@ -18,7 +18,7 @@ type Atlas = { frames: Record<string, Frame>; animations: Record<string, string[
 
 /** One clip in the sheet: each frame's texture rectangle (u, v, width, height) and its rate. */
 export type SheetClip = { cells: [number, number, number, number][]; fps: number };
-export type CrewSheet = { texture: T.Texture; clips: Map<string, Partial<Record<CrewClip | "walkLeft", SheetClip>>> };
+export type CrewSheet = { texture: T.Texture; clips: Map<string, Partial<Record<CrewSheetKind, SheetClip>>> };
 
 function image(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -54,9 +54,9 @@ export async function loadCrewSheet(ids: readonly string[]): Promise<CrewSheet |
   wanted.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
 
   // Pick each character's clips, then lay every frame out on one grid.
-  const plan: { id: string; kind: CrewClip | "walkLeft"; frames: Frame[]; fps: number; img: HTMLImageElement }[] = [];
+  const plan: { id: string; kind: CrewSheetKind; frames: Frame[]; fps: number; img: HTMLImageElement }[] = [];
   for (const w of wanted) {
-    for (const kind of Object.keys(CREW_CLIP_NAMES) as (CrewClip | "walkLeft")[]) {
+    for (const kind of Object.keys(CREW_CLIP_NAMES) as (CrewSheetKind)[]) {
       const name = CREW_CLIP_NAMES[kind].find((n) => w.atlas.animations[n]?.length);
       if (!name) continue;
       let names = w.atlas.animations[name]!;

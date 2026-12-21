@@ -327,6 +327,21 @@ no jumps across errands and hours, deterministic, no repeat visits) and `scripts
 reduced motion: AIs' cards show changing "Idle · …" lines, the picture changes, nothing roaming is working; reduced motion
 shows neither). Screenshots: `docs/evidence/universe-sims/` (`-a`, then `-b` once the activity has changed, 12 to 40 seconds later).
 
+## Aboard their own ships (2026-12-21)
+
+Each character now rides its own ship, the Blender models the classic 3D view flies (`public/universe/ship_<id>.glb`):
+
+- **Aboard:** standing on deck (`stand_SE`/`stand_SW`, facing the way it flies on screen) while setting off, travelling
+  and heading home; celebrating on deck with the ship parked while visiting; idling on deck at the dock at home. Pottering
+  round home it hops off and walks, and the ship waits at its dock facing out. Rules: `crewClip` and `aboard` in
+  `character.ts`, tested.
+- **Codex** has a ship but no character art, so it flies its ship empty; no AI is a plain pod any more unless its ship
+  fails to load.
+- **One draw:** `real/ship-fleet.ts` merges every ship (LOD0 in Cinematic, LOD1 otherwise) into one geometry at load;
+  each vertex knows its ship and the shader moves it by that ship's matrix. Hull paint and engine glow come from the
+  models; an AI that is not running is dimmer. A ship is 1.5 times its character's height.
+- **Cost:** one more draw call than before. Close-up: `docs/evidence/universe-characters/ships.png`.
+
 ## The AIs' own characters (2026-12-21)
 
 The roaming AIs are now drawn with their own art, the same animation packs as the office and the desktop companion (v0.2
