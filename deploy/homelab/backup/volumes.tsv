@@ -7,3 +7,4 @@ uptime-kuma	uptime-kuma_kuma-data	1000:1000	uptime-kuma	/app/data	monitors, hist
 ntfy	ntfy_ntfy-data	10070:10070	ntfy	/var/lib/ntfy	users (password hashes), access grants, message cache
 stirling-pdf	stirling-pdf_configs	10063:10063	stirling-pdf	/configs	settings only; uploads are never stored
 mission-control	mission-control_mission-data	1000:1000	mission-control	/data	use deploy/volume-backup.sh directly; listed so restores never target it
+home-assistant	home-assistant_config	10064:10064	home-assistant	/config	your account, the saved Bright sign-in, settings and energy history: guard the backup like a password; stop Home Assistant first

@@ -80,4 +80,4 @@ jobs:
           done
           ! grep -E "^ℹ skipped [1-9]" "$RUNNER_TEMP/compose-stages.txt"
       - name: Homelab and backup script tests
-        run: node --test --test-reporter=spec scripts/homelab-platform.test.mjs scripts/volume-scripts.test.mjs scripts/homelab-compose.test.mjs scripts/homelab-jellyfin.test.mjs scripts/homelab-searxng.test.mjs scripts/homelab-stirling-pdf.test.mjs scripts/homelab-n8n.test.mjs scripts/homelab-umami.test.mjs scripts/homelab-adguard.test.mjs scripts/homelab-wifi-soak.test.mjs
+        run: node --test --test-reporter=spec scripts/homelab-platform.test.mjs scripts/volume-scripts.test.mjs scripts/homelab-compose.test.mjs scripts/homelab-jellyfin.test.mjs scripts/homelab-searxng.test.mjs scripts/homelab-stirling-pdf.test.mjs scripts/homelab-home-assistant.test.mjs scripts/homelab-n8n.test.mjs scripts/homelab-umami.test.mjs scripts/homelab-adguard.test.mjs scripts/homelab-wifi-soak.test.mjs

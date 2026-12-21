@@ -1,0 +1,12 @@
+{
+  "domain": "bright_meter",
+  "name": "Bright smart meter",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["recorder"],
+  "documentation": "https://glowmarkt.com/",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}

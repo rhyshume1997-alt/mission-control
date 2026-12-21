@@ -187,7 +187,8 @@ test("resource budget: every compose limit is in the table and the table has no 
   const files = { "mission-control": "deploy/docker-compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml",
     n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
     searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", ntfy: "deploy/homelab/ntfy/compose.yml",
-    nextcloud: "deploy/homelab/nextcloud/compose.yml", immich: "deploy/homelab/immich/compose.yml", "paperless-ngx": "deploy/homelab/paperless-ngx/compose.yml" };
+    nextcloud: "deploy/homelab/nextcloud/compose.yml", immich: "deploy/homelab/immich/compose.yml", "paperless-ngx": "deploy/homelab/paperless-ngx/compose.yml",
+    "home-assistant": "deploy/homelab/home-assistant/compose.yml" };
   assert.deepEqual([...rows.keys()].sort(), Object.keys(files).sort());
   for (const [svc, f] of Object.entries(files)) assert.equal(rows.get(svc), sum(f), `${svc} budget equals its compose mem_limit`);
 });
@@ -275,7 +276,7 @@ const SERVICES = {
   n8n: "deploy/homelab/n8n/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", umami: "deploy/homelab/umami/compose.yml",
   searxng: "deploy/homelab/searxng/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml",
   ntfy: "deploy/homelab/ntfy/compose.yml", nextcloud: "deploy/homelab/nextcloud/compose.yml", immich: "deploy/homelab/immich/compose.yml",
-  "paperless-ngx": "deploy/homelab/paperless-ngx/compose.yml",
+  "paperless-ngx": "deploy/homelab/paperless-ngx/compose.yml", "home-assistant": "deploy/homelab/home-assistant/compose.yml",
 };
 // Documented exceptions, each with its reason in docs/homelab/ARCHITECTURE.md. Anything not listed here must follow the rule.
 const EXCEPT = {
@@ -423,7 +424,8 @@ const volumesTsv = read("deploy/homelab/backup/volumes.tsv").split("\n").filter(
 
 test("backup wrapper: every service's volume is the one its compose file names, and unknown services are refused", bashOpts, () => {
   const compose = { n8n: "deploy/homelab/n8n/compose.yml", jellyfin: "deploy/homelab/jellyfin/compose.yml", adguard: "deploy/homelab/adguard/compose.yml", "uptime-kuma": "deploy/homelab/uptime-kuma/compose.yml",
-    ntfy: "deploy/homelab/ntfy/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", "mission-control": "deploy/docker-compose.yml" };
+    ntfy: "deploy/homelab/ntfy/compose.yml", "stirling-pdf": "deploy/homelab/stirling-pdf/compose.yml", "mission-control": "deploy/docker-compose.yml",
+    "home-assistant": "deploy/homelab/home-assistant/compose.yml" };
   assert.deepEqual(volumesTsv.map((r) => r[0]).sort(), Object.keys(compose).sort());
   for (const [svc, vol] of volumesTsv.map((r) => [r[0], r[1]])) assert.ok(code(compose[svc]).includes(`:-${vol}}`) || code(compose[svc]).includes(`name: ${vol}`), `${svc} -> ${vol}`);
   const s = stubDocker();

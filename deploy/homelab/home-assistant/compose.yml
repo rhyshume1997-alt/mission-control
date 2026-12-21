@@ -1,0 +1,72 @@
+# Home Assistant: shows the house's electricity and gas on a tablet, from the smart meter. Prepared by Mission Control's
+# agents. The owner installs it (needs sudo) with install.sh beside this file:
+#
+#   sudo deploy/homelab/home-assistant/install.sh
+#
+# Private by design:
+# - Published on 127.0.0.1:8123 only. Reach it from your other devices with Tailscale Serve (install.sh --serve, HTTPS
+#   port 8123; never Funnel, no router port forward).
+# - Its own Docker network, not host networking. So it does not find devices on the home network by itself; a device can
+#   still be added by its address (README.md).
+# - Runs as id 10064 (no account on the Lenovo) with a read-only root filesystem and no capability. The image normally
+#   starts as root through its own start system; starting Home Assistant directly avoids that. Proved with this exact
+#   image on a test PC. The price: an add-on that has to download extra Python packages cannot install them.
+# - No Docker socket, no devices, nothing mounted from the Lenovo.
+# - The official image, pinned by version and digest: upgrades are a reviewed change to this file, never automatic.
+name: home-assistant
+services:
+  home-assistant:
+    # 2026.12.3: the multi-platform index digest read from Docker Hub on 21 December 2026, the same as "stable" then.
+    image: homeassistant/home-assistant:2026.12.3@sha256:fa89e5dd48140095bf5294949a4c8fdf5fd1bcf25bd2ef5b94638a68a140bbae
+    container_name: home-assistant
+    user: "10064:10064"
+    entrypoint: ["python3", "-m", "homeassistant", "--config", "/config"]
+    read_only: true
+    networks:
+      - home-assistant
+    ports:
+      - "127.0.0.1:8123:8123"
+    environment:
+      TZ: Europe/London
+      HOME: /tmp
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - config:/config
+      # Written out in full because only this form is listed among the mounts that install.sh checks. 01777, 64 MB.
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 67108864
+          mode: 0o1777
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8123/manifest.json', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    stop_grace_period: 60s
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 640m
+    cpus: 1.5
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    labels:
+      homelab.installer: home-assistant
+networks:
+  home-assistant:
+    name: home-assistant_home-assistant
+    enable_ipv6: false
+    labels:
+      homelab.installer: home-assistant
+volumes:
+  config:
+    # Settings, your account, the saved Bright sign-in and the energy history. Fixed name; never removed by anything here.
+    name: home-assistant_config
