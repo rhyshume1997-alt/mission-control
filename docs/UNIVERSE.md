@@ -9,7 +9,7 @@ starts, approves, sends or changes anything. It is not in the sidebar; the sideb
 - `/universe` is the page, inside the normal shell.
 - `/universe?mode=tablet` is Universe mode for the tablet: full screen, larger panel. Another branch can link to
   `UNIVERSE_TABLET_PATH` from `src/lib/mission/universe/entry.ts`. The tablet page itself was not touched.
-- `?renderer=2d|3d` forces a view, `?focus=agent:claude` opens on a world, `?stats=1` shows frame timings.
+- `?renderer=2d|3d|real` forces a view, `?focus=agent:claude` opens on a world, `?stats=1` shows frame timings.
 - `?fixture=1` shows a labelled demonstration set, on the dev server only (`import.meta.env.DEV`); builds ignore it. The
   screen says "FIXTURE DATA" in three places. It is never the default.
 
@@ -43,7 +43,12 @@ The browser reads four existing, read only routes and hands the answers to a pur
 
 ## Choosing 3D or the simple map
 
-`chooseRenderer` (pure, tested) picks the 2D SVG orbit map when WebGL is missing or fails to start, when reduced motion or
+The Universe page opens on **Realistic** on every device that can draw it: desktop, tablet and phone (`chooseUniverseView`,
+pure, tested; owner's request, 2026-12-23). Quality adjusts to the device: Low on weak devices and with data saving, Static
+(no movement) under reduced motion. Without WebGL, or if the scene fails, it shows the simple map. A view the person has
+picked in the View box, or a `?renderer=` link, still wins.
+
+The older shared rule, `chooseRenderer`, is still used by the energy twin. It picks the 2D SVG orbit map when WebGL is missing or fails to start, when reduced motion or
 data saving is on, on devices reporting 2 GB or less memory or 2 or fewer cores, and on small touch screens. The person's
 own choice (View: Automatic, 3D, Simple map) wins whenever WebGL exists.
 

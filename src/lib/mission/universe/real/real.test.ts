@@ -15,7 +15,7 @@ const strong: Environment = { webgl: true, reducedMotion: false, saveData: false
 const setup = (facts = sampleFacts({ simulated: false })) => { const g = buildUniverse(facts); const plans = planTravel(g, facts); return { facts, g, plans, ships: planShips(g, facts, plans) }; };
 
 describe("real: renderer choice", () => {
-  it("only chooses the realistic view when the person asks, and still needs WebGL", () => {
+  it("the shared chooser is realistic only when asked, and still needs WebGL", () => {
     assert.equal(chooseRenderer(strong).mode, "3d");
     assert.equal(chooseRenderer(strong, "real").mode, "real");
     assert.equal(chooseRenderer({ ...strong, webgl: false }, "real").mode, "2d");

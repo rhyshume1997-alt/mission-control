@@ -11,7 +11,8 @@ import { navEntries } from "../../../components/mission/nav.ts";
 import { UNIVERSE_SLOT } from "../tablet/modes.ts";
 import { visibleGraph } from "./access.ts";
 import { universeSearch } from "./entry.ts";
-import { chooseRenderer, type Environment, type RendererPreference } from "./fallback.ts";
+import { chooseProfile } from "./real/profiles.ts";
+import { chooseRenderer, chooseUniverseView, type Environment, type RendererPreference } from "./fallback.ts";
 import { sampleFacts } from "./fixtures.ts";
 import { homeAllowed, homeRequested, pageForNode, TABLET_TABS } from "./home.ts";
 import { buildUniverse, isSolidEdge, type UniverseFacts } from "./model.ts";
@@ -51,8 +52,21 @@ const runningIds = (facts: UniverseFacts) => {
 
 const workEdges = (facts: UniverseFacts) => shown(facts).g.edges.filter((e) => e.kind === "task" || e.kind === "handoff" || e.kind === "demo");
 
-describe("realistic universe stays off by default", () => {
-  it("never chooses the realistic view unless the person asks, on any device", () => {
+describe("realistic is the Universe page's default, and Universe home stays off", () => {
+  it("opens on the realistic view on every device that can draw it", () => {
+    for (const env of devices) {
+      const choice = chooseUniverseView(env);
+      assert.equal(choice.mode, env.webgl ? "real" : "2d", JSON.stringify(env));
+      assert.equal(choice.automatic, true);
+    }
+  });
+  it("still honours a saved or linked choice of 3D or the simple map", () => {
+    for (const env of devices) for (const pref of ["3d", "2d", "real"] as const) assert.deepEqual(chooseUniverseView(env, pref), chooseRenderer(env, pref));
+  });
+  it("holds still under reduced motion, whatever the device", () => {
+    for (const env of devices) assert.equal(chooseProfile({ ...env, reducedMotion: true }).profile.id, "static");
+  });
+  it("leaves the shared chooser alone, so the energy twin never becomes realistic by itself", () => {
     const automatic = [undefined, "auto", "3d", "2d"] as const;
     for (const env of devices) {
       for (const pref of automatic) {
@@ -77,12 +91,12 @@ describe("realistic universe stays off by default", () => {
     assert.equal(homeRequested("universe", null) && homeAllowed({ ...strong, webgl: false }).ok, false, "asking is not enough when the realistic view cannot run");
   });
 
-  it("does not put the realistic view on /universe, the tablet slot or a fresh visit", () => {
+  it("puts the realistic view on a fresh /universe visit, but not on the tablet slot or the home page", () => {
     const search = universeSearch({});
     assert.equal(search.renderer, undefined);
     assert.equal(search.fixture, undefined);
     assert.equal(search.mode, undefined);
-    assert.equal(chooseRenderer(strong, search.renderer ?? "auto").mode, "3d");
+    assert.equal(chooseUniverseView(strong, search.renderer ?? "auto").mode, "real");
     assert.equal(universeSearch({ renderer: "real" }).renderer, "real");
     assert.equal(universeSearch({ renderer: "auto" }).renderer, undefined);
     assert.equal(universeSearch({ renderer: "REAL" }).renderer, undefined);
@@ -96,6 +110,7 @@ describe("realistic universe stays off by default", () => {
     assert.doesNotMatch(route, /initialRenderer="real"/);
     const page = read("src/components/mission/universe/universe-page.tsx");
     assert.match(page, /useState<RendererPreference>\(initialRenderer \?\? "auto"\)/);
+    assert.match(page, /chooseUniverseView\(failed \? \{ \.\.\.env, webgl: false \} : env, pref\)/, "a failed scene falls back to the simple map");
     assert.match(page, /const Universe3DReal = lazy\(/);
     assert.match(page, /choice\.mode === "real" && profileChoice/);
     const settings = read("src/components/mission/settings-page.tsx");
