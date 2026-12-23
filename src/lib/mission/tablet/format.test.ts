@@ -43,9 +43,10 @@ describe("how readings are written", () => {
 });
 
 describe("display modes", () => {
-  it("has the three modes, parses only those, and Universe is a slot that is not ready", () => {
-    assert.deepEqual([...DISPLAY_MODES], ["command", "universe", "ambient"]);
+  it("has the four modes, parses only those, and Universe is a slot that is not ready", () => {
+    assert.deepEqual([...DISPLAY_MODES], ["glance", "command", "universe", "ambient"]);
     assert.equal(parseMode("ambient"), "ambient");
+    assert.equal(parseMode("glance"), "glance");
     assert.equal(parseMode("office"), null);
     assert.equal(parseMode(undefined), null);
     assert.equal(UNIVERSE_SLOT.ready, false);

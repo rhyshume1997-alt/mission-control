@@ -17,6 +17,7 @@ import { useWakeLock } from "@/components/mission/kiosk/use-wake-lock";
 import "@/components/mission/kiosk/kiosk-flag";
 import { BriefingCard, EnergyCard, LenovoCard, MachineDetail, OzoDialog, SecurityCard, ServicesCard, StatusDetail, WorkstationCard } from "./command-cards";
 import { CharacterLane, Sprite, characterName, usePack, usePageVisible } from "./command-sprites";
+import { Glance } from "./glance";
 import "./command.css";
 
 const FEED_URL = "/api/v1/tablet/feed";
@@ -133,6 +134,7 @@ function CommandScreen({ mode: urlMode, fixture, banner }: { mode: DisplayMode; 
           <CharacterLane rows={snap?.activity ?? []} onOpen={onCharacter} animate={animate} portrait={portrait} />
         </div>
       ) : null}
+      {mode === "glance" ? <Glance feed={snap} now={now} /> : null}
       {mode === "ambient" ? <Ambient feed={snap} now={now} animate={animate} reduced={reduced} /> : null}
       {mode === "universe" ? <UniverseSlot /> : null}
 

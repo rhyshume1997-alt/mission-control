@@ -6,7 +6,7 @@ import { parseMode, type DisplayMode } from "@/lib/mission/tablet/modes";
 
 /**
  * /kiosk is the permanent tablet headquarters. It uses the normal signed-in session and adds no access of its own.
- * ?mode=command|universe|ambient opens the Command Centre (a restricted read-only feed, readable by a viewer session); without it the original kiosk panels show.
+ * ?mode=glance|command|universe|ambient opens the Command Centre (a restricted read-only feed, readable by a viewer session); without it the original kiosk panels show.
  * ?fixture=1 shows labelled stand-in data on the dev server only (a compile-time flag, see kiosk-flag.ts); every build ignores it.
  */
 export const Route = createFileRoute("/kiosk")({

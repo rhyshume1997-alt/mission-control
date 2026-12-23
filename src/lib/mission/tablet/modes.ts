@@ -1,14 +1,15 @@
 /**
  * The tablet's display modes, and the slow pixel shift that keeps a screen on all day from burning in. Pure.
  *
+ *   glance    the walk-in screen: electricity, renewals, approvals, problems, computers and AIs, big enough for the doorway
  *   command   live telemetry with sprite characters
  *   universe  a slot only: the Universe is built on another branch. It becomes a link once `UNIVERSE_SLOT.ready` is true
  *             and `path` is the route that branch provides.
  *   ambient   essentials only, minimal animation, shifted a few pixels every minute, dimmed at night
  */
-export const DISPLAY_MODES = ["command", "universe", "ambient"] as const;
+export const DISPLAY_MODES = ["glance", "command", "universe", "ambient"] as const;
 export type DisplayMode = (typeof DISPLAY_MODES)[number];
-export const MODE_LABELS: Record<DisplayMode, string> = { command: "Command Centre", universe: "Universe", ambient: "Ambient" };
+export const MODE_LABELS: Record<DisplayMode, string> = { glance: "Glance", command: "Command Centre", universe: "Universe", ambient: "Ambient" };
 export const MODE_STORAGE_KEY = "mc-command-mode-v1";
 
 /** The hook for the Universe branch: set `ready` and point `path` at its route. Until then the mode shows a placeholder. */

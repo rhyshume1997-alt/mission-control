@@ -1,6 +1,17 @@
 # Command Centre and hardware telemetry
 
-Open `/kiosk?mode=command` (also `ambient`, `universe`). Without `mode`, the original kiosk panels show. The mode is remembered on the tablet.
+Open `/kiosk?mode=command` (also `glance`, `ambient`, `universe`). Without `mode`, the original kiosk panels show. The mode is remembered on the tablet.
+
+## Glance: the walk-in screen
+
+`/kiosk?mode=glance` shows six things big enough to read from the doorway: electricity, what is coming up for renewal, what
+needs your OK, anything wrong, the computers, and which AIs are working. It reads the same tablet feed as the other modes and
+follows the rules below, so a missing reading is a dash and a reason. The wording is in `src/lib/mission/tablet/glance.ts`.
+
+- **Electricity** says "Not set up" until Home Assistant supplies a usage reading (`docs/ENERGY.md`).
+- **Coming up** is a list you type on the tablet: a name, a date, and once, monthly or yearly. It is kept in that browser only
+  (`mc-glance-renewals-v1`) and is never sent to Mission Control, so the feed still carries no free text. Clearing the
+  browser's data removes it. Nothing looks up renewal dates for you.
 
 ## Honesty rules
 

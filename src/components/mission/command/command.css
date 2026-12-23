@@ -104,3 +104,45 @@
 .cc-universe h2 { font-size: 1.8rem; font-weight: 500; }
 
 @media (prefers-reduced-motion: reduce) { .cc-bob { animation: none; } .cc-ambient { transition: none; } }
+
+/* Glance: the walk-in screen. Six tiles and a clock, readable from the doorway; the edge colour says which tile matters. */
+.cc[data-mode="glance"] .cc-clock { display: none; }
+.cc-glance { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 4px 16px 16px; }
+.cc-glance-when { flex: 0 0 auto; display: flex; align-items: baseline; gap: 20px; }
+.cc-glance-clock { font-size: clamp(3rem, 11vh, 6rem); font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+.cc-glance-date { font-size: clamp(1.2rem, 3.4vh, 1.9rem); color: var(--mc-muted); }
+.cc-glance-grid { flex: 1 1 0; min-height: 0; display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.cc[data-orientation="portrait"] .cc-glance-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); }
+.cc-glance-tile { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 6px; padding: 14px 18px; border: 1px solid var(--mc-border); border-left: 8px solid var(--mc-border); border-radius: 20px; background: var(--mc-surface); }
+.cc-glance-tile[data-tone="warn"] { border-left-color: var(--mc-warn); }
+.cc-glance-tile[data-tone="bad"] { border-left-color: var(--mc-bad); }
+.cc-glance-tile header { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.cc-glance-tile h2 { font-size: 1.25rem; font-weight: 500; color: var(--mc-muted); }
+.cc-glance-open { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.cc-glance-big { margin-top: auto; font-size: clamp(3rem, 12vh, 6.5rem); font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cc-glance-big[data-words="yes"] { font-size: clamp(1.8rem, min(6vh, 3.6vw), 3rem); }
+.cc[data-orientation="portrait"] .cc-glance-big[data-words="yes"] { font-size: clamp(1.7rem, 5.4vw, 3rem); }
+.cc-glance-big small { font-size: 0.4em; margin-left: 6px; font-weight: 400; color: var(--mc-muted); }
+.cc-glance-small { margin-bottom: auto; font-size: clamp(1.05rem, 2.7vh, 1.4rem); line-height: 1.25; color: var(--mc-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cc-glance-list { margin-block: auto; display: flex; flex-direction: column; gap: 12px; font-size: clamp(1.25rem, 3.5vh, 1.8rem); line-height: 1.2; }
+.cc-glance-list li { display: flex; justify-content: space-between; gap: 12px; }
+.cc-glance-list li span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-glance-list li b { flex: 0 0 auto; font-weight: 500; white-space: nowrap; }
+.cc-glance-pc { flex-wrap: wrap; row-gap: 2px !important; }
+.cc-glance-pc em { flex: 1 0 100%; font-style: normal; font-size: 0.72em; color: var(--mc-muted); }
+.cc-glance-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.cc-glance-form label { display: grid; gap: 4px; flex: 1 1 170px; font-size: 0.95rem; }
+.cc-glance-form input, .cc-glance-form select { min-height: 48px; padding: 0 12px; border: 1px solid var(--mc-border); border-radius: 12px; background: var(--mc-surface-2); color: var(--mc-fg); font-size: 1.05rem; }
+.cc-glance-edit { margin-top: 14px; }
+.cc-glance-edit li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--mc-border); }
+.cc-glance-edit small { display: block; color: var(--mc-muted); }
+/* A phone: the tiles stack and the page scrolls. */
+@media (max-width: 640px) {
+  .cc[data-mode="glance"] { height: auto; min-height: 100dvh; overflow: visible; }
+  .cc[data-mode="glance"] .cc-top { flex-wrap: wrap; }
+  .cc[data-mode="glance"] .cc-modes { order: 3; flex-wrap: wrap; margin-inline: 0; }
+  .cc[data-orientation] .cc-glance-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: minmax(150px, auto); }
+  .cc-glance, .cc-glance-grid { flex: 0 0 auto; }
+  .cc-glance-tile { min-height: 150px; overflow: visible; }
+  .cc-glance-when { flex-wrap: wrap; }
+}
