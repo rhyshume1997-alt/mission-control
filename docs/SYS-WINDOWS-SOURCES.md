@@ -32,7 +32,7 @@ The fixed event set (same order at both ends):
 | Defender Operational | 1116 | malware or unwanted software detected | readable |
 | Defender Operational | 1117 | action taken against malware | readable |
 | Defender Operational | 5001 | real-time protection turned off | readable |
-| Firewall | 2083 | a firewall setting changed | readable |
+| Firewall | 2083 | a firewall setting changed (not counting `SettingType` 2, below) | readable |
 | Security | 4625 | a sign-in failed | **needs admin** |
 | Security | 4740 | an account was locked out | **needs admin** |
 | Security | 4720 | a user account was created | **needs admin** |
@@ -44,6 +44,10 @@ The six Security rows are attempted once per reading by opening the Security log
 as `needs_admin` with no number. Nothing elevates. If the owner ever chose to add the collector's account to the
 built-in *Event Log Readers* group, they would be counted without code changes; that is a settings change and has not
 been made or tested.
+
+Windows also writes 2083 with `SettingType` 2 several times a day, only to record which network profile is in use. All 44
+records on the desktop on 23 December 2026 were that, written by a Windows service. The count leaves them out, otherwise
+"Windows security settings changed" would be raised every day. A firewall profile being turned off is read directly.
 
 ## How "not read" is kept apart from "nothing found"
 

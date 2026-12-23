@@ -88,6 +88,8 @@ export type TabletFacts = {
   monitoring: SysMonitoringView;
   overview: Pick<Overview, "services" | "home" | "approvals"> | null;
   characters: CharacterStatus[];
+  /** Rule ids of Sys's open incidents. Ids only: the tablet shows each rule's own fixed title, never an incident's text. */
+  sysRules?: readonly string[];
 };
 
 /** Free text from another system: control characters out, shortened, never trusted. */
@@ -262,5 +264,5 @@ export function buildTabletFeed(f: TabletFacts): TabletFeed {
   const energy = energyView(f.overview, f.now);
   const activity = characterActivity(f.characters);
   const base = { schema: TABLET_FEED_SCHEMA, at: f.now, simulated: f.simulated, workstation, lenovo, security, services, energy, approvalsPending: f.overview ? f.overview.approvals.pending : null, activity, thresholdProblems: Math.min(99, f.thresholdProblems.length) } as const;
-  return { ...base, briefing: briefing(base) };
+  return { ...base, briefing: briefing(base, f.sysRules) };
 }

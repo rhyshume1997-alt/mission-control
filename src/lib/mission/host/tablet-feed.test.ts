@@ -269,3 +269,22 @@ describe("the tablet feed: what it holds", () => {
     } finally { f.close(); }
   });
 });
+
+describe("the tablet feed: Sys's findings", () => {
+  it("shows an open finding by its fixed title only, and drops it once the owner acknowledges it", async () => {
+    const f = await setup();
+    try {
+      for (let i = 0; i < 5; i++) await f.raw("/api/v1/auth/login", "POST", { "x-mc-request": "1" }, { email: "intruder@example.invalid", password: "wrong-password-here" });
+      assert.equal((await f.operator("/api/v1/sys/refresh", "POST", {})).status, 200);
+      const read = async () => { f.clock.now += 5_000; return (await (await f.viewer("/api/v1/tablet/feed")).json()) as { briefing: { id: string; severity: string; text: string }[] }; };
+      const seen = await read();
+      const item = seen.briefing.find((b) => b.id === "sys:auth.repeated_failed_logins");
+      assert.deepEqual([item?.severity, item?.text], ["attention", "Repeated failed sign-ins to Mission Control. Open Security to see it."]);
+      assert.ok(!JSON.stringify(seen).includes("intruder"));
+      const state = (await (await f.operator("/api/v1/sys/incidents?state=open")).json()) as { incidents: { id: string; ruleId: string }[] };
+      const id = state.incidents.find((x) => x.ruleId === "auth.repeated_failed_logins")!.id;
+      assert.equal((await f.operator(`/api/v1/sys/incidents/${id}`, "PUT", { state: "acknowledged" })).status, 200);
+      assert.ok(!(await read()).briefing.some((b) => b.id.startsWith("sys:auth")));
+    } finally { f.close(); }
+  });
+});

@@ -317,6 +317,7 @@ function findings(r: SecurityReading): { attention: string[]; notRead: string[] 
   const attention: string[] = [];
   const notRead: string[] = [];
   const d = r.defender!;
+  let coveredByAnother = false;
   if (d.state !== "ok") notRead.push(`Defender status ${sectionWhy[d.state]}.`);
   else {
     if (d.runningMode === "passive") {
@@ -328,14 +329,15 @@ function findings(r: SecurityReading): { attention: string[]; notRead: string[] 
       if (others === null) attention.push("Defender is in passive mode. Whether another antivirus is on could not be read.");
       else if (!inUse) attention.push(others.length ? "Defender is in passive mode and no other registered antivirus is on." : "Defender is in passive mode and no other antivirus is registered.");
       else if (inUse.upToDate === false) attention.push("Defender is passive; the antivirus in use reports out-of-date definitions.");
-      // Otherwise another antivirus is on and current: a passive Defender is expected, not something to look at.
+      // Another antivirus is on and current: a passive Defender, and one that never scans, is expected and not something to look at.
+      coveredByAnother = !!inUse && inUse.upToDate !== false;
     }
     else if (d.realTimeProtection !== true) attention.push(d.realTimeProtection === false ? "Defender real-time protection is off." : "Defender real-time protection state was not reported.");
     if (d.runningMode === "not_running" || d.runningMode === "other") attention.push(`Defender's running mode is ${d.runningMode === "other" ? "not one Sys recognises" : "not running"}.`);
     if (d.signaturesOutOfDate === true) attention.push("Defender says its signatures are out of date.");
     else if (d.signaturesUpdatedAt === null) attention.push("No Defender signature date was reported.");
     else if (r.observedAt - d.signaturesUpdatedAt > SIGNATURES_OLD_MS) attention.push("Defender signatures are more than 7 days old.");
-    if (d.lastQuickScanAt === null && d.lastFullScanAt === null) attention.push("Defender has no scan on record.");
+    if (!coveredByAnother && d.lastQuickScanAt === null && d.lastFullScanAt === null) attention.push("Defender has no scan on record.");
   }
   const p = r.products!;
   if (p.state !== "ok") notRead.push(`Registered security products ${sectionWhy[p.state]}.`);

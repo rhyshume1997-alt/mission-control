@@ -1,3 +1,4 @@
+import { RULES, severityRank } from "../sys/rules.ts";
 import type { MachineView, ReadingView, TabletFeed } from "./feed.ts";
 
 /**
@@ -61,16 +62,27 @@ function machineItems(m: MachineView, core: boolean): BriefingItem[] {
   return out;
 }
 
-export function briefing(feed: Omit<TabletFeed, "briefing">): BriefingItem[] {
+/** Sys's open findings, as fixed rule titles. Low ones and "monitoring stopped" are left out, and a service that is down is already in the services line. */
+export function sysItems(rules: readonly string[]): BriefingItem[] {
+  return [...new Set(rules)].flatMap((id): BriefingItem[] => {
+    const rule = RULES.find((r) => r.id === id);
+    if (!rule || rule.classification === "monitoring_unavailable" || rule.id === "kuma.service_down" || severityRank(rule.severity) < severityRank("medium")) return [];
+    return [{ id: `sys:${rule.id}`, severity: severityRank(rule.severity) >= severityRank("high") ? "attention" : "notice", card: "security", text: `${rule.title}. Open Security to see it.` }];
+  });
+}
+
+export function briefing(feed: Omit<TabletFeed, "briefing">, sysRules: readonly string[] = []): BriefingItem[] {
   const items: BriefingItem[] = [];
   items.push(...machineItems(feed.workstation, false), ...machineItems(feed.lenovo, true));
 
   // Security: facts are measured by Sys; a missing reading is a gap, never good news.
+  const sys = sysItems(sysRules);
+  items.push(...sys);
   if (!feed.security.current) items.push({ id: "security:none", severity: "missing", card: "security", text: `${feed.security.headline}. I cannot say anything about Defender or the firewall.` });
   else {
     for (const f of feed.security.facts) {
       if (f.tone === "bad") items.push({ id: `security:${f.label}`, severity: "attention", card: "security", text: `Security: ${f.label.toLowerCase()} is ${f.value}.` });
-      else if (f.tone === "warn" && f.value !== "0") items.push({ id: `security:${f.label}`, severity: "notice", card: "security", text: `Security: ${f.label.toLowerCase()} is ${f.value}.` });
+      else if (f.tone === "warn" && f.value !== "0" && !(f.label === "Needs a look" && sys.length)) items.push({ id: `security:${f.label}`, severity: "notice", card: "security", text: `Security: ${f.label.toLowerCase()} is ${f.value}.` });
     }
   }
 

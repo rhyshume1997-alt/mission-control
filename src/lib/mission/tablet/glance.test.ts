@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TabletFeed } from "./feed.ts";
 import { aisWorking, anythingWrong, computers, electricity, needsYou } from "./glance.ts";
+import { sysItems } from "./briefing.ts";
 import { daysBetween, makeRenewal, nextDate, parseRenewals, upcoming, whenText, whenTone } from "./renewals.ts";
 
 const energy = (over: object = {}) => ({ state: "connected", label: "Connected", configured: true, current: true, readAt: 1, reason: "Connected.", readings: [], estimateTodayPence: null, ...over });
@@ -64,5 +65,16 @@ describe("renewals", () => {
     for (const junk of [null, "", "{", "{}", "7"]) assert.deepEqual(parseRenewals(junk), []);
     const good = { id: "a", name: "Car insurance", date: "2027-01-04", repeat: "yearly" };
     assert.deepEqual(parseRenewals(JSON.stringify([null, { ...good, id: "b", repeat: "weekly" }, good, good])), [good]);
+  });
+});
+
+describe("Sys's findings on the tablet", () => {
+  it("shows each finding once as its rule's fixed title, serious ones as problems", () => {
+    const items = sysItems(["tailnet.unfamiliar_device", "tailnet.unfamiliar_device", "agents.permission_refused"]);
+    assert.deepEqual(items.map((i) => [i.id, i.severity]), [["sys:tailnet.unfamiliar_device", "attention"], ["sys:agents.permission_refused", "notice"]]);
+    assert.equal(anythingWrong(feed({ briefing: items })).small, "A device on the tailnet is not on the approved list. Open Security to see it.");
+  });
+  it("leaves out low findings, stopped monitoring, services with their own line and unknown ids", () => {
+    assert.deepEqual(sysItems(["windows.service_installed", "collector.silent", "source.kuma_unavailable", "kuma.service_down", "<b>made up</b>"]), []);
   });
 });

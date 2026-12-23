@@ -35,6 +35,11 @@ export function collectorFacts(db: DatabaseSync): CollectorFacts[] {
   }));
 }
 
+/** Which Sys rules have an open incident. Rule ids only, so no device name, path or evidence can reach the tablet. */
+export function openSysRules(db: DatabaseSync): string[] {
+  return (db.prepare("select distinct rule_id from sys_incidents where state = 'open' order by rule_id limit 64").all() as { rule_id: string }[]).map((r) => r.rule_id);
+}
+
 /** The owner's thresholds file, re-read only when it changes. A missing file is normal; a bad one is reported, never fatal. */
 export function createThresholdReader(dataDir: string) {
   const file = join(dataDir, THRESHOLD_FILE);
@@ -89,6 +94,7 @@ export function createTabletFeed(deps: TabletFeedDeps) {
       monitoring: monitoring ?? ({ source: "uptime-kuma", status: "not_connected", presence: "not_connected", reason: "Monitoring is not connected.", statusPage: null, lastReportAt: null, lastSuccessfulAt: null, counts: null, monitors: [], truncated: false } as unknown as TabletFacts["monitoring"]),
       overview: overview ? { services: overview.services, home: overview.home, approvals: overview.approvals } : null,
       characters: snapshot ? officeState(snapshot) : [],
+      sysRules: openSysRules(deps.db),
     });
     memo = { at: now, feed: built };
     return built;
