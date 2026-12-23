@@ -352,6 +352,7 @@ class Script(unittest.TestCase):
         self.assertEqual(len(set((k, i) for k, _, i in ws.EVENTS)), len(ws.EVENTS))
         self.assertNotIn("__", ws.SCRIPT, "every placeholder was filled")
         self.assertNotIn("FilterHashtable", ws.SCRIPT, "FilterHashtable hides access denied on the Security log")
+        self.assertIn("""if($q[2] -eq 2083){$x+="[EventData[Data[@Name='SettingType']!='2']]"}""", ws.SCRIPT, "only the network-profile notice is left out")
 
     def test_output_is_ascii_and_dates_ignore_the_language_settings(self):
         # Verified live: unescaped non-ASCII arrives in the OEM code page and fails the UTF-8 decode.

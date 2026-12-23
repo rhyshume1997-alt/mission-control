@@ -124,6 +124,8 @@ foreach($q in __EVENTS__){
  $log=$r.logs[$q[0]]
  if($log.ContainsKey('error')){continue}
  $x="*[System[Provider[@Name='"+$q[1]+"'] and (EventID="+$q[2]+") and TimeCreated[timediff(@SystemTime) <= __WINDOW_MS__]]]"
+ # Firewall 2083 with SettingType 2 is Windows recording which network profile is in use, several times a day. Nobody changed a setting.
+ if($q[2] -eq 2083){$x+="[EventData[Data[@Name='SettingType']!='2']]"}
  try {$r.counts[$q[0]+':'+$q[2]]=@(Get-WinEvent -LogName $names[$q[0]] -FilterXPath $x -MaxEvents __MAX__).Count}
  catch { if(None $_){$r.counts[$q[0]+':'+$q[2]]=0} else {$r.counts[$q[0]+':'+$q[2]]=(Why $_)} }
 }

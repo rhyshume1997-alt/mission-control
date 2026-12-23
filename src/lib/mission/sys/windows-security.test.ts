@@ -209,6 +209,7 @@ it("a log that is turned off is flagged, and a passive Defender is judged by wha
   const current = fresh();
   current.products.antivirusStates = [393472, 0x051000];
   assert.ok(!sysWindowsSecurity(ok(current), null, OBSERVED).attention.some((a) => /passive/.test(a)), "passive with another antivirus on and current is expected");
+  assert.ok(!sysWindowsSecurity(ok(current), null, OBSERVED).attention.some((a) => /no scan on record/.test(a)), "and so is a Defender that never scans");
   const off = fresh();
   off.products.antivirusStates = [393472, 0x050000];
   assert.ok(sysWindowsSecurity(ok(off), null, OBSERVED).attention.includes("Defender is in passive mode and no other registered antivirus is on."));

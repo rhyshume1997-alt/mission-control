@@ -281,6 +281,11 @@ Both sections are off unless present in `collector.json`:
 "sysSources": { "intervalSec": 300, "tailnet": true, "listeningPorts": true }
 ```
 
+Two owner scripts do this without showing or copying the token, and put everything back if the collector does not stay up:
+`deploy/enable-sys-windows.ps1` on the desktop (no administrator rights; `-Off` undoes it) and
+`sudo bash deploy/enable-sys-ubuntu.sh` on the Lenovo (`--off` undoes it). The Lenovo one leaves `listeningPorts` off:
+Tailscale opens new random ports, so an approved list would never stay complete.
+
 `listeningPorts` works on Linux only (the desktop reports it unavailable). Reinstall or restart the collector after
 editing. Readings are refused and recorded as refused when they do not match the expected shape exactly.
 

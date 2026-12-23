@@ -81,7 +81,7 @@ export function securitySummary(view: SysWindowsSecurityView | null | undefined,
     facts.push({ label: "Firewall profiles on", value: `${on} of ${r.firewall.profiles.length}`, tone: on === r.firewall.profiles.length ? "ok" : "warn" });
   } else facts.push({ label: "Firewall", value: "not read", tone: "muted" });
   facts.push({ label: "Security events counted (24 h)", value: String(r.counts.counted), tone: "muted" });
-  facts.push({ label: "Not read", value: String(view.notRead.length), tone: view.notRead.length ? "warn" : "ok" });
+  facts.push({ label: "Not read", value: String(view.notRead.length), tone: "muted" });
   facts.push({ label: "Needs a look", value: String(view.attention.length), tone: view.attention.length ? "warn" : "ok" });
   if (monitoring?.status === "current" && monitoring.counts) facts.push({ label: "Services offline (Kuma)", value: String(monitoring.counts.offline), tone: monitoring.counts.offline ? "bad" : "ok" });
   const worst = facts.some((f) => f.tone === "bad") ? "Needs attention" : view.attention.length ? "Something needs a look" : "Nothing flagged";
