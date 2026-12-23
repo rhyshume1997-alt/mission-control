@@ -1,5 +1,5 @@
 /**
- * Picks the 3D scene or the lightweight 2D orbit map. Pure, so it can be tested; the browser fills in `Environment`.
+ * Picks the 3D scene or the lightweight 2D orbit map (`chooseRenderer`, which the energy twin uses as it is). Pure, so it can be tested; the browser fills in `Environment`.
  * 2D is chosen when WebGL is missing, when the person asks for reduced motion or data saving, on a weak device, or when
  * they choose it themselves. A choice made by the person always wins.
  */
@@ -14,7 +14,7 @@ export type Environment = {
   smallTouch: boolean;
 };
 export type RendererChoice = { mode: "3d" | "2d" | "real"; reason: string; automatic: boolean };
-/** "real" is the experimental realistic renderer (Realistic (beta)). It is only ever chosen by the person, never automatically. */
+/** "real" is the realistic renderer (Realistic (beta)). The Universe page opens on it by default (`chooseUniverseView`). */
 export type RendererPreference = "auto" | "3d" | "2d" | "real";
 
 /** The browser storage key for the View box. Only the person's own choice is ever stored. */
@@ -35,6 +35,16 @@ export function chooseRenderer(env: Environment, preference: RendererPreference 
   if (env.cores !== null && env.cores <= 2) return { mode: "2d", reason: "This device has few processor cores, so the light map is used.", automatic: true };
   if (env.smallTouch) return { mode: "2d", reason: "Small touch screens use the light map. You can switch to 3D.", automatic: true };
   return { mode: "3d", reason: "3D is available.", automatic: true };
+}
+
+/**
+ * The Universe page's view. Realistic is the default on every device that can draw it: desktop, tablet and phone. How hard
+ * it works is the Quality profile's job (`chooseProfile`): lighter on weak devices, and Static, which holds still, under
+ * reduced motion. Without WebGL, or if the scene fails, it is the simple map. The person's own choice still wins.
+ */
+export function chooseUniverseView(env: Environment, preference: RendererPreference = "auto"): RendererChoice {
+  if (preference !== "auto" || !env.webgl) return chooseRenderer(env, preference);
+  return { mode: "real", reason: "Realistic is the default view.", automatic: true };
 }
 
 /** Reads the browser. Never throws; anything it cannot read is treated as not weak. */

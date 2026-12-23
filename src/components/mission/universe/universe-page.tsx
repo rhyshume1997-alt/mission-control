@@ -6,7 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
 import { STATE_HEX } from "@/lib/mission/universe/art";
-import { chooseRenderer, detectEnvironment, lowResource, RENDERER_KEY, storedRenderer, type RendererPreference } from "@/lib/mission/universe/fallback";
+import { chooseUniverseView, detectEnvironment, lowResource, RENDERER_KEY, storedRenderer, type RendererPreference } from "@/lib/mission/universe/fallback";
 import { chooseProfile, isProfileId, PROFILE_IDS, PROFILES, type ProfileId } from "@/lib/mission/universe/real/profiles";
 import { buildCloseup } from "@/lib/mission/universe/closeup";
 import { planBeacons, planShips } from "@/lib/mission/universe/ships";
@@ -24,7 +24,7 @@ import { askTraffic, RETURN_MS, type AskTraffic } from "@/lib/mission/universe/a
 import { worldCards, type WorldCard } from "@/lib/mission/universe/cards";
 
 const Universe3D = lazy(() => import("./universe-3d"));
-/** The experimental realistic renderer is its own chunk: it is only fetched when the person chooses Realistic (beta). */
+/** The realistic renderer is its own chunk: it is only fetched on this page, where it is the default view. */
 const Universe3DReal = lazy(() => import("./universe-3d-real"));
 const PROFILE_KEY = "mc.universe.profile";
 
@@ -74,7 +74,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
   const graph = useMemo(() => (facts ? visibleGraph(buildUniverse(facts), facts.viewer.role) : null), [facts]);
   const placements = useMemo(() => (graph ? layoutUniverse(graph) : new Map()), [graph]);
   const plans = useMemo(() => (graph && facts ? planTravel(graph, facts) : []), [graph, facts]);
-  const choice = env ? chooseRenderer(failed ? { ...env, webgl: false } : env, pref) : null;
+  const choice = env ? chooseUniverseView(failed ? { ...env, webgl: false } : env, pref) : null;
   const reduced = env?.reducedMotion ?? false;
   const profileChoice = env ? chooseProfile(env, { tablet, lightweight: false }, profilePref === "auto" ? null : profilePref) : null;
   const node = graph?.nodes.find((n) => n.id === selected) ?? null;
@@ -187,7 +187,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         <div className="flex items-center gap-2 text-xs">
           <label htmlFor="universe-renderer" className="text-muted">View</label>
           <select id="universe-renderer" value={pref} onChange={(e) => { setFailed(null); const v = storedRenderer(e.target.value) ?? "auto"; setPref(v); try { if (v === "auto") window.localStorage.removeItem(RENDERER_KEY); else window.localStorage.setItem(RENDERER_KEY, v); } catch { /* storage may be blocked */ } }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg">
-            <option value="auto">Automatic</option><option value="3d">3D</option><option value="real">Realistic (beta)</option><option value="2d">Simple map</option>
+            <option value="auto">Automatic ({env && !env.webgl ? "Simple map" : "Realistic"})</option><option value="3d">3D</option><option value="real">Realistic (beta)</option><option value="2d">Simple map</option>
           </select>
           {choice?.mode === "real" && profileChoice && (<>
             <label htmlFor="universe-quality" className="text-muted">Quality</label>
