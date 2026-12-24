@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { PageIntro, Panel, SourceMark } from "@/components/mission/bits";
 import { useMission } from "@/lib/mission/store";
+import { TabletLoginPanel } from "@/components/mission/tablet-login-panel";
 import { CommissioningCentre } from "@/components/mission/commissioning-centre";
 import { downloadBackup, getSync, login, logout, restoreBackup, subscribeSync } from "@/lib/mission/sync-client";
 
@@ -149,6 +150,7 @@ export function SettingsPage() {
             </label>
           </div>
         </Panel>
+        <TabletLoginPanel />
         <Panel title="Tablet panel">
           <label className="grid gap-1 text-sm">
             <Label>Dimming</Label>

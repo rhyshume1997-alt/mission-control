@@ -7,6 +7,7 @@ export const everyRoute: [string, string][] = [
   ["PUT", "state"], ["POST", "auth/login"], ["POST", "auth/logout"], ["POST", "auth/preview"], ["POST", "collectors"], ["POST", "collectors/revoke"], ["POST", "telemetry"], ["POST", "heartbeat"],
   ["POST", "admin/restore"], ["POST", "admin/viewers"], ["POST", "viewer-devices"], ["POST", "viewer-devices/vd-0123456789abcdef/revoke"], ["PUT", "office/state"], ["POST", "office/state"],
   ["POST", "workers/enrolment"], ["POST", "workers/wk-abcdef/revoke"], ["POST", "workers/heartbeat"], ["POST", "workers/claim"], ["POST", "workers/jobs/log"], ["POST", "workers/jobs/checkpoint"], ["POST", "workers/jobs/complete"], ["POST", "workers/jobs/fail"], ["POST", "workers/enrol"],
+  ["GET", "tablet/login"], ["POST", "tablet/login"], ["POST", "tablet/login/remove"],
   ["GET", "ai/state"], ["PUT", "ai/gates"], ["POST", "ai/actions"], ["PUT", "ai/runtimes/workstation"],
   ["GET", "agents/state"], ["PUT", "agents/gates"], ["PUT", "agents/stop"], ["PUT", "agents/mode"], ["POST", "agents/agents"], ["POST", "agents/tasks"], ["POST", "agents/dispatch"], ["POST", "agents/schedule/tick"], ["POST", "agents/handover"], ["POST", "agents/briefing"], ["PUT", "agents/actions/ac-aaaaaaaaaaaa"], ["POST", "agents/approvals"], ["POST", "agents/approvals/ap-aaaaaaaaaaaa/decide"], ["PUT", "agents/budgets"], ["POST", "agents/stop/drill"],
   ["GET", "business/state"], ["GET", "business/workspaces/rdh/data"], ["PUT", "business/workspaces/rdh/integrations/github"], ["POST", "business/workspaces/rdh/actions"], ["POST", "business/transfer"],

@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
+import { usePlatformSession } from "@/lib/mission/platform/client";
 import type { TabletFeed } from "@/lib/mission/tablet/feed";
 import type { Tone } from "@/lib/mission/tablet/format";
 import { aisWorking, anythingWrong, computers, electricity, needsYou, type GlanceTile } from "@/lib/mission/tablet/glance";
@@ -30,6 +31,7 @@ function Fact({ id, title, tile, action }: { id: string; title: string; tile: Gl
 
 /** The walk-in screen: six things, big enough to read from the doorway. Looking only; nothing here changes Mission Control. */
 export function Glance({ feed, now }: { feed: TabletFeed | null; now: number }) {
+  const tablet = usePlatformSession().tablet === true; // view only: it cannot open the approvals page
   const [items, setItems] = useState<Renewal[]>([]);
   const [saved, setSaved] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -52,7 +54,7 @@ export function Glance({ feed, now }: { feed: TabletFeed | null; now: number }) 
           ) : <p className="cc-glance-small">No renewals added yet. Tap Add.</p>}
           {coming.length > 3 ? <p className="cc-glance-small">and {coming.length - 3} more</p> : null}
         </Tile>
-        <Fact id="needs-ok" title="Needs my OK" tile={needsYou(feed)} action={feed?.approvalsPending ? <Link to="/approvals" className="cc-more cc-glance-open">Open</Link> : undefined} />
+        <Fact id="needs-ok" title="Needs my OK" tile={needsYou(feed)} action={feed?.approvalsPending && !tablet ? <Link to="/approvals" className="cc-more cc-glance-open">Open</Link> : undefined} />
         <Fact id="wrong" title="Anything wrong" tile={anythingWrong(feed)} />
         <Tile id="computers" title="Computers">
           <ul className="cc-glance-list">{computers(feed).map((c) => (<li key={c.id} className="cc-glance-pc"><span>{c.name}</span><b className={toneText[c.tone]}>{c.status}</b><em>{c.facts}</em></li>))}</ul>

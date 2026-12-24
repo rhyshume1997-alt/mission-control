@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   BookMarked,
   BookOpen,
@@ -163,6 +163,11 @@ export function Shell({ children, bare = false, pageMode }: { children: ReactNod
   }, []);
 
   const session = usePlatformSession();
+  // The tablet login is refused everywhere but the tablet screens, so any other page goes to Glance.
+  const navigate = useNavigate();
+  const onTabletScreen = useRouterState({ select: (state) => state.location.pathname.startsWith("/kiosk") && Boolean((state.location.search as { mode?: string }).mode) });
+  const leave = session.tablet === true && !onTabletScreen;
+  useEffect(() => { if (leave) void navigate({ to: "/kiosk", search: { mode: "glance" }, replace: true }); }, [leave, navigate]);
   // Chats and chat search are the owner's only: a viewer, or a login not yet known, mounts neither and makes no workspace calls.
   // The chat list's cache is tied to the login that fetched it (see useChatList), so nothing more is needed here.
   const chats = canUseChat(session);
@@ -183,6 +188,7 @@ export function Shell({ children, bare = false, pageMode }: { children: ReactNod
     </div>
   );
 
+  if (leave) return <div className="min-h-dvh bg-bg text-fg" />;
   if (bare) return <div className="min-h-dvh bg-bg text-fg">{visible ? children : unavailable}</div>;
 
   return (

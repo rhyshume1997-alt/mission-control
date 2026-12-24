@@ -10,6 +10,8 @@ export type SessionInfo = {
   role?: "operator" | "viewer";
   expiresAt?: number;
   preview?: boolean;
+  /** The tablet login: the server refuses it everything but the tablet feed, so nothing here may sync. */
+  tablet?: boolean;
   modules?: ModuleState[];
   platformSimulation?: boolean;
   energyDemo?: boolean;
@@ -152,6 +154,7 @@ async function ensureSession(): Promise<boolean> {
 }
 
 export async function pullState(force = false): Promise<void> {
+  if (sync.session.tablet) return setSync({ phase: "synced", detail: "Tablet: view only" });
   const path =
     force || sync.revision === 0 ? "/api/v1/state" : `/api/v1/state?ifRevision=${sync.revision}`;
   const response = await request(path);
@@ -217,6 +220,7 @@ export async function pushState(): Promise<void> {
 }
 
 export async function refreshFleet(): Promise<void> {
+  if (sync.session.tablet) return;
   if (sync.session.modules && !sync.session.modules.some((module) => module.id === "fleet" && module.canRead)) {
     useFleet.getState().setFleet([], Date.now());
     return;

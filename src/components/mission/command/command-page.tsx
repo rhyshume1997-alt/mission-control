@@ -9,6 +9,8 @@ import { defaultKioskSettings, loadKioskSettings, type KioskSettings } from "@/l
 import type { MachineView, TabletFeed } from "@/lib/mission/tablet/feed";
 import { show } from "@/lib/mission/tablet/format";
 import { DISPLAY_MODES, MODE_LABELS, MODE_STORAGE_KEY, UNIVERSE_SLOT, parseMode, pixelShift, type DisplayMode } from "@/lib/mission/tablet/modes";
+import { usePlatformSession } from "@/lib/mission/platform/client";
+import { logout } from "@/lib/mission/sync-client";
 import { useMission } from "@/lib/mission/store";
 import { useReducedMotion } from "@/components/mission/characters/use-manifest";
 import { NightLayer } from "@/components/mission/kiosk/kiosk-page";
@@ -18,6 +20,7 @@ import "@/components/mission/kiosk/kiosk-flag";
 import { BriefingCard, EnergyCard, LenovoCard, MachineDetail, OzoDialog, SecurityCard, ServicesCard, StatusDetail, WorkstationCard } from "./command-cards";
 import { CharacterLane, Sprite, characterName, usePack, usePageVisible } from "./command-sprites";
 import { Glance } from "./glance";
+import { TabletSignIn } from "./tablet-sign-in";
 import "./command.css";
 
 const FEED_URL = "/api/v1/tablet/feed";
@@ -81,6 +84,7 @@ function CommandScreen({ mode: urlMode, fixture, banner }: { mode: DisplayMode; 
   const portrait = useMedia("(orientation: portrait)");
   const theme = useMission((s) => s.theme);
   const setTheme = useMission((s) => s.setTheme);
+  const tablet = usePlatformSession().tablet === true;
   const [mode, setMode] = useMode(urlMode);
   const [detail, setDetail] = useState<Detail>(null);
   const [settings, setSettings] = useState<KioskSettings>(defaultKioskSettings);
@@ -108,17 +112,20 @@ function CommandScreen({ mode: urlMode, fixture, banner }: { mode: DisplayMode; 
           <p className={status.tone === "ok" ? "text-ok" : status.tone === "warn" ? "text-warn" : "text-bad"} role="status">{status.phase === "live" ? "Connected" : status.phase === "signed-out" ? "Signed out" : status.phase === "offline" ? "No network" : "Reconnecting"}</p>
         </div>
         <nav className="cc-modes" aria-label="Display mode">
-          {DISPLAY_MODES.map((m) => (<button key={m} type="button" className="cc-mode" aria-pressed={mode === m} onClick={() => setMode(m)}>{MODE_LABELS[m]}</button>))}
+          {DISPLAY_MODES.filter((m) => !(tablet && m === "universe")).map((m) => (<button key={m} type="button" className="cc-mode" aria-pressed={mode === m} onClick={() => setMode(m)}>{MODE_LABELS[m]}</button>))}
         </nav>
         <div className="cc-tools">
           <p className="cc-clock" aria-label="Time">{new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</p>
           <button type="button" className="cc-icon" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>{theme === "dark" ? <Sun className="size-5" /> : <Moon className="size-5" />}</button>
-          <Link to="/kiosk" className="cc-mode cc-office" search={{}}>Office panels</Link>
+          {tablet
+            ? <button type="button" className="cc-mode cc-office" onClick={() => { if (window.confirm("Sign this tablet out?")) void logout().then(() => window.location.reload()); }}>Sign out</button>
+            : <Link to="/kiosk" className="cc-mode cc-office" search={{}}>Office panels</Link>}
         </div>
       </header>
 
       {banner || simulated ? <p className="cc-banner" role="note">{banner ?? "Simulated host: nothing here is a real measurement."}</p> : null}
-      {!current ? <p className="cc-banner cc-banner-warn" role="alert">{feed.signedOut ? "Signed out, or this account is not authorised for the tablet. Sign in with the account the owner has authorised (see docs/COMMAND-CENTRE.md) and this screen recovers by itself." : status.text} No reading below is current.{feed.signedOut ? <> <a href="/" className="cc-link">Open Mission Control</a></> : null}</p> : null}
+      {!current ? <p className="cc-banner cc-banner-warn" role="alert">{feed.signedOut ? "This tablet is not signed in." : status.text} No reading below is current.</p> : null}
+      {!current && feed.signedOut ? <TabletSignIn /> : null}
 
       {mode === "command" ? (
         <div className="cc-stage">
