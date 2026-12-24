@@ -14,6 +14,13 @@
 .cc-banner { flex: 0 0 auto; margin: 0 var(--cc-gap) 6px; padding: 6px 12px; border-radius: 12px; font-size: 0.9rem; background: var(--mc-sim-soft); color: var(--mc-fg); border: 1px solid var(--mc-border); }
 .cc-banner-warn { background: var(--mc-warn-soft); }
 .cc-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: 10px; padding: 0 16px; border-radius: 12px; background: var(--mc-accent-fill); color: var(--mc-accent-fg); text-decoration: none; }
+.cc-signin { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 var(--cc-gap) 8px; }
+.cc-signin label { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.cc-signin input { min-height: 44px; width: 14rem; min-width: 0; flex: 0 1 14rem; padding: 0 12px; border: 1px solid var(--mc-border); border-radius: 12px; background: var(--mc-surface); color: var(--mc-fg); }
+.cc-signin .cc-link { margin: 0; }
+.cc-signin span { font-size: 0.85rem; color: var(--mc-muted); }
+.cc-signin a:not(.cc-link) { text-decoration: underline; }
+.cc-signin b { flex-basis: 100%; color: var(--mc-bad); }
 .cc-banner .cc-link { margin: 0 0 0 8px; min-height: 36px; }
 
 .cc-stage { position: relative; flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--cc-lane); gap: var(--cc-gap); padding: 0 var(--cc-gap) var(--cc-gap); }
@@ -139,6 +146,7 @@
 /* A phone: the tiles stack and the page scrolls. */
 @media (max-width: 640px) {
   .cc[data-mode="glance"] { height: auto; min-height: 100dvh; overflow: visible; }
+  .cc[data-mode="glance"] { overflow-x: clip; } /* the burn-in shift must not make a phone scroll sideways */
   .cc[data-mode="glance"] .cc-top { flex-wrap: wrap; }
   .cc[data-mode="glance"] .cc-modes { order: 3; flex-wrap: wrap; margin-inline: 0; }
   .cc[data-orientation] .cc-glance-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: minmax(150px, auto); }

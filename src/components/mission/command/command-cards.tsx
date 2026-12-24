@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { usePlatformSession } from "@/lib/mission/platform/client";
 import type { ReactNode } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import type { BriefingItem } from "@/lib/mission/tablet/briefing";
@@ -169,13 +170,14 @@ export function MachineDetail({ m, onClose }: { m: MachineView | null; onClose: 
 }
 
 export function OzoDialog({ items, open, onClose }: { items: BriefingItem[]; open: boolean; onClose: () => void }) {
+  const tablet = usePlatformSession().tablet === true;
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }} title="Ozo's briefing" className="cc-dialog">
       <ul className="cc-brief">
         {items.map((i, n) => (<li key={i.id} className={n === 0 ? "cc-brief-head" : ""}><span className={`cc-dot ${sevDot[i.severity]}`} aria-hidden="true" /><span>{i.text}</span></li>))}
       </ul>
       <p className="mt-3 text-sm text-muted">Built only from the readings on this screen. It says what it cannot see. This tablet can look but cannot approve or change anything: to ask Ozo something or act on an approval, open the assistant and sign in as normal.</p>
-      <Link to="/assistant" className="cc-link">Open the assistant</Link>
+      {tablet ? null : <Link to="/assistant" className="cc-link">Open the assistant</Link>}
     </Dialog>
   );
 }

@@ -20,6 +20,8 @@ import {
   writeAudit,
   type SessionUser,
 } from "./auth.ts";
+import { isTablet, removeTabletLogin, setTabletLogin, tabletLogin, tabletMay } from "./tablet-login.ts";
+import { TABLET_ACCOUNT } from "../tablet/login.ts";
 import { clearSessionCookie, hashToken, newToken, readCookie, sessionCookie } from "./crypto.ts";
 import { loadConfig, type HostConfig } from "./config.ts";
 import { openDatabase, restoreData, writeBackupFile } from "./db.ts";
@@ -501,6 +503,8 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
   if (!path.startsWith("/api/v1")) return json({ error: "not_found" }, 404);
   if (!csrfOk(request, path, ctx.config)) return json({ error: "csrf" }, 403);
   try {
+    // The tablet's own login reaches the tablet feed and its own session, and nothing else, whatever is added below.
+    if (!tabletMay(method, path) && isTablet(userFromRequest(ctx, request))) return json({ error: "forbidden" }, 403);
     if (path === "/api/v1/voice/authorise" && method === "POST") {
       const user = deviceAdmin(ctx, request);
       if (user instanceof Response) return user;
@@ -590,15 +594,16 @@ async function dispatch(ctx: Ctx, request: Request): Promise<Response> {
       return json(companionFeed(snapshot.at, officeState(snapshot), snapshot.approvals, work, companionSys(snapshot.sys)));
     }
     if (path === "/api/v1/tablet/feed") {
-      // The restricted tablet feed: readings and counts only, read-only. The operator may read it, and so may a viewer
-      // account the owner has named in MC_TABLET_VIEWERS. An ordinary viewer is refused, and so is every credential of a
+      // The restricted tablet feed: readings and counts only, read-only. The operator, the tablet login, or a viewer
+      // account the owner has named in MC_TABLET_VIEWERS may read it. An ordinary viewer is refused, and so is every credential of a
       // collector, worker, companion or viewer device. It has no write counterpart.
       const user = userFromRequest(ctx, request);
       if (!user) return json({ error: "unauthorised" }, 401);
-      if (user.role !== "operator" && !ctx.config.tabletViewers?.has(user.email.toLowerCase())) return json({ error: "forbidden" }, 403);
+      if (user.role !== "operator" && !isTablet(user) && !ctx.config.tabletViewers?.has(user.email.toLowerCase())) return json({ error: "forbidden" }, 403);
       if (method !== "GET") return json({ error: "method_not_allowed" }, 405, new Headers({ allow: "GET" }));
       return json(await tabletFor(ctx)(), 200, new Headers({ "cache-control": "no-store" }));
     }
+    if (path === "/api/v1/tablet/login" || path === "/api/v1/tablet/login/remove") return await tabletLoginRoute(ctx, request, path, method);
     if (path === "/api/v1/viewer-devices" || path.startsWith("/api/v1/viewer-devices/")) return await viewerDevices(ctx, request, path, method);
     if (path.startsWith("/api/v1/sys/")) {
       return await ctx.sys({
@@ -829,6 +834,7 @@ function session(ctx: Ctx, request: Request): Response {
     ...(user.role === "operator" && ctx.config.energyDemo === true ? { energyDemo: true } : {}),
     email: user.email,
     role: user.role,
+    ...(isTablet(user) ? { tablet: true } : {}),
     expiresAt: user.expiresAt,
     preview: user.preview,
   });
@@ -1181,6 +1187,7 @@ async function createViewer(ctx: Ctx, request: Request): Promise<Response> {
   if (typeof body.email !== "string" || typeof body.password !== "string") {
     return json({ error: "invalid" }, 400);
   }
+  if (body.email.trim().toLowerCase() === TABLET_ACCOUNT) return json({ error: "Set the tablet login on Settings" }, 400);
   const created = createUser(ctx.db, body.email, body.password, "viewer");
   if (!created.ok) return json({ error: created.error }, 400);
   writeAudit(ctx.db, user.email, "Viewer created", body.email.trim().toLowerCase());
@@ -1243,6 +1250,23 @@ function deviceAdmin(ctx: Ctx, request: Request): SessionUser | Response {
 }
 
 /** Operator only, behind deviceAdmin: list, create and revoke viewer devices. Not tied to a module, so a device can always be revoked. */
+/** Operator only, behind deviceAdmin: whether the tablet login exists, setting its password, and removing it. */
+async function tabletLoginRoute(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
+  const user = deviceAdmin(ctx, request);
+  if (isResponse(user)) return user;
+  const remove = path.endsWith("/remove");
+  if (method === "GET" && !remove) return json(tabletLogin(ctx.db));
+  if (method !== "POST") return json({ error: "not_found" }, 404);
+  const body = (await readJson(request, 2048)) as { password?: unknown };
+  if (userFromRequest(ctx, request)?.sessionId !== user.sessionId) return json({ error: "unauthorized" }, 401);
+  if (remove) removeTabletLogin(ctx.db, user);
+  else {
+    const set = setTabletLogin(ctx.db, typeof body.password === "string" ? body.password : "", user);
+    if (!set.ok) return json({ error: set.error }, 400);
+  }
+  return json(tabletLogin(ctx.db));
+}
+
 async function viewerDevices(ctx: Ctx, request: Request, path: string, method: string): Promise<Response> {
   const user = deviceAdmin(ctx, request);
   if (isResponse(user)) return user;
