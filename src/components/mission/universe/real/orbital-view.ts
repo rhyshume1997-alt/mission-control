@@ -26,6 +26,7 @@ import { createSystem } from "./system-view";
 import type { AskTraffic } from "@/lib/mission/universe/ask";
 import type { WorldCard } from "@/lib/mission/universe/cards";
 import { createTraffic } from "./ambient-traffic";
+import { pickCharacter } from "@/lib/mission/universe/talk";
 import {
   AmbientClock,
   ambientAllowed,
@@ -159,6 +160,8 @@ export function createOrbit(
   fail: (why: string) => void,
   /** Told whether the camera is heading for the whole-universe shot (true) or a close-up (false). */
   shot: (whole: boolean) => void = () => undefined,
+  /** Told which AI's character was tapped ("claude", "sys", ...): the page opens a chat with it, or says it has none. */
+  talk: (character: string) => void = () => undefined,
 ) {
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -457,6 +460,7 @@ export function createOrbit(
         planet.rotation.y = spinBase + spinAngle(frame.id ?? "", t);
       }
       system.setIdle(traffic.frame(t, live, camera, !ambient, canvas.clientHeight));
+      if (crewDebug) (window as unknown as { __universeCrew?: unknown }).__universeCrew = crewPoints({ width: canvas.clientWidth, height: canvas.clientHeight });
     }
     if (ambient) {
       // A slow turn of the sky (about one turn an hour) and of the station about its own axis.
@@ -581,6 +585,21 @@ export function createOrbit(
     );
     place(pose);
   }
+  /** Where each AI's character is on screen now (CSS pixels from the canvas corner) and how tall it is drawn. */
+  function crewPoints(r: { width: number; height: number }) {
+    const at = new T.Vector3(), up = new T.Vector3();
+    return traffic.spots().map((s) => {
+      at.set(s.pos.x, s.pos.y, s.pos.z);
+      traffic.group.localToWorld(at);
+      up.set(s.pos.x, s.pos.y + s.size, s.pos.z);
+      traffic.group.localToWorld(up);
+      const a = at.project(camera), b = up.project(camera);
+      const x = ((a.x + 1) / 2) * r.width, y = ((1 - a.y) / 2) * r.height;
+      return a.z < 1 && x >= 0 && y >= 0 && x <= r.width && y <= r.height ? { character: s.character, x, y, sizePx: Math.abs(((1 - b.y) / 2) * r.height - y) } : null;
+    }).filter((p): p is NonNullable<typeof p> => !!p);
+  }
+  // Browser checks only (?stats=1, as for the scene stats): where the characters are, so a test can tap a moving one.
+  const crewDebug = typeof location !== "undefined" && new URLSearchParams(location.search).get("stats") === "1";
   let down: T.Vector2 | null = null;
   const point = (e: PointerEvent) => new T.Vector2(e.clientX, e.clientY);
   canvas.addEventListener(
@@ -616,6 +635,13 @@ export function createOrbit(
       const hits = near
         ? ray.intersectObjects(courier.visible ? [ground, station, courier] : [ground, station])
         : [];
+      // A roaming character is small and moving: it is caught on screen within a forgiving radius, before the worlds.
+      const points = crewPoints(r);
+      const tapped = pickCharacter(points, e.clientX - r.left, e.clientY - r.top);
+      if (tapped) {
+        talk(tapped);
+        return;
+      }
       const far = system.pick(ray);
       if (far && (!hits[0] || far.distance < hits[0].distance)) {
         choose(far.id);

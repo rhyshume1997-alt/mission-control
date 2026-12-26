@@ -3,7 +3,7 @@ import { readingTime } from "./real/real-scene";
 import { EDGE_LOOK } from "@/lib/mission/universe/edge-style.ts";
 import { dedupeSentences } from "@/lib/mission/universe/text.ts";
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { INTEGRATION_STATES, STATE_LABELS } from "@/lib/mission/integrations/status";
 import { STATE_HEX } from "@/lib/mission/universe/art";
 import { chooseUniverseView, detectEnvironment, lowResource, RENDERER_KEY, storedRenderer, type RendererPreference } from "@/lib/mission/universe/fallback";
@@ -22,6 +22,8 @@ import { useUniverseFacts } from "./use-universe-data";
 import { AskAnswer, AskForm, useAsks, type AskState } from "@/components/mission/ozo-ask";
 import { askTraffic, RETURN_MS, type AskTraffic } from "@/lib/mission/universe/ask";
 import { worldCards, type WorldCard } from "@/lib/mission/universe/cards";
+import { talkTargetForCharacter, talkTargetForWorld, type TalkTarget } from "@/lib/mission/universe/talk";
+import { TalkSheet } from "./talk-sheet";
 
 const Universe3D = lazy(() => import("./universe-3d"));
 /** The realistic renderer is its own chunk: it is only fetched on this page, where it is the default view. */
@@ -125,9 +127,15 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
     return () => clearInterval(t);
   }, [showStats]);
 
+  // Click to talk: tapping a character or its world opens a chat with the AI behind it (operator only; never in Universe home).
+  const [talk, setTalk] = useState<TalkTarget | null>(null);
+  const drawn = useMemo(() => new Set(graph?.nodes.map((n) => n.id) ?? []), [graph]);
+  const closeTalk = useCallback(() => setTalk(null), []);
+  const talkTo = (t: TalkTarget | null) => { if (t && operator && !immersive) setTalk(t); };
   const choose = (id: string | null) => {
     // In Universe home a click on a world opens its page in the tablet. It only opens a page to read: nothing starts from the scene.
     if (immersive && id) onOpenPage?.(id);
+    if (id) talkTo(talkTargetForWorld(id, drawn));
     setSelected(id);
     setFocus(id);
     if (id && graph?.nodes.some((n) => n.parent === id)) setExpanded((old) => new Set(old).add(id));
@@ -147,6 +155,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
     choose(id);
     setQuery("");
   };
+  const talkSheet = talk && operator && !immersive ? <TalkSheet target={talk} ask={ask} traffic={askLines} onClose={closeTalk} /> : null;
   const crumbs: UniverseNode[] = [];
   for (let n: UniverseNode | undefined | null = node; n; n = n.parent ? graph?.nodes.find((x) => x.id === n!.parent) : null) crumbs.unshift(n);
 
@@ -184,7 +193,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
             </ul>
           )}
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <label htmlFor="universe-renderer" className="text-muted">View</label>
           <select id="universe-renderer" value={pref} onChange={(e) => { setFailed(null); const v = storedRenderer(e.target.value) ?? "auto"; setPref(v); try { if (v === "auto") window.localStorage.removeItem(RENDERER_KEY); else window.localStorage.setItem(RENDERER_KEY, v); } catch { /* storage may be blocked */ } }} className="h-10 rounded-2xl border border-border bg-surface px-2 text-fg">
             <option value="auto">Automatic ({env && !env.webgl ? "Simple map" : "Realistic"})</option><option value="3d">3D</option><option value="real">Realistic (beta)</option><option value="2d">Simple map</option>
@@ -217,7 +226,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
         <div className={immersive ? "relative size-full overflow-hidden" : `relative overflow-hidden rounded-3xl border border-border ${tablet ? "min-h-[66dvh]" : "h-[58dvh] min-h-[360px]"}`}>
           {loading || !graph || !choice ? <p role="status" className="p-6 text-sm text-muted">Reading the universe…</p> : choice.mode === "real" && profileChoice ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the realistic view…</p>}>
-              <Universe3DReal key={generation} cards={cards} flight={flight} onFly={fly} askTraffic={askLines} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} />
+              <Universe3DReal key={generation} cards={cards} flight={flight} onFly={fly} askTraffic={askLines} operator={facts?.viewer.role === "operator"} readAt={facts ? readingTime(facts) : 0} behind={behind} graph={graph} ships={ships} onFail={setFailed} profile={profileChoice.profile} selected={selected} reducedMotion={reduced} onSelect={choose} onTalk={(character) => { const t = talkTargetForCharacter(character, drawn); if (t) { talkTo(t); setSelected(t.world); } }} />
             </Suspense>
           ) : choice.mode === "3d" ? (
             <Suspense fallback={<p role="status" className="p-6 text-sm text-muted">Loading the 3D view…</p>}>
@@ -238,9 +247,10 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
           </div>}
           {showAll && graph && <AllWorlds graph={graph} cards={cards} selected={selected} onPick={(id) => { choose(id); setShowAll(false); }} />}
           {operator && <AskPanel ask={ask} traffic={askLines} />}
+          {operator && <TalkButtons drawn={drawn} onTalk={(t) => talkTo(t)} />}
           {showAll && graph ? null
           : closeup && graph ? <CloseupPanel closeup={closeup} graph={graph} plans={plans} ships={ships} onBack={() => setCloseupId(null)} />
-          : node && graph ? <Detail card={cards.get(node.id) ?? null} fly={choice?.mode === "real" ? () => fly(node.id) : null} node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
+          : node && graph ? <Detail talk={operator ? talkTargetForWorld(node.id, drawn) : null} onTalk={talkTo} card={cards.get(node.id) ?? null} fly={choice?.mode === "real" ? () => fly(node.id) : null} node={node} enterRef={enterRef} onEnter={(id) => setCloseupId(id)} canEnter={view === "map"} graph={graph} plans={plans} expanded={expanded} toggle={(id) => setExpanded((old) => { const n = new Set(old); if (n.has(id)) n.delete(id); else n.add(id); return n; })} onPick={choose} /> : (
             <div className="grid gap-3 text-sm text-muted">
               <p className="text-fg font-medium">Pick a world.</p>
               <p>Every world is on the map with its live card. Tap one, choose one below or search to see its records here; "Fly in" takes you close.</p>
@@ -250,6 +260,7 @@ export function UniversePage({ fixture = false, initialRenderer, initialProfile,
           )}
         </aside>}
       </div>
+      {talkSheet}
     </div>
   );
 }
@@ -303,6 +314,17 @@ function AskPanel({ ask, traffic }: { ask: AskState; traffic: readonly AskTraffi
   );
 }
 
+/** Keyboard and quick access to the chats: Ozo (everyone) and each AI that answers, wherever its world is drawn. */
+function TalkButtons({ drawn, onTalk }: { drawn: ReadonlySet<string>; onTalk: (t: TalkTarget) => void }) {
+  const targets = ["ozo", "claude", "codex", "gemini", "grok"].map((c) => talkTargetForCharacter(c, drawn)).filter((t): t is TalkTarget => !!t && t.kind !== "none");
+  return (
+    <nav aria-label="Talk to an AI" className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="talk-buttons">
+      <span className="text-muted">Talk to:</span>
+      {targets.map((t) => <button key={t.world} type="button" data-talk={t.kind === "ai" ? t.tool : "ozo"} className="min-h-9 rounded-xl border border-border bg-surface-2 px-2.5 py-1 font-medium hover:bg-surface" onClick={() => onTalk(t)}>{t.kind === "ozo" ? "Everyone (Ozo)" : t.name}</button>)}
+    </nav>
+  );
+}
+
 /** Every world's details together, in one scrollable list. */
 function AllWorlds({ graph, cards, selected, onPick }: { graph: NonNullable<ReturnType<typeof buildUniverse>>; cards: Map<string, WorldCard>; selected: string | null; onPick: (id: string) => void }) {
   // On smaller screens the panel sits below the map, so the list can open past the bottom edge: bring it into view once.
@@ -328,7 +350,7 @@ function AllWorlds({ graph, cards, selected, onPick }: { graph: NonNullable<Retu
   );
 }
 
-function Detail({ card, fly, node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { card: WorldCard | null; fly: (() => void) | null; enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
+function Detail({ talk, onTalk, card, fly, node, graph, plans, expanded, toggle, onPick, enterRef, onEnter, canEnter }: { talk: TalkTarget | null; onTalk: (t: TalkTarget) => void; card: WorldCard | null; fly: (() => void) | null; enterRef: React.MutableRefObject<HTMLButtonElement | null>; onEnter: (id: string) => void; canEnter: boolean; node: UniverseNode; graph: NonNullable<ReturnType<typeof buildUniverse>>; plans: ReturnType<typeof planTravel>; expanded: Set<string>; toggle: (id: string) => void; onPick: (id: string) => void }) {
   const plan = plans.find((p) => p.character === node.character);
   const moons = graph.nodes.filter((n) => n.parent === node.id);
   const edges = graph.edges.filter((e) => e.from === node.id || e.to === node.id);
@@ -376,7 +398,9 @@ function Detail({ card, fly, node, graph, plans, expanded, toggle, onPick, enter
           ))}</ul>
         </section>
       )}
+      {talk?.kind === "none" && <p className="rounded-2xl border border-border bg-surface-2 px-3 py-2 text-xs text-muted" data-testid="detail-no-chat">{talk.why}</p>}
       <div className="flex flex-wrap gap-2">
+        {talk && talk.kind !== "none" && <button type="button" data-testid="talk-to" className="rounded-xl border border-accent bg-surface-2 px-3 py-1.5 text-xs font-semibold hover:bg-surface" onClick={() => onTalk(talk)}>{talk.kind === "ozo" ? "Ask everyone" : `Talk to ${talk.name}`}</button>}
         {fly && <button type="button" data-testid="fly-in" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={fly}>Fly in</button>}
         {canEnter && node.backing !== "planned" && <button type="button" ref={enterRef} data-testid="enter-world" className="rounded-xl border border-border bg-surface-2 px-3 py-1.5 text-xs font-medium hover:bg-surface" onClick={() => onEnter(node.id)}>Enter {node.label}</button>}
         {node.links.map((l) => <Link key={l.to + l.label} to={l.to} className="rounded-xl border border-border px-3 py-1.5 text-xs hover:bg-surface-2">{l.label}</Link>)}

@@ -29,6 +29,8 @@ type Props = {
   flight?: { id: string; n: number } | null;
   onFly?: (id: string) => void;
   onSelect: (id: string | null) => void;
+  /** A character was tapped (its art name, e.g. "claude" or "sys"). */
+  onTalk?: (character: string) => void;
   onFail: (why: string) => void;
 };
 
@@ -48,12 +50,15 @@ export default function Universe3DReal({
   profile,
   behind,
   onSelect,
+  onTalk,
   onFail,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<ReturnType<typeof createOrbit> | null>(null);
   const pick = useRef(onSelect);
   pick.current = onSelect;
+  const talk = useRef(onTalk);
+  talk.current = onTalk;
   const [world, setWorld] = useState<string | null>(null);
   const [full, setFull] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -105,6 +110,7 @@ export default function Universe3DReal({
         (id) => pick.current(id),
         onFail,
         setWhole,
+        (character) => talk.current?.(character),
       );
       scene.current = view;
       return () => {

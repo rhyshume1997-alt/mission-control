@@ -280,9 +280,12 @@ export function createTraffic(opts: { big: boolean }) {
 
   /** Each roaming AI's idle activity this frame, by its home world: "Idle · visiting Jellyfin" and the like. */
   const activity = new Map<string, string>();
+  /** Where each AI's character (or pod) was drawn last frame, in system units, for tapping a roaming one. */
+  const spots: { character: string; pos: Vec3; size: number }[] = [];
 
   function frame(t: number, positions: Map<string, Vec3>, camera: T.Camera, still: boolean, height = REFERENCE_HEIGHT): ReadonlyMap<string, string> {
     activity.clear();
+    spots.length = 0;
     if (!map) return activity;
     const names = new Map(map.worlds.map((w) => [w.id, w.label]));
     const name = (id: string) => names.get(id) ?? id;
@@ -321,6 +324,7 @@ export function createTraffic(opts: { big: boolean }) {
         const phase = roam?.phase ?? null;
         const size = crewSize(pos, home.radius * 0.6 * scale, perPx, groupScale);
         const bob = roam ? characterPose(v.ship, roam.phase, t).bob * size : 0;
+        spots.push({ character: v.ship, pos: { x: pos.x, y: pos.y + bob + size * 0.5, z: pos.z }, size });
         // Aboard: the ship is where the AI is. Pottering round home on foot, the ship waits at its dock facing out.
         const onShip = slot !== undefined && aboard(phase);
         if (slot !== undefined) {
@@ -379,6 +383,8 @@ export function createTraffic(opts: { big: boolean }) {
     group,
     build,
     frame,
+    /** The characters drawn last frame (system units), for the tap test. */
+    spots: (): readonly { character: string; pos: Vec3; size: number }[] => spots,
     dispose() {
       clear();
       disposed = true;

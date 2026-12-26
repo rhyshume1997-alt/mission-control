@@ -8,6 +8,7 @@ import { ozoHopsMigration } from "./ozo-hops-migration.ts";
 import { ozoApprovalsMigration } from "./ozo-approvals-migration.ts";
 import { timelineMigration } from "./timeline-migration.ts";
 import { ozoAskMigration } from "./ozo-ask-migration.ts";
+import { ozoChatMigration } from "./ozo-chat-migration.ts";
 import { ozoProjectsMigration } from "./ozo-projects-migration.ts";
 import { ozoUpdatesMigration } from "./ozo-updates-migration.ts";
 import { ozoResumeMigration } from "./ozo-resume-migration.ts";
@@ -581,6 +582,8 @@ export const MIGRATIONS: { name: string; sql: string }[] = [
   timelineMigration,
   // Ozo Ask (0049): tool-less questions to several AIs and their answers.
   ozoAskMigration,
+  // Ozo chat (0050): talk to one AI, bring the others in; each AI turn is an Ask, so the worker is unchanged.
+  ozoChatMigration,
 ];
 
 export function databasePath(config: HostConfig): string {
