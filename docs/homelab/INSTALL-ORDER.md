@@ -35,6 +35,8 @@ services you actually want (phases 2 and 3 are pick-and-choose). The household V
 - **Umami** (analytics). Its database backup is encrypted at the source (`umami/backup-db.sh` needs a passphrase file; no readable dump is written to disk).
 - **Jellyfin**: start with a **test library** (a few files you do not mind), media mounted **read-only**. Check direct play first; only add the Intel overlay if
   `/dev/dri/renderD128` exists. Live TV only with sources you are licensed for (`docs/homelab/JELLYFIN-IPTV.md`). Add the real library last.
+- **Home Assistant** (`deploy/homelab/home-assistant/`): electricity and gas on a tablet. Needs a smart meter that already shows in the Bright app. Make your
+  account through SSH before `--serve`; the installer insists.
 
 Each: install, read its README's checks, add a Kuma monitor, take a backup, then move on.
 

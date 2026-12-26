@@ -1,0 +1,30 @@
+# Home Assistant settings for the Lenovo. install.sh puts this file into the config volume on a first install only; after
+# that the copy in the volume is yours and is never overwritten.
+
+# Named one by one instead of "default_config", which also starts Bluetooth, USB, network discovery and Home Assistant
+# Cloud. Those need privileges this container does not have, or an account you do not need.
+config:
+frontend:
+energy:
+history:
+logbook:
+mobile_app:
+person:
+sun:
+system_health:
+
+homeassistant:
+  name: Home
+  time_zone: Europe/London
+  country: GB
+  currency: GBP
+  unit_system: metric
+
+# Web settings (trusting Tailscale Serve, locking out repeated wrong passwords) are not here: this version keeps them in
+# its own store and undoes any found in this file after five minutes unless someone confirms them on screen. install.sh
+# puts them in that store on a first install (http.json beside this file).
+
+recorder:
+  # Live history is kept for 30 days. The hourly energy totals are kept for good.
+  purge_keep_days: 30
+  commit_interval: 30

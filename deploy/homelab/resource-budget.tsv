@@ -11,3 +11,4 @@ ntfy	128	30	200	push notifications; users and a 72 hour message cache
 nextcloud	1536	700	2500	app 1g + PostgreSQL 384m + cache 128m; images and database only: YOUR FILES ARE EXTRA and grow
 immich	2432	1200	3500	server 1.5g + PostgreSQL 768m + cache 128m, no machine learning; YOUR PHOTOS ARE EXTRA and grow fast
 paperless-ngx	1920	900	2500	app 1.5g + PostgreSQL 256m + cache 128m; documents are extra
+home-assistant	640	250	4500	image (3.7 GB unpacked), settings and energy history

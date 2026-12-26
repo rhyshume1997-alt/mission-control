@@ -1,0 +1,25 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Bright",
+        "description": "Use the email address and password from the Bright app. They are kept only on this Home Assistant.",
+        "data": { "username": "Email address", "password": "Password" }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Bright again",
+        "description": "Bright no longer accepts the saved password.",
+        "data": { "password": "Password" }
+      }
+    },
+    "error": {
+      "invalid_auth": "Bright did not accept that email address or password.",
+      "cannot_connect": "Could not reach Bright. Try again in a few minutes.",
+      "no_meter": "You are signed in, but Bright has no meter on this account yet. Finish connecting your meter in the Bright app first."
+    },
+    "abort": {
+      "already_configured": "Your smart meter is already set up.",
+      "reauth_successful": "Signed in again."
+    }
+  }
+}

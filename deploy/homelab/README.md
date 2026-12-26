@@ -12,6 +12,7 @@ the architecture review of 6 December 2026:
    [stirling-pdf/](stirling-pdf/README.md). They share one reviewed library, [lib/](lib/homelab-lib.sh).
 5. **AdGuard Home, isolated test**: one explicitly configured device only, over Tailscale (DNS starts on loopback and moves to the Lenovo's Tailscale address only after the reviewed checks, the owner's confirmed Tailscale grant and a correlated client-address probe). Prepared and tested with stand-in commands, not yet installed; the owner session is [adguard/INTEGRATION-CHECKLIST.md](adguard/INTEGRATION-CHECKLIST.md) (NOT RUN). [adguard/](adguard/README.md)
 6. **AdGuard for the household**: router DNS or DHCP changes only with separate approval and a tested way back ([adguard/HOUSEHOLD-ROLLOUT.md](adguard/HOUSEHOLD-ROLLOUT.md), not approved).
+7. **Home Assistant**: electricity and gas use on a tablet, from the smart meter. Tested with the real image on a PC, not yet installed. [home-assistant/](home-assistant/README.md)
 
 One architecture for all of them, the resource budget, the documented exceptions and the pre-flight checks are in
 [docs/homelab/ARCHITECTURE.md](../../docs/homelab/ARCHITECTURE.md). Before enabling anything, run `inspect-lenovo.sh` on the Lenovo and
@@ -29,7 +30,7 @@ Rules every service here follows:
 - Its own named volume for data. Stopping a service keeps its data; nothing here deletes data.
 - Its own application login as well as the tailnet.
 - Tests in `scripts/homelab-compose.test.mjs`, `scripts/homelab-jellyfin.test.mjs`, `scripts/homelab-n8n.test.mjs`, `scripts/homelab-adguard.test.mjs`,
-  `scripts/homelab-umami.test.mjs`, `scripts/homelab-searxng.test.mjs` and `scripts/homelab-stirling-pdf.test.mjs` check
+  `scripts/homelab-umami.test.mjs`, `scripts/homelab-searxng.test.mjs`, `scripts/homelab-stirling-pdf.test.mjs` and `scripts/homelab-home-assistant.test.mjs` check
   these rules on every run.
 
 The Umami, SearXNG and Stirling PDF installers go further, after the review of the AdGuard installer found real flaws
@@ -46,5 +47,5 @@ in the older pattern:
 - Secrets are generated on the Lenovo into root-only files and mounted as files, so `docker inspect` does not show them.
 
 Tailnet ports for Tailscale Serve: Mission Control 443, Uptime Kuma 3443, Jellyfin 8920, n8n 5443, AdGuard Home admin page 4443 (its DNS is host port 53, loopback first then the Tailscale address, onto port 5353 in the container; not Serve),
-Umami 6443, SearXNG 7443, Stirling PDF 9443. Loopback ports on the Lenovo: 8080 Mission Control, 3001 Kuma, 8096 Jellyfin, 5678 n8n,
-3000 AdGuard admin, 3100 Umami, 8888 SearXNG, 8081 Stirling PDF.
+Umami 6443, SearXNG 7443, Stirling PDF 9443, Home Assistant 8123. Loopback ports on the Lenovo: 8080 Mission Control, 3001 Kuma, 8096 Jellyfin, 5678 n8n,
+3000 AdGuard admin, 3100 Umami, 8888 SearXNG, 8081 Stirling PDF, 8123 Home Assistant.

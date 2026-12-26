@@ -48,6 +48,8 @@ container never listens on an interface the router or the LAN could reach.
   run the installer again; a rollback is the previous file. Not proved on the Lenovo.
 - **Not yet read-only:** Umami, n8n, AdGuard, Stirling PDF. AdGuard's stock binary does not even start with every capability dropped
   (seen again), which is why the repo builds `compose.nocap.yml`'s image; the others were not tried read-only.
+- **Home Assistant does not use its image's start system.** That needs root. Starting `python3 -m homeassistant` directly works as id 10064 with a read-only
+  root and no capability (proved with the pinned image, 21 December 2026). Cost: integrations that install Python packages at run time cannot.
 - **Jellyfin phones home for its plugin catalogue** at start-up (a failed request to the plugin repository showed in the log). Not
   disabled; plugins are not used. Owner decision whether to block it at the firewall.
 
@@ -64,6 +66,7 @@ container never listens on an interface the router or the LAN could reach.
 | SearXNG | 512 MB | ~200 MB | 0.8 GB | |
 | Stirling PDF | 1536 MB | ~700 MB | 1.2 GB | uploads in memory |
 | **All eight** | **7936 MB** | | **~13 GB** | |
+| Home Assistant (added 21 December 2026) | 640 MB | ~235 MB seen on a PC | 4.5 GB | 3.7 GB of it is the image |
 
 `deploy/homelab/resource-budget.tsv` is the machine-readable copy (a test keeps its memory column equal to the compose files).
 `check-fits.sh <inspection.txt> <services...>` refuses if (RAM in use now + the limits asked for) passes 80% of RAM, or Docker's disk
