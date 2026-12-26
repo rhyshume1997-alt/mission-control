@@ -67,10 +67,14 @@ export function createOzoAskStore(db: DatabaseSync, options: OzoAskOptions = {})
     }
   }
 
+  /** A chat's turns are Asks too (so the worker answers them unchanged); the chat store moves them on itself. */
+  let chatHook: ((askId: string) => boolean) | null = null;
+
   /** Moves an ask on once every item of its current stage has finished. */
   function advance(askId: string) {
     const a = askRow(askId);
     if (!a || a.state !== "running") return;
+    if (chatHook?.(askId)) return;
     const items = itemsOf(askId);
     if (items.some((i) => i.state === "queued" || i.state === "claimed")) return;
     const next = items.find((i) => i.state === "waiting");
@@ -164,7 +168,8 @@ export function createOzoAskStore(db: DatabaseSync, options: OzoAskOptions = {})
     },
     list(operator: string, limit = 20): AskView[] {
       sweep();
-      return (db.prepare("select * from ozo_asks where operator=? order by created_at desc, rowid desc limit ?").all(operator, Math.min(50, Math.max(1, limit))) as Row[]).map(view);
+      // A chat's turns are listed with the chat, not here.
+      return (db.prepare("select * from ozo_asks where operator=? and id not in (select ask_id from ozo_talk_turns) order by created_at desc, rowid desc limit ?").all(operator, Math.min(50, Math.max(1, limit))) as Row[]).map(view);
     },
     get(operator: string, id: string): AskView | null {
       const a = askRow(id);
@@ -201,6 +206,18 @@ export function createOzoAskStore(db: DatabaseSync, options: OzoAskOptions = {})
       return true;
     },
     sweep,
+    /** The AIs the desktop said it can run in the last two minutes (all of them when no worker has checked in). */
+    available,
+    /** Whether a desktop worker has checked in lately, and which AIs it said it can run then. */
+    desktop(): { checkedIn: boolean; tools: AskTool[] } {
+      const now = clock();
+      const recent = [...seen.values()].filter((x) => now - x.at < SEEN_MS);
+      return { checkedIn: recent.length > 0, tools: askTools.filter((t) => recent.some((x) => x.tools.includes(t))) };
+    },
+    stopped,
+    finish,
+    /** The chat store moves its own turns on. */
+    setChatHook(hook: (askId: string) => boolean) { chatHook = hook; },
     /** Tests: wait for page fetches started by `create`. */
     settle: () => Promise.all([...pending]),
   };

@@ -18,7 +18,7 @@ const T0 = Date.UTC(2026, 11, 7, 18);
 const GIB = 1024 ** 3;
 const tools = ["claude_code", "codex", "gemini", "grok"];
 const password = "isolated-upgrade-test-pw";
-const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql", "0047_ozo_approvals.sql", "0048_timeline_indexes.sql", "0049_ozo_ask.sql"];
+const UPGRADE = ["0027_plan_dispatch.sql", "0029_sys_incidents.sql", "0030_start_check_and_holds.sql", "0031_viewer_devices.sql", "0036_ozo_hops.sql", "0037_ozo_projects.sql", "0038_ozo_updates.sql", "0039_ozo_resume.sql", "0042_ozo_creative.sql", "0045_companion_credentials.sql", "0046_companion_work.sql", "0047_ozo_approvals.sql", "0048_timeline_indexes.sql", "0049_ozo_ask.sql", "0050_ozo_talk.sql"];
 
 /** Every row of every table, in rowid order, with exactly the columns the table has now. */
 function snapshot(db: DatabaseSync, skip: string[] = []): Map<string, { columns: string[]; rows: unknown[] }> {
@@ -116,6 +116,8 @@ it("upgrading a populated 0026 database with duplicate plan links keeps every ro
     // The timeline indexes (0048) sit on tables that are dropped and rebuilt above, so they run again too.
     conn.exec("delete from schema_migrations where name = '0048_timeline_indexes.sql'");
     // Nor were Ozo Ask's tables (0049).
+    // Nor were the Universe chat's tables (0050), which point at Ozo Ask's, so they go first.
+    conn.exec("drop table ozo_talk_turns; drop table ozo_talk_messages; drop table ozo_talks; delete from schema_migrations where name = '0050_ozo_talk.sql'");
     conn.exec("drop table ozo_ask_items; drop table ozo_asks; delete from schema_migrations where name = '0049_ozo_ask.sql'");
     // Duplicate links: a legacy plan whose two parts point at the execution the approved plan's first part has, and a
     // part of another legacy plan pointing at it as well.
